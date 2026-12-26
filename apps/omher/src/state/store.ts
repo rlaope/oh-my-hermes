@@ -397,6 +397,12 @@ export type ClarifyItem = {
   saves?: "timeout" | "submit";
   /** When Hermes stops waiting (ms since epoch); absent when the bridge does not know, or there is no limit. */
   until?: number;
+  /** Per question (draft key): the pick the bridge has, and its revision. The bridge's is the one that counts. */
+  kept?: Record<string, { answer: string | null; rev: number }>;
+  /** Questions whose pick on this page did not reach the bridge. It is not sent again by itself. */
+  unsaved?: string[];
+  /** Time ran out: the picks the bot got, by question id. Absent when that is not known. */
+  got?: Record<string, string>;
   /** Time had run out, and the person sent their answers as a message. */
   late?: boolean;
 };
@@ -423,6 +429,8 @@ export interface ClarifyPick {
 export interface ClarifyDraft {
   picks: Record<string, ClarifyPick>;
   done: string[];
+  /** The question whose text field the person is in: what stands there is not an answer yet, and is not saved. */
+  typing?: string;
 }
 export type RoutineItem = {
   kind: "routine";
@@ -2050,6 +2058,8 @@ export type Action =
   | { type: "secure.settled"; bot: string; request_id: string; outcome: NonNullable<SecureItem["outcome"]> }
   | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers }
   | { type: "clarify.late"; bot: string; request_id: string }
+  | { type: "clarify.kept"; bot: string; request_id: string; key: string; answer: string | null; rev: number; refused?: boolean }
+  | { type: "clarify.unsaved"; bot: string; request_id: string; key: string }
   | { type: "clarify.sending"; bot: string; request_id: string; on: boolean }
   | { type: "clarify.draft"; bot: string; request_id: string; draft: ClarifyDraft }
   | { type: "elsewhere"; bot: string; sessions: Away[] }
@@ -2228,16 +2238,29 @@ const askQuestions = (it: Pick<ClarifyItem, "question" | "choices" | "multi" | "
     return { key: q.qid, id: it.questions ? q.qid : it.qid, question: q.question, choices, multi: !!q.multi_select && choices.length > 0 };
   });
 
-/** The picks the bridge kept, under the ones this page already has (which may be newer, or never saved). */
-function savedDraft(ev: Extract<BridgeEvent, { event: "clarify.request" }>, mine?: ClarifyDraft): ClarifyDraft | undefined {
-  const picks: Record<string, ClarifyPick> = {};
+type AskQ = ReturnType<typeof askQuestions>[number];
+const answerIn = (d: ClarifyDraft | undefined, q: AskQ) => answerOf(d?.picks[q.key] ?? { chosen: [], other: "" }, q.multi);
+
+/** The bridge's picks (an ask shown again) laid over this page's. The bridge's count, also one taken back. This page's
+ *  stays only where the person changed it here, it has not reached the bridge, and nobody changed it elsewhere since. */
+function keptPicks(ev: Extract<BridgeEvent, { event: "clarify.request" }>, was: ClarifyItem | undefined): Pick<ClarifyItem, "draft" | "kept" | "unsaved"> {
   const qs = (ev.questions?.length ?? 0) > 1 ? ev.questions : undefined;
+  const mine = was?.draft;
+  const picks = { ...mine?.picks };
+  const kept: NonNullable<ClarifyItem["kept"]> = {};
+  const unsaved: string[] = [];
   for (const q of askQuestions({ question: ev.question, choices: ev.choices, multi: ev.multi_select, questions: qs, qid: ev.qid })) {
-    const a = q.id === undefined ? undefined : ev.answers?.[q.id];
-    if (typeof a === "string") picks[q.key] = pickOf(a, q.choices, q.multi);
+    if (q.id === undefined) continue;
+    const answer = ev.answers?.[q.id] ?? null;
+    const before = was?.kept?.[q.key]?.answer ?? null;
+    kept[q.key] = { answer, rev: ev.revs?.[q.id] ?? 0 };
+    const here = answerIn(mine, q);
+    if (mine?.typing === q.key || asksSecret(q.question)) continue;
+    if (here !== before && here !== answer && answer === before) unsaved.push(q.key);
+    else if (here !== answer) picks[q.key] = pickOf(answer, q.choices, q.multi);
   }
-  if (!Object.keys(picks).length) return mine;
-  return { picks: { ...picks, ...mine?.picks }, done: mine?.done ?? Object.keys(picks) };
+  const draft = Object.keys(picks).length ? { ...mine, picks, done: mine?.done ?? Object.keys(picks) } : mine;
+  return { ...(draft ? { draft } : {}), kept, unsaved };
 }
 
 /** Hermes compares delivered interim text without regard to whitespace. */
@@ -2647,8 +2670,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       return touchChat(state, bot, (c0) => {
         const c = reasked(c0, "clarify", ev.request_id);
         const kept = c0.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ev.request_id);
-        const saved = savedDraft(ev, kept?.draft);
-        const saves = { ...(ev.qid ? { qid: ev.qid } : {}), ...(ev.saves ? { saves: ev.saves } : {}), ...(saved ? { draft: saved } : {}),
+        const saves = { ...(ev.qid ? { qid: ev.qid } : {}), ...(ev.saves ? { saves: ev.saves, ...keptPicks(ev, kept) } : kept?.draft ? { draft: kept.draft } : {}),
           ...(ev.left_s === undefined ? {} : { until: now + ev.left_s * 1000 }) };
         if (c.items.some((i) => i.kind === "clarify" && i.request_id === ev.request_id))
           return kept && ev.saves && kept.answer === undefined ? withItems(c, c.items.map((i) => (i === kept ? { ...i, ...saves } : i))) : c;
@@ -2692,6 +2714,11 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         return withItems(patchTurn(c, (t) => ({ ...t, ...waitingStatus("secure") })), items);
       });
     }
+    case "clarify.saved": {
+      const it = state.chats[bot]?.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ev.request_id);
+      const q = it && askQuestions(it).find((x) => x.id === ev.question_id);
+      return q ? reduce(state, { type: "clarify.kept", bot, request_id: ev.request_id, key: q.key, answer: ev.answer, rev: ev.rev }) : state;
+    }
     case "prompt.expired":
       if (ev.answers) {
         const went = Object.values(ev.answers);
@@ -2703,7 +2730,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           c,
           c.items.map((i) => {
             if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved) return { ...i, expired: ev.reason };
-            if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined) return { ...i, expired: ev.reason };
+            if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined)
+              return { ...i, expired: ev.reason, ...(ev.got ? { got: ev.got } : {}) };
             if (i.kind === "secure" && i.request_id === ev.request_id && !i.outcome) return { ...i, expired: ev.reason };
             return i;
           }),
@@ -2899,7 +2927,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
 /** Bridge events that reset the stall clock here. Text and thinking chunks do it in their own update. */
 const LIVE_EVENTS = new Set<string>([
   "turn.start", "status", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill",
-  "progress", "message", "approval.request", "clarify.request", "secure.request", "prompt.expired", "plan", "command.output", "steer.leftover",
+  "progress", "message", "approval.request", "clarify.request", "clarify.saved", "secure.request", "prompt.expired", "plan", "command.output", "steer.leftover",
 ]);
 
 /** The chat on screen has seen its last end: no done mark on its row (opening a chat clears its mark). */
@@ -3255,6 +3283,25 @@ function reduceAction(state: AppState, a: Action): AppState {
           c.items.map((i) => (i.kind === "clarify" && i.request_id === a.request_id && i.answer === undefined ? { ...i, draft: a.draft } : i)),
         ),
       );
+    case "clarify.kept":
+      return touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => {
+        const was = i.kind === "clarify" && i.request_id === a.request_id ? i.kept?.[a.key] : undefined;
+        if (i.kind !== "clarify" || i.request_id !== a.request_id || a.rev < (was?.rev ?? 0)) return i;
+        const q = askQuestions(i).find((x) => x.key === a.key);
+        if (!q) return i;
+        const here = answerIn(i.draft, q);
+        // a pick the person made here and that is on its way stays: its own save says how it went
+        const stays = i.draft?.typing === a.key || (here !== (was?.answer ?? null) && !a.refused && !i.unsaved?.includes(a.key));
+        return {
+          ...i,
+          kept: { ...i.kept, [a.key]: { answer: a.answer, rev: a.rev } },
+          unsaved: i.unsaved?.filter((k) => k !== a.key),
+          ...(stays || here === a.answer ? {} : { draft: { ...i.draft, done: i.draft?.done ?? [], picks: { ...i.draft?.picks, [a.key]: pickOf(a.answer, q.choices, q.multi) } } }),
+        };
+      })));
+    case "clarify.unsaved":
+      return touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) =>
+        i.kind === "clarify" && i.request_id === a.request_id && !i.unsaved?.includes(a.key) ? { ...i, unsaved: [...(i.unsaved ?? []), a.key] } : i)));
     case "clarify.late":
       return touchChat(state, a.bot, (c) =>
         withItems(c, c.items.map((i) => (i.kind === "clarify" && i.request_id === a.request_id ? { ...i, late: true } : i))));
@@ -4005,11 +4052,16 @@ const givenOfTotal = (answers: ClarifyAnswers) => {
   return tr("card.givenOfTotal", { given: String(all.filter((v) => v !== null).length), n: String(all.length) });
 };
 
-/** The message a late answer goes as: each question that has one, with the answer. "" when there is none. What was typed
- *  for a question that seems to ask for a secret never goes into a message. */
+/** Whether the time of an ask ran out: Hermes said so, or its end passed while the link was down. */
+export const ranOut = (it: ClarifyItem, open: boolean, nowMs: number) =>
+  it.expired ? it.expired === "timeout" : !open && it.answer === undefined && it.until !== undefined && nowMs >= it.until;
+
+/** The message a late answer goes as: each question that has one the bot did not get, with the answer. "" when there is
+ *  none. What was typed for a question that seems to ask for a secret never goes into a message. */
 export function lateMessage(it: ClarifyItem): string {
   const rows = askQuestions(it).flatMap((q) => {
     const p = it.draft?.picks[q.key];
+    if (q.id !== undefined && it.got && answerIn(it.draft, q) === (it.got[q.id] ?? null)) return [];
     const all = asksSecret(q.question) || !p ? [] : [...p.chosen.map(plainChoice), ...(p.other.trim() ? [p.other.trim()] : [])];
     return all.length ? [`- ${q.question.trim()}\n  → ${all.join(", ")}`] : [];
   });
@@ -5215,21 +5267,45 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const openAsk = (b: string, requestId: string) =>
     state.chats[b]?.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === requestId);
+  const saveOut = new Set<string>();
+  /** Hands one pick to the bridge with the revision this page knows. Another page's newer one comes back instead. */
+  const putPick = async (b: string, requestId: string, id: string) => {
+    const key = `${b}\u0000${requestId}\u0000${id}`;
+    if (saveOut.has(key)) return; // the one on its way looks again when it is back
+    saveOut.add(key);
+    let at: AskQ | undefined;
+    try {
+      for (;;) {
+        const it = openAsk(b, requestId);
+        at = it && askQuestions(it).find((q) => q.id === id);
+        if (!it || !at || it.sending || it.answer !== undefined || it.expired || it.draft?.typing === at.key) return;
+        const answer = answerIn(it.draft, at);
+        const known = it.kept?.[at.key];
+        if (answer === (known?.answer ?? null)) return;
+        const r = await bridge.request("clarify.save", { ...chatTarget(b, botNames(state)), request_id: requestId, question_id: id, answer, rev: known?.rev ?? 0 },
+          { immediate: true, timeoutMs: 15_000 });
+        dispatch({ type: "clarify.kept", bot: b, request_id: requestId, key: at.key, answer: r.saved ? answer : r.answer ?? null, rev: r.rev, refused: !r.saved });
+        if (!r.saved) return;
+      }
+    } catch {
+      if (at) dispatch({ type: "clarify.unsaved", bot: b, request_id: requestId, key: at.key });
+    } finally {
+      saveOut.delete(key);
+    }
+  };
+  /** Only what the person just changed here: a page never sends its picks by itself. */
   const savePicks = (b: string, requestId: string, before: ClarifyDraft | undefined) => {
     const it = openAsk(b, requestId);
     if (!it?.saves || it.answer !== undefined) return;
     for (const q of askQuestions(it)) {
       const { id } = q;
-      const now = (d?: ClarifyDraft) => answerOf(d?.picks[q.key] ?? { chosen: [], other: "" }, q.multi);
-      if (id === undefined || asksSecret(q.question) || now(it.draft) === now(before)) continue;
+      if (id === undefined || asksSecret(q.question) || it.draft?.typing === q.key) continue;
+      if (answerIn(it.draft, q) === answerIn(before, q) && before?.typing !== q.key) continue;
       const key = `${b}\u0000${requestId}\u0000${id}`;
       clearTimeout(saveTimers.get(key));
       saveTimers.set(key, setTimeout(() => {
         saveTimers.delete(key);
-        const at = openAsk(b, requestId);
-        if (!at || at.sending || at.answer !== undefined || at.expired) return;
-        void bridge.request("clarify.save", { ...chatTarget(b, botNames(state)), request_id: requestId, question_id: id, answer: now(at.draft) },
-          { immediate: true, timeoutMs: 15_000 }).catch(() => {});
+        void putPick(b, requestId, id);
       }, SAVE_PICK_MS));
     }
   };
@@ -5951,8 +6027,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         // a thread's turn started: a message held for it while it was on its way (a split thread) is steered in now
         if (ev.event === "turn.start" && ev.session) steerNext(folderKey(ev.bot, ev.session));
-        // asked again (the link is back): picks made here meanwhile are saved now
-        if (ev.event === "clarify.request" && ev.saves) savePicks(ev.session ? folderKey(ev.bot, ev.session) : ev.bot, ev.request_id, savedDraft(ev));
         // a removed thread's late events (its turn's end) leave no blank chat behind
         if (ev.session && goneThreads.has(folderKey(ev.bot, ev.session))) dispatch({ type: "chat.forget", bot: folderKey(ev.bot, ev.session) });
         for (const l of [...bridgeListeners]) l(ev);
@@ -6361,7 +6435,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async answerLate(requestId, bot) {
       const it = openAsk(bot, requestId);
-      const text = it?.expired === "timeout" && !it.late && !bot.startsWith("agent:") ? lateMessage(it) : "";
+      const text = it && ranOut(it, askOpen(state.chats[bot]?.items ?? [], it), now()) && !it.late && !bot.startsWith("agent:") ? lateMessage(it) : "";
       if (!text) return;
       dispatch({ type: "clarify.late", bot, request_id: requestId }); // before the send: a second press sends nothing
       const route = chatRoute(bot);

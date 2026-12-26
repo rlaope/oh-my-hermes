@@ -111,6 +111,16 @@ describe("an answer after the time ran out", () => {
     expect(card().answer).toBeUndefined();
   });
 
+  it("leaves out what the bot already got, unless it was changed", async () => {
+    const h = await open();
+    h.emit(ask);
+    h.emit({ event: "prompt.expired", bot: "kami", request_id: "srq-1", reason: "timeout", got: { q0: "Users (Recommended)", q1: "all" } });
+    h.emit({ event: "turn.end", bot: "kami", outcome: "done" } as BridgeEvent);
+    h.store.actions.draftClarify("srq-1", { picks, done: [] }, "kami");
+    await h.store.actions.answerLate("srq-1", "kami");
+    expect(h.sent).toEqual(["My answers to your questions:\n- Anything to leave out?\n  → the beta"]);
+  });
+
   it("is not offered with nothing to say, or for a question the bot took back", async () => {
     const none = await late("timeout", { ...picks, q0: { chosen: [], other: "" }, q1: { chosen: [], other: " " } });
     await none.store.actions.answerLate("srq-1", "kami");
@@ -127,23 +137,36 @@ describe("picks of an open question", () => {
   afterEach(() => void vi.useRealTimers());
   const saves = { saves: "timeout" as const, left_s: 90 };
   const pick = (chosen: string[], other = "") => ({ chosen, other });
+  const to = { bot: "kami", request_id: "srq-1" };
+  /** The bridge's side of clarify.save, as in op_clarify_save. */
+  const keeper = () => {
+    const at: Record<string, { answer: string | null; rev: number }> = {};
+    const of = (q: string) => (at[q] ??= { answer: null, rev: 0 });
+    const answer = (op: string, p: Record<string, unknown>) => {
+      if (op !== "clarify.save") return {};
+      const it = of(p.question_id as string);
+      if (p.rev !== it.rev) return { saved: false, ...it };
+      Object.assign(it, { answer: p.answer, rev: it.rev + 1 });
+      return { saved: true, rev: it.rev };
+    };
+    return { of, answer };
+  };
 
   it("are handed to the bridge a moment after a change, only what changed, and not once Submit is out", async () => {
-    const { store, emit, calls } = await open();
+    const { store, emit, calls } = await open(keeper().answer);
     emit({ ...ASK, ...saves } as BridgeEvent);
     const draft = (picks: Record<string, { chosen: string[]; other: string }>) => store.actions.draftClarify("srq-1", { picks, done: [] }, "kami");
     draft({ q0: pick(["Users"]) });
     for (const other of ["t", "th", "the beta"]) draft({ q0: pick(["Users"]), q1: pick([], other) });
     expect(calls).toEqual([]);
-    vi.advanceTimersByTime(500);
-    const to = { bot: "kami", request_id: "srq-1" };
+    await vi.advanceTimersByTimeAsync(500);
     expect(calls).toEqual([
-      { op: "clarify.save", params: { ...to, question_id: "q0", answer: "Users" } },
-      { op: "clarify.save", params: { ...to, question_id: "q1", answer: "the beta" } },
+      { op: "clarify.save", params: { ...to, question_id: "q0", answer: "Users", rev: 0 } },
+      { op: "clarify.save", params: { ...to, question_id: "q1", answer: "the beta", rev: 0 } },
     ]);
     draft({ q0: pick([]), q1: pick([], "the beta") });
-    vi.advanceTimersByTime(500);
-    expect(calls.slice(2)).toEqual([{ op: "clarify.save", params: { ...to, question_id: "q0", answer: null } }]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls.slice(2)).toEqual([{ op: "clarify.save", params: { ...to, question_id: "q0", answer: null, rev: 1 } }]);
     draft({ q0: pick(["Team"]), q1: pick([], "the beta") });
     await store.actions.respondClarify("srq-1", { q0: "Team", q1: "the beta" }, "kami");
     vi.advanceTimersByTime(500);
@@ -163,17 +186,86 @@ describe("picks of an open question", () => {
     }
   });
 
-  it("come back when the chat is read again, under what the page already has, which is then saved", async () => {
-    const { store, emit, calls, card } = await open();
-    const again = { ...ASK, ...saves, answers: { q0: "Users", q1: "the beta" } } as BridgeEvent;
+  it("come back when the chat is read again; one that did not get through stays, says so, and is not sent by itself", async () => {
+    let up = true;
+    const k = keeper();
+    const { store, emit, calls, card } = await open((op, p) => {
+      if (!up) throw new Error("the link is down");
+      return k.answer(op, p);
+    });
+    const again = { ...ASK, ...saves, answers: { q0: "Users", q1: "the beta" }, revs: { q0: 1, q1: 1 } } as BridgeEvent;
+    Object.assign(k.of("q0"), { answer: "Users", rev: 1 });
     emit(again); // a fresh page
     expect(card().until).toBe(T0 + 90_000);
     expect(card().draft).toEqual({ picks: { q0: pick(["Users"]), q1: pick([], "the beta") }, done: ["q0", "q1"] });
+    up = false;
     store.actions.draftClarify("srq-1", { picks: { ...card().draft!.picks, q0: pick(["Team"]) }, done: [] }, "kami");
-    emit(again); // the link was gone before that change was saved
+    await vi.advanceTimersByTimeAsync(500);
+    expect(card().unsaved).toEqual(["q0"]);
+    up = true;
+    emit(again);
+    await vi.advanceTimersByTimeAsync(500);
     expect(card().draft!.picks).toEqual({ q0: pick(["Team"]), q1: pick([], "the beta") });
-    vi.advanceTimersByTime(500);
-    expect(calls).toEqual([{ op: "clarify.save", params: { bot: "kami", request_id: "srq-1", question_id: "q0", answer: "Team" } }]);
+    expect([card().unsaved, calls.length]).toEqual([["q0"], 1]);
+    // the next change there goes, on top of what the bridge has
+    store.actions.draftClarify("srq-1", { picks: { ...card().draft!.picks, q0: pick([]) }, done: [] }, "kami");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls[1].params).toMatchObject({ question_id: "q0", answer: null, rev: 1 });
+    expect(card().unsaved).toEqual([]);
+  });
+
+  it("changed on another page are shown here, a taken-back one too, whether this page was told or slept", async () => {
+    const k = keeper();
+    const { store, emit, calls, card } = await open(k.answer);
+    emit({ ...ASK, ...saves } as BridgeEvent);
+    const draft = (picks: Record<string, { chosen: string[]; other: string }>) => store.actions.draftClarify("srq-1", { picks: { ...card().draft?.picks, ...picks }, done: [] }, "kami");
+    draft({ q0: pick(["Users"]) });
+    draft({ q1: pick([], "the beta") });
+    await vi.advanceTimersByTimeAsync(500);
+    emit({ event: "clarify.saved", ...to, question_id: "q0", answer: "Team", rev: 2 });
+    emit({ event: "clarify.saved", ...to, question_id: "q0", answer: "Users", rev: 1 }); // its own, late
+    expect(card().draft!.picks.q0).toEqual(pick(["Team"]));
+    // the page sleeps; the other one takes q1 back
+    emit({ ...ASK, ...saves, answers: { q0: "Team" }, revs: { q0: 2, q1: 2 } } as BridgeEvent);
+    expect(card().draft!.picks).toEqual({ q0: pick(["Team"]), q1: pick([]) });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls).toHaveLength(2);
+    // a change made on an old view is refused, and the newer pick is shown
+    Object.assign(k.of("q0"), { answer: "Users", rev: 5 });
+    draft({ q0: pick([]) });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(card().draft!.picks.q0).toEqual(pick(["Users"]));
+    expect(card().kept!.q0).toEqual({ answer: "Users", rev: 5 });
+  });
+
+  it("changed again while a save is out: the last one gets there, and nothing jumps back", async () => {
+    const k = keeper();
+    let let1 = () => {};
+    const { store, emit, calls, card } = await open((op, p) => (calls.length === 1 ? new Promise((r) => (let1 = () => r(k.answer(op, p)))) : k.answer(op, p)));
+    emit({ ...ASK, ...saves } as BridgeEvent);
+    for (const c of ["Users", "Team"]) {
+      store.actions.draftClarify("srq-1", { picks: { q0: pick([c]) }, done: [] }, "kami");
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    expect(calls).toHaveLength(1);
+    let1();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.map((c) => [c.params.answer, c.params.rev])).toEqual([["Users", 0], ["Team", 1]]);
+    expect([card().draft!.picks.q0, k.of("q0").answer]).toEqual([pick(["Team"]), "Team"]);
+  });
+
+  it("typed text is saved only once the person left its field", async () => {
+    const { store, emit, calls, card } = await open(keeper().answer);
+    emit({ ...ASK, ...saves } as BridgeEvent);
+    const typed = (other: string, typing?: string) => store.actions.draftClarify("srq-1", { picks: { q1: pick([], other) }, done: [], typing }, "kami");
+    typed("the b", "q1");
+    await vi.advanceTimersByTimeAsync(5000);
+    emit({ ...ASK, ...saves } as BridgeEvent); // another page opened the chat
+    expect([calls, card().draft!.picks.q1.other]).toEqual([[], "the b"]);
+    typed("the beta", "q1");
+    typed("the beta");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls.map((c) => c.params.answer)).toEqual(["the beta"]);
   });
 
   it("of a single question use its own id at the bridge", async () => {
@@ -181,7 +273,7 @@ describe("picks of an open question", () => {
     emit({ event: "clarify.request", bot: "kami", request_id: "srq-1", question: "Sections?", choices: ["Fixes", "Thanks"], multi_select: true, qid: "q0", saves: "timeout", answers: { q0: '["Fixes"]' } });
     expect(card().draft!.picks).toEqual({ q: pick(["Fixes"]) });
     store.actions.draftClarify("srq-1", { picks: { q: pick(["Fixes", "Thanks"]) }, done: [] }, "kami");
-    vi.advanceTimersByTime(500);
+    await vi.advanceTimersByTimeAsync(500);
     expect(calls[0].params).toMatchObject({ question_id: "q0", answer: '["Fixes","Thanks"]' });
   });
 });

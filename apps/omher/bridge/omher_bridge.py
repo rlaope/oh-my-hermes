@@ -19648,7 +19648,11 @@ class Interview:
         self.handing: dict[str, str | None] = {}  # the pick on its way to Hermes that is not a Submit of the person
         self.locked: dict[str, str | None] = {}
         self.held: dict[str, str] = {}
+        self.revs: dict[str, int] = {}  # per question: how often its pick changed; a save based on an older one is refused
         self.lock = asyncio.Lock()  # one change at a time: two at once could each take the other's question for open
+
+    def answer(self, qid: str) -> str | None:
+        return self.held[qid] if qid in self.held else self.locked.get(qid)
 
     def order(self) -> list[str]:
         """Every question, the locked ones first: the lock that leaves none open ends the ask."""
@@ -21644,7 +21648,9 @@ class Bridge:
                 iv = self._interviews.get((conn.name, rid))
                 # resolved while this bridge's own last pick was on its way: that pick did it
                 went = {**iv.locked, **iv.handing} if reason == "resolved" and iv is not None and iv.handing else {}
-                more = {"answers": went} if went and iv is not None and all(q in went for q in iv.qids) else {}
+                more: dict[str, Any] = {"answers": went} if went and iv is not None and all(q in went for q in iv.qids) else {}
+                if reason == "timeout" and iv is not None:  # what Hermes had is what the bot got
+                    more["got"] = {q: a for q, a in iv.locked.items() if a is not None}
                 self._forget_picks(conn.name, rid)
                 await self._emit_expired(conn, rid, {"timeout": "timeout", "resolved": "resolved"}.get(reason, "cancelled"), chat, **more)
         elif typ == "btw.complete":
@@ -21882,6 +21888,8 @@ class Bridge:
         if iv.until is not None:
             fields["left_s"] = round(max(0.0, iv.until - self.clock()), 1)
         if self._interviews.get(key) is iv:
+            if iv.revs:
+                fields["revs"] = dict(iv.revs)
             fields["saves"] = "submit" if iv.until is None else "timeout"
         await self._chat_emit(conn, chat, "clarify.request", **fields, **self._timeout(conn, rid, params, chat))
 
@@ -21939,8 +21947,9 @@ class Bridge:
         if t.batches.pop(rid, None) is not None:  # else its request.cancel closed the card meanwhile
             t.prompt_replay.pop(("batch", rid), None)
             if status == "expired":
-                await self._emit_expired(conn, rid, "timeout" if iv.until is not None
-                                         and self.clock() >= iv.until - INTERVIEW_LEAD else "cancelled", chat)
+                late = iv.until is not None and self.clock() >= iv.until - INTERVIEW_LEAD
+                await self._emit_expired(conn, rid, "timeout" if late else "cancelled", chat,
+                                         **({"got": {q: a for q, a in went.items() if a is not None}} if late else {}))
             elif not submit:
                 await self._emit_expired(conn, rid, "resolved", chat, answers=went)
         t.asked.pop(rid, None)
@@ -23529,10 +23538,13 @@ class Bridge:
 
     async def op_clarify_save(self, p) -> dict:
         """Keep one picked answer of an open interview before Submit (``answer`` null: taken back). It never submits:
-        the last open question's answer waits in this bridge, until just before Hermes stops waiting."""
-        rid, qid, answer = p.get("request_id"), p.get("question_id"), p.get("answer")
-        if not isinstance(rid, str) or not rid or not isinstance(qid, str) or not (answer is None or isinstance(answer, str)):
-            raise BridgeError("bad_request", "need request_id, question_id and an answer (text or null)")
+        the last open question's answer waits in this bridge, until just before Hermes stops waiting. ``rev`` is the
+        revision of the pick the page showed. Another page changed it since: nothing is kept, and the reply is that newer
+        pick. Every page is told of a kept one."""
+        rid, qid, answer, rev = p.get("request_id"), p.get("question_id"), p.get("answer"), p.get("rev")
+        if (not isinstance(rid, str) or not rid or not isinstance(qid, str) or not (answer is None or isinstance(answer, str))
+                or type(rev) is not int):
+            raise BridgeError("bad_request", "need request_id, question_id, rev and an answer (text or null)")
         conn = await self._conn(p.get("bot"))
         _main, chat = await self._target(conn, p)
         t, iv = chat or conn, self._interviews.get((conn.name, rid))
@@ -23545,16 +23557,20 @@ class Bridge:
         async with iv.lock:
             if rid not in t.batches:
                 raise BridgeError("already_resolved", "This request is no longer pending.")
-            if qid not in iv.locked:
-                last = all(q in iv.locked for q in iv.qids if q != qid)
-                if answer is None:
-                    iv.held.pop(qid, None)
-                    return {}
-                if iv.until is None or (last and self.clock() < iv.until - INTERVIEW_LEAD):
-                    iv.held[qid] = answer
-                    return {}
-            await self._lock_answer(conn, chat, rid, iv, qid, answer)
-        return {}
+            now = iv.revs.get(qid, 0)
+            if rev != now:
+                return {"saved": False, "rev": now, "answer": iv.answer(qid)}
+            last = all(q in iv.locked for q in iv.qids if q != qid)
+            if qid not in iv.locked and answer is None:
+                iv.held.pop(qid, None)
+            elif qid not in iv.locked and (iv.until is None or (last and self.clock() < iv.until - INTERVIEW_LEAD)):
+                iv.held[qid] = answer
+            else:
+                await self._lock_answer(conn, chat, rid, iv, qid, answer)
+            iv.revs[qid] = now + 1
+            if rid in t.batches:  # else that lock ended the ask, and the page was told what went
+                await self._chat_emit(conn, chat, "clarify.saved", request_id=rid, question_id=qid, answer=answer, rev=now + 1)
+        return {"saved": True, "rev": now + 1}
 
     # ------------------------------------------------------------ secure prompts (rule 121)
 

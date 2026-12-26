@@ -2356,9 +2356,14 @@ const OPS = {
     if (!wait || wait.bot !== b.name || wait.kind !== "clarify") throw new OpError("already_resolved", "This request is no longer pending.");
     const card = asked.get(p.request_id);
     if (!(wait.qids ?? ["q0"]).includes(p.question_id)) throw new OpError("bad_request", "no such question");
+    if (!Number.isInteger(p.rev)) throw new OpError("bad_request", "need rev");
+    const rev = card.revs?.[p.question_id] ?? 0;
+    if (p.rev !== rev) return { saved: false, rev, answer: card.answers?.[p.question_id] ?? null };
     card.answers = { ...card.answers, [p.question_id]: p.answer };
     if (p.answer === null) delete card.answers[p.question_id];
-    return {};
+    card.revs = { ...card.revs, [p.question_id]: rev + 1 };
+    ev(b.name, "clarify.saved", { request_id: p.request_id, question_id: p.question_id, answer: p.answer, rev: rev + 1 });
+    return { saved: true, rev: rev + 1 };
   },
   "device.declare": (p) => {
     deviceDeclarations.push({ bot: p.bot ?? null, device: p.device ?? null });
@@ -4962,7 +4967,7 @@ function expireLater(bot, request_id, timeout) {
     pending.delete(request_id);
     // every question has a kept pick: the bridge hands the last one over, which Hermes takes as Submit
     const went = !!qids && qids.every((q) => q in answers);
-    ev(bot, "prompt.expired", { request_id, ...(went ? { reason: "resolved", answers } : { reason: "timeout" }) });
+    ev(bot, "prompt.expired", { request_id, ...(went ? { reason: "resolved", answers } : { reason: "timeout", ...(qids ? { got: answers } : {}) }) });
     say(bot, went ? "Thanks, that is all I need." : "No answer, so I left it as it was.");
     endTurn(bot, "done");
   }, timeout);

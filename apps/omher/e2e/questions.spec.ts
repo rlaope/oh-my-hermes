@@ -36,10 +36,11 @@ test("picks are saved as they are made and are back after a reload", async ({ pa
   await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
   const card = page.getByTestId("timeline").getByTestId("card-interview");
   await expect(card.getByTestId("ask-left")).toHaveText(/^1:[23]\d left$/);
-  await expect(card.getByTestId("ask-end")).toContainText("Your answers so far go to the bot when time runs out.");
+  await expect(card.getByTestId("ask-end")).toContainText("Answers you picked or finished typing go to the bot when time runs out.");
   await card.getByText("Developers", { exact: true }).click();
   await card.getByText("Fixes", { exact: true }).click();
   await card.locator("input:not([type=radio]):not([type=checkbox])").last().fill("the beta notes");
+  await page.keyboard.press("Tab");
   await expect.poll(() => sent.map((m) => [m.op, m.question_id, m.answer])).toEqual([
     ["clarify.save", "q1", "Developers"], ["clarify.save", "q2", '["Fixes"]'], ["clarify.save", "q3", "the beta notes"],
   ]);
@@ -80,6 +81,72 @@ test("nothing answered is sent only as Skip all", async ({ page }) => {
   expect(sent.filter((m) => m.op === "clarify.respond")).toHaveLength(1);
 });
 
+test("two pages: the newer pick counts, also for a page that was offline, and no page sends by itself", async ({ browser }) => {
+  const a = await browser.newPage(), b = await browser.newPage();
+  const link: { up: boolean; close: (() => void)[] } = { up: true, close: [] };
+  await a.routeWebSocket(`ws://127.0.0.1:${MOCK}/**`, (ws) => {
+    if (!link.up) return void ws.close();
+    ws.connectToServer();
+    link.close.push(() => void ws.close());
+  });
+  await a.goto("/");
+  await expect(a.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
+  const card = (p: Page) => p.getByTestId("timeline").getByTestId("card-interview");
+  const on = (p: Page, role: "radio" | "checkbox", name: string) => card(p).getByRole(role, { name });
+  await on(a, "radio", "Users").click();
+  await on(a, "checkbox", "Fixes").click();
+  await b.goto("/");
+  await expect(on(b, "radio", "Users")).toBeChecked();
+  await on(b, "checkbox", "Highlights").click();
+  await expect(on(a, "checkbox", "Highlights")).toBeChecked(); // told at once
+  link.up = false;
+  link.close.forEach((f) => f());
+  await on(b, "radio", "Developers").click();
+  await on(b, "checkbox", "Fixes").click(); // taken back
+  await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save").length).toBe(5);
+  await expect(card(a)).toHaveCount(0); // nothing can be picked while the link is down
+  link.up = true;
+  await expect(on(a, "radio", "Developers")).toBeChecked({ timeout: 20_000 });
+  await expect(on(a, "checkbox", "Fixes")).not.toBeChecked();
+  await a.waitForTimeout(800);
+  await b.reload();
+  await expect(on(b, "radio", "Developers")).toBeChecked();
+  await expect(on(b, "checkbox", "Fixes")).not.toBeChecked();
+  expect((await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save")).toHaveLength(5);
+  await a.close();
+  await b.close();
+});
+
+test("half-typed text is not sent when time runs out: the field opens again with it, and only new answers go", async ({ page }) => {
+  const sent: any[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", (f) => {
+    const m = JSON.parse(String(f.payload));
+    if (/^(clarify\.|chat\.send)/.test(m.op)) sent.push(m);
+  }));
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 5_000 });
+  const timeline = page.getByTestId("timeline");
+  const card = timeline.getByTestId("card-interview");
+  await card.getByText("Developers", { exact: true }).click();
+  const field = card.locator("input:not([type=radio]):not([type=checkbox])").last();
+  await field.click();
+  await page.keyboard.type("the be");
+  const form = timeline.getByTestId("card-late-form");
+  await expect(form).toBeVisible({ timeout: 10_000 });
+  await page.keyboard.type("ta"); // the cursor is where it was
+  await expect(form.locator("input:not([type=radio]):not([type=checkbox])").last()).toHaveValue("the beta");
+  expect(sent.map((m) => [m.op, m.answer])).toEqual([["clarify.save", "Developers"]]);
+  await expect(timeline.getByTestId("card-line")).toContainText("the bot got 1 of 3 answers");
+  await expect(timeline.getByTestId("card-got").locator("li")).toHaveText([/→ Developers$/, /→ no answer$/, /→ no answer$/]);
+  if (process.env.QUESTION_SHOTS) await page.screenshot({ path: `${process.env.QUESTION_SHOTS}/late-got-some.png` });
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  await form.getByRole("button", { name: "Send as a message" }).click();
+  await expect.poll(() => sent.at(-1)?.op).toBe("chat.send");
+  expect(sent.at(-1).text).toMatch(/^My answers to your questions:\n- .+\n  → the beta$/);
+});
+
 test("with every answer picked the time ending is a Submit: answered, and nothing left to send again", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
@@ -89,6 +156,7 @@ test("with every answer picked the time ending is a Submit: answered, and nothin
   await card.getByText("Developers", { exact: true }).click();
   await card.getByText("Fixes", { exact: true }).click();
   await card.locator("input:not([type=radio]):not([type=checkbox])").last().fill("the beta notes");
+  await page.keyboard.press("Tab");
   await expect(card).toHaveCount(0, { timeout: 10_000 });
   await expect(timeline.getByTestId("card-line")).toContainText("the beta notes");
   await expect(timeline.getByTestId("card-late")).toHaveCount(0);
@@ -127,7 +195,7 @@ test("after the time ran out the answers can still go, as a message and only on 
   await expect(timeline.getByTestId("card-line")).toContainText("Time ran out · answered later as a message");
   await expect(late).toHaveCount(0);
   await expect.poll(() => sent.map((m) => m.op)).toEqual(["chat.send"]);
-  expect(sent[0].text).toMatch(/^My answers to your questions:\n- .+\n  → Developers\n- .+\n  → the beta notes$/);
+  expect(sent[0].text).toMatch(/^My answers to your questions:\n- .+\n  → the beta notes$/);
   await expect(page.getByTestId("bubble-user").last()).toContainText("the beta notes");
 });
 

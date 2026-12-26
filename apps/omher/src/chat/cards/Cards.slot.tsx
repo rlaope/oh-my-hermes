@@ -10,7 +10,7 @@ import { useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardE
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, ApprovalJob, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
 import { jobNames } from "../../lib/notify";
-import { approvalTitle, approvalTool, askOpen, keptJobs, lateMessage, terminalPreview, useStore, type ApprovalItem, type ClarifyItem } from "../../state/store";
+import { approvalTitle, approvalTool, askOpen, keptJobs, lateMessage, ranOut, terminalPreview, useStore, type ApprovalItem, type ClarifyItem } from "../../state/store";
 import { answerOf, EMPTY, pickOf, pickText, type Pick } from "./answers";
 import { useAskGate } from "./askGate";
 import { clock, EXPIRED_LABEL, Line, useFocusRequest, useLeft } from "./cardParts";
@@ -306,7 +306,8 @@ export function QuestionInput({
   q: ClarifyQuestion;
   pick: Pick;
   disabled: boolean;
-  onChange: (p: Pick) => void;
+  /** `typing`: the person is in a text field, so what stands there is not an answer yet. */
+  onChange: (p: Pick, typing?: boolean) => void;
   index: number;
   onPickOne?: (c: string) => void;
   onSubmitOther?: () => void;
@@ -319,6 +320,17 @@ export function QuestionInput({
   const multi = !!q.multi_select && choices.length > 0;
   const [otherOpen, setOtherOpen] = useState(false);
   const otherRef = useRef<HTMLInputElement>(null);
+  // text counts when the person leaves its field, not when another window comes to the front
+  const typed = useRef(false);
+  const type = (p: Pick) => {
+    typed.current = true;
+    onChange(p, true);
+  };
+  const leave = (field: HTMLInputElement) => {
+    if (!typed.current || document.activeElement === field) return;
+    typed.current = false;
+    onChange(pick);
+  };
   const toggle = (c: string) => {
     if (onPickOne && !multi) return onPickOne(c);
     const on = pick.chosen.includes(c);
@@ -346,7 +358,8 @@ export function QuestionInput({
         disabled={disabled}
         placeholder={t("card.answerOpt")}
         aria-label={t("card.answerN", { n: index + 1 })}
-        onChange={(e) => onChange({ chosen: [], other: e.target.value })}
+        onChange={(e) => type({ chosen: [], other: e.target.value })}
+        onBlur={(e) => leave(e.currentTarget)}
       />
     );
   }
@@ -416,8 +429,9 @@ export function QuestionInput({
           autoFocus={otherOpen && !pick.other}
           placeholder={multi ? t("card.otherMulti") : t("card.otherOne")}
           aria-label={t("card.otherN", { n: index + 1 })}
-          onChange={(e) => onChange({ chosen: multi ? pick.chosen : [], other: e.target.value })}
-          onBlur={() => {
+          onChange={(e) => type({ chosen: multi ? pick.chosen : [], other: e.target.value })}
+          onBlur={(e) => {
+            leave(e.currentTarget);
             if (!pick.other.trim()) setOtherOpen(false);
           }}
           onKeyDown={(e) => {
@@ -492,7 +506,7 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
               index={i}
               pick={picks[q.qid] ?? EMPTY}
               disabled={busy}
-              onChange={(p) => s.draftClarify(item.request_id, { ...draft, picks: { ...picks, [q.qid]: p } }, bot)}
+              onChange={(p, typing) => s.draftClarify(item.request_id, { ...draft, picks: { ...picks, [q.qid]: p }, typing: typing ? q.qid : undefined }, bot)}
             />
           </li>
         ))}
@@ -536,7 +550,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   // the pick lives on the ask in the store: the Needs-you panel shows the same one
   const draft = item.draft ?? { picks: {}, done: [] };
   const pick = draft.picks.q ?? EMPTY;
-  const setPick = (p: Pick) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, q: p } }, bot);
+  const setPick = (p: Pick, typing?: boolean) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, q: p }, typing: typing ? "q" : undefined }, bot);
   const keys = useRef<QuestionKeys>(null);
   const ref = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -545,7 +559,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
 
   const detail = interview ? t("card.questions", { n: item.questions!.length }) : item.question;
   if (item.answer !== undefined) return <Folded bot={bot} item={item} />;
-  if (item.expired === "timeout" && !busy && !bot.startsWith("agent:")) return <TimedOut bot={bot} item={item} detail={detail} />;
+  if (!busy && !bot.startsWith("agent:") && ranOut(item, open, Date.now())) return <TimedOut bot={bot} item={item} detail={detail} />;
   if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />;
   if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" />;
   if (interview) return <Interview bot={bot} item={item} cardRef={formRef} />;
@@ -627,19 +641,45 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   );
 }
 
+const choicesOf = (q: { choices?: string[] | null }) => q.choices?.filter((c) => c.trim()) ?? [];
+const multiPick = (q: { choices?: string[] | null; multi_select?: boolean }) => !!q.multi_select && choicesOf(q).length > 0;
+
 /** A question whose time ran out. It can still be answered: the picks go to the bot as a message, only on a press. A
  *  question that seems to ask for a secret is not offered, as a message stays in the chat. */
 function TimedOut({ bot, item, detail }: { bot: string; item: ClarifyItem; detail: string }) {
   const s = useStore();
-  const [open, setOpen] = useState(false);
+  const draft = item.draft ?? { picks: {}, done: [] };
+  // time ran out while the person was typing: the field opens again at once, with the text and the cursor
+  const typing = useRef(draft.typing);
+  const [open, setOpen] = useState(!!typing.current);
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    if (open) form.current?.focus();
+    if (!open) return;
+    const field = form.current?.querySelector<HTMLInputElement>(`[data-qid="${CSS.escape(typing.current ?? "")}"] input.card-in`);
+    typing.current = undefined;
+    (field ?? form.current)?.focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
   }, [open]);
-  const draft = item.draft ?? { picks: {}, done: [] };
+  const got = item.got ?? {};
+  const all = item.questions ?? [{ qid: item.qid ?? "q", question: item.question }];
+  const some = all.some((q) => got[q.qid] !== undefined);
   const qs = (item.questions ?? [{ qid: "q", question: item.question, choices: item.choices, multi_select: item.multi }]).filter((q) => !asksSecret(q.question));
-  const line = <Line icon="–" text={t(item.late ? "card.lateSent" : EXPIRED_LABEL.timeout)} detail={detail} testid="card-line" />;
-  if (item.late || !qs.length) return line;
+  const line = (
+    <div role="status">
+      <Line icon="–" text={t(item.late ? "card.lateSent" : EXPIRED_LABEL.timeout)} testid="card-line"
+        detail={some ? t("card.botGot", { given: Object.keys(got).length, n: all.length }) : detail} />
+    </div>
+  );
+  const had = some && (
+    <ul className="card-got" data-testid="card-got">
+      {all.map((q) => (
+        <li key={q.qid}>
+          {q.question} → {got[q.qid] === undefined ? <span className="none">{t("card.noAnswer")}</span> : pickText(pickOf(got[q.qid], choicesOf(q), multiPick(q)))}
+        </li>
+      ))}
+    </ul>
+  );
+  if (item.late || !qs.length) return <>{line}{had}</>;
   return (
     <>
       <div className="card-late">
@@ -648,6 +688,7 @@ function TimedOut({ bot, item, detail }: { bot: string; item: ClarifyItem; detai
           {t(open ? "page.close" : "card.answerLate")}
         </button>
       </div>
+      {had}
       {open && (
         <form
           ref={form}
@@ -662,10 +703,14 @@ function TimedOut({ bot, item, detail }: { bot: string; item: ClarifyItem; detai
             void s.answerLate(item.request_id, bot);
           }}
         >
-          <div className="ask-end">{t("card.lateNote")}</div>
+          <div className="ask-end">
+            {t("card.lateNote")}
+            {some && ` ${t("card.lateOnly")}`}
+            {!item.got && item.saves === "timeout" && ` ${t("card.gotUnknown")}`}
+          </div>
           <ol className="iv-list">
             {qs.map((q, i) => (
-              <li key={q.qid} className="iv-q">
+              <li key={q.qid} className="iv-q" data-qid={q.qid}>
                 <div className="iv-text">
                   {qs.length > 1 && <span className="iv-n">{i + 1}</span>}
                   {q.question}
@@ -676,7 +721,7 @@ function TimedOut({ bot, item, detail }: { bot: string; item: ClarifyItem; detai
                   index={i}
                   pick={draft.picks[q.qid] ?? EMPTY}
                   disabled={false}
-                  onChange={(p) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, [q.qid]: p } }, bot)}
+                  onChange={(p, typing) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, [q.qid]: p }, typing: typing ? q.qid : undefined }, bot)}
                 />
               </li>
             ))}
@@ -777,6 +822,8 @@ function Answered({ item }: { item: ClarifyItem }) {
 export function AtEnd({ item }: { item: ClarifyItem }) {
   const left = useLeft(item.until, true);
   const kept = item.saves === "timeout" && (item.questions ?? [item]).some((q) => !asksSecret(q.question));
+  // what goes by itself is only what the bridge has: a pick that did not reach it is not promised
+  const lost = !!item.unsaved?.length;
   if (left === undefined && !kept) return null;
   return (
     <div className="ask-end" data-testid="ask-end">
@@ -786,7 +833,7 @@ export function AtEnd({ item }: { item: ClarifyItem }) {
         </span>
       )}
       {left !== undefined && kept && " · "}
-      {kept && t("card.atEnd")}
+      {kept && t(lost ? "card.notSaved" : "card.atEnd")}
     </div>
   );
 }

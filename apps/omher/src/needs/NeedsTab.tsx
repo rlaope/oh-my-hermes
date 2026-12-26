@@ -179,7 +179,7 @@ function NeedCard({ ask, bot, now, onError }: { ask: NeedAsk; bot: Bot; now: num
     setErr(e);
     onError(e);
   };
-  const save = (d: ClarifyDraft) => s.draftClarify(item.request_id, d, key);
+  const save = (d: ClarifyDraft, typing?: string) => s.draftClarify(item.request_id, { ...d, typing }, key);
   // one line answered: it folds, the next opens; the last one sends every answer
   const answerStep = (q: ClarifyQuestion, pick: ClarifyPick) => {
     if (busy) return;
@@ -256,13 +256,13 @@ function NeedCard({ ask, bot, now, onError }: { ask: NeedAsk; bot: Bot; now: num
             }
             return (
               <li key={q.qid} className="nd-open" data-testid="needs-open">
-                <Line q={q} index={i} pick={draft.picks[q.qid] ?? EMPTY} busy={busy} keys={keys} onPick={(p) => save({ ...draft, picks: { ...draft.picks, [q.qid]: p } })} onAnswer={(p) => answerStep(q, p)} />
+                <Line q={q} index={i} pick={draft.picks[q.qid] ?? EMPTY} busy={busy} keys={keys} onPick={(p, typing) => save({ ...draft, picks: { ...draft.picks, [q.qid]: p } }, typing ? q.qid : undefined)} onAnswer={(p) => answerStep(q, p)} />
               </li>
             );
           })}
         </ol>
       ) : (
-        <Line q={qs[0]} index={0} pick={draft.picks.q ?? EMPTY} busy={busy} keys={keys} onPick={(p) => save({ ...draft, picks: { ...draft.picks, q: p } })} onAnswer={answerOne} />
+        <Line q={qs[0]} index={0} pick={draft.picks.q ?? EMPTY} busy={busy} keys={keys} onPick={(p, typing) => save({ ...draft, picks: { ...draft.picks, q: p } }, typing ? "q" : undefined)} onAnswer={answerOne} />
       )}
       {(several || err) && (
         <div className="nd-acts">
@@ -300,7 +300,7 @@ function Line({
   pick: ClarifyPick;
   busy: boolean;
   keys: React.RefObject<QuestionKeys | null>;
-  onPick: (p: ClarifyPick) => void;
+  onPick: (p: ClarifyPick, typing?: boolean) => void;
   onAnswer: (p: ClarifyPick) => void;
 }) {
   const choices = q.choices?.filter((c) => c.trim()) ?? [];
@@ -352,7 +352,10 @@ function Line({
             aria-label={t("card.answerN", { n: index + 1 })}
             onChange={(e) => {
               setText(e.target.value);
-              onPick({ chosen: [], other: e.target.value });
+              onPick({ chosen: [], other: e.target.value }, true);
+            }}
+            onBlur={(e) => {
+              if (document.activeElement !== e.currentTarget && text !== "") onPick({ chosen: [], other: text });
             }}
           />
           <button type="submit" className="card-btn soft" disabled={busy || !text.trim()}>

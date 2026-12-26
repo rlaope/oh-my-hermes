@@ -10879,7 +10879,9 @@ class SavedAnswersAreRule122(unittest.TestCase):
                       "It never submits the ask", "no pick leaves the bridge before Submit", "Picks are not written to disk or to a log",
                       "answers go only as an ordinary message of that chat (`answerLate`), on the person's press",
                       "the bridge refuses to keep it (`asks_secret`, the page's own word list)",
-                      "Picks leave the bridge's memory with their ask"):
+                      "Picks leave the bridge's memory with their ask",
+                      "an older one is refused and answered with the newer pick", "a page sends only what the person changes there",
+                      "Text counts once the person has left its field"):
             self.assertIn(words, text)
 
     def test_only_the_lock_helper_sends_a_pick_and_nothing_stores_one(self) -> None:
@@ -10887,6 +10889,7 @@ class SavedAnswersAreRule122(unittest.TestCase):
         save, lock, last = (ast.get_source_segment(self.src, self.fns[n]) or "" for n in ("op_clarify_save", "_lock_answer", "_interview_last"))
         self.assertLess(save.index("iv.held[qid] = answer"), save.index("self._lock_answer("))
         self.assertLess(save.index("if qid in iv.secret:"), save.index("iv.held[qid] = answer"))
+        self.assertLess(save.index("if rev != now:"), save.index("iv.held[qid] = answer"))
         self.assertEqual(sorted(n for n, f in self.fns.items() if ".batches.clear()" in (ast.get_source_segment(self.src, f) or "")), ["_clear_batches"])
         for body in (save, lock):
             for word in ("log.", "write", "open(", "print("):

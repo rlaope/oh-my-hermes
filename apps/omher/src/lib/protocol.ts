@@ -1341,10 +1341,11 @@ export interface OpMap {
     params: { bot: string; request_id: string; answer?: string; answers?: ClarifyAnswers; session?: string };
     result: Record<string, never>;
   };
-  /** Keep one picked answer of an open ask before Submit (null: taken back). It never submits the ask. */
+  /** Keep one picked answer of an open ask before Submit (null: taken back). It never submits the ask. `rev` is the
+   *  revision of the pick the page has; not `saved`: another page changed it since, and `answer` is that newer pick. */
   "clarify.save": {
-    params: { bot: string; request_id: string; question_id: string; answer: string | null; session?: string };
-    result: Record<string, never>;
+    params: { bot: string; request_id: string; question_id: string; answer: string | null; rev: number; session?: string };
+    result: { saved: boolean; rev: number; answer?: string | null };
   };
   /** Rule 92: declare (or withdraw with mode "off" / null) this computer on Hermes v1.0.0 gateways. */
   "device.declare": {
@@ -2343,6 +2344,8 @@ export type BridgeEvent =
       left_s?: number;
       /** `clarify.save` keeps picks of this ask. "timeout": the bot also gets them when time runs out; "submit": only on Submit. */
       saves?: "timeout" | "submit";
+      /** How often each question's pick changed, by question id; one that never did is left out. */
+      revs?: Record<string, number>;
       /** Picks saved so far, when a chat is opened again. */
       answers?: ClarifyAnswers;
     })
@@ -2350,7 +2353,11 @@ export type BridgeEvent =
   | (EventBase & SecureAskFields & { event: "secure.request"; request_id: string })
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `answers`: the
    *  bridge handed over the kept picks and Hermes took them as the answer; null for a question left out. */
-  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; answers?: ClarifyAnswers })
+  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; answers?: ClarifyAnswers;
+      /** With `timeout`: the picks the bot got, by question id. Absent when the bridge does not know. */
+      got?: Record<string, string> })
+  /** A pick on an open question card was kept (null: taken back), here or on another page. `rev` counts its changes. */
+  | (EventBase & { event: "clarify.saved"; request_id: string; question_id: string; answer: string | null; rev: number })
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. */
   | (EventBase & { event: "steer.leftover"; text?: string; unknown?: boolean })
   | (EventBase & {

@@ -415,6 +415,10 @@
           "optional": false,
           "type": "string"
         },
+        "revs": {
+          "optional": true,
+          "type": "Record<string, number>"
+        },
         "saves": {
           "optional": true,
           "type": "\"timeout\" | \"submit\""
@@ -430,6 +434,38 @@
         "timeout_s": {
           "optional": true,
           "type": "number"
+        }
+      }
+    },
+    "clarify.saved": {
+      "fields": {
+        "answer": {
+          "optional": false,
+          "type": "string | null"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "question_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "rev": {
+          "optional": false,
+          "type": "number"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
         }
       }
     },
@@ -1022,6 +1058,10 @@
         "bot": {
           "optional": false,
           "type": "string"
+        },
+        "got": {
+          "optional": true,
+          "type": "Record<string, string>"
         },
         "peer_host": {
           "optional": true,
@@ -2655,12 +2695,16 @@
           "optional": false,
           "type": "string"
         },
+        "rev": {
+          "optional": false,
+          "type": "number"
+        },
         "session": {
           "optional": true,
           "type": "string"
         }
       },
-      "result": "Record<string, never>"
+      "result": "{ saved: boolean; rev: number; answer?: string | null }"
     },
     "cli.title": {
       "params": {

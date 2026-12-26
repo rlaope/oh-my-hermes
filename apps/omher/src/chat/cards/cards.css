@@ -994,3 +994,19 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.card-got {
+  margin: 0;
+  padding: 0 0 0 22px;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.card-got .none {
+  color: var(--quiet);
+}
+/* a finger's height, on the phone's page too */
+.window.narrow :is(.card-late-b, .iv-chip) {
+  min-height: 44px;
+}

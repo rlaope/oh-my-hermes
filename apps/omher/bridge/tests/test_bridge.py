@@ -1551,6 +1551,13 @@ class NeedsYou(BridgeCase):
         await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
         return s, env.clients["kami"]
 
+    async def save(self, s, *, question_id, rev=None, **p):
+        """clarify.save as a page sends it: with the newest revision it was told of, unless the test names one."""
+        if rev is None:
+            rev = max([e["rev"] for e in s.events if e["event"] == "clarify.saved" and e["question_id"] == question_id]
+                      + [e.get("revs", {}).get(question_id, 0) for e in s.events if e["event"] == "clarify.request"] + [0])
+        return await s.req("clarify.save", bot="kami", question_id=question_id, rev=rev, **p)
+
     @staticmethod
     def locks(c):
         return [(p["question_id"], p["answer"]) for p in c.find("clarify.lock")]
@@ -1564,7 +1571,7 @@ class NeedsYou(BridgeCase):
             self.assertEqual((card["left_s"], card["saves"], card.get("answers")), (300.0, "timeout", None))
 
             async def save(qid, answer, rid="srq-abc123"):
-                return await s.req("clarify.save", bot="kami", request_id=rid, question_id=qid, answer=answer)
+                return await self.save(s, request_id=rid, question_id=qid, answer=answer)
             for qid, answer in (("q1", "Users"), ("q1", "Devs"), ("q3", None), ("q2", '["Fixes"]'), ("q3", "the beta")):
                 self.assertTrue((await save(qid, answer))["ok"])
             # a changed pick is locked again; the last open question stays here, as its lock would submit
@@ -1593,7 +1600,7 @@ class NeedsYou(BridgeCase):
         async with Env() as env:
             s, c = await self.interview(env)
             for qid, answer in (("q2", '["Fixes"]'), ("q3", "the beta")):
-                await s.req("clarify.save", bot="kami", request_id="srq-abc123", question_id=qid, answer=answer)
+                await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer)
             r = await s.req("clarify.respond", bot="kami", request_id="srq-abc123",
                             answers={"q1": "Users", "q2": '["Fixes"]', "q3": "changed"})
             self.assertTrue(r["ok"], r)
@@ -1608,7 +1615,7 @@ class NeedsYou(BridgeCase):
                 with mock.patch.object(ob, "INTERVIEW_LEAD", 0.6):
                     s, c = await self.interview(env, "clarify:\n  timeout: 1\nagent:\n  clarify_timeout: 300\n")
                     for qid, answer in picked.items():
-                        self.assertTrue((await s.req("clarify.save", bot="kami", request_id="srq-abc123", question_id=qid, answer=answer))["ok"])
+                        self.assertTrue((await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer))["ok"])
                     await asyncio.sleep(0.7)
                     self.assertEqual(self.locks(c), want)
                     # that lock was a Submit: the card is answered, with what went, and nothing is left to send again
@@ -1622,7 +1629,7 @@ class NeedsYou(BridgeCase):
                     with mock.patch.object(ob, "INTERVIEW_LEAD", 0.6):
                         s, c = await self.interview(env, "clarify:\n  timeout: 1\n")
                         for qid, answer in (("q1", "Users"), ("q2", '["Fixes"]'), ("q2", None), ("q3", "the beta")):
-                            await s.req("clarify.save", bot="kami", request_id="srq-abc123", question_id=qid, answer=answer)
+                            await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer)
                         if cancel_first:  # Hermes' request.cancel is read before the reply to the lock
                             call = env.bridge._call
 
@@ -1639,11 +1646,46 @@ class NeedsYou(BridgeCase):
                                      [("resolved", {"q1": "Users", "q2": None, "q3": "the beta"})])
                     self.assertEqual(env.bridge._interviews, {})
 
+    async def test_an_older_pick_never_replaces_a_newer_one_of_another_page(self):
+        async with Env() as env:
+            a, c = await self.interview(env, "clarify:\n  timeout: 300\n")
+            b = await self.open(env)
+            await b.req("chat.open", bot="kami")
+            to = {"bot": "kami", "request_id": "srq-abc123"}
+            for qid, answer in (("q1", "Users"), ("q2", '["Fixes"]')):
+                self.assertEqual((await a.req("clarify.save", **to, question_id=qid, answer=answer, rev=0))["result"], {"saved": True, "rev": 1})
+            await b.until(lambda ev: sum(e["event"] == "clarify.saved" for e in ev) == 2)  # the other page is told
+            for qid, answer in (("q1", "Devs"), ("q2", None)):
+                self.assertEqual((await b.req("clarify.save", **to, question_id=qid, answer=answer, rev=1))["result"], {"saved": True, "rev": 2})
+            n = len(self.locks(c))
+            # the first page slept through that and sends what it still shows: refused, and told what is newer
+            for qid, old, new in (("q1", "Users", "Devs"), ("q2", '["Fixes"]', None)):
+                r = await a.req("clarify.save", **to, question_id=qid, answer=old, rev=1)
+                self.assertEqual(r["result"], {"saved": False, "rev": 2, "answer": new})
+            self.assertEqual(len(self.locks(c)), n)
+            self.assertEqual((await a.req("clarify.save", **to, question_id="q1", answer="x"))["error"]["code"], "bad_request")
+            b.events.clear()
+            self.replay(c, {"q1": "Devs"})
+            await b.req("chat.open", bot="kami")
+            await b.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+            card = [e for e in b.events if e["event"] == "clarify.request"][0]
+            self.assertEqual((card["answers"], card["revs"]), ({"q1": "Devs"}, {"q1": 2, "q2": 2}))
+
+    async def test_a_timeout_says_what_the_bot_got(self):
+        async with Env() as env:
+            s, c = await self.interview(env, "clarify:\n  timeout: 300\n")
+            for qid, answer in (("q1", "Users"), ("q2", '["Fixes"]'), ("q2", None)):
+                await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer)
+            c.push("request.cancel", {"id": "srq-abc123", "reason": "timeout"})
+            await s.until(lambda ev: any(e["event"] == "prompt.expired" for e in ev))
+            end = [e for e in s.events if e["event"] == "prompt.expired"][0]
+            self.assertEqual((end["reason"], end["got"], end.get("answers")), ("timeout", {"q1": "Users"}, None))
+
     async def test_a_last_pick_hermes_no_longer_takes_is_a_timeout(self):
         async with Env() as env:
             with mock.patch.object(ob, "INTERVIEW_LEAD", 0.6):
                 s, c = await self.interview(env, "clarify:\n  timeout: 1\n", questions=self.QUESTIONS[2:])
-                await s.req("clarify.save", bot="kami", request_id="srq-abc123", question_id="q3", answer="the beta")
+                await self.save(s, request_id="srq-abc123", question_id="q3", answer="the beta")
                 c.answers["clarify.lock"] = {"status": "expired"}
                 await asyncio.sleep(0.7)
             self.assertEqual([(e["reason"], e.get("answers")) for e in s.events if e["event"] == "prompt.expired"], [("timeout", None)])
@@ -1664,7 +1706,7 @@ class NeedsYou(BridgeCase):
             card = [e for e in s.events if e["event"] == "clarify.request"][0]
             self.assertEqual((card.get("left_s"), card["saves"], card["answers"]), (None, "submit", {"q1": "Devs"}))
             for qid, answer in (("q2", '["Fixes"]'), ("q3", "the beta"), ("q1", "Users")):
-                self.assertTrue((await s.req("clarify.save", bot="kami", request_id="srq-abc123", question_id=qid, answer=answer))["ok"])
+                self.assertTrue((await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer))["ok"])
             # only the one Hermes has already is brought up to date: it would hand over the old pick
             self.assertEqual(self.locks(c), [("q1", "Users")])
 
@@ -1672,7 +1714,7 @@ class NeedsYou(BridgeCase):
         async with Env() as env:
             asks = [self.QUESTIONS[0], {"qid": "q2", "question": "What is the API key?", "choices": None}]
             s, c = await self.interview(env, "clarify:\n  timeout: 300\n", questions=asks)
-            r = await s.req("clarify.save", bot="kami", request_id="srq-abc123", question_id="q2", answer="made-up")
+            r = await self.save(s, request_id="srq-abc123", question_id="q2", answer="made-up")
             self.assertEqual(r["error"]["code"], "bad_request")
             self.assertNotIn("made-up", json.dumps(r))
             iv = env.bridge._interviews[("kami", "srq-abc123")]
@@ -1690,7 +1732,7 @@ class NeedsYou(BridgeCase):
             with self.subTest(how=how):
                 async with Env() as env:
                     s, c = await self.interview(env, "clarify:\n  timeout: 300\n", questions=self.QUESTIONS[2:])
-                    await s.req("clarify.save", bot="kami", request_id="srq-abc123", question_id="q3", answer="the beta")
+                    await self.save(s, request_id="srq-abc123", question_id="q3", answer="the beta")
                     iv, conn = env.bridge._interviews[("kami", "srq-abc123")], env.bridge.conns["kami"]
                     self.assertEqual(iv.held, {"q3": "the beta"})
                     if how == "drop":
@@ -1712,7 +1754,7 @@ class NeedsYou(BridgeCase):
                     conn = env.bridge.conns["kami"]
                     self.ask(env.clients["kami"], sid=conn.folders[fid].runtime_id, questions=self.QUESTIONS[2:])
                     await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
-                    self.assertTrue((await s.req("clarify.save", bot="kami", session=fid, request_id="srq-abc123", question_id="q3", answer="x"))["ok"])
+                    self.assertTrue((await self.save(s, session=fid, request_id="srq-abc123", question_id="q3", answer="x"))["ok"])
                     iv = env.bridge._interviews[("kami", "srq-abc123")]
                     if how == "close":
                         await s.req("folder.close", bot="kami", session=fid)
@@ -1741,7 +1783,7 @@ class NeedsYou(BridgeCase):
             card = [e for e in s.events if e["event"] == "clarify.request"][0]
             self.assertEqual((card.get("left_s"), card["saves"]), (None, "submit"))
             for qid, answer in (("q1", "Users"), ("q3", "the beta")):
-                self.assertTrue((await s.req("clarify.save", bot="kami", request_id="srq-abc123", question_id=qid, answer=answer))["ok"])
+                self.assertTrue((await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer))["ok"])
             self.assertEqual(self.locks(c), [])
 
     def test_the_waiting_time_is_read_as_hermes_reads_it(self):
