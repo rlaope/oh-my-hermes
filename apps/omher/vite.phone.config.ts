@@ -24,6 +24,7 @@ const INSTEAD: Record<string, string> = {
   "onboarding/OmhPromptLine.tsx": "OmhPromptLine.tsx",
   "peers/PeerChip.tsx": "PeerChip.tsx",
   "peers/forward.ts": "forward.ts",
+  "peers/links.ts": "links.ts",
   "chat/parts/Header.tsx": "Header.tsx",
   "chat/parts/PanelButton.tsx": "PanelButton.tsx",
   "chat/parts/AgentChip.tsx": "AgentChip.tsx",
@@ -40,7 +41,7 @@ const FORBIDDEN = [
   /\/src\/sessions\/term\/(?:engine|engine-input|TermView|TermMenu)\.tsx?$/,
   /\/src\/terminal\/(?:Panel|terms|host)\.tsx?$/,
   /\/src\/settings\/(?:agents|providers)\//,
-  /\/src\/peers\/(?:AttachCard|ForwardAsk|RemoteMachines|UserDeviceSection)\.tsx$/,
+  /\/src\/peers\/(?:AttachCard|ForwardAsk|RemoteMachines|UserDeviceSection|links)\.tsx?$/,
 ];
 
 const forbidden = (file: string) => FORBIDDEN.some((re) => re.test(file.split(path.sep).join("/")));

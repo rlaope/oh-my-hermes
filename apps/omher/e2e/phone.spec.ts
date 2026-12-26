@@ -41,7 +41,7 @@ async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<s
     storageState: {
       cookies: [],
       origins: [{ origin: ORIGIN, localStorage: Object.entries({
-        "omher.roster": JSON.stringify(["kami", "friren", "default", "omh-tui"]), "omher.lang": o.lang ?? "en", "omher.theme": o.theme ?? "light", ...o.storage,
+        "omher.lang": o.lang ?? "en", "omher.theme": o.theme ?? "light", ...o.storage,
       }).map(([name, value]) => ({ name, value })) }],
     },
   });
@@ -67,7 +67,7 @@ async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<s
           w.__refused.push(cmd);
           return Promise.reject(new Error(`${cmd} refused`));
         }
-        return Promise.resolve(cmd === "bridge_status" ? { mode: "local" } : cmd === "peers_list" ? [] : null);
+        return Promise.resolve(cmd === "bridge_status" ? { mode: "local" } : null);
       },
     };
   }, { url: `ws://127.0.0.1:${MOCK}/?token=e2e`, allowed: COMMANDS });
@@ -187,6 +187,23 @@ test("send words and a picture, answer from Needs you, and use only ops on the a
   await expect(page.locator(".thread")).toContainText("hello from a phone");
   await expect.poll(() => [...page.ops]).toEqual(expect.arrayContaining(["approval.respond", "chat.attach", "chat.send"]));
   expect([...page.ops].filter((op) => !OPS.includes(op))).toEqual([]);
+  expect(await page.evaluate(() => (window as any).__refused)).toEqual([]);
+  await page.context().close();
+});
+
+test("a new phone lists every bot, and those the computer joins over SSH, without asking for any link itself", async ({ browser }) => {
+  const page = await open(browser);
+  const all = (await mock("bots.list")).bots.map((b: { name: string }) => `phone-bot-${b.name}`).sort();
+  const listed = () => page.locator("[data-testid^=phone-bot-]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid!).sort());
+  expect(all.length).toBeGreaterThan(1);
+  await expect.poll(listed).toEqual(all);
+  const { bots } = await mock("peers.attach", { peer: "mini", label: "Mac mini", host: "demo@mini.example", url: `ws://127.0.0.1:${MOCK}/?token=${"0".repeat(32)}` });
+  await expect.poll(listed).toEqual([...all, ...bots.map((b: { name: string }) => `phone-bot-${b.name}`)].sort());
+  const row = page.getByTestId(`phone-bot-${bots[0].name}`);
+  await expect(row.getByTestId("phone-ssh")).toContainText("Mac mini");
+  await row.tap();
+  await expect(page.locator(".thread")).toContainText("Did the nightly build pass?");
+  expect([...page.ops].filter((op) => op.startsWith("peers."))).toEqual([]);
   expect(await page.evaluate(() => (window as any).__refused)).toEqual([]);
   await page.context().close();
 });

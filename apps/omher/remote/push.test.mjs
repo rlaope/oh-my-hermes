@@ -892,6 +892,24 @@ describe("push privacy and durability", () => {
     expect(transport).not.toHaveBeenCalled();
   });
 
+  it("sends nothing of a login card's site, words or command, even to a device that shows details", async () => {
+    const sent = [];
+    const { keys, privateKey, auth } = makeSubscriberKeys();
+    const svc = service({ askDelayMs: 0, transport: async (_url, opts) => {
+      sent.push(decryptWebPushPayload(opts.body, privateKey, auth).toString("utf8"));
+      return { status: 201 };
+    } });
+    const sub = { endpoint: "https://push.example.com/secure", keys };
+    expect(svc.subscribe(sub).ok).toBe(true);
+    expect(svc.setDeviceDetails({ ...sub, ...svc.deviceStatus(sub), details: true }).ok).toBe(true);
+    for (const kind of ["vault.save_login", "vault.code", "vault.unlock_prompt", "secret", "sudo"]) {
+      svc.handleBridgeEvent({ event: "secure.request", bot: "kami", request_id: kind, kind, site: "SITE.example", title: "WORDS", command: "COMMAND --now", choices: ["once", "deny"] });
+    }
+    svc.handleBridgeEvent({ event: "approval.request", bot: "kami", request_id: "after", command: "ls", choices: ["once", "deny"] });
+    await vi.waitFor(() => expect(sent.some((m) => m.includes('"ls"'))).toBe(true));
+    expect(sent.join()).not.toMatch(/SITE|WORDS|COMMAND/);
+  });
+
   it("does not copy remote errors or command text to diagnostics on webpush delivery", async () => {
     const transport = vi.fn(async () => { throw new Error("PRIVATE-REMOTE"); });
     const svc = service({ transport, askDelayMs: 0 });

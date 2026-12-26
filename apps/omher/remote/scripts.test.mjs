@@ -96,11 +96,11 @@ const hostWith = (port, internals, href = HOST_PAGE) => run(HOST_JS, { __OMHER_R
 describe("phone.js", () => {
   it("runs an invoke on the host and gets its reply, bytes included", async () => {
     const { port } = await relayAt();
-    const tauri = fakeTauri((cmd) => (cmd === "peers_list" ? new Uint8Array([1, 2, 3]).buffer : 42));
+    const tauri = fakeTauri((cmd) => (cmd === "reading_positions_load" ? new Uint8Array([1, 2, 3]).buffer : 42));
     hostWith(port, tauri.internals);
     const T = phone(port).__TAURI_INTERNALS__;
     expect(await T.invoke("bridge_status", {})).toBe(42);
-    const bytes = await T.invoke("peers_list", {});
+    const bytes = await T.invoke("reading_positions_load", {});
     expect([...new Uint8Array(bytes)]).toEqual([1, 2, 3]);
   });
 
@@ -136,19 +136,19 @@ describe("phone.js", () => {
       __OMHER_RELAY__: relayUrl(port, PHONE),
       dispatchEvent: (event) => events.push(event.type),
     }, undefined, { CustomEvent }).__TAURI_INTERNALS__;
-    expect(await T.invoke("peers_list", {})).toBeNull();
+    expect(await T.invoke("bridge_status", {})).toBeNull();
     const pending = T.invoke("reading_positions_load", {}).then(() => "answered", (e) => "refused: " + e);
     expect(await until(() => tauri.calls.some(([c]) => c === "reading_positions_load"))).toBe(true);
     await relay.stop();
     expect(await Promise.race([pending, sleep(3000).then(() => "stuck")])).toBe("refused: relay disconnected");
     await expect(T.invoke("bridge_status", {})).rejects.toBe("relay disconnected");
-    const whileDown = await T.invoke("peers_list", {}).then(() => "answered", (e) => "refused: " + e);
+    const whileDown = await T.invoke("bridge_status", {}).then(() => "answered", (e) => "refused: " + e);
     expect(whileDown).toMatch(/^refused: /);
 
     await relayAt(port);
     expect(await until(() => events.includes("omher-relay-restored"))).toBe(true);
     expect(await T.invoke("reading_positions_save", {})).toBeNull();
-    expect(tauri.calls.map(([cmd]) => cmd)).toEqual(["peers_list", "reading_positions_load", "reading_positions_save"]);
+    expect(tauri.calls.map(([cmd]) => cmd)).toEqual(["bridge_status", "reading_positions_load", "reading_positions_save"]);
   }, 15000);
 });
 
@@ -168,47 +168,18 @@ describe("host.js", () => {
     expect(await until(() => seen.some((m) => m.t === "host" && m.up))).toBe(true);
   });
 
-  it("gives a phone's channel what Rust sends down it, and nothing once the phone has let it go", async () => {
-    const { port } = await relayAt();
-    const tauri = fakeTauri(() => null);
-    const host = hostWith(port, tauri.internals);
-    const T = phone(port).__TAURI_INTERNALS__;
-    const got = [];
-    const cb = T.transformCallback((m) => got.push(m));
-    await T.invoke("peers_watch", { onEvent: "__CHANNEL__:" + cb, note: { onEvent: "__CHANNEL__:9" } });
-    const [, args] = tauri.calls.find(([c]) => c === "peers_watch");
-    expect(args.note).toEqual({ onEvent: "__CHANNEL__:9" }); // the same words inside the person's data stay data
-    const hostCb = Number(args.onEvent.slice(12));
-    tauri.callbacks.get(hostCb)({ index: 0, message: { id: "mini" } });
-    expect(await until(() => got.length === 1)).toBe(true);
-    expect(got).toEqual([{ index: 0, message: { id: "mini" } }]);
-    T.unregisterCallback(cb);
-    expect(await until(() => tauri.calls.some(([c, id]) => c === "unregisterCallback" && id === hostCb))).toBe(true);
-    expect(host.__OMHER_RELAY_HOST__.phones.get(1).size).toBe(0);
-  });
-
-  it("refuses a malformed channel without running the command or keeping a callback", async () => {
-    const { port } = await relayAt();
-    const tauri = fakeTauri(() => "ran");
-    hostWith(port, tauri.internals);
-    const T = phone(port).__TAURI_INTERNALS__;
-    for (const bad of ["__CHANNEL__:+3", "__CHANNEL__:x", "__CHANNEL__:9007199254740992", 3, null, {}]) {
-      await expect(T.invoke("peers_watch", { onEvent: bad }), String(bad)).rejects.toBeDefined();
-    }
-    expect(tauri.calls).toEqual([]);
-    expect(tauri.callbacks.size).toBe(0);
-  });
-
-  it("releases a phone's callbacks when it leaves, and closes nothing on the computer", async () => {
+  it("makes no callback in the app's window for a phone, and forgets a phone that left", async () => {
     const { port } = await relayAt();
     const tauri = fakeTauri(() => null);
     const host = hostWith(port, tauri.internals);
     const win = phone(port);
     const T = win.__TAURI_INTERNALS__;
-    await T.invoke("peers_watch", { onEvent: "__CHANNEL__:" + T.transformCallback(() => {}) });
+    const channel = "__CHANNEL__:" + T.transformCallback(() => {});
+    await T.invoke("reading_positions_load", { onEvent: channel });
+    expect(tauri.calls).toEqual([["reading_positions_load", { onEvent: channel }]]); // the phone's words, not a channel
+    expect(tauri.callbacks.size).toBe(0);
     win.__stop();
     expect(await until(() => host.__OMHER_RELAY_HOST__.phones.size === 0)).toBe(true);
-    expect(tauri.calls.map(([c]) => c)).toEqual(["peers_watch", "unregisterCallback"]);
   });
 
   it.each(["success", "error"])("does not hand a reply that outlived a relay restart to the new phone with the same number (%s)", async (outcome) => {
@@ -244,7 +215,7 @@ describe("host.js", () => {
     expect(joined).toEqual([1, 1]);
     release();
     // A round trip through the same ordered socket bounds delivery of the released reply.
-    ph.send(JSON.stringify({ t: "inv", id: 2, gen, cmd: "peers_list", args: {} }));
+    ph.send(JSON.stringify({ t: "inv", id: 2, gen, cmd: "reading_positions_save", args: {} }));
     expect(await until(() => ph.inbox.some((m) => m.t === "res" && m.id === 2))).toBe(true);
     expect(ph.inbox.filter((m) => m.t === "res").map((m) => [m.id, m.ok])).toEqual([[1, "fresh"], [2, "fresh"]]);
     ph.close();

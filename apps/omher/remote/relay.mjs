@@ -1,6 +1,6 @@
 // The relay between the server's real omher webview (the host) and phone browsers.
-// The host runs the few Tauri invokes a phone may send (phone-allow.json) and streams its channel messages
-// back; every other command is refused here and never reaches the host. Host and phones hold different
+// The host runs the few Tauri invokes a phone may send (phone-allow.json) and answers
+// them; every other command is refused here and never reaches the host. Host and phones hold different
 // tokens; the page served to phones carries only the phone token.
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -21,8 +21,7 @@ export const notFromPhone = (cmd) => `${typeof cmd === "string" ? cmd : "that co
 // large binary reply cannot drop every phone.
 export const MAX_PHONE_MESSAGE = 32 * 1024 * 1024;
 // What a phone may leave unread in its socket's write buffer (outside the heap) before the relay drops
-// it. Skipping a message instead would stop a Channel for good (it delivers in index order only); a
-// dropped phone connects again a second later.
+// it. A dropped phone connects again a second later, where a skipped answer would leave its page waiting.
 export const MAX_PHONE_BACKLOG = 8 * 1024 * 1024;
 // Failed-secret lockout, shared by every place a phone, host, preview or action secret is checked: AUTH_FAIL_MAX
 // failures from one client within AUTH_FAIL_WINDOW_MS refuse that client (429) for AUTH_COOLDOWN_MS.
@@ -214,10 +213,10 @@ function readFrames(sock, onMessage, limit, onPong = (frame) => { if (!sock.dest
  * The relay. `handleUpgrade(req, sock)` takes an HTTP upgrade whose query carries `role` (`host` or
  * `phone`) and `token`. `origins`, when not empty, is the list of Origin values a phone may come from.
  *
- * Messages: a phone sends `{t:"inv", id, gen, cmd, args}`, `{t:"unreg", cb}`. The relay adds
+ * Messages: a phone sends `{t:"inv", id, gen, cmd, args}`. The relay adds
  * the phone's number `p` and forwards it to the host, but answers an `inv` itself with an error when
  * there is no host or `gen` is not the current host's generation (it was meant for a host that left).
- * The host sends `{t:"res"|"cb", p, ...}`, which goes to phone `p`. Phones hear `{t:"host", up, gen}`
+ * The host sends `{t:"res", p, ...}`, which goes to phone `p`. Phones hear `{t:"host", up, gen}`
  * whenever the host comes or goes; a replaced host is announced gone before the new one is up. A
  * phone whose socket holds more than `maxPhoneBacklog` unsent bytes is dropped.
  */
@@ -334,20 +333,17 @@ export function createRelay({
     log("phone up", p);
     send(host ? { t: "host", up: true, gen: host.gen, ...buildTag } : { t: "host", up: false, ...buildTag });
     readFrames(sock, (m) => {
-      if (m.t !== "inv" && m.t !== "unreg") return;
-      if (m.t === "inv" && !validReqId(m.id)) return;
-      if (m.t === "unreg" && !validReqId(m.cb)) return;
-      if (m.t === "inv" && !phoneMayRun(m.cmd)) {
+      if (m.t !== "inv" || !validReqId(m.id)) return;
+      if (!phoneMayRun(m.cmd)) {
         send({ t: "res", id: m.id, err: notFromPhone(m.cmd) });
         return;
       }
-      if (m.t === "inv" && (!host || m.gen !== host.gen)) {
+      if (!host || m.gen !== host.gen) {
         send({ t: "res", id: m.id, err: host ? "host changed" : "no host" });
         return;
       }
-      if (!host) return;
       // Only the fields the host reads: nothing else a phone adds goes on.
-      host.send(m.t === "inv" ? { t: "inv", p, id: m.id, cmd: m.cmd, args: m.args } : { t: "unreg", p, cb: m.cb });
+      host.send({ t: "inv", p, id: m.id, cmd: m.cmd, args: m.args });
     }, MAX_PHONE_MESSAGE, sendFrame, alive);
     sock.on("close", () => {
       phones.delete(p);
@@ -355,8 +351,7 @@ export function createRelay({
     });
   }
 
-  // Runs one invoke on the host for the server itself, as phone 0 (no channels: callbacks made for
-  // phone 0 are never released). Rejects when there is no host or it goes before answering.
+  // Runs one invoke on the host for the server itself, as phone 0. Rejects when there is no host or it goes before answering.
   function invokeAsServer(cmd, args = {}, timeoutMs = 10000) {
     if (!host) return Promise.reject(new Error("no host"));
     const id = nextOwn++;

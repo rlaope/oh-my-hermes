@@ -29,7 +29,7 @@ describe("the phone page's build", () => {
 
   it("names no command that starts, reads or types into a terminal", () => {
     const code = chunks.map((c) => c.code).join("\n");
-    for (const cmd of ["shell_start", "session_start", "session_write", "session_attach", "chat_start", "rterm_start", "account_login_start", "worktree_create", "set_agent_cli_enabled"])
+    for (const cmd of ["shell_start", "session_start", "session_write", "session_attach", "chat_start", "rterm_start", "account_login_start", "worktree_create", "set_agent_cli_enabled", "peers_list", "peers_watch"])
       expect(code.includes(`"${cmd}"`) || code.includes(`\`${cmd}\``), cmd).toBe(false);
   });
 });

@@ -33,14 +33,13 @@
     return u.href;
   };
 
-  const callbacks = new Map();
   const pending = new Map(); // request id -> { resolve, reject }
   // "unknown": connected, host state not heard yet; "up"; "down".
   let state = "unknown";
   let hostGen = 0; // the host generation the relay announced; every request carries it
   const queue = []; // requests made while "unknown"
   let nextId = 1;
-  // The server-side callbacks are gone (relay or host went away) until the next "up".
+  // The relay or the host went away; true until the next "up".
   let stale = false;
   const announce = (type, detail) => {
     if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
@@ -145,11 +144,6 @@
       if (!q) return;
       if ("err" in m) q.reject(dec(m.err));
       else q.resolve(dec(m.ok));
-    } else if (m.t === "cb") {
-      const c = callbacks.get(m.cb);
-      if (!c) return;
-      if (c.once) callbacks.delete(m.cb);
-      c.fn(dec(m.msg));
     }
   };
 
@@ -346,14 +340,9 @@
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
     plugins: {},
-    transformCallback(fn, once = false) {
-      const id = nextId++;
-      callbacks.set(id, { fn, once });
-      return id;
-    },
-    unregisterCallback(id) {
-      if (callbacks.delete(id) && state === "up" && box.ws?.readyState === 1) box.ws.send(JSON.stringify({ t: "unreg", cb: id }));
-    },
+    // Nothing a phone may run calls back, so an id is all a listener gets.
+    transformCallback: () => nextId++,
+    unregisterCallback() {},
     convertFileSrc(path, protocol = "asset") {
       return `${protocol}://localhost/${encodeURIComponent(path)}`;
     },

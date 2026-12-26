@@ -13,7 +13,6 @@ import { useViewportPin } from "../app/keyboard";
 import { usePhoneBack } from "../app/phoneBack";
 import { useLookAttributes, useThemeAttribute } from "../app/theme";
 import { onNotificationBot, onNotificationSession } from "../lib/notifyClick";
-import { startPeers } from "../peers/links";
 import { getStore, selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { Region } from "../ui/Region";
 import { t } from "../i18n";
@@ -46,7 +45,6 @@ export function PhoneApp() {
   useLookAttributes(s.ui.look);
   useEffect(() => {
     void s.init();
-    void startPeers();
     onNotificationBot(openChat);
     // a notice about a terminal, from an omher before this one: the bot list is where it lands
     onNotificationSession(() => s.showHome());

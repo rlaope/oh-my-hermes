@@ -3929,6 +3929,8 @@ export function selectSidebarBots(state: AppState): Bot[] {
   const { pinned, roster } = state.ui;
   if (sideCache && sideCache.bots === bots && sideCache.pinned === pinned && sideCache.roster === roster) return sideCache.out;
   const listed = (roster ?? []).map((n) => bots.find((b) => b.name === n)).filter((b): b is Bot => !!b);
+  // a phone has no "Add bot", so its list is every bot the computer has, those joined over SSH too
+  if (phonePage()) listed.push(...bots.filter((b) => !listed.includes(b)));
   const pins = pinned.map((n) => listed.find((b) => b.name === n)).filter((b): b is Bot => !!b);
   const out = [...pins, ...listed.filter((b) => !pinned.includes(b.name))];
   sideCache = { bots, pinned, roster, out };

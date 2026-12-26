@@ -5,8 +5,7 @@
   ],
   "commands": [
     { "why": "say why the bot list cannot load: Hermes missing, the bridge starting", "names": ["bridge_status"] },
-    { "why": "a chat opens where it was last read, on the computer or the phone", "names": ["reading_positions_load", "reading_positions_save"] },
-    { "why": "the bots of computers connected over SSH are in the list", "names": ["peers_list", "peers_watch"] }
+    { "why": "a chat opens where it was last read, on the computer or the phone", "names": ["reading_positions_load", "reading_positions_save"] }
   ],
   "ops": [
     { "why": "the bot list: names, pictures, state, unread", "names": ["hello", "bots.list", "bots.avatar", "bots.ready"] },
@@ -17,7 +16,6 @@
     { "why": "rooms: read and reply; making and changing one stays on the computer", "names": ["rooms.list", "rooms.state", "rooms.log", "rooms.send"] },
     { "why": "names in the composer's menus and in a message's links", "names": ["skills.list", "commands.list", "plugins.list", "links.places"] },
     { "why": "lines and cards inside a chat: messages from messengers, routines, automations a bot proposes, a helper's log", "names": ["elsewhere.list", "routines.list", "automations.list", "automations.add", "automations.pause", "automations.resume", "automations.remove", "runs.node_session"] },
-    { "why": "join and leave the bots of a computer connected over SSH", "names": ["peers.attach", "peers.detach"] },
-    { "slot": "login_and_code", "why": "the one place for the op that carries a site login (vault.save_login) and a code (vault.code) from a phone; passwords for the vault, secrets and sudo are never added", "names": [] }
+    { "slot": "login_and_code", "why": "the one place for a site login and a one-time code typed on a phone: secure.ready and secure.respond go here once the bridge has them (rule 121 there refuses a vault password, a key and sudo from a phone)", "names": [] }
   ]
 }

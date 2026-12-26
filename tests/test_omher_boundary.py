@@ -10623,11 +10623,11 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
     NEVER_COMMANDS = (
         "shell_start", "session_start", "session_write", "session_close_all", "rterm_start", "kept_attach", "chat_start",
         "chat_input", "account_login_start", "worktree_create", "term_path_read", "custom_agent_confirm",
-        "set_agent_cli_enabled", "remote_sessions", "remote_check", "agent_state",
+        "set_agent_cli_enabled", "peers_list", "peers_watch", "remote_sessions", "remote_check", "agent_state",
     )
     NEVER_OP_GROUPS = (
         "term.", "term_queue.", "accounts.", "panel.", "files.", "apps.", "mcp.", "computer.", "device.", "machines.",
-        "cloud.", "folder.", "rollback.", "subagents.", "kanban.", "vault.",
+        "cloud.", "peers.", "fallback.", "folder.", "rollback.", "subagents.", "kanban.", "vault.",
     )
 
     @classmethod
@@ -10651,7 +10651,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         commands = [n for g in allow["commands"] for n in g["names"]]
         server = [n for g in allow["server"] for n in g["names"]]
         self.assertEqual(server, ["bridge_url"])
-        self.assertEqual(sorted(commands), ["bridge_status", "peers_list", "peers_watch", "reading_positions_load", "reading_positions_save"])
+        self.assertEqual(sorted(commands), ["bridge_status", "reading_positions_load", "reading_positions_save"])
         for name in self.NEVER_COMMANDS:
             self.assertNotIn(name, commands + server)
 
@@ -10678,7 +10678,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             self.assertFalse(op.startswith(self.NEVER_OP_GROUPS), f"{op} is the computer's")
         for group in allow["server"] + allow["commands"] + allow["ops"]:
             self.assertGreater(len(group["why"]), 20)
-        self.assertEqual([g["slot"] for g in allow["ops"] if "slot" in g], ["login_and_code"])
+        # the login cards' ops wait for the bridge to have them; until then their one place is empty
+        self.assertEqual([(g["slot"], g["names"]) for g in allow["ops"] if "slot" in g], [("login_and_code", [])])
 
         server_src = (self.remote / "server.mjs").read_text(encoding="utf-8")
         self.assertIn("!phoneMayAsk(parsed.op)", server_src)

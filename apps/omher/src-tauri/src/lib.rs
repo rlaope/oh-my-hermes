@@ -2345,7 +2345,7 @@ mod tests {
         allowed.sort_unstable();
         assert_eq!(
             allowed,
-            ["bridge_status", "bridge_url", "peers_list", "peers_watch", "reading_positions_load", "reading_positions_save"]
+            ["bridge_status", "bridge_url", "reading_positions_load", "reading_positions_save"]
         );
         for cmd in &allowed {
             assert!(!super::refused_from_phone(cmd, true), "{cmd}");
@@ -2362,7 +2362,7 @@ mod tests {
             .filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
             .collect();
         assert!(registered.len() > 100, "{}", registered.len());
-        for cmd in ["shell_start", "session_start", "session_write", "rterm_start", "kept_attach", "chat_start", "chat_input", "account_login_start", "worktree_create", "term_path_read", "custom_agent_confirm", "set_agent_cli_enabled"] {
+        for cmd in ["shell_start", "session_start", "session_write", "rterm_start", "kept_attach", "chat_start", "chat_input", "account_login_start", "worktree_create", "term_path_read", "custom_agent_confirm", "set_agent_cli_enabled", "peers_list", "peers_watch", "peers_add"] {
             assert!(registered.contains(&cmd), "{cmd} is not in the list read above");
         }
         for cmd in registered.iter().filter(|c| !allowed.contains(c)) {

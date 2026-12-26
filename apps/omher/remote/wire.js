@@ -93,7 +93,7 @@ const OmherWire = (() => {
 
   // The Tauri commands a phone may run on the server, and the web server's own (phone 0): copies of
   // remote/phone-allow.json, which remote/scripts.test.mjs holds equal. Every other command is refused.
-  const PHONE_COMMANDS = Object.freeze(["bridge_status", "reading_positions_load", "reading_positions_save", "peers_list", "peers_watch"]);
+  const PHONE_COMMANDS = Object.freeze(["bridge_status", "reading_positions_load", "reading_positions_save"]);
   const SERVER_COMMANDS = Object.freeze(["bridge_url"]);
   // Anything but a plain string is refused too: Tauri builds the command's address from `${cmd}`, so
   // ["bridge_url"] would run bridge_url.

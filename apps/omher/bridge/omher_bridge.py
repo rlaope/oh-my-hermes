@@ -20084,7 +20084,6 @@ class Bridge:
         "rooms.list", "rooms.state", "rooms.log", "rooms.send",
         "skills.list", "commands.list", "plugins.list", "links.places",
         "elsewhere.list", "routines.list", "automations.list", "automations.add", "automations.pause", "automations.resume", "automations.remove", "runs.node_session",
-        "peers.attach", "peers.detach",
     })
 
     def _is_phone_ws(self, ws) -> bool:

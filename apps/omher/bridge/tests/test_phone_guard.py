@@ -70,9 +70,11 @@ class PhoneBridgeGuardTests(unittest.TestCase):
         self.bridge.ops = {op: spy(op) for op in self.bridge.ops}
         others = sorted(set(self.bridge.ops) - self.bridge.PHONE_OPS)
         for named in ("term.git_status", "term_queue.add", "accounts.add", "panel.terminal", "files.read", "bots.delete",
-                      "computer.grant", "device.declare", "runs.node_session_sub", "rooms.create", "folder.open"):
+                      "computer.grant", "device.declare", "runs.node_session_sub", "rooms.create", "folder.open",
+                      "apps.list", "apps.login", "apps.remove", "mcp.reload", "accounts.set_active", "machines.set", "cloud.connect",
+                      "peers.attach", "peers.detach", "fallback.set"):
             self.assertIn(named, others)
-        for op in [*others, "an.op_added_tomorrow", ""]:
+        for op in [*others, "secure.ready", "secure.respond", "an.op_added_tomorrow", ""]:
             ws.sent.clear()
             asyncio.run(self.bridge._handle_frame(ws, json.dumps({"id": f"req-{op}", "op": op, "bot": "peer:kami"})))
             self.assertEqual(ws.sent, [{"id": f"req-{op}", "ok": False,

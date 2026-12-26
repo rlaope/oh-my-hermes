@@ -185,9 +185,9 @@ describe("relay messages", () => {
 
     h.onmessage = (e) => {
       const x = JSON.parse(e.data);
-      if (x.t === "inv" && x.cmd === "peers_list") h.send(JSON.stringify({ t: "res", p: x.p, id: x.id, ok: "z".repeat(40 * 1024 * 1024) }));
+      if (x.t === "inv" && x.cmd === "reading_positions_load") h.send(JSON.stringify({ t: "res", p: x.p, id: x.id, ok: "z".repeat(40 * 1024 * 1024) }));
     };
-    p.send(JSON.stringify({ t: "inv", id: 11, gen, cmd: "peers_list", args: {} }));
+    p.send(JSON.stringify({ t: "inv", id: 11, gen, cmd: "reading_positions_load", args: {} }));
     expect(await until(() => p.inbox.some((x) => x.id === 11), 20000)).toBe(true);
     expect(p.inbox.find((x) => x.id === 11).ok.length).toBe(40 * 1024 * 1024);
     expect(h.readyState).toBe(WebSocket.OPEN);
@@ -250,7 +250,7 @@ describe("relay host lifecycle", () => {
     const gone = () => h.inbox.some((m) => m.t === "gone" && m.p === 1);
     let sent = 0;
     while (!gone() && sent < 4000) {
-      for (let i = 0; i < 16; i++, sent++) h.send(JSON.stringify({ t: "cb", p: 1, cb: 1, msg: { message: chunk, index: sent } }));
+      for (let i = 0; i < 16; i++, sent++) h.send(JSON.stringify({ t: "res", p: 1, id: sent, ok: chunk }));
       await sleep(5);
     }
     expect(await until(gone)).toBe(true);
@@ -410,7 +410,7 @@ describe("relay hardening regressions", () => {
     const gen = p.inbox.find((m) => m.t === "host" && m.up).gen;
 
     p.send(JSON.stringify([1, 2, 3]));
-    p.send(JSON.stringify({ t: "inv", id: { bad: 1 }, gen, cmd: "peers_list", args: {} }));
+    p.send(JSON.stringify({ t: "inv", id: { bad: 1 }, gen, cmd: "reading_positions_load", args: {} }));
     p.send(JSON.stringify({ t: "inv", id: "x".repeat(256), gen, cmd: "bridge_status", args: {} }));
     p.send(JSON.stringify({ t: "inv", id: 77, gen, cmd: "bridge_status", args: { ok: true } }));
 

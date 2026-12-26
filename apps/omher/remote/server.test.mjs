@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeFakeBundle, runInstaller, installArgs } from "./installerFixture.mjs";
 import { PHONE_OPS } from "./relay.mjs";
-import { REFUSED_OPS } from "./refused.fixture.mjs";
+import { NOT_YET_OPS, REFUSED_OPS } from "./refused.fixture.mjs";
 import { startServer } from "./server.mjs";
 
 const PHONE = "p".repeat(32);
@@ -399,11 +399,35 @@ describe("server hardening regressions", () => {
     expect(bridge.seen[0]).toMatchObject({ authorization: undefined, proxy: undefined, custom: undefined });
   });
 
+  it("tells the bridge it is a phone once, whatever mark a changed page sends or leaves out", async () => {
+    // The bridge refuses a vault password, a key and sudo by this mark alone, so no request may be without it.
+    const heads = [];
+    const upstream = net.createServer((c) => { c.on("error", () => {}); c.once("data", (d) => { heads.push(String(d)); c.destroy(); }); });
+    await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
+    cleanup.push(() => upstream.close());
+    const s = await serve({ bridgeOf: async () => `ws://127.0.0.1:${upstream.address().port}/?token=${BRIDGE_TOKEN}` });
+    const tries = [
+      "", "X-Omher-Client: desktop\r\n", "x-omher-client: \r\nX-OMHER-CLIENT: desktop\r\n", "X-Omher-Client : desktop\r\n",
+      "X-Omher-Client: desktop\r\n folded\r\n", "Connection: X-Omher-Client\r\n", "Sec-WebSocket-Protocol: omher, X-Omher-Client\r\n",
+    ];
+    for (const extra of tries) for (const query of ["", "&X-Omher-Client=desktop", "&scope=1%0d%0aX-Omher-Client:%20desktop"]) {
+      const c = net.connect(new URL(s.ws).port, "127.0.0.1");
+      c.on("error", () => {});
+      c.resume();
+      c.write(`GET /bridge?token=${PHONE}${query} HTTP/1.1\r\nHost: x\r\nOrigin: ${ORIGIN}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n${extra}Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+      await Promise.race([new Promise((r) => c.on("close", r)), sleep(1000)]);
+      c.destroy();
+    }
+    // Node itself refuses the malformed ones; every one that got through carries the server's own mark and no other
+    expect(heads.length).toBeGreaterThanOrEqual(tries.length);
+    for (const h of heads) expect(h.split("\r\n").filter((l) => /^\s*x-omher-client/i.test(l)), h).toEqual(["X-Omher-Client: phone"]);
+  });
+
   it("passes only the ops phone-allow.json names, whatever a changed page sends", async () => {
     const bridge = await fakeBridge();
     const s = await serve({ bridgeOf: async () => bridge.url });
     const b = await ws(`${s.ws}/bridge?token=${PHONE}`, { Origin: ORIGIN });
-    const refused = [...REFUSED_OPS, "an.op_added_tomorrow", "constructor", ""];
+    const refused = [...REFUSED_OPS, ...NOT_YET_OPS, "an.op_added_tomorrow", "constructor", ""];
     for (const [i, op] of refused.entries()) b.send(JSON.stringify({ id: `no-${i}`, op }));
     for (const [i, op] of PHONE_OPS.entries()) b.send(JSON.stringify({ id: `yes-${i}`, op }));
     // what Python would read as an op and JavaScript would not, and bytes that are not text
