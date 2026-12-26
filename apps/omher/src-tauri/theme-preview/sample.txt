@@ -1,0 +1,10 @@
+[1;34m~/code/web-app[0m [32mmain[0m [2m2 ahead[0m[51G[2m│[0m [32m●[0m [1mapi-server[0m [2mlistening on :8080[0m
+[35m❯[0m git status --short[51G[2m│[0m [2m14:02:11[0m [36mGET [0m /health       [32m200[0m [2m  3 ms[0m
+ [31mM[0m src/app.ts[51G[2m│[0m [2m14:02:12[0m [36mPOST[0m /sessions     [32m201[0m [2m 18 ms[0m
+[32mA[0m  src/theme.ts[51G[2m│[0m [2m14:02:14[0m [36mGET [0m /sessions/7   [33m404[0m [2m  2 ms[0m
+[36m??[0m notes.md[51G[2m│[0m [2m14:02:15[0m [36mPUT [0m /sessions/7   [31m500[0m [2m 41 ms[0m
+[35m❯[0m pnpm test[51G[2m│[0m [2m14:02:15[0m [1;31merror[0m ECONNRESET, [33mretry 1 of 3[0m
+ [32m✓[0m 42 passed  [31m✗[0m 1 failed  [33m○[0m 2 skipped  [2m1.2s[0m[51G[2m│[0m [2m14:02:16[0m [36mPUT [0m /sessions/7   [32m200[0m [2m 22 ms[0m
+[40m   [41m   [42m   [43m   [44m   [45m   [46m   [47m   [0m[51G[2m│[0m [2m14:02:19[0m [33mwarn[0m  slow query [35m212 ms[0m
+[100m   [101m   [102m   [103m   [104m   [105m   [106m   [107m   [0m[51G[2m│[0m [2m14:02:20[0m [34minfo[0m  3 files changed, [32mreloaded[0m
+[35m❯[0m 7[51G[2m│[0m8

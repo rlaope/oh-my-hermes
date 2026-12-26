@@ -153,6 +153,11 @@ pub fn lock_path(home: &Path) -> PathBuf {
 pub fn take_lock(home: &Path) -> Option<std::fs::File> {
     let path = lock_path(home);
     std::fs::create_dir_all(path.parent()?).ok()?;
+    lock(&path).ok()?
+}
+/// The same with the file at `path`, whose folder is there. `None`: another process holds it; an error: it cannot be
+/// opened or locked at all, and waiting changes nothing.
+pub fn lock(path: &Path) -> std::io::Result<Option<std::fs::File>> {
     let mut open = std::fs::OpenOptions::new();
     open.read(true).write(true).create(true);
     #[cfg(unix)]
@@ -166,16 +171,63 @@ pub fn take_lock(home: &Path) -> Option<std::fs::File> {
         use std::os::windows::fs::OpenOptionsExt;
         open.share_mode(0);
     }
-    let f = open.open(&path).ok()?;
+    let f = match open.open(path) {
+        Ok(f) => f,
+        // ERROR_SHARING_VIOLATION
+        Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) => return Ok(None),
+        Err(e) => return Err(e),
+    };
     #[cfg(unix)]
     {
         use std::os::unix::io::AsRawFd;
         // SAFETY: flock on the descriptor of a file this function opened and keeps open
         if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return None;
+            let e = std::io::Error::last_os_error();
+            return if e.kind() == std::io::ErrorKind::WouldBlock { Ok(None) } else { Err(e) };
         }
     }
-    Some(f)
+    Ok(Some(f))
+}
+
+/// Whether an omher runs in this `home`: the one that does holds the run lock for its whole life. `None` when that cannot
+/// be told. It makes no file, and asks for a shared lock that is let go at once, so two that ask do not see each other.
+pub fn held(home: &Path) -> Option<bool> {
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        open.share_mode(1); // others may read: only the holder, who shares nothing, is in the way
+    }
+    let f = match open.open(lock_path(home)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(false),
+        // Windows: ERROR_SHARING_VIOLATION
+        Err(e) => return (cfg!(windows) && e.raw_os_error() == Some(32)).then_some(true),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: flock on the descriptor of a file this function opened and keeps open
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } != 0 {
+            return (std::io::Error::last_os_error().kind() == std::io::ErrorKind::WouldBlock).then_some(true);
+        }
+    }
+    drop(f);
+    Some(false)
+}
+
+/// [`take_lock`] at a start: tried again for a moment, as [`held`] may be asking just then.
+fn take_lock_at_start(home: &Path) -> Option<std::fs::File> {
+    (0..5).find_map(|i| {
+        std::thread::sleep(std::time::Duration::from_millis(if i == 0 { 0 } else { 10 }));
+        take_lock(home)
+    })
 }
 
 /// What the mark the last run left (`prev`, `None` after a clean end) says, and the mark this run (`version`,
@@ -225,7 +277,7 @@ fn now_ms() -> u64 {
 /// as clean.
 pub fn launched(home: Option<PathBuf>) {
     let now = now_ms();
-    let Some((home, lock)) = home.and_then(|h| take_lock(&h).map(|l| (h, l))) else {
+    let Some((home, lock)) = home.and_then(|h| take_lock_at_start(&h).map(|l| (h, l))) else {
         let _ = LAST.set(LastEnd { launch: now, ..LastEnd::default() });
         return;
     };
@@ -397,6 +449,33 @@ mod tests {
         }
         std::fs::write(&file, format!("{}{}", good, " ".repeat(MAX_FILE as usize))).unwrap();
         assert_eq!(read(&home), None, "over the size");
+    }
+
+    #[test]
+    fn who_asks_whether_omher_runs_is_told_of_this_home_and_is_in_nobody_s_way() {
+        let (home, other) = (tmp_home("held"), tmp_home("held-other"));
+        assert_eq!(held(&home), Some(false));
+        assert!(!lock_path(&home).exists(), "asking makes no file");
+        let app = take_lock(&home).unwrap();
+        assert_eq!((held(&home), held(&other)), (Some(true), Some(false)), "an omher in another home is not this one");
+        drop(app);
+        assert_eq!(held(&home), Some(false), "the file stays, the lock does not");
+        // one that asks at the very moment omher starts: the start gets its lock, and two that ask see no omher
+        let asking = std::fs::File::open(lock_path(&home)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            // SAFETY: flock on the descriptor of a file opened here
+            assert_eq!(unsafe { libc::flock(asking.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) }, 0);
+            assert_eq!(held(&home), Some(false));
+            assert!(take_lock(&home).is_none());
+        }
+        let done = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            drop(asking);
+        });
+        assert!(take_lock_at_start(&home).is_some());
+        done.join().unwrap();
     }
 
     #[cfg(unix)]

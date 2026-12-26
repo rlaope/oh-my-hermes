@@ -512,6 +512,7 @@ VISIBLE_ACTIONS = (
     "run_local_operator_check",
     "apply_capability_toggle",
     "run_mobile_pair",
+    "make_terminal_theme",
     "show_running_work_board",
     "declare_plan_checklist",
     "show_achievements_summary",
@@ -719,6 +720,7 @@ _DIRECT_WORKFLOW_SKILLS = {
     # off got a planning card instead of the toggle.
     "capability-toggle",
     "mobile-pair",
+    "terminal-theme",
     "running-work-board",
     "todo-checklist",
     *_RETAINED_DELEGATION_SKILLS,
@@ -1096,6 +1098,7 @@ _ACK_PRIMARY_ACTIONS_BY_NEXT_ACTION = {
     "prepare_review_or_followup_handoff": ("prepare_review_or_followup_handoff", "Prepare review"),
     "run_local_operator_check": ("run_local_operator_check", "Show local check"),
     "apply_capability_toggle": ("apply_capability_toggle", "Show capability policy"),
+    "make_terminal_theme": ("make_terminal_theme", "Make the theme"),
     "run_mobile_pair": ("run_mobile_pair", "Pair the phone"),
     "show_running_work_board": ("show_running_work_board", "Show running work"),
     "declare_plan_checklist": ("declare_plan_checklist", "Declare checklist"),
@@ -2810,6 +2813,22 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS: dict[str, dict[str, object]] = {
         "evidence_not_observed": ["source sheet generation", "frame processing", "qc.json readback", "in-game visual review"],
         "claim_boundary_suffix": "This is preparation, not generated art, processed frames or art-direction approval.",
         "actions": [{"id": "prepare_sprite_forge", "label": "Prepare sprite frames", "style": "primary"}],
+    },
+    "terminal-theme": {
+        "kind": "terminal_theme",
+        "headline": "I can make a terminal theme for omher from what you describe.",
+        "body": (
+            "I will write a theme in its own folder, check that every colour reads over its background, look at a preview "
+            "and show it in omher. Your other themes and settings stay as they are, and Undo in Settings > Terminal, or "
+            "`omher theme undo`, takes it back."
+        ),
+        "phase": "terminal_theme_prepared",
+        "next_action": "make_terminal_theme",
+        "artifact_schema": "terminal_theme/v1",
+        "recommended_flow": ["plan_the_light_and_colours", "write_the_theme_folder", "check_preview_and_fix", "apply_and_say_how_to_undo"],
+        "evidence_not_observed": ["theme folder written", "omher theme check exit 0", "preview looked at", "theme shown in omher"],
+        "claim_boundary_suffix": "This is preparation, not a written, checked or shown theme.",
+        "actions": [{"id": "make_terminal_theme", "label": "Make the theme", "style": "primary"}],
     },
     "geospatial-analysis": {
         "kind": "geospatial_analysis",
