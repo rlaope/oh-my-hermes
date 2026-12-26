@@ -17,9 +17,10 @@ import unicodedata
 # Building, reviewing, repairing or translating something.
 _WORK_WORDS = frozenset(
     {
-        "api", "broke", "broken", "bug", "bugs", "codebase", "component", "crash", "crashed", "crashes", "crashing", "css",
+        "api", "broke", "broken", "bug", "bugs", "codebase", "component", "config", "configurable", "crash", "crashed", "crashes", "crashing", "css",
         "debug", "debugging", "docs", "documentation", "emulator", "failed", "failing", "fails", "implement", "implementing",
-        "issue", "job", "jobs", "patch", "picker", "pr", "process", "prop", "props", "react", "readme", "refactor", "repo", "repository",
+        "issue", "job", "jobs", "json", "persist", "persistent", "persists", "plugin", "restart", "restarts", "startup", "stored",
+        "patch", "picker", "pr", "process", "prop", "props", "react", "readme", "refactor", "repo", "repository",
         "review", "switcher", "tests", "toggle", "translate", "translation", "website",
     }
 )
@@ -46,9 +47,8 @@ _OTHER_TERMINAL_PHRASES = (
     "windows terminal",
 )
 
-# A product of the person's own. "the app" and "이 앱" may well be omher.
-_THIS_APP = frozenset({"the", "this", "이"})
-_OWN_APPS = frozenset({"app", "apps", "extension", "product", "앱", "앱의", "제품", "제품의"})
+# An app is one that somebody builds, unless the message names omher.
+_APPS = frozenset({"app", "apps", "extension", "product", "앱", "앱에", "앱에서", "앱은", "앱을", "앱의", "제품", "제품의"})
 _KOREAN_DEVICES = ("맥용", "아이패드", "아이폰", "안드로이드", "윈도우")
 
 # The look as a noun. "terminal theme migration" and "omher theme list" are about a migration and a command: another noun
@@ -69,9 +69,18 @@ _NEW_PART = frozenset(
         "when", "where", "which", "while", "with", "without", "you",
     }
 )
-# "make my terminal theme darker": the word after it is what the look becomes.
+# "make my terminal theme darker": the word after it is what the look becomes. With "the" it may be work as well, as in
+# "make the terminal theme load faster", so there it has to be a word for how a look is.
 _BECOMES = frozenset({"keep", "make", "turn"})
-_OWN = frozenset({"my", "our", "the", "this"})
+_ANY = frozenset({"our", "the", "this"})
+_HOW_IT_LOOKS = frozenset(
+    {
+        "beige", "black", "blue", "bright", "brighter", "brown", "calm", "calmer", "cosier", "cosy", "cozier", "cozy", "dark",
+        "darker", "dim", "dimmer", "gray", "green", "grey", "light", "lighter", "minimal", "moody", "muted", "navy", "neon",
+        "orange", "pastel", "pink", "prettier", "pretty", "purple", "readable", "red", "retro", "soft", "softer", "teal",
+        "transparent", "vivid", "warm", "warmer", "white", "yellow",
+    }
+)
 
 # A theme that has a name of its own may stand after the look: "apply the terminal theme dracula".
 _THEME_NAMES = frozenset(
@@ -142,10 +151,13 @@ def _look_is_asked_for(text: str) -> bool:
             ends_here = end == len(bare) or raw[end - 1] != bare[end - 1]
             if ends_here or not bare[end].isascii() or bare[end] in _NEW_PART | _THEME_NAMES:
                 return True
-            # `omher theme` is a command too, with words of its own: "make the omher theme command faster"
-            ends_next = end + 1 == len(bare) or bare[end + 1] in _NEW_PART
-            if start > 1 and bare[start - 2] in _BECOMES and bare[start - 1] in _OWN and (look[0] != "omher" or ends_next):
-                return True
+            if start > 1 and bare[start - 2] in _BECOMES:
+                # `omher theme` is a command too, with words of its own: "make my omher theme command faster"
+                ends_next = end + 1 == len(bare) or bare[end + 1] in _NEW_PART
+                if bare[start - 1] == "my" and (look[0] != "omher" or ends_next):
+                    return True
+                if bare[start - 1] in _ANY and not _HOW_IT_LOOKS.isdisjoint(bare[end : end + 2]):
+                    return True
     return not named
 
 
@@ -167,8 +179,8 @@ def _korean_makes_another_thing(words: list[str]) -> bool:
 
 def _is_for_another_product(words: list[str]) -> bool:
     """"make a terminal theme for Zed", "우리 앱 터미널 배경", "아이폰용 터미널 배경화면"."""
-    for before, word in zip(["the", *words], words):
-        if word in _OWN_APPS and before not in _THIS_APP:
+    for word in words:
+        if word in _APPS or word in {"맥", "맥의"}:
             return True
         latin = _LATIN_START.match(word)
         if word.startswith(_KOREAN_DEVICES) or (latin and (latin[1] in _OTHER_TERMINALS or word[latin.end(1) :] == "용")):
@@ -223,20 +235,24 @@ def terminal_theme_korean_wish(text: str) -> bool:
     if len(words) > 2 and words[-1].startswith(("돌려", "되돌")) and words[-2].startswith(_KOREAN_BACK_STEMS):
         return True
     # to dress it up is a look by itself
-    if len(words) > 1 and words[-1].startswith("꾸") and words[-2] == terminal:
+    dresses = words[-1].startswith("꾸")
+    if dresses and len(words) > 1 and words[-2] == terminal:
         return True
-    looks = any(_is_korean_look(word) for word in words if word != terminal) or terminal[3:4] in {"배", "색", "테"}
+    looks = dresses or any(_is_korean_look(word) for word in words if word != terminal) or terminal[3:4] in {"배", "색", "테"}
     # a picture goes behind the text: "터미널에 사진 깔아줘", "바다 사진으로 해줘", but "이미지로 만들어줘" makes a picture
     pictures = [word for word in words if word.startswith(_KOREAN_PICTURES)]
     behind = terminal == "터미널에" or "뒤에" in words or (any(word.endswith("로") for word in pictures) and not words[-1].startswith("만들"))
     if not looks and not (pictures and behind):
         return False
     writes = words[-1].startswith("써")  # "use", and "write" as well
+    adds = words[-1].startswith("추가")  # a photo is added to a look, a dark mode to a program
     if words[-1].startswith(_KOREAN_MAKING_STEMS) and not _is_korean_look(words[-1]):
         words.pop()
     if not words or words[-1].startswith(_KOREAN_CODE_STEMS):
         return False
     last = words[-1]
+    if adds and last.endswith("모드"):
+        return False
     if _is_korean_look(last) or last.startswith(_KOREAN_PICTURES):
         return True
     objects = [word for word in words if len(word) > 1 and word.endswith(("을", "를"))]

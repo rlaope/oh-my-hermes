@@ -48,7 +48,10 @@ class TerminalThemeCues(unittest.TestCase):
             "터미널 겨울 분위기 나게 해줘 크리스마스도 지났으니까", "터미널 테마 추천해서 적용해봐", "터미널 원래대로 돌려줘",
             "터미널 뒤에 벚꽃 사진 넣어주세요", "터미널 레트로 감성으로 가자", "터미널 네온 느낌 원해", "터미널 화면이 너무 눈부셔요",
             "터미널 글자가 잘 안 보여서 대비 좀 높여줘", "터미널 노을 색 그라데이션 어때",
-            "omher용 터미널 테마 만들어줘", "오므허 앱 터미널 배경 어둡게 해줘", "make a terminal theme for the omher app",
+            "omher용 터미널 테마 만들어줘",
+            "터미널 herdr처럼 꾸며줘", "터미널 다크모드로 바꿔줘", "터미널 배경에 사진 추가해줘", "make the terminal background less bright",
+            "make the terminal theme darker", "make my terminal theme feel like autumn",
+            "오므허 앱 터미널 배경 어둡게 해줘", "make a terminal theme for the omher app",
         ):
             self.assertIn("terminal-theme", awareness_route_hint_context(message), message)
 
@@ -61,7 +64,10 @@ class TerminalThemeCues(unittest.TestCase):
             "터미널 명령어 발표 자료 배경은 흰색으로 만들어줘", "고속버스터미널 배경으로 소설 써줘", "공항 터미널 사진 찾아줘",
             "run this in the terminal background and make a report at night", "turn my terminal background job off",
             "고속버스 터미널 예매 페이지에 다크 테마 넣어줘", "터미널 장애에 대비해줘",
-            "Zed용 터미널 테마 만들어줘", "우리 앱의 터미널 배경 컴포넌트 검정으로 바꿔줘", "아이폰용 터미널 배경화면 만들어줘",
+            "Zed용 터미널 테마 만들어줘",
+            "우리 앱 터미널 화면 배경 어둡게 바꿔줘", "이 앱 터미널 배경 어둡게 해줘", "맥 기본 터미널 배경 어둡게 해줘",
+            "터미널 다크모드 추가해줘", "change the terminal background in the app to black", "set the terminal theme from the config file",
+            "우리 앱의 터미널 배경 컴포넌트 검정으로 바꿔줘", "아이폰용 터미널 배경화면 만들어줘",
             "윈도우 터미널 배경 투명하게 해줘", "터미널 배경 작업 일정을 바꿔줘", "터미널을 자연스러운 느낌으로 번역해줘",
             "iTerm 터미널 배경을 검은색으로 하는 법 알려줘", "터미널 테마 설정 화면을 앱에 만들어줘", "터미널 테마 발표 자료 만들어줘",
             "make the omher theme command faster", "change the terminal theme in our web app to dark",

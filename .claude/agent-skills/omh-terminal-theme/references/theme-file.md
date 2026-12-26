@@ -70,7 +70,8 @@ exits 5 on either and changes nothing.
 - **"Transparent"** ("투명하게", "투명도"): omher's window is never see-through, so say that plainly and do not report that it
   became transparent. What there is: a picture or a gradient behind the text, how much of it shows (`veil`; in Settings >
   Terminal, "Picture visibility" or "Gradient visibility") and a blur (`soften`; "Soften"). With a background set,
-  "투명도 조정해줘" most likely means how much of it shows. Without one, offer a picture, their desktop picture for example.
+  "투명도 조정해줘" most likely means how much of it shows. A plain theme has no veil: give it a gradient or a picture
+  first, their desktop picture for example.
 
 ## Pictures
 
