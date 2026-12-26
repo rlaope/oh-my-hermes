@@ -93,6 +93,68 @@ function fakeTauri(answer = () => null) {
 const HOST_PAGE = "tauri://localhost/remote-host.html";
 const hostWith = (port, internals, href = HOST_PAGE) => run(HOST_JS, { __OMHER_RELAY__: relayUrl(port, HOST), __TAURI_INTERNALS__: internals }, href);
 
+describe("host.js attaches the SSH links", () => {
+  const link = (id, port, state = "connected") => ({ id, label: "Mac mini", host: "mini", state, ...(state === "connected" ? { url: `ws://127.0.0.1:${port}/?token=far` } : {}) });
+
+  // The host script with a stand-in bridge on `bridge_url`; the relay's socket is a real one. `answer` replies to an op.
+  async function hostAt(answer = () => ({ ok: true, result: {} })) {
+    const { port } = await relayAt();
+    const asked = [];
+    const open = [];
+    const heard = [];
+    class Bridge {
+      constructor(url) {
+        if (!url.startsWith("ws://127.0.0.1:1/")) return new WebSocket(url);
+        open.push(this);
+        setTimeout(() => this.onopen?.(), 0);
+      }
+      send(raw) {
+        const f = JSON.parse(raw);
+        asked.push(f);
+        setTimeout(() => this.onmessage?.({ data: JSON.stringify({ id: f.id, ...answer(f, asked.length) }) }), 0);
+      }
+    }
+    const tauri = fakeTauri((cmd) => (cmd === "bridge_url" ? "ws://127.0.0.1:1/?token=own" : null));
+    const quick = (fn, ms) => setTimeout(fn, ms >= 3000 ? 30 : ms); // the waits before a new try
+    const win = run(HOST_JS, { __OMHER_RELAY__: relayUrl(port, HOST), __TAURI_INTERNALS__: tauri.internals }, HOST_PAGE, { WebSocket: Bridge, setTimeout: quick });
+    const ph = new WebSocket(relayUrl(port, PHONE));
+    cleanup.push(() => ph.close());
+    ph.onmessage = (e) => heard.push(e.data);
+    return { win, asked, open, heard, tauri };
+  }
+
+  it("attaches a link that is up, once per address, and lets a removed one go", async () => {
+    const h = await hostAt();
+    h.win.__OMHER_PEERS__(link("mac", 5, "connecting"));
+    await sleep(60);
+    expect(h.open).toHaveLength(0); // nothing to attach: no connection
+    h.win.__OMHER_PEERS__(link("mac", 5));
+    h.win.__OMHER_PEERS__(link("mac", 5));
+    expect(await until(() => h.asked.length)).toBe(1);
+    expect(h.asked[0]).toMatchObject({ op: "peers.attach", peer: "mac", label: "Mac mini", host: "mini", url: "ws://127.0.0.1:5/?token=far" });
+    h.win.__OMHER_PEERS__(link("mac", 5, "reconnecting"));
+    h.win.__OMHER_PEERS__(link("mac", 6)); // the link came back on another port
+    expect(await until(() => h.asked.length === 2)).toBe(true);
+    expect(h.asked[1].url).toContain(":6/");
+    h.win.__OMHER_PEERS__(link("mac", 6, "removed"));
+    expect(await until(() => h.asked.length === 3)).toBe(true);
+    expect(h.asked[2]).toMatchObject({ op: "peers.detach", peer: "mac" });
+    expect(h.heard.join("")).not.toContain("far"); // no phone hears of it
+  });
+
+  it("tries a failed attach again and attaches again on a bridge that started again", async () => {
+    const h = await hostAt((_f, n) => (n === 1 ? { ok: false, error: { code: "peer_unreachable" } } : { ok: true, result: {} }));
+    h.win.__OMHER_PEERS__(link("mac", 5));
+    expect(await until(() => h.asked.length === 2)).toBe(true);
+    await sleep(80);
+    expect(h.asked).toHaveLength(2);
+    h.open[0].onclose();
+    expect(await until(() => h.open.length === 2 && h.asked.length === 3)).toBe(true);
+    expect(h.tauri.calls.filter(([cmd]) => cmd === "bridge_url")).toHaveLength(2);
+    expect(h.tauri.calls.some(([cmd]) => cmd.startsWith("peers_"))).toBe(false);
+  });
+});
+
 describe("phone.js", () => {
   it("runs an invoke on the host and gets its reply, bytes included", async () => {
     const { port } = await relayAt();

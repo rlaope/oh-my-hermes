@@ -49,4 +49,58 @@
     },
   });
   window.__OMHER_RELAY_HOST__ = { phones };
+
+  // With no desktop window, this page attaches the SSH links to the bridge, as src/peers/links.ts does there: a
+  // phone may not, and never hears a link's address or token. The shell calls __OMHER_PEERS__ with each link's state
+  // (remote_web.rs feed_links). One bridge connection stays open, so a bridge that starts again gets the links again.
+  const links = new Map(); // peer id -> peers.attach fields
+  let sent = new Map(); // peer id -> the url this bridge connection was given
+  let bridge = null; // the open socket, or true while one opens
+  let n = 0;
+  const ask = (op, fields) => {
+    const id = `host-${++n}`;
+    bridge.send(JSON.stringify({ ...fields, id, op }));
+    return id;
+  };
+  const attach = () => {
+    if (!bridge) return void openBridge();
+    if (bridge === true) return;
+    for (const [peer, link] of links) {
+      if (sent.get(peer)?.url !== link.url) sent.set(peer, { url: link.url, id: ask("peers.attach", link) });
+    }
+  };
+  const openBridge = async () => {
+    if (bridge || !links.size) return;
+    bridge = true;
+    let ws;
+    try {
+      ws = new WebSocket(await I.invoke("bridge_url"));
+    } catch {
+      bridge = null;
+      setTimeout(attach, 3000);
+      return;
+    }
+    ws.onopen = () => {
+      bridge = ws;
+      sent = new Map();
+      attach();
+    };
+    ws.onmessage = (e) => {
+      let m;
+      try { m = JSON.parse(e.data); } catch { return; }
+      if (m?.ok !== false) return;
+      for (const [peer, s] of sent) if (s.id === m.id) sent.delete(peer); // refused or unreachable: try again
+      setTimeout(attach, 10000);
+    };
+    ws.onerror = ws.onclose = () => {
+      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+      bridge = null;
+      setTimeout(attach, 3000);
+    };
+  };
+  window.__OMHER_PEERS__ = (st) => {
+    if (st.state === "connected" && st.url) links.set(st.id, { peer: st.id, label: st.label, host: st.host, url: st.url });
+    else if (st.state === "removed" && links.delete(st.id) && sent.delete(st.id) && bridge?.send) ask("peers.detach", { peer: st.id });
+    attach();
+  };
 })();

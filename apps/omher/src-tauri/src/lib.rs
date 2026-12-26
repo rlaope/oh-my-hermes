@@ -1976,6 +1976,11 @@ pub fn run() {
             if view.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 web_preview::close_guests(view);
             }
+            if view.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                if let Some(shell) = view.try_state::<Shell>() {
+                    remote_web::tell_links(view.app_handle(), &shell.peers);
+                }
+            }
         })
         .setup(|app| {
             // a keeper's terminals wait for this omher (rule 69): the old omher lets go of the run lock only as it ends,
@@ -2020,6 +2025,7 @@ pub fn run() {
                 }
                 None => {
                     bridge.start(resource_dir.clone());
+                    remote_web::feed_links(app.handle(), &peers);
                     peers.start_all();
                 }
             }
