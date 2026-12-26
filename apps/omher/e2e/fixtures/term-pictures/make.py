@@ -3,10 +3,10 @@ All drawn here, no one else's work. Needs macOS's sips, and jpegtran and cwebp: 
 import struct, subprocess, sys, zlib, random, os
 D, T = sys.argv[1], sys.argv[2]
 def chunk(t, b): return struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b))
-def png(path, w, h, at, alpha=False):
+def png(path, w, h, at, alpha=False, more=b""):
     n = 4 if alpha else 3
     raw = b"".join(b"\0" + b"".join(bytes(at(x, y)) for x in range(w)) for y in range(h))
-    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6 if alpha else 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6 if alpha else 2, 0, 0, 0)) + more + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 random.seed(4)
 W, H = 640, 400
 lamps = [(random.randrange(20, W - 20), random.randrange(H // 2, H - 10), random.choice([(255, 214, 120), (230, 240, 255), (255, 90, 160)])) for _ in range(40)]
@@ -23,12 +23,17 @@ png(f"{D}/lines-3000.png", 3000, 300, lines)
 png(f"{D}/clear.png", 320, 200, lambda x, y: (255, 240, 200, 255 * x // 319), alpha=True)
 def sips(*a): subprocess.run(["sips", *a], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-def profile(name, primaries, gamma):
-    """A small ICC v2 display profile: three primaries (D50) and one gamma."""
+def srgb(x): return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
+# the two ways a profile holds sRGB's curve: a table, and the formula
+TABLE = b"curv" + bytes(4) + struct.pack(">I", 1024) + b"".join(struct.pack(">H", round(srgb(i / 1023) * 65535)) for i in range(1024))
+FORMULA = b"para" + bytes(4) + struct.pack(">HH", 3, 0) + b"".join(struct.pack(">i", round(v * 65536)) for v in (2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045))
+def profile(name, primaries, curve):
+    """A small ICC v2 display profile: three primaries (D50) and one curve, or a gamma."""
+    if not isinstance(curve, bytes): curve = b"curv" + bytes(4) + struct.pack(">IH", 1, round(curve * 256))
     text = name.encode() + b"\0"
     tags = {b"desc": b"desc" + bytes(4) + struct.pack(">I", len(text)) + text + bytes(78 + 8), b"cprt": b"text" + bytes(4) + b"No copyright\0", b"wtpt": (0.9642, 1.0, 0.8249)}
     tags.update({t: v for t, v in zip((b"rXYZ", b"gXYZ", b"bXYZ"), primaries)})
-    tags.update({t: b"curv" + bytes(4) + struct.pack(">IH", 1, round(gamma * 256)) for t in (b"rTRC", b"gTRC", b"bTRC")})
+    tags.update({t: curve for t in (b"rTRC", b"gTRC", b"bTRC")})
     tags = {t: v if isinstance(v, bytes) else b"XYZ " + bytes(4) + b"".join(struct.pack(">i", round(x * 65536)) for x in v) for t, v in tags.items()}
     at, table, body = 128 + 4 + 12 * len(tags), b"", b""
     for t, v in tags.items():
@@ -53,9 +58,18 @@ def app2(p): b = b"ICC_PROFILE\0\1\1" + p; return b"\xff\xe2" + struct.pack(">H"
 exif = b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0"
 bare(f"{T}/night.jpg", f"{D}/night.jpg")
 bare(f"{T}/lines-3000.jpg", f"{D}/lines-3000.jpg")
-bare(f"{T}/night.jpg", f"{D}/night-srgb.jpg", app2(profile("sRGB for a test", SRGB, 2.2)))
+bare(f"{T}/night.jpg", f"{D}/night-srgb.jpg", app2(profile("sRGB for a test", SRGB, TABLE)))
 bare(f"{T}/night.jpg", f"{D}/night-wide.jpg", app2(profile("Wide for a test", WIDE, 1.2)))
 bare(f"{T}/night.jpg", f"{D}/night-turned.jpg", b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif)
 with open(f"{D}/night-progressive.jpg", "wb") as f: subprocess.run(["jpegtran", "-progressive", f"{D}/night.jpg"], check=True, stdout=f)
 with open(f"{D}/night-grey.jpg", "wb") as f: subprocess.run(["jpegtran", "-grayscale", f"{D}/night.jpg"], check=True, stdout=f)
 subprocess.run(["cwebp", "-quiet", "-q", "80", f"{T}/night.png", "-o", f"{D}/night.webp"], check=True)
+# what a picture says of its colours, and what they are: a name and the sRGB chunk mean nothing beside a profile
+def icc(p): return chunk(b"iCCP", b"p\0\0" + zlib.compress(p, 9))
+SAYS = chunk(b"sRGB", b"\0")
+for name, more in {
+    "says-linear": icc(profile("sRGB for a test", SRGB, 1.0)), "says-gamma": icc(profile("sRGB for a test", SRGB, 2.2)), "chunk-linear": SAYS + icc(profile("sRGB for a test", SRGB, 1.0)),
+    "chunk-wide": SAYS + icc(profile("Wide for a test", ((0.5151, 0.2412, -0.0011), (0.2920, 0.6922, 0.0419), (0.1571, 0.0666, 0.7841)), TABLE)),
+    "is-srgb": icc(profile("no name for a test", SRGB, FORMULA)),
+}.items():
+    png(f"{D}/{name}.png", 64, 40, lambda x, y: (60, 60, 60) if x < 32 else (150, 40, 20), more=more)

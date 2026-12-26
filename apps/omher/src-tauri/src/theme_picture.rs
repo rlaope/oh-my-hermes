@@ -5,6 +5,7 @@
 //! The picture is made smaller and softened as the page does it (src/sessions/term/picture.ts). One drawn as it is
 //! has the page's pixels to the last bit; browsers resize, soften and convert colours each in their own way, so the
 //! tones of any other are widened by [`SLACK`]: what reads here reads there.
+use crate::srgb_profile::is_srgb;
 use crate::term_themes::{self, probe, Background, Kind, Theme, MAX_PICTURE_PIXELS, MAX_SIDE};
 use crate::theme_check;
 use crate::veil::{self, Rgb, Tones};
@@ -65,9 +66,15 @@ fn other_colours() -> Unread {
     Unread::NotMeasured("the picture has colours other than sRGB; convert it to an sRGB PNG or JPEG".into())
 }
 
-/// Whether an ICC profile says it is sRGB, in either way it may hold its name.
-fn is_srgb(icc: &[u8]) -> bool {
-    icc.windows(4).any(|w| w == b"sRGB") || icc.windows(8).any(|w| w == b"\0s\0R\0G\0B")
+/// The file's colours are sRGB as far as its profile goes, None when it has none. A profile wins over anything else the
+/// file says, as in Chromium (WebKit believes an sRGB chunk first). `mark`: what a profile starts with in the file, as
+/// one that is there and cannot be read is not the same as none.
+fn by_profile(icc: Option<&[u8]>, bytes: &[u8], mark: &[u8]) -> Result<Option<()>, Unread> {
+    match icc {
+        Some(icc) if is_srgb(icc) => Ok(Some(())),
+        None if !bytes.windows(mark.len()).any(|w| w == mark) => Ok(None),
+        _ => Err(other_colours()),
+    }
 }
 
 /// The pixels of a whole PNG or JPEG file. `behind`: what shows through a clear one. The size is looked at first, so a
@@ -89,10 +96,10 @@ fn read_jpeg(bytes: &[u8], w: u32, h: u32) -> Result<Picture, Unread> {
     let options = DecoderOptions::default().set_strict_mode(true).set_max_width(w as usize).set_max_height(h as usize).jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut d = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
     d.decode_headers().map_err(|e| broken(format!("{e:?}")))?;
-    if d.icc_profile().is_some_and(|p| !is_srgb(&p)) || !matches!(d.input_colorspace(), Some(ColorSpace::YCbCr | ColorSpace::RGB | ColorSpace::Luma)) {
+    let exact = by_profile(d.icc_profile().as_deref(), bytes, b"ICC_PROFILE\0")?.is_none();
+    if !matches!(d.input_colorspace(), Some(ColorSpace::YCbCr | ColorSpace::RGB | ColorSpace::Luma)) {
         return Err(other_colours());
     }
-    let exact = d.icc_profile().is_none();
     let turned = d.exif().map_or(1, |e| orientation(e));
     let px = d.decode().map_err(|e| broken(format!("{e:?}")))?;
     let (w, h) = d.dimensions().ok_or_else(|| broken("its size"))?;
@@ -108,18 +115,14 @@ fn read_png(bytes: &[u8], behind: Rgb) -> Result<Picture, Unread> {
     let mut r = d.read_info().map_err(broken)?;
     let info = r.info();
     let near = |v: png::ScaledFloat, to: f32| (v.into_value() - to).abs() < 0.002;
-    let plain = match (&info.srgb, &info.icc_profile) {
-        (Some(_), _) => true,
-        (_, Some(icc)) => is_srgb(icc),
-        _ => {
-            info.gama_chunk.is_none_or(|g| near(g, 0.45455))
-                && info.chrm_chunk.is_none_or(|c| [(c.red, (0.64, 0.33)), (c.green, (0.3, 0.6)), (c.blue, (0.15, 0.06))].iter().all(|(v, to)| near(v.0, to.0) && near(v.1, to.1)))
-        }
-    };
+    let exact = by_profile(info.icc_profile.as_deref(), &bytes[..bytes.windows(4).position(|w| w == b"IDAT").unwrap_or(0)], b"iCCP")?.is_none();
+    let plain = !exact
+        || info.srgb.is_some()
+        || info.gama_chunk.is_none_or(|g| near(g, 0.45455))
+            && info.chrm_chunk.is_none_or(|c| [(c.red, (0.64, 0.33)), (c.green, (0.3, 0.6)), (c.blue, (0.15, 0.06))].iter().all(|(v, to)| near(v.0, to.0) && near(v.1, to.1)));
     if !plain || info.coding_independent_code_points.is_some() {
         return Err(other_colours());
     }
-    let exact = info.icc_profile.is_none();
     let mut out = vec![0; r.output_buffer_size().ok_or_else(|| broken("its size"))?];
     let frame = r.next_frame(&mut out).map_err(broken)?;
     out.truncate(frame.buffer_size());
@@ -323,13 +326,21 @@ mod tests {
                 }
             }
         }
-        assert_eq!(measured, 24);
+        assert_eq!(measured, 27);
     }
 
     #[test]
     fn what_is_not_read_is_said_never_guessed() {
-        for name in ["night.webp", "night-wide.jpg"] {
+        // a profile's own name and the sRGB chunk beside it say nothing: Chromium draws all four by the profile
+        for name in ["night.webp", "night-wide.jpg", "says-linear.png", "says-gamma.png", "chunk-linear.png", "chunk-wide.png"] {
             assert!(matches!(read(&file(name), veil::rgb(BG)), Err(Unread::NotMeasured(_))), "{name}");
+        }
+        // one that is there but cannot be read is not taken for none
+        for (name, mark, at) in [("is-srgb.png", &b"iCCP"[..], 12), ("night-srgb.jpg", b"ICC_PROFILE\0", 12)] {
+            let mut bad = file(name);
+            let from = bad.windows(mark.len()).position(|w| w == mark).unwrap() + at;
+            bad[from] = 9;
+            assert!(read(&bad, veil::rgb(BG)).is_err(), "{name}");
         }
     }
 

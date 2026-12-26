@@ -58,6 +58,7 @@ mod term_history;
 mod term_import;
 mod term_link;
 mod term_share;
+mod srgb_profile;
 mod term_choice;
 mod term_themes;
 mod theme_check;
