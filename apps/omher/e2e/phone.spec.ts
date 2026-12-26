@@ -666,6 +666,21 @@ test("the phone's Back leaves a thread, then the chat, then stays in omher's lis
   await page.context().close();
 });
 
+test("sounds can be turned off on the phone, and stay off", async ({ browser }) => {
+  const page = await open(browser, {});
+  const heard = () => page.evaluate(() => localStorage.getItem("omher.sounds"));
+  await page.getByTestId("phone-tab-settings").tap();
+  const sounds = page.getByTestId("phone-sounds");
+  await expect(sounds.getByRole("radio", { name: "On" })).toBeChecked();
+  await sounds.getByRole("radio", { name: "Off" }).tap();
+  await expect(sounds.getByRole("radio", { name: "Off" })).toBeChecked();
+  expect(await heard()).toBe("off");
+  await page.getByTestId("phone-tab-bots").tap();
+  await page.getByTestId("phone-tab-settings").tap();
+  await expect(sounds.getByRole("radio", { name: "Off" })).toBeChecked();
+  await page.context().close();
+});
+
 test("a phone with an older omher's saved state opens on the bot list and tells the computer nothing about its terminals", async ({ browser }) => {
   const row = { id: "s1", agent: "claude", cwd: "~/work", startedAt: 1, view: "terminal", open: "terminal", linkId: "abcdef2345", running: true };
   const resume = { v: 1, at: Date.now(), bot: "kami", view: "session", session: "s1", panelOpen: true, panelTab: "terminal", runsFull: false, runId: null, drafts: { kami: "half a thought" }, sessions: [row] };

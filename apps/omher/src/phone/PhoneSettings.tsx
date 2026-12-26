@@ -1,5 +1,7 @@
+import { useState } from "react";
 import "../settings/settings.css";
 import { LABEL, PhoneInstallHelp } from "../home/PhoneStart";
+import { setSoundsEnabled, soundsEnabled } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Lang } from "../i18n";
 import { PushSettingsRows } from "../settings/PushSettings";
 import { useStore, type Theme } from "../state/store";
@@ -31,6 +33,7 @@ function Choice<T extends string>({ id, label, value, options, onPick }: { id: s
 export function PhoneSettings() {
   const s = useStore();
   const { state, help } = useConnection();
+  const [sounds, setSounds] = useState(soundsEnabled);
   return (
     <div className="ph-set" data-testid="phone-settings">
       <Choice<Lang> id="lang" label={t("lang.title")} value={s.ui.lang} options={LANGS.map((v) => ({ v, label: LANG_NAMES[v] }))} onPick={s.setLanguage} />
@@ -41,6 +44,16 @@ export function PhoneSettings() {
           <PushSettingsRows />
         </div>
       </section>
+      <Choice
+        id="sounds"
+        label={t("sounds.title")}
+        value={sounds ? "on" : "off"}
+        options={[{ v: "on", label: t("sounds.on") }, { v: "off", label: t("sounds.off") }]}
+        onPick={(v) => {
+          setSoundsEnabled(v === "on");
+          setSounds(v === "on");
+        }}
+      />
       <section aria-labelledby="ph-conn">
         <h2 className="ph-h" id="ph-conn">{t("set.connection")}</h2>
         <p className="ph-kv" data-testid="phone-connection-state" data-state={state}>
