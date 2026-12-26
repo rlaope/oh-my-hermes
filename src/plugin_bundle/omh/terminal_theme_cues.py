@@ -24,14 +24,14 @@ _WORK_WORDS = frozenset(
         "review", "switcher", "tests", "toggle", "translate", "translation", "website",
     }
 )
-_WORK_PHRASES = ("design system", "make sure", "pull request")
+_WORK_PHRASES = ("a setting", "design system", "make sure", "pull request")
 _SOURCE_FILE = re.compile(r"\w\.(?:css|js|jsx|md|py|rs|toml|ts|tsx|yaml|yml)$")
 _LATIN_START = re.compile("([a-z]+)[가-힣]")
 # Korean words are matched as stems, as particles and endings follow them.
 _KOREAN_WORK_STEMS = (
     "구현", "기능", "디버그", "디버깅", "라이브러리", "렌더링", "로그", "로깅", "로직", "리뷰", "리팩", "문서", "버그", "번역",
-    "변수", "보고서", "상수", "스크립트", "실행", "에러", "오류", "옵션", "이슈", "자료", "출력", "컴포넌트", "테스트", "토글",
-    "파싱", "프로세스", "함수",
+    "변수", "보고서", "상수", "스크립트", "실행", "에러", "오류", "옵션", "이슈", "자료", "지원", "출력", "컴포넌트", "테스트", "토글",
+    "파싱", "프로세스", "플러그인", "함수",
 )
 
 # Other programs with a look of their own. `kitty` and `warp` are words of a mood too, so they need a neighbour.
@@ -49,6 +49,9 @@ _OTHER_TERMINAL_PHRASES = (
 
 # An app is one that somebody builds, unless the message names omher.
 _APPS = frozenset({"app", "apps", "extension", "product", "앱", "앱에", "앱에서", "앱은", "앱을", "앱의", "제품", "제품의"})
+# "in our dashboard": whatever follows, it is the person's own product.
+_IN_OUR_PRODUCT = ("for our", "in our", "of our", "on our")
+_KOREAN_OWN_PRODUCTS = ("대시보드", "서비스", "웹앱", "저희", "프로젝트")
 _KOREAN_DEVICES = ("맥용", "아이패드", "아이폰", "안드로이드", "윈도우")
 
 # The look as a noun. "terminal theme migration" and "omher theme list" are about a migration and a command: another noun
@@ -179,6 +182,11 @@ def _korean_makes_another_thing(words: list[str]) -> bool:
 
 def _is_for_another_product(words: list[str]) -> bool:
     """"make a terminal theme for Zed", "우리 앱 터미널 배경", "아이폰용 터미널 배경화면"."""
+    if _says(words, _IN_OUR_PRODUCT):
+        return True
+    terminal = next((at for at, word in enumerate(words) if word.startswith("터미널")), 0)
+    if any(word.startswith(_KOREAN_OWN_PRODUCTS) for word in words[:terminal]):
+        return True
     for word in words:
         if word in _APPS or word in {"맥", "맥의"}:
             return True
@@ -205,6 +213,9 @@ def terminal_theme_other_sense(text: str) -> bool:
         return True
     # "터미널 앱 소개 글 분위기를 바꿔줘": the mood of a text
     if any(word in {"글", "글을", "글의", "글은"} for word in words):
+        return True
+    # "배경색을 바꿀 수 있게 해줘" is a feature; "잘 보일 수 있게" is how the look should be
+    if any(two == ("수", "있게") and not can.startswith(("보", "볼", "읽")) for can, two in zip(words, zip(words[1:], words[2:]))):
         return True
     # "README에", "PR을": a work word with a Korean particle
     if any((said := _LATIN_START.match(word)) and said[1] in _WORK_WORDS for word in words):
