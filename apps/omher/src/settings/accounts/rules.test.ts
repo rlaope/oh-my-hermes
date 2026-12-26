@@ -103,6 +103,16 @@ describe("mergeRow + pill", () => {
   });
   it("without a status the bridge's file check stands", () => {
     expect(mergeRow(acc("default", "active"), undefined).signedIn).toBe(true);
+    // a login file alone: the login still counts (switching, new sessions), and the row says nobody asked the CLI
+    const said = { logged_in: true, email: null, plan: null, method: "chatgpt" };
+    expect(mergeRow(acc("default", "active"), undefined).checked).toBe(false);
+    expect(mergeRow(acc("default", "active"), said).checked).toBe(true);
+    expect(mergeRow(acc("default", "active"), { ...said, from_file: true }).checked).toBe(false);
+    expect(rowSub(mergeRow(acc("default", "active"), null))).toContain("sign-in not checked");
+    expect(rowSub(mergeRow(acc("default", "active"), { ...said, from_file: true }))).toContain("sign-in not checked");
+    expect(rowSub(mergeRow(acc("default", "active"), said))).not.toContain("not checked");
+    expect(rowSub(mergeRow(acc("default", "login"), null))).not.toContain("not checked"); // the pill says "Not signed in"
+    expect(rowSub(mergeRow(acc("cpa:1", "ready", { source: "cpa" }), null))).not.toContain("not checked");
   });
   it("keeps a login expiry for a signed-in Claude Code login only (Codex logins have no expiry)", () => {
     const st = { logged_in: true, email: "owner@example.com", plan: "max_20x", method: "claude.ai", login_expires_at: "2026-12-10T00:00:00Z" };

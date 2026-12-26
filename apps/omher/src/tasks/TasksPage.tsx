@@ -506,14 +506,14 @@ function LinearPane() {
   const local = s.bots.filter((b) => !b.host);
   const [pick, setPick] = useState<string | null>(null);
   const bot = local.find((b) => b.name === pick) ?? local.find((b) => b.name === s.selectedBot) ?? local[0];
-  const [res, setRes] = useState<{ configured: boolean; server: string } | null>(null);
+  const [res, setRes] = useState<{ configured: boolean; server: string } | "unread" | null>(null);
   useEffect(() => {
     if (!bot) return;
     let live = true;
     setRes(null);
     s.tasksLinear(bot.name).then(
       (r) => live && setRes(r),
-      () => live && setRes({ configured: false, server: "" }),
+      () => live && setRes("unread"),
     );
     return () => {
       live = false;
@@ -527,9 +527,18 @@ function LinearPane() {
       </div>
       {!bot ? null : !res ? (
         <Spinner />
+      ) : res === "unread" ? (
+        <div className="tk-empty tk-empty-c" data-testid="tasks-linear-unread">
+          <p>{t("tasks.linearUnread", { bot: bot.display_name })}</p>
+        </div>
       ) : res.configured ? (
         <div className="tk-empty tk-empty-c" data-testid="tasks-linear-on">
           <p>{t("tasks.linearOn", { bot: bot.display_name, server: res.server })}</p>
+          <div className="tk-acts">
+            <button type="button" className="tk-btn" onClick={() => s.openApps(bot.name)} data-testid="tasks-linear-apps">
+              {t("tasks.openApps")}
+            </button>
+          </div>
         </div>
       ) : (
         <div className="tk-empty tk-empty-c" data-testid="tasks-linear-connect">

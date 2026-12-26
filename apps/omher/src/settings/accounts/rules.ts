@@ -67,10 +67,10 @@ export function rowSource(a: Account & { method?: string | null }): string {
 }
 
 /** The line under the title: the person's own name for the login (when the title is the email or "This computer"),
- *  then source · plan. */
-export function rowSub(a: Account & { method?: string | null; plan?: string }): string {
+ *  then source · plan, then that nobody asked the CLI about this sign-in. */
+export function rowSub(a: Account & { method?: string | null; plan?: string; signedIn?: boolean; checked?: boolean }): string {
   const named = a.label && (a.email || a.id === "default") ? a.label : "";
-  return [named, rowSource(a), a.in_cpa ? t("acc.alsoInCpa") : "", a.plan ?? ""].filter(Boolean).join(" · ");
+  return [named, rowSource(a), a.in_cpa ? t("acc.alsoInCpa") : "", a.plan ?? "", a.signedIn && a.checked === false && !isCpa(a) ? t("acc.notChecked") : ""].filter(Boolean).join(" · ");
 }
 
 /** A login a local CLIProxyAPI holds (listed from its file name): shown, never used for a session or switched to. */
@@ -106,6 +106,9 @@ export function usageLines(u: UsageProvider | null | undefined, now: number): st
 export interface Row extends Account {
   plan: string;
   signedIn: boolean;
+  /** The CLI itself was asked. False: only a login file on this computer says so, and it may hold an ended sign-in.
+   *  The login still counts for switching and new sessions; the row says it was not checked. */
+  checked: boolean;
   method: string | null;
   /** When this login runs out (ISO time from Claude Code's status), or null when unknown. Codex logins have no expiry. */
   loginExpiresAt: string | null;
@@ -120,6 +123,7 @@ export function mergeRow(a: Account, st: LoginStatus | null | undefined, cli?: s
     email: (st?.logged_in && st.email) || a.email,
     plan: planName(st?.plan) || planName(a.usage?.plan),
     signedIn,
+    checked: !!st && !st.from_file,
     method: st?.method ?? null,
     loginExpiresAt: (cli === "claude" && st?.logged_in && st.login_expires_at) || null,
   };
