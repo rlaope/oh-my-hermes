@@ -64,7 +64,11 @@ test("an open chat works again after the bridge comes back on a new port", async
   const composer = page.getByTestId("composer");
   await expect(composer).toBeEnabled();
   await composer.click();
-  await page.keyboard.type("still there ");
+  await page.keyboard.type("an earlier prompt");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("timeline").getByTestId("bubble-user").last()).toContainText("an earlier prompt");
+  await expect(page.getByTestId("stop")).toHaveCount(0, { timeout: 15_000 });
+  await page.keyboard.type("still there");
 
   // the bridge dies: the old port takes no connection, the chat says it is reconnecting
   const { port } = await mock("mock.move", { on: true });
@@ -74,8 +78,8 @@ test("an open chat works again after the bridge comes back on a new port", async
   await expect(composer).toBeFocused();
   await page.keyboard.type("lost");
   await page.keyboard.press("Enter");
-  await page.keyboard.press("ArrowUp"); // else an earlier prompt would take the draft's place
-  await expect(composer).toHaveValue("still there "); // takes nothing and sends nothing meanwhile
+  await page.keyboard.press("ArrowUp"); // brings no earlier prompt in the draft's place, only the caret to the start
+  await expect(composer).toHaveValue("still there"); // takes nothing and sends nothing meanwhile
 
   // the shell started it again elsewhere: the next dial asks for the URL and finds it
   await page.evaluate((next) => {
@@ -83,12 +87,12 @@ test("an open chat works again after the bridge comes back on a new port", async
   }, url(port));
   await expect(composer).toBeEnabled({ timeout: 10_000 });
   await expect(composer).toBeFocused();
-  await page.keyboard.type("after the bridge came back?");
+  await page.keyboard.type("after the bridge came back, ");
   await page.keyboard.press("Enter");
   await expect
     .poll(async () => (await mock("mock.submits")).submits.map((s: { text: string }) => s.text))
-    .toContain("still there after the bridge came back?");
-  await expect(page.getByTestId("timeline").getByTestId("bubble-user").last()).toContainText("still there after the bridge came back?");
+    .toContain("after the bridge came back, still there");
+  await expect(page.getByTestId("timeline").getByTestId("bubble-user").last()).toContainText("after the bridge came back, still there");
 });
 
 test("a crash loop shows a bar with Retry; the app, a TERMINALS session included, stays visible and takes typing", async ({ page }) => {
