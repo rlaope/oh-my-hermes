@@ -105,8 +105,8 @@ and no provider retry: neither count reads that outcome.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 import copy
 from dataclasses import dataclass
 import hashlib
@@ -123,7 +123,7 @@ from typing import Any, Final
 import unicodedata
 
 from . import dag_core, dag_workspace
-from .awareness_delivery import _awareness_delivery_lock, _with_windows_retry
+from .awareness_delivery import LOCK_MECHANISM_NONE, _awareness_delivery_lock, _with_windows_retry
 from .delegation_ledger import exit_of, ledger_key
 from .hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS, MIXTURE_CATEGORY_ALIASES
 from .iso_datetime import strict_fromisoformat
@@ -577,6 +577,15 @@ def locked(path: Path) -> AbstractContextManager[str]:
     return _awareness_delivery_lock(path, timeout_seconds=LOCK_SECONDS)
 
 
+@contextmanager
+def admission_lock(directory: Path) -> Iterator[ExitStack]:
+    """Take the session lock before any run locks when adding a record to this directory."""
+    with ExitStack() as locks:
+        if directory.is_symlink() or locks.enter_context(locked(directory / "admission")) == LOCK_MECHANISM_NONE:
+            raise DagRefusal("dag_store_unavailable", "OMH could not lock this session's dag runs.")
+        yield locks
+
+
 def session_runs(omh_home: Path, session_id: str) -> list[tuple[dict[str, Any], Path]]:
     """Every readable run stored under one session, newest change first."""
     return _runs_in(session_dir(omh_home, session_id))
@@ -606,33 +615,46 @@ def _runs_in(directory: Path) -> list[tuple[dict[str, Any], Path]]:
 FINISHED_STATES: Final = frozenset({"done", "cancelled", "stopped"})
 
 
-def make_room(omh_home: Path, session_id: str, children: Sequence[Mapping[str, Any]], now: float) -> bool:
-    """Drop one session's oldest finished runs until a new run fits under `MAX_RUNS_PER_SESSION`.
-
-    A finished run is done, cancelled or out of repair cycles; its record and
-    its handoff folder go together. Return False if too few finished runs
-    remain unchanged by the time we lock them.
-    """
+def make_room(omh_home: Path, session_id: str, children: Sequence[Mapping[str, Any]], now: float,
+              locks: ExitStack) -> list[Path]:
+    """Reserve the oldest finished runs under lock. Keep them intact until the new record is on disk."""
     runs = session_runs(omh_home, session_id)  # newest first
     needed = len(runs) - MAX_RUNS_PER_SESSION + 1
+    retiring: list[Path] = []
     # Visit each candidate at most once. An extend can reopen it while we wait for its lock.
     for record, path in reversed(runs):
         if needed <= 0:
             break
         if run_state(record, derive(record, children, now)) not in FINISHED_STATES:
             continue
-        with locked(path):
-            current = read_run(path)
-            if current is None or current["run"] != path.stem or current.get("session_id") != session_id:
-                raise DagRefusal("dag_store_unreadable", "OMH could not verify the stored run. Check it before retrying.")
-            if current != record:
-                continue
-            path.unlink()
-            folder = path.with_suffix("")
-            if folder.is_dir() and not folder.is_symlink():
-                shutil.rmtree(folder)
-            needed -= 1
-    return needed <= 0
+        locks.enter_context(locked(path))
+        current = read_run(path)
+        if current is None or current["run"] != path.stem or current.get("session_id") != session_id:
+            raise DagRefusal("dag_store_unreadable", "OMH could not verify the stored run. Check it before retrying.")
+        if current != record:
+            continue
+        retiring.append(path)
+        needed -= 1
+    if needed > 0:
+        raise DagRefusal(
+            "too_many_runs", "This conversation already keeps the most dag runs it can; cancel one that is not needed.")
+    return retiring
+
+
+def publish_run(path: Path, record: dict[str, Any], retiring: Sequence[Path]) -> None:
+    """Save the new run before removing any history, with all affected records still locked."""
+    write_run(path, record)
+    for index, old in enumerate(retiring):
+        try:
+            _with_windows_retry(old.unlink)
+        except OSError:
+            # Before the first removal we can still withdraw our own run. No work has been handed out.
+            if index == 0 and read_run(path) == record:
+                _with_windows_retry(path.unlink)
+            raise
+        folder = old.with_suffix("")
+        if folder.is_dir() and not folder.is_symlink():
+            shutil.rmtree(folder)
 
 
 # ── validation ───────────────────────────────────────────────────────────
