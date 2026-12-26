@@ -498,6 +498,44 @@ export function Drawer({ source, repo, kind, item, folder, account, onClose }: {
   );
 }
 
+type LinearRead = { configured: boolean; server: string } | "unread" | null;
+
+/** What omher read about a bot's Linear server: a spinner before the answer, a failed read, in its config, or not. */
+export function LinearState({ res, bot, onApps }: { res: LinearRead; bot: string; onApps: () => void }) {
+  if (!res) return <Spinner />;
+  if (res === "unread")
+    return (
+      <div className="tk-empty tk-empty-c" data-testid="tasks-linear-unread">
+        <p>{t("tasks.linearUnread", { bot })}</p>
+      </div>
+    );
+  if (res.configured)
+    return (
+      <div className="tk-empty tk-empty-c" data-testid="tasks-linear-on">
+        <p>{t("tasks.linearOn", { bot, server: res.server })}</p>
+        <div className="tk-acts">
+          <button type="button" className="tk-btn" onClick={onApps} data-testid="tasks-linear-apps">
+            {t("tasks.openApps")}
+          </button>
+        </div>
+      </div>
+    );
+  return (
+    <div className="tk-empty tk-empty-c" data-testid="tasks-linear-connect">
+      <span className="tk-empty-mark">
+        <SourceMark source="linear" size={28} />
+      </span>
+      <p className="tk-big">{t("tasks.linearConnect", { bot })}</p>
+      <p>{t("tasks.linearHow")}</p>
+      <div className="tk-acts">
+        <button type="button" className="tk-btn primary" onClick={onApps} data-testid="tasks-linear-apps">
+          {t("tasks.openApps")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** Linear: omher holds no Linear key. It asks whether the bot has a Linear MCP server in its Hermes config; Hermes'
  *  gateway has no call that runs an MCP tool for an app, so omher lists nothing itself. Connecting is the Apps page's
  *  (src/apps, BOUNDARY rule 41), which this pane opens for the picked bot. */
@@ -506,7 +544,7 @@ function LinearPane() {
   const local = s.bots.filter((b) => !b.host);
   const [pick, setPick] = useState<string | null>(null);
   const bot = local.find((b) => b.name === pick) ?? local.find((b) => b.name === s.selectedBot) ?? local[0];
-  const [res, setRes] = useState<{ configured: boolean; server: string } | "unread" | null>(null);
+  const [res, setRes] = useState<LinearRead>(null);
   useEffect(() => {
     if (!bot) return;
     let live = true;
@@ -525,35 +563,7 @@ function LinearPane() {
       <div className="tk-chrome">
         <BotChip bots={local} bot={bot} onPick={setPick} testId="tasks-linear-bot" />
       </div>
-      {!bot ? null : !res ? (
-        <Spinner />
-      ) : res === "unread" ? (
-        <div className="tk-empty tk-empty-c" data-testid="tasks-linear-unread">
-          <p>{t("tasks.linearUnread", { bot: bot.display_name })}</p>
-        </div>
-      ) : res.configured ? (
-        <div className="tk-empty tk-empty-c" data-testid="tasks-linear-on">
-          <p>{t("tasks.linearOn", { bot: bot.display_name, server: res.server })}</p>
-          <div className="tk-acts">
-            <button type="button" className="tk-btn" onClick={() => s.openApps(bot.name)} data-testid="tasks-linear-apps">
-              {t("tasks.openApps")}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="tk-empty tk-empty-c" data-testid="tasks-linear-connect">
-          <span className="tk-empty-mark">
-            <SourceMark source="linear" size={28} />
-          </span>
-          <p className="tk-big">{t("tasks.linearConnect", { bot: bot.display_name })}</p>
-          <p>{t("tasks.linearHow")}</p>
-          <div className="tk-acts">
-            <button type="button" className="tk-btn primary" onClick={() => s.openApps(bot.name)} data-testid="tasks-linear-apps">
-              {t("tasks.openApps")}
-            </button>
-          </div>
-        </div>
-      )}
+      {bot && <LinearState res={res} bot={bot.display_name} onApps={() => s.openApps(bot.name)} />}
     </div>
   );
 }
