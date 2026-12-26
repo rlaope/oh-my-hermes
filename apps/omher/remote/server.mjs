@@ -28,6 +28,7 @@ export const PHONE_REFUSED_BRIDGE_OPS = Object.freeze([
   "machines.set",
   "device.authorize",
   "device.exec",
+  "connections.status",
 ]);
 const PHONE_REFUSED_BRIDGE_SET = new Set(PHONE_REFUSED_BRIDGE_OPS);
 

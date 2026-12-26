@@ -518,7 +518,7 @@ GUARDED_READ_OPS = frozenset({
     "system.telemetry", "term_queue.list",
     "computer.status", "machines.list",
     "cloud.machines", "acp.registry", "acp.icon", "term.git_status", "term.git_stamps", "cli.title",
-    "subagents.roster", "delegation.status", "apps.list",
+    "subagents.roster", "delegation.status", "apps.list", "connections.status",
 })
 REAL_HOME_REFUSAL = ("{op} would change {home}, the person's own Hermes, and this bridge was not started by the omher "
                      "app: it serves reads only. Point it at a scratch home (--hermes-home) or, for a person's own "
@@ -8817,6 +8817,11 @@ def fallback_chain(profile_dir: Path) -> dict:
 # an interrupted update's recovery lines, blanks) is dropped. Every kept field is cleaned of control characters and of
 # anything token-shaped before it leaves the bridge. Adding, resetting and removing run in the desktop shell
 # (hermes_auth.rs), never here.
+CONNECTION_SOURCES = ("messengers", "apps", "models", "plugins", "managers")  # `connections.status` (rule 121)
+CONNECTIONS_TTL = 60.0      # seconds one read of one source answers for
+CONNECTIONS_FLOOR = 2.0     # ... and with `fresh` (Check again)
+CONNECTIONS_TIMEOUT = 12.0  # seconds one source may take; past it that source alone says it did not answer
+CONNECTIONS_SLOTS = 3       # `hermes auth list` runs at once, so "all bots" does not start one process per bot
 POOL_TIMEOUT = 10.0         # seconds `hermes auth list` may take
 POOL_FIELD_MAX = 120        # characters of one kept field
 POOL_ROWS_MAX = 64          # rows kept per provider
@@ -8842,12 +8847,14 @@ def pool_text(value, n: int = POOL_FIELD_MAX) -> str:
 
 def _pool_status(text: str, now: float) -> dict:
     """A row's status from Hermes' `_format_exhausted_status` text: `ok` (none), `dead` (`auth failed`, or `(re-auth
-    may be required)`), `exhausted` (`rate-limited` / `exhausted`, with the wait Hermes printed as `retry_at_text` and
+    may be required)`, or Hermes 1.0.6's `signed out … (left rotation; sign in again)`), `exhausted` (`rate-limited` / `exhausted`, with the wait Hermes printed as `retry_at_text` and
     `retry_at`), else `unknown`; `reason` is Hermes' head text, cleaned."""
     if not text:
         return {"status": "ok"}
     if text.endswith("(re-auth may be required)") or text.startswith("auth failed"):
         return {"status": "dead", "reason": pool_text(text.removesuffix("(re-auth may be required)"))}
+    if text.startswith("signed out"):
+        return {"status": "dead", "reason": pool_text(text.removesuffix("(left rotation; sign in again)"))}
     if text.startswith(("rate-limited", "exhausted")):
         out: dict = {"status": "exhausted"}
         m = _POOL_LEFT.search(text)
@@ -20094,6 +20101,7 @@ class Bridge:
             "plugins.remove": self.op_plugins_remove, "plugins.reload": self.op_plugins_reload,
             "apps.list": self.op_apps_list, "apps.install": self.op_apps_install, "apps.login": self.op_apps_login,
             "apps.remove": self.op_apps_remove,
+            "connections.status": self.op_connections_status,
             "mcp.status": self.op_mcp_status, "mcp.test": self.op_mcp_test, "mcp.reload": self.op_mcp_reload,
             "computer.status": self.op_computer_status, "computer.bot": self.op_computer_bot,
             "computer.toggle": self.op_computer_toggle, "computer.install": self.op_computer_install,
@@ -20131,6 +20139,9 @@ class Bridge:
         self._computer_busy = False             # a computer-use command (rule 52) runs now
         self._machines_busy = False             # a `hermes machines` change (rule 105) runs now
         self._machines_ok = False               # `hermes machines --help` worked once (Hermes 1.0.5+)
+        self._connections: dict[tuple[str, str], tuple[float, dict]] = {}  # rule 121: (bot, source) -> (read at, answer)
+        self._connections_busy: dict[tuple[str, str], asyncio.Task] = {}
+        self._connections_slots = asyncio.Semaphore(CONNECTIONS_SLOTS)
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
         self._models_inflight: dict[str, asyncio.Future] = {}  # bot -> in-flight models.options future (coalesces concurrent picker opens)
@@ -20218,6 +20229,7 @@ class Bridge:
         "machines.set",
         "device.authorize",
         "device.exec",
+        "connections.status",
     })
 
     def _is_phone_ws(self, ws) -> bool:
@@ -27175,6 +27187,130 @@ class Bridge:
     async def op_apps_remove(self, p) -> dict:
         return await self._apps_run(p, "remove")
 
+    # ------------------------------------------------------------ what a bot is connected to (BOUNDARY rule 121)
+
+    async def op_connections_status(self, p) -> dict:
+        """What one source says about one bot's services: `{bot, source, why, checked_at, rows}`. The page asks for each
+        source of each bot by itself, so one that fails or hangs says so alone. Only facts come back, never a verdict
+        (src/connections/status.ts decides) and never Hermes' own words, a value or an account's label. Nothing here
+        starts a gateway: what only a running one can tell comes from one omher is already attached to, else `why` is
+        `offline`. An answer is kept with its time for CONNECTIONS_TTL, asks that overlap share one read."""
+        bot = self._profile_bot(p)
+        source = p.get("source")
+        if source not in CONNECTION_SOURCES:
+            raise BridgeError("bad_request", "unknown source")
+        key = (bot["name"], source)
+        kept = self._connections.get(key)
+        if kept and time.monotonic() - kept[0] < (CONNECTIONS_FLOOR if p.get("fresh") is True else CONNECTIONS_TTL):
+            return kept[1]
+        task = self._connections_busy.get(key)
+        if task is None or task.done():
+            task = self._connections_busy[key] = self._spawn(self._connections_read(bot, source, p.get("fresh") is True))
+        return await asyncio.shield(task)
+
+    async def _connections_read(self, bot: dict, source: str, fresh: bool) -> dict:
+        read = {"messengers": self._connections_messengers, "apps": self._connections_apps,
+                "models": self._connections_models, "plugins": self._connections_plugins,
+                "managers": self._connections_managers}[source]
+        why, rows = "", []
+        async with self._connections_slots if source == "models" else contextlib.nullcontext():
+            try:
+                why, rows = await asyncio.wait_for(read(bot, fresh), CONNECTIONS_TIMEOUT)
+            except (asyncio.TimeoutError, TimeoutError):
+                why = "timeout"
+            except BridgeError as e:
+                why = {"bot_offline": "offline", "unsupported": "unsupported", "no_hermes": "missing"}.get(e.code, "failed")
+            except Exception:  # one source's failure is that source's row, its words stay here
+                why = "failed"
+        answer = {"bot": bot["name"], "source": source, "why": why, "checked_at": int(time.time()), "rows": rows}
+        self._connections[(bot["name"], source)] = (time.monotonic(), answer)
+        return answer
+
+    def _attached(self, bot: dict) -> Conn:
+        """The gateway omher is already attached to for this bot; `_conn` would start one."""
+        conn = self.conns.get(bot["name"])
+        if conn is None or not conn.connected:
+            raise BridgeError("bot_offline", "the bot is off")
+        return conn
+
+    async def _connections_messengers(self, bot: dict, fresh: bool) -> tuple[str, list[dict]]:
+        read = await asyncio.to_thread(self.platforms.read, fresh)
+        if not read.get("available"):
+            return "failed", []
+        rows = (read["bots"].get(bot["name"]) or {}).get("platforms") or []
+        return "", [{"id": r["platform"], "status": r["status"], "reason": r["reason_kind"]} for r in rows]
+
+    async def _connections_apps(self, bot: dict, fresh: bool) -> tuple[str, list[dict]]:
+        """The config's servers with what the running gateway says of each (`live`, "" when it says nothing), and the
+        servers its plugins brought. A gateway that is off or does not answer takes only `live` away."""
+        listed = await asyncio.to_thread(read_apps, bot["path"])
+        live, live_why = {}, ""
+        try:
+            conn = self._attached(bot)
+            st = await asyncio.wait_for(self._mcp_status(bot, conn), CONNECTIONS_TIMEOUT / 2)
+            live = {r["name"]: r for r in st["servers"]}
+            live_why = "" if st["supported"] else "unsupported"
+        except (asyncio.TimeoutError, TimeoutError):
+            live_why = "timeout"
+        except BridgeError as e:
+            live_why = "offline" if e.code == "bot_offline" else "failed"
+        except Exception:  # the files' part still stands
+            live_why = "failed"
+
+        def row(name: str, state: str) -> dict:
+            now = live.get(name)
+            return {"id": name, "config": state, "live": now["status"] if now else "", "live_why": live_why,
+                    "needs_auth": bool(now and now["needs_auth"]), "disabled": bool(now and now["disabled"])}
+
+        rows = [row(a["name"], a["state"]) for a in listed["apps"] if a["state"] != "available"]
+        named = {r["id"] for r in rows} | {a["name"] for a in listed["apps"]}
+        rows += [row(name, "installed") for name, r in live.items() if name not in named and r["source"] == "plugin"]
+        return ("" if listed["read"] else "failed"), rows
+
+    async def _connections_models(self, bot: dict, fresh: bool) -> tuple[str, list[dict]]:
+        """`hermes auth list` (rule 73) counted per provider: how many credentials it calls ok, resting, signed out or
+        something omher does not know. Labels, ids and sources stay here."""
+        read = await self.op_accounts_pool({"bot": bot["name"]})
+        if read.get("error"):
+            return "failed", []
+        rows = []
+        for pr in read["providers"]:
+            creds = pr["credentials"]
+            count = {k: sum(c["status"] == k for c in creds) for k in ("ok", "exhausted", "dead", "unknown")}
+            waits = [int(c["retry_at"]) for c in creds if c["status"] == "exhausted" and c.get("retry_at")]
+            rows.append({"id": pr["id"], **count, "resets_at": min(waits) if waits else None})
+        return "", rows
+
+    async def _connections_plugins(self, bot: dict, fresh: bool) -> tuple[str, list[dict]]:
+        """The bot's plugins that ask for a key: the names of the values still missing, never one that is set."""
+        res = await self._plugins(self._attached(bot), "list")
+        rows = []
+        for r in res.get("plugins") or []:
+            if not isinstance(r, dict) or not r.get("name"):
+                continue
+            schema = r.get("settings_schema") if isinstance(r.get("settings_schema"), list) else []
+            if not any(isinstance(f, dict) and f.get("type") == "secret" for f in schema):
+                continue
+            name = _platform_text(str(r["name"]), 128)
+            row = plugin_row(r, {})
+            rows.append({"id": name, "enabled": row["enabled"],
+                         "missing": [k for k in row["needs_env"] if MCP_ENV_KEY.fullmatch(k)],
+                         "missing_n": len(row["needs_env"])})
+        return "", rows
+
+    async def _connections_managers(self, bot: dict, fresh: bool) -> tuple[str, list[dict]]:
+        """Hermes' `vault.sources`: which password managers are there, on and unlocked. Never `vault.list`, which can
+        start a browser and leaves a refused manager out, and never `vault.unlock`."""
+        res = await self._call_optional_rpc(self._attached(bot), "vault.sources", profile=bot["name"])
+        rows = []
+        for r in res.get("sources") if isinstance(res.get("sources"), list) else []:
+            if isinstance(r, dict) and r.get("name") != "local" and r.get("installed") is True:
+                name = _platform_text(str(r.get("name") or ""), 40)
+                if name:
+                    rows.append({"id": name, "name": _platform_text(str(r.get("display_name") or name), 60),
+                                 "enabled": r.get("enabled") is True, "unlocked": r.get("unlocked") is True})
+        return "", rows
+
     # ------------------------------------------------------------ live MCP management (BOUNDARY rule 90)
     # Read/test/reload via Hermes 1.0.0+ `mcp.servers.status`, `mcp.servers.list`, `mcp.servers.test`, and
     # `reload.mcp`. Explicitly NEVER exposes credential-write RPCs or any secret value (rule 41).
@@ -27185,7 +27321,9 @@ class Bridge:
         would read as another server and lend it its state. `apps.list` counts those in the config, `hidden` here those a
         plugin brought."""
         bot = self._bot(p.get("bot"))
-        conn = await self._conn(bot["name"])
+        return await self._mcp_status(bot, await self._conn(bot["name"]))
+
+    async def _mcp_status(self, bot: dict, conn: Conn) -> dict:
         try:
             st = await self._call_optional_rpc(conn, "mcp.servers.status", profile=bot["name"])
         except BridgeError as e:

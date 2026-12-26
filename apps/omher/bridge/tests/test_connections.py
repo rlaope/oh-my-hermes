@@ -1,0 +1,169 @@
+"""`connections.status` (BOUNDARY rule 121): what each source says about one bot's services, read alone, kept with its time,
+with no gateway started and nothing secret, nor any words of Hermes, in the answer."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import omher_bridge as ob  # noqa: E402
+
+BOT = "demo-bot"
+KEY = "sk-demo-0123456789abcdefghij"
+AUTH_LIST = f"""openrouter (2 credentials):
+  #1  {KEY} api_key id=abc123 priority=0 env:OPENROUTER_API_KEY ←
+  #2  spare                api_key id=abc124 priority=1 manual rate-limited (429) (2h 0m left)
+
+anthropic (1 credentials):
+  #1  me@example.com       oauth   id=abc125 priority=0 manual signed out token_revoked (left rotation; sign in again)
+
+"""
+VAULT = {"sources": [
+    {"name": "local", "display_name": "Hermes vault", "enabled": True, "unlocked": True, "installed": True},
+    {"name": "onepassword", "display_name": "1Password", "enabled": True, "unlocked": False, "installed": True},
+    {"name": "bitwarden", "display_name": "Bitwarden", "enabled": True, "unlocked": False, "installed": False}]}
+PLUGINS = {"plugins": [
+    {"name": "weather", "status": "enabled", "settings_schema": [
+        {"type": "secret", "env": "WEATHER_KEY", "has_value": False, "value": KEY}, {"type": "text", "key": "city"}]},
+    {"name": "notes", "status": "disabled", "settings_schema": [{"type": "secret", "env": "NOTES_KEY", "has_value": True}]},
+    {"name": "plain", "status": "enabled", "settings_schema": []}]}
+MCP = {"checked_at": 1, "servers": [
+    {"name": "notion", "status": "failed", "needs_auth": True, "source": "config"},
+    {"name": "deepwiki", "status": "connected", "connected": True, "source": "config"},
+    {"name": "from-plugin", "status": "lazy", "source": "plugin", "plugin": "notes"}]}
+
+
+class Client:
+    def __init__(self, **answers) -> None:
+        self.answers = {"mcp.servers.status": MCP, "mcp.servers.list": {"servers": []}, "vault.sources": VAULT,
+                        "plugins.manage": PLUGINS, **answers}
+        self.asked: list[str] = []
+
+    async def rpc(self, method: str, **_params):
+        self.asked.append(method)
+        answer = self.answers[method]
+        if answer == "hang":
+            await asyncio.sleep(60)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+class Connections(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name) / "hermes"
+        profile = home / "profiles" / BOT
+        profile.mkdir(parents=True)
+        (home / "config.yaml").write_text("model: x\n", encoding="utf-8")
+        (profile / "config.yaml").write_text(
+            "model: x\nmcp_servers:\n  notion:\n    url: https://mcp.example.com/mcp\n    auth: oauth\n"
+            f"  deepwiki:\n    url: https://wiki.example.com/{KEY}\n    headers:\n      Authorization: Bearer {KEY}\n"
+            "  resting:\n    url: https://rest.example.com\n    enabled: false\n", encoding="utf-8")
+        self.bridge = ob.Bridge(token="t", hermes_home=home, omher_home=Path(tmp.name) / "omher")
+        self.bridge.platforms.read = mock.Mock(return_value={"available": True, "bots": {BOT: {"log": "read", "platforms": [
+            {"platform": "discord", "status": "failed", "reason_kind": "discord_token_rejected", "detail": KEY}]}}})
+        for name, value in (("hermes_path", "/x/hermes"), ("hermes_version", "1.0.6"), ("via_cpa", False),
+                            ("run_hermes_pool_list", (0, AUTH_LIST))):
+            patch = mock.patch.object(ob, name, return_value=value)
+            setattr(self, name, patch.start())
+            self.addCleanup(patch.stop)
+        # the one way to start a gateway: any call of it fails the test
+        self.started = mock.AsyncMock(side_effect=AssertionError("started a gateway"))
+        self.bridge._conn = self.started
+
+    def attach(self, **answers) -> Client:
+        client = Client(**answers)
+        conn = ob.Conn(self.bridge._bot(BOT))
+        conn.client = client
+        self.bridge.conns[BOT] = conn
+        return client
+
+    def read(self, source: str, **p) -> dict:
+        return asyncio.run(self.bridge.op_connections_status({"bot": BOT, "source": source, **p}))
+
+    def all(self) -> dict[str, dict]:
+        async def go():
+            answers = await asyncio.gather(*(self.bridge.op_connections_status({"bot": BOT, "source": s})
+                                             for s in ob.CONNECTION_SOURCES))
+            return {a["source"]: a for a in answers}
+        return asyncio.run(go())
+
+    def test_a_bot_that_is_off_is_not_started(self):
+        got = self.all()
+        self.assertEqual({s: a["why"] for s, a in got.items()},
+                         {"messengers": "", "apps": "", "models": "", "plugins": "offline", "managers": "offline"})
+        self.assertEqual({r["id"]: (r["config"], r["live"], r["live_why"]) for r in got["apps"]["rows"]},
+                         {"notion": ("needs_signin", "", "offline"), "deepwiki": ("installed", "", "offline"),
+                          "resting": ("disabled", "", "offline")})
+        self.started.assert_not_called()
+        self.assertEqual(self.bridge.conns, {})
+
+    def test_each_source_of_a_running_bot(self):
+        client = self.attach()
+        got = self.all()
+        self.assertEqual({a["why"] for a in got.values()}, {""})
+        self.assertEqual(got["messengers"]["rows"], [{"id": "discord", "status": "failed", "reason": "discord_token_rejected"}])
+        apps = {r["id"]: (r["config"], r["live"], r["needs_auth"]) for r in got["apps"]["rows"]}
+        self.assertEqual(apps["notion"], ("needs_signin", "failed", True))
+        self.assertEqual(apps["deepwiki"], ("installed", "connected", False))
+        self.assertEqual(apps["from-plugin"], ("installed", "lazy", False))
+        models = {r["id"]: r for r in got["models"]["rows"]}
+        self.assertEqual((models["openrouter"]["ok"], models["openrouter"]["exhausted"]), (1, 1))
+        self.assertGreater(models["openrouter"]["resets_at"], got["models"]["checked_at"] + 7000)
+        self.assertEqual(models["anthropic"]["dead"], 1)  # Hermes 1.0.6 says "signed out"
+        self.assertEqual(got["plugins"]["rows"], [
+            {"id": "weather", "enabled": True, "missing": ["WEATHER_KEY"], "missing_n": 1},
+            {"id": "notes", "enabled": False, "missing": [], "missing_n": 0}])
+        self.assertEqual(got["managers"]["rows"], [{"id": "onepassword", "name": "1Password", "enabled": True, "unlocked": False}])
+        self.assertNotIn("vault.list", client.asked)
+        self.assertNotIn("vault.unlock", client.asked)
+        self.started.assert_not_called()
+
+    def test_no_key_account_or_hermes_words_in_the_answer(self):
+        self.attach(**{"vault.sources": RuntimeError(f"refused {KEY}")})
+        said = json.dumps(self.all())
+        for secret in (KEY, "me@example.com", "OPENROUTER_API_KEY", "abc123", "refused", "example.com"):
+            self.assertNotIn(secret, said)
+
+    def test_one_that_hangs_or_fails_says_so_alone(self):
+        self.attach(**{"plugins.manage": "hang", "vault.sources": RuntimeError("no"), "mcp.servers.status": "hang"})
+        with mock.patch.object(ob, "CONNECTIONS_TIMEOUT", 0.4):
+            got = self.all()
+        self.assertEqual({s: a["why"] for s, a in got.items()},
+                         {"messengers": "", "apps": "", "models": "", "plugins": "timeout", "managers": "failed"})
+        self.assertEqual({r["live_why"] for r in got["apps"]["rows"]}, {"timeout"})
+
+    def test_sources_that_could_not_be_read(self):
+        self.bridge.platforms.read.return_value = {"available": False, "bots": {}}
+        self.run_hermes_pool_list.return_value = (1, "Traceback")
+        self.assertEqual(self.read("messengers")["why"], "failed")
+        self.assertEqual(self.read("models")["why"], "failed")
+        self.hermes_path.return_value = None
+        self.bridge._connections.clear()
+        self.assertEqual(self.read("models")["why"], "missing")
+        with self.assertRaises(ob.BridgeError):
+            self.read("secrets")
+
+    def test_an_answer_is_kept_with_its_time_and_shared(self):
+        async def go():
+            ask = {"bot": BOT, "source": "models"}
+            one, two = await asyncio.gather(self.bridge.op_connections_status(ask), self.bridge.op_connections_status(ask))
+            return one, two, await self.bridge.op_connections_status(ask), await self.bridge.op_connections_status({**ask, "fresh": True})
+        one, *rest = asyncio.run(go())
+        self.assertTrue(all(r == one for r in rest))
+        self.assertEqual(self.run_hermes_pool_list.call_count, 1)  # `fresh` within the floor is the same read
+        with mock.patch.object(ob, "CONNECTIONS_FLOOR", 0):
+            self.read("models", fresh=True)
+        self.assertEqual(self.run_hermes_pool_list.call_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
