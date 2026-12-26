@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ConnectionsAnswer, ConnectionSource } from "../lib/protocol";
 import { limitText, ServiceList, ServiceView, whyText } from "./ConnectionsPage";
-import { found, groups, readKey, services, type Reads } from "./list";
+import { found, groups, readKey, services, stateText, type Reads } from "./list";
 import { decide, worst, type Fact } from "./status";
 
 const NOW = Date.parse("2026-12-27T12:00:00Z");
@@ -66,7 +66,7 @@ describe("the state of a service, cell by cell", () => {
     ["GitLab any other exit", { kind: "gitlab", signed_in: false }, "unchecked", "cn.why.glabNo"],
 
     ["manager unlocked", manager({ unlocked: true }), "connected", "cn.why.unlocked"],
-    ["manager locked", manager(), "signin", "cn.why.locked"],
+    ["manager locked", manager(), "locked", "cn.why.locked"],
     ["manager turned off", manager({ enabled: false }), "off", "cn.why.off"],
     ["plugin key missing", plugin({ missing: ["WEATHER_KEY"], missing_n: 1 }), "signin", "cn.why.missing"],
     ["plugin key missing under a name omher does not show", plugin({ missing_n: 1 }), "signin", "cn.why.missingSome"],
@@ -89,6 +89,16 @@ describe("the state of a service, cell by cell", () => {
     expect(limitText(decide(model({ exhausted: 1 })))).toBe("The limit is used up.");
     expect(decide(model({ exhausted: 1, ok: 1 })).limit).toBeUndefined();
     expect(limitText(decide(model({ ok: 1 })))).toBe("");
+  });
+
+  it("a saved key does not read as a fault, and a locked manager asks for nothing", () => {
+    expect(stateText(decide(model({ ok: 1 })))).toBe("Key saved · not checked");
+    expect(stateText(decide(model({ dead: 1, ok: 1 })))).toBe("Key saved · not checked");
+    expect(stateText(decide(plugin()))).toBe("Key saved · not checked");
+    expect(stateText(decide(model({ dead: 1 })))).toBe("Sign-in needed");
+    const got = groups(services(reads([answer("kami", "managers", [{ id: "onepassword", name: "1Password", enabled: true, unlocked: false }])]), ["kami"]));
+    expect(got.map((g) => g.id)).toEqual(["managers"]);
+    expect(stateText(got[0].rows[0].verdict)).toBe("Locked");
   });
 
   it("says what is missing by name, and the bot that asks most speaks for a service", () => {
@@ -150,7 +160,7 @@ describe("the list", () => {
     expect(got.find((s) => s.id === "notion")!.verdict).toMatchObject({ state: "unchecked", why: "cn.why.timeout" });
     expect(got.find((s) => s.name === "Discord")!.verdict.state).toBe("error");
     // nothing known yet: one line for the source
-    expect(services(reads([failed]), ["kami"]).map((s) => [s.name, s.verdict.state])).toEqual([["Apps", "unchecked"]]);
+    expect(services(reads([failed]), ["kami"]).map((s) => [s.name, s.verdict.state])).toEqual([["Apps could not be read", "unchecked"]]);
   });
 
   it("leaves out gh and glab when they are not installed, and says when gh could not be read", () => {
@@ -172,6 +182,10 @@ describe("the list", () => {
     const draw = (rows: typeof all, q = "", busy = false) =>
       renderToStaticMarkup(<ServiceList all={rows} q={q} busy={busy} botName={(b) => b} onOpen={() => {}} />);
     expect(draw(all).match(/data-testid="cn-row"/g)).toHaveLength(all.length);
+    expect(draw(all)).toContain("Messenger · kami"); // outside its group a row says what it is
+    expect(draw(all)).not.toContain("App · kami, miko");
+    expect(draw(all)).toContain("OpenRouter");
+    expect(draw(all)).toMatch(/<time dateTime="1970-01-01T00:16:40.000Z"[^>]*><span aria-hidden="true">[^<]+ ago<\/span><span class="vh">Checked [A-Z]/);
     expect(draw([], "", true)).toContain("cn-loading");
     expect(draw([])).toContain("No connected services.");
     expect(draw(all, "zzz")).toContain("cn-no-match");

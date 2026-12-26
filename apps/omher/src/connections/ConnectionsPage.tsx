@@ -11,12 +11,27 @@ import { BrandIcon } from "../ui/brandIcons";
 import { ModelIcon, PlugIcon, SourceIcon, MARKED } from "../ui";
 import { isOauthProvider } from "../settings/accounts/pool";
 import { useAccounts } from "../settings/accounts/useAccounts";
-import { found, groups, services, SOURCES, STATE, readKey, type Reads, type Service } from "./list";
+import { found, groups, KIND_WORD, services, SOURCES, stateText, readKey, type Reads, type Service } from "./list";
 import { decide, type Verdict } from "./status";
 import { readConnections, useConnections } from "./useConnections";
 import "./connections.css";
 
 const ALL = "";
+const fullTime = (at: number) => new Date(at * 1000).toLocaleString(locale(), { dateStyle: "long", timeStyle: "short" });
+
+/** "3m ago" to look at; the full date and time to hear and on hover. */
+function Ago({ at }: { at: number }) {
+  if (!at) return null;
+  const full = fullTime(at);
+  const short = Date.now() / 1000 - at < 60 ? t("time.nowShort") : t("home.ago", { t: ago(at) });
+  return (
+    <time dateTime={new Date(at * 1000).toISOString()} title={full}>
+      <span aria-hidden="true">{short}</span>
+      <span className="vh">{t("cn.checkedAt", { at: full })}</span>
+    </time>
+  );
+}
+
 export const whyText = (v: Verdict): string => t(v.why, v.vars);
 
 /** "The limit is used up. It resets at Dec 27, 14:20." beside a state that stays what it is. */
@@ -46,7 +61,7 @@ function State({ v }: { v: Verdict }) {
   return (
     <span className="svc-state" data-state={v.state}>
       <i aria-hidden="true" />
-      {t(STATE[v.state])}
+      {stateText(v)}
     </span>
   );
 }
@@ -59,16 +74,17 @@ function ServiceRow({ s, users, onOpen }: { s: Service; users: string; onOpen: (
       <span className="svc-ic" aria-hidden="true">
         <Mark s={s} />
       </span>
-      <span className="svc-name">
+      <span className="svc-name" data-unread={!s.id || undefined}>
         <b>{s.name}</b>
         <span>{users}</span>
       </span>
       <span className="svc-right">
         <State v={s.verdict} />
         <span className="svc-at">
-          {[same < s.entries.length ? t("cn.some", { n: same, total: s.entries.length }) : "", s.verdict.limit ? t("cn.limitShort") : "", ago(s.at)]
+          {[same < s.entries.length ? t("cn.some", { n: same, total: s.entries.length }) : "", s.verdict.limit ? t("cn.limitShort") : ""]
             .filter(Boolean)
-            .join(" · ")}
+            .map((x) => `${x} · `)}
+          <Ago at={s.at} />
         </span>
       </span>
     </button>
@@ -125,7 +141,7 @@ export function ServiceList({
         const rows = (
           <div className="st-grp">
             {g.rows.map((s) => (
-              <ServiceRow key={s.key} s={s} users={users(s)} onOpen={() => onOpen(s.key)} />
+              <ServiceRow key={s.key} s={s} users={(g.id === "needs" || g.id === "off") && s.id ? `${t(KIND_WORD[s.group])} · ${users(s)}` : users(s)} onOpen={() => onOpen(s.key)} />
             ))}
           </div>
         );
@@ -139,6 +155,7 @@ export function ServiceList({
           <section key={g.id} aria-label={t(g.title)} data-testid={`cn-g-${g.id}`}>
             <h3 className="st-gh">{t(g.title)}</h3>
             {rows}
+            {g.id === "managers" && g.rows.some((s) => s.verdict.state === "locked") && <p className="st-note svc-note">{t("cn.managerNote")}</p>}
           </section>
         );
       })}
@@ -182,9 +199,7 @@ export function ServiceView({ s, botName, link, busy, onAgain, onBack }: {
             <p>{whyText(e.verdict)}</p>
             {e.verdict.limit && <p>{limitText(e.verdict)}</p>}
             <p className="svc-when">
-              {t("cn.checkedAt", {
-                at: new Date(e.at * 1000).toLocaleString(locale(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
-              })}
+              {t("cn.checkedAt", { at: fullTime(e.at) })}
             </p>
           </div>
         ))}
@@ -273,7 +288,7 @@ export function ConnectionsPage() {
     if (x.group === "models")
       return isOauthProvider(x.id) ? go(t("cn.go.accounts"), () => s.openSettings("accounts")) : go(t("cn.go.providers"), () => s.openSettings("providers"));
     if (x.group === "code") return x.id === "gitlab" ? go(t("cn.go.tasks"), s.openTasks) : go(t("cn.go.accounts"), () => s.openSettings("accounts"));
-    return <p className="st-note">{t("cn.managerNote")}</p>;
+    return x.verdict.state === "locked" ? <p className="st-note">{t("cn.managerNote")}</p> : null;
   };
 
   return (
@@ -328,7 +343,7 @@ export function ConnectionsPage() {
           <div className="st-grp svc-agents">
             <span>
               {(["claude", "codex"] as const)
-                .map((cli) => `${cli === "claude" ? "Claude Code" : "Codex"} · ${t(STATE[decide({ kind: "agent", login: accounts.status[cli] }).state])}`)
+                .map((cli) => `${cli === "claude" ? "Claude Code" : "Codex"} · ${stateText(decide({ kind: "agent", login: accounts.status[cli] }))}`)
                 .join("   ")}
             </span>
             <button type="button" className="st-btn" onClick={() => s.openSettings("accounts")} data-testid="cn-accounts">

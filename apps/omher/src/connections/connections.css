@@ -79,6 +79,10 @@
   font-size: 13px;
   font-weight: 500;
 }
+/* a line that says what could not be read is read whole */
+.svc-name[data-unread] b {
+  white-space: normal;
+}
 .svc-name span,
 .svc-at,
 .svc-when {
@@ -160,6 +164,9 @@
   color: var(--muted);
   font-size: 12px;
   white-space: pre-wrap;
+}
+.svc-note {
+  margin: 6px 0 0 2px;
 }
 .svc-peers {
   margin-top: 10px;

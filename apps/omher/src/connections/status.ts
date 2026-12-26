@@ -1,5 +1,5 @@
 // The one place that decides what Settings › Connections says of a service (BOUNDARY rule 121): a fact as its source
-// gave it in, one of five states and the reason out. What a source cannot tell is `unchecked`, never a guess: a saved
+// gave it in, one of five states (or locked, or off) and the reason out. What a source cannot tell is `unchecked`, never a guess: a saved
 // key that nothing tried is not `connected`, and a used-up limit is a note beside the state, not a state.
 import type {
   ConnectionApp,
@@ -30,9 +30,11 @@ export type Fact =
   | { kind: "unread"; why: ConnectionWhy };
 
 export interface Verdict {
-  /** `off`: turned off by the person, so it has no state. */
-  state: ConnState | "off";
+  /** `off`: turned off by the person, so it has no state. `locked`: a password manager at rest, which is no fault. */
+  state: ConnState | "locked" | "off";
   why: Key;
+  /** The state in its own words, where the plain word would read as a fault. */
+  word?: Key;
   /** Names or a count the reason shows. */
   vars?: Record<string, string | number>;
   /** Every credential that still works is resting at its limit; `until` (seconds) when Hermes said. */
@@ -57,6 +59,8 @@ const MESSENGER: Partial<Record<ConnectionMessenger["status"], [ConnState, Key]>
   connecting: ["unchecked", "pf.st.connecting"],
 };
 
+const SAVED: Key = "cn.s.keySaved";
+
 const is = (state: Verdict["state"], why: Key, rest?: Partial<Verdict>): Verdict => ({ state, why, ...rest });
 
 export function decide(f: Fact, nowMs = Date.now()): Verdict {
@@ -80,8 +84,8 @@ export function decide(f: Fact, nowMs = Date.now()): Verdict {
       const usable = f.ok + f.unknown + f.exhausted;
       if (f.dead > 0 && usable === 0) return is("signin", "cn.why.signedOut");
       const limit = f.exhausted > 0 && f.ok + f.unknown === 0 ? { limit: { until: f.resets_at } } : undefined;
-      if (f.dead > 0) return is("unchecked", "cn.why.someSignedOut", { vars: { n: f.dead, total: f.dead + usable }, ...limit });
-      return is("unchecked", "cn.why.keySaved", limit);
+      if (f.dead > 0) return is("unchecked", "cn.why.someSignedOut", { word: SAVED, vars: { n: f.dead, total: f.dead + usable }, ...limit });
+      return is("unchecked", "cn.why.keySaved", { word: SAVED, ...limit });
     }
     case "plugin":
       if (!f.enabled) return is("off", "cn.why.off");
@@ -90,10 +94,10 @@ export function decide(f: Fact, nowMs = Date.now()): Verdict {
           ? is("signin", "cn.why.missing", { vars: { names: f.missing.join(", ") } })
           : is("signin", "cn.why.missingSome");
       }
-      return is("unchecked", "cn.why.keySaved");
+      return is("unchecked", "cn.why.keySaved", { word: SAVED });
     case "manager":
       if (!f.enabled) return is("off", "cn.why.off");
-      return f.unlocked ? is("connected", "cn.why.unlocked") : is("signin", "cn.why.locked");
+      return f.unlocked ? is("connected", "cn.why.unlocked") : is("locked", "cn.why.locked");
     case "github":
       if (!f.login) return is("signin", "cn.why.noAccount");
       if (f.state === "success") return is("connected", "cn.why.gh");
@@ -112,8 +116,8 @@ export function decide(f: Fact, nowMs = Date.now()): Verdict {
 }
 
 /** The states that ask something of the person: they lead the list, and only there. */
-export const NEEDS: ReadonlySet<ConnState | "off"> = new Set(["signin", "expired", "error"]);
-const RANK: Record<ConnState | "off", number> = { off: -1, connected: 0, unchecked: 1, signin: 2, expired: 3, error: 4 };
+export const NEEDS: ReadonlySet<Verdict["state"]> = new Set(["signin", "expired", "error"]);
+const RANK: Record<Verdict["state"], number> = { off: -1, connected: 0, locked: 1, unchecked: 2, signin: 3, expired: 4, error: 5 };
 
 /** The verdict a service of several bots shows: the one that asks most. */
 export function worst(all: readonly Verdict[]): Verdict {

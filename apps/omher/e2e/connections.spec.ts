@@ -104,6 +104,14 @@ test("Check again asks again for the picked bot, and an empty one says so", asyn
   await expect.poll(async () => (await asked()).filter((c) => c.params.fresh).map((c) => c.params.bot)).toEqual(Array(5).fill(names[0]));
 });
 
+test("only the open page is selected in the Settings list", async ({ page }) => {
+  await open(page, SEED);
+  await page.mouse.move(700, 20);
+  await expect(page.locator(".st-nav button[aria-current]")).toHaveText(["Connections"]);
+  const lit = () => page.locator(".st-nav button").evaluateAll((els) => els.filter((e) => getComputedStyle(e).backgroundColor !== "rgba(0, 0, 0, 0)").map((e) => e.textContent));
+  await expect.poll(lit).toEqual(["Connections"]); // the page before fades out over 140 ms
+});
+
 test("Settings search finds the page", async ({ page }) => {
   await open(page, SEED);
   await page.getByTestId("settings-search").fill("connections");

@@ -3,10 +3,11 @@
 import type { ConnectionsAnswer, ConnectionSource } from "../lib/protocol";
 import { t, type Key } from "../i18n";
 import { titleOf } from "../apps/tiers";
+import { apiProviderName } from "../sidebar/usageFormat";
 import { platformName } from "../platforms/platforms";
 import type { CliStatus, GhAccounts } from "../tasks/types";
 import { searchKey } from "../lib/textMatch";
-import { decide, NEEDS, worst, type ConnState, type Fact, type Verdict } from "./status";
+import { decide, NEEDS, worst, type Fact, type Verdict } from "./status";
 
 export const SOURCES: readonly ConnectionSource[] = ["messengers", "apps", "models", "plugins", "managers"];
 export type GroupId = ConnectionSource | "code";
@@ -61,10 +62,33 @@ export const GROUP: Record<GroupId, Key> = {
   managers: "cn.g.managers",
   plugins: "cn.g.plugins",
 };
+/** What one service of the group is, on a row that stands outside its group. */
+export const KIND_WORD: Record<GroupId, Key> = {
+  messengers: "cn.k.messengers",
+  apps: "cn.k.apps",
+  models: "cn.k.models",
+  code: "cn.k.code",
+  managers: "cn.k.managers",
+  plugins: "cn.k.plugins",
+};
+/** The row of a source that could not say and names no service. */
+const UNREAD_ROW: Record<ConnectionSource, Key> = {
+  messengers: "cn.u.messengers",
+  apps: "cn.u.apps",
+  models: "cn.u.models",
+  managers: "cn.u.managers",
+  plugins: "cn.u.plugins",
+};
 const ORDER: readonly GroupId[] = ["messengers", "apps", "models", "code", "managers", "plugins"];
 
 const nameOf = (source: ConnectionSource, row: { id: string; name?: string }): string =>
-  source === "messengers" ? platformName(row.id) : source === "apps" ? titleOf(row.id) : row.name || row.id;
+  source === "messengers"
+    ? platformName(row.id)
+    : source === "apps"
+      ? titleOf(row.id)
+      : source === "models"
+        ? apiProviderName(row.id)
+        : row.name || row.id;
 
 export function services(reads: Reads, bots: readonly string[], nowMs = Date.now()): Service[] {
   const by = new Map<string, Omit<Service, "verdict" | "at">>();
@@ -85,7 +109,7 @@ export function services(reads: Reads, bots: readonly string[], nowMs = Date.now
         add(source, row.id, nameOf(source, row), bot, fact, a.checked_at);
       }
       // it could not say and names nothing: one line for the source itself, shared by the bots
-      if (a.why && !kept?.rows.length) add(source, "", t(GROUP[source]), bot, { kind: "unread", why: a.why }, a.checked_at);
+      if (a.why && !kept?.rows.length) add(source, "", t(UNREAD_ROW[source]), bot, { kind: "unread", why: a.why }, a.checked_at);
     }
   }
   const { github, gitlab } = reads;
@@ -127,17 +151,19 @@ export function groups(all: readonly Service[]): Group[] {
   return out.filter((g) => g.rows.length > 0);
 }
 
-export const STATE: Record<ConnState | "off", Key> = {
+export const STATE: Record<Verdict["state"], Key> = {
   connected: "cn.s.connected",
   signin: "cn.s.signin",
   expired: "cn.s.expired",
   error: "cn.s.error",
   unchecked: "cn.s.unchecked",
+  locked: "cn.s.locked",
   off: "cn.s.off",
 };
+export const stateText = (v: Verdict): string => t(v.word ?? STATE[v.state]);
 
 /** Search: every word somewhere in the name, account, bots, kind or state. */
 export function found(s: Service, q: string, botName: (bot: string) => string): boolean {
-  const text = searchKey([s.name, s.id, s.account, t(GROUP[s.group]), t(STATE[s.verdict.state]), ...s.entries.map((e) => botName(e.bot))].join(" "));
+  const text = searchKey([s.name, s.id, s.account, t(GROUP[s.group]), stateText(s.verdict), ...s.entries.map((e) => botName(e.bot))].join(" "));
   return searchKey(q).split(/\s+/).every((w) => text.includes(w));
 }
