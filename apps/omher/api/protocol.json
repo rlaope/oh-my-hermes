@@ -1205,6 +1205,70 @@
         }
       }
     },
+    "secure.request": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "command": {
+          "optional": true,
+          "type": "string"
+        },
+        "computer_only": {
+          "optional": true,
+          "type": "true"
+        },
+        "env_var": {
+          "optional": true,
+          "type": "string"
+        },
+        "host": {
+          "optional": true,
+          "type": "string"
+        },
+        "kind": {
+          "optional": false,
+          "type": "SecureKind"
+        },
+        "left_s": {
+          "optional": true,
+          "type": "number"
+        },
+        "name": {
+          "optional": true,
+          "type": "string"
+        },
+        "origin": {
+          "optional": true,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "reads_as": {
+          "optional": true,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "skill": {
+          "optional": true,
+          "type": "string"
+        },
+        "words": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
     "session.title": {
       "fields": {
         "bot": {
@@ -4012,6 +4076,47 @@
         }
       },
       "result": "{ runs: AgentRunSummary[] }"
+    },
+    "secure.ready": {
+      "params": {},
+      "result": "Record<string, never>"
+    },
+    "secure.respond": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "decline": {
+          "optional": true,
+          "type": "true"
+        },
+        "identifier": {
+          "optional": true,
+          "type": "string"
+        },
+        "kind": {
+          "optional": false,
+          "type": "SecureKind"
+        },
+        "password": {
+          "optional": true,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "value": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ status: \"taken\" | \"declined\" | \"unconfirmed\" }"
     },
     "session.context": {
       "params": {

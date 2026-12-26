@@ -25,7 +25,7 @@ import { koText } from "../chat/parts/textLang";
 import { composing } from "../lib/ime";
 import { answerOf, EMPTY, pickText } from "../chat/cards/answers";
 import { respond } from "../chat/cards/respond";
-import { foldedRows, QuestionInput, type QuestionKeys } from "../chat/cards/Cards.slot";
+import { asksSecret, foldedRows, NotHere, QuestionInput, type QuestionKeys } from "../chat/cards/Cards.slot";
 import { answerLine, changeLine, EMPTY_DRAFT, multiOf, openLine, questionsOf, recommendedAt, selectAnswered, selectNeeds, stepAnswers, type NeedAsk } from "./asks";
 import { blockedKey, useBlockedAsks, useBoardNow, type BlockedAsk } from "../items/blocked";
 import { age } from "../sidebar/Needs";
@@ -310,6 +310,7 @@ function Line({
       <div className="nd-q" lang={koText(q.question)} data-testid="needs-question">
         {q.question}
       </div>
+      {asksSecret(q.question) && <NotHere />}
       {choices.length > 0 ? (
         <>
           <QuestionInput

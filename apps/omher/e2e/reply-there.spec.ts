@@ -34,6 +34,8 @@ const submits = async (): Promise<{ bot: string; session_id: string; text: strin
 /** Every op the app may call: reads, plus chat.send to the main chat. Nothing here writes to a messenger. */
 const ALLOWED = new Set([
   "hello",
+  // tells the bridge that this page can show the secure cards; it carries nothing and writes nowhere (BOUNDARY rule 121)
+  "secure.ready",
   // the sidebar reads each listed bot's threads (a read)
   "thread.list",
   // Spaces reads each bot's Hermes projects through read-only `projects.tree` (BOUNDARY rule 119)

@@ -101,6 +101,8 @@ export function noteFor(
       };
     case "clarify.request":
       return { title: t("note.question", { bot: who }), body: ev.question.trim() ? say(ev.question) : t("note.waiting"), bot, tag: `${bot}:clarify` };
+    case "secure.request": // no site, no command: a notification shows on a locked screen
+      return { title: t("note.secure", { bot: who }), body: t("note.waiting"), bot, tag: `${bot}:secure` };
     case "turn.end":
       return ev.outcome === "error" && ctx.errors
         ? { title: t("note.error", { bot: who }), body: say(ev.error || t("note.failed")), bot, tag: `${bot}:error` }
