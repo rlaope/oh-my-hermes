@@ -10664,6 +10664,9 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         text = _flat(DOC.read_text(encoding="utf-8"))
         for snippet in self.RULE_SNIPPETS:
             self.assertIn(_flat(snippet), text)
+        named = re.search(r"dual enforcement of (\d+) `PHONE_REFUSED_OPS` \((.*?)\)", text)
+        self.assertEqual(int(named[1]), len(self.EXPECTED_PHONE_BRIDGE_OPS))
+        self.assertEqual(frozenset(re.findall(r"`([^`]+)`", named[2])), self.EXPECTED_PHONE_BRIDGE_OPS)
 
     def test_phone_refused_commands_aligned_across_json_wire_and_rust(self) -> None:
         import json
