@@ -668,6 +668,8 @@ def cmd_update(args: argparse.Namespace) -> int:
     try:
         paths = _paths(args)
         switch = _omh_switch(paths)
+        if switch == "new" and any(_plugin_files_there(OmhPaths(paths.omh_home, home)) for _, home in _hermes_profile_dirs(paths)):
+            switch = "off"  # a person put OMH into a bot profile only, and their own chat stays plain
         if switch == "on":
             plugin = _refresh_installed_plugin_bundle(args, smoke_cache=plugin_smoke_cache)
             payload["plugin_bundle"] = plugin

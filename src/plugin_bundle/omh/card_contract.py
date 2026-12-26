@@ -9,7 +9,6 @@ and refuses the start or the close.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import hashlib
 import json
 from pathlib import Path
@@ -29,6 +28,9 @@ _FIELDS: Final = {
     "goal": r"goal", "constraints": r"constraints?", "done when": r"done[ _-]when",
     "evidence": r"evidence", "known facts": r"known(?:[ _-]facts)?|facts",
 }
+# The author may write in any language and never have seen OMH, so one refusal has to say all of it.
+_LABELS: Final = (" (start a line with each of these English labels as written: `Goal:`, `Constraints:`, `Done when:`, `Evidence:`, `Known facts:`; "
+                  "the text after them can be in any language, and `Done when:` holds the command that proves it in code marks)")
 _FIELD_NAMES: Final = "|".join(_FIELDS.values())
 # A field starts at `Goal:`, `**Goal:**`, `**Goal**` or `## Goal`. Any other heading or bold `**Label:**`
 # ends the field above it; a bold When/Then does not, since those lines belong to "done when".
@@ -47,9 +49,6 @@ _GIT_ANSWERS: Final = {"grep": "grep", "diff": "--exit-code --quiet --check", "l
                        "cat-file": "-e", "merge-base": "--is-ancestor"}
 _COMMAND_WORDS: Final = check_command.ONE_WORD | {"test", "run", "check"}
 _CHECK_TIMEOUT_SECONDS: Final = 1800
-_STEP: Final = re.compile(r"\s*(?:\d+[.)]|step\s+\d+)\s", re.IGNORECASE)
-_PLAN: Final = re.compile(r"\W*(?:steps|approach|design|architecture|implementation(?: plan| steps)?)\W*", re.IGNORECASE)
-_SHORT_CARD_CHARS: Final = 2000
 _DRIVE: Final = re.compile(r"(?<!\S)[A-Za-z]:\\\S+")  # a bare Windows path, whose backslashes a shell would take out
 
 
@@ -167,7 +166,7 @@ def read(body: object) -> tuple[str, list[dict[str, Any]]]:
             elif all(check["argv"] != argv for check in checks):
                 checks.append({"check_id": shlex.join(argv), "tier": "integration", "argv": argv,
                                "timeout_s": _CHECK_TIMEOUT_SECONDS})
-    problems = [f"missing {', '.join(missing)}"] if missing else []
+    problems = [f"missing {', '.join(missing)}{_LABELS}"] if missing else []
     if refused or (mentioned and not checks):
         problems.append(refused or mentioned)
     elif not checks and "done when" not in missing:
@@ -190,30 +189,3 @@ def _only_prints(argv: list[str]) -> bool:
 def _instead(argv: list[str]) -> str:
     text = check_command.write_instead(argv)
     return f"put it in a committed script and write `{text}`" if text == check_command.OWN_SCRIPT else f"write `{text}`"
-
-
-def hint(body: object) -> str:
-    """Advice for a card that prescribes the work or runs long; never a refusal."""
-    text = str(body or "")
-    lines = text.splitlines()
-    steps = sum(1 for line in lines if _STEP.match(line) and not _LABEL.match(line) and "when" not in line.lower())
-    if steps < 3 and len(text) <= _SHORT_CARD_CHARS and not any(_PLAN.fullmatch(line) for line in lines):
-        return ""
-    return ("Keep a card to goal, behaviour and completion criteria. The worker chooses the steps, "
-            "so leave them out of the next one.")
-
-
-def annotate_created(tool_name: object, args: object, result: object, hermes_home: object) -> str | None:
-    """A created card's result with `hint` under its own key, or None to leave it as it is."""
-    if tool_name != "kanban_create" or not isinstance(args, Mapping) or not isinstance(result, str):
-        return None
-    advice = hint(args.get("body"))
-    try:
-        if not advice or not enabled(runtime_paths.plugin_home(hermes_home or None, hermes=True), args.get("assignee")):
-            return None
-        payload = json.loads(result)
-    except (ValueError, OSError, RuntimeError):  # RuntimeBindingError included
-        return None
-    if not isinstance(payload, dict) or payload.get("ok") is not True:
-        return None
-    return json.dumps({**payload, "omh_card_hint": advice}, ensure_ascii=False)

@@ -9,6 +9,12 @@ All notable changes will be documented here.
   gave Hermes the same task a second time. Now it says that the delivery is unconfirmed,
   reads the chat when the link is back and shows the message once if Hermes has it.
   "Send again" on such a message reads the chat first.
+- **A plain Hermes chat, and OMH only on the worker.** `omh update` no longer puts OMH
+  into your main profile when you set it up in a bot profile only. Your chat can file
+  cards in any language: a refused card now names the five English labels it needs.
+  A card OMH checked says so ("✓ OMH ran ... and it passed"), so one that was closed
+  without a check can be told apart.
+  See [Hold a card to its own contract](docs/AGENT-BOARD.md#hold-a-card-to-its-own-contract).
 - `omh codegraph tests --changed` now finds tests that depend on a changed
   module through a package's `__init__.py`, even when they import a different
   submodule of that package.

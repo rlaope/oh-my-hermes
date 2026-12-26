@@ -30,7 +30,6 @@ load_local_package()
 
 from omh.plugin_bundle.omh import card_contract, check_command, kanban_lifecycle, persistent_objectives  # noqa: E402
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks, llm_hooks  # noqa: E402
-from omh.plugin_bundle.omh.hooks.result_transforms import transform_tool_result  # noqa: E402
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call  # noqa: E402
 
 TASK = "t_1111aaaa"
@@ -63,10 +62,10 @@ class CardTextTests(unittest.TestCase):
 
     def test_every_missing_field_is_named_in_one_line(self) -> None:
         problem, _ = _read("just do it")
-        self.assertEqual(problem, "missing goal, constraints, done when, evidence, known facts")
+        self.assertTrue(problem.startswith("missing goal, constraints, done when, evidence, known facts ("), problem)
         problem, _ = _read(CARD.replace("standard library only", "").replace("app.py holds VALUE", " - "))
-        self.assertEqual(problem, "missing constraints, known facts")
-        self.assertEqual(_read(CARD.replace("the check's exit code", "TBD"))[0], "missing evidence")
+        self.assertTrue(problem.startswith("missing constraints, known facts ("), problem)
+        self.assertTrue(_read(CARD.replace("the check's exit code", "TBD"))[0].startswith("missing evidence ("))
 
     def test_done_when_needs_a_command_that_can_fail(self) -> None:
         for words in ("it looks good", "the `users` table has an `id`", "`true`", "`echo done`"):
@@ -89,12 +88,6 @@ class CardTextTests(unittest.TestCase):
         for name, body in (("plain", plain), ("fenced", fenced), ("numbered", numbered), ("headings", headings)):
             with self.subTest(name=name):
                 self.assertEqual(_read(body), ("", [CHECK]))
-
-    def test_prescribed_steps_get_a_hint_and_no_refusal(self) -> None:
-        steps = CARD + "\n1. open app.py\n2. change the value\n3. commit\n"
-        self.assertEqual(_read(steps)[0], "")
-        self.assertIn("The worker chooses the steps", card_contract.hint(steps))
-        self.assertEqual(card_contract.hint(CARD), "")
 
 
 class _Host:
@@ -246,8 +239,9 @@ class CardGateTests(CardBoard):
     def test_a_claimed_card_without_a_contract_is_blocked_and_says_why(self) -> None:
         self.claim("just do it")
         self.assertEqual(self.status(), "blocked")
-        self.assertEqual(self.host.reasons, [
-            f"OMH did not start {TASK}: missing goal, constraints, done when, evidence, known facts"])
+        self.assertEqual(len(self.host.reasons), 1)
+        self.assertTrue(self.host.reasons[0].startswith(
+            f"OMH did not start {TASK}: missing goal, constraints, done when, evidence, known facts ("), self.host.reasons)
 
     def test_only_a_card_omh_recorded_itself_is_exempt(self) -> None:
         goal = "omh-persistent-v2-" + "a" * 64
@@ -404,14 +398,6 @@ class CardGateTests(CardBoard):
         self.assertEqual(self.refusal("kanban_complete", {"task_id": TASK, "summary": "done"}), "")
         self.close()
         self.assertEqual(self.status(), "done")
-
-    def test_a_created_card_that_prescribes_steps_carries_the_hint(self) -> None:
-        result = json.dumps({"ok": True, "task_id": TASK})
-        steps = CARD + "\n## Steps\nopen app.py\n"
-        call = {"tool_name": "kanban_create", "result": result, "session_id": "s", "omh_home": str(self.omh), "hermes_home": str(self.hermes)}
-        hinted = transform_tool_result(**call, args={"title": "x", "assignee": "builder", "body": steps})
-        self.assertIn("The worker chooses the steps", json.loads(hinted)["omh_card_hint"])
-        self.assertIsNone(transform_tool_result(**call, args={"title": "x", "assignee": "builder", "body": CARD}))
 
 
 class OpenGoalTests(CardBoard):
@@ -623,6 +609,72 @@ class InstalledHermesTests(unittest.TestCase):
             kanban("complete", task, "--summary", "done")
             self.assertEqual(status(task), "done")
             self.assertEqual(_git(repo, "status", "--porcelain"), "")
+
+    def test_a_plain_chat_files_cards_for_a_worker_with_omh(self) -> None:
+        """OMH only on the profile that works. The author's profile has none of it, and does not write English."""
+        stock = isolated_stock_command()
+        if stock is None:
+            self.skipTest("no stock Hermes checkout")
+        command, extra = stock
+        words = {
+            "Russian": ("Цель", "Ограничения", "Готово, когда", "Доказательства", "Известные факты"),
+            "Korean": ("목표", "제약", "완료 조건", "증거", "알려진 사실"),
+            "German": ("Ziel", "Grenzen", "Fertig, wenn", "Belege", "Bekannte Fakten"),
+        }
+        labels = ("Goal:", "Constraints:", "Done when:", "Evidence:", "Known facts:")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            builder, repo = root / "profiles" / "builder", root / "repo"
+            builder.mkdir(parents=True)
+            _init_repo(repo)
+            (root / "config.yaml").write_text("model: {}\n", encoding="utf-8")
+            (builder / "config.yaml").write_text(ON, encoding="utf-8")
+            shutil.copytree(Path(card_contract.__file__).parent, builder / "plugins" / "omh", ignore=shutil.ignore_patterns("__pycache__"))
+
+            def kanban(home: Path, *args: str) -> str:
+                env = isolated_stock_env(root, {**extra, "HERMES_HOME": str(home), "OMH_HOME": str(root / "omh")})
+                run = subprocess.run([*command, "kanban", *args], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
+                return run.stdout + run.stderr
+
+            def filed(body: str) -> str:
+                out = kanban(root, "create", "card", "--body", body, "--assignee", "builder", "--workspace", f"dir:{repo}", "--json")
+                task = json.loads(out[out.index("{"):])["id"]
+                kanban(builder, "claim", task)
+                return task
+
+            def card(task: str) -> tuple[str, str, bool]:
+                out = kanban(root, "show", task, "--json")
+                shown = json.loads(out[out.index("{"):])
+                refusals = [event["payload"]["reason"] for event in shown["events"] if event["kind"] == "blocked"]
+                checked = any(note["author"] == "omh" and note["body"].startswith("✓ OMH ran") for note in shown["comments"])
+                return shown["task"]["status"], refusals[-1] if refusals else "", checked
+
+            for language, translated in words.items():
+                with self.subTest(language=language):
+                    body = CARD
+                    for label, word in zip(labels, translated):
+                        body = body.replace(label, f"{word}:")
+                    status, refusal, _ = card(filed(body))
+                    self.assertEqual(status, "blocked")
+                    self.assertTrue(all(f"`{label}`" in refusal for label in labels), refusal)
+                    for label, word in zip(labels, translated):  # what the refusal asks for, and nothing else
+                        body = body.replace(f"{word}:", label)
+                    self.assertEqual(card(filed(body))[0], "running")
+
+            task = filed(CARD)
+            kanban(builder, "complete", task, "--summary", "done", "--force")
+            self.assertEqual(card(task)[::2], ("blocked", False))
+
+            unchecked = filed(CARD)
+            kanban(root, "complete", unchecked, "--summary", "done", "--force")
+            self.assertEqual(card(unchecked)[::2], ("done", False))  # nothing of OMH runs there, so nothing vouches for it
+
+            task = filed(CARD)
+            _commit_file(repo, "app.py", "VALUE = 2\n", "two")
+            self.assertTrue(kanban_lifecycle.verify_kanban_task(
+                omh_home=root / "omh", hermes_home=builder, board="default", task_id=task)["ok"])
+            kanban(builder, "complete", task, "--summary", "done")
+            self.assertEqual(card(task)[::2], ("done", True))
 
 
 if __name__ == "__main__":
