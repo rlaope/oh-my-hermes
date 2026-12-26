@@ -109,6 +109,13 @@ class WorkLog(unittest.TestCase):
             {"name": "terminal", "detail": "false", "ok": False},
         ])
 
+    def test_a_saved_rename_reads_as_the_live_step_did(self):
+        args = {"path": "pkg/core.py", "line": 3, "symbol": "LIMIT", "new_name": "CAP", "apply": False}
+        step = ob._work_step("step", {"name": "lsp_rename", "arguments": json.dumps(args)}, {"content": "raw output"})
+        self.assertEqual(step["detail"], ob.tool_detail("lsp_rename", args, "pkg/core.py"))
+        self.assertEqual(step["detail"], "LIMIT → CAP (preview)")
+        self.assertEqual(set(step), {"id", "name", "detail"})
+
     def test_no_cross_turn_matching_or_hidden_arguments(self):
         rows = turn("first") + [
             {"role": "user", "content": "Next"},

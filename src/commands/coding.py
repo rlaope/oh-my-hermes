@@ -276,7 +276,7 @@ def add_coding_compile_dag_command(coding_sub: argparse._SubParsersAction[argpar
     verify_task.add_argument("--task-id", required=True, help="Hermes Kanban task id (for example t_1a2b3c4d).")
     verify_task.add_argument("--board", default="", help="Target Kanban board slug (defaults to Hermes current board).")
     verify_task.add_argument("--run-id", type=int, default=None, help="Explicit run id to bind the receipt to.")
-    verify_task.add_argument("--workdir", default=None, help="Override git worktree path (defaults to task workspace_path).")
+    verify_task.add_argument("--workdir", default=None, help="Git worktree path (defaults to task workspace_path; Handover cards require that workspace).")
     verify_task.add_argument("--json", action="store_true", help="Emit the verification receipt envelope JSON.")
     verify_task.set_defaults(func=cmd_coding_verify_task)
 

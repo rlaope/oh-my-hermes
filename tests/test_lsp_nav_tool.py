@@ -38,6 +38,7 @@ from omh.plugin_bundle.omh.tools.lsp_nav_tool import (  # noqa: E402
     OMH_LSP_DEFINITION_SCHEMA,
     OMH_LSP_REFERENCES_SCHEMA,
     OMH_LSP_RENAME_SCHEMA,
+    _local_lsp_binary_available,
     _lsp_tools_enabled,
     lsp_definition_handler,
     lsp_references_handler,
@@ -388,6 +389,120 @@ class CheckFnGatingTests(unittest.TestCase):
             self.assertEqual(recorded[name][0], "omh-lsp")
             self.assertEqual(recorded[name][1], schema)
             self.assertIs(recorded[name][3].get("check_fn"), _lsp_tools_enabled)
+
+
+class ManagedLspBinaryTests(unittest.TestCase):
+    """The language server Hermes installs under `<hermes_home>/lsp`, which is on no PATH."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / "hermes"
+        self.on_path = Path(tmp.name) / "path"
+        self.on_path.mkdir()
+        environ = mock.patch.dict(os.environ, {"PATH": str(self.on_path), "HERMES_HOME": str(self.home)})
+        environ.start()
+        self.addCleanup(environ.stop)
+        os.environ.pop("OMH_LSP_TOOLS", None)
+
+    def _install(self, folder, name="pyright-langserver", mode=0o755):
+        folder.mkdir(parents=True, exist_ok=True)
+        binary = folder / (name + (".cmd" if os.name == "nt" else ""))
+        binary.write_text("", encoding="utf-8")
+        binary.chmod(mode)
+        return binary
+
+    def test_found_in_hermes_bin_when_absent_from_path(self):
+        for name in ("pyright-langserver", "basedpyright-langserver", "pyright"):
+            with self.subTest(name=name):
+                binary = self._install(self.home / "lsp" / "bin", name)
+                self.assertTrue(_local_lsp_binary_available())
+                binary.unlink()
+                self.assertFalse(_local_lsp_binary_available())
+
+    def test_absent_from_both_or_another_server_only(self):
+        self.assertFalse(_local_lsp_binary_available())
+        self._install(self.home / "lsp" / "bin", "yaml-language-server")
+        self.assertFalse(_local_lsp_binary_available())
+
+    def test_path_alone_is_enough_without_a_usable_home(self):
+        self._install(self.on_path)
+        os.environ["HERMES_HOME"] = " "
+        self.assertTrue(_local_lsp_binary_available())
+
+    def test_hermes_home_override_selects_the_home(self):
+        other = self.home.with_name("other")
+        self._install(other / "lsp" / "bin")
+        self.assertFalse(_local_lsp_binary_available())
+        os.environ["HERMES_HOME"] = str(other)
+        self.assertTrue(_local_lsp_binary_available())
+        # A caller's own home (doctor's `--hermes-home`) wins over the environment.
+        self.assertFalse(_local_lsp_binary_available(self.home))
+
+    def test_an_unusable_home_or_directory_is_no_server(self):
+        os.environ["HERMES_HOME"] = " "  # no valid home: a binding error, never a raise out of the check
+        self.assertFalse(_local_lsp_binary_available())
+        os.environ["HERMES_HOME"] = str(self.home)
+        self.home.mkdir()
+        (self.home / "lsp").write_text("", encoding="utf-8")
+        self.assertFalse(_local_lsp_binary_available())
+        (self.home / "lsp").unlink()
+        (self.home / "lsp").mkdir()
+        (self.home / "lsp" / "bin").write_text("", encoding="utf-8")
+        self.assertFalse(_local_lsp_binary_available())
+
+    @unittest.skipIf(os.name == "nt", "POSIX execute bits and symlinks")
+    def test_a_file_that_cannot_run_is_no_server(self):
+        folder = self.home / "lsp" / "bin"
+        self._install(folder, mode=0o644)
+        self.assertFalse(_local_lsp_binary_available())
+        (folder / "pyright").symlink_to(self.home / "lsp" / "node_modules" / ".bin" / "pyright")  # dangling
+        self.assertFalse(_local_lsp_binary_available())
+
+    def test_npm_wrappers_beside_their_package_count_on_windows_only(self):
+        self._install(self.home / "lsp" / "node_modules" / ".bin")
+        self.assertIs(_local_lsp_binary_available(), os.name == "nt")
+        with mock.patch.object(lsp_nav_tool, "os", mock.Mock(name="os")) as fake:
+            fake.name = "nt"
+            self.assertTrue(_local_lsp_binary_available())
+
+    def test_the_tools_turn_on_for_a_local_profile(self):
+        self.home.mkdir()
+        (self.home / "config.yaml").write_text("model:\n  provider: ollama\n  default: qwen4:35b-a3b\n", encoding="utf-8")
+        self.assertFalse(_lsp_tools_enabled())
+        self._install(self.home / "lsp" / "bin")
+        self.assertTrue(_lsp_tools_enabled())
+
+    def test_doctor_evaluates_lsp_auto_active_against_explicit_hermes_home(self):
+        from omh.maintenance.doctor import _local_llm_posture_check
+        from omh.paths import OmhPaths
+
+        # Env HERMES_HOME is a cloud profile with no server; explicit target home is local with Hermes' server.
+        self.home.mkdir()
+        (self.home / "config.yaml").write_text("model:\n  provider: openai\n  default: gpt-5\n", encoding="utf-8")
+        other = self.home.with_name("other-local")
+        other.mkdir()
+        (other / "config.yaml").write_text("model:\n  provider: ollama\n  default: qwen4:35b-a3b\n", encoding="utf-8")
+        self._install(other / "lsp" / "bin")
+
+        paths = OmhPaths(omh_home=self.home.with_name("omh"), hermes_home=other)
+        check = _local_llm_posture_check(paths)
+        self.assertTrue(check.detail["lsp_binary_available"])
+        self.assertTrue(check.detail["lsp_auto_active"])
+
+        # Negative case: env HERMES_HOME explicitly enables lsp_tools while target home disables it.
+        (self.home / "config.yaml").write_text(
+            "plugins:\n  entries:\n    omh:\n      settings:\n        lsp_tools: true\n",
+            encoding="utf-8",
+        )
+        (other / "config.yaml").write_text(
+            "model:\n  provider: ollama\n  default: qwen4:35b-a3b\n"
+            "plugins:\n  entries:\n    omh:\n      settings:\n        lsp_tools: false\n",
+            encoding="utf-8",
+        )
+        check_off = _local_llm_posture_check(paths)
+        self.assertTrue(check_off.detail["lsp_binary_available"])
+        self.assertFalse(check_off.detail["lsp_auto_active"])
 
 
 class _FakeBridge:
