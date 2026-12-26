@@ -295,10 +295,12 @@ omh --hermes-home ~/.hermes/profiles/builder setup
 hermes -p builder config set plugins.entries.omh.settings.card_contract on
 ```
 
-That chat may write in any language: only the five labels are English, and the refusal on the card names
-them. A close from a profile without OMH stays, since OMH does not run there.
-What tells the two apart is a comment from `omh`, "✓ OMH ran ... and it passed":
-a done card without it was not checked.
+That chat may write in any language: only the five labels are English, and the
+refusal on the card names them. A close from a profile without OMH stays, since
+OMH does not run there. What tells the two apart is a comment from `omh`,
+"✓ OMH checked run 12: ... passed on commit ...". It belongs to that run alone:
+a card that was reopened and closed again needs a line for its last run. An
+Outcome has OMH's own report ("◎ OMH: ...") instead.
 
 A goal, which is a card a person's chat filed with a line `Stays open:`, may wait
 for something from outside, which no commit holds. When its checks only look at

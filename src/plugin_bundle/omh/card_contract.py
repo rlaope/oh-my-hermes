@@ -30,7 +30,7 @@ _FIELDS: Final = {
 }
 # The author may write in any language and never have seen OMH, so one refusal has to say all of it.
 _LABELS: Final = (" (start a line with each of these English labels as written: `Goal:`, `Constraints:`, `Done when:`, `Evidence:`, `Known facts:`; "
-                  "the text after them can be in any language, and `Done when:` holds the command that proves it in code marks)")
+                  "the text after them can be in any language, and `Done when:` holds the command that proves it in code marks, one plain command without `&&`)")
 _FIELD_NAMES: Final = "|".join(_FIELDS.values())
 # A field starts at `Goal:`, `**Goal:**`, `**Goal**` or `## Goal`. Any other heading or bold `**Label:**`
 # ends the field above it; a bold When/Then does not, since those lines belong to "done when".

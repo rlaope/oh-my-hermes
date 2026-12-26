@@ -646,7 +646,8 @@ class InstalledHermesTests(unittest.TestCase):
                 out = kanban(root, "show", task, "--json")
                 shown = json.loads(out[out.index("{"):])
                 refusals = [event["payload"]["reason"] for event in shown["events"] if event["kind"] == "blocked"]
-                checked = any(note["author"] == "omh" and note["body"].startswith("✓ OMH ran") for note in shown["comments"])
+                last = max(run["id"] for run in shown["runs"])
+                checked = any(note["author"] == "omh" and note["body"].startswith(f"✓ OMH checked run {last}: ") for note in shown["comments"])
                 return shown["task"]["status"], refusals[-1] if refusals else "", checked
 
             for language, translated in words.items():
@@ -675,6 +676,10 @@ class InstalledHermesTests(unittest.TestCase):
                 omh_home=root / "omh", hermes_home=builder, board="default", task_id=task)["ok"])
             kanban(builder, "complete", task, "--summary", "done")
             self.assertEqual(card(task)[::2], ("done", True))
+            with closing(sqlite3.connect(root / "kanban.db")) as board, board:  # what the dashboard does to reopen a card
+                board.execute("UPDATE tasks SET status = 'ready', completed_at = NULL WHERE id = ?", (task,))
+            kanban(root, "complete", task, "--summary", "done again")
+            self.assertEqual(card(task)[::2], ("done", False))  # the line of the first close does not vouch for this one
 
 
 if __name__ == "__main__":
