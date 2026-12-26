@@ -1787,8 +1787,9 @@ class DocPins(unittest.TestCase):
         # 84: rule 84 (opt-in built-in localhost preview & Design Mode: off by default, loopback-only authenticated proxy
         # refusing omher's bridge port, strict CSP frame-ancestors + external bridge script, strict postMessage origins).
         # 85: rule 85 (Settings › Memory: 5 memory.* ops, symlink-safe atomic exports refused in remote-only mode,
-        # regular non-symlink .env DISCORD_BOT_TOKEN read with O_NOFOLLOW | O_NONBLOCK, discord_emoji_request pinned
-        # strictly to discord.com:443 application emoji endpoints, config.yaml recall_glyph_discord via update_config).
+        # explicit-only memory.sync_discord_emoji, regular non-symlink .env DISCORD_BOT_TOKEN read with O_NOFOLLOW | O_NONBLOCK,
+        # discord_emoji_request pinned strictly to discord.com:443 application emoji endpoints,
+        # config.yaml recall_glyph_discord via update_config preserving line endings).
         # 88: rule 88 (Hermes Cloud auto-discovery: 4 local-only cloud.* ops over loopback default gateway with single-use
         # native-http ticket, strict path allowlist refusing /token, whitelisted public projection, refused in remote-only mode).
         # 89: rule 89 (Multi-Bot Rooms live member editing: rooms.update_members with expected_revision + 2..6 distinct members
@@ -10794,3 +10795,48 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         resolve_body = ast.unparse(self.fns["_resolve_bot_project_cwd"])
         self.assertIn("conn.projects", resolve_body)
         self.assertIn("os.path.isdir", resolve_body)
+
+    def test_rule_85_discord_emoji_sync_is_explicit_only(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        self.assertIn(
+            _flat(
+                "(For Settings › Memory's Discord Star Codex emoji sync, on the person's press, "
+                "OMH's own `update_config` writes only `plugins.entries.omh.settings.recall_glyph_discord` "
+                "in that profile's `config.yaml`, rule 85.)"
+            ),
+            text,
+        )
+        self.assertIn(
+            _flat(
+                "For `memory.sync_discord_emoji` (run only on the person's explicit action, never automatically "
+                "when a bot connects, serialized under `_memory_lock`)"
+            ),
+            text,
+        )
+        self.assertIn(_flat("preserving the file's original line endings and trailing-newline presence"), text)
+        for removed in (
+            "_maybe_schedule_discord_emoji_sync",
+            "_auto_sync_discord_emoji",
+            "auto_sync_discord_emoji_if_needed",
+            "_discord_emoji_sync_attempted",
+            "_discord_glyph_configured",
+        ):
+            self.assertNotIn(removed, self.src, f"{removed} must stay removed so bot connect never syncs emojis")
+        sync_callers = sorted(
+            name for name, fn in self.fns.items()
+            if name != "sync_discord_emoji"
+            and any(isinstance(node, ast.Name) and node.id == "sync_discord_emoji" for node in ast.walk(fn))
+        )
+        self.assertEqual(sync_callers, ["op_memory_sync_discord_emoji"])
+        req_callers = sorted(
+            name for name, fn in self.fns.items()
+            if name != "discord_emoji_request"
+            and any(isinstance(node, ast.Name) and node.id == "discord_emoji_request" for node in ast.walk(fn))
+        )
+        # `__init__` only stores the injectable `discord_emoji_request` test seam on `self`.
+        self.assertEqual(req_callers, ["__init__", "op_memory_sync_discord_emoji", "sync_discord_emoji"])
+        conn_src = ast.unparse(self.fns["_conn"])
+        self.assertNotIn("sync_discord_emoji", conn_src)
+        self.assertNotIn("discord_emoji_request", conn_src)
+        listed = self.src.split("GUARDED_READ_OPS = frozenset({", 1)[1].split("})", 1)[0]
+        self.assertNotIn('"memory.sync_discord_emoji"', listed)

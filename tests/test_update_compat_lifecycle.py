@@ -41,6 +41,15 @@ class ConfigCompatibilityTests(unittest.TestCase):
                 self.assertEqual(external_dirs(removed.text), [])
                 self.assertFalse(remove_external_dir(original, "/managed").changed)
 
+    def _assert_uniform_newline(self, text: str, newline: str) -> None:
+        if newline == "\n":
+            self.assertNotIn("\r", text)
+            return
+        self.assertIn("\r\n", text)
+        self.assertNotIn("\r\r\n", text)
+        self.assertEqual(text.replace("\r\n", "").count("\n"), 0)
+        self.assertEqual(text.replace("\r\n", "").count("\r"), 0)
+
     def test_single_document_markers_registration_round_trip(self):
         envelopes = (
             ("---\n", ""),
@@ -55,6 +64,8 @@ class ConfigCompatibilityTests(unittest.TestCase):
             for skills in ("", "skills: # preferences\n  external_dirs: [/existing] # dirs\n"):
                 with self.subTest(prefix=prefix, suffix=suffix, skills=skills, newline=newline), TemporaryDirectory() as temporary:
                     config = Path(temporary) / "config.yaml"
+                    expected_prefix = prefix.replace("\n", newline)
+                    expected_suffix = suffix.replace("\n", newline)
                     original = (prefix + skills + "model: x\n" + suffix).replace("\n", newline).encode("utf-8")
                     config.write_bytes(original)
                     untouched = update_config(config, lambda text: remove_external_dir(text, "/managed"))
@@ -64,24 +75,24 @@ class ConfigCompatibilityTests(unittest.TestCase):
                     change = update_config(config, lambda text: ensure_external_dir(text, "/managed"))
                     self.assertTrue(change.written)
                     self.assertEqual(config.read_bytes(), change.text.encode("utf-8"))
-                    self.assertNotIn("\r", change.text)
+                    self._assert_uniform_newline(change.text, newline)
                     expected = (["/existing"] if skills else []) + ["/managed"]
                     self.assertEqual(external_dirs(change.text), expected)
-                    self.assertEqual(change.text.count("    - /managed\n"), 1)
-                    self.assertTrue(change.text.startswith(prefix))
-                    self.assertTrue(change.text.endswith(suffix))
-                    if suffix:
+                    self.assertEqual(change.text.count(f"    - /managed{newline}"), 1)
+                    self.assertTrue(change.text.startswith(expected_prefix))
+                    self.assertTrue(change.text.endswith(expected_suffix))
+                    if expected_suffix:
                         self.assertLess(change.text.index("    - /managed"), change.text.index("..."))
                     self.assertEqual(ensure_external_dir(change.text, "/managed").text, change.text)
                     self.assertFalse(ensure_external_dir(change.text, "/managed").changed)
                     removed = update_config(config, lambda text: remove_external_dir(text, "/managed"))
                     self.assertTrue(removed.written)
                     self.assertEqual(config.read_bytes(), removed.text.encode("utf-8"))
-                    self.assertNotIn("\r", removed.text)
+                    self._assert_uniform_newline(removed.text, newline)
                     self.assertEqual(external_dirs(removed.text), expected[:-1])
-                    self.assertTrue(removed.text.startswith(prefix))
-                    self.assertTrue(removed.text.endswith(suffix))
-                    self.assertIn("model: x\n", removed.text)
+                    self.assertTrue(removed.text.startswith(expected_prefix))
+                    self.assertTrue(removed.text.endswith(expected_suffix))
+                    self.assertIn(f"model: x{newline}", removed.text)
 
     def test_document_streams_and_non_mapping_roots_refuse_without_writing(self):
         cases = (
@@ -175,20 +186,23 @@ class ConfigCompatibilityTests(unittest.TestCase):
                     self.assertEqual(external_dirs(removed.text), expected[:-1])
 
     def test_bom_registration_round_trip_preserves_existing_entries(self):
-        for body in (
+        bodies = (
             "skills:\n  external_dirs:\n    - /existing\nmodel: x\n",
             "skills: # preferences\n  external_dirs: [/existing] # dirs\nmodel: x\n",
             "model: x\nskills:\n  external_dirs:\n    - /existing\n",
             "model: x\n",
-        ):
-            with self.subTest(body=body), TemporaryDirectory() as temporary:
+        )
+        for body, newline in product(bodies, ("\n", "\r\n")):
+            with self.subTest(body=body, newline=newline), TemporaryDirectory() as temporary:
                 config = Path(temporary) / "config.yaml"
-                original = "\ufeff" + body
-                config.write_text(original, encoding="utf-8")
+                original = ("\ufeff" + body).replace("\n", newline).encode("utf-8")
+                config.write_bytes(original)
                 change = update_config(config, lambda text: ensure_external_dir(text, "/managed"))
                 self.assertTrue(change.written)
                 self.assertTrue(config.read_bytes().startswith(b"\xef\xbb\xbf"))
+                self.assertEqual(config.read_bytes(), change.text.encode("utf-8"))
                 self.assertEqual(change.text.count("\ufeff"), 1)
+                self._assert_uniform_newline(change.text, newline)
                 self.assertEqual(sum(line.startswith("skills:") for line in change.text.removeprefix("\ufeff").splitlines()), 1)
                 expected = (["/existing"] if "external_dirs:" in body else []) + ["/managed"]
                 self.assertEqual(external_dirs(change.text), expected)
@@ -198,8 +212,10 @@ class ConfigCompatibilityTests(unittest.TestCase):
                 removed = update_config(config, lambda text: remove_external_dir(text, "/managed"))
                 self.assertTrue(removed.written)
                 self.assertTrue(config.read_bytes().startswith(b"\xef\xbb\xbf"))
+                self.assertEqual(config.read_bytes(), removed.text.encode("utf-8"))
+                self._assert_uniform_newline(removed.text, newline)
                 self.assertEqual(external_dirs(removed.text), expected[:-1])
-                self.assertIn("model: x\n", removed.text)
+                self.assertIn(f"model: x{newline}", removed.text)
 
     def test_uneditable_yaml_refuses_instead_of_shadowing_keys(self):
         for original in (

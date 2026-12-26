@@ -3683,7 +3683,7 @@ export const ja: Record<Key, string> = {
   "mem.sectionIconsAlias": "recall icons book emoji discord slack glyph リコール アイコン 本 絵文字",
   "mem.discordTitle": "Discord 本アイコン",
   "mem.discordTitleAlias": "discord book icon emoji sync glyph ディスコード 本 アイコン 絵文字 同期",
-  "mem.discordHint": "Discord ボットに Star Codex 絵文字を自動で登録します。",
+  "mem.discordHint": "必要なときに Discord ボットへ Star Codex 絵文字を登録します。",
   "mem.discordSynced": "同期済み",
   "mem.discordNotConnected": "Discord 未接続",
   "mem.discordSyncBtn": "今すぐ同期",
