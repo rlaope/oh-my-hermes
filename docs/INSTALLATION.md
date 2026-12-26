@@ -5081,8 +5081,9 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - Change your mind in one line, at any time: the task gets your new wish and a new
   check, and you get the result of the new wish only.
 - The result says what you have now and at most two things that are weak,
-  unchecked or were decided for you. The line `✓ OMH` below it is the check OMH
-  ran itself. The rest is on the card.
+  unchecked or were decided for you. The line below it is OMH's own: `✓ OMH` for a
+  check OMH ran itself, `✗ OMH` for one it saw fail, and `⚠ OMH: no passing result`
+  when it has neither, as after a worker that ran without OMH. The rest is on the card.
 - If Hermes is killed while it writes you a result, the result comes right after
   the answer to your next message.
 - A worker's question reaches you as it stands, and only you can answer it.
