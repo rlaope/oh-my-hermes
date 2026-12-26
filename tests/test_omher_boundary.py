@@ -10601,7 +10601,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         "113. Remote Web Mode is opt-in",
         "enforces per-request CSP `'nonce-'`",
         "delete window.__OMHER_PHONE_TOKEN__",
-        "refusing all 46 `PHONE_REFUSED_COMMANDS`",
+        "refusing all 47 `PHONE_REFUSED_COMMANDS`",
         "dual enforcement of 8 `PHONE_REFUSED_OPS`",
         "114. Self-hosted RFC 8030/8291/8292 Web Push notifications",
         "No third-party webhook integrations (Slack, Discord, Telegram, ntfy, or generic webhooks) are present.",
@@ -10655,8 +10655,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         m_rust = re.search(r"const PHONE_REFUSED_COMMANDS:\s*\[&str;\s*(\d+)\]\s*=\s*\[(.*?)\];", lib_rs, re.S)
         self.assertIsNotNone(m_rust, "PHONE_REFUSED_COMMANDS missing from src-tauri/src/lib.rs")
         rust_cmds = re.findall(r'"([^"]+)"', m_rust.group(2))
-        self.assertEqual(int(m_rust.group(1)), 46)
-        self.assertEqual(len(rust_cmds), 46)
+        self.assertEqual(int(m_rust.group(1)), 47)
+        self.assertEqual(len(rust_cmds), 47)
         self.assertEqual(len(rust_cmds), len(set(rust_cmds)))
         for cmd in phone_local:
             if cmd == "bridge_url" or cmd.startswith("plugin:"):
@@ -10760,7 +10760,10 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             "Whatever a file says, the page raises the veil over a background until body text reads at 4.5:1.",
             "is picked in the system's own file dialog, which the desktop shell opens: the page never names or hears a path.",
             "deletes it only when omher put it there and it is unchanged since; any other file in the folder stays.",
-            "The five `term_theme*` commands are refused to a phone, whose page has no theme files and no background.",
+            "The six `term_theme*` commands are refused to a phone, whose page has no theme files and no background.",
+            "On the desktop that file counts and the page's record follows it, at once or at omher's next start.",
+            "while it is missing or not valid nothing changes and nothing is written until a pick.",
+            "After an apply from outside, Settings says that the theme was not picked there, with Undo and Keep it, and a pick by the person ends the undo. No theme file is written by any of it.",
         ):
             self.assertIn(_flat(snippet), text)
         shell = (self.omher / "src-tauri" / "src" / "term_themes.rs").read_text(encoding="utf-8")
@@ -10774,6 +10777,10 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             self.assertIn(limit, shell)
         self.assertIn("layout::atomic_write_owner_only(home, &dir.join(\"theme.json\")", shell)
         self.assertIn("layout::open_regular_no_follow(path)", shell)
+        choice = (self.omher / "src-tauri" / "src" / "term_choice.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertIn("layout::atomic_write_owner_only(home, &path(home), body.as_bytes())", choice)
+        self.assertIn("term_themes::is_plain_dir(&layout::config_dir(home)).then(|| term_themes::read_plain(&path(home), MAX_FILE))", choice)
+        self.assertNotIn("fs::", choice)
         host = (self.omher / "src" / "sessions" / "theme-host.ts").read_text(encoding="utf-8")
         self.assertIn('typeof window === "undefined" || phonePage()) return null', host)
 

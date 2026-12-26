@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter};
 
-/// Something under `~/.omher/term-themes` changed: the page reads the themes again.
+/// Something under `~/.omher/term-themes`, or the choice of a theme, changed: the page reads both again.
 pub const EVENT: &str = "omher-term-themes-changed";
 /// The largest `theme.json`: a full one is about 1 KB.
 pub const MAX_FILE: u64 = 16 * 1024;
@@ -400,7 +400,7 @@ pub fn root(home: &Path) -> PathBuf {
     layout::config_dir(home).join("term-themes")
 }
 
-fn is_plain_dir(path: &Path) -> bool {
+pub(crate) fn is_plain_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink() && !layout::is_reparse_point(&m))
 }
 
@@ -411,7 +411,7 @@ fn folder(home: &Path, id: &str) -> Option<PathBuf> {
 }
 
 /// The bytes of the plain file `path`, at most `max`.
-fn read_plain(path: &Path, max: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_plain(path: &Path, max: u64) -> Option<Vec<u8>> {
     layout::open_regular_no_follow(path).ok().and_then(|f| read_capped(f, max))
 }
 
@@ -734,11 +734,14 @@ fn look(home: &Path) -> Seen {
         }
         seen.push((format!("{id}/"), None));
     }
+    // which theme is in use, as `omher theme apply` changes it (term_choice.rs)
+    let choice = crate::term_choice::path(home);
+    seen.push((String::new(), fs::symlink_metadata(choice).ok().map(|m| mark(&m))));
     seen.sort();
     seen
 }
 
-/// Tells the page when a theme folder changed, whoever changed it.
+/// Tells the page when a theme folder or the choice of one changed, whoever changed it.
 pub struct Watcher(Arc<AtomicBool>);
 
 impl Watcher {
@@ -771,7 +774,7 @@ impl Watcher {
 /// One change to the folders at a time. Reading them waits for nobody ([`check`]).
 static IO: Mutex<()> = Mutex::new(());
 
-async fn off_main<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(crate) async fn off_main<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
@@ -1328,6 +1331,8 @@ mod tests {
         write(&home, "a", "p.jpg", &jpeg(6, 6));
         assert!(changed());
         fs::remove_dir_all(root(&home).join("a")).unwrap();
+        assert!(changed() && !changed());
+        fs::write(crate::term_choice::path(&home), "{}").unwrap();
         assert!(changed() && !changed());
         fs::remove_dir_all(home).unwrap();
     }

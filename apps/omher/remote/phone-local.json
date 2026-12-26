@@ -50,5 +50,6 @@
   "term_theme_save",
   "term_theme_picture",
   "term_theme_pick_picture",
-  "term_theme_put_picture"
+  "term_theme_put_picture",
+  "term_theme_choice"
 ]

@@ -58,6 +58,7 @@ mod term_history;
 mod term_import;
 mod term_link;
 mod term_share;
+mod term_choice;
 mod term_themes;
 mod this_host;
 mod tray;
@@ -229,7 +230,7 @@ const LOCAL_HERMES_COMMANDS: [&str; 5] = ["install_engine", "open_hermes_auth", 
 /// except `bridge_url` (which the web server itself calls as phone 0) and `plugin:*` commands (handled by plugins),
 /// plus `daemon_ensure` and `set_agent_cli_enabled`. Enforced in Rust on phone-originated webview calls
 /// (`remote_web::is_phone_webview`), independent of phone.js, relay.mjs, and host.js.
-const PHONE_REFUSED_COMMANDS: [&str; 46] = [
+const PHONE_REFUSED_COMMANDS: [&str; 47] = [
     "open_external",
     "window_close",
     "window_prefs",
@@ -274,6 +275,7 @@ const PHONE_REFUSED_COMMANDS: [&str; 46] = [
     "term_theme_picture",
     "term_theme_pick_picture",
     "term_theme_put_picture",
+    "term_theme_choice",
     "daemon_ensure",
     "set_agent_cli_enabled",
 ];
@@ -1999,7 +2001,8 @@ pub fn run() {
             term_themes::term_theme_save,
             term_themes::term_theme_picture,
             term_themes::term_theme_pick_picture,
-            term_themes::term_theme_put_picture
+            term_themes::term_theme_put_picture,
+            term_choice::term_theme_choice
         ])))
         .on_page_load(|view, payload| {
             // A reload can discard the old document before its unmount handler has run.
