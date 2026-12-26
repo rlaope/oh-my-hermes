@@ -2036,16 +2036,7 @@ def _diff_worktree(w: dict) -> dict:
         scope = "last commit"
     if patch is None:
         raise BridgeError("unavailable", "git could not read this worktree")
-    files, cur = [], None
-    for line in patch.splitlines():
-        m = _DIFF_FILE.match(line)
-        if m:
-            cur = {"path": _unquote(m.group("q")) if m.group("q") is not None else m.group("p"), "add": 0, "del": 0}
-            files.append(cur)
-        elif cur is not None and line.startswith("+") and not line.startswith("+++"):
-            cur["add"] += 1
-        elif cur is not None and line.startswith("-") and not line.startswith("---"):
-            cur["del"] += 1
+    files = _parse_diff_files(patch)
     if scope == "uncommitted":
         files += [{"path": u, "add": 0, "del": 0, "untracked": True} for u in untracked[:UNTRACKED_MAX]]
     truncated = len(patch) > DIFF_MAX or len(untracked) > UNTRACKED_MAX
@@ -2217,6 +2208,7 @@ def _split_patch_entries(patch: str) -> list[dict]:
     entries: list[dict] = []
     cur: dict | None = None
     cur_lines: list[str] = []
+    in_hunk = False
 
     def _flush() -> None:
         nonlocal cur, cur_lines
@@ -2246,6 +2238,7 @@ def _split_patch_entries(patch: str) -> list[dict]:
                 "content_digest": "",
             }
             cur_lines = [line]
+            in_hunk = False
             continue
         if cur is None:
             continue
@@ -2258,9 +2251,11 @@ def _split_patch_entries(patch: str) -> list[dict]:
             cur["status"] = "R"
         elif line.startswith("Binary files ") or line == "GIT binary patch":
             cur["binary"] = True
-        elif line.startswith("+") and not line.startswith("+++"):
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and line.startswith("+"):
             cur["adds"] += 1
-        elif line.startswith("-") and not line.startswith("---"):
+        elif in_hunk and line.startswith("-"):
             cur["dels"] += 1
     _flush()
     return entries
