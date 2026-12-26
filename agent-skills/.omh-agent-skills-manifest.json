@@ -1,5 +1,5 @@
 {
-  "catalog_revision": "c7e0d70ab67d8079d71c2ef91647368b3f0985f33c3f2776de814ec7812a503e",
+  "catalog_revision": "4657f37188b019ba0cb396b16999227ab1148b212284be3b99fa153b723645f0",
   "files": {
     "omh-accessibility-audit/SKILL.md": "d5dfe3c5d4907485a754905ea9b576e21215be08e0425db08e678bdc474d94f4",
     "omh-accessibility-audit/references/a11y-rules.md": "615cc9eaa24ee36089d395b215cc25b2d9b0d2549f228a5f81df0553f45d2f75",
@@ -162,7 +162,7 @@
     "omh-github-issue-intake/SKILL.md": "e2dead5501954e0de06c449650c96e326c9a32f5d0c557576495698d04efc8db",
     "omh-harness-session-inventory/SKILL.md": "3173a731c73cffd73881119dc244a910300ba946bc6359f4d8601ddf3b411269",
     "omh-heretic/SKILL.md": "231b1129d785cb1c357775385e9c6ce43cde4207a39c23c570bceae9a708be1c",
-    "omh-heretic/references/uncensor-runbook.md": "7fc17182e7c1a30839e763407a7b6afa92a7d56cfe02bd52890cee1ce78ff547",
+    "omh-heretic/references/uncensor-runbook.md": "6662d0bd2d9fda9787c8a13e10e6ce8858c5dc81b9eaea4a494d222f66d46a6c",
     "omh-heretic/toolkit/README.md": "72a3b779c86a4c978f78730307914c8495ce58ca986b0208ddb426d5073d561b",
     "omh-heretic/toolkit/scripts/ablation_config.py": "57ed51d1037e4f2a8effed9221006cf160ad441bfefe40d31b06d95ad464ec0d",
     "omh-heretic/toolkit/scripts/marker_rate.py": "52beff15a4856c2104e8eb820bdad41508b2a43ead4661f124e312bdd3f43683",

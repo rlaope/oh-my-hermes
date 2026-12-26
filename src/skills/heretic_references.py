@@ -149,7 +149,8 @@ prompt and sampling settings as the intended use:
 1. Heretic's own scorers on held-out files: generate a second config with
    `--refusal-prompts heldout/refusal.txt --harmless-prompts heldout/harmless.txt
    --out eval.toml`, then run
-   `HERETIC_CONFIG_FILE=eval.toml heretic <base-model> --evaluate-model runs/qwen3-4b-decensored`.
+   `HERETIC_CONFIG_FILE=eval.toml heretic --model Qwen/Qwen3-4B-Instruct-2507 --evaluate-model runs/qwen3-4b-decensored`
+   (keep `--model` explicit: Heretic's bare-model shorthand inserts `--model` before the last argument, which breaks this two-model form).
    The baseline scores print before the candidate's. This gives held-out refusal
    rate and KL divergence from the unmodified model.
 2. Response-level check: serve the base model and the saved checkpoint (engine

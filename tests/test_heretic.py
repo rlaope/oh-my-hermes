@@ -126,6 +126,7 @@ class HereticToolkitWiringTests(unittest.TestCase):
             "HERETIC_CONFIG_FILE=config.toml heretic",
             "heretic.modifiers.ara.ARA",
             "heretic.modifiers.abliteration.Abliteration",
+            "heretic --model",
             "--evaluate-model",
             "reproduce.json",
             "Heretic 1.x configs are",
