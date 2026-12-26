@@ -5,12 +5,16 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 import { feed, mock, newTerminal, openApp, platformIsMac } from "./term-find-helpers";
 import { termSample } from "../src/sessions/term/look-sample";
 
 const SHOTS = process.env.OMHER_SHOTS || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 const PICTURES = ["bright", "dark", "busy"] as const;
-type Picture = (typeof PICTURES)[number];
+/** Thin bright detail: 6 px stripes every 40 px, white but for a dark line every 10 px, and a small picture of two greys,
+ *  which the browser enlarges (smoothing must not make a spot brighter than any pixel measured). */
+const DETAIL = ["stripes", "nearly-white", "small"] as const;
+type Picture = (typeof PICTURES)[number] | (typeof DETAIL)[number];
 type Gpu = "on" | "off";
 type Rgb = [number, number, number];
 type Win = {
@@ -56,8 +60,22 @@ async function shell(page: Page) {
     const draw = (w.__draw = async (name: string): Promise<ArrayBuffer> => {
       if (name === "broken") return new TextEncoder().encode("not a picture").buffer as ArrayBuffer;
       const c = document.createElement("canvas");
-      [c.width, c.height] = [3200, 1800];
       const x = c.getContext("2d")!;
+      if (name === "stripes" || name === "nearly-white") {
+        [c.width, c.height] = [2560, 1600];
+        const [every, at, wide] = name === "stripes" ? [40, 7, 6] : [10, 5, 9];
+        x.fillStyle = "#05060a";
+        x.fillRect(0, 0, 2560, 1600);
+        x.fillStyle = "#ffffff";
+        for (let i = at - every; i < 2560; i += every) x.fillRect(i, 0, wide, 1600);
+        return (await new Promise<Blob>((res) => c.toBlob((b) => res(b!), "image/png"))).arrayBuffer();
+      }
+      if (name === "small") {
+        [c.width, c.height] = [60, 40];
+        for (let i = 0; i < 2400; i++) ((x.fillStyle = (i % 60 >> 2) % 2 === (Math.floor(i / 60) >> 2) % 2 ? "#a0a0a0" : "#101010"), x.fillRect(i % 60, Math.floor(i / 60), 1, 1));
+        return (await new Promise<Blob>((res) => c.toBlob((b) => res(b!), "image/png"))).arrayBuffer();
+      }
+      [c.width, c.height] = [3200, 1800];
       const sky = x.createLinearGradient(0, 0, 0, 1800);
       const stops = name === "bright" ? ["#ffffff", "#cfe8ff", "#fff3d0"] : ["#02030a", "#0a1030", "#1a1030"];
       stops.forEach((s, i) => sky.addColorStop(i / 2, s));
@@ -78,7 +96,7 @@ async function shell(page: Page) {
         if (stamp === null && files) throw "exists";
         if (stamp !== null && files?.["theme.json"] !== stamp) throw "changed";
         const next = { ...files, "theme.json": JSON.stringify(theme) };
-        if (drop) delete next[drop];
+        if (drop && /^background-\d+\.jpg$/.test(drop)) delete next[drop]; // omher's own only
         w.__disk[theme.id] = next;
         keep();
         return check(theme.id);
@@ -204,6 +222,24 @@ const grid = (page: Page) =>
     const r = host.querySelector(".xterm-screen")!.getBoundingClientRect();
     return { x: r.x, y: r.y, w: r.width / t.cols, h: r.height / t.rows, cols: t.cols, rows: t.rows };
   });
+
+/** The worst contrast of body text against any one device pixel of the box, as it is on the screen now. */
+async function leastIn(page: Page, box: { x: number; y: number; w: number; h: number }, text = FOREGROUND): Promise<number> {
+  const clip = { x: Math.ceil(box.x), y: Math.ceil(box.y), width: Math.floor(box.w), height: Math.floor(box.h) };
+  const png = (await page.screenshot({ animations: "disabled", caret: "initial", clip })).toString("base64");
+  const seen = await page.evaluate(async (data) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [img.width, img.height];
+    const x = c.getContext("2d", { willReadFrequently: true })!;
+    x.drawImage(img, 0, 0);
+    const px = new Uint32Array(x.getImageData(0, 0, c.width, c.height).data.buffer);
+    return [...new Set(px)].map((v) => [v & 255, (v >> 8) & 255, (v >> 16) & 255] as [number, number, number]);
+  }, png);
+  return Math.min(...seen.map((c) => contrast(text, c)));
+}
 
 const CLEAR = "\x1b[2J\x1b[3J\x1b[H\x1b[?25l";
 /** Every kind of text a program prints, for the eye: the Settings sample, then plain, dim, bold, inverse and set backgrounds. */
@@ -472,12 +508,8 @@ for (const gpu of ["on", "off"] as Gpu[]) {
         const dim = await pixels(page, corners);
         const box = Math.max(...dim.map((c, i) => apart(c, empty[i])));
         console.log(`MEASURED ${name} gpu=${gpu}: floor ${veil}, least contrast at the floor ${least.toFixed(2)}, dim box at 0.8 ${box}/255`);
-        // the GPU renderer paints a dim or italic cell's box in the terminal's own background: with a picture that is
-        // the one colour the text stands on, never the theme's bare background; without the GPU there is no box
-        const solid = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="terminal"]')!).getPropertyValue("--term-bg"));
-        const flat = [1, 3, 5].map((i) => parseInt(solid.trim().slice(i, i + 2), 16)) as Rgb;
-        if (gpu === "off") expect(box, "the corner of a dim cell against the bare picture").toBeLessThanOrEqual(2);
-        else expect(Math.max(...dim.map((c, i) => Math.min(apart(c, empty[i]), apart(c, flat))))).toBeLessThanOrEqual(2);
+        // a dim, italic or underlined cell with no background of its own shows the picture, as a plain one does
+        expect(box, "the corner of a dim cell against the bare picture").toBeLessThanOrEqual(2);
 
         // for the eye: every kind of text, a selection and find's marks
         await feed(page, SCREEN);
@@ -499,6 +531,90 @@ for (const gpu of ["on", "off"] as Gpu[]) {
     }
   });
 }
+
+for (const name of DETAIL) {
+  test(`${name}: no single pixel under the text falls below 4.5:1, filled, whole or repeated`, async ({ page }) => {
+    await shell(page);
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await openApp(page, { term: { cursorBlink: false } });
+    await newTerminal(page);
+    await choose(page, name, {});
+    await feed(page, CLEAR);
+    const g = await grid(page);
+    for (const fit of ["cover", "contain", "tile"]) {
+      await background(page, { fit, veil: 0 });
+      await page.waitForTimeout(250);
+      const least = await leastIn(page, { x: g.x, y: g.y, w: g.w * g.cols, h: g.h * g.rows });
+      console.log(`MEASURED ${name} ${fit}: least contrast of any pixel at the floor ${least.toFixed(2)}`);
+      expect(least, fit).toBeGreaterThanOrEqual(4.45);
+    }
+  });
+}
+
+/** An animated PNG, 64 by 64, that goes between red and blue five times a second. */
+function moving(): number[] {
+  const part = (name: string, ...body: Buffer[]) => {
+    const b = Buffer.concat([Buffer.from(name), ...body]);
+    const [size, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+    size.writeUInt32BE(b.length - 4);
+    sum.writeUInt32BE(crc32(b));
+    return Buffer.concat([size, b, sum]);
+  };
+  const u32 = (...n: number[]) => Buffer.from(n.flatMap((v) => [0, 0, v >> 8, v & 255]));
+  const frame = (rgb: number[]) => deflateSync(Buffer.concat(Array.from({ length: 64 }, () => Buffer.from([0, ...Array.from({ length: 64 }, () => rgb).flat()]))));
+  const control = (n: number) => part("fcTL", u32(n, 64, 64, 0, 0), Buffer.from([0, 1, 0, 5, 0, 0]));
+  return [
+    ...Buffer.concat([
+      Buffer.from("89504e470d0a1a0a", "hex"),
+      part("IHDR", u32(64, 64), Buffer.from([8, 2, 0, 0, 0])),
+      part("acTL", u32(2, 0)),
+      control(0),
+      part("IDAT", frame([255, 0, 0])),
+      control(1),
+      part("fdAT", u32(2), frame([0, 0, 255])),
+      part("IEND"),
+    ]),
+  ];
+}
+
+test("a picture that moves is never drawn as it is, even when the shell lets one by", async ({ page }) => {
+  await shell(page);
+  await openApp(page, { term: { cursorBlink: false } });
+  await newTerminal(page);
+  await choose(page, "dark", {});
+  const drawn = async () => /blob:[^"]+/.exec((await inForce(page)).image)?.[0];
+  const first = await drawn();
+  await page.evaluate((bytes) => {
+    const w = window as unknown as Win;
+    const t = JSON.parse(w.__disk.t["theme.json"] as string) as Theme;
+    w.__disk.t = { "moving.png": bytes, "theme.json": JSON.stringify({ ...t, background: { ...t.background, file: "moving.png", veil: 0 } }) };
+    w.__keep();
+  }, moving());
+  await expect.poll(drawn).not.toBe(first);
+  await page.waitForTimeout(100);
+  const g = await grid(page);
+  const seen = new Set<string>();
+  for (let i = 0; i < 6; i++) {
+    seen.add(String(await pixels(page, [{ x: g.x + 20.5 * g.w, y: g.y + 10.5 * g.h }])));
+    await page.waitForTimeout(130);
+  }
+  expect([...seen]).toHaveLength(1);
+});
+
+test("a picture placed by hand stays in the folder when it is replaced or removed, and the theme stays in use", async ({ page }) => {
+  await shell(page);
+  await openApp(page);
+  await newTerminal(page);
+  await choose(page, "dark");
+  await settings(page);
+  await pick(page, "bright");
+  await expect.poll(async () => (await theme(page, "t")).background.file).toBe("background-1.jpg");
+  expect(await pictures(page, "t")).toEqual(["dark.png", "background-1.jpg"]);
+  await page.getByTestId("term-bg-remove").click();
+  await expect.poll(() => pictures(page, "t")).toEqual(["dark.png"]);
+  await expect(page.getByTestId("term-file-bad-t")).toHaveCount(0);
+  await expect(page.getByTestId("term-theme-file:t")).toHaveAttribute("aria-checked", "true");
+});
 
 test("a light theme, softened pictures and a program's own background", async ({ page }) => {
   await shell(page);

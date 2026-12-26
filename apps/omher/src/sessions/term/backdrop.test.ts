@@ -42,7 +42,7 @@ describe("no background", () => {
     expect(picture).toHaveBeenCalledTimes(1);
     // another picture in its place is another try
     backdropFor(dark, withBg({ ...image, picture: "b2" }));
-    expect(picture).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(picture).toHaveBeenCalledTimes(2));
   });
 });
 

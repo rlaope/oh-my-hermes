@@ -11,26 +11,30 @@
 // is replaced by one that cannot be read, the old one stays.
 import type { ITheme } from "@xterm/xterm";
 import { themeHost } from "../theme-host";
-import { decodePicture, fitWithin, MAX_SIDE, redraw, SOFT_SIDE } from "./picture";
-import { TERM_VEIL, type TermFit, type TermSoften } from "./theme-files";
+import { decodePicture, fitWithin, isJpeg, MAX_SIDE, pixelsOf, redraw, SOFT_SIDE } from "./picture";
+import { TERM_VEIL, type TermFit } from "./theme-files";
 import type { TermBackground, TermLook } from "./themes";
 import { rgbOf, tonesOf, veiled, veilFloor, type Tones } from "./veil";
 
 type Image = Extract<TermBackground, { type: "image" }>;
 interface Loaded {
+  /** which picture, softened how */
+  file: string;
   url: string;
   /** how wide one repeat is, whatever was done to the pixels */
   width: number;
-  /** some of its pixels, RGBA, and their tones over the theme background `over` */
-  px: Uint8ClampedArray;
+  /** of every pixel that is drawn */
   tones: Tones;
-  over: string;
+  /** the theme background that was drawn behind it; null: a JPEG, which covers it whole */
+  over: string | null;
 }
 /** By theme: the picture asked for, and the one there is. */
 interface Slot {
   want: string;
   now: Loaded | null;
   failed: boolean;
+  /** one at a time: while a colour is dragged, only the last one asked for is drawn */
+  loading: Promise<unknown>;
 }
 const slots = new Map<string, Slot>();
 /** Themes whose picture is kept in memory: the ones for the dark and the light app theme, and two looked at. */
@@ -51,49 +55,35 @@ export const backdropVersion = (): number => version;
 // later, not now: what is on the screen may draw with it for a moment yet
 const release = (p: Loaded | null) => void (p && setTimeout(() => URL.revokeObjectURL(p.url), 1000));
 
-/** Pixels read for a picture's tones, each way. Read as they are, not averaged, so a thin bright line still counts. */
-const SAMPLE = 256;
-
-/** The tones of `px` as they show over `over` (a PNG may be partly clear). */
-function tonesOver(px: Uint8ClampedArray, over: string): Tones {
-  const under = rgbOf(over) ?? [0, 0, 0];
-  const flat = Uint8ClampedArray.from(px);
-  for (let i = 0; i < flat.length; i += 4) for (let c = 0; c < 3; c++) flat[i + c] = under[c] + ((flat[i + c] - under[c]) * flat[i + 3]) / 255;
-  return tonesOf(flat)!;
-}
-
-async function load(id: string, soften: TermSoften, over: string): Promise<Loaded> {
-  const bytes = await themeHost()!.picture(id);
+async function load({ id, soften }: Image, file: string, over: string): Promise<Loaded> {
+  let bytes: ArrayBuffer | Uint8Array = await themeHost()!.picture(id);
+  const jpeg = isJpeg(bytes);
   let url = URL.createObjectURL(new Blob([bytes]));
   try {
     let img = await decodePicture(url);
     const [width] = fitWithin(img.naturalWidth, img.naturalHeight, MAX_SIDE);
-    if (soften !== "none" || width < img.naturalWidth) {
-      const again = await redraw(bytes, soften === "none" ? MAX_SIDE : SOFT_SIDE, soften, over);
+    // only a JPEG is drawn as it came: a PNG or a WebP could move, and may be partly clear
+    if (!jpeg || soften !== "none" || width < img.naturalWidth) {
+      const soft = soften !== "none";
+      bytes = await redraw(bytes, soft ? SOFT_SIDE : MAX_SIDE, soften, over, soft || jpeg ? "image/jpeg" : "image/png");
       URL.revokeObjectURL(url);
-      url = URL.createObjectURL(new Blob([again as BlobPart], { type: "image/jpeg" }));
+      url = URL.createObjectURL(new Blob([bytes as BlobPart]));
       img = await decodePicture(url);
     }
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.min(SAMPLE, img.naturalWidth);
-    canvas.height = Math.min(SAMPLE, img.naturalHeight);
-    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    return { url, width, px, over, tones: tonesOver(px, over) };
+    return { file, url, width, over: jpeg ? null : over, tones: tonesOf(pixelsOf(img))! };
   } catch (e) {
     URL.revokeObjectURL(url);
     throw e;
   }
 }
-
 function picture(b: Image, over: string): Loaded | null {
   if (!b.picture || !themeHost()) return null;
-  const want = `${b.picture}/${b.soften}`;
   let slot = slots.get(b.id);
+  const file = `${b.picture}/${b.soften}`;
+  // a picture that is not a JPEG is drawn again on another background, as it may be partly clear
+  const want = slot?.now?.file === file && slot.now.over === null ? slot.want : `${file}/${over}`;
   if (slot) slots.delete(b.id); // to the end: the last one asked for is the last to go
-  else slot = { want: "", now: null, failed: false };
+  else slot = { want: "", now: null, failed: false, loading: Promise.resolve() };
   slots.set(b.id, slot);
   for (const [id, old] of slots) {
     if (slots.size <= MAX_SLOTS) break;
@@ -105,7 +95,8 @@ function picture(b: Image, over: string): Loaded | null {
     const s = slot;
     s.want = want;
     s.failed = false;
-    void load(b.id, b.soften, over)
+    s.loading = s.loading
+      .then(() => (s.want === want ? load(b, file, over) : null))
       .catch(() => null)
       .then((p) => {
         if (s.want !== want) return release(p); // replaced or let go while it came
@@ -118,12 +109,7 @@ function picture(b: Image, over: string): Loaded | null {
         for (const fn of listeners) fn();
       });
   }
-  const p = slot.now;
-  if (p && p.over !== over) {
-    p.tones = tonesOver(p.px, over);
-    p.over = over;
-  }
-  return p;
+  return slot.now;
 }
 
 /** The theme's picture is there but cannot be drawn: Settings says so, nothing else does. */
@@ -142,7 +128,7 @@ function gradientTones(from: string, to: string): Tones | null {
   if (!a || !b) return null;
   const px: number[] = [];
   for (let i = 0; i <= STEPS; i++) px.push(...a.map((v, k) => Math.round(v + ((b[k] - v) * i) / STEPS)), 255);
-  return tonesOf(px);
+  return tonesOf([px]);
 }
 
 /** The layer under the veil, as one CSS background layer, and its tones; null: nothing to draw (now). */

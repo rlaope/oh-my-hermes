@@ -6,7 +6,7 @@ import { rgbOf, tonesOf, veiled, veilFloor, worstContrast, type Rgb } from "./ve
 const dark = termThemeById("omher-dark")!.theme;
 const light = termThemeById("omher-light")!.theme;
 const rgba = (...px: Rgb[]) => px.flatMap((p) => [...p, 255]);
-const tones = (...px: Rgb[]) => tonesOf(rgba(...px))!;
+const tones = (...px: Rgb[]) => tonesOf([rgba(...px)])!;
 const white: Rgb = [255, 255, 255];
 const black: Rgb = [0, 0, 0];
 

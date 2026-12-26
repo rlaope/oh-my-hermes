@@ -19,6 +19,27 @@ export const SOFT_SIDE = 1280;
 const REACH: Record<Exclude<TermSoften, "none">, number> = { light: 5, strong: 18 };
 const QUALITY = 0.9;
 
+/** A JPEG by its first bytes. It is the one format taken here that holds a single picture and no transparency. */
+export function isJpeg(bytes: ArrayBuffer): boolean {
+  const [a, b, c] = new Uint8Array(bytes.slice(0, 3));
+  return a === 0xff && b === 0xd8 && c === 0xff;
+}
+
+/** Rows read at a time, so a large picture does not need all its pixels in memory twice. */
+const STRIP = 256;
+/** Every pixel of a decoded picture, RGBA, a strip at a time. */
+export function* pixelsOf(img: HTMLImageElement): Generator<Uint8ClampedArray> {
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  for (let y = 0; y < img.naturalHeight; y += STRIP) {
+    const h = Math.min(STRIP, img.naturalHeight - y);
+    canvas.height = h; // clears it too
+    ctx.drawImage(img, 0, -y);
+    yield ctx.getImageData(0, 0, canvas.width, h).data;
+  }
+}
+
 /** `w` by `h` no larger than `side` on its longest side, in whole px. */
 export function fitWithin(w: number, h: number, side: number): [number, number] {
   const k = Math.min(1, side / Math.max(w, h));
@@ -46,9 +67,9 @@ export function blur(data: Uint8ClampedArray, w: number, h: number, reach: numbe
   }
 }
 
-/** The picture in `bytes` drawn again within `side` (blurred by `soften`), as a JPEG. What shows through a
- *  transparent one is `behind`, as a JPEG has no transparency. */
-export async function redraw(bytes: ArrayBuffer, side: number, soften: TermSoften, behind: string): Promise<Uint8Array> {
+/** The picture in `bytes` drawn again within `side` (blurred by `soften`), as a JPEG, or as a PNG where each pixel has to
+ *  stay as it is. One frame of it, whatever it was. What shows through a transparent one is `behind`. */
+export async function redraw(bytes: ArrayBuffer, side: number, soften: TermSoften, behind: string, type: "image/jpeg" | "image/png" = "image/jpeg"): Promise<Uint8Array> {
   const url = URL.createObjectURL(new Blob([bytes]));
   try {
     const img = await decodePicture(url);
@@ -66,7 +87,7 @@ export async function redraw(bytes: ArrayBuffer, side: number, soften: TermSofte
       blur(px.data, w, h, REACH[soften]);
       ctx.putImageData(px, 0, 0);
     }
-    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/jpeg", QUALITY));
+    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, type, QUALITY));
     if (!blob) throw new Error("no picture");
     return new Uint8Array(await blob.arrayBuffer());
   } finally {

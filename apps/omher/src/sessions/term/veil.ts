@@ -27,28 +27,32 @@ const channel = (v: number) => {
 const LINEAR = Array.from({ length: 256 }, (_, i) => channel(i));
 const light = ([r, g, b]: Rgb) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
 
-/** The tones of RGBA pixels (a canvas's `data`; alpha is not read). Null when there are none. */
-export function tonesOf(data: ArrayLike<number>): Tones | null {
-  const n = Math.floor(data.length / 4);
-  if (!n) return null;
-  const sum = [0, 0, 0];
-  // index of the brightest and the darkest pixel, by luminance and by luma
-  const at = [0, 0, 0, 0];
+/** The tones of RGBA pixels (a canvas's `data`; alpha is not read), handed over in parts: a large picture is read a
+ *  strip at a time. Every pixel counts. Null when there are none. */
+export function tonesOf(parts: Iterable<ArrayLike<number>>): Tones | null {
+  let n = 0;
+  let [red, green, blue] = [0, 0, 0];
+  // the brightest and the darkest pixel, by luminance and by luma
+  const found: Rgb[] = [];
   const best = [-1, -1, 1e9, 1e9];
-  for (let i = 0; i < n * 4; i += 4) {
-    const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
-    sum[0] += r;
-    sum[1] += g;
-    sum[2] += b;
-    const lum = 0.2126 * LINEAR[r] + 0.7152 * LINEAR[g] + 0.0722 * LINEAR[b];
-    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    if (lum > best[0]) ((best[0] = lum), (at[0] = i));
-    if (luma > best[1]) ((best[1] = luma), (at[1] = i));
-    if (lum < best[2]) ((best[2] = lum), (at[2] = i));
-    if (luma < best[3]) ((best[3] = luma), (at[3] = i));
+  for (const data of parts) {
+    for (let i = 0; i + 3 < data.length; i += 4) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      n++;
+      red += r;
+      green += g;
+      blue += b;
+      const lum = 0.2126 * LINEAR[r] + 0.7152 * LINEAR[g] + 0.0722 * LINEAR[b];
+      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (lum > best[0]) ((best[0] = lum), (found[0] = [r, g, b]));
+      if (luma > best[1]) ((best[1] = luma), (found[1] = [r, g, b]));
+      if (lum < best[2]) ((best[2] = lum), (found[2] = [r, g, b]));
+      if (luma < best[3]) ((best[3] = luma), (found[3] = [r, g, b]));
+    }
   }
-  const px = (i: number): Rgb => [data[i], data[i + 1], data[i + 2]];
-  return { mean: [sum[0] / n, sum[1] / n, sum[2] / n], bright: [px(at[0]), px(at[1])], dark: [px(at[2]), px(at[3])] };
+  return n ? { mean: [red / n, green / n, blue / n], bright: [found[0], found[1]], dark: [found[2], found[3]] } : null;
 }
 
 /** `#rrggbb` (an alpha after it is dropped) as channels; null for anything else. */
