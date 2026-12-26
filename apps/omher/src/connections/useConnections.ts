@@ -4,6 +4,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { ConnectionsAnswer, ConnectionSource } from "../lib/protocol";
 import { BridgeClient } from "../lib/bridge";
+import { reloadLogins } from "../settings/accounts/useAccounts";
 import { taskHost } from "../tasks/host";
 import { readKey, SOURCES, type CodeRead, type Reads } from "./list";
 
@@ -63,9 +64,11 @@ async function readCode<K extends "github" | "gitlab">(what: K, read: () => Prom
 }
 
 /** `back`: the page is opened again, perhaps from the page where the person just signed in. A read still running from
- *  before is asked again, and gh, glab and the models are asked anew: omher cannot see every sign-in made in a terminal. */
+ *  before is asked again, and gh, glab, the models and the coding agents' logins are asked anew: omher cannot see every sign-in made in a
+ *  terminal. */
 export function readConnections(bots: readonly string[], fresh: boolean, back = false): void {
   void readBots(bots, fresh, fresh || back);
+  if (fresh || back) void reloadLogins();
   const anew = fresh || (back && snap.github.at > 0);
   void readCode("github", async () => taskHost().ghAccounts(anew));
   void readCode("gitlab", async () => taskHost().status("gitlab", anew));

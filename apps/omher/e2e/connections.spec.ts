@@ -112,7 +112,10 @@ test("coming back from Accounts shows what changed there, Claude Code and Codex 
     w.__omherAccountHost = {
       canSignIn: true,
       clis: async () => ({ claude: true, codex: true, pi: false, omp: false, grok: false, gemini: false }),
-      status: async (cli: string, account: string) => w.__logins[`${cli}:${account}`] ?? null,
+      status: async (cli: string, account: string) => {
+        if (cli === "codex" && account === "default") w.__asked = (w.__asked ?? 0) + 1;
+        return w.__logins[`${cli}:${account}`] ?? null;
+      },
       signIn: async () => 1,
       cancel: async () => {},
     };
@@ -127,20 +130,28 @@ test("coming back from Accounts shows what changed there, Claude Code and Codex 
   await expect(page.getByTestId("cn-g-needs")).not.toContainText("GitHub");
   await expect(page.locator('[data-service="models:openrouter"]')).toHaveCount(0);
 
+  // the person opens Accounts, and signs in in a terminal once Accounts has read the logins
+  const askedCodex = () => page.evaluate(() => (window as any).__asked as number);
+  const before = await askedCodex();
+  await page.getByTestId("cn-accounts").click();
+  await page.getByTestId("settings-page-accounts").waitFor();
+  await expect.poll(askedCodex).toBeGreaterThan(before);
   await page.evaluate(() => {
     const w = window as any;
     w.__logins["codex:default"] = { logged_in: true, email: null, plan: null, method: null };
     w.__omherTasks.gh.accounts[0] = { ...w.__omherTasks.gh.accounts[0], state: "success", why: "" };
   });
-  await page.getByTestId("cn-accounts").click();
-  await page.getByTestId("settings-page-accounts").waitFor();
   await mock("mock.connections", { bots: { [names[0]]: SEED } });
   await page.getByTestId("settings-nav-connections").click();
   await expect(github).toContainText("Connected");
   await expect(page.locator('[data-service="models:openrouter"]')).toBeVisible(); // the read that hung before is asked again
   await expect(agents).toContainText("Codex · Connected");
-  const models = (await asked()).filter((c) => c.params.source === "models" && c.params.bot === names[1]);
-  expect(models.map((c) => !!c.params.fresh)).toEqual([false, true]); // Hermes may have borrowed that sign-in
+  // Check again asks the coding agents too
+  await page.evaluate(() => void ((window as any).__logins["codex:default"] = { logged_in: false, email: null, plan: null, method: null }));
+  await page.getByTestId("cn-again").click();
+  await expect(agents).toContainText("Codex · Sign-in needed");
+  const models = async () => (await asked()).filter((c) => c.params.source === "models" && c.params.bot === names[1]).map((c) => !!c.params.fresh);
+  await expect.poll(models).toEqual([false, true, true]); // Hermes may have borrowed that sign-in
 });
 
 test("only the open page is selected in the Settings list", async ({ page }) => {

@@ -71,6 +71,46 @@ describe("the CLI's word about a login", () => {
     await reloadAccounts();
     expect(accountStatuses()["codex:id0"]).toBeNull();
   });
+
+  const login = (logged_in: boolean): LoginStatus => ({ logged_in, email: null, plan: null, method: null });
+
+  it("is asked again after a read that was running when the person signed in", async () => {
+    vi.resetModules();
+    const { accountStatuses, reloadAccounts } = await import("./useAccounts");
+    setAccounts(1);
+    const answers: ((s: LoginStatus) => void)[] = [];
+    askStatus = () => new Promise((r) => answers.push(r));
+    void reloadAccounts();
+    await vi.waitFor(() => expect(answers).toHaveLength(1)); // the CLI was asked, then the sign-in ends
+    const after = reloadAccounts();
+    expect(reloadAccounts()).toBe(after); // asks that wait share one read
+    answers[0](login(false));
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1](login(true));
+    await after;
+    expect(accountStatuses()["codex:id0"]?.logged_in).toBe(true);
+    expect(answers).toHaveLength(2);
+  });
+
+  it("can be asked alone: the latest ask wins, and no account is switched", async () => {
+    vi.resetModules();
+    const { accountStatuses, reloadAccounts, reloadLogins } = await import("./useAccounts");
+    await reloadLogins(); // nothing read yet: nothing to ask
+    setAccounts(2);
+    await reloadAccounts();
+    groups[0].active = "id0";
+    groups[0].accounts[0].usage!.windows[0].used_percent = 99;
+    const answers: ((s: LoginStatus) => void)[] = [];
+    askStatus = () => new Promise((r) => answers.push(r));
+    const asks = [reloadLogins(), reloadLogins()];
+    expect(answers).toHaveLength(4);
+    answers.slice(2).forEach((a) => a(login(true)));
+    await asks[1];
+    answers.slice(0, 2).forEach((a) => a(login(false)));
+    await asks[0];
+    expect(accountStatuses()["codex:id0"]?.logged_in).toBe(true);
+    expect(switched).toEqual([]);
+  });
 });
 
 describe("lapse notice across reloads", () => {

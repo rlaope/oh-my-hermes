@@ -53,6 +53,7 @@ const set = (next: Partial<Snap>) => {
   for (const f of [...fns]) f();
 };
 let inflight: Promise<void> | null = null;
+let next: Promise<void> | null = null;
 
 const errText = (e: unknown) => (typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e));
 
@@ -76,6 +77,21 @@ async function readStatuses(groups: AccountGroup[], here: AccountGroup[]): Promi
   }
   await Promise.all(asks);
   return out;
+}
+
+let statusAsk = 0;
+
+/** Asks each CLI for its logins; of asks that overlap the latest wins, as it may have seen a sign-in the others missed. */
+async function loadStatuses(groups: AccountGroup[], here: AccountGroup[]): Promise<void> {
+  const n = ++statusAsk;
+  const status = await readStatuses(groups, here);
+  if (n === statusAsk) set({ status });
+}
+
+/** The logins alone, for a page that shows them: omher cannot see a sign-in made in a terminal. No auto-switch. */
+export async function reloadLogins(): Promise<void> {
+  const { groups, onComputer } = snap;
+  if (groups) await loadStatuses(groups, groups.filter((g) => onComputer?.[g.cli] ?? g.installed));
 }
 
 async function readVersions(groups: AccountGroup[]): Promise<Partial<Record<AccountCli, string>>> {
@@ -129,13 +145,19 @@ export async function chooseForNewSessions(group: AccountGroup, id: string): Pro
   }
 }
 
+/** Asked while a read runs, it reads once more after it: that one may have asked the CLIs before a sign-in ended. */
 export function reloadAccounts(): Promise<void> {
-  inflight ??= (async () => {
+  if (inflight)
+    return (next ??= inflight.then(() => {
+      next = null;
+      return reloadAccounts();
+    }));
+  inflight = (async () => {
     try {
       const [r, onComputer] = await Promise.all([getStore().actions.accounts(), accountHost().clis().catch(() => null)]);
       set({ groups: r.groups, error: null, onComputer });
       const here = r.groups.filter((g) => onComputer?.[g.cli] ?? g.installed);
-      set({ status: await readStatuses(r.groups, here) });
+      await loadStatuses(r.groups, here);
       set({ versions: await readVersions(here) });
       await autoSwitch(r.groups);
       await lapseNotice(r.groups);
