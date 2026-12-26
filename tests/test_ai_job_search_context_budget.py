@@ -740,7 +740,7 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # `omh setup` asks nothing now: only model-setup's onboarding line moves. The pin before it was 06c3815a...42ab.
         # terminal-theme's body joins the legacy set; no existing body moves, and dropping only that body
         # reproduces bb9a0a50...6a21. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), '3d7f5a768751efcb4f616b2919b54a284107af8f77b6ae0a2ae473f886ee6b63')
+        self.assertEqual(_digest(legacy_hashes), '1e7a5d763abfb04dac5b69e904ee16a8155fb12f929539c8dbc0f7e492d1051d')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

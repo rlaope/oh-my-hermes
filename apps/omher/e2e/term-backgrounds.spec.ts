@@ -24,7 +24,7 @@ type Win = {
   __draw(name: string): Promise<ArrayBuffer>;
   __keep(): void;
   __omherThemeHost?: unknown;
-  __apply: (id: string, tell: boolean) => void;
+  __apply: (id: string, tell: boolean, look?: "dark" | "light") => void;
 };
 
 test.use({ colorScheme: "dark" });
@@ -92,10 +92,10 @@ async function shell(page: Page) {
     });
     type Choice = { version: 1; dark: string | null; light: string | null; mode: null; undo: { slot: "dark" | "light"; id: string; was: string | null }[] };
     const choice = () => JSON.parse(sessionStorage.getItem("__choice") ?? '{"version":1,"dark":null,"light":null,"mode":null,"undo":[]}') as Choice;
-    w.__apply = (id, tell) => {
+    w.__apply = (id, tell, look = "dark") => {
       const c = choice();
-      c.undo.push({ slot: "dark", id: `file:${id}`, was: c.dark });
-      c.dark = `file:${id}`;
+      c.undo.push({ slot: look, id: `file:${id}`, was: c[look] });
+      c[look] = `file:${id}`;
       sessionStorage.setItem("__choice", JSON.stringify(c));
       if (tell) changed();
     };
@@ -724,4 +724,22 @@ test("a theme applied from outside shows at once and at the next start, and Sett
   // a pick of the person's own is what a later undo would go back to
   await page.getByTestId("term-theme-omher-dark").click();
   await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("__choice")!).dark as string)).toBe("omher-dark");
+});
+
+test("a dark theme applied while omher is in its light look shows there, and Settings offers the Undo", async ({ page }) => {
+  await shell(page);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await openApp(page, { theme: "light" });
+  await newTerminal(page);
+  await outside(page, "rain", JSON.stringify({ version: 1, id: "rain", name: "Rainy night", kind: "dark", background: GRADIENT }));
+  await page.evaluate(() => (window as unknown as Win).__apply("rain", true, "light"));
+  await expect.poll(async () => (await inForce(page)).image).toContain("linear-gradient(135deg");
+  await page.screenshot({ path: join(SHOTS, "term-dark-in-light-look.png"), animations: "disabled" });
+  await settings(page);
+  await expect(page.getByTestId("term-outside")).toContainText("Rainy night was applied by an agent or a command, not from here.");
+  await expect(page.getByTestId("term-theme-file:rain")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("term-outside-undo").click();
+  await expect(page.getByTestId("term-theme-omher-light")).toHaveAttribute("aria-checked", "true");
+  expect((await stored(page)).themeDark).not.toBe("file:rain");
 });

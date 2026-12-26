@@ -10773,7 +10773,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             "The six `term_theme*` commands are refused to a phone, whose page has no theme files and no background.",
             "On the desktop that file counts and the page's record follows it, at once or at omher's next start.",
             "while it is missing or not valid nothing changes and nothing is written until a pick.",
-            "After an apply from outside, Settings says that the theme was not picked there, with Undo and Keep it, and a pick by the person ends the undo. No theme file is written by any of it.",
+            "An apply from outside changes the look omher is in, whatever the theme's kind: the one it said last when it is closed, and the one it says next when it never said one.",
+            "Settings then says that the theme was not picked there, with Undo and Keep it, and a pick by the person ends the undo. No theme file is written by any of it.",
         ):
             self.assertIn(_flat(snippet), text)
         shell = (self.omher / "src-tauri" / "src" / "term_themes.rs").read_text(encoding="utf-8")

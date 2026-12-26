@@ -79,9 +79,10 @@ DEFINITION = SkillDefinition(
         "part, does one colour shout, and would the person name their wish on seeing it? Too faint: lower `veil` toward "
         "`visible.every_colour`. Fix, check and look again. "
         "If you cannot open pictures, say that you did not look.",
-        "Run `omher theme apply <id> --json` when they asked for the look, not only for a draft. When `visible` is false, "
-        "say what is needed to see it: omher's other look, or a start of omher. `null` means omher has not said which look "
-        "it shows: say that. Later edits to an applied theme show at once.",
+        "Run `omher theme apply <id> --json` when they asked for the look, not only for a draft. It changes the look "
+        "omher is in, dark or light, whatever the theme's `kind`; `look` names it, and `null` is the one omher is in when it "
+        "takes the theme. When `visible` is false, say that omher shows it at its next start; `null` means that nobody knows "
+        "whether omher runs. Later edits to an applied theme show at once.",
         "End with the theme's name, one line on what it shows, and the way back: Undo in omher's Settings > Terminal, or "
         "`omher theme undo`.",
     ),

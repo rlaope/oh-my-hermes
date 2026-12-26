@@ -27,6 +27,8 @@ usage: omher theme list [--json] | omher theme check <id> [--json]
        omher theme preview <id> [--json]
        omher theme apply <id> [--json] | omher theme undo [--json]
 A theme is the folder ~/.omher/term-themes/<id>/ with its theme.json.
+apply changes the look omher is in, dark or light, whatever the theme's kind,
+or the one it was in last when it is closed, and says which.
 Exit codes: 0 ok, 1 cannot read or write, or nothing to undo, 2 usage error,
 3 the theme has something to change, 4 its picture was not measured (a WebP,
 or colours other than sRGB: convert it to PNG or JPEG).
@@ -81,7 +83,8 @@ fn list(home: &Path) -> Answer {
     let choice = term_choice::read(home);
     let used = |id: &str| -> Vec<&str> {
         let file = Some(format!("file:{id}"));
-        [(&choice.dark, "dark"), (&choice.light, "light")].into_iter().filter(|(c, _)| **c == file).map(|(_, slot)| slot).collect()
+        let looks = if choice.mode.is_some() { ["dark", "light"] } else { ["the look omher is in"; 2] };
+        [&choice.dark, &choice.light].into_iter().zip(looks).filter(|(c, _)| **c == file).map(|(_, look)| look).collect()
     };
     let mut text = String::new();
     let items: Vec<Value> = term_themes::read_all(home)
@@ -218,28 +221,36 @@ fn apply(home: &Path, id: &str, running: Option<bool>) -> Answer {
     let e = term_themes::check(home, id);
     let Some(theme) = &e.theme else { return not_valid(home, &e, ", nothing was changed") };
     match term_choice::apply(home, theme) {
-        Ok((slot, on)) => {
-            let (slot, on) = (slot_name(slot), on.map(slot_name));
-            // the theme waits while omher is in its other look: the person sees nothing yet, and is not told otherwise
-            let seen = match on {
-                Some(on) if on != slot => format!("omher is in its {on} look, so it is NOT visible until omher is switched to {slot}"),
-                Some(_) => when(running).to_string(),
-                None => format!("{}, while it is in its {slot} look", when(running)),
+        Ok(look) => {
+            let look = look.map(slot_name);
+            let place = match (look, running) {
+                (Some(look), _) => format!("omher's {look} look now"),
+                (None, Some(true)) => "the look omher is in, dark or light".to_string(),
+                (None, _) => "the look omher is in at its next start, dark or light".to_string(),
             };
-            let text = format!("{id} is the terminal theme for omher's {slot} look now; {seen}.\nTo go back: omher theme undo, or Undo in omher's Settings > Terminal.\n");
-            (OK, json!({"ok": true, "id": id, "slot": slot, "omher_look": on, "visible": on.map(|on| on == slot && running == Some(true)), "running": running, "undo": "omher theme undo"}), text)
+            let mut text = format!("{id} is the terminal theme for {place}; {}.\n", when(running));
+            if let Some(look) = look {
+                if running != Some(true) {
+                    text += &format!("The {look} look is the look omher was in last; if it starts in the other one, this theme shows after a switch to {look}.\n");
+                }
+                text += &format!("The {} look keeps its own theme.\n", if look == "dark" { "light" } else { "dark" });
+            }
+            text += "To go back: omher theme undo, or Undo in omher's Settings > Terminal.\n";
+            (OK, json!({"ok": true, "id": id, "kind": theme.kind, "look": look, "visible": running, "running": running, "undo": "omher theme undo"}), text)
         }
         Err(why) => failed(&why),
     }
 }
 
 fn undo(home: &Path, running: Option<bool>) -> Answer {
+    let look_said = term_choice::read(home).mode.is_some();
     match term_choice::undo(home) {
         Ok(Some(Step { slot, id, was })) => {
-            let slot = slot_name(slot);
+            let look = look_said.then(|| slot_name(slot));
+            let place = look.map_or("omher".to_string(), |look| format!("the {look} look"));
             let back = was.as_deref().map_or("the theme before it".to_string(), |w| one_line(w.trim_start_matches("file:"), 80));
             let gone = one_line(id.trim_start_matches("file:"), 80);
-            (OK, json!({"ok": true, "undone": gone, "slot": slot, "now": was, "running": running}), format!("{gone} is taken back; the {slot} look uses {back} again; {}.\n", when(running)))
+            (OK, json!({"ok": true, "undone": gone, "look": look, "now": was, "running": running}), format!("{gone} is taken back; {place} uses {back} again; {}.\n", when(running)))
         }
         Ok(None) => failed("nothing to undo: no theme was applied from outside, or the person picked or kept one since"),
         Err(why) => failed(&why),
@@ -287,15 +298,44 @@ mod tests {
         assert!(v["text"]["contrast"].as_f64().unwrap() >= 4.5 && v["ansi"]["red"]["need"] == 3.0 && v["visible"]["shown"] == 40);
         let theme = fs::read(term_themes::root(&h).join("night/theme.json")).unwrap();
         let (code, v) = json_of(&h, &["apply", "night"]);
-        assert_eq!((code, &v["slot"], &v["running"]), (OK, &json!("dark"), &json!(false)));
-        assert_eq!(json_of(&h, &["list"]).1[0]["in_use"], json!(["dark"]));
-        assert_eq!(json_of(&h, &["undo"]).0, OK);
+        assert_eq!((code, &v["look"], &v["visible"], &v["running"]), (OK, &Value::Null, &json!(false), &json!(false)));
+        assert_eq!(json_of(&h, &["list"]).1[0]["in_use"], json!(["the look omher is in"]));
+        let (code, v) = json_of(&h, &["undo"]);
+        assert_eq!((code, &v["look"], &v["now"]), (OK, &Value::Null, &Value::Null));
         assert_eq!(json_of(&h, &["list"]).1[0]["in_use"], json!([]));
         let (code, v) = json_of(&h, &["undo"]);
         assert_eq!((code, &v["ok"]), (READ_ERROR, &json!(false)));
         // the person's files are as they were
         assert_eq!(fs::read(term_themes::root(&h).join("night/theme.json")).unwrap(), theme);
         assert_eq!(fs::read_dir(term_themes::root(&h).join("night")).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn an_apply_says_which_look_it_changed() {
+        let h = home("look");
+        put(&h, "night", &night("night"));
+        let said = |running| apply(&h, "night", running);
+        // omher never said its look: it takes the theme for the one it is in
+        let (_, v, text) = said(Some(false));
+        assert_eq!((&v["look"], &v["visible"]), (&Value::Null, &json!(false)));
+        assert!(text.contains("the look omher is in at its next start"), "{text}");
+        let (_, v, text) = said(Some(true));
+        assert_eq!((&v["look"], &v["visible"]), (&Value::Null, &json!(true)));
+        assert!(text.contains("the look omher is in,"), "{text}");
+        term_choice::act(&h, term_choice::Act::Read { dark: "nord".into(), light: "omher-light".into(), mode: Slot::Light }).unwrap();
+        let (_, v, text) = said(Some(true));
+        assert_eq!((&v["look"], &v["kind"], &v["visible"]), (&json!("light"), &json!("dark"), &json!(true)));
+        assert_eq!(json_of(&h, &["list"]).1[0]["in_use"], json!(["light"]));
+        assert!(text.contains("omher's light look now; omher shows it in about a second") && text.contains("The dark look keeps its own theme"), "{text}");
+        // closed: the look it was in last, which is not sure to be the one it starts in
+        let (_, v, text) = said(Some(false));
+        assert_eq!((&v["look"], &v["visible"]), (&json!("light"), &json!(false)));
+        assert!(text.contains("the look omher was in last"), "{text}");
+        assert_eq!(said(None).1["visible"], Value::Null);
+        let (_, v, text) = undo(&h, Some(true));
+        assert_eq!((&v["look"], &v["now"]), (&json!("light"), &json!("omher-light")));
+        assert!(text.contains("the light look uses omher-light again"), "{text}");
         let _ = fs::remove_dir_all(&h);
     }
 

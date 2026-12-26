@@ -30,7 +30,7 @@ Required: the wish, in the person's words, a shell on the computer where omher r
 - Run `omher theme list --json` and take an id that is not there. Write the picture first and `theme.json` last.
 - Run `omher theme check <id> --json`. Exit 3: each finding has the field, what it is and, where one exists, a value that only just passes as `try`; keep its hue, go a step past it, move its bright pair along, and check again. Exit 4: the picture was not measured; convert it to an sRGB PNG or JPEG. Go on only at exit 0.
 - Run `omher theme preview <id>` and open the PNG it names. Ask: does the dim text read over the brightest part, does one colour shout, and would the person name their wish on seeing it? Too faint: lower `veil` toward `visible.every_colour`. Fix, check and look again. If you cannot open pictures, say that you did not look.
-- Run `omher theme apply <id> --json` when they asked for the look, not only for a draft. When `visible` is false, say what is needed to see it: omher's other look, or a start of omher. `null` means omher has not said which look it shows: say that. Later edits to an applied theme show at once.
+- Run `omher theme apply <id> --json` when they asked for the look, not only for a draft. It changes the look omher is in, dark or light, whatever the theme's `kind`; `look` names it, and `null` is the one omher is in when it takes the theme. When `visible` is false, say that omher shows it at its next start; `null` means that nobody knows whether omher runs. Later edits to an applied theme show at once.
 - End with the theme's name, one line on what it shows, and the way back: Undo in omher's Settings > Terminal, or `omher theme undo`.
 
 Contract: `references/full-contract.md` (examples, sibling boundaries, full artifact details).

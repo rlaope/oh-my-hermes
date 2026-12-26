@@ -23,7 +23,8 @@ pub enum Slot {
     Light,
 }
 
-/// One apply from outside: what it put in `slot`, and what was there. None: the page has not said yet.
+/// One apply from outside: what it put in `slot`, and what was there. None: the page has not said yet. Until it has said
+/// its look too (`mode`), `slot` is dark and stands for the look it will say.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
@@ -123,6 +124,10 @@ pub fn act(home: &Path, act: Act) -> Result<Choice, String> {
     }
     change(home, |c| match act {
         Act::Read { dark, light, mode } => {
+            if c.mode.is_none() && mode == Slot::Light && !c.undo.is_empty() && c.light.is_none() {
+                c.light = c.dark.take(); // applied for the look omher is in, before it said which
+                c.undo.iter_mut().for_each(|s| s.slot = mode);
+            }
             c.mode = Some(mode);
             for (slot, mine) in [(Slot::Dark, dark), (Slot::Light, light)] {
                 // applied before the page ever said what it had
@@ -143,12 +148,13 @@ pub fn act(home: &Path, act: Act) -> Result<Choice, String> {
     .map(|(c, ())| c)
 }
 
-/// Use a checked theme from now on under the look of its own kind: that slot, and the look omher last said is on. The
-/// one in use already changes nothing.
-pub fn apply(home: &Path, theme: &Theme) -> Result<(Slot, Option<Slot>), String> {
+/// Use a checked theme from now on, whatever its kind, under the look omher last said is on: who asks for a theme
+/// expects to see it. Says which look; None when omher never said, and it goes to the one it says next. The theme in use
+/// there already changes nothing.
+pub fn apply(home: &Path, theme: &Theme) -> Result<Option<Slot>, String> {
     let id = format!("file:{}", theme.id);
-    let slot = if theme.kind == "light" { Slot::Light } else { Slot::Dark };
     change(home, |c| {
+        let slot = c.mode.unwrap_or(Slot::Dark);
         let was = c.slot(slot).replace(id.clone());
         if was.as_ref() != Some(&id) {
             if c.undo.len() == MAX_UNDO {
@@ -156,7 +162,7 @@ pub fn apply(home: &Path, theme: &Theme) -> Result<(Slot, Option<Slot>), String>
             }
             c.undo.push(Step { slot, id, was });
         }
-        (slot, c.mode)
+        c.mode
     })
     .map(|(_, said)| said)
 }
@@ -200,7 +206,7 @@ mod tests {
     fn an_apply_is_undone_to_what_the_page_had() {
         let h = home("undo");
         pick(&h, Slot::Dark, "dracula");
-        assert_eq!(apply(&h, &theme("rain", "dark")), Ok((Slot::Dark, Some(Slot::Dark))));
+        assert_eq!(apply(&h, &theme("rain", "dark")), Ok(Some(Slot::Dark)));
         assert_eq!(picks(&page(&h, "dracula", "omher-light", Slot::Dark)), (Some("file:rain"), Some("omher-light")));
         assert_eq!(undo(&h).unwrap(), Some(Step { slot: Slot::Dark, id: "file:rain".into(), was: Some("dracula".into()) }));
         assert_eq!(picks(&read(&h)), (Some("dracula"), Some("omher-light")));
@@ -209,31 +215,42 @@ mod tests {
     }
 
     #[test]
-    fn an_apply_before_omher_ever_said_what_it_uses_is_still_undone_to_that() {
-        let h = home("early");
-        apply(&h, &theme("rain", "light")).unwrap();
-        assert_eq!(picks(&read(&h)), (None, Some("file:rain")));
-        // the app starts: it says what it had, and hears the new one
-        let c = page(&h, "omher-dark", "github-light", Slot::Light);
-        assert_eq!(picks(&c), (Some("omher-dark"), Some("file:rain")));
-        assert_eq!(undo(&h).unwrap().unwrap().was.as_deref(), Some("github-light"));
-        assert_eq!(picks(&read(&h)), (Some("omher-dark"), Some("github-light")));
+    fn an_apply_before_omher_ever_said_its_look_waits_for_the_look_it_is_in() {
+        for (mode, dark, light) in [(Slot::Dark, "file:rain", "github-light"), (Slot::Light, "nord", "file:rain")] {
+            for kind in ["dark", "light"] {
+                let h = home("early");
+                assert_eq!(apply(&h, &theme("snow", kind)), Ok(None));
+                assert_eq!(apply(&h, &theme("rain", kind)), Ok(None));
+                // the app starts: it says what it has and which look is on, and hears the new one for that look
+                assert_eq!(picks(&page(&h, "nord", "github-light", mode)), (Some(dark), Some(light)));
+                assert_eq!(undo(&h).unwrap().unwrap().slot, mode);
+                undo(&h).unwrap().unwrap();
+                assert_eq!(picks(&read(&h)), (Some("nord"), Some("github-light")));
+                let _ = fs::remove_dir_all(&h);
+            }
+        }
         // and undone before it starts, nothing changed for it
         let h = home("early-undone");
         apply(&h, &theme("rain", "dark")).unwrap();
         undo(&h).unwrap().unwrap();
-        assert_eq!(picks(&page(&h, "nord", "omher-light", Slot::Dark)), (Some("nord"), Some("omher-light")));
+        assert_eq!(picks(&page(&h, "nord", "omher-light", Slot::Light)), (Some("nord"), Some("omher-light")));
         let _ = fs::remove_dir_all(&h);
     }
 
     #[test]
-    fn a_theme_goes_to_the_look_of_its_kind_and_says_which_one_is_on() {
+    fn a_theme_goes_to_the_look_that_is_on_whatever_its_kind_and_the_other_look_stays() {
         let h = home("slot");
-        assert_eq!(apply(&h, &theme("early", "dark")), Ok((Slot::Dark, None))); // the page has not said yet
-        page(&h, "omher-dark", "omher-light", Slot::Light);
-        assert_eq!(apply(&h, &theme("night", "dark")), Ok((Slot::Dark, Some(Slot::Light))));
-        assert_eq!(picks(&read(&h)), (Some("file:night"), Some("omher-light")));
-        assert_eq!(apply(&h, &theme("day", "light")), Ok((Slot::Light, Some(Slot::Light))));
+        pick(&h, Slot::Dark, "nord");
+        page(&h, "nord", "omher-light", Slot::Light);
+        assert_eq!(apply(&h, &theme("night", "dark")), Ok(Some(Slot::Light)));
+        assert_eq!(picks(&read(&h)), (Some("nord"), Some("file:night")));
+        // omher changes its look: the next one goes there, and each undo goes back where its apply was
+        page(&h, "nord", "file:night", Slot::Dark);
+        assert_eq!(apply(&h, &theme("day", "light")), Ok(Some(Slot::Dark)));
+        assert_eq!(picks(&read(&h)), (Some("file:day"), Some("file:night")));
+        undo(&h).unwrap();
+        undo(&h).unwrap();
+        assert_eq!(picks(&read(&h)), (Some("nord"), Some("omher-light")));
         let _ = fs::remove_dir_all(&h);
     }
 

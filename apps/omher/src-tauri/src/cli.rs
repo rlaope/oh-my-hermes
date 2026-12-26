@@ -50,8 +50,9 @@ omher theme list | check <id> | preview <id> | apply <id> | undo  [--json]
                         terminal themes in ~/.omher/term-themes/<id>/:
                         check says for each problem the field, its value and
                         one that passes; preview draws <id>/.preview.png;
-                        apply shows a valid theme in omher, undo takes the
-                        last apply back. Neither changes a theme's files.
+                        apply shows a valid theme in the look omher is in,
+                        dark or light, and says which; undo takes the last
+                        apply back. Neither changes a theme's files.
 omher --skill           this text.
 omher --layout-skill    schema manual for customizing ~/.omher/layout.json.
 omher help | --help     short usage.
