@@ -45,6 +45,12 @@ class GuidanceTextTest(unittest.TestCase):
         for rule in CODE_MODE_DISCIPLINE_RULES:
             self.assertIn(rule, text)
 
+    def test_names_the_failure_modes_it_guards(self):
+        text = code_mode_guidance_text()
+        self.assertIn("exit_code 0 is not verified success", text)
+        self.assertIn("Never swallow failures", text)
+        self.assertIn("dry run", text)
+
     def test_stays_bounded(self):
         self.assertLess(len(code_mode_guidance_text()), 1200)
 
