@@ -24,7 +24,7 @@ import { PhoneNotice, say } from "./PhoneNotice";
 import { PhoneRoom } from "./PhoneRoom";
 import { PhoneSettings } from "./PhoneSettings";
 import { ThreadSheet } from "./ThreadSheet";
-import { useIconCount } from "./reports";
+import { useIconCount, useSeenChat } from "./reports";
 
 const TABS: readonly { tab: Tab; label: "nav.bots" | "nd.tab" | "set.title"; path: string }[] = [
   { tab: "bots", label: "nav.bots", path: "M4 5h16v11H9l-5 4z" },
@@ -67,6 +67,7 @@ export function PhoneApp() {
   useLookAttributes(s.ui.look);
   useEffect(openLinks, []);
   useIconCount(s);
+  useSeenChat(s);
   useEffect(() => {
     void s.init();
     onNotificationBot(openChat);

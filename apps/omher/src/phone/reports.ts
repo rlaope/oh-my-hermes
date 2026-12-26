@@ -1,6 +1,7 @@
-// What the phone page tells the system: the count on the installed app's icon. The desktop's own counts are in
-// app/badge.ts, which also reads terminals.
+// What the phone page tells the system and the server: the count on the installed app's icon, and which chat is on the
+// screen. The desktop's own counts are in app/badge.ts, which also reads terminals.
 import { useEffect } from "react";
+import { getPushBridge } from "../settings/PushSettings";
 import { selectAsks, selectSidebarBots, type AppState } from "../state/store";
 import { threadKey } from "../threads/types";
 
@@ -29,4 +30,30 @@ export function useIconCount(s: AppState): void {
     document.addEventListener("visibilitychange", show);
     return () => document.removeEventListener("visibilitychange", show);
   }, [n, known]);
+}
+
+/** The chat on the screen, for the server to send no notification about it (`isTargetFocused` in remote/push.mjs, which
+ *  forgets a page that has said nothing for 90 seconds). */
+export function useSeenChat(s: AppState): void {
+  const bot = s.ui.view === "chat" ? (s.selectedBot ?? "") : "";
+  const session = (bot && s.ui.thread) || "";
+  useEffect(() => {
+    const push = getPushBridge();
+    if (!push) return;
+    const report = () => void push.focus({ bot, session, focused: document.visibilityState === "visible" && document.hasFocus() });
+    const left = () => void push.focus({ bot: "", session: "", focused: false });
+    report();
+    const timer = setInterval(report, 30_000);
+    window.addEventListener("focus", report);
+    window.addEventListener("blur", left);
+    window.addEventListener("pagehide", left);
+    document.addEventListener("visibilitychange", report);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", report);
+      window.removeEventListener("blur", left);
+      window.removeEventListener("pagehide", left);
+      document.removeEventListener("visibilitychange", report);
+    };
+  }, [bot, session]);
 }

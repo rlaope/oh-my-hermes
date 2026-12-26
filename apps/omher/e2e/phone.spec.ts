@@ -406,6 +406,28 @@ test("the app's icon counts what waits, and is cleared when nothing does", async
   await page.context().close();
 });
 
+test("the server hears which chat is on the screen, so no notification comes for it", async ({ browser }) => {
+  await mock("thread.create", { bot: "kami", title: "Release notes" });
+  const { thread } = (await mock("thread.list", { bot: "kami" })).threads[0];
+  const page = await open(browser, { init: () => {
+    const w = window as any;
+    w.__seen = null;
+    w.__OMHER_PUSH__ = { health: async () => ({}), supported: () => false, focus: async (at: object) => { w.__seen = at; } };
+  } });
+  const seen = () => page.evaluate(() => (window as any).__seen);
+  await expect.poll(seen).toEqual({ bot: "", session: "", focused: true });
+  await page.getByTestId("phone-bot-kami").tap();
+  await expect.poll(seen).toEqual({ bot: "kami", session: "", focused: true });
+  await page.getByTestId("phone-threads").tap();
+  await page.getByTestId(`phone-thread-${thread}`).tap();
+  await expect.poll(seen).toEqual({ bot: "kami", session: thread, focused: true });
+  await front(page, false);
+  await expect.poll(async () => (await seen()).focused).toBe(false);
+  await front(page, true);
+  await expect.poll(seen).toEqual({ bot: "kami", session: thread, focused: true });
+  await page.context().close();
+});
+
 test("a room that cannot be read says why", async ({ browser }) => {
   const id = await roomOf(1);
   const page = await open(browser, { slow: [], refuse: { "rooms.log": { ok: false, error: { code: "gateway", message: "no answer" } } } });
