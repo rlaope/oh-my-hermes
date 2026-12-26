@@ -282,8 +282,24 @@ marks that OMH can run, does not start; the board shows what is missing. The
 card closes once `omh coding verify-task` has passed on the workspace's current
 commit, so the workspace is a git repository. `kanban_complete` is refused
 until then. Hermes offers no veto for a close from a terminal, so OMH moves
-such a card back to blocked right after it, with the reason. Cards that
-prescribe steps get a hint. Persistent goals and Outcomes keep their own rules.
+such a card back to blocked right after it, with the reason. Persistent goals
+and Outcomes keep their own rules.
+
+The chat that files cards can be a plain Hermes without OMH. Set OMH up in the
+worker's profile alone, here one named `builder`; later runs of `omh update`
+leave the main chat plain:
+
+```bash
+hermes profile create builder
+omh --hermes-home ~/.hermes/profiles/builder setup
+hermes -p builder config set plugins.entries.omh.settings.card_contract on
+```
+
+That chat may write in any language: only the five labels are English, and the refusal on the card names
+them. A close from a profile without OMH stays, since OMH does not run there.
+What tells the two apart is a comment from `omh`, "✓ OMH ran ... and it passed":
+a done card without it was not checked.
+
 A goal, which is a card a person's chat filed with a line `Stays open:`, may wait
 for something from outside, which no commit holds. When its checks only look at
 files, such as `test -s data/june.csv`, OMH runs them again at every close (a

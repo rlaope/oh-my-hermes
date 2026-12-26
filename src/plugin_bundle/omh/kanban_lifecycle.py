@@ -1515,7 +1515,10 @@ def passes_now(ws: Path, commands: Sequence[Mapping[str, Any]]) -> bool:
 
 
 def reopen_unverified_card(*, omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str, run_id: object) -> str:
-    """Take back a close no check stands behind, whichever process made it; the reason, or ""."""
+    """Take back a close no check stands behind, whichever process made it; the reason, or "".
+
+    A close from a profile without OMH never gets here, and nothing takes it back. So the line of proof goes on the card
+    when there is one: a done card without it was not checked, and whoever reads the board can tell."""
     contract = load_task_contract(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home)
     if not (contract or {}).get("card"):
         return ""
@@ -1527,9 +1530,20 @@ def reopen_unverified_card(*, omh_home: str | Path, hermes_home: str | Path, boa
         allowed = (receipt.get("ok") is True and isinstance(worked, int) and receipt.get("run_id", 0) >= worked
                    and receipt.get("checks_digest") == contract.get("checks_digest"))
     if allowed:
+        _note_check(board, task_id, load_task_receipt(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {})
         return ""
     reason = f"OMH reopened {task_id}: it was closed without a passing check ({code}): {detail}"
     return reason if _block_card(board, task_id, reason, reopen=True) else ""
+
+
+def _note_check(board: str, task_id: str, receipt: Mapping[str, Any]) -> None:
+    try:
+        from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
+        checks = ", ".join(f"`{check['check_id']}`" for check in receipt["checks"])
+        with kanban_db_connect.connect_closing(board=board) as conn:
+            kanban_db.add_comment(conn, task_id, "omh", f"✓ OMH ran {checks} and it passed ({receipt['commit_sha'][:10] or 'in no commit'})")
+    except (ImportError, OSError, ValueError, KeyError, sqlite3.Error) as error:
+        print(f"OMH could not note the check of {task_id}: {type(error).__name__}", file=sys.stderr)
 
 
 def unpin_card(*, omh_home: str | Path, hermes_home: str | Path, board: object, task_id: str) -> None:

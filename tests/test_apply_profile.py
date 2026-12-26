@@ -546,6 +546,31 @@ class ProfilesThatDidNotAskTests(unittest.TestCase):
                     self.assertEqual(self._homes(), before)
                 self.assertIn("OMH is off in the main Hermes profile", stdout)
 
+    def test_omh_only_in_a_worker_stays_only_there(self) -> None:
+        shutil.rmtree(self.root, ignore_errors=True)
+        worker, off = self._profile("worker"), self._profile("switched-off")
+        self._profile("never")
+        self.hermes_home.joinpath("config.yaml").write_text("model:\n  default: demo-model\n", encoding="utf-8")
+        aimed = ["--omh-home", str(self.omh_home), "--hermes-home", str(worker)]
+
+        def others() -> dict[str, bytes]:  # not the profile of OMH's own terminal
+            return {path: data for path, data in _tree(self.hermes_home).items() if not path.startswith(("profiles/worker/", "profiles/omh-tui/"))}
+
+        before = others()
+        for run in ([*aimed, "setup"], [*aimed, "setup"]):
+            self.assertEqual(run_cli(run)[0], 0)
+            self.assertEqual(others(), before)
+        self.assertTrue((worker / "plugins" / "omh").is_dir())
+        self.assertEqual(self._apply("--profile", "switched-off")[0], 0)
+        (off / "config.yaml").write_text((off / "config.yaml").read_text(encoding="utf-8").replace("  enabled:", "  disabled:"), encoding="utf-8")
+        before, installed = others(), _tree(worker)
+        for run in ([*aimed, "update", "--no-restart-gateway"], [*self._base(), "update", "--no-restart-gateway"]) * 2:
+            status, stdout, _stderr = run_cli(run, output_json=False)
+            self.assertEqual(status, 0)
+            self.assertEqual(others(), before)
+            self.assertEqual(_tree(worker), installed)
+        self.assertIn("OMH is off in the main Hermes profile", stdout)
+
     def test_a_main_home_whose_config_disables_omh_gets_no_plugin_and_no_memory(self) -> None:
         config = "memory:\n  provider: ''\nplugins:\n  enabled: []\n  disabled:\n    - omh\n"
         for how in ("nothing of OMH", "files deleted, no record", "files there"):
