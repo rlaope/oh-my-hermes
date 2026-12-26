@@ -1,7 +1,7 @@
 // The Apps page's groups and names: which of Hermes' MCP catalog entries and integration skills are surfaced first
 // (the tiers of the platform list), each one's display name and mark, and what a card offers for each state. Pure
 // data and functions, so the page and its tests read the same thing.
-import type { AppRow, AppSkill } from "../lib/protocol";
+import type { AppRow, AppSkill, AppState, McpRuntimeServer } from "../lib/protocol";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 
 export type Tier = "work" | "ops" | "more";
@@ -74,10 +74,22 @@ const MARKS: Record<string, string> = {
 };
 export const markOf = (name: string): string => MARKS[name] ?? name;
 
-/** What a catalog entry's card offers: Connect, Sign in (again) and Remove, each only where it means something. A state
+/** What `hermes mcp` takes from omher (the bridge's MCP_NAME); a server named otherwise in the config only shows its state. */
+const RUNS = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/** The files' state with what the bot's gateway saw: a sign-in it had rejected needs a new one, whatever token file is
+ *  there, and a server it is connected to needs none. Not added, turned off and unreadable stay what the files say. */
+export function liveState(state: AppState, live?: McpRuntimeServer | null): AppState {
+  if (!live || (state !== "installed" && state !== "needs_signin")) return state;
+  if (live.needs_auth) return "needs_signin";
+  return live.connected ? "installed" : state;
+}
+
+/** What an app's card offers: Connect, Sign in (again) and Remove, each only where it means something. A state
  *  omher could not read offers nothing, and neither does an install only a terminal can answer (the card shows its
  *  command). */
-export function actionsOf(app: Pick<AppRow, "auth" | "state" | "terminal" | "device">): ("install" | "login" | "remove")[] {
+export function actionsOf(app: Pick<AppRow, "name" | "auth" | "state" | "terminal" | "device">): ("install" | "login" | "remove")[] {
+  if (!RUNS.test(app.name)) return [];
   // a device-code sign-in shows its code only in a terminal: the card shows `hermes mcp login` instead of Sign in
   const login = app.auth === "oauth" && !app.device ? (["login"] as const) : [];
   switch (app.state) {

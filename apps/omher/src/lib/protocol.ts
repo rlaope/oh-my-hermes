@@ -542,7 +542,7 @@ export interface PluginRow {
   needs_env: string[];
 }
 
-/** One entry of Hermes' MCP catalog for one bot (`apps.list`, BOUNDARY rule 41). `state` comes from the bot's
+/** One MCP app of a bot: a catalog entry, or a server only its config has (`apps.list`, BOUNDARY rule 41). `state` comes from the bot's
  *  `mcp_servers` and whether Hermes keeps a sign-in for it; `unknown` when the bot's config could not be read. */
 export type AppState = "available" | "installed" | "disabled" | "needs_signin" | "unknown";
 export interface AppRow {
@@ -558,6 +558,9 @@ export interface AppRow {
   /** The bot's own config sets this server's sign-in to a device code (`oauth.flow: device`): Hermes shows the code
    *  only in a terminal, so the page offers no Sign in and shows the command instead. */
   device: boolean;
+  /** In the bot's config and in no catalog of this Hermes: signed in to and removed like the rest, never installed. */
+  custom?: boolean;
+  /** Read from files: `installed` says it is in the bot's config, not that it is connected (`mcp.status` tells that). */
   state: AppState;
 }
 /** One of Hermes' integration skills for one bot: the bot has it (installed or turned off) or Hermes ships it. */
@@ -1578,9 +1581,9 @@ export interface OpMap {
   "peers.detach": { params: { peer: string }; result: Record<string, never> };
   "plugins.remove": { params: { bot: string; name: string }; result: { name: string } };
   /** Hermes' MCP catalog with each entry's state for `bot`, and its integration skills (files only). */
-  "apps.list": { params: { bot: string }; result: { catalog: boolean; apps: AppRow[]; skills: AppSkill[] } };
+  "apps.list": { params: { bot: string }; result: { catalog: boolean; read: boolean; apps: AppRow[]; skills: AppSkill[] } };
   /** `hermes -p <bot> mcp install <name>`, `mcp login <name>` (Hermes' own browser sign-in) and `mcp remove <name>`:
-   *  a name from the catalog just read, one run at a time per bot. */
+   *  a name from the catalog (install) or the bot's config (login, remove) just read, one run at a time per bot. */
   "apps.install": { params: { bot: string; name: string }; result: AppRun };
   "apps.login": { params: { bot: string; name: string }; result: AppRun };
   "apps.remove": { params: { bot: string; name: string }; result: AppRun };

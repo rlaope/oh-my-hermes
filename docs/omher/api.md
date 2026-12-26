@@ -128,7 +128,7 @@ Protocol version 1: 177 ops, 60 events. `?` marks an optional param. Types are T
 | `agents.catalog` | `refresh?` | `AgentsCatalogResult` |
 | `approval.respond` | `bot`, `request_id`, `choice`, `session?`, `include?` | `Record<string, never>` |
 | `apps.install` | `bot`, `name` | `AppRun` |
-| `apps.list` | `bot` | `{ catalog: boolean; apps: AppRow[]; skills: AppSkill[] }` |
+| `apps.list` | `bot` | `{ catalog: boolean; read: boolean; apps: AppRow[]; skills: AppSkill[] }` |
 | `apps.login` | `bot`, `name` | `AppRun` |
 | `apps.remove` | `bot`, `name` | `AppRun` |
 | `automations.add` | `bot`, `name`, `schedule`, `prompt`, `deliver?` | `{ job: string; name: string }` |

@@ -39,6 +39,14 @@ All notable changes will be documented here.
     `provider subscription claude-code`.
   - A second `omh setup` keeps what you changed in `setup-profile.json`.
   - `omh --onboard` is gone: open `omh` and say "set up my models".
+- **omher: the Apps page works with current Hermes again.** Hermes dropped its list of
+  apps, so the page was empty and told you to update. It now lists the MCP servers your
+  bot has, with Sign in and Remove, and shows the command that adds a new one. An
+  older Hermes with the list works as before.
+- **omher no longer shows a sign-in it did not check.** An app says Connected only when
+  the bot is connected to it, and a coding login known only from a file says "sign-in
+  not checked". Linear and GitLab in Tasks say what was not confirmed instead of
+  guessing. Which accounts new sessions use stays the same.
 - **omher: a gradient or your own picture behind the terminals.** Settings › Terminal ›
   Background; it is off until you turn it on. A slider sets how much of it shows and
   stops where the text would get hard to read. One picture runs across all the panes of

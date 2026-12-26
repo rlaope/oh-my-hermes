@@ -912,7 +912,16 @@ let linearMcp;
 // fail with Hermes' text (mock.appsNext {verb, line}); mock.apps {bot, name, state} sets one state. Each run answers
 // after APPS_RUN_MS (mock.appsDelay {verb, ms} for one verb), so a test sees the page while it runs. mock.appsHold {bot}
 // holds that bot's next apps.list answer until mock.appsRelease {bot}, so a test decides when a reload lands.
-let appState, appsNext, appsDelay, appsHold;
+// A state for a name APP_CATALOG does not have is a server only the bot's config has (the bridge's configured_app), and
+// mock.appsNoCatalog {} is a Hermes without a catalog (1.0.6): then every server of the bot is one of those.
+let appState, appsNext, appsDelay, appsHold, appCatalog;
+const catalogApps = () => (appCatalog ? APP_CATALOG : []);
+const ownApps = (bot) =>
+  [...appState.keys()]
+    .filter((k) => k.startsWith(`${bot}:`))
+    .map((k) => k.slice(bot.length + 1))
+    .filter((n) => !catalogApps().some((e) => e.name === n))
+    .map((name) => ({ name, description: "", auth: "oauth", asks: [], terminal: false, device: false, custom: true }));
 let pluginsListMode; // mock.pluginsList: { ms, code, line }
 let catalogFail; // mock.catalogFail: how many plugins.catalog reads fail next (unavailable)
 let mediaFail; // mock.mediaFail: how many media.read reads fail next (unavailable)
@@ -1434,6 +1443,7 @@ function reset() {
   peerPlatformsRead = null; // null: every peer bot with no platform, its logs read
   linearMcp = new Map();
   appState = new Map([["kami:linear", "installed"], ["kami:figma", "needs_signin"], ["kami:datadog", "disabled"]]);
+  appCatalog = true;
   appsNext = {};
   appsDelay = {};
   pluginsListMode = { ms: 0, code: "", line: "" };
@@ -1745,7 +1755,7 @@ function computerDriver(verb) {
 function appRun(p, verb) {
   const b = needBotAny(p);
   if (typeof p.name !== "string" || !APP_NAME.test(p.name)) throw new OpError("bad_request", "need an app from Hermes' MCP catalog");
-  const entry = APP_CATALOG.find((e) => e.name === p.name);
+  const entry = [...catalogApps(), ...(verb === "install" ? [] : ownApps(b.name))].find((e) => e.name === p.name);
   if (!entry) throw new OpError("not_found", `${p.name} is not in Hermes' MCP catalog`);
   const key = `${b.name}:${p.name}`;
   const was = appState.get(key);
@@ -2503,8 +2513,9 @@ const OPS = {
       return hold.gate.then(() => OPS["apps.list"]({ bot: b.name }));
     }
     return {
-      catalog: true,
-      apps: APP_CATALOG.map((e) => ({ ...e, asks: [...e.asks], state: appState.get(`${b.name}:${e.name}`) ?? "available" })),
+      catalog: appCatalog,
+      read: true,
+      apps: [...catalogApps(), ...ownApps(b.name)].map((e) => ({ ...e, asks: [...e.asks], state: appState.get(`${b.name}:${e.name}`) ?? "available" })),
       skills: structuredClone(APP_SKILL_SEED[b.name] ?? []),
     };
   },
@@ -3922,6 +3933,10 @@ const OPS = {
   "mock.answer": (p) => {
     const b = needBot(p);
     (answers[b.name] ??= []).push(needStr(p, "text"));
+    return {};
+  },
+  "mock.appsNoCatalog": () => {
+    appCatalog = false;
     return {};
   },
   "mock.apps": (p) => {

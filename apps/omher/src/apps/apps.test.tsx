@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AppRow, AppSkill, AppState, Bot } from "../lib/protocol";
-import { AppCard, doneWords } from "./AppsPage";
-import { actionsOf, markOf, sections, tierOf, titleOf, type Card } from "./tiers";
+import type { AppRow, AppSkill, AppState, Bot, McpRuntimeServer } from "../lib/protocol";
+import { addCmd, AppCard, doneWords } from "./AppsPage";
+import { actionsOf, liveState, markOf, sections, tierOf, titleOf, type Card } from "./tiers";
 
 const app = (name: string, state: AppState, auth: AppRow["auth"] = "oauth", asks: string[] = [], terminal = false, device = false): AppRow => ({
   name,
@@ -91,6 +91,48 @@ describe("what a card offers for each state", () => {
     expect(html).toContain(">Waiting…<");
     expect((html.match(/disabled=""/g) ?? []).length).toBe(2);
     expect(card(mcp(app("linear", "available")), { name: "notion", verb: "login" })).toMatch(/disabled=""/);
+  });
+});
+
+describe("a state nobody read is never shown as connected", () => {
+  const row = (over: Partial<McpRuntimeServer>): McpRuntimeServer => ({
+    name: "notion", transport: "http", tools: 0, connected: false, disabled: false, needs_auth: false, status: "configured",
+    source: "config", plugin: null, description: "", auth: "oauth", oauth_tokens_present: true, env_keys: [], ...over,
+  });
+  const html = (state: AppState, live: McpRuntimeServer | null) =>
+    renderToStaticMarkup(<AppCard card={mcp(app("notion", state))} bot={BOT} busy={null} live={live} onRun={() => {}} />);
+
+  it("in the config with a token file, and no gateway answer or one that never connected: not checked", () => {
+    for (const live of [null, row({})]) {
+      expect(html("installed", live)).toContain("Added, not checked");
+      expect(html("installed", live)).not.toContain(">Connected");
+    }
+  });
+
+  it("the gateway's word wins where it has one, and a card shows one state", () => {
+    const on = html("installed", row({ connected: true, status: "connected", tools: 4 }));
+    expect(on).toContain("Connected · 4 tools");
+    expect(on).not.toContain("not checked");
+    expect(html("installed", row({ status: "failed" }))).toContain("Failed");
+    expect(html("disabled", row({ connected: true, status: "connected" }))).not.toContain("Connected");
+  });
+
+  it("a rejected sign-in asks for a new one although its token file is still there", () => {
+    const gone = html("installed", row({ status: "failed", needs_auth: true }));
+    expect(gone).toContain("Needs sign-in");
+    expect(gone).toContain(">Sign in<");
+    expect(liveState("needs_signin", row({ connected: true }))).toBe("installed");
+    expect(liveState("available", row({ connected: true }))).toBe("available");
+    expect(liveState("unknown", row({ needs_auth: true }))).toBe("unknown");
+  });
+
+  it("a name `hermes mcp` cannot take from omher shows its state and no button", () => {
+    expect(actionsOf(app("my.server", "installed"))).toEqual([]);
+    expect(actionsOf(app("-x", "installed"))).toEqual([]);
+  });
+
+  it("the command that adds an app is one this Hermes has", () => {
+    expect(addCmd("demo-bot")).toBe("hermes -p demo-bot mcp add NAME --url ADDRESS --auth oauth");
   });
 });
 

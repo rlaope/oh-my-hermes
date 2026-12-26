@@ -1,5 +1,6 @@
-// Apps: one bot's apps (BOUNDARY rule 41). Hermes' MCP catalog and its integration skills, grouped by tier, each with
-// its state for that bot, read from files by the bridge. Connect, Sign in and Remove run the bot's own
+// Apps: one bot's apps (BOUNDARY rule 41). The MCP servers in its config, Hermes' MCP catalog when this Hermes has one
+// (1.0.6 has none), and its integration skills, each with its state for that bot: from files by the bridge, and from the
+// bot's gateway when it answers (rule 90). Only the gateway can say "Connected". Connect, Sign in and Remove run the bot's own
 // `hermes -p <bot> mcp install|login|remove <name>`; the sign-in itself is Hermes' own browser flow, and omher never
 // sees a key or a token. Skills only show their state: the bot sets one up when asked in chat.
 import { useEffect, useRef, useState } from "react";
@@ -12,11 +13,11 @@ import { AskBox, BotChip, errorLine, PageHead } from "../pages/kit";
 import { CopyButton } from "../chat/parts/Copy";
 import { openShellAt } from "../tasks/TasksPage";
 import { matchesSearch, searchKey } from "../lib/textMatch";
-import { actionsOf, markOf, sections, titleOf, type Card } from "./tiers";
+import { actionsOf, liveState, markOf, sections, titleOf, type Card } from "./tiers";
 import "../pages/pages.css";
 
 type Verb = "install" | "login" | "remove";
-type Data = { bot: string; catalog: boolean; apps: AppRow[]; skills: AppSkill[] };
+type Data = { bot: string; catalog: boolean; read: boolean; apps: AppRow[]; skills: AppSkill[] };
 type Result = { name: string; verb: Verb; ok: boolean; text: string; asks: string[] };
 type Busy = { name: string; verb: Verb };
 
@@ -24,6 +25,9 @@ type Busy = { name: string; verb: Verb };
 export const installCmd = (bot: string, name: string) => `hermes -p ${bot} mcp install ${name}`;
 /** The sign-in command for a server whose config asks for a device code, which Hermes shows only in a terminal. */
 export const loginCmd = (bot: string, name: string) => `hermes -p ${bot} mcp login ${name}`;
+
+/** How a server is added where Hermes has no catalog: Hermes' own command, its two words for the person to fill in. */
+export const addCmd = (bot: string) => `hermes -p ${bot} mcp add NAME --url ADDRESS --auth oauth`;
 
 /** The line after a run that worked: what changed, and when the bot has the app's tools (Hermes' gateway connects a new
  *  server on its own about once a minute; a chat already open gets its tools after `/reload-mcp`). */
@@ -71,7 +75,7 @@ export function AppsPage() {
       setErr(null);
     } catch (e) {
       if (!current()) return;
-      setData({ bot, catalog: true, apps: [], skills: [] });
+      setData({ bot, catalog: true, read: true, apps: [], skills: [] });
       setLiveMcp({ bot, status: { supported: false, servers: [], checked_at: null } });
       setErr({ bot, text: errorLine(e, local.find((b) => b.name === bot)?.display_name ?? bot) });
     }
@@ -177,12 +181,16 @@ export function AppsPage() {
   const liveByName = new Map<string, McpRuntimeServer>(
     (shownLive?.servers ?? []).map((srv) => [srv.name, srv]),
   );
-  const catalogNames = new Set((shownData?.apps ?? []).map((a) => a.name));
+  const listed = new Set((shownData?.apps ?? []).map((a) => a.name));
   const qKey = searchKey(query.trim());
-  const customLiveServers = (shownLive?.servers ?? []).filter(
-    (srv) => !catalogNames.has(srv.name) && (!qKey || matchesSearch(qKey, srv.name, titleOf(srv.name), srv.description, srv.plugin ?? "")),
+  // the bot's own servers: those in its config that no catalog lists, then what only its gateway knows (a plugin's)
+  const own = (shownData?.apps ?? []).filter(
+    (a) => a.custom && (!qKey || matchesSearch(qKey, a.name, titleOf(a.name), liveByName.get(a.name)?.description ?? "")),
   );
-  const groups = shownData ? sections(shownData.apps, shownData.skills, query) : [];
+  const customLiveServers = (shownLive?.servers ?? []).filter(
+    (srv) => !listed.has(srv.name) && (!qKey || matchesSearch(qKey, srv.name, titleOf(srv.name), srv.description, srv.plugin ?? "")),
+  );
+  const groups = shownData ? sections(shownData.apps.filter((a) => !a.custom), shownData.skills, query) : [];
   const mine = scopeName ? (busy[scopeName] ?? null) : null;
   const botReloading = scopeName ? !!reloadingMcp[scopeName] : false;
   const botProbing = scopeName ? (probingMcp[scopeName] ?? null) : null;
@@ -190,6 +198,27 @@ export function AppsPage() {
   const shownMcpNote = mcpNote && mcpNote.bot === scopeName ? mcpNote : null;
   const shownErr = err && err.bot === scopeName ? err.text : null;
   const cmd = shown && scope ? installCmd(scope.name, shown.name) : "";
+  const add = scope ? addCmd(scope.name) : "";
+  const cardOf = (c: Card, bot: Bot) => {
+    const cname = nameOf(c);
+    const row = c.kind === "mcp" ? (liveByName.get(cname) ?? null) : null;
+    // right after a sign-in the gateway still holds the rejected one until its next try: that is not this sign-in's state
+    const live = row?.needs_auth && shown?.ok && shown.verb === "login" && shown.name === cname ? null : row;
+    return (
+      <AppCard
+        key={`${c.kind}:${cname}`}
+        card={c}
+        bot={bot}
+        busy={mine}
+        live={live}
+        probing={botProbing === cname}
+        probeDisabled={!!botProbing}
+        probe={probeResults[`${bot.name}:${cname}`] ?? null}
+        onTest={row ? () => void testMcp(cname) : undefined}
+        onRun={(verb, app) => void run(verb, app)}
+      />
+    );
+  };
 
   return (
     <div className="pg" data-testid="apps">
@@ -269,16 +298,21 @@ export function AppsPage() {
             <div className="pg-empty">{t("apps.loading")}</div>
           ) : (
             <>
-              {!shownData.catalog && (shownLive?.servers.length ?? 0) === 0 && (
-                <div className="pg-empty" data-testid="apps-no-catalog">
-                  <b>{t("apps.noCatalog")}</b>
-                  <span>{t("apps.noCatalogHint")}</span>
+              {!shownData.read && (
+                <p className="pg-err" role="alert" data-testid="apps-unread">
+                  {t("apps.unread", { bot: scope.display_name })}
+                </p>
+              )}
+              {!shownData.catalog && shownData.read && listed.size === 0 && (shownLive?.servers.length ?? 0) === 0 && (
+                <div className="pg-empty" data-testid="apps-none">
+                  <b>{t("apps.none", { bot: scope.display_name })}</b>
                 </div>
               )}
-              {customLiveServers.length > 0 && (
+              {own.length + customLiveServers.length > 0 && (
                 <section className="ap-sec" data-testid="apps-sec-live-mcp">
                   <h3 className="ap-h">{t("apps.mcpLiveHeading")}</h3>
                   <div className="pl-grid">
+                    {own.map((app) => cardOf({ kind: "mcp", tier: "more", app }, scope))}
                     {customLiveServers.map((srv) => {
                       const pKey = `${scope.name}:${srv.name}`;
                       return (
@@ -295,30 +329,28 @@ export function AppsPage() {
                   </div>
                 </section>
               )}
-              {groups.length === 0 && customLiveServers.length === 0 && query.trim() !== "" && <div className="pg-empty">{t("apps.noMatch")}</div>}
+              {!shownData.catalog && (
+                <section className="ap-sec" data-testid="apps-add">
+                  <h3 className="ap-h">{t("apps.addHeading")}</h3>
+                  <div className="ap-term">
+                    <span>{t("apps.addHow")}</span>
+                    <code className="ap-cmd" data-testid="apps-add-cmd">
+                      {add}
+                      <CopyButton text={() => add} />
+                    </code>
+                    <button type="button" className="pg-btn" onClick={() => openShellAt(null)} data-testid="apps-add-terminal">
+                      {t("tasks.openTerminal")}
+                    </button>
+                  </div>
+                  <p className="pg-foot">{t("apps.addNote")}</p>
+                </section>
+              )}
+              {groups.length === 0 && own.length === 0 && customLiveServers.length === 0 && query.trim() !== "" && <div className="pg-empty">{t("apps.noMatch")}</div>}
               {groups.map((g) => (
                 <section key={g.tier} className="ap-sec" data-testid={`apps-sec-${g.tier}`}>
                   <h3 className="ap-h">{t(`apps.tier.${g.tier}` as Key)}</h3>
                   <div className="pl-grid">
-                    {g.cards.map((c) => {
-                      const cname = nameOf(c);
-                      const live = c.kind === "mcp" ? (liveByName.get(cname) ?? null) : null;
-                      const pKey = `${scope.name}:${cname}`;
-                      return (
-                        <AppCard
-                          key={`${c.kind}:${cname}`}
-                          card={c}
-                          bot={scope}
-                          busy={mine}
-                          live={live}
-                          probing={botProbing === cname}
-                          probeDisabled={!!botProbing}
-                          probe={probeResults[pKey] ?? null}
-                          onTest={live ? () => void testMcp(cname) : undefined}
-                          onRun={(verb, app) => void run(verb, app)}
-                        />
-                      );
-                    })}
+                    {g.cards.map((c) => cardOf(c, scope))}
                   </div>
                   {g.tier === "work" && g.cards.some((c) => c.kind === "skill") && (
                     <p className="pg-foot">{t("apps.skillNote", { bot: scope.display_name })}</p>
@@ -337,7 +369,7 @@ const nameOf = (c: Card) => (c.kind === "mcp" ? c.app.name : c.skill.name);
 
 const STATE_KEY: Record<string, Key> = {
   available: "apps.state.available",
-  installed: "apps.state.installed",
+  installed: "apps.state.unchecked",
   disabled: "apps.state.disabled",
   needs_signin: "apps.state.needs_signin",
   unknown: "apps.state.unknown",
@@ -465,11 +497,13 @@ export function AppCard({
   const [confirm, setConfirm] = useState<Verb | null>(null);
   const name = nameOf(card);
   const label = titleOf(name);
-  const state = card.kind === "mcp" ? card.app.state : card.skill.state;
+  const state = card.kind === "mcp" ? liveState(card.app.state, live) : card.skill.state;
   const stateWord = card.kind === "mcp" ? t(STATE_KEY[state] ?? "apps.state.unknown") : t(SKILL_KEY[state] ?? "apps.state.unknown");
   const warn = state === "needs_signin" || state === "unknown";
-  const desc = card.kind === "mcp" ? card.app.description : card.skill.description;
-  const acts = card.kind === "mcp" ? actionsOf(card.app) : [];
+  // one state per card: the gateway's word when it says more than "configured", else the files'
+  const badge = live && !live.needs_auth && live.status !== "configured" && (state === "installed" || state === "unknown") ? liveStatusLabel(live) : null;
+  const desc = card.kind === "mcp" ? card.app.description || live?.description : card.skill.description;
+  const acts = card.kind === "mcp" ? actionsOf({ ...card.app, state: liveState(card.app.state, live) }) : [];
   // an install whose values Hermes can only ask in a terminal: the command, up front, instead of a Connect that fails
   const terminal = card.kind === "mcp" && card.app.state === "available" && card.app.terminal;
   // a sign-in with a device code (the bot's own `oauth.flow: device`): its command, since the code shows only there
@@ -497,19 +531,17 @@ export function AppCard({
           <span className="pl-nm-t">{label}</span>
           <span className="pl-badge">{card.kind === "mcp" ? t("apps.kind.mcp") : t("apps.kind.skill")}</span>
         </div>
-        <p className="pl-ds">{desc}</p>
+        {desc && <p className="pl-ds">{desc}</p>}
         <div className="pl-adds">
-          <span className={`ap-state ${state}${warn ? " need" : ""}`} title={stateWord} data-testid={`app-state-${name}`}>
-            {stateWord}
-          </span>
-          {live && (() => {
-            const badge = liveStatusLabel(live);
-            return (
-              <span className={`ap-live ${badge.tone}`} data-testid={`mcp-live-status-${name}`}>
-                {badge.text}
-              </span>
-            );
-          })()}
+          {badge ? (
+            <span className={`ap-live ${badge.tone}`} data-testid={`mcp-live-status-${name}`}>
+              {badge.text}
+            </span>
+          ) : (
+            <span className={`ap-state ${card.kind === "mcp" && state === "installed" ? "unchecked" : state}${warn ? " need" : ""}`} title={stateWord} data-testid={`app-state-${name}`}>
+              {stateWord}
+            </span>
+          )}
           {card.kind === "mcp" && card.app.asks.length > 0 && state === "available" && (
             <span className="need">{t("apps.asks", { env: card.app.asks.join(", ") })}</span>
           )}

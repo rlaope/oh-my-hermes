@@ -4113,8 +4113,9 @@ def mcp_server_names(path: Path, keys: tuple[str, ...] = ("enabled",)) -> dict |
     scalar is kept only when it is a top-level key equal to `mcp_servers`, a key directly under it (a server name), or
     the value of one of *keys* in one (`enabled`, and for the Apps page also the legacy `disabled`, each read by
     `mcp_switch` as Hermes reads it: True, False, or "?" for a value Hermes would not take; an empty one is left out),
-    and, when *keys* names `oauth.flow`, the `flow` under a server's `oauth` as `browser`, `device` or "?"; every other
-    scalar (a url, headers, env, auth: a credential
+    and, when *keys* names `oauth.flow`, the `flow` under a server's `oauth` as `browser`, `device` or "?", and, when it
+    names `auth`, that value as `oauth` or "?" (anything else, never the value itself); every other
+    scalar (a url, headers, env: a credential
     may sit there) is dropped as it passes, so no other value of the file is kept, returned or cached."""
     try:
         out: dict[str, dict] = {}
@@ -4152,6 +4153,8 @@ def mcp_server_names(path: Path, keys: tuple[str, ...] = ("enabled",)) -> dict |
                 elif depth == 3 and servers and top[0] and top[1] in keys and stack[1][1] is not None:
                     # a scalar as Hermes reads it; a list, a mapping or an alias is a value Hermes would not take
                     got = mcp_switch(ev.value, ev.implicit[0], ruamel) if isinstance(ev, yaml.ScalarEvent) else "?"
+                    if top[1] == "auth":  # one word is kept, any other value may be a credential
+                        got = "oauth" if isinstance(ev, yaml.ScalarEvent) and ev.value == "oauth" else "?"
                     if got is not None:
                         out[stack[1][1]][top[1]] = got
                 elif (depth == 4 and servers and top[0] and top[1] == "oauth.flow" and stack[2][1] == "oauth"
@@ -7190,10 +7193,10 @@ def reload_plugins(home: Path, root: Path):
 
 
 # ---------------------------------------------------------------- apps (Hermes' MCP catalog, BOUNDARY rule 41)
-# The Apps page reads Hermes' MCP catalog (the `optional-mcps/<name>/manifest.yaml` files Hermes ships), the names and
-# on/off switches of the bot's `mcp_servers`, whether Hermes keeps an OAuth token file for a server (a stat, the file is
+# The Apps page reads the bot's `mcp_servers` (names, on/off switches, whether the sign-in is OAuth), Hermes' MCP catalog
+# when it has one (the `optional-mcps/<name>/manifest.yaml` files; Hermes deleted it in a789234d31, December 2026), whether Hermes keeps an OAuth token file for a server (a stat, the file is
 # never opened) and the bot's integration skills. A press runs one of three fixed argvs, `hermes -p <bot> mcp
-# install|login|remove <name>`, with a name from the catalog it just read.
+# install|login|remove <name>`, with a name from the catalog (install) or the config (login, remove) it just read.
 
 # A catalog entry's name: Hermes' manifest grammar (`hermes_cli/mcp_catalog.py` `^[A-Za-z0-9_-]+$`) without a leading
 # `-`, so a name can never read as an option of `hermes mcp`.
@@ -7280,8 +7283,15 @@ def _token_stamp(profile_dir: Path, name: str) -> tuple[int, int] | None:
     return st.st_mtime_ns, st.st_size
 
 
-# What the Apps page reads of each server: its switches, and the `oauth.flow` Hermes' sign-in follows
-MCP_KEYS = ("enabled", "disabled", "oauth.flow")
+# What the Apps page reads of each server: its switches, whether its sign-in is OAuth, and the `oauth.flow` it follows
+MCP_KEYS = ("enabled", "disabled", "auth", "oauth.flow")
+
+
+def configured_app(name: str, servers: dict) -> dict:
+    """The row of a server that is in the bot's config and in no catalog: added by hand, by `hermes mcp add`, or from a
+    catalog this Hermes no longer has. `custom` tells the page so; it has no description of its own."""
+    auth = {None: "none", "oauth": "oauth"}.get(servers[name].get("auth"), "api_key")
+    return {"name": name, "description": "", "auth": auth, "asks": [], "terminal": False, "custom": True}
 
 
 def _device_signin(servers: dict | None, name: str) -> bool:
@@ -7293,7 +7303,8 @@ def _device_signin(servers: dict | None, name: str) -> bool:
 def app_state(entry: dict, servers: dict | None, signed_in: bool) -> str:
     """One catalog entry for one bot: `unknown` when its config could not be read, `available` when its `mcp_servers`
     has no server by that name, `disabled` when that server is switched off, `unknown` when its switch holds a value
-    Hermes would not take, `needs_signin` for an OAuth entry with no token file, else `installed`."""
+    Hermes would not take, `needs_signin` for an OAuth entry with no token file, else `installed`: it is in the config,
+    which says nothing about a connection (a token file may hold a sign-in that ended). Only `mcp.status` tells that."""
     if servers is None:
         return "unknown"
     server = servers.get(entry["name"])
@@ -7354,24 +7365,28 @@ def read_app_skills(profile_dir: Path, root: Path | None = None, environ=None) -
 
 
 def read_apps(profile_dir: Path, root: Path | None = None, environ=None) -> dict:
-    """`apps.list`: Hermes' MCP catalog with each entry's state for this bot, and its integration skills. `catalog`
-    is False when this Hermes has no catalog folder."""
+    """`apps.list`: Hermes' MCP catalog with each entry's state for this bot, the bot's servers that are in no catalog, and
+    its integration skills. `catalog` is False when this Hermes has no catalog folder (1.0.6 has none), `read` is False
+    when the bot's config could not be read."""
     catalog = read_mcp_catalog(_hermes_dir("HERMES_OPTIONAL_MCPS", "optional-mcps", root, environ))
     servers = mcp_server_names(profile_dir / "config.yaml", MCP_KEYS)
+    known = {e["name"] for e in catalog or []}
+    entries = (catalog or []) + [configured_app(n, servers) for n in servers or {}
+                                 if n not in known and MCP_SERVER_NAME.fullmatch(n)]
     apps = [{**e, "state": app_state(e, servers, _token_stamp(profile_dir, e["name"]) is not None),
-             "device": _device_signin(servers, e["name"])} for e in catalog or []]
-    return {"catalog": catalog is not None, "apps": apps, "skills": read_app_skills(profile_dir, root, environ)}
+             "device": _device_signin(servers, e["name"])} for e in entries]
+    return {"catalog": catalog is not None, "read": servers is not None, "apps": apps, "skills": read_app_skills(profile_dir, root, environ)}
 
 
 def mcp_argv(hermes: str, bot: str, verb: str, name: str) -> list[str]:
-    """`hermes -p <bot> mcp install|login|remove <name>`: the profile and the catalog name are checked here, each one
+    """`hermes -p <bot> mcp install|login|remove <name>`: the profile and the server name are checked here, each one
     argv element; nothing else varies. `-p` always: without it Hermes follows its sticky `active_profile` file."""
     if verb not in MCP_VERBS:
         raise ValueError(f"not an mcp verb omher runs: {verb!r}")
     if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
         raise ValueError(f"not a profile id: {bot!r}")
     if not isinstance(name, str) or not MCP_NAME.fullmatch(name):
-        raise ValueError(f"not a catalog name: {name!r}")
+        raise ValueError(f"not an app name: {name!r}")
     return [hermes, "-p", bot, "mcp", verb, name]
 
 
@@ -26953,7 +26968,7 @@ class Bridge:
     # ------------------------------------------------------------ apps (BOUNDARY rule 41)
     # Reads are files only (Hermes' MCP catalog, the bot's `mcp_servers` names and switches, a token file's stat).
     # A press runs `hermes -p <bot> mcp install|login|remove <name>`: one run at a time per bot, the name from the
-    # catalog just read, and the outcome read back from the files, never from Hermes' exit code alone.
+    # catalog (install) or the bot's config (login, remove) just read, and the outcome read back from the files, never from Hermes' exit code alone.
 
     async def op_apps_list(self, p) -> dict:
         bot = self._bot(p.get("bot"))
@@ -27115,13 +27130,16 @@ class Bridge:
         if not PROFILE_ID.fullmatch(name):
             raise BridgeError("bad_request", f"{name} is not a profile id Hermes accepts")
         if not isinstance(app, str) or not MCP_NAME.fullmatch(app):
-            raise BridgeError("bad_request", "need an app from Hermes' MCP catalog")
+            raise BridgeError("bad_request", "need an app's name")
         catalog = await asyncio.to_thread(read_mcp_catalog, _hermes_dir("HERMES_OPTIONAL_MCPS", "optional-mcps"))
         entry = next((e for e in catalog or [] if e["name"] == app), None)
-        if entry is None:
-            raise BridgeError("not_found", f"{app} is not in Hermes' MCP catalog")
         config = bot["path"] / "config.yaml"
         servers = await asyncio.to_thread(mcp_server_names, config, MCP_KEYS)
+        if entry is None and verb != "install" and app in (servers or {}):
+            entry = configured_app(app, servers)
+        if entry is None:
+            raise BridgeError("not_found", f"{app} is not in Hermes' MCP catalog" if verb == "install"
+                              else f"{bot['display_name']} has no {app}")
         if verb != "install" and (servers is None or app not in servers):
             raise BridgeError("not_found", f"{bot['display_name']} has no {app}")
         # Connect only what the page offers it for: Hermes' install replaces a server's whole block and turns it on,

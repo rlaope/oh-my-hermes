@@ -45,7 +45,7 @@ test("lists the catalog and the skills by tier, each with the bot's state", asyn
   await expect(page.getByTestId("apps-scope")).toContainText("Kami's apps");
   for (const tier of ["work", "ops", "more"]) await expect(page.getByTestId(`apps-sec-${tier}`)).toBeVisible();
   const state = (name: string) => page.getByTestId(`app-state-${name}`);
-  await expect(state("linear")).toHaveText("Connected");
+  await expect(state("linear")).toHaveText("Added, not checked");
   await expect(state("figma")).toHaveText("Needs sign-in");
   await expect(state("datadog")).toHaveText("Turned off");
   await expect(state("notion")).toHaveText("Not connected");
@@ -80,7 +80,7 @@ test("Connect then Sign in run the bot's own install and login with the catalog 
   await expect(page.getByTestId("apps-signing")).toContainText("Finish signing in to Notion in the browser page Hermes opened");
   await expect(page.getByTestId("apps-result")).toContainText("Kami is signed in to Notion");
   await expect(page.getByTestId("apps-result")).toContainText("/reload-mcp");
-  await expect(page.getByTestId("app-state-notion")).toHaveText("Connected");
+  await expect(page.getByTestId("app-state-notion")).toHaveText("Added, not checked");
   await expect(page.getByTestId("app-login-notion")).toHaveText("Sign in again");
   // an app with no sign-in: Connect alone, and the line says when the bot gets its tools
   await page.getByTestId("app-install-deepwiki").click();
@@ -157,7 +157,7 @@ test("a run that ends while the page shows another bot leaves that bot's cards a
   // back on Kami: its own result and state
   await page.getByTestId("apps-scope").click();
   await page.getByTestId("apps-scope-kami").click();
-  await expect(page.getByTestId("app-state-figma")).toHaveText("Connected");
+  await expect(page.getByTestId("app-state-figma")).toHaveText("Added, not checked");
   await expect(page.getByTestId("apps-result")).toContainText("Kami is signed in to Figma");
 });
 
@@ -179,6 +179,32 @@ test("the page translates (ko) with no raw keys", async ({ page }) => {
   await page.reload();
   await page.getByTestId("nav-apps").click();
   await expect(page.getByTestId("apps-sec-work")).toContainText("업무 앱");
-  await expect(page.getByTestId("app-state-linear")).toHaveText("연결됨");
+  await expect(page.getByTestId("app-state-linear")).toHaveText("추가됨 · 확인 안 함");
   await expect(page.getByTestId("apps")).not.toContainText("apps.");
+});
+
+test("a Hermes without a catalog: the bot's own servers with their state, Sign in and Remove, and how to add one", async ({ page }) => {
+  await mock("mock.appsNoCatalog");
+  await mock("mock.apps", { bot: "kami", name: "team-wiki", state: "installed" });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("nav-apps").click();
+  const own = page.getByTestId("apps-sec-live-mcp");
+  await expect(own.getByTestId("app-state-team-wiki")).toHaveText("Added, not checked");
+  await expect(own.getByTestId("app-state-figma")).toHaveText("Needs sign-in");
+  await expect(own.getByTestId("app-state-datadog")).toHaveText("Turned off");
+  await expect(page.getByTestId("apps-add-cmd")).toHaveText(/hermes -p kami mcp add NAME --url ADDRESS/);
+  await expect(page.getByTestId("apps")).not.toContainText("Update Hermes");
+  await expect(page.getByTestId("app-install-notion")).toHaveCount(0);
+  await page.getByTestId("app-login-figma").click();
+  await expect(page.getByTestId("apps-result")).toContainText("Kami is signed in to Figma");
+  await page.getByTestId("app-remove-team-wiki").click();
+  await page.getByTestId("app-confirm-remove").click();
+  await expect(page.getByTestId("apps-result")).toHaveText("Team wiki is removed from Kami.");
+  await expect(page.getByTestId("app-card-team-wiki")).toHaveCount(0);
+  // a bot with none: said plainly, with the same way to add one
+  await page.getByTestId("apps-scope").click();
+  await page.getByTestId("apps-scope-friren").click();
+  await expect(page.getByTestId("apps-none")).toHaveText("Friren has no apps yet.");
+  await expect(page.getByTestId("apps-add-cmd")).toContainText("hermes -p friren mcp add");
 });

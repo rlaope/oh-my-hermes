@@ -163,7 +163,31 @@ class States(Base):
     def test_no_catalog_says_so(self):
         os.environ["HERMES_OPTIONAL_MCPS"] = str(self.root / "missing")
         got = ob.read_apps(self.profile)
-        self.assertEqual((got["catalog"], got["apps"]), (False, []))
+        self.assertEqual((got["catalog"], got["read"], got["apps"]), (False, True, []))
+
+    def test_without_a_catalog_the_bots_own_servers_are_listed_with_their_state(self):
+        # Hermes 1.0.6: no `optional-mcps` folder, the servers are only in the bot's config
+        os.environ["HERMES_OPTIONAL_MCPS"] = str(self.root / "missing")
+        fake = "glpat-" + "Q" * 24
+        self.config(f"  local: {{command: python3, env: {{K: {fake}}}}}\n  notion: {{url: https://x, auth: oauth}}\n"
+                    f"  signed: {{url: https://x, auth: oauth}}\n  off: {{url: https://x, enabled: false}}\n"
+                    f"  odd: {{url: https://x, auth: {fake}}}\n  my.server: {{command: x}}\n  'a b': {{command: x}}\n")
+        self.token("signed")
+        got = ob.read_apps(self.profile)
+        self.assertEqual({a["name"]: (a["state"], a["auth"]) for a in got["apps"]}, {
+            "local": ("installed", "none"), "notion": ("needs_signin", "oauth"), "signed": ("installed", "oauth"),
+            "off": ("disabled", "none"), "odd": ("installed", "api_key"), "my.server": ("installed", "none")})
+        self.assertTrue(all(a["custom"] for a in got["apps"]))
+        self.assertNotIn(fake, repr(got))
+        write(self.profile / "config.yaml", "mcp_servers: {notion: {enabled: false}\n")
+        got = ob.read_apps(self.profile)
+        self.assertEqual((got["read"], got["apps"]), (False, []))
+
+    def test_with_a_catalog_a_server_of_the_bots_own_comes_after_it(self):
+        self.config("  notion: {url: https://x, auth: oauth}\n  mine: {command: x}\n")
+        got = ob.read_apps(self.profile)["apps"]
+        self.assertEqual([(a["name"], a.get("custom", False)) for a in got],
+                         [("asana", False), ("deepwiki", False), ("notion", False), ("mine", True)])
 
     def test_a_device_code_sign_in_is_read_from_the_bots_own_config_and_nothing_else_of_oauth(self):
         fake = "client-" + "S" * 24
@@ -171,7 +195,7 @@ class States(Base):
                     f"      flow: device\n  linear:\n    url: https://x\n    oauth: {{flow: browser}}\n"
                     f"  figma:\n    url: https://x\n    oauth: {{flow: magic}}\n  sentry:\n    url: https://x\n    flow: device\n")
         servers = ob.mcp_server_names(self.profile / "config.yaml", ob.MCP_KEYS)
-        self.assertEqual(servers, {"notion": {"oauth.flow": "device"}, "linear": {"oauth.flow": "browser"},
+        self.assertEqual(servers, {"notion": {"auth": "oauth", "oauth.flow": "device"}, "linear": {"oauth.flow": "browser"},
                                    "figma": {"oauth.flow": "?"}, "sentry": {}})
         self.assertNotIn(fake, repr(servers))
         got = {a["name"]: a["device"] for a in ob.read_apps(self.profile)["apps"]}
@@ -439,6 +463,20 @@ class Ops(Base):
             return 0, "  ✓ Removed 'notion' from config\n"
         self.effect = gone
         self.assertEqual(self.op("remove", name="notion"), {"outcome": "ok", "state": "available"})
+
+    def test_without_a_catalog_sign_in_and_remove_work_for_the_bots_own_servers_and_install_is_refused(self):
+        os.environ["HERMES_OPTIONAL_MCPS"] = str(self.root / "missing")
+        self.config("  mine: {url: https://x, auth: oauth}\n  local: {command: x}\n  my.server: {command: x}\n")
+        self.effect = lambda verb, name: (self.token(name, '{"t": 1}'), (0, ""))[1]
+        self.assertEqual(self.op("login", name="mine"), {"outcome": "ok", "state": "installed"})
+        self.effect = lambda verb, name: (self.config("  local: {command: x}\n"), (0, ""))[1]
+        self.assertEqual(self.op("remove", name="mine"), {"outcome": "ok", "state": "available"})
+        self.assertEqual([r[2:4] for r in self.runs], [("login", "mine"), ("remove", "mine")])
+        self.refused("login", "bad_request", name="local")        # no OAuth in its config
+        self.refused("remove", "bad_request", name="my.server")   # not a name omher passes to Hermes
+        self.refused("remove", "not_found", name="mine")
+        self.refused("install", "not_found", name="local")        # this Hermes has no `mcp install`
+        self.assertEqual(len(self.runs), 2)
 
     def test_a_run_that_does_not_finish_says_so(self):
         self.effect = lambda verb, name: (None, "")
