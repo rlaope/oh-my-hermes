@@ -646,8 +646,8 @@ class InstalledHermesTests(unittest.TestCase):
                 out = kanban(root, "show", task, "--json")
                 shown = json.loads(out[out.index("{"):])
                 refusals = [event["payload"]["reason"] for event in shown["events"] if event["kind"] == "blocked"]
-                last = max(run["id"] for run in shown["runs"])
-                checked = any(note["author"] == "omh" and note["body"].startswith(f"✓ OMH checked run {last}: ") for note in shown["comments"])
+                closed = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(shown["task"]["completed_at"] or 0))
+                checked = any(note["author"] == "omh" and note["body"].startswith(f"✓ OMH checked the close of {closed}: ") for note in shown["comments"])
                 return shown["task"]["status"], refusals[-1] if refusals else "", checked
 
             for language, translated in words.items():
@@ -674,11 +674,12 @@ class InstalledHermesTests(unittest.TestCase):
             _commit_file(repo, "app.py", "VALUE = 2\n", "two")
             self.assertTrue(kanban_lifecycle.verify_kanban_task(
                 omh_home=root / "omh", hermes_home=builder, board="default", task_id=task)["ok"])
-            kanban(builder, "complete", task, "--summary", "done")
+            kanban(builder, "complete", task, "--result", "verified")
             self.assertEqual(card(task)[::2], ("done", True))
+            time.sleep(1.1)  # Hermes keeps whole seconds
             with closing(sqlite3.connect(root / "kanban.db")) as board, board:  # what the dashboard does to reopen a card
                 board.execute("UPDATE tasks SET status = 'ready', completed_at = NULL WHERE id = ?", (task,))
-            kanban(root, "complete", task, "--summary", "done again")
+            kanban(root, "complete", task)  # opens no new run
             self.assertEqual(card(task)[::2], ("done", False))  # the line of the first close does not vouch for this one
 
 

@@ -12,7 +12,7 @@ All notable changes will be documented here.
 - **A plain Hermes chat, and OMH only on the worker.** `omh update` no longer puts OMH
   into your main profile when you set it up in a bot profile only. Your chat can file
   cards in any language: a refused card now names the five English labels it needs.
-  A close OMH checked says so on the card ("✓ OMH checked run 12: ... passed"), so one
+  A close OMH checked says so on the card ("✓ OMH checked the close of ...: ... passed"), so one
   without a check can be told apart.
   See [Hold a card to its own contract](docs/AGENT-BOARD.md#hold-a-card-to-its-own-contract).
 - `omh codegraph tests --changed` now finds tests that depend on a changed
