@@ -7385,11 +7385,35 @@ def mcp_argv(hermes: str, bot: str, verb: str, name: str) -> list[str]:
     return [hermes, "-p", bot, "mcp", verb, name]
 
 
+_SAID_URL_USER = re.compile(r"(://)[^\s/?#]*@")
+_SAID_URL_KEY_PART = re.compile(r"(?<=/)(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{20,}(?=[/?#\s\"'<>),.:;]|$)")
+_SAID_URL_TAIL = re.compile(r"(://[^\s?#]*)([?#]\S*?)(?=[\"'`<>)\],.:]*(?:\s|$))")
+_SAID_URL_PAIR = re.compile(r"([?&;#])([^&;#=]*)(=?)([^&;#]*)")
+
+
+def mask_urls(text: str) -> str:
+    """Each address in *text* without what may be a credential: the user info, every query or fragment value (a sign-in
+    address carries the server's own address, key and all, as its `resource`), and a path part that looks like a key.
+    The host, the path and the names of the values stay, so an error still says what it is about."""
+    def pair(m: re.Match) -> str:
+        sep, name, eq, value = m.groups()
+        if value:
+            return f"{sep}{name}={SECRET_MASK}"
+        return sep + SECRET_MASK if name and (eq or sep != "#") else m.group(0)
+
+    def tail(m: re.Match) -> str:
+        return m.group(1) + _SAID_URL_PAIR.sub(pair, m.group(2))
+
+    text = _SAID_URL_TAIL.sub(tail, _SAID_URL_USER.sub(rf"\1{SECRET_MASK}@", text))
+    return re.sub(r"://\S+", lambda m: _SAID_URL_KEY_PART.sub(SECRET_MASK, m.group(0)), text)
+
+
 def hermes_said(output: str) -> str:
     """Hermes' own words when a run did not work, without colour codes, trimmed: its error lines (`✗`, `Error:`) when
     it printed any; else its warning lines (`⚠`) and its last line, so an unmarked failure (a traceback's last line, a
     sign-in address it printed) is never hidden. Hermes' start-up notes about its own update (a `⚠` line naming an
-    update) say nothing about this run and are left out."""
+    update) say nothing about this run and are left out. Hermes can print an address that carries a key, so the text goes
+    through `mask_urls` and `mask_secrets` before it is cut."""
     lines = [ln.strip() for ln in _ANSI.sub("", output or "").splitlines() if ln.strip()]
     lines = [ln for ln in lines if not (ln.startswith("⚠") and re.search(r"\bupdate\b", ln, re.IGNORECASE))]
     pick = [ln for ln in lines if ln.startswith(("✗", "Error:"))]
@@ -7397,7 +7421,7 @@ def hermes_said(output: str) -> str:
         pick = [ln for ln in lines if ln.startswith("⚠")]
         if lines and (not pick or pick[-1] != lines[-1]):
             pick.append(lines[-1])
-    return _clip("\n".join(pick[-MCP_SAID_LINES:]), 800)
+    return _clip(mask_secrets(mask_urls("\n".join(pick[-MCP_SAID_LINES:]))), 800)
 
 
 MCP_OUTPUT_MAX = 256 * 1024     # bytes of a run's output read back

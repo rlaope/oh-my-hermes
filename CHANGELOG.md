@@ -46,6 +46,8 @@ All notable changes will be documented here.
   apps, so the page was empty and told you to update. It now lists the MCP servers your
   bot has, with Sign in and Remove, and shows the command that adds a new one. An
   older Hermes with the list works as before.
+- **omher hides keys in the addresses Hermes prints.** When a sign-in fails, omher shows
+  what Hermes said. A web address in it no longer shows a login or key it carries.
 - **omher no longer shows a sign-in it did not check.** An app says Connected only when
   the bot is connected to it, and a coding login known only from a file says "sign-in
   not checked". Linear and GitLab in Tasks say what was not confirmed instead of

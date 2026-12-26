@@ -348,6 +348,33 @@ class Argv(unittest.TestCase):
         self.assertLessEqual(len(ob.hermes_said("✗ " + "x" * 5000)), 800)
         self.assertEqual(ob.hermes_said(""), "")
 
+    def test_no_credential_in_an_address_reaches_the_page(self):
+        key = "MADEUPKEY1234567890abcdef"
+        # what Hermes 1.0.6 prints for a server whose address has a key and that publishes no resource metadata
+        asked = ("http://127.0.0.1:5450/authorize?response_type=code&client_id=made-up&state=S1"
+                 f"&resource=http%3A%2F%2F127.0.0.1%3A5450%2Fmcp%3Fapi_key%3D{key}%26workspace%3Ddemo")
+        for text in (asked, f"✗ Authentication failed: 401 for url 'https://x.example.org/mcp?key={key}'",
+                     f"Error: https://someone:{key}@x.example.org/mcp refused", f"Error: https://{key}@x.example.org/mcp refused",
+                     f"Error: https://some:p@{key}@x.example.org/mcp refused",
+                     f"Error: https://x.example.org/mcp?{key} refused", f"Error: https://x.example.org/mcp?a=1&{key}= refused",
+                     f"Error: https://x.example.org/mcp?a='{key}' refused", f"Error: https://x.example.org/cb#access_token={key}",
+                     f"Error: https://x.example.org/api/s/{key}/mcp refused", f"Error: wss://x.example.org/?a=b;c={key}"):
+            said = ob.hermes_said(text)
+            self.assertNotIn(key, said, text)
+            self.assertIn(ob.SECRET_MASK, said, text)
+        said = ob.hermes_said(asked)
+        self.assertTrue(said.startswith("http://127.0.0.1:5450/authorize?response_type="), said)
+        self.assertIn("&resource=", said)  # the names stay, so the line still says what it is
+        self.assertEqual(ob.hermes_said(f"✗ Failed for url 'https://x.example.org/mcp?key={key}'."),
+                         f"✗ Failed for url 'https://x.example.org/mcp?key={ob.SECRET_MASK}'.")
+        # cut to size after masking, never through a key
+        self.assertNotIn("MADEUP", ob.hermes_said("✗ " + "x" * 760 + f" https://x.example.org/mcp?key={key}"))
+        for plain in ("✗ Authentication failed: All connection attempts failed",
+                      "✗ Protected resource http://127.0.0.1:5449/mcp does not match expected http://127.0.0.1:5449/other",
+                      "Error: see https://nousresearch.github.io/hermes-agent/docs/oauth/client-metadata.json#top; set ``cimd: false``",
+                      "Error: is https://x.example.org/mcp up? a=b & c=d, me@example.org"):
+            self.assertEqual(ob.hermes_said(plain), plain)
+
 
 class Ops(Base):
     def setUp(self) -> None:
@@ -487,7 +514,7 @@ class Ops(Base):
         self.effect = lambda verb, name: (None, "  Open this address to sign in: https://example.org/authorize?x=1\n")
         got = self.op("login", name="notion")
         self.assertEqual(got["line"], f"Hermes did not finish in {int(ob.MCP_TIMEOUT['login'])} seconds.\n"
-                                      "Open this address to sign in: https://example.org/authorize?x=1")
+                                      f"Open this address to sign in: https://example.org/authorize?x={ob.SECRET_MASK}")
 
     def test_without_hermes_nothing_runs(self):
         with mock.patch.object(ob, "hermes_path", lambda *a, **k: None):
