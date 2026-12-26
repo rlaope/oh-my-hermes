@@ -24,6 +24,8 @@ export type SearchCtx = {
   remote: boolean;
   shells: boolean;
   themes: boolean;
+  /** A phone's browser on a server: it has no Connections page. */
+  phone?: boolean;
   bots: readonly { name: string; display_name: string }[];
 };
 
@@ -44,7 +46,7 @@ export type RowDef = { title: Key; alias: Key; when?: When };
 const KEYBOARD = "keyboard";
 
 /** The labelled rows and headings of each page, in the order the page shows them. */
-export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "memory" | "terminal" | "agents" | "providers" | "computer", readonly (RowDef | typeof KEYBOARD)[]> = {
+export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "memory" | "terminal" | "agents" | "connections" | "providers" | "computer", readonly (RowDef | typeof KEYBOARD)[]> = {
   accounts: [{ title: "acc.gh.title", alias: "acc.gh.titleAlias" }],
   bot: [
     { title: "bp.threadMode", alias: "bp.threadModeAlias" },
@@ -179,6 +181,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "me
     { title: "ag.yours", alias: "ag.yoursAlias" },
     { title: "ag.reg.title", alias: "ag.reg.titleAlias" },
   ],
+  connections: [],
   providers: [],
   computer: [
     { title: "cu.thisComputer", alias: "cu.thisComputerAlias", when: "local" },
@@ -193,6 +196,7 @@ const APP_PAGES = [
   { id: "memory", title: "set.memory", alias: "set.memoryAlias" },
   { id: "terminal", title: "set.terminal", alias: "set.terminalAlias" },
   { id: "agents", title: "set.agents", alias: "set.agentsAlias" },
+  { id: "connections", title: "set.connections", alias: "set.connectionsAlias" },
   { id: "providers", title: "set.providers", alias: "set.providersAlias" },
   { id: "computer", title: "set.computer", alias: "set.computerAlias" },
 ] as const satisfies readonly { id: keyof typeof SETTING_ROWS; title: Key; alias: Key }[];
@@ -236,6 +240,7 @@ export function settingsEntries(c: SearchCtx): SearchEntry[] {
     rows(page, b.display_name, SETTING_ROWS.bot);
   }
   for (const p of APP_PAGES) {
+    if (p.id === "connections" && c.phone) continue;
     const title = t(p.title);
     out.push({ id: p.id, page: p.id, title, where: t("set.app"), alias: t(p.alias) });
     rows(p.id, title, SETTING_ROWS[p.id]);

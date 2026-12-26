@@ -811,7 +811,7 @@ RULES = (
     " account it signs in gh's active one, as gh always does.",
     "omher never comments, closes, assigns, labels, merges or edits anything on GitHub, GitLab or Linear.",
     "The \"나\" scope adds only these gh argv: `auth status --json hosts` (of each account only its host, login, active,"
-    " state and scopes are read; never `--show-token`),",
+    " state, error and scopes are read, the error kept as one fixed word; never `--show-token`),",
     "`api graphql -f query=<one fixed query>`, whose text is a constant in the shell (`STATUS_QUERY`:",
     "it makes at most 27 search requests a minute per account, under GitHub's 30 (a search of more than 100 rows counts"
     " one per 100 it asks for), and a rate-limit answer shows \"try again soon\", not a failure.",
@@ -1844,7 +1844,8 @@ class DocPins(unittest.TestCase):
         # 119: Spaces shows Hermes project threads alongside terminals, starts threads in project folder, moves via session.mutate workspace.
         # 120: terminal themes as checked data files a person and an agent edit; pictures from the shell's dialog, never a path.
         # 121: Hermes' secure prompts on a card in the chat; the value goes only into the response frame, never stored.
-        self.assertTrue(6 <= len(rules) <= 121, len(rules))
+        # 122: Settings › Connections, one read-only op that starts no gateway and unlocks nothing; refused to a phone.
+        self.assertTrue(6 <= len(rules) <= 122, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -5806,10 +5807,11 @@ class GithubMeReadOnly(unittest.TestCase):
         self.assertIn('vec!["auth".into(), "status".into(), "--json".into(), "hosts".into()]', self.prod)
         self.assertIn("const SEARCHES_PER_MINUTE: usize = 27;", self.prod)
 
-    def test_auth_status_reads_five_fields(self) -> None:
+    def test_auth_status_reads_six_fields(self) -> None:
         row = self.prod.split("struct StatusRow {", 1)[1].split("\n}\n", 1)[0]
-        self.assertEqual(re.findall(r"^\s+(\w+): ", row, re.M), ["host", "login", "active", "state", "scopes"])
+        self.assertEqual(re.findall(r"^\s+(\w+): ", row, re.M), ["host", "login", "active", "state", "error", "scopes"])
         self.assertNotIn("token", row)
+        self.assertIn("pub why: &'static str,", self.prod)  # gh's own error text never leaves the parser
 
     def test_the_token_goes_only_into_one_calls_environment(self) -> None:
         # read fresh for each call, wiped on drop, never cached, logged or put in an error
@@ -5851,8 +5853,8 @@ class GithubMeReadOnly(unittest.TestCase):
         self.assertIn("for (k, v) in inherited {\n        cmd.env(k, v);\n    }\n    for k in unset {\n        cmd.env_remove(k);\n    }\n    for (k, v) in env {\n        cmd.env(k, v);\n    }", runner)
 
     def test_the_page_never_gets_a_token(self) -> None:
-        # what the page gets: accounts (host, login, active, state, scopes), items and errors; none has a token field
-        for shape, fields in (("pub struct GhAccount {", ["host", "login", "active", "state", "scopes"]), ("pub struct MeError {", ["kind", "line"]),
+        # what the page gets: accounts (host, login, active, state, one fixed word why, scopes), items and errors; none has a token field
+        for shape, fields in (("pub struct GhAccount {", ["host", "login", "active", "state", "why", "scopes"]), ("pub struct MeError {", ["kind", "line"]),
                               ("pub struct MePage {", ["items", "more"])):
             body = self.prod.split(shape, 1)[1].split("\n}\n", 1)[0]
             self.assertEqual(re.findall(r"pub (\w+): ", body), fields, shape)
@@ -10644,7 +10646,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         "enforces per-request CSP `'nonce-'`",
         "delete window.__OMHER_PHONE_TOKEN__",
         "refusing all 47 `PHONE_REFUSED_COMMANDS`",
-        "dual enforcement of 8 `PHONE_REFUSED_OPS`",
+        "dual enforcement of 9 `PHONE_REFUSED_OPS`",
         "114. Self-hosted RFC 8030/8291/8292 Web Push notifications",
         "No third-party webhook integrations (Slack, Discord, Telegram, ntfy, or generic webhooks) are present.",
         "115. Mobile Web Preview reverse proxy",
@@ -10667,6 +10669,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         "machines.set",
         "device.authorize",
         "device.exec",
+        "connections.status",
     })
 
     @classmethod
@@ -10679,6 +10682,9 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         text = _flat(DOC.read_text(encoding="utf-8"))
         for snippet in self.RULE_SNIPPETS:
             self.assertIn(_flat(snippet), text)
+        named = re.search(r"dual enforcement of (\d+) `PHONE_REFUSED_OPS` \((.*?)\)", text)
+        self.assertEqual(int(named[1]), len(self.EXPECTED_PHONE_BRIDGE_OPS))
+        self.assertEqual(frozenset(re.findall(r"`([^`]+)`", named[2])), self.EXPECTED_PHONE_BRIDGE_OPS)
 
     def test_phone_refused_commands_aligned_across_json_wire_and_rust(self) -> None:
         import json
@@ -10792,6 +10798,30 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn('("worktrees.rs", "run_git", Site::Gated)', se_src)
         sessions_sec = (self.omher / "src" / "sessions" / "SessionsSection.tsx").read_text(encoding="utf-8")
         self.assertNotIn("session_close_all", sessions_sec)
+
+    def test_rule_122_connections_only_read(self) -> None:
+        """Settings › Connections: one read-only op that starts no gateway, unlocks nothing and is refused to a phone."""
+        doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
+        for pin in ("122. Settings › Connections shows what the bots and this computer are signed in to and changes nothing",
+                    "it never calls `_conn`", "never `vault.list` or `vault.unlock`",
+                    "A phone gets neither the page nor the op"):
+            self.assertIn(pin, doc)
+        bridge = (ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
+        names = {"op_connections_status", "_connections_read", "_attached", *(f"_connections_{x}" for x in (
+            "messengers", "apps", "models", "plugins", "managers"))}
+        fns = [n for n in ast.walk(ast.parse(bridge))
+               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names]
+        self.assertEqual({f.name for f in fns}, names)
+        calls = [n for f in fns for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+        called = {n.func.attr for n in calls}
+        self.assertFalse(called & {"_conn", "_eager_connect", "op_mcp_status", "op_models_options", "op_plugins_list", "op_apps_login"})
+        asked = {n.args[1].value for n in calls if n.func.attr in ("_call", "_call_optional_rpc", "_plugins")}
+        self.assertEqual(asked, {"vault.sources", "list"})
+        for text in (bridge, (ROOT / "apps" / "omher" / "remote" / "server.mjs").read_text(encoding="utf-8")):
+            refused = text[text.index("PHONE_REFUSED"):]
+            self.assertIn('"connections.status",', refused[:refused.index(")")])
+        page = (ROOT / "apps" / "omher" / "src" / "settings" / "Settings.slot.tsx").read_text(encoding="utf-8")
+        self.assertIn('phonePage() ? APP_PAGES.filter((p) => p.id !== "connections")', page)
 
     def test_rule_120_terminal_theme_files_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))

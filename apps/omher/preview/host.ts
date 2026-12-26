@@ -462,6 +462,7 @@ const OPS: Record<string, (p: Json) => unknown> = {
   "chat.command": (p) => (need(p), {}),
   "runs.node_session": (p) => (need(p), { session: null }),
   "tasks.linear": (p) => (need(p), { configured: false, server: "" }),
+  "connections.status": (p) => ({ bot: need(p).name, source: p.source, why: "" as const, checked_at: 0, rows: [] }) as import("../src/lib/protocol").ConnectionsAnswer,
   "apps.list": (p) => {
     const b = need(p);
     return {

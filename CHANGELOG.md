@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher shows every connection on one page.** Settings › Connections lists the
+  messengers, apps, model providers, GitHub and GitLab accounts, password managers and
+  plugin keys your bots use, with what needs you first. It only reads: it starts no bot
+  and unlocks nothing, and what it cannot tell it calls "Not checked". The page is not
+  on a phone yet. Accounts now also marks a sign-in that Hermes 1.0.6 calls "signed out".
 - **omher no longer says "Not sent" about a message Hermes has.** When the link dropped
   after a message went out, omher showed it twice, once as not sent, and "Send again"
   gave Hermes the same task a second time. Now it says that the delivery is unconfirmed,
