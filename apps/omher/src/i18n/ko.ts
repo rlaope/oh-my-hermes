@@ -1862,6 +1862,7 @@ export const ko: Record<Key, string> = {
   "bub.replyTarget": "답장 대상",
   "bub.retry": "다시 보내기",
   "bub.notSent": "보내지 못함 · {error}",
+  "bub.unsure": "전달을 확인하지 못했어요 · 봇이 이미 받았을 수 있어요",
   "bub.quoteTip": "이 답장의 원래 메시지 보기",
   "bub.quoteMore": "이전 {n}개 더",
   "bub.repliedTo": "내 메시지 {n}개에 답장",

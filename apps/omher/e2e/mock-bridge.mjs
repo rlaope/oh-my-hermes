@@ -3209,7 +3209,7 @@ const OPS = {
     if (p.info === true) return out;
     return { ...out, data_base64: readFileSync(file).toString("base64") };
   },
-  // Stages a file for the next chat.send, like Hermes' image.attach_bytes / pdf.attach / file.attach.
+  // Stages a file for the next chat.send, like Hermes' image.attach_bytes / file.attach.
   // A name starting with "fail" is refused, so the e2e can check that nothing is sent after a failed attach.
   "chat.attach": (p) => {
     const b = needBot(p);

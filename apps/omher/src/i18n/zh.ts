@@ -1862,6 +1862,7 @@ export const zh: Record<Key, string> = {
   "bub.replyTarget": "回复目标",
   "bub.retry": "重新发送",
   "bub.notSent": "未发送 · {error}",
+  "bub.unsure": "无法确认是否送达 · 机器人可能已经收到",
   "bub.quoteTip": "查看这条回复对应的消息",
   "bub.quoteMore": "更早 {n} 条",
   "bub.repliedTo": "回复了你的 {n} 条消息",

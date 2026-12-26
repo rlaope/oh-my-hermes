@@ -1836,7 +1836,7 @@ export interface OpMap {
   "accounts.discard": { params: { cli: AccountCli; account: string }; result: Record<string, never> };
 }
 
-/** Which Hermes attach call a file takes: `image.attach_bytes`, `pdf.attach` or `file.attach`. */
+/** What a file is: a picture goes through Hermes' `image.attach_bytes`, a PDF or any other file through `file.attach`. */
 export type AttachKind = "image" | "pdf" | "file";
 
 export interface AttachResult {
