@@ -99,8 +99,13 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
     if (!shown) return;
     // another app in front: WebKit then sends the field `blur` but no `focusout`, which React's onBlur needs
     const hide = () => setShown(false);
+    const away = () => document.hidden && hide(); // a phone's page can go to the background with no blur
     window.addEventListener("blur", hide);
-    return () => window.removeEventListener("blur", hide);
+    document.addEventListener("visibilitychange", away);
+    return () => {
+      window.removeEventListener("blur", hide);
+      document.removeEventListener("visibilitychange", away);
+    };
   }, [shown]);
   const ended = !open && !busy;
   const locked = !open || busy;
