@@ -1843,7 +1843,8 @@ class DocPins(unittest.TestCase):
         # 118: TermChat, ordered term_queue, agents.catalog, VAD/tidy/browser-speech voice, stdlib telemetry, local cache.
         # 119: Spaces shows Hermes project threads alongside terminals, starts threads in project folder, moves via session.mutate workspace.
         # 120: terminal themes as checked data files a person and an agent edit; pictures from the shell's dialog, never a path.
-        self.assertTrue(6 <= len(rules) <= 120, len(rules))
+        # 121: Settings › Connections, one read-only op that starts no gateway and unlocks nothing; refused to a phone.
+        self.assertTrue(6 <= len(rules) <= 121, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -10625,7 +10626,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         "enforces per-request CSP `'nonce-'`",
         "delete window.__OMHER_PHONE_TOKEN__",
         "refusing all 46 `PHONE_REFUSED_COMMANDS`",
-        "dual enforcement of 8 `PHONE_REFUSED_OPS`",
+        "dual enforcement of 9 `PHONE_REFUSED_OPS`",
         "114. Self-hosted RFC 8030/8291/8292 Web Push notifications",
         "No third-party webhook integrations (Slack, Discord, Telegram, ntfy, or generic webhooks) are present.",
         "115. Mobile Web Preview reverse proxy",
@@ -10648,6 +10649,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         "machines.set",
         "device.authorize",
         "device.exec",
+        "connections.status",
     })
 
     @classmethod
@@ -10773,6 +10775,30 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn('("worktrees.rs", "run_git", Site::Gated)', se_src)
         sessions_sec = (self.omher / "src" / "sessions" / "SessionsSection.tsx").read_text(encoding="utf-8")
         self.assertNotIn("session_close_all", sessions_sec)
+
+    def test_rule_121_connections_only_read(self) -> None:
+        """Settings › Connections: one read-only op that starts no gateway, unlocks nothing and is refused to a phone."""
+        doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
+        for pin in ("121. Settings › Connections shows what the bots and this computer are signed in to and changes nothing",
+                    "it never calls `_conn`", "never `vault.list` or `vault.unlock`",
+                    "A phone gets neither the page nor the op"):
+            self.assertIn(pin, doc)
+        bridge = (ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
+        names = {"op_connections_status", "_connections_read", "_attached", *(f"_connections_{x}" for x in (
+            "messengers", "apps", "models", "plugins", "managers"))}
+        fns = [n for n in ast.walk(ast.parse(bridge))
+               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names]
+        self.assertEqual({f.name for f in fns}, names)
+        calls = [n for f in fns for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+        called = {n.func.attr for n in calls}
+        self.assertFalse(called & {"_conn", "_eager_connect", "op_mcp_status", "op_models_options", "op_plugins_list", "op_apps_login"})
+        asked = {n.args[1].value for n in calls if n.func.attr in ("_call", "_call_optional_rpc", "_plugins")}
+        self.assertEqual(asked, {"vault.sources", "list"})
+        for text in (bridge, (ROOT / "apps" / "omher" / "remote" / "server.mjs").read_text(encoding="utf-8")):
+            refused = text[text.index("PHONE_REFUSED"):]
+            self.assertIn('"connections.status",', refused[:refused.index(")")])
+        page = (ROOT / "apps" / "omher" / "src" / "settings" / "Settings.slot.tsx").read_text(encoding="utf-8")
+        self.assertIn('phonePage() ? APP_PAGES.filter((p) => p.id !== "connections")', page)
 
     def test_rule_120_terminal_theme_files_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))

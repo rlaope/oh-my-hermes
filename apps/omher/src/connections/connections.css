@@ -1,0 +1,198 @@
+/* Settings › Connections: 48 px rows, solid surfaces, the state in words with a dot beside it (never colour alone). */
+.cn-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.cn-q {
+  flex: 1 1 160px;
+  min-width: 0;
+  margin: 0;
+}
+.cn-bot {
+  height: 28px;
+  max-width: 160px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--raise2);
+  color: var(--ink);
+  font-size: 12px;
+}
+.cn h2,
+.cn h3 {
+  font-weight: 600;
+}
+.cn-row,
+.cn-ghost {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 13px;
+  text-align: left;
+}
+.cn-row + .cn-row,
+.cn-ghost + .cn-ghost,
+.cn-entry + .cn-entry {
+  border-top: 1px solid var(--line);
+}
+.cn-row:hover,
+.cn-row:focus-visible {
+  background: var(--raise2);
+}
+.cn-row:first-child {
+  border-radius: 11px 11px 0 0;
+}
+.cn-row:last-child {
+  border-radius: 0 0 11px 11px;
+}
+.cn-row:only-child {
+  border-radius: 11px;
+}
+.cn-ic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  color: var(--muted);
+}
+.cn-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.cn-name b,
+.cn-name span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cn-name b {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.cn-name span,
+.cn-at,
+.cn-when {
+  color: var(--quiet);
+  font-size: 11.5px;
+}
+.cn-right {
+  flex: none;
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+  max-width: 55%;
+}
+.cn-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.cn-state i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+}
+.cn-state[data-state="connected"] {
+  color: var(--ok-text);
+}
+.cn-state[data-state="signin"],
+.cn-state[data-state="expired"] {
+  color: var(--warn-text);
+}
+.cn-state[data-state="error"] {
+  color: var(--danger-text);
+}
+.cn-state:is([data-state="connected"], [data-state="signin"], [data-state="expired"], [data-state="error"]) i {
+  background: currentColor;
+}
+.cn .st-btn[aria-disabled="true"] {
+  opacity: 0.6;
+}
+.cn-none {
+  margin: 12px 0 0;
+  padding: 18px 13px;
+  color: var(--quiet);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.cn [data-testid="cn-loading"] {
+  margin-top: 12px;
+}
+.cn-ghost i {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--raise2);
+}
+.cn-ghost i:first-child {
+  width: 34%;
+}
+.cn-ghost i:last-child {
+  width: 16%;
+  margin-left: auto;
+}
+.cn-off > summary {
+  cursor: pointer;
+}
+.cn-agents,
+.cn-entry-h,
+.cn-dhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cn-agents {
+  padding: 10px 13px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.cn-peers {
+  margin-top: 10px;
+}
+.cn-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 10px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.cn-title h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.cn-entry {
+  padding: 11px 13px;
+}
+.cn-entry b {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.cn-entry p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.cn-entry .cn-when {
+  color: var(--quiet);
+  font-size: 11.5px;
+}
+.cn-link {
+  margin-top: 12px;
+}

@@ -130,6 +130,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "apps.login": ok("a catalog name the server listed"),
   "apps.remove": ok("a catalog name the server listed"),
   // rule 90: live MCP runtime status, tool probe, and gateway reload (never accepts or writes secrets)
+  "connections.status": ok("bot and source names only (rule 121)"),
   "mcp.status": ok("bot name only"),
   "mcp.test": ok("bot name and MCP server name the server listed"),
   "mcp.reload": ok("bot name only"),
