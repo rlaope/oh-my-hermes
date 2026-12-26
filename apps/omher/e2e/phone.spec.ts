@@ -336,11 +336,11 @@ test("a web link opens in the phone's browser, and any other link says why it do
   const id = "abcdef2345";
   await mock("mock.emit", { events: [{ event: "turn.start", bot: "friren" }, { event: "message", bot: "friren", id: "links", role: "assistant", ts: Date.now() / 1000, text: [
     "[the guide](https://example.com/guide)", "https://example.org/plain", "https://github.com/acme/site/pull/7", "[mail](mailto:someone@example.com)",
-    "[on the computer](http://localhost:3000/app)", "[loop](http://127.0.0.1:8080/)", "[with a name](https://user:pw@example.com/)", "[inside](/settings)", `omher://terminal/${id}`,
+    "[on the computer](http://localhost:3000/app)", "[loop](http://127.0.0.1:8080/)", "[with a name](https://user:pw@example.com/)", "[inside](/settings)", `omher://terminal/${id}`, "[no slashes](http:example.com/odd)",
   ].join("\n\n") }, { event: "turn.end", bot: "friren", outcome: "done" }] });
   const links = page.locator(".thread a");
-  await expect(links).toHaveCount(9);
-  for (const [i, url] of [[0, "https://example.com/guide"], [1, "https://example.org/plain"], [2, "https://github.com/acme/site/pull/7"]] as const) {
+  await expect(links).toHaveCount(10);
+  for (const [i, url] of [[0, "https://example.com/guide"], [1, "https://example.org/plain"], [2, "https://github.com/acme/site/pull/7"], [9, "http://example.com/odd"]] as const) {
     const [tab] = await Promise.all([page.context().waitForEvent("page"), links.nth(i).tap()]);
     await tab.waitForLoadState();
     expect(tab.url()).toBe(url);

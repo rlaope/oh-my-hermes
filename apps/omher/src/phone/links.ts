@@ -24,12 +24,14 @@ export function openLinks(): () => void {
     const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
     if (!a) return;
     e.stopPropagation();
-    const why = whyNot(a.getAttribute("href") ?? "");
+    const href = a.getAttribute("href") ?? "";
+    const why = whyNot(href);
     if (why) {
       e.preventDefault();
       say(why);
       return;
     }
+    a.href = new URL(href.trim()).href; // what was checked: the browser reads "https:x" against this page
     a.target = "_blank";
     a.rel = "noopener noreferrer";
   };
