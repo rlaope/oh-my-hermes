@@ -699,7 +699,6 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
                         board="default", profile="builder",
                     )
 
-    @requires_secure_dir_io
     def test_compiled_node_without_deliverables_keeps_explicit_workdir(self) -> None:
         tid = "t_7777aaaa"
         self._compiled_task_without_create_hook(tid, break_tests=True)
@@ -709,6 +708,7 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
         self.assertTrue(receipt["ok"])
         self.assertEqual(receipt["commit_sha"], self.base_sha)
 
+    @requires_secure_dir_io
     def test_compiled_deliverable_binds_binary_bytes_and_fresh_claims(self) -> None:
         tid = "t_7777aaaa"
         path = "dist/result.bin"
