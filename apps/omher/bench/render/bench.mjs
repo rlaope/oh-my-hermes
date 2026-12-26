@@ -2,7 +2,7 @@
 // feeds the terminal through the real `feed()` of src/sessions/term/engine.ts.
 //
 //   node bench/render/bench.mjs --engine chromium|chromium-metal|webkit --modes seam,off,on,auto --label NAME [--runs 3]
-//        [--only A,B,C,C2,C3,D] [--mb 20]
+//        [--only A,B,C,C2,C3,D] [--mb 20] [--background none|gradient|picture]
 //
 // Modes run round-robin inside one process (run 1 of each mode, then run 2 ...), so machine load hits them equally:
 //   seam  = the engine of the seam commit f9fab5d17 (no add-ons, standard renderer), served in place of engine.ts
@@ -11,6 +11,7 @@
 //           `auto` did to learn the renderer's name before it was decided by platform); for scenario D
 // `chromium` is Playwright's headless shell: its WebGL is SwiftShader (software). `chromium-metal` is the full
 // Chromium build (channel chromium), whose WebGL is ANGLE on Metal (the GPU). `webkit` is Playwright WebKit.
+// `--background` turns on Settings > Terminal > Background with a gradient, or with a 2560 px picture drawn here.
 // Raw numbers go to raw/<label>-<engine>-<mode>.json. C2 is C run twice in the page, the second pass measured.
 //
 // C3 is C with 6 foreground colours instead of 200 (a real TUI's palette; C is the worst case for a glyph atlas).
@@ -44,6 +45,7 @@ const label = arg("label", "run");
 const runs = Number(arg("runs", "3"));
 const only = arg("only", "A,B,C,C2,C3,D").split(",");
 const mb = Number(arg("mb", "20"));
+const background = arg("background", "none");
 const PORT = Number(arg("port", process.env.OMHER_PORT || 5385));
 const MOCK = Number(arg("mock", process.env.OMHER_MOCK_PORT || 5386));
 
@@ -205,6 +207,7 @@ const pageBench = async ({ name, mb, rows120 }) => {
     doneInOrder: inOrder && order.length === chunks.length,
     renderer: eng.rendererInUse(),
     canvas: !!document.querySelector(".term-host canvas"),
+    background: document.documentElement.hasAttribute("data-term-backdrop"),
     bytes: chunks.reduce((n, c) => n + c.length, 0),
     bufferLines: term.buffer.active.length,
     echoN: echo.length,
@@ -231,7 +234,7 @@ const summary = (rs, key) => {
 
 async function openTerminal(page, mode) {
   await page.addInitScript(
-    ({ gpu, probe }) => {
+    ({ gpu, probe, background }) => {
       if (probe)
         document.addEventListener("DOMContentLoaded", () => {
           const gl = document.createElement("canvas").getContext("webgl2");
@@ -239,14 +242,25 @@ async function openTerminal(page, mode) {
           gl?.getExtension("WEBGL_lose_context")?.loseContext();
         });
       localStorage.setItem("omher.onboarded", "1");
+      localStorage.setItem("omher.roster", JSON.stringify(["kami", "friren", "default", "omh-tui"]));
       localStorage.removeItem("omher.sessions.recent");
       localStorage.removeItem("omher.sessions.open");
       localStorage.removeItem("omher.resume");
-      localStorage.setItem("omher.term", JSON.stringify({ gpu }));
+      const kind = background === "picture" ? "image" : background;
+      localStorage.setItem("omher.term", JSON.stringify({ gpu, ...(kind === "none" ? {} : { background: { kind, image: "0".repeat(32) } }) }));
+      if (kind === "image")
+        window.__omherPictureHost = {
+          async read() {
+            const c = new OffscreenCanvas(2560, 1440);
+            const x = c.getContext("2d");
+            for (let i = 0; i < 3000; i++) ((x.fillStyle = `hsl(${(i * 47) % 360} 70% ${20 + ((i * 13) % 60)}%)`), x.fillRect((i * 397) % 2560, (i * 211) % 1440, 90, 90));
+            return (await c.convertToBlob({ type: "image/jpeg", quality: 0.9 })).arrayBuffer();
+          },
+        };
       window.__omherPickFolder = "/Users/you/code/web-app";
       window.__omherMockAgents = ["claude", "codex", "omh"];
     },
-    { gpu: mode === "seam" ? "off" : mode === "probe" ? "auto" : mode, probe: mode === "probe" },
+    { gpu: mode === "seam" ? "off" : mode === "probe" ? "auto" : mode, probe: mode === "probe", background },
   );
   // the bench needs the xterm instance: record it where the session store makes it (same on every commit)
   await page.route("**/src/sessions/sessions.ts*", async (route) => {
@@ -263,11 +277,9 @@ async function openTerminal(page, mode) {
   await page.goto("/");
   await page.getByTestId("bot-kami").waitFor();
   await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-claude").click();
   await page.getByTestId("session-folder").click();
   await page.getByTestId("session-choose").click();
-  await page.getByTestId("session-way-terminal").click();
-  await page.getByTestId("session-go").click();
+  await page.getByTestId("session-agent-claude").click();
   await page.getByTestId("terminal").waitFor();
   // the banner, read from xterm's buffer (a GPU-drawn terminal has no text in the page)
   await page.waitForFunction(() => {
@@ -302,6 +314,7 @@ async function main() {
     measuredOn: "Playwright-driven browser against the vite dev server and the mock host (not the Tauri window)",
     mb,
     runs,
+    background,
   };
   const ctxOpts = { baseURL: `http://127.0.0.1:${PORT}`, viewport: { width: 1400, height: 1000 } };
   // one throw-away page per mode: vite transforms every module once, so the first load is not measured
