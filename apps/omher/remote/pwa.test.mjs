@@ -247,8 +247,6 @@ describe("harden-remote: page scripts", () => {
   });
 
   it("leaves other applications’ caches and a busy page alone during an update", () => {
-    const listeners = {};
-    const serviceWorker = { controller: {}, addEventListener: (name, f) => (listeners[name] = f) };
     const reload = vi.fn();
     const caches = { keys: vi.fn(async () => ["other"]), delete: vi.fn() };
     const win = {
@@ -257,10 +255,11 @@ describe("harden-remote: page scripts", () => {
     };
     const storage = new Map();
     const sessionStorage = { getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v) };
-    page(WIRE + "\n" + read("phone.js"), win, "https://omher.example/", {
-      caches, sessionStorage, navigator: { serviceWorker }, location: { href: "https://omher.example/", reload }, CustomEvent,
+    const { sockets } = page(WIRE + "\n" + read("phone.js"), win, "https://omher.example/", {
+      caches, sessionStorage, location: { href: "https://omher.example/", reload }, CustomEvent,
     });
-    listeners.controllerchange();
+    sockets.at(-1).onmessage({ data: JSON.stringify({ t: "host", up: true, gen: 1, build: "v2" }) });
+    expect(storage.get("omher.reloaded")).toBe("v2");
     expect(caches.keys).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
   });

@@ -97,29 +97,14 @@
       return false;
     }
   };
-  // One reload per deploy, whichever sign of it comes first. The relay names the build it serves (the
-  // web server's buildId covers this page and every script it carries, sw.js included), and a new
-  // deploy's service worker takes this page over; both claim the same once-per-tab mark. A page with no
-  // worker when it loaded is the first install's: its worker taking over changes nothing it runs.
+  // One reload per deploy. The relay names the build it serves (the web server's buildId covers this page and every
+  // script it carries, sw.js included) each time this page connects, and a deploy ends every connection. A new service
+  // worker taking the page over is no sign of it: a page just loaded from the new server sees that too.
   const reloadForBuild = (nextBuild) => {
     if (!nextBuild || !window.__OMHER_BUILD__ || nextBuild === window.__OMHER_BUILD__) return false;
     if (!claimReloadOnce("omher.reloaded", nextBuild)) return false;
     return reloadPage();
   };
-  try {
-    if (typeof navigator !== "undefined" && navigator.serviceWorker) {
-      const hadWorker = !!navigator.serviceWorker.controller;
-      let swReloading = false;
-      navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (swReloading || !hadWorker) return;
-        swReloading = true;
-        // Marked with this page's build: a page the relay already reloaded into the new build finds it
-        // claimed, and the page this reload brings is that build, which the relay then names as its own.
-        if (!claimReloadOnce("omher.reloaded", window.__OMHER_BUILD__ || "sw")) return;
-        reloadPage();
-      });
-    }
-  } catch {}
 
   const deliverMessage = (m) => {
     if (m.t === "host") {

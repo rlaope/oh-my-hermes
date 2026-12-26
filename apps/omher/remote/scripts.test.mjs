@@ -411,18 +411,7 @@ describe("reloading a phone's page for a deploy (NET-10)", () => {
       location: { href: "https://omher.example/", reload: () => reloads.push(build) },
     });
 
-  it("does not reload a page whose worker was installed for the first time while it was open", async () => {
-    const { port } = await relayAt(0, { buildId: "b1" });
-    const reloads = [];
-    const sw = worker(null);
-    page(port, "b1", sw, tab(), reloads);
-    await sleep(200);
-    sw.change(); // clients.claim() of the first worker
-    await sleep(50);
-    expect(reloads).toEqual([]);
-  });
-
-  it("reloads once per deploy when the relay names the new build first and the new worker takes over after", async () => {
+  it("reloads once per deploy, when the relay names the new build", async () => {
     const { port } = await relayAt(0, { buildId: "b2" });
     const reloads = [];
     const session = tab();
@@ -436,19 +425,16 @@ describe("reloading a phone's page for a deploy (NET-10)", () => {
     expect(reloads).toEqual(["b1"]);
   });
 
-  it("reloads once per deploy when the new worker takes over first", async () => {
-    const { port: oldPort } = await relayAt(0, { buildId: "b1" });
+  it("says nothing when a worker takes over a page that already runs the build the relay names", async () => {
+    // an installed omher opened after a deploy: the page comes from the new server, its old worker is replaced a moment later
+    const { port } = await relayAt(0, { buildId: "b2" });
     const reloads = [];
-    const session = tab();
     const sw = worker({});
-    page(oldPort, "b1", sw, session, reloads);
+    page(port, "b2", sw, tab(), reloads);
     await sleep(200);
     sw.change();
-    expect(await until(() => reloads.length === 1)).toBe(true);
-    const { port } = await relayAt(0, { buildId: "b2" });
-    page(port, "b2", worker({}), session, reloads);
-    await sleep(300);
-    expect(reloads).toEqual(["b1"]);
+    await sleep(50);
+    expect(reloads).toEqual([]);
   });
 });
 
