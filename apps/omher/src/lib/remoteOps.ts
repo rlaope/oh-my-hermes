@@ -75,6 +75,8 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "delegation.pause": ok("bot name and boolean pause flag"),
   "approval.respond": ok("a card's request id and the person's choice"),
   "clarify.respond": ok("the person's answers"),
+  "secure.ready": ok("no fields"),
+  "secure.respond": ok("what the person typed into a secure card of that server's bot (rule 121)"),
   "device.declare": ok("declares or withdraws this computer via local Tauri authority (rule 92, default off)"),
   "device.respond": ok("answers a pending device.* ask from the remote backend via local Tauri authority (rule 92)"),
   "folder.open": { send: "never", key: FOLDER, why: "cwd is a folder of this computer" },

@@ -78,6 +78,7 @@ export function soundFor(
   switch (ev.event) {
     case "approval.request":
     case "clarify.request":
+    case "secure.request":
       return ctx.open(ev.bot, ev.request_id) ? { sound: "chime", ask: ev.request_id } : null;
     case "turn.end":
       if (ev.outcome === "error") return { sound: "error" };

@@ -102,7 +102,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           bot={as}
           voice={bot}
           running={!!chat?.turn}
-          asking={selectAsks(s).some((a) => a.bot === key)}
+          asking={selectAsks(s).some((a) => a.bot === key && a.item.kind === "secure") ? "secure" : selectAsks(s).some((a) => a.bot === key)}
           // `$skill` and `/command` menus, as in the bot's main chat: they are the bot's, listed under its own name
           skills
           skillsOf={bot.name}
