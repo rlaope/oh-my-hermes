@@ -162,10 +162,11 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   background: var(--side);
   border-top: 1px solid var(--line);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding: 4px 0 calc(8px + env(safe-area-inset-bottom, 0px));
 }
-.ph-tabs button {
-  min-height: 52px;
+/* `.window` first: the narrow window's own button height is 32px */
+.window.phone .ph-tabs button {
+  min-height: 48px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -176,7 +177,7 @@
   color: var(--muted);
   font: 500 12px/1.3 var(--font);
 }
-.ph-tabs button[aria-current] {
+.window.phone .ph-tabs button[aria-current] {
   color: var(--accent);
 }
 .ph-tab-i {

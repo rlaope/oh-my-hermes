@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { askText, selectAsks, selectSidebarBots, useStore } from "../state/store";
+import { selectAsks, selectSidebarBots, useStore } from "../state/store";
 import { FaceMark, plain, preview } from "../sidebar/BotRow";
 import { SshMarker } from "../peers/SshMarker";
 import { Avatar } from "../ui";
@@ -7,6 +7,7 @@ import { shortTime } from "../app/time";
 import { t } from "../i18n";
 import { threadKey } from "../threads/types";
 import { ConnectionLine } from "./Connection";
+import { askLine } from "./NeedsList";
 import { openChat } from "./PhoneApp";
 
 /** Every bot of the computer's list: what it last said, whether it works, waits or has something unread. Rooms under it. */
@@ -30,6 +31,8 @@ export function BotList() {
           const threads = s.threads[b.name] ?? [];
           const waiting = asks.filter((a) => a.bot === b.name || threads.some((r) => a.bot === threadKey(b.name, r.thread)));
           const waits = waiting.length;
+          // the bridge connects a bot of this computer when its chat opens: it is not out of reach, only not started
+          const opens = b.status === "offline" && !b.host;
           const working = !!chat?.turn || threads.some((r) => r.running);
           const unread = s.unread[b.name] ?? 0;
           const state = [
@@ -51,7 +54,7 @@ export function BotList() {
                     {b.host && <SshMarker bot={b} testId="phone-ssh" />}
                     {!said.live && said.ts !== null && <span className="ph-time">{shortTime(said.ts)}</span>}
                   </span>
-                  <span className={`ph-l2${waits ? " needs" : ""}`}>{waits ? askText(waiting[0].item) : plain(said.text)}</span>
+                  <span className={`ph-l2${waits ? " needs" : ""}`}>{waits ? askLine(waiting[0].item) : opens ? t("phone.connectsOnOpen") : plain(said.text)}</span>
                 </span>
                 {state.length > 0 && <span className="sr">{state.join(", ")}</span>}
               </button>

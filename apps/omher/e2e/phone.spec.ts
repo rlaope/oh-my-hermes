@@ -102,7 +102,8 @@ async function fits(page: Page, where: string) {
         return n;
       };
       const wide = reach(-1, 0) + reach(1, 0) + 1, high = reach(0, -1) + reach(0, 1) + 1;
-      const clipped = cy < 24 || cy > innerHeight - 24;
+      const list = el.closest(".ph-scroll")?.getBoundingClientRect(); // a control half under its list's edge is reached by scrolling
+      const clipped = cy - 24 < (list?.top ?? 0) || cy + 24 > (list?.bottom ?? innerHeight);
       if (wide < 43 || (high < 43 && !clipped)) out.push(`${el.dataset.testid || el.className || el.textContent} ${wide}x${high} box ${Math.round(r.width)}x${Math.round(r.height)} at ${Math.round(r.left)},${Math.round(r.top)}`);
       if (!(el.getAttribute("aria-label") || el.textContent?.trim() || el.title || (el as HTMLInputElement).labels?.length || el.getAttribute("aria-labelledby"))) out.push(`no name: ${el.outerHTML.slice(0, 90)}`);
     }
@@ -229,13 +230,24 @@ test("the phone's Back leaves a thread, then the chat, then stays in omher's lis
 test("a phone with an older omher's saved state opens on the bot list and tells the computer nothing about its terminals", async ({ browser }) => {
   const row = { id: "s1", agent: "claude", cwd: "~/work", startedAt: 1, view: "terminal", open: "terminal", linkId: "abcdef2345", running: true };
   const resume = { v: 1, at: Date.now(), bot: "kami", view: "session", session: "s1", panelOpen: true, panelTab: "terminal", runsFull: false, runId: null, drafts: { kami: "half a thought" }, sessions: [row] };
-  const outbox = JSON.stringify([{ id: "1", text: "rm -rf build" }]);
-  const page = await open(browser, { path: "/?omherSession=abcdef2345", storage: { "omher.resume": JSON.stringify(resume), "omher.outbox.term": outbox } });
+  const typed = JSON.stringify([{ id: "1", session_id: "s1", text: "rm -rf build", created_at: 1 }, { id: "2", session_id: "s1", text: "export API_KEY=sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", created_at: 2 }]);
+  const said = JSON.stringify([{ id: "3", kind: "bot", target: "kami", text: "tell me later", createdAt: 3 }]);
+  const page = await open(browser, { path: "/?omherSession=abcdef2345", storage: { "omher.resume": JSON.stringify(resume), "omher.outbox.term": "1", "omher.term.queue.local.v1": typed, "omher.offline.outbox.v1": said } });
   await expect(page.getByTestId("phone-bot-kami")).toBeVisible();
   await expect(page.getByTestId("phone")).toHaveAttribute("data-view", "home");
   const kept = await page.evaluate(() => ({ resume: JSON.parse(localStorage.getItem("omher.resume") ?? "null"), url: location.search }));
   expect(kept.resume?.sessions ?? []).toEqual([]);
   expect(kept.url).toBe("");
+  // what waited to be typed to a terminal is gone from the phone; what waited for a bot stays
+  const stored = () => page.evaluate(() => new Promise<string>((done) => {
+    const r = indexedDB.open("omher.outbox", 1);
+    r.onsuccess = () => {
+      const q = r.result.transaction("queue").objectStore("queue").get("outbox");
+      q.onsuccess = () => { r.result.close(); done(JSON.stringify([q.result?.items ?? null, { ...localStorage }])); };
+    };
+  }));
+  await expect.poll(stored).toContain("tell me later");
+  expect(await stored()).not.toMatch(/rm -rf build|API_KEY|omher\.outbox\.term/);
   await page.getByTestId("phone-bot-kami").tap();
   await expect(page.getByTestId("composer")).toHaveText("half a thought");
   expect(await page.evaluate(() => (window as any).__refused)).toEqual([]);

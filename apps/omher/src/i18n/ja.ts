@@ -4480,6 +4480,7 @@ export const ja: Record<Key, string> = {
   "phone.working": "作業中",
   "phone.needsNone": "回答待ちの項目はありません。",
   "phone.noBots": "ボットがまだありません。コンピューターの omher で追加してください。",
+  "phone.connectsOnOpen": "開くと接続します",
   "phone.onComputer": "ターミナル、ボットの設定、アカウントはコンピューターの omher で扱います。",
   "phone.updateReady": "更新の準備ができました。作業を保存してから再読み込みしてください。",
   "pn.footShort": "読み取り専用 · {bot} が編集します",

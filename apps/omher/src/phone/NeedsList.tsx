@@ -1,9 +1,14 @@
-import { askText, chatTarget, selectAsks, useStore } from "../state/store";
+import { askText, chatTarget, selectAsks, useStore, type Ask } from "../state/store";
+import { plain } from "../sidebar/BotRow";
 import { Avatar } from "../ui";
 import { slots } from "../features";
 import { t } from "../i18n";
 import { ConnectionLine } from "./Connection";
 import { openChat } from "./PhoneApp";
+
+/** An ask as one plain line. A command keeps every character of its own; only the code marks around it go. */
+export const askLine = (item: Ask["item"]): string =>
+  item.kind === "approval" ? askText(item).replace(/`([\s\S]*)`/, "$1") : plain(askText(item));
 
 /** What the bots wait for the person to answer, oldest first: the same card as in the chat, answered here or there. */
 export function NeedsList() {
@@ -22,7 +27,7 @@ export function NeedsList() {
           const thread = to.session && (s.threads[to.bot] ?? []).find((r) => r.thread === to.session);
           return (
             <li key={`${a.bot} ${a.item.request_id}`} data-testid="phone-need">
-              <button type="button" className="ph-need-who" onClick={() => openChat(to.bot, to.session)} aria-label={`${who}: ${askText(a.item)}`}>
+              <button type="button" className="ph-need-who" onClick={() => openChat(to.bot, to.session)} aria-label={`${who}: ${askLine(a.item)}`}>
                 <Avatar bot={to.bot} size={26} />
                 <span className="ph-name">{who}</span>
                 {thread && <span className="ph-time">{thread.title || t("thread.untitled")}</span>}

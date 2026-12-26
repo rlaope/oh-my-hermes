@@ -4480,6 +4480,7 @@ export const zh: Record<Key, string> = {
   "phone.working": "工作中",
   "phone.needsNone": "没有等待你回答的内容。",
   "phone.noBots": "还没有机器人。请在电脑上的 omher 中添加。",
+  "phone.connectsOnOpen": "打开后会连接",
   "phone.onComputer": "终端、机器人设置和账户在电脑上的 omher 中管理。",
   "phone.updateReady": "更新已就绪。重新加载前请保存工作。",
   "pn.footShort": "只读 · 由 {bot} 修改",

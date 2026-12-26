@@ -4480,6 +4480,7 @@ export const ko: Record<Key, string> = {
   "phone.working": "작업 중",
   "phone.needsNone": "답을 기다리는 항목이 없어요.",
   "phone.noBots": "아직 봇이 없어요. 컴퓨터의 omher에서 추가해 주세요.",
+  "phone.connectsOnOpen": "열면 연결돼요",
   "phone.onComputer": "터미널, 봇 설정, 계정은 컴퓨터의 omher에 있어요.",
   "phone.updateReady": "업데이트가 준비됐어요. 새로고침하기 전에 작업을 저장하세요.",
   "pn.footShort": "읽기 전용 · {bot} 봇이 수정해요",

@@ -4485,6 +4485,7 @@ export const en = {
   "phone.working": "Working",
   "phone.needsNone": "Nothing is waiting for your answer.",
   "phone.noBots": "No bots yet. Add one in omher on the computer.",
+  "phone.connectsOnOpen": "Connects when you open it",
   "phone.onComputer": "Terminals, bot setup and accounts are in omher on the computer.",
   "phone.updateReady": "An update is ready. Save your work before reloading.",
   "pn.footShort": "Read only · {bot} makes changes",

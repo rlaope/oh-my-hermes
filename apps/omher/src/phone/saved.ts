@@ -2,6 +2,7 @@
 // open too; those stay on the computer and are no longer listed here. Nothing in this file talks to the computer, so
 // clearing the list closes nothing there.
 import { allDrafts, loadDrafts, onDraftChange, saveDraft } from "../app/drafts";
+import { dropTermOutbox } from "../chat/offlineOutbox";
 import { buildResume, parseResume, RESUME_KEY, type ResumeSnap } from "../app/resume";
 
 /** A saved state with every terminal taken out: the list, the one that was open, and what was typed to them. */
@@ -34,8 +35,10 @@ const putSaved = (snap: ResumeSnap | null) => {
   }
 };
 
-/** Before the store reads anything: an old state loses its terminals, one that cannot be read is dropped. */
+/** Before the store reads anything: an old state loses its terminals, one that cannot be read is dropped. Messages an
+ *  older omher kept on this phone for a terminal go too; nothing here could send or show them. */
 export function openSaved(): void {
+  void dropTermOutbox().catch(() => undefined);
   const snap = read();
   const next = snap && withoutTerminals(snap);
   putSaved(next);
