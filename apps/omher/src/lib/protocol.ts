@@ -1341,6 +1341,11 @@ export interface OpMap {
     params: { bot: string; request_id: string; answer?: string; answers?: ClarifyAnswers; session?: string };
     result: Record<string, never>;
   };
+  /** Keep one picked answer of an open ask before Submit (null: taken back). It never submits the ask. */
+  "clarify.save": {
+    params: { bot: string; request_id: string; question_id: string; answer: string | null; session?: string };
+    result: Record<string, never>;
+  };
   /** Rule 92: declare (or withdraw with mode "off" / null) this computer on Hermes v1.0.0 gateways. */
   "device.declare": {
     params: { bot?: string; device: DeviceDeclaration | null };
@@ -2332,6 +2337,12 @@ export type BridgeEvent =
       /** Set when the bot asks several questions at once (an interview); `question` is then the first. */
       questions?: ClarifyQuestion[];
       timeout_s?: number;
+      /** Seconds until Hermes stops waiting; absent when that is not known or there is no limit. */
+      left_s?: number;
+      /** `clarify.save` keeps picks of this ask. "timeout": the bot also gets them when time runs out; "submit": only on Submit. */
+      saves?: "timeout" | "submit";
+      /** Picks saved so far, when a chat is opened again. */
+      answers?: ClarifyAnswers;
     })
   /** Rule 121: Hermes asks the person for a login, a code, a manager's password, a skill's key or the sudo password. */
   | (EventBase & SecureAskFields & { event: "secure.request"; request_id: string })
