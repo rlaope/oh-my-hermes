@@ -131,6 +131,32 @@ test("after the time ran out the answers can still go, as a message and only on 
   await expect(page.getByTestId("bubble-user").last()).toContainText("the beta notes");
 });
 
+for (const width of [320, 390])
+  test(`a narrow window: the chat does not slide sideways and the model's name keeps to one line, ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.addInitScript(() => Object.assign(window, { __OMHER_RELAY__: 1 }));
+    await page.goto("/");
+    const bot = page.getByTestId("bot-kami");
+    await expect(bot).toHaveCount(1);
+    await page.evaluate(async () => (await import(/* @vite-ignore */ "/src/state/store.ts" as string)).getStore().actions.selectBot("kami"));
+    const timeline = page.getByTestId("timeline");
+    await expect(timeline.getByTestId("bubble-bot").first()).toBeVisible();
+    expect(await timeline.evaluate((e) => {
+      const box = e.closest(".thread") ?? e;
+      return box.scrollWidth - box.clientWidth;
+    })).toBeLessThanOrEqual(0);
+    const name = page.locator(".composer-bar .mp-l");
+    await expect(name).toHaveText("Opus 5.5");
+    expect(await name.evaluate((e) => [e.getClientRects().length, e.clientHeight < 24, e.scrollWidth <= e.clientWidth])).toEqual([1, true, true]);
+    if (process.env.QUESTION_SHOTS) {
+      const old = timeline.locator(".msg.a:has(.b > .msg-copy)").last();
+      await old.scrollIntoViewIfNeeded();
+      await old.hover();
+      await page.waitForTimeout(250); // the buttons fade in
+      await page.screenshot({ path: `${process.env.QUESTION_SHOTS}/narrow-${width}.png` });
+    }
+  });
+
 for (const theme of ["light", "dark"] as const)
   for (const [lang, width] of [["en", 1280], ["ko", 1280], ["ko", 320]] as const)
     test(`shots, ${theme} ${lang} ${width}`, async ({ page }) => {
