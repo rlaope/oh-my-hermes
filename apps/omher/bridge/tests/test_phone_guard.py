@@ -107,7 +107,22 @@ class PhoneBridgeGuardTests(unittest.TestCase):
         self.assertTrue(ws.sent[0]["ok"])
 
 
+def _stub_registry() -> SimpleNamespace:
+    """Hermes' command registry where Hermes is not installed (CI): the names decided here, with what it says of them."""
+    rows = [SimpleNamespace(name=n, args_hint=PhoneSlashWalk.READ.get(n, ""), cli_only=n == "clear", describe=lambda: "")
+            for n in {*PhoneSlashWalk.READ, *OUT}]
+    return SimpleNamespace(COMMAND_REGISTRY=rows, resolve_command=lambda name: next(
+        (r for r in rows if r.name == {"reset": "new"}.get(name, name)), None))
+
+
 class PhoneCase(BridgeCase):
+    def setUp(self):
+        if _registry() is None:
+            stub = _stub_registry()
+            patch = mock.patch.dict(sys.modules, {"hermes_cli": SimpleNamespace(commands=stub), "hermes_cli.commands": stub})
+            patch.start()
+            self.addCleanup(patch.stop)
+
     async def phone(self, env) -> Session:
         ws = await connect(env.url(), proxy=None, additional_headers={"X-Omher-Client": "phone"})
         self.addAsyncCleanup(ws.close)
@@ -186,11 +201,13 @@ class PhoneArguments(PhoneCase):
             await self.refused(s, "thread.create", bot="kami", cwd=str(env.home))
             self.assertEqual(c.find("session.create"), [])
             link = "omher://terminal/" + "a" * 10
+            for text in (f"see {link}", f"see {link.upper()}", f"/title {link}", f"/goal look at {link}"):
+                for op, more in (("chat.send", {}), ("chat.steer", {}), ("rooms.send", {"room_id": "r1"})):
+                    await self.refused(s, op, bot="kami", text=text, **more)
             status = {"title": "my secret title", "folder": "/private/work", "state": "waiting", "last_line": "hunter2"}
             with mock.patch.object(ob, "read_term_status", return_value=status) as read:
-                self.assertTrue((await s.req("chat.send", bot="kami", text=f"see {link}", phone=False))["ok"])
+                await self.refused(s, "chat.send", bot="kami", text=f"see {link}", phone=False)
                 read.assert_not_called()
-                self.assertNotIn("hunter2", c.find("prompt.submit")[-1]["text"])
                 d = await self.open(env)
                 self.assertTrue((await d.req("chat.send", bot="kami", text=f"see {link}"))["ok"])
                 self.assertIn("hunter2", c.find("prompt.submit")[-1]["text"])
@@ -268,7 +285,7 @@ class PhoneSlashWalk(PhoneCase):
     async def test_only_the_named_forms_pass(self):
         ok = {"/undo 3", "/new Trip to Rome", "/title Trip to Rome", "/deny all", "/deny not that folder",
               "/btw what is left?", "/goal status", "/goal SHOW", "/goal pause", "/goal clear"}
-        ok |= {f"/{n}" for n in ob.PHONE_SLASH}
+        ok |= {f"/{n}" for n in ob.PHONE_SLASH if n != "clear"}
         async with Env(("kami",)) as env:
             s = await self.phone(env)
             self.assertTrue((await s.req("chat.open", bot="kami"))["ok"])
@@ -276,6 +293,10 @@ class PhoneSlashWalk(PhoneCase):
                 p = {"op": "chat.send", "bot": "kami", "text": text}
                 await env.bridge._phone_frame(p)
                 self.assertEqual(p["text"], text)
+            for text, sent in (("/clear", "/new"), ("/reset", "/new"), ("/HELP", "/help"), ("/reset Rome", "/new Rome")):
+                p = {"op": "chat.send", "bot": "kami", "text": text}
+                await env.bridge._phone_frame(p)
+                self.assertEqual(p["text"], sent)  # the name every Hermes has, never an alias one may not have
             c = env.clients["kami"]
             n = len(c.find("prompt.submit"))
             words = {"--force", "--x y", "\u2014 y", "-v", "/yolo", "a\nb", "a\u2028b", "$tidy", "@file:x"}
@@ -329,12 +350,26 @@ class PhoneSlashWalk(PhoneCase):
 
     async def test_a_hermes_that_says_something_new_of_a_command_keeps_only_its_exact_forms(self):
         async with Env(("kami",)) as env:
-            rows = [{"name": "title", "hint": "[name | run <cmd>]"}, {"name": "goal", "hint": "[text]"}]
+            rows = [{"name": "title", "hint": "[name] | run <cmd>"}, {"name": "goal", "hint": "[text]"},
+                    {"name": "deny", "hint": "[all] [reason] | always"}, {"name": "new", "hint": "[name] [--here]"},
+                    {"name": "btw", "hint": "<question> | <file>"}]
             with mock.patch.object(ob, "read_commands", return_value=rows):
-                for text in ("/title Trip", "/goal tidy up", "/btw why?"):
+                for text in ("/title Trip", "/goal tidy up", "/btw why?", "/deny always", "/deny not that", "/new Trip",
+                             "/help", "/context"):  # the last two: a Hermes without them may have a quick command there
                     with self.assertRaises(ob.BridgeError, msg=text):
                         await env.bridge._phone_frame({"op": "chat.send", "bot": "kami", "text": text})
-                await env.bridge._phone_frame({"op": "chat.send", "bot": "kami", "text": "/goal status"})
+                for text in ("/goal status", "/title", "/deny all", "/new", "/clear"):
+                    await env.bridge._phone_frame({"op": "chat.send", "bot": "kami", "text": text})
+
+    async def test_a_goal_is_no_word_that_allows_a_command_for_good(self):
+        async with Env(("kami",)) as env:
+            for word in ("always", " Always ", "approve  always", "항상", "기억", "-- always", "\u2014 ALWAYS"):
+                with self.assertRaises(ob.BridgeError, msg=word) as e:
+                    await env.bridge._phone_frame({"op": "chat.send", "bot": "kami", "text": f"/goal {word}"})
+                self.assertEqual(e.exception.code, "forbidden")
+            p = {"op": "chat.send", "bot": "kami", "text": "/goal always tidy up"}
+            await env.bridge._phone_frame(p)
+            self.assertEqual(p["text"], "/goal -- always tidy up")
 
     async def test_nothing_a_phone_sends_is_read_as_a_command_later(self):
         turns = self.hermes("session_rules.turns")
@@ -466,8 +501,13 @@ class PhoneAndAnotherComputer(PhoneCase):
                 self.assertEqual(len(c.calls), n)
                 for op in sorted(ob.Bridge.PHONE_OPS):
                     await s.req(op, bot="mac:mini")
+                n = len(c.calls)
                 with mock.patch.object(ob, "read_commands", return_value=[{"name": "goal", "hint": "[text]"}]):
                     await self.refused(s, "chat.send", bot="mac:mini", text="/goal tidy up")  # its Hermes has no `--`
+                    await self.refused(s, "chat.send", bot="mac:mini", text="/context")  # and no such command
+                link = "omher://terminal/" + "a" * 10
+                await self.refused(s, "chat.send", bot="mac:mini", text=f"see {link}")
+                self.assertEqual(len(c.calls), n)
                 await s.req("chat.send", bot="mac:mini", text="/goal tidy up")
                 self.assertEqual(c.find("slash.exec")[-1]["command"], "goal -- tidy up")
                 self.assertTrue((await s.req("chat.send", bot="mac:mini", text="hello"))["ok"])

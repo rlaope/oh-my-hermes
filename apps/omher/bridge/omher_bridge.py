@@ -126,7 +126,7 @@ def is_slash_confirm_reply(text: str) -> bool:
 # The slash commands a message from a phone may start with, by Hermes' own names, each with the arguments it may have.
 # None is the default; `forms` (a pattern) are the exact ones besides none; `text` lets one line of the person's words
 # follow, and is what the bot's Hermes must say of the command's arguments for that (its `args_hint`): a Hermes that
-# says something else has forms nobody read yet, so only the exact ones are left. `not_text` are first words its handler
+# says something else has forms nobody read yet, so only the exact ones are left. One that has no such command gets none. `not_text` are first words its handler
 # takes as its own. A command, form or first word that is not here is refused, a later Hermes' too. Each handler was read
 # in Hermes 1.0.6 (a6a705983d); what the left-out ones do is in `tests/test_phone_guard.py`.
 PHONE_SLASH: dict[str, dict] = {
@@ -164,6 +164,10 @@ def always_words() -> set[str]:
                     words |= {" ".join(w.lower().split()) for w in t(key, lang=lang).split(",")}
         _ALWAYS_WORDS.update(words - {""})
     return _ALWAYS_WORDS
+
+
+def is_always_word(text: str) -> bool:
+    return " ".join(text.strip().lstrip("!").lower().split()) in always_words()
 
 
 def split_phone_note(text: str) -> str:
@@ -20461,14 +20465,15 @@ class Bridge:
         text = p.get("text")
         if op in ("chat.send", "chat.steer", "chat.command", "rooms.send") and isinstance(text, str):
             await self._phone_slash(p, text)
+            if "omher://terminal/" in text.lower():  # refused here: an older omher over SSH would read that terminal
+                raise BridgeError("forbidden", "A link to a terminal on the computer cannot be sent from a phone.")
             if reads_as_handoff(text):
                 raise BridgeError("forbidden", "This message reads as Hermes' own summary of a chat. Leave its first lines out.")
         if op == "chat.persistent":
             if p.get("action") not in ("input", "status", "pause", "stop", "leave"):
                 raise BridgeError("forbidden", "Persistent Mode is started and resumed on the computer.")
-        if op == "chat.send" and isinstance(text, str):
-            if " ".join(text.strip().lstrip("!").lower().split()) in always_words():
-                p["text"] = f"{text.rstrip()}\n\n{PHONE_NOTE}"
+        if op == "chat.send" and isinstance(text, str) and is_always_word(text):
+            p["text"] = f"{text.rstrip()}\n\n{PHONE_NOTE}"
 
     async def _phone_slash(self, p: dict, text: str) -> None:
         """Hold a message that starts with a slash command to `PHONE_SLASH`. Raises, or rewrites ``p["text"]``."""
@@ -20489,27 +20494,34 @@ class Bridge:
             return
         if p["op"] not in ("chat.send", "chat.command") or not text.lstrip().startswith("/"):
             raise refused  # a room or a running turn takes words; a command behind an attachment is no command to a person
+        if name == "clear":  # a terminal's name for it: Hermes answers `/new` in a chat
+            name = "new"
+        said = (await self._commands(bot)).get(name)
+        if said is None:
+            raise refused  # the bot's own Hermes, maybe an older one over SSH, may have a quick command of that name
         given = args.strip()
         # `/goal -- <text>` as typed: the words after it are held to the same rules
         args = re.sub(r"^(?:--|\u2014)[ \t]+", "", given) if name == "goal" else given
         # as Hermes reads a command's arguments: a long dash is `--`, and case does not count
         read = args.replace("\u2014", "--").replace("\u2013", "-").lower()
         if args == given and (not read or re.fullmatch(rule.get("forms", ""), read)):
+            p["text"] = f"/{name} {given}".rstrip()  # its registry name: an alias may be no command there
             return
         first = read.split()[0]
-        if ("text" not in rule or len(args.splitlines()) != 1 or first[0] in "-/!$@" or first in rule.get("not_text", ())
-                or rule["text"] not in await self._command_hint(bot, name)):
+        # a goal's words are safe wherever `--` is known; any other command must say exactly what it said when read
+        same = rule["text"] in said if name == "goal" else rule.get("text") == said
+        if (not same or len(args.splitlines()) != 1 or first[0] in "-/!$@" or first in rule.get("not_text", ())
+                or (name == "goal" and is_always_word(args))):  # a goal's words are also its first message
             raise BridgeError("forbidden", f"/{name} with these words is not available from a phone. Run it on the computer.")
-        if name == "goal":
-            p["text"] = f"/goal -- {args}"
+        p["text"] = f"/goal -- {args}" if name == "goal" else f"/{name} {args}"
 
-    async def _command_hint(self, bot, name: str) -> str:
-        """The arguments the bot's Hermes says *name* takes, here or on its own computer; "" when it does not say."""
+    async def _commands(self, bot) -> dict[str, str]:
+        """The commands the bot's Hermes has, here or on its own computer, and what it says each one takes."""
         if isinstance(bot, str) and ":" in bot:
             rows = (await self._peer_op({"op": "commands.list", "bot": bot}) or {}).get("commands")
         else:
             rows = await asyncio.to_thread(read_commands, self._bot(bot)["path"])
-        return next((str(r.get("hint") or "") for r in rows or [] if isinstance(r, dict) and r.get("name") == name), "")
+        return {str(r.get("name")): str(r.get("hint") or "") for r in rows or [] if isinstance(r, dict)}
 
     async def _skill_names(self, bot) -> set[str]:
         """The bot's skills, as `skills.list` answers them, here or on its own computer."""
@@ -22516,8 +22528,7 @@ class Bridge:
                 raise BridgeError("bad_request", "that session has no thread to reply in")
             text = f"{text.rstrip()}\n\n{reply_block(*ref)}"
         confirm_reply = (not command) and reply_to is None and not attachment_ids and is_slash_confirm_reply(text)
-        if (chat is None and not command and not confirm_reply and "omher://terminal/" in text
-                and p.get("phone") is not True):
+        if chat is None and not command and not confirm_reply and "omher://terminal/" in text:
             blocks = await asyncio.to_thread(term_link_blocks, text, self.omher_home)
             if blocks:
                 text = f"{text.rstrip()}\n\n{blocks}"

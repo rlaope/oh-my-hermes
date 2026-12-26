@@ -204,6 +204,22 @@ test("a computer's password has no field on a phone, and the page never says it 
   await page.context().close();
 });
 
+test("a folder chat's ask is answered in Needs you, and nothing there or in its notification opens the chat", async ({ browser }) => {
+  const page = await open(browser, { path: "/?omherBot=kami&omherFolder=f1" });
+  await expect(page.getByTestId("phone")).toHaveAttribute("data-view", "home");
+  await expect(page.getByTestId("phone-needs-none")).toBeVisible();
+  await mock("mock.emit", { held: true, events: [{ event: "approval.request", bot: "kami", session: "f1", request_id: "a7", title: "Run shell command", command: "ls", choices: ["once", "deny"] }] });
+  const card = page.getByTestId("phone-need");
+  await expect(card.getByText("ls", { exact: true })).toBeVisible();
+  await expect(card.locator("button.ph-need-who")).toHaveCount(0);
+  await card.locator(".ph-need-who").tap();
+  await expect(page.getByTestId("phone")).toHaveAttribute("data-view", "home");
+  await expect(card.getByRole("button", { name: "Allow once" })).toBeEnabled();
+  expect([...page.ops].filter((op) => op === "thread.open")).toEqual([]);
+  await shot(page, "folder-ask-mock");
+  await page.context().close();
+});
+
 test("a new phone lists every bot, and those the computer joins over SSH, without asking for any link itself", async ({ browser }) => {
   const page = await open(browser);
   const all = (await mock("bots.list")).bots.map((b: { name: string }) => `phone-bot-${b.name}`).sort();

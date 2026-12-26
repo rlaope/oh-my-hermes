@@ -34,7 +34,14 @@ const TABS: readonly { tab: Tab; label: "nav.bots" | "nd.tab" | "set.title"; pat
 export function openChat(bot: string, thread?: string | null): void {
   const { actions } = getStore();
   closeThreads();
-  void actions.selectBot(bot).then(() => (thread ? actions.openThread(bot, thread) : undefined));
+  void actions.selectBot(bot).then(async () => {
+    if (!thread) return;
+    const listed = () => (getStore().getState().threads[bot] ?? []).some((r) => r.thread === thread);
+    if (!listed()) await actions.loadThreads(bot).catch(() => {});
+    if (listed()) return actions.openThread(bot, thread);
+    actions.showHome();
+    showTab("needs"); // a chat in a folder on the computer (rule 113): what it asks is answered here
+  });
 }
 
 export function PhoneApp() {

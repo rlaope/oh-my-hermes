@@ -27,14 +27,22 @@ export function NeedsList() {
           const thread = to.session && (s.threads[to.bot] ?? []).find((r) => r.thread === to.session);
           return (
             <li key={`${a.bot} ${a.item.request_id}`} data-testid="phone-need">
-              <button type="button" className="ph-need-who" onClick={() => openChat(to.bot, to.session)} aria-label={`${who}: ${askLine(a.item)}`}>
-                <Avatar bot={to.bot} size={26} />
-                <span className="ph-name">{who}</span>
-                {thread && <span className="ph-time">{thread.title || t("thread.untitled")}</span>}
-                <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M9 5l7 7-7 7" />
-                </svg>
-              </button>
+              {to.session && !thread ? (
+                // a chat in a folder on the computer: a phone answers what it asks and does not open it (rule 113)
+                <div className="ph-need-who">
+                  <Avatar bot={to.bot} size={26} />
+                  <span className="ph-name">{who}</span>
+                </div>
+              ) : (
+                <button type="button" className="ph-need-who" onClick={() => openChat(to.bot, to.session)} aria-label={`${who}: ${askLine(a.item)}`}>
+                  <Avatar bot={to.bot} size={26} />
+                  <span className="ph-name">{who}</span>
+                  {thread && <span className="ph-time">{thread.title || t("thread.untitled")}</span>}
+                  <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 5l7 7-7 7" />
+                  </svg>
+                </button>
+              )}
               {Cards && <Cards bot={a.bot} item={a.item} />}
             </li>
           );
