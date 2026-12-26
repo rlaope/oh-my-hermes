@@ -46,6 +46,7 @@ from .installed_skills import skill_not_installed
 from .native_tools import NATIVE_TODO_TOOL, OMH_TODO_HELD_PLANS, native_tool_presence_clause
 from .spend_signals import SPEND_GATE_PHRASES, spend_request_phrases
 from .show_reel_cues import SHOW_REEL_PHRASES, show_reel_request_admitted, show_reel_request_phrases
+from .terminal_theme_cues import terminal_theme_hint_phrases
 from .code_review_cues import code_review_request_guard_applies, request_sentences
 from .command_verb import DIRECT_CODING_EDIT_VERBS, command_words, commanded_words, leads_with_code_edit
 from .text_fold import message_cache, routing_text_scope, _compact_cue_text, normalized_phrase as _fold_phrase
@@ -6315,6 +6316,7 @@ _ROUTE_HINT_PHRASE_READERS: dict[str, Callable[[str, list[str]], list[str]]] = {
     "show_reel_production": show_reel_request_phrases,
     "spend_gate": spend_request_phrases,
     "data_share_review": data_share_phrases_said,
+    "terminal_theme": terminal_theme_hint_phrases,
 }
 
 

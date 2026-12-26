@@ -27,6 +27,7 @@ from .localization import (
 )
 from .visual_qa_cues import contains_cue_phrase
 from ..plugin_bundle.omh.show_reel_cues import show_reel_request_admitted
+from ..plugin_bundle.omh.terminal_theme_cues import terminal_theme_korean_wish
 from ..plugin_bundle.omh.whole_request_cues import WHOLE_REQUEST_PHRASES, whole_request_skill
 from .missed_route import is_missed_route_feedback
 from .omh_help import is_omh_docs_question
@@ -741,8 +742,9 @@ _MOBILE_RELEASE_EXPLICIT_PHRASES = tuple(
 # `terminal-theme` holds back every token its phrases are built from, which left
 # "make my terminal feel like rainy Tokyo at night" tied with two skills that
 # take "make" and "terminal" as single words. The "terminal ..." phrases are
-# safe to boost because `EVERYDAY_SENSE_PHRASES` has already dropped this skill
-# when no word that makes or shows a look stands beside them.
+# safe to boost because `everyday_sense_phrase_unanchored` has already dropped
+# this skill when no word that makes or shows a look stands beside them, or when
+# the message asks for something else (`terminal_theme_other_sense`).
 _TERMINAL_THEME_EXPLICIT_PHRASES = tuple(
     normalized_phrase(phrase)
     for phrase in (
@@ -757,11 +759,8 @@ _TERMINAL_THEME_EXPLICIT_PHRASES = tuple(
         "make my terminal look like",
         "theme for my terminal",
         "theme my terminal",
-        "터미널 배경을",
-        "터미널 배경으로",
     )
 )
-_TERMINAL_THEME_KOREAN_MOOD_WORDS = frozenset(normalized_phrase(word) for word in ("느낌으로", "분위기로"))
 
 # `data-pipelines` holds back every everyday token its phrases are built from.
 # Listed are the phrases that name pipeline work. A bare "backfill",
@@ -6213,9 +6212,7 @@ def _heretic_explicit_match(normalized_query: str) -> bool:
 def _terminal_theme_explicit_match(normalized_query: str) -> bool:
     if any(_explicit_phrase_match(normalized_query, phrase) for phrase in _TERMINAL_THEME_EXPLICIT_PHRASES):
         return True
-    # Korean puts the mood between the terminal and the verb, so no fixed phrase holds the wish: "터미널을 ... 느낌으로".
-    words = set(normalized_query.split())
-    return normalized_phrase("터미널을") in words and bool(words & _TERMINAL_THEME_KOREAN_MOOD_WORDS)
+    return terminal_theme_korean_wish(normalized_query)
 
 
 def _bot_template_explicit_match(normalized_query: str) -> bool:
