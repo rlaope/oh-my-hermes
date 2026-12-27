@@ -255,7 +255,7 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
     if {**record, "updated_at": stored.get("updated_at")} == stored:
         return stored
     result = ("result", "participants", "evidence_refs")
-    if stored.get("observed") and record["observed"] and any(record[key] != stored.get(key) for key in result):
+    if stored.get("observed") and record["observed"] and any(record[key] != stored.get(key, record[key]) for key in result):
         raise ValueError(f"the run already has the result {stored['result']}; record --not-observed before another one")
     atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
     _append_record_event(
