@@ -54,7 +54,8 @@ Hermes** for live work. No prompts are queued offline or replayed after an ambig
 Select the gear next to the active profile to toggle **Snow effects** on the composer.
 The desktop ports the OMH palette, frost, typing ripples and send wave from omher's
 ComposerAura. Flakes pause outside the active window. Reduced motion disables the effect.
-The macOS icon uses a geometric H on a near-black background. Regenerate the tracked icon sizes
+The app icon joins the wordmark’s three-feather wings to a geometric H and uses its violet,
+pink and rose gradient on the desktop’s charcoal background. Regenerate the tracked icon sizes
 from `icon.svg` with `pnpm tauri icon icon.svg --output <temporary-directory>`, then
 copy the matching filenames into `src-tauri/icons/`.
 
