@@ -3214,9 +3214,10 @@ function reduceAction(state: AppState, a: Action): AppState {
         : state;
     case "chat.restored":
       return touchChat(state, a.bot, (c) => {
-        // what the person sent while the restore ran came after it, with all below
-        const sent = c.items.findIndex((i) => i.kind === "user" && i.id.startsWith("local-") && !a.before.some((b) => b.id === i.id));
-        return { ...c, restored: { at: a.now, shown: new Set(ofTurns(sent < 0 ? c.items : c.items.slice(0, sent))) } };
+        // what the person sent (or sent again) while the restore ran came after it, with all below
+        const [before, shown] = [new Set(ofTurns(a.before)), new Set(ofTurns(c.items))];
+        const sent = c.items.findIndex((i) => i.kind === "user" && i.id.startsWith("local-") && shown.has(i.id) && !before.has(i.id));
+        return { ...c, restored: { at: a.now, shown: sent < 0 ? shown : new Set(ofTurns(c.items.slice(0, sent))) } };
       });
     case "chat.opened":
       return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot)), openError: null }));

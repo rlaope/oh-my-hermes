@@ -19,6 +19,7 @@ const TURNS: Row[] = [
 async function started() {
   const left: Record<string, Row[]> = { main: TURNS, "t-1": TURNS };
   const reads: string[] = [];
+  let refused = 0; // that message is refused once
   let stays = 2; // the rows a restore leaves
   let emit!: (ev: BridgeEvent) => void;
   let restoring: Promise<void> | null = null; // a restore is answered only after this
@@ -26,7 +27,7 @@ async function started() {
   const opened = (of: string) => ({ messages: left[of], running: false, lost: [], model: "m", provider: "p", reasoning: "" });
   const bridge: BridgeLike = {
     connect: async () => {},
-    onStatus: () => () => {},
+    onStatus: (h) => (h("open"), () => {}),
     onAny: (h) => ((emit = h), () => {}),
     request: (async (op: string, params: Record<string, unknown> = {}) => {
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/tmp/demo" } };
@@ -41,7 +42,7 @@ async function started() {
         return res;
       }
       if (op === "chat.send") {
-        if (params.text === "never got there") throw { code: "gateway", message: "refused" };
+        if (params.text === "never got there" && !refused++) throw { code: "gateway", message: "refused" };
         return {};
       }
       if (op === "thread.list") return { threads: [{ thread: "t-1", title: "t-1", cwd: "", started_at: 1, running: false, needs: false, message_count: 4, last: 1 }] };
@@ -330,6 +331,27 @@ describe("a restored checkpoint", () => {
     await t.a.rollbackRestore("kami", "abc", { session: "t-1" });
     await tick();
     expect(t.chat("fold:kami:t-1").items).toEqual([]);
+  });
+
+  it("a refused message sent again stays, whether during the restore or before the read after it", async () => {
+    for (const during of [true, false]) {
+      const t = await started();
+      await t.a.send("never got there");
+      const id = t.chat("kami").items.at(-1)!.id;
+      const answer = during ? t.holdRestore() : () => {};
+      const go = t.holdRead();
+      const done = t.a.rollbackRestore("kami", "abc");
+      if (!during) await done;
+      await t.a.retryMessage("kami", id);
+      await tick();
+      expect(t.chat("kami").items.at(-1)).toMatchObject({ id, text: "never got there" });
+      expect(t.chat("kami").items.some((i) => i.kind === "user" && (i.held || i.error))).toBe(false);
+      answer();
+      await done;
+      go();
+      await tick();
+      expect(t.texts("kami")).toEqual(["first ask", "first answer", "never got there"]);
+    }
   });
 
   it("a restore that took nothing out reads nothing", async () => {
