@@ -7,6 +7,7 @@ state, the rows, and the stored record.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import shlex
@@ -1087,14 +1088,14 @@ class ContinuedHelperTests(unittest.TestCase):
     def test_a_helper_the_release_before_continued_does_not_pass_on_its_first_calls_result(self) -> None:
         """Up to 7.0.0 OMH kept the first call on a continued helper. Mutation: read what it says as the end of its last run."""
         moment = time.time()
-        for first in ({"delegation_id": "deleg-1"}, {"exit": {"exit_reason": "completed"}}):
-            with self.subTest(first=first), homes() as home:
+        for first, listed in itertools.product(({"delegation_id": "deleg-1"}, {"exit": {"exit_reason": "completed"}}), (True, False)):
+            with self.subTest(first=first, listed=listed), homes() as home:
                 with patch_modules(hermes_process(1000)):
                     parent = self._continued(home, "background", moment)
                     home.session("child-a", "m1", parent=parent)
                     home.rotate("child-a", "child-b", at=moment + 110)
                     stop(home, "child-b", "error", parent=parent, duration_ms=30_000, now=moment + 130)
-                continued_before_the_update(home, **first)
+                continued_before_the_update(home, listed=listed, **first)
                 home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, completed_at, result_json) VALUES ('deleg-1', ?, 'completed', ?, ?)",
                              (PARENT, moment + 90, json.dumps({"results": [{"task_index": 0, "status": "completed", "exit_reason": "completed", "subagent_id": "sa-a"}]})))
                 with patch_modules(hermes_process(1000)):
@@ -1104,14 +1105,15 @@ class ContinuedHelperTests(unittest.TestCase):
                 self.assertEqual((before.get("reason"), after.get("reason")), ("child_running", "child_reported_failure"))
 
     def test_a_call_the_release_before_bound_since_the_continuation_still_tells_how_it_ended(self) -> None:
-        """Up to 7.0.0 a helper whose first call could not be paired got its first call when it was continued. Mutation: drop that one too."""
+        """Up to 7.0.0 a helper whose first call could not be paired got its first call when it was continued. Mutations: drop that one too; or a binding whose call is no longer listed."""
         moment = time.time()
-        for ended, reason in ("max_iterations", "child_budget_exhausted"), ("completed", None):
-            with self.subTest(ended=ended), homes() as home, patch_modules(hermes_process(1000)):
+        for ended, listed, reason in (("max_iterations", True, "child_budget_exhausted"), ("completed", True, None),
+                                      ("max_iterations", False, "child_budget_exhausted"), ("completed", False, None)):
+            with self.subTest(ended=ended, listed=listed), homes() as home, patch_modules(hermes_process(1000)):
                 parent = self._continued(home, "background", moment)
                 path = ledger_path(home.omh, PARENT)
                 record = json.loads(path.read_text(encoding="utf-8"))
-                record["calls"] = record["calls"][1:]
+                record["calls"] = record["calls"][1:] if listed else []  # newer calls take its place
                 record["children"][0].pop("place")
                 record["children"][0]["stop"] = {"status": "completed", "observed_at": moment + 130, "duration_ms": 30_000}
                 path.write_text(json.dumps(record), encoding="utf-8")

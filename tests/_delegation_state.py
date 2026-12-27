@@ -180,8 +180,9 @@ def route(homes: Homes, category: str, model: str, effort: str, *, written_at: f
     )
 
 
-def continued_before_the_update(home, owner: str = PARENT, **first: object) -> None:
-    """The children a call continued, as the hooks up to 7.0.0 leave them: with what the call before said (``first``)."""
+def continued_before_the_update(home, owner: str = PARENT, *, listed: bool = True, **first: object) -> None:
+    """The children a call continued, as the hooks up to 7.0.0 leave them: with what the call before said (``first``).
+    That call is ``listed`` until 32 newer ones took its place."""
     from omh.plugin_bundle.omh.delegation_ledger import ledger_path
 
     path = ledger_path(home.omh, owner)
@@ -191,4 +192,8 @@ def continued_before_the_update(home, owner: str = PARENT, **first: object) -> N
             for key in ("place", "delegation_id", "task_index", "exit"):
                 child.pop(key, None)
             child.update({"call_id": "call-1", "task_index": 0, **first})
+            if listed:
+                record["calls"].insert(0, {"call_id": "call-1", "session_id": owner, "turn_id": "turn-3", "observed_at": child["resumed_at"] - 1,
+                                           "mode": "background" if "delegation_id" in first else "sync", "task_count": 1,
+                                           "delegation_ids": [first["delegation_id"]] if "delegation_id" in first else []})
     path.write_text(json.dumps(record), encoding="utf-8")
