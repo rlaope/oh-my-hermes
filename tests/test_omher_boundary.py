@@ -2168,6 +2168,15 @@ class TheOneInstaller(unittest.TestCase):
         self.assertIn(f"`{UNIX_RUN}`", doc)
         self.assertIn(f"`{WINDOWS_RUN}`", doc)
 
+    def test_the_programs_tests_make_are_in_test_builds_only(self) -> None:
+        # test_program.rs starts `sh` and `cp` to make a test's stand-ins; the app never holds or calls it
+        lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("#[cfg(all(test, unix))]\nmod test_program;\n", lib)
+        self.assertEqual(lib.count("test_program"), 1)
+        for path in sorted(SHELL_SRC.glob("*.rs")):
+            if path.name != "lib.rs":
+                self.assertNotIn("test_program", path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0].split("\nmod tests {", 1)[0], path.name)
+
     def test_only_three_places_in_the_shell_start_a_process(self) -> None:
         spawns = {}
         for path in sorted(SHELL_SRC.glob("*.rs")):

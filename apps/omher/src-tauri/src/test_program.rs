@@ -4,6 +4,8 @@
 //! descriptor and keeps it until its own program runs. Linux refuses to run a file that anyone still has open for
 //! writing ("Text file busy", ETXTBSY), also after the test closed it. So another process writes the file here: this
 //! one never has it open, and once that process is gone, nobody has.
+// In test builds only (lib.rs). tests/test_omher_boundary.py counts what stands above this mark as the app's own code.
+#[cfg(test)]
 use std::path::Path;
 use std::process::Command;
 
