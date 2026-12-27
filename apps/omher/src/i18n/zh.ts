@@ -403,7 +403,7 @@ export const zh: Record<Key, string> = {
   "set.terminal": "终端",
   "set.terminalAlias": "terminal shell console pty 终端 Shell 控制台",
   "set.connections": "连接",
-  "set.connectionsAlias": "connections status sign in login 连接 状态 登录 消息 应用 密钥 密码管理器 网站 密码 保险库 1password bitwarden 两步验证",
+  "set.connectionsAlias": "connections status sign in login 连接 状态 登录 消息 应用 api 模型密钥 密码管理器 网站 密码 保险库 1password bitwarden 两步验证",
   "cn.sub": "机器人和这台电脑已登录的服务。检查不会启动机器人。",
   "cn.search": "搜索服务",
   "cn.bot": "机器人",

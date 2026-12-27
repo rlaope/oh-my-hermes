@@ -405,7 +405,7 @@ export const en = {
   "set.terminal": "Terminal",
   "set.terminalAlias": "terminal shell console pty",
   "set.connections": "Connections",
-  "set.connectionsAlias": "status sign in login messenger slack discord telegram mcp app github gitlab key 1password bitwarden expired site password vault 2fa",
+  "set.connectionsAlias": "status sign in login messenger slack discord telegram mcp app github gitlab api model key 1password bitwarden expired site password vault 2fa",
   "cn.sub": "What your bots and this computer are signed in to. Checking never starts a bot.",
   "cn.search": "Search services",
   "cn.bot": "Bot",

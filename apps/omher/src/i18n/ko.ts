@@ -403,7 +403,7 @@ export const ko: Record<Key, string> = {
   "set.terminal": "터미널",
   "set.terminalAlias": "terminal console pty 터미널 셸 콘솔",
   "set.connections": "연결",
-  "set.connectionsAlias": "connections status sign in login 연결 상태 로그인 메신저 앱 슬랙 디스코드 깃허브 키 비밀번호 관리자 만료 사이트 아이디 보관함 1password bitwarden 2단계 인증",
+  "set.connectionsAlias": "connections status sign in login 연결 상태 로그인 메신저 앱 슬랙 디스코드 깃허브 api 모델 키 비밀번호 관리자 만료 사이트 아이디 보관함 1password bitwarden 2단계 인증",
   "cn.sub": "봇과 이 컴퓨터가 로그인한 서비스예요. 확인해도 봇을 켜지 않아요.",
   "cn.search": "서비스 검색",
   "cn.bot": "봇",

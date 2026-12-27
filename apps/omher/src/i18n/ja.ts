@@ -403,7 +403,7 @@ export const ja: Record<Key, string> = {
   "set.terminal": "ターミナル",
   "set.terminalAlias": "terminal shell console pty ターミナル シェル コンソール",
   "set.connections": "接続",
-  "set.connectionsAlias": "connections status sign in login 接続 状態 サインイン メッセンジャー アプリ キー パスワード管理 サイト ログイン パスワード 保管庫 1password bitwarden 2段階認証",
+  "set.connectionsAlias": "connections status sign in login 接続 状態 サインイン メッセンジャー アプリ api モデルのキー パスワード管理 サイト ログイン パスワード 保管庫 1password bitwarden 2段階認証",
   "cn.sub": "ボットとこのコンピューターがサインインしているサービスです。確認してもボットは起動しません。",
   "cn.search": "サービスを検索",
   "cn.bot": "ボット",
