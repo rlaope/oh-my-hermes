@@ -5164,7 +5164,7 @@ could not give the file back, nothing changes and the command says why.
 | `kanban.auto_decompose` | `false` | a worker's second question waits for you. With Hermes' default, `true`, Hermes plans such a task anew and runs it without your answer |
 | `delegation.oneshot_max_children` | `3` | a worker may start three helpers; Hermes' default is two |
 | `delegation.backend` | `omh` | the helper that reads a worker's change runs on another maker's model, where one is set up. Not written when `delegation.model` or `delegation.provider` names a model for your helpers |
-| `display.platforms.<chat>.tool_progress` and `.interim_assistant_messages` | `false`, for the chats where Hermes posts them: Discord, WhatsApp and Matrix both, Mattermost the first, Telegram and Slack the second | a chat gets the acknowledgement and the result, no tool lines. The terminal reads other settings and shows everything. Not written when you set `display.tool_progress` or `display.interim_assistant_messages` yourself, nor `tool_progress` for a chat you name in `display.tool_progress_overrides` |
+| `display.platforms.<chat>.tool_progress` and `.interim_assistant_messages` | `false`, for the chats where Hermes posts them: Discord, WhatsApp and Matrix both, Mattermost the first, Telegram and Slack the second | a chat gets the acknowledgement and the result, no tool lines. The terminal reads other settings and shows everything. Not written where OMH cannot edit your `display`, such as `display: {…}` on one line, nor when you set `display.tool_progress` or `display.interim_assistant_messages` yourself, nor `tool_progress` for a chat you name in `display.tool_progress_overrides` |
 
 Worth setting yourself:
 
