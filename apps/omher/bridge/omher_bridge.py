@@ -18078,6 +18078,9 @@ PEER_REFUSED = {
     "keys.models": "The keys of {label}'s bots are set in omher on {label} itself.",
     "keys.model_set": "The keys of {label}'s bots are set in omher on {label} itself.",
     "keys.model_remove": "The keys of {label}'s bots are set in omher on {label} itself.",
+    "apps.keys": "The keys of {label}'s bots are set in omher on {label} itself.",
+    "apps.add": "The apps of {label}'s bots are added in omher on {label} itself.",
+    "apps.key_set": "The keys of {label}'s bots are set in omher on {label} itself.",
 }
 
 
@@ -20051,6 +20054,132 @@ def run_keys_probe(profile_dir: Path, timeout: float) -> list[dict] | None:
     return rows if isinstance(rows, list) else None
 
 
+# ---------------------------------------------------------------- app keys (BOUNDARY rule 127)
+APP_KEY_OPS = frozenset({"apps.keys", "apps.add", "apps.key_set"})  # by name: the other apps.* ops get no page
+APP_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+
+# The apps of the bot in HERMES_HOME as its config.yaml has them, for `app_rows`. Hermes' own list fills ${NAME} in, so
+# an address there can hold a stored key: this reads the file, and prints of an address its scheme, host and port and a
+# hash. The third argument is the name of an app to be added, or "".
+APPS_PROBE = """
+import hashlib, json, os, re, sys
+from urllib.parse import urlsplit
+sys.path.insert(0, sys.argv[1])
+from hermes_cli import managed_scope
+from hermes_cli.config import env_write_refusal, load_env
+from hermes_cli.mcp_config import _env_key_for_server as env_key, _get_mcp_servers
+from tui_gateway.mcp_rpc_helpers import server_configs_with_sources
+import yaml
+salt, new = sys.argv[2], sys.argv[3]
+def read(folder):
+    try:
+        with open(os.path.join(folder, "config.yaml"), encoding="utf-8") as f:
+            said = yaml.safe_load(f)
+    except FileNotFoundError:
+        return {}
+    return said if isinstance(said, dict) else {}
+def refs(node):
+    if isinstance(node, dict):
+        return set().union(*(refs(x) for kv in node.items() for x in kv))
+    if isinstance(node, list):
+        return set().union(*(refs(x) for x in node))
+    return {w for x in re.findall(r"[$][{]([^}]*)[}]", node) for w in re.findall(r"[A-Za-z0-9_]+", x)} if isinstance(node, str) else set()
+own, managed = read(os.environ["HERMES_HOME"]), managed_scope.get_managed_dir()
+fixed = read(managed) if managed else {}
+def servers(config):
+    said = config.get("mcp_servers")
+    return {str(k): v for k, v in said.items()} if isinstance(said, dict) else {}
+mine, theirs = servers(own), servers(fixed)
+plugins = {str(k) for k, plugin in server_configs_with_sources(_get_mcp_servers())[1].items() if plugin}
+env = load_env()
+def var(name):
+    key = env_key(name)
+    others = {env_key(x) for x in (set(mine) | set(theirs) | plugins) - {name}}
+    rest = {**own, "mcp_servers": {k: v for k, v in mine.items() if k != name}}
+    return {"taken": key in others | refs(rest) | refs(fixed), "locked": env_write_refusal(key, "set") is not None}
+rows = []
+for name, x in mine.items():
+    x = x if isinstance(x, dict) else {}
+    url, heads = x.get("url"), x.get("headers")
+    row = {"name": name, "url": None, "odd": False, "hash": "", "program": not url and bool(x.get("command"))}
+    if isinstance(url, str) and url:
+        try:
+            u = urlsplit(url)
+            row["url"] = None if "@" in u.netloc or set(u.netloc) & set("${}") else u.scheme + "://" + u.netloc
+        except ValueError:
+            pass
+        row["odd"] = bool(set(url) & set("${}")) or re.search(r"[^!-~]|[\\\\]", url) is not None
+        row["hash"] = hashlib.sha256((salt + name + chr(0) + url).encode()).hexdigest()[:32]
+    heads = {str(k).lower(): v for k, v in heads.items()} if isinstance(heads, dict) else {} if not heads else {"?": ""}
+    bearer = heads.pop("authorization", None)
+    row["headers"] = bool(heads) or bearer is not None and not (isinstance(bearer, str) and bearer.lower().startswith("bearer "))
+    row["oauth"] = str(x.get("auth") or "").lower() == "oauth" or bool(x.get("oauth"))
+    at = refs(bearer)
+    row["saved"] = bearer is not None and all(env.get(k) or os.environ.get(k) for k in at)
+    row["managed"] = name in theirs or name in plugins
+    rows.append({**row, **var(name)})
+print("\\nOMHER-APPS " + json.dumps({"rows": rows, "new": {**var(new), "there": new in set(mine) | set(theirs) | plugins} if new else None}))
+"""
+
+
+def run_apps_probe(profile_dir: Path, salt: str, new: str, timeout: float) -> dict | None:
+    """What APPS_PROBE says, or None when it said nothing. Its other output is Hermes' own and is dropped."""
+    import hermes_cli
+    argv = [sys.executable, "-c", APPS_PROBE, str(Path(hermes_cli.__file__).resolve().parent.parent), salt, new]
+    code, output = _run_hermes_argv(argv, profile_dir, timeout)
+    line = next((x for x in reversed(output.splitlines()) if x.startswith("OMHER-APPS ")), "")
+    try:
+        said = json.loads(line.partition(" ")[2]) if code == 0 else None
+    except ValueError:
+        return None
+    return said if isinstance(said, dict) and isinstance(said.get("rows"), list) else None
+
+
+def app_address(text) -> dict | None:
+    """The address of an app as Hermes may have it: ``{url, origin, host, reads_as?}``, or None. Never one with `$`, `{`
+    or `}`: Hermes fills ${NAME} in when it connects, so it could send a stored key to whoever wrote the address. https,
+    or http on this computer; no sign-in in it; and no address that reaches a cloud machine's own settings, in any of the
+    number forms a resolver takes."""
+    import ipaddress
+    import socket
+    if not isinstance(text, str) or set(text) & set("${}\\"):
+        return None
+    text = text.strip()
+    site = login_site(text)
+    if site is None:
+        return None
+    parts = urlsplit(text if "://" in text else f"https://{text}")
+    rest = (parts.path or "") + (f"?{parts.query}" if parts.query else "")
+    if re.search(r"[^!-~]", rest):
+        return None
+    host = urlsplit(site["origin"]).hostname or ""
+    try:
+        at = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            at = ipaddress.ip_address(socket.inet_aton(host.rstrip(".")))
+        except OSError:
+            at = None
+    at = getattr(at, "ipv4_mapped", None) or at
+    if at is not None and (at.is_link_local or at.is_unspecified or at.is_multicast or at == ipaddress.ip_address("255.255.255.255")):
+        return None
+    return {**site, "url": site["origin"] + rest}
+
+
+def app_rows(said: list) -> list[dict]:
+    """The page's rows. ``why`` is empty when a key can be set here; else the reason, a fixed word."""
+    out = []
+    for r in said:
+        if not isinstance(r, dict) or not isinstance(r.get("name"), str) or not MCP_NAME.fullmatch(r["name"]):
+            continue
+        site = None if r.get("url") is None else app_address(r["url"])
+        why = ("program" if r.get("program") else "locked" if r.get("managed") or r.get("locked") else "address" if site is None or r.get("odd")
+               else "oauth" if r.get("oauth") else "headers" if r.get("headers") else "taken" if r.get("taken") else "")
+        out.append({"name": r["name"], "saved": r.get("saved") is True, "why": why, "seen": str(r.get("hash") or ""),
+                    "site": site and {k: site[k] for k in ("origin", "host", "reads_as") if k in site}})
+    return sorted(out, key=lambda x: x["name"].lower())
+
+
 def key_site(url) -> dict | None:
     """Where an address leads, without its path."""
     try:
@@ -20792,6 +20921,7 @@ class Bridge:
             "secure.hold": self.op_secure_hold,
             "keys.models": self.op_keys_models, "keys.model_set": self.op_keys_model_set,
             "keys.model_remove": self.op_keys_model_remove,
+            "apps.keys": self.op_apps_keys, "apps.add": self.op_apps_add, "apps.key_set": self.op_apps_key_set,
             "logins.list": self.op_logins_list, "logins.add": self.op_logins_add, "logins.update": self.op_logins_update,
             "logins.remove": self.op_logins_remove, "logins.used": self.op_logins_used, "managers.set": self.op_managers_set,
             "managers.unlock": self.op_managers_unlock, "managers.lock": self.op_managers_lock,
@@ -20911,6 +21041,8 @@ class Bridge:
         self._login_ids: dict[str, dict[str, str]] = {}  # bot -> the logins it listed, the only ids an edit may name -> site
         self._logins_busy: dict[tuple[str, str], asyncio.Task] = {}  # one list per bot, one unlock per bot and manager
         self.keys_probe = run_keys_probe
+        self.apps_probe = run_apps_probe
+        self._apps_salt = uuid.uuid4().hex  # a page compares an app's address by its hash with this, never by its text
         self._logins_locking: list[tuple[str, str]] = []  # the Locks on their way, so an unlock knows one overtook it
         self._auto_switched: dict[str, float] = {}  # CLI -> when a page last switched its account by itself
         self._limit_busy: dict[str, asyncio.Future] = {}  # bots whose `hermes config set agent.clarify_timeout` (rule 123) runs now
@@ -21275,7 +21407,7 @@ class Bridge:
                 out = await self.op_chat_persistent(frame, ws)
             elif frame["op"] == "runs.node_session_sub":
                 out = await self.op_runs_node_session_sub(frame, ws)
-            elif frame["op"].startswith(("secure.", "logins.", "managers.", "keys.")) and fn != self._peer_op:
+            elif (frame["op"].startswith(("secure.", "logins.", "managers.", "keys.")) or frame["op"] in APP_KEY_OPS) and fn != self._peer_op:
                 out = await fn(frame, ws)
             else:
                 out = await fn(frame)
@@ -24917,13 +25049,10 @@ class Bridge:
         """Hermes' `model.disconnect`, once: the provider's keys and its account sign-in leave the bot's own files."""
         return await self._key_change(self._login_conn(p, ws, secret=False), p, "model.disconnect")
 
-    async def _key_change(self, conn: Conn, p, method: str, **secret) -> dict:
-        """One change at a time for a bot. The provider and the addresses must be the ones the page showed. Whether
-        something was written is read off the bot's files, as an error of Hermes can come before or after its write."""
-        if (conn.name, "keys") in self._logins_busy:
-            raise BridgeError("busy", "Another key of this bot is being changed.")
-
-        def files(*names: str) -> list:
+    @staticmethod
+    async def _key_files(conn: Conn, *names: str) -> list:
+        """The time, inode and size of the bot's files, never what they say."""
+        def look() -> list:
             out = []
             for name in names:
                 try:
@@ -24932,6 +25061,13 @@ class Bridge:
                 except OSError:
                     out.append(None)
             return out
+        return await asyncio.to_thread(look)
+
+    async def _key_change(self, conn: Conn, p, method: str, **secret) -> dict:
+        """One change at a time for a bot. The provider and the addresses must be the ones the page showed. Whether
+        something was written is read off the bot's files, as an error of Hermes can come before or after its write."""
+        if (conn.name, "keys") in self._logins_busy:
+            raise BridgeError("busy", "Another key of this bot is being changed.")
 
         async def change() -> None:
             row = next((r for r in await self._keys_read(conn.bot) if r["id"] == p.get("provider")), None)
@@ -24942,17 +25078,104 @@ class Bridge:
             if row["locked"]:
                 raise BridgeError("locked", "This key is set by whoever manages this computer.")
             every = (".env", "auth.json", "config.yaml")
-            before = await asyncio.to_thread(files, *every)
+            before = await self._key_files(conn, *every)
             async with AsyncExitStack() as stack:
                 client = await self._own_client(stack, conn)
                 try:
                     await self._login_rpc(conn, method, KEYS_WRITE_TIMEOUT, client=client, scope={}, slug=row["id"], **secret)
                 except BridgeError as e:
-                    if e.code == "refused" and await asyncio.to_thread(files, *every) != before:
+                    if e.code == "refused" and await self._key_files(conn, *every) != before:
                         raise BridgeError("unknown", "It is not known whether it was done.") from None
                     raise
-            if secret and (await asyncio.to_thread(files, ".env"))[0] == before[0]:
+            if secret and await self._key_files(conn, ".env") == before[:1]:
                 raise BridgeError("refused", "Hermes wrote nothing.")  # it can answer yes to a write it left out
+        await asyncio.shield(self._login_once((conn.name, "keys"), change()))
+        return {}
+
+    # ------------------------------------------------------------ app keys (rule 127)
+
+    async def _apps_read(self, bot: dict, new: str = "") -> dict:
+        said = await asyncio.to_thread(self.apps_probe, Path(bot["path"]), self._apps_salt, new, KEYS_READ_TIMEOUT)
+        if said is None:
+            raise BridgeError("unread", "The bot's settings could not be read.")
+        return {"rows": app_rows(said["rows"]), "new": said.get("new") or {}}
+
+    async def op_apps_keys(self, p, ws) -> dict:
+        """The apps in the bot's own settings: where each leads, whether it has a key and why one cannot be set here. Never
+        a key, nor the path of an address, which can hold one. It needs no running bot."""
+        if self._is_phone_ws(ws):
+            raise BridgeError("forbidden", "This is done on your computer.")
+        bot = self._profile_bot(p)
+        return {"bot": bot["name"], "rows": (await self._apps_read(bot))["rows"]}
+
+    async def op_apps_add(self, p, ws) -> dict:
+        """Hermes' `mcp.servers.add`, once, with a name, an address and maybe a key: no preset, header, program or variable."""
+        conn = self._login_conn(p, ws, secret=True)
+        name, key, site = p.get("name"), p.get("key"), app_address(p.get("address"))
+        if not isinstance(name, str) or not APP_NAME.fullmatch(name):
+            raise BridgeError("bad_name", "A name has small letters, digits, - and _.")
+        if site is None:
+            raise BridgeError("bad_address", "This address cannot be used.")
+        if key is not None:
+            self._app_key(key)
+
+        async def check() -> None:
+            new = (await self._apps_read(conn.bot, name))["new"]
+            if new.get("there") is not False:
+                raise BridgeError("exists", "The bot has an app with this name.")
+            if new.get("taken") is not False:
+                raise BridgeError("name_taken", "Another setting uses the variable of this name.")
+            if key is not None and new.get("locked") is not False:
+                raise BridgeError("locked", "This key is set by whoever manages this computer.")
+        return await self._app_change(conn, check, "mcp.servers.add", key is not None, name=name, config={"url": site["url"]},
+                                      **({} if key is None else {"bearer_token": key}))
+
+    async def op_apps_key_set(self, p, ws) -> dict:
+        """Hermes' `mcp.servers.set_api_key`, once, for an app whose settings are still the ones the page showed."""
+        conn = self._login_conn(p, ws, secret=True)
+        name, key = p.get("name"), p.get("key")
+        self._app_key(key)
+
+        async def check() -> None:
+            row = next((r for r in (await self._apps_read(conn.bot))["rows"] if r["name"] == name), None)
+            if row is None:
+                raise BridgeError("not_found", "Read the list again.")
+            if row["why"] or not row["seen"] or p.get("seen") != row["seen"]:
+                raise BridgeError("changed", "The settings of this app changed.")
+        return await self._app_change(conn, check, "mcp.servers.set_api_key", True, name=name, value=key)
+
+    @staticmethod
+    def _app_key(key) -> None:
+        if not isinstance(key, str) or not MODEL_KEY.fullmatch(key) or key.lower() == "bearer":
+            raise BridgeError("bad_key", "A key has no spaces and only plain letters, digits and signs.")
+
+    async def _app_change(self, conn: Conn, check, method: str, keyed: bool, **fields) -> dict:
+        """One change at a time for a bot, keys and rule 41's runs together. What was written is read off the bot's files:
+        Hermes writes the key first and the app second, and answers yes also when it left the key out. Its answer is
+        dropped, as it repeats the address with every ${NAME} filled in."""
+        if (conn.name, "keys") in self._logins_busy or conn.name in self._apps_busy:
+            raise BridgeError("busy", "Another key or app of this bot is being changed.")
+
+        async def change() -> None:
+            try:
+                await check()
+                before = await self._key_files(conn, ".env", "config.yaml")
+                async with AsyncExitStack() as stack:
+                    client = await self._own_client(stack, conn)
+                    try:
+                        await self._login_rpc(conn, method, KEYS_WRITE_TIMEOUT, client=client, **fields)
+                    except BridgeError as e:
+                        now = await self._key_files(conn, ".env", "config.yaml")
+                        if e.code != "refused" or now == before:
+                            raise
+                        if method == "mcp.servers.add" and now[1] == before[1]:
+                            raise BridgeError("key_only", "The app was not added, but the key may have been written.") from None
+                        raise BridgeError("unknown", "It is not known whether it was done.") from None
+                if keyed and await self._key_files(conn, ".env") == before[:1]:
+                    raise BridgeError("no_key", "Hermes did not write the key.")
+            finally:
+                self._apps_busy.discard(conn.name)
+        self._apps_busy.add(conn.name)
         await asyncio.shield(self._login_once((conn.name, "keys"), change()))
         return {}
 
