@@ -551,6 +551,7 @@ export const ko: Record<Key, string> = {
   "vl.offline": "봇({bot})이 꺼져 있어요. 저장한 로그인을 보려면 켜 주세요. 이 페이지에서 켜지는 않아요.",
   "vl.reading": "저장한 로그인을 읽는 중이에요…",
   "vl.browser": "봇({bot})이 내 브라우저의 로그인도 함께 써요. 목록을 읽으면 Chrome이 열릴 수 있어요.",
+  "vl.kept": "입력한 내용은 남아 있어요. 목록을 읽으면 다시 열려요.",
   "vl.browserYes": "목록 읽기",
   "vl.none": "{bot}에 저장한 사이트 로그인이 없어요.",
   "vl.has2fa": "2단계 인증 키 있음",

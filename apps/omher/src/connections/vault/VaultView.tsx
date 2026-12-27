@@ -352,6 +352,12 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     void read();
   }, [mine, open, busy, data]);
 
+  // a form that cannot be opened before the person agrees to the read: the page says so, beside the button
+  const kept = !!mine?.form && !open && !!data?.needs_browser;
+  useEffect(() => {
+    if (kept) root.current?.querySelector<HTMLElement>("[data-testid=vl-browser-yes]")?.focus();
+  }, [kept]);
+
   // every way out of the page: not while a change runs, as its result finds the person anyway
   useEffect(() =>
     holdLeave((go) => {
@@ -543,7 +549,10 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
           <h3 className="st-gh">{t("vl.logins")}</h3>
           {data.needs_browser ? (
             <div className="st-grp svc-none" data-testid="vl-browser">
-              <p>{t("vl.browser", { bot: botName })}</p>
+              <p>
+                {t("vl.browser", { bot: botName })}
+                {kept && <span className="vl-kept" role="status" data-testid="vl-kept">{t("vl.kept")}</span>}
+              </p>
               <button
                 type="button"
                 className="st-btn"

@@ -124,6 +124,10 @@
 .vl .svc-none p {
   margin: 0 0 9px;
 }
+.vl .vl-kept {
+  display: block;
+  color: var(--ink);
+}
 .vl .st-grp > .svc-none {
   margin: 0;
 }
@@ -148,7 +152,11 @@
 .vl .acc-switch[aria-disabled="true"] {
   opacity: 0.6;
 }
-/* under the top bar: at the bottom it would lie over a chat's Send button */
+/* outside Settings, under the top bar: at the bottom it would lie over a chat's Send button. In Settings it is at the
+   bottom, clear of the page's own buttons, and the page can be scrolled out from under it */
+body:has(.vl-late) .svc {
+  padding-bottom: 180px;
+}
 .vl-lates {
   top: 56px;
   right: 16px;

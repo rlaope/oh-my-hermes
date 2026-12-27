@@ -553,6 +553,7 @@ export const en = {
   "vl.offline": "{bot} is off. Turn it on to see its saved logins; this page does not start it.",
   "vl.reading": "Reading the saved logins…",
   "vl.browser": "{bot} also uses the logins of your own browser. Reading the list can open Chrome.",
+  "vl.kept": "What you typed is kept. Read the list to open it again.",
   "vl.browserYes": "Read the list",
   "vl.none": "No site logins are saved for {bot}.",
   "vl.has2fa": "2FA key saved",

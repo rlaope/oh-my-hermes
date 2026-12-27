@@ -527,6 +527,24 @@ test("a late failure never holds the person where its form is not drawn: a bot t
   await page.getByTestId("vl-late-show").click();
   await expect(page.getByTestId("vl-browser")).toBeVisible();
   await expect(late).toHaveCount(1); // not dropped before its form is there
+  await expect(page.getByTestId("vl-kept")).toHaveText("What you typed is kept. Read the list to open it again.");
+  await expect(page.getByTestId("vl-browser-yes")).toBeFocused();
+  await page.getByTestId("vl-back").focus();
+  await page.getByTestId("vl-late-show").click(); // the view is there already
+  await expect(page.getByTestId("vl-browser-yes")).toBeFocused();
+  const hidden = () => page.getByTestId("vault-view").evaluate((view) =>
+    [...view.querySelectorAll<HTMLElement>("button")].filter((b) => {
+      b.scrollIntoView({ block: "center" });
+      const r = b.getBoundingClientRect();
+      return !b.contains(document.elementFromPoint(r.right - 4, r.top + r.height / 2)) || !b.contains(document.elementFromPoint(r.left + 4, r.top + r.height / 2));
+    }).map((b) => b.textContent || b.getAttribute("aria-label")));
+  const before = page.viewportSize()!;
+  for (const [width, height] of [[1024, 700], [1280, 720], [1440, 900], [1728, 1117]]) {
+    await page.setViewportSize({ width, height });
+    await expect(late).toBeInViewport({ ratio: 1 });
+    expect(await hidden(), `${width}x${height}`).toEqual([]); // the notice lies over no button
+  }
+  await page.setViewportSize(before);
   await page.getByTestId("settings-nav-general").click();
   await expect(page.getByTestId("vault-view")).toHaveCount(0);
   await page.getByTestId("vl-late-show").click();
