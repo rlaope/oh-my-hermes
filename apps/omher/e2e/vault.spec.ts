@@ -34,6 +34,7 @@ async function open(page: Page, set: object = {}, lang = "en"): Promise<string> 
   await mock("mock.vault", { bot, set });
   await page.addInitScript((l) => localStorage.setItem("omher.lang", l), lang);
   await page.goto("/");
+  await expect(page.getByTestId("bubble-user").first()).toBeVisible(); // the first chat, once open, takes the view
   await page.getByTestId("nav-settings").click();
   await page.getByTestId("settings-nav-connections").click();
   expect(await asked("logins.list")).toEqual([]); // the list of services alone reads no vault
