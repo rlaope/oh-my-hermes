@@ -9,6 +9,7 @@ that the message-level reads happen once per hint, and that reading them once ch
 
 from __future__ import annotations
 
+import time
 import unittest
 from unittest import mock
 
@@ -127,6 +128,22 @@ class DomainCueMessageReadOnceTest(unittest.TestCase):
             )
         )
 
+
+class RepeatedCharacters(unittest.TestCase):
+    def test_a_long_run_of_one_character_is_read_in_one_pass(self) -> None:
+        # a pattern that tries each place of a run took 15 seconds and more on these; one pass takes a tenth of one
+        for run in (" ", "\n", "\t", ",", ".", "。", "!", ":", "<", "(", "ㅋ", ". "):
+            for message in ("x{}y", "영상 {} 만들어줘", "dag ulw로 결제 모듈{}고쳐줘", "dag ulw fix the bug{}and tell me about the results"):
+                with self.subTest(run=run, message=message):
+                    began = time.perf_counter()
+                    awareness.awareness_route_hint_context(message.format(run * (60_000 // len(run))))
+                    self.assertLess(time.perf_counter() - began, 5)
+
+    def test_a_long_gap_changes_no_answer(self) -> None:
+        for message in ("dag ulw fix the bug and tell me about the results", "dag ulw로 결제 모듈 고쳐줘", "결제 모듈 고쳐줘 ㅎㅎ"):
+            head, tail = message.rsplit(" ", 1)
+            short, long = (awareness.awareness_route_hint_context(f"{head}{gap}{tail}") for gap in ("  ", " " * 400))
+            self.assertEqual(short, long)
 
 if __name__ == "__main__":
     unittest.main()

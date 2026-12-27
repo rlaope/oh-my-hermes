@@ -3,13 +3,16 @@ Linux Codex multi-pane shared-daemon disambiguation, and read-only vendor-verifi
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -377,6 +380,228 @@ class AgentsCatalogProbeTests(unittest.TestCase):
         self.assertFalse(r1["cached"])
         self.assertTrue(r2["cached"])
         self.assertFalse(r3["cached"])
+
+
+class _FakeProbeProc:
+    def __init__(self, output: bytes = b"0.74.1\r\n", returncode: int = 0) -> None:
+        self.stdout = io.BytesIO(output)
+        self._returncode = returncode
+
+    def wait(self) -> int:
+        return self._returncode
+
+    def kill(self) -> None:
+        return None
+
+
+class WindowsAgentShimTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _touch_bytes(self, path: Path, content: bytes = b"") -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return path
+
+    def test_windows_discovery_prefers_exe_cmd_bat_and_skips_extensionless_and_ps1(self) -> None:
+        npm_dir = self.home / "npm"
+        self._touch_bytes(npm_dir / "gemini", b"#!/bin/sh\necho posix\n")
+        self._touch_bytes(npm_dir / "gemini.ps1", b"Write-Output ps1\r\n")
+        gemini_cmd = self._touch_bytes(npm_dir / "gemini.cmd", b"@echo off\r\necho 0.74.1\r\n")
+        self.assertEqual(ob._discover_agent_bin("gemini", [npm_dir], windows=True), gemini_cmd)
+
+        # Precedence in same directory: .exe > .cmd > .bat
+        prec_dir = self.home / "prec"
+        bat = self._touch_bytes(prec_dir / "opencode.bat", b"@echo off\r\necho 1.0\r\n")
+        self.assertEqual(ob._discover_agent_bin("opencode", [prec_dir], windows=True), bat)
+        cmd = self._touch_bytes(prec_dir / "opencode.cmd", b"@echo off\r\necho 1.1\r\n")
+        self.assertEqual(ob._discover_agent_bin("opencode", [prec_dir], windows=True), cmd)
+        exe = self._touch_bytes(prec_dir / "opencode.exe", b"MZ")
+        self.assertEqual(ob._discover_agent_bin("opencode", [prec_dir], windows=True), exe)
+
+        # Missing all three returns None even when bare shim and .ps1 exist
+        bare_only = self.home / "bare_only"
+        self._touch_bytes(bare_only / "opencode", b"#!/bin/sh\n")
+        self._touch_bytes(bare_only / "opencode.ps1", b"Write-Output ps1\r\n")
+        self.assertIsNone(ob._discover_agent_bin("opencode", [bare_only], windows=True))
+
+        # Earlier directory's .cmd beats later directory's .exe (matches sessions.rs resolve)
+        early = self.home / "early"
+        late = self.home / "late"
+        early_cmd = self._touch_bytes(early / "codex.cmd", b"@echo off\r\n")
+        self._touch_bytes(late / "codex.exe", b"MZ")
+        self.assertEqual(ob._discover_agent_bin("codex", [early, late], windows=True), early_cmd)
+
+        # Invalid program names still return None
+        for bad in ("gemini.cmd", "gemini\n", "../gemini", ""):
+            self.assertIsNone(ob._discover_agent_bin(bad, [npm_dir], windows=True), bad)
+
+    def test_posix_discovery_keeps_bare_executable_only(self) -> None:
+        win_only = self.home / "win_only"
+        self._touch_bytes(win_only / "gemini.exe", b"MZ")
+        self._touch_bytes(win_only / "gemini.cmd", b"@echo off\r\n")
+        self.assertIsNone(ob._discover_agent_bin("gemini", [win_only], windows=False))
+
+        posix_dir = self.home / "posix"
+        bare = self._touch_bytes(posix_dir / "gemini", b"#!/bin/sh\necho ok\n")
+        if os.name != "nt":
+            bare.chmod(0o644)
+            self.assertIsNone(ob._discover_agent_bin("gemini", [posix_dir], windows=False))
+            bare.chmod(0o755)
+        self.assertEqual(ob._discover_agent_bin("gemini", [posix_dir], windows=False), bare)
+
+    def test_windows_cmd_uses_system_root_and_ignores_comspec(self) -> None:
+        self.assertEqual(
+            ob._windows_cmd({"SystemRoot": r"D:\Win", "COMSPEC": r"C:\evil\fake.exe"}),
+            r"D:\Win\System32\cmd.exe",
+        )
+        for bad_comspec in ("", "   ", "cmd.exe /c calc", r"C:\evil\fake.exe"):
+            self.assertEqual(
+                ob._windows_cmd({"SystemRoot": r"D:\Win", "COMSPEC": bad_comspec}),
+                r"D:\Win\System32\cmd.exe",
+                bad_comspec,
+            )
+        for bad_root in (None, "", "Windows", r".\evil", r"\Windows", r"\\attacker\share", "C:Windows"):
+            env = {} if bad_root is None else {"SystemRoot": bad_root}
+            self.assertEqual(ob._windows_cmd(env), r"C:\Windows\System32\cmd.exe", repr(bad_root))
+        self.assertEqual(
+            ob._windows_cmd({"windir": r"D:\Win"}),
+            r"D:\Win\System32\cmd.exe",
+        )
+
+    def test_windows_cmd_path_arg_escaping_and_refusals(self) -> None:
+        self.assertEqual(
+            ob._windows_cmd_path_arg(r"C:\Users\k\AppData\Roaming\npm\gemini.cmd"),
+            r"C:\Users\k\AppData\Roaming\npm\gemini.cmd",
+        )
+        self.assertEqual(
+            ob._windows_cmd_path_arg(r"C:\Users\Demo User\npm\gemini.cmd"),
+            r"C:\Users\Demo User\npm\gemini.cmd",
+        )
+        self.assertEqual(
+            ob._windows_cmd_path_arg(r"C:\Users\A&B\npm\gemini.cmd"),
+            r"C:\Users\A^&B\npm\gemini.cmd",
+        )
+        self.assertEqual(
+            ob._windows_cmd_path_arg(r"C:\x^y\a|b\(1)\<c>@\gemini.cmd"),
+            r"C:\x^^y\a^|b\^(1^)\^<c^>^@\gemini.cmd",
+        )
+        self.assertEqual(
+            ob._windows_cmd_path_arg(r"C:\Users\a;b\c,d\e=f\gemini.cmd"),
+            r"C:\Users\a^;b\c^,d\e^=f\gemini.cmd",
+        )
+        for bad in (
+            "",
+            r"C:\Users\A & B\npm\gemini.cmd",
+            r"C:\Program Files (x86)\npm\gemini.cmd",
+            r"C:\a | b\gemini.cmd",
+            r"C:\a ^ b\gemini.cmd",
+            r"C:\%PATH%\gemini.cmd",
+            r"C:\a\b%c\gemini.cmd",
+            r"C:\Users\a!PATH!b\gemini.cmd",
+            r'C:\Users\a"b\gemini.cmd',
+            "C:\\Users\\a\nb\\gemini.cmd",
+            "C:\\Users\\a\rb\\gemini.cmd",
+            "C:\\Users\\a\x00b\\gemini.cmd",
+            "C:\\Users\\a\tb\\gemini.cmd",
+        ):
+            self.assertIsNone(ob._windows_cmd_path_arg(bad), repr(bad))
+
+    def test_probe_agent_version_wraps_cmd_and_bat_safely_on_windows(self) -> None:
+        base_env = {"SystemRoot": r"C:\Windows", "COMSPEC": ""}
+        for shim, expected_arg in (
+            (r"C:\Users\k\AppData\Roaming\npm\gemini.cmd", r"C:\Users\k\AppData\Roaming\npm\gemini.cmd"),
+            (r"C:\Users\k\AppData\Roaming\npm\GEMINI.CMD", r"C:\Users\k\AppData\Roaming\npm\GEMINI.CMD"),
+            (r"C:\Users\k\AppData\Roaming\npm\opencode.bat", r"C:\Users\k\AppData\Roaming\npm\opencode.bat"),
+            (r"C:\Users\A&B\npm\gemini.cmd", r"C:\Users\A^&B\npm\gemini.cmd"),
+            (r"C:\Users\Demo User\npm\gemini.cmd", r"C:\Users\Demo User\npm\gemini.cmd"),
+        ):
+            with mock.patch.dict(ob.os.environ, base_env, clear=True), \
+                    mock.patch.object(ob.subprocess, "Popen", return_value=_FakeProbeProc()) as popen:
+                status, detail = ob._probe_agent_version("gemini", Path(shim), windows=True)
+            self.assertEqual((status, detail), ("installed", "0.74.1"), shim)
+            popen.assert_called_once()
+            self.assertEqual(
+                popen.call_args.args[0],
+                [r"C:\Windows\System32\cmd.exe", "/d", "/c", expected_arg, "--version"],
+            )
+            self.assertIs(popen.call_args.kwargs["shell"], False)
+            self.assertIs(popen.call_args.kwargs["stdin"], subprocess.DEVNULL)
+            self.assertIs(popen.call_args.kwargs["stderr"], subprocess.DEVNULL)
+
+        for unsafe in (
+            r"C:\Users\A & B\npm\gemini.cmd",
+            r"C:\%PATH%\gemini.cmd",
+            r"C:\Users\a!VAR!b\gemini.cmd",
+            r'C:\Users\a"b\gemini.cmd',
+            "C:\\Users\\a\nb\\gemini.bat",
+            r"C:\Users\demo\AppData\Local\Temp\tmp-long-temp-directory-name-for-truncation\A & echo PWNED\gemini.cmd",
+        ):
+            with mock.patch.dict(ob.os.environ, base_env, clear=True), \
+                    mock.patch.object(ob.subprocess, "Popen") as popen:
+                status, detail = ob._probe_agent_version("gemini", Path(unsafe), windows=True)
+            self.assertEqual(status, "error", repr(unsafe))
+            self.assertIn("unsafe path", detail)
+            self.assertNotIn("PWNED", detail)
+            self.assertNotIn("tmp-long-temp-directory-name-for-truncation", detail)
+            popen.assert_not_called()
+
+        exe = r"C:\Users\A & B\opencode.exe"
+        with mock.patch.dict(ob.os.environ, base_env, clear=True), \
+                mock.patch.object(ob.subprocess, "Popen", return_value=_FakeProbeProc(b"1.19.6\r\n")) as popen:
+            status, detail = ob._probe_agent_version("opencode", Path(exe), windows=True)
+        self.assertEqual((status, detail), ("installed", "1.19.6"))
+        self.assertEqual(popen.call_args.args[0], [exe, "--version"])
+        self.assertIs(popen.call_args.kwargs["shell"], False)
+
+        # Non-Windows invokes even a .cmd path directly without cmd.exe
+        posix_cmd = Path("/tmp/npm/gemini.cmd")
+        with mock.patch.object(ob.subprocess, "Popen", return_value=_FakeProbeProc(b"0.74.1\n")) as popen:
+            status, detail = ob._probe_agent_version("gemini", posix_cmd, windows=False)
+        self.assertEqual((status, detail), ("installed", "0.74.1"))
+        self.assertEqual(popen.call_args.args[0], [str(posix_cmd), "--version"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows cmd.exe shim execution")
+    def test_windows_live_catalog_and_cmd_shim_execution(self) -> None:
+        npm_dir = self.home / "npm"
+        self._touch_bytes(npm_dir / "gemini", b"#!/bin/sh\necho wrong\n")
+        self._touch_bytes(npm_dir / "gemini.ps1", b"Write-Output wrong\r\n")
+        gemini_cmd = self._touch_bytes(npm_dir / "gemini.cmd", b"@echo off\r\necho 0.74.1\r\n")
+        self._touch_bytes(npm_dir / "opencode", b"#!/bin/sh\necho wrong\n")
+        opencode_cmd = self._touch_bytes(npm_dir / "opencode.cmd", b"@echo off\r\necho 1.19.6\r\n")
+
+        env = {"PATH": str(npm_dir), "SystemRoot": os.environ.get("SystemRoot", r"C:\Windows")}
+        res = ob.probe_agents_catalog(home=self.home, environ=env)
+        by_id = {a["id"]: a for a in res["agents"]}
+        self.assertEqual(by_id["gemini"]["status"], "installed")
+        self.assertEqual(by_id["gemini"]["version"], "0.74.1")
+        self.assertEqual(Path(by_id["gemini"]["path"]), gemini_cmd)
+        self.assertEqual(by_id["opencode"]["status"], "installed")
+        self.assertEqual(by_id["opencode"]["version"], "1.19.6")
+        self.assertEqual(Path(by_id["opencode"]["path"]), opencode_cmd)
+
+        for rel, agent_id, version in (
+            (Path("Demo User") / "npm" / "gemini.cmd", "gemini", "0.74.1"),
+            (Path("A&B") / "npm" / "gemini.cmd", "gemini", "0.74.1"),
+            (Path("a;b") / "npm" / "gemini.cmd", "gemini", "0.74.1"),
+            (Path("batbin") / "opencode.bat", "opencode", "1.19.6"),
+        ):
+            shim = self._touch_bytes(self.home / rel, f"@echo off\r\necho {version}\r\n".encode("ascii"))
+            status, detail = ob._probe_agent_version(agent_id, shim)
+            self.assertEqual((status, detail), ("installed", version), str(rel))
+
+        unsafe_shim = self._touch_bytes(
+            self.home / "A & echo PWNED" / "gemini.cmd",
+            b"@echo off\r\necho PWNED\r\n",
+        )
+        status, detail = ob._probe_agent_version("gemini", unsafe_shim)
+        self.assertEqual(status, "error")
+        self.assertIn("unsafe path", detail)
+        self.assertNotIn("PWNED", detail)
 
 
 if __name__ == "__main__":

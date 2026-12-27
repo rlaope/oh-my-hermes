@@ -3697,12 +3697,35 @@ export function queueReady(state: AppState, bot: string): string | null {
 
 /** The drafts to save before a reload or quit, with every chat's held messages (and unknown steers) put back in
  *  its box in queue order, above what was typed there: nothing typed is lost (files are not kept, only the text). */
-export function heldDrafts(state: AppState, drafts: Record<string, string>): Record<string, string> {
+export function heldDrafts(
+  state: AppState,
+  drafts: Record<string, string>,
+  pending: Record<string, readonly SavedHeldItem[]> = {},
+): Record<string, string> {
   const out = { ...drafts };
-  for (const [key, c] of Object.entries(state.chats)) {
-    const byId = new Map(c.items.flatMap((i) => (i.kind === "user" ? [[i.id, i] as const] : [])));
-    const waiting = [...new Set([...(c.queue ?? []), ...c.items.filter((i) => i.kind === "user" && (i.steerUnknown || i.steerPending || i.error)).map((i) => i.id)])];
-    const texts = waiting.map((id) => byId.get(id)?.text?.trim() ?? "").filter(Boolean);
+  const keys = new Set([...Object.keys(pending), ...Object.keys(state.chats)]);
+  for (const key of keys) {
+    // Non-file items still waiting in pendingRestoredQueues were stripped from drafts at boot
+    // by stripSavedHeldFromDrafts and have not yet moved into state.chats[key].queue.
+    // File-bearing items stay in drafts directly and must not be prepended again.
+    const pendingTexts = (pending[key] ?? [])
+      .filter((item) => !item.files?.length)
+      .map((item) => item.text.trim())
+      .filter(Boolean);
+    const c = state.chats[key];
+    const liveTexts = c
+      ? (() => {
+          const byId = new Map(c.items.flatMap((i) => (i.kind === "user" ? [[i.id, i] as const] : [])));
+          const waiting = [
+            ...new Set([
+              ...(c.queue ?? []),
+              ...c.items.filter((i) => i.kind === "user" && (i.steerUnknown || i.steerPending || i.error)).map((i) => i.id),
+            ]),
+          ];
+          return waiting.map((id) => byId.get(id)?.text?.trim() ?? "").filter(Boolean);
+        })()
+      : [];
+    const texts = [...pendingTexts, ...liveTexts];
     if (!texts.length) continue;
     const typed = out[key]?.trim();
     out[key] = [...texts, ...(typed ? [typed] : [])].join("\n");
@@ -4354,7 +4377,7 @@ export interface Actions {
   retryThreads(bot: string): Promise<void>;
   /** A new, empty thread under `bot`, opened in the main column (the composer takes focus). Optional `cwd` starts
    *  the thread in that Space's folder. */
-  newThread(bot: string, opts?: { cwd?: string; title?: string }): Promise<string | null>;
+  newThread(bot: string, opts?: { cwd?: string; title?: string; projectId?: string }): Promise<string | null>;
   /** Re-home an existing recorded thread to `cwd` through Hermes' own `session.mutate` (`workspace`). */
   moveThread(bot: string, thread: string, cwd: string): Promise<void>;
   /** `./thread <text>`: a new thread under `bot`, opened, with `first` sent as its first message (it names the
@@ -4475,6 +4498,10 @@ export type BridgeLike = Pick<BridgeClient, "connect" | "request" | "onAny" | "o
 export interface Store {
   /** Settles once init has put back what was saved before a restart (or found nothing to put back). */
   resumed: Promise<void>;
+  /** Saved held-queue items still waiting for their chat/thread to open after a reload. */
+  pendingHeld(): Record<string, readonly SavedHeldItem[]>;
+  /** Saved open thread for the initially selected bot while its uncached thread.list is still pending. */
+  pendingThread(): string | null;
   getState(): AppState;
   /** State plus actions, one stable object per state version (for useSyncExternalStore). */
   getSnapshot(): AppState & Actions;
@@ -4623,6 +4650,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // Creating a thread requests navigation now, before the bridge answers. Explicit
   // selections (even a click back into the same chat) and later creates supersede it.
   let navigation = 0;
+  let pendingThreadRestore: { bot: string; thread: string; nav: number } | null = null;
   const approvalOf = (chat: string, requestId: string) =>
     state.chats[chat]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === requestId);
 
@@ -5363,13 +5391,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     setRoster([...(roster ?? []), ...seed.filter((n) => !roster?.includes(n))]);
   };
 
-  const selectBot = async (bot: string, keepView = false, restoring = false) => {
+  const selectBot = async (bot: string, keepView = false, restoring = false, threadJob?: Promise<void>) => {
     // the open chat always has its row: a bot opened from Needs you, an @mention or Settings joins the list
     if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
     dispatch({ type: "select", bot, keepView, restoring });
     if (!keepView) markWatchSeen(bot); // behind another page nobody has seen it: its unread stays
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
-    if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
+    if (threadJob) jobs.push(threadJob);
+    else if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
     if (!state.chats[bot]?.loaded || state.chats[bot]?.openError) jobs.push(readChat(bot).catch(fail));
     await Promise.all(jobs);
   };
@@ -5389,14 +5418,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const was = new Map(state.bots.map((b) => [b.name, b.status]));
       const r = await bridge.request("bots.list", {});
       const from = state.bots.find((b) => b.name === state.selectedBot)?.host;
+      const firstBots = !state.botsRead;
       dispatch({ type: "bots", bots: withOpen(r.bots, removed) });
-      ensureRoster();
-      // the open bot is gone (deleted, or its computer was removed): its chat closes to Home, never to another bot's chat, which
-      // would take the words being typed. Any other view stays.
-      const gone = state.selectedBot;
-      const next = gone && !state.bots.some((b) => b.name === gone) ? (selectSidebarBots(state)[0] ?? state.bots[0]) : undefined;
-      if (next && state.ui.view === "chat") dispatch({ type: "ui.home", computerGone: from && from.peer === removed ? from.label : undefined });
-      if (next && !phonePage()) void selectBot(next.name, true); // a phone's list has no bot selected behind it
+      const saved = firstBots && !opts.startAtHome ? opts.resume?.() : null;
+      const back = saved ? forBots(saved, r.bots.map((b) => b.name)) : null;
+      ensureRoster(back?.bot ?? null);
+      const picked = selectMissingBot(firstBots, back?.bot ?? null, from && from.peer === removed ? from.label : undefined);
       // a reconnect whose bots.list failed left chats unread (stale): read them now, so their held rows go out
       const names = new Set(r.bots.map((b) => b.name));
       // a computer attached since, or whose link just went down (rule 45): its bots' platforms now, not at the next
@@ -5415,9 +5442,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         else staleThreads.add(t.bot);
       }
       const missingThreads = selectSidebarBots(state)
-        .filter((b) => online(b) && !threadsListed.has(b.name) && !staleThreads.has(b.name) && !threadsInFlight.has(b.name))
+        .filter((b) => online(b) && !threadsListed.has(b.name) && !staleThreads.has(b.name) && !threadsInFlight.has(b.name) && b.name !== picked?.bot)
         .map((b) => b.name);
       await Promise.allSettled([
+        ...(picked ? [picked.job] : []),
         ...stale.map(readChat),
         ...[...staleThreads].map(rereadThreads),
         ...missingThreads.map(loadThreads),
@@ -5432,36 +5460,75 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
   };
 
+  /** No bot is selected yet (the first bots.list failed or was empty), or the open one is gone: the first listed bot takes
+   *  its place. An open chat of a gone bot closes to Home, never to that bot's chat, which would take the words being
+   *  typed; any other view, and an open board, stays. `removed` is the computer it was on, when that was removed. */
+  function selectMissingBot(firstBots: boolean, resumeBot: string | null = null, removed?: string): { bot: string; job: Promise<void> } | null {
+    const cur = state.selectedBot;
+    if (cur && state.bots.some((b) => b.name === cur)) return null;
+    if (!cur && opts.startAtHome) return null;
+    if (cur && state.ui.view === "chat" && !state.ui.kanbanBoard) dispatch({ type: "ui.home", computerGone: removed });
+    if (cur && phonePage()) return null; // a phone's list has no bot selected behind it
+    const listed = selectSidebarBots(state).map((b) => b.name);
+    const next =
+      (resumeBot && listed.includes(resumeBot) ? resumeBot : undefined) ??
+      listed[0] ??
+      state.bots.find((b) => b.is_default)?.name ??
+      state.bots[0]?.name;
+    if (!next) return null;
+    return {
+      bot: next,
+      job: selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard),
+    };
+  }
+
   /** After a reconnect: events were missed, so re-read the lists and every loaded chat, and ask the bots outside
    *  the list again for the prompts that may have arrived meanwhile. */
   const resync = async () => {
     for (const k of Object.keys(modelsLoadedAt)) delete modelsLoadedAt[k];
-    let bots: Bot[];
+    const helloJob = !state.hello
+      ? bridge.request("hello", {}).then((hello) => dispatch({ type: "hello", hello }), () => {})
+      : null;
+    let firstBots = false;
+    let back: ReturnType<typeof forBots> | null = null;
+    let names: Set<string>; // not a bot kept by `withOpen`: the bridge cannot read its chat yet
     try {
-      bots = (await bridge.request("bots.list", {})).bots;
-      dispatch({ type: "bots", bots: withOpen(bots) });
-      ensureRoster();
+      const r = await bridge.request("bots.list", {});
+      firstBots = !state.botsRead;
+      names = new Set(r.bots.map((b) => b.name));
+      dispatch({ type: "bots", bots: withOpen(r.bots) });
+      const saved = firstBots && !opts.startAtHome ? opts.resume?.() : null;
+      back = saved ? forBots(saved, r.bots.map((b) => b.name)) : null;
+      ensureRoster(back?.bot ?? null);
     } catch (e) {
       return fail(e);
     }
-    const names = new Set(bots.map((b) => b.name)); // not a bot kept by `withOpen`: the bridge cannot read its chat yet
+    const picked = selectMissingBot(firstBots, back?.bot ?? null);
     const loaded = Object.entries(state.chats).filter(([n, c]) => c.loaded && names.has(n)).map(([n]) => n);
+    const firstSidebarOpens = firstBots
+      ? selectSidebarBots(state)
+          .filter((b) => b.name !== picked?.bot && online(b) && !state.chats[b.name]?.loaded)
+          .map((b) => b.name)
+      : [];
     const threaded = new Set(Object.keys(state.threads).filter((n) => names.has(n)));
     for (const b of selectSidebarBots(state)) {
       if (online(b)) threaded.add(b.name);
     }
     if (state.selectedBot && names.has(state.selectedBot)) threaded.add(state.selectedBot);
+    if (picked && threadsInFlight.has(picked.bot) && !loadedThreads(picked.bot).length) threaded.delete(picked.bot);
     const herBots = Object.entries(state.herSession)
       .filter(([b, sid]) => names.has(b) && state.chats[folderKey(b, sid)]?.loaded)
       .map(([b]) => b);
     await Promise.allSettled([
+      ...(helloJob ? [helloJob] : []),
+      ...(picked ? [picked.job] : []),
       // through readChat: a chat the quiet watch is already reading is not read twice
       ...loaded.map(readChat),
+      ...firstSidebarOpens.map(readChat),
       ...[...threaded].map(rereadThreads),
       ...herBots.map((b) => actions.openHer(b)),
       ...peekUnlisted(),
-      loadElsewhere(),
-      loadRoutines(),
+      ...(picked ? [] : [loadElsewhere(), loadRoutines()]),
       loadAutomations(),
       loadPlatforms(),
     ]);
@@ -5729,7 +5796,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // `title` (a task's) names the thread until Hermes gives it one.
   // `pending`: the row and its chat show at the press, marked starting (send held), while thread.create is out (a bot
   // whose gateway is not running yet takes ~10 s to answer); the reply swaps the real row into its place.
-  const createThread = async (bot: string, title?: string, pending = false, cwd?: string): Promise<string | null> => {
+  const createThread = async (bot: string, title?: string, pending = false, cwd?: string, projectId?: string): Promise<string | null> => {
     const intent = ++navigation;
     const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
     const temp = `pending-${key}`;
@@ -5755,14 +5822,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ...(title === undefined ? {} : { title }),
         ...(cwd ? { cwd } : {}),
       };
-      const r = await threadReq("thread.create", reqParams);
+      const r = projectId === undefined
+        ? await threadReq("thread.create", reqParams)
+        : await threadReq("thread.project", { bot, key, project_id: projectId, ...(title === undefined ? {} : { title }) });
       const { model, provider, reasoning, reasoning_wire, reasoning_levels, ...row } = r;
       const real = { ...row, cwd: row.cwd || cwd || "", ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 };
       if (pending) {
         moveTyped(threadKey(bot, row.thread)); // before the swap: the chat's box starts with its draft
         dispatch({ type: "thread.swap", bot, from: temp, row: real });
       } else dispatch({ type: "thread.upsert", bot, row: real });
-      if (cwd) void loadProjects(bot);
+      if (cwd || projectId !== undefined) void loadProjects(bot);
       const ck = threadRoute(bot, row.thread);
       dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
       if (intent === navigation) dispatch({ type: "ui.thread", bot, thread: row.thread });
@@ -6136,7 +6205,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
-        const loading = first ? selectBot(first, false, true) : Promise.resolve();
+        const threadJob = first && !threadsListed.has(first) && !threadsInFlight.has(first) ? loadThreads(first) : undefined;
+        const loading = first ? selectBot(first, false, true, threadJob) : Promise.resolve();
         // Restore a cached selection now. Its first listing opens it if it is still selected.
         const thread = !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
         const has = () => !!thread && !!first && (state.threads[first] ?? []).some((r) => r.thread === thread);
@@ -6148,9 +6218,27 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           const session = SESSIONS_ENTRY ? back.session : null;
           dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } });
         } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session });
-        await loading;
-        if (!cachedSelection && thread && first && has() && state.selectedBot === first && state.ui.view === "chat" && !state.ui.thread)
-          await actions.openThread(first, thread);
+        if (!cachedSelection && thread && first) pendingThreadRestore = { bot: first, thread, nav: navigation };
+        // Saved store state (bots, roster, selected bot, cached threads, panel, session, pending held queues,
+        // and any pending uncached thread) is back now: let resume saving and startup consumers proceed without
+        // waiting on every bot's first gateway read.
+        markResumed();
+        const firstDone = Promise.allSettled([
+          loading,
+          (threadJob ?? Promise.resolve()).then(async () => {
+            const want = pendingThreadRestore;
+            if (!want) return;
+            if (navigation !== want.nav) {
+              pendingThreadRestore = null;
+              return;
+            }
+            if (threadsListed.has(want.bot)) {
+              if (has() && state.selectedBot === want.bot && state.ui.view === "chat" && !state.ui.thread)
+                await actions.openThread(want.bot, want.thread);
+              pendingThreadRestore = null;
+            }
+          }),
+        ]);
         // Load the other listed chats too, so the sidebar can show previews and unread counts. A profile outside
         // the list is not opened as a chat (that would make its Bot Chat, and list it): it is only asked for the
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
@@ -6163,6 +6251,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (b.name !== first && pendingRestoredQueues.has(b.name)) toOpen.add(b.name);
         }
         await Promise.allSettled([
+          firstDone,
           ...[...toOpen].map(readChat),
           // every listed sidebar bot, not only `online` ones: at cold boot (bridge without --eager) bots.list
           // reports offline until attached on demand; thread.list attaches and loads threads, and if a bot is
@@ -6174,6 +6263,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           ...selectUnlisted(state).map((b) => peekAsks(b.name)),
         ]);
       } catch (e) {
+        pendingThreadRestore = null;
         fail(e);
       }
       markResumed();
@@ -6300,6 +6390,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         await bridge.request("chat.interrupt", { bot });
       } catch (e) {
         fail(e);
+        dispatch({ type: "system.note", bot, text: tr("chat.stopFailed", { error: errText(e) }), now: now() });
       }
     },
     async respondApproval(requestId, choice, bot) {
@@ -6799,10 +6890,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     newThread(bot, opts) {
       // one press = one thread: a second press while the create is out reuses it (a fresh key would make a second thread)
-      const dedupeKey = opts?.cwd ? `${bot}\u0000${opts.cwd}` : bot;
+      const dedupeKey = JSON.stringify([bot, opts?.cwd, opts?.projectId]);
       const out = newThreads.get(dedupeKey);
       if (out) return out;
-      const made = createThread(bot, opts?.title, true, opts?.cwd).finally(() => newThreads.delete(dedupeKey));
+      const made = createThread(bot, opts?.title, true, opts?.cwd, opts?.projectId).finally(() => newThreads.delete(dedupeKey));
       newThreads.set(dedupeKey, made);
       return made;
     },
@@ -7122,6 +7213,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
 
   return {
     resumed,
+    pendingHeld() {
+      const out: Record<string, readonly SavedHeldItem[]> = {};
+      for (const [key, items] of pendingRestoredQueues) {
+        if (items.length && !threadGone(key)) out[key] = items;
+      }
+      return out;
+    },
+    pendingThread: () =>
+      pendingThreadRestore &&
+      navigation === pendingThreadRestore.nav &&
+      state.selectedBot === pendingThreadRestore.bot &&
+      state.ui.view === "chat" &&
+      !state.ui.thread
+        ? pendingThreadRestore.thread
+        : null,
     getState: () => state,
     getSnapshot: () => (snapshot ??= { ...state, ...actions }),
     subscribe(fn) {

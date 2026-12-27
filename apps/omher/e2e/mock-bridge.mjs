@@ -2029,6 +2029,13 @@ const OPS = {
     const m = models[b.name];
     return { session: was[0], stored, cwd, model: m.model, provider: m.provider, reasoning: m.reasoning, messages: [], running: false };
   },
+  "thread.project": (p) => {
+    const b = needBot(p);
+    const entry = botProjects[b.name];
+    const project = entry?.supported && entry.projects.find((x) => x.id === p.project_id && !x.is_auto);
+    if (b.host || "cwd" in p || !project?.path) throw new OpError("bad_request", "project unavailable");
+    return OPS["thread.create"]({ bot: b.name, key: p.key, cwd: project.path });
+  },
   "thread.create": (p) => {
     const rule = threadCreateRule;
     if (rule && (rule.delay_ms || rule.line)) {

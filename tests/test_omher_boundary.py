@@ -5639,12 +5639,14 @@ class TasksReadOnly(unittest.TestCase):
         self.assertNotIn("bridge.request", page)
         store = (UI_SRC / "state" / "store.ts").read_text(encoding="utf-8")
         start = store.split("async startTaskThread(", 1)[1].split("\n    },\n", 1)[0]
-        # the task's thread starts through the store's one createThread (the + press's), its only request thread.create
+        # the task's thread starts through the store's one createThread (the + press's), without a project id it uses thread.create
         self.assertEqual(re.findall(r'(threadReq|bridge\.request)\("([a-z.]+)"', start), [])
         self.assertIn("const thread = await createThread(bot, title);", start)
         self.assertIn("await actions.threadSend(bot, thread, text);", start)
         create = store.split("const createThread = async (", 1)[1].split("\n  };\n", 1)[0]
-        self.assertEqual(re.findall(r'(threadReq|bridge\.request)\("([a-z.]+)"', create), [("threadReq", "thread.create")])
+        self.assertEqual(re.findall(r'(threadReq|bridge\.request)\("([a-z.]+)"', create), [
+            ("threadReq", "thread.create"), ("threadReq", "thread.project")])
+        self.assertIn('projectId === undefined\n        ? await threadReq("thread.create", reqParams)', create)
         host = (UI_SRC / "tasks" / "host.ts").read_text(encoding="utf-8")
         self.assertEqual(sorted(set(re.findall(r'invoke<[^>]+>\("([a-z_]+)"', host))), ["gh_accounts", "gh_dash", "tasks_list", "tasks_me", "tasks_remote", "tasks_status", "tasks_view"])
 
@@ -7666,7 +7668,7 @@ class RemoteOnlyMode(unittest.TestCase):
         self.assertIn("export const REMOTE_OPS: Record<PageOp, OpRule> = {", ops)
         for op, rule in (("folder.open", "never"), ("folder.resume", "never"), ("chat.attach", "never"), ("cli.title", "never")):
             self.assertIn(f'"{op}": {{ send: "{rule}"', ops)
-        for op, field in (("bots.set_avatar", "data"), ("runs.cli", "cwd"), ("thread.create", "cwd")):
+        for op, field in (("bots.set_avatar", "data"), ("runs.cli", "cwd"), ("thread.create", "cwd"), ("thread.project", "cwd")):
             self.assertIn(f'"{op}": {{ send: "without", field: "{field}"', ops)
         # the page writes to a bridge socket in one place only (lib/bridge.ts); rule 99's opt-in GPT-Live WebRTC
         # DataChannel (`oai-events` in chat/voice/voiceLive.ts) is the sole other `.send(JSON.stringify(` call and is
@@ -10905,6 +10907,11 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             "Moving a thread (`thread.move`, triggered only by an explicit person action \"Move to project…\") calls Hermes' own `session.mutate` with the `workspace` operation strictly on a recorded thread of that bot",
         ):
             self.assertIn(_flat(snippet), text)
+        self.assertIn("Remote-only New thread sends `thread.project` with the selected bot's project ID, never a path.", text)
+        self.assertIn('"thread.project": self.op_thread_create', self.src)
+        for name in ("PEER_FORWARD", "PHONE_OPS", "GUARDED_READ_OPS"):
+            allowed = re.search(name + r" = frozenset\(\{(.*?)\}\)", self.src, re.S).group(1)
+            self.assertNotIn('"thread.project"', allowed)
         self.assertIn('"projects.list"', self.src)
         self.assertIn('"thread.move"', self.src)
         move_body = ast.unparse(self.fns["op_thread_move"])
@@ -10912,7 +10919,9 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn("self._mutate_session(conn, chat.runtime_id, chat, 'workspace', {'cwd': cwd})", move_body)
         self.assertNotIn('"session.workspace.move"', self.src)  # Hermes' gateway refuses it
         resolve_body = ast.unparse(self.fns["_resolve_bot_project_cwd"])
+        self.assertIn("an unknown or ambiguous name leaves the default folder unchanged", text)
         self.assertIn("conn.projects", resolve_body)
+        self.assertIn("len(matches) != 1", resolve_body)
         self.assertIn("os.path.isdir", resolve_body)
 
     def test_rule_85_discord_emoji_sync_is_explicit_only(self) -> None:
