@@ -20394,7 +20394,8 @@ class Bridge:
             "skills.list": self.op_skills_list, "commands.list": self.op_commands_list, "links.places": self.op_links_places, "tasks.linear": self.op_tasks_linear,
             "folder.open": self.op_folder_open, "folder.close": self.op_folder_close,
             "folder.resume": self.op_folder_resume,
-            "thread.create": self.op_thread_create, "thread.list": self.op_thread_list,
+            "thread.create": self.op_thread_create, "thread.project": self.op_thread_create,
+            "thread.list": self.op_thread_list,
             "thread.open": self.op_thread_open, "thread.remove": self.op_thread_remove,
             "thread.move": self.op_thread_move, "thread.prs": self.op_thread_prs,
             "projects.list": self.op_projects_list,
@@ -24534,6 +24535,10 @@ class Bridge:
         gateway answers a create whose title an open session already has with THAT session, so creating under the
         name would put a new thread into an old one."""
         title, cwd, key = p.get("title"), p.get("cwd"), p.get("key")
+        by_project = p.get("op") == "thread.project"
+        pid = p.get("project_id")
+        if by_project and ("cwd" in p or not isinstance(pid, str) or not pid.strip()):
+            raise BridgeError("bad_request", "choose a registered project by id only")
         if title is not None and (not isinstance(title, str) or not title.strip()):
             raise BridgeError("bad_request", "title must be text")
         if cwd is not None and (not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd)):
@@ -24543,6 +24548,13 @@ class Bridge:
         conn = await self._conn(p.get("bot"))
         name = _one_line(title, THREAD_TITLE * 2) if title else ""
         async with conn.thread_create_lock:
+            # A distinct op: an older bridge would silently ignore a new field on thread.create.
+            if by_project:
+                _, projects, _ = await self._fetch_bot_projects(conn)
+                matches = [proj for proj in projects if proj["id"] == pid and not proj["is_auto"]]
+                cwd = matches[0]["path"] if len(matches) == 1 else None
+                if not cwd or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+                    raise BridgeError("bad_request", "project folder unavailable for this bot")
             return await self._create_thread(conn, name, cwd, key, announce)
 
     async def _create_thread(self, conn: Conn, name: str, cwd: str | None, key: str | None, announce: bool) -> dict:

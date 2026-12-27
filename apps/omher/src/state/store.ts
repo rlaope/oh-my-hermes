@@ -4342,7 +4342,7 @@ export interface Actions {
   retryThreads(bot: string): Promise<void>;
   /** A new, empty thread under `bot`, opened in the main column (the composer takes focus). Optional `cwd` starts
    *  the thread in that Space's folder. */
-  newThread(bot: string, opts?: { cwd?: string; title?: string }): Promise<string | null>;
+  newThread(bot: string, opts?: { cwd?: string; title?: string; projectId?: string }): Promise<string | null>;
   /** Re-home an existing recorded thread to `cwd` through Hermes' own `session.mutate` (`workspace`). */
   moveThread(bot: string, thread: string, cwd: string): Promise<void>;
   /** `./thread <text>`: a new thread under `bot`, opened, with `first` sent as its first message (it names the
@@ -5705,7 +5705,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // `title` (a task's) names the thread until Hermes gives it one.
   // `pending`: the row and its chat show at the press, marked starting (send held), while thread.create is out (a bot
   // whose gateway is not running yet takes ~10 s to answer); the reply swaps the real row into its place.
-  const createThread = async (bot: string, title?: string, pending = false, cwd?: string): Promise<string | null> => {
+  const createThread = async (bot: string, title?: string, pending = false, cwd?: string, projectId?: string): Promise<string | null> => {
     const intent = ++navigation;
     const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
     const temp = `pending-${key}`;
@@ -5724,12 +5724,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ...(title === undefined ? {} : { title }),
         ...(cwd ? { cwd } : {}),
       };
-      const r = await threadReq("thread.create", reqParams);
+      const r = projectId === undefined
+        ? await threadReq("thread.create", reqParams)
+        : await threadReq("thread.project", { bot, key, project_id: projectId });
       const { model, provider, reasoning, reasoning_wire, reasoning_levels, ...row } = r;
       const real = { ...row, cwd: row.cwd || cwd || "", ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 };
       if (pending) dispatch({ type: "thread.swap", bot, from: temp, row: real });
       else dispatch({ type: "thread.upsert", bot, row: real });
-      if (cwd) void loadProjects(bot);
+      if (cwd || projectId !== undefined) void loadProjects(bot);
       const ck = threadRoute(bot, row.thread);
       dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
       if (intent === navigation) dispatch({ type: "ui.thread", bot, thread: row.thread });
@@ -6754,10 +6756,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     newThread(bot, opts) {
       // one press = one thread: a second press while the create is out reuses it (a fresh key would make a second thread)
-      const dedupeKey = opts?.cwd ? `${bot}\u0000${opts.cwd}` : bot;
+      const dedupeKey = JSON.stringify([bot, opts?.cwd, opts?.projectId]);
       const out = newThreads.get(dedupeKey);
       if (out) return out;
-      const made = createThread(bot, opts?.title, true, opts?.cwd).finally(() => newThreads.delete(dedupeKey));
+      const made = createThread(bot, opts?.title, true, opts?.cwd, opts?.projectId).finally(() => newThreads.delete(dedupeKey));
       newThreads.set(dedupeKey, made);
       return made;
     },
