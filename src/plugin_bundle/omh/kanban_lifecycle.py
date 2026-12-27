@@ -1054,7 +1054,8 @@ def verify_kanban_task(
     elif not all_passed:
         refusal = "checks_failed"
 
-    return keep_receipt(dirty=dirty_final, ok=final_ok, checks=check_results, lineage_parents=lineage_parents, refusal_reason=refusal)
+    return keep_receipt(dirty=dirty_final, ok=final_ok, checks=check_results, lineage_parents=lineage_parents, refusal_reason=refusal,
+                        code=code_state(str(ws), head_before) if final_ok else "")
 
 
 def _persist_and_return_receipt(
@@ -1072,6 +1073,7 @@ def _persist_and_return_receipt(
     lineage_parents: dict[str, str],
     refusal_reason: str = "",
     workdir_ref: str = "",
+    code: str = "",
 ) -> dict[str, Any]:
     verified_at = _utc_now()
     receipt: dict[str, Any] = {
@@ -1079,6 +1081,7 @@ def _persist_and_return_receipt(
         "task_id": task_id,
         "run_id": run_id,
         "commit_sha": commit_sha,
+        "code": code,  # `code_state` of that commit; the workspace can be gone when somebody asks
         "snapshot_mode": "clean_worktree" if commit_sha else "folder",
         "workdir_ref": workdir_ref,
         "checks_digest": checks_digest,
@@ -1396,10 +1399,10 @@ def kanban_lifecycle_pre_tool_directive(
     }
 
 
-def code_state(where: str) -> str:
-    """The committed code of a workspace's whole repository as one digest, without its docs; "" where git cannot tell. Never raises."""
+def code_state(where: str, commit: str = "HEAD") -> str:
+    """The code of a commit in a workspace's whole repository as one digest, without its docs; "" where git cannot tell. Never raises."""
     try:
-        code, files = _git_read(Path(where), ["git", "-c", "core.fsmonitor=false", "ls-tree", "-r", "-z", "--full-tree", "HEAD"]) if where else (None, "")
+        code, files = _git_read(Path(where), ["git", "-c", "core.fsmonitor=false", "ls-tree", "-r", "-z", "--full-tree", commit]) if where else (None, "")
     except (OSError, ValueError):  # no folder any more, or a file name that is no text
         return ""
     kept = [line for line in files.split("\0") if line and dag_run.writes_code({"write_scope": [line.partition("\t")[2]]})]
@@ -1433,7 +1436,6 @@ def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) ->
         read_in = next((session for session in (own, before[0] if before[1] == brief else "")
                         if session and _card_review.was_read(code, Path(hermes_home) / "state.db", session, Path(omh_home))), "")
         card["card_read_in"], ask = [read_in or own, brief], not read_in
-    card["card_code"] = "" if ask else code  # what it closes with; the workspace can be gone when the line is written
     try:
         _atomic_write_json(path, card)
     except OSError:  # without a note it would be sent away at every close
@@ -1571,6 +1573,17 @@ def passes_now(ws: Path, commands: Sequence[Mapping[str, Any]]) -> bool:
         for check in commands)
 
 
+def closing_receipt(*, omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str, run_id: object = None) -> dict[str, Any]:
+    """The receipt a finished card stands on once Hermes removed its scratch workspace, which it does before it fires the hook: the one that
+    passed the checks of the contract in force, in the last run that worked or after it. Else {}: an earlier run's, or a refused check, says nothing."""
+    contract = load_task_contract(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
+    receipt = load_task_receipt(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
+    worked = (_read_hermes_task_snapshot(hermes_home, board, task_id) or {}).get("work_run_id") or run_id
+    fits = (receipt.get("ok") is True and isinstance(worked, int) and receipt.get("run_id", 0) >= worked
+            and receipt.get("checks_digest") == contract.get("checks_digest"))
+    return receipt if fits else {}
+
+
 def reopen_unverified_card(*, omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str, run_id: object) -> str:
     """Take back a close no check stands behind, whichever process made it; the reason, or "".
 
@@ -1582,11 +1595,8 @@ def reopen_unverified_card(*, omh_home: str | Path, hermes_home: str | Path, boa
     allowed, code, detail = evaluate_completion_gate(
         omh_home=omh_home, hermes_home=hermes_home, board=board, task_id=task_id, tool_name="kanban_complete")
     checked = code == CHECKED
-    if code == "workspace_unavailable":  # Hermes removes a finished card's scratch workspace before this hook
-        receipt = load_task_receipt(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
-        worked = (_read_hermes_task_snapshot(hermes_home, board, task_id) or {}).get("work_run_id") or run_id
-        allowed = checked = (receipt.get("ok") is True and isinstance(worked, int) and receipt.get("run_id", 0) >= worked
-                             and receipt.get("checks_digest") == contract.get("checks_digest"))
+    if code == "workspace_unavailable":
+        allowed = checked = bool(closing_receipt(omh_home=omh_home, hermes_home=hermes_home, board=board, task_id=task_id, run_id=run_id))
     if checked:
         _note_check(board, task_id, load_task_receipt(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {})
     if allowed:

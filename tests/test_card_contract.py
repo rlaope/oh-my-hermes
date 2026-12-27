@@ -17,7 +17,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -328,6 +328,54 @@ class CardGateTests(CardBoard):
         self.assertEqual(self.attempt(3), "", "nor in a retry, though OMH never asked for that reader")
         _commit_file(self.repo, "more.py", "x = 1\n", "more")
         self.assertIn(f"`Review {TASK}", self.attempt(4))
+
+    def test_the_line_goes_by_the_commit_this_close_was_verified_on(self) -> None:
+        """A reader read the first commit, and Hermes did not take that close. Then more code is checked and the card is closed on every other way;
+        Hermes removes the scratch workspace before the hook. Mutations: keep the state of the first close; take a receipt of an earlier run."""
+        self.with_sessions()
+        self.host.board.get_task = lambda conn, task: SimpleNamespace(status=self.status(), workspace_path=str(self.repo))
+        self.host.board.list_runs = lambda conn, task: [SimpleNamespace(id=run, profile="default", outcome="completed") for (run,) in self.sql("SELECT id FROM task_runs")]
+        self.host.board.list_events = lambda conn, task: [SimpleNamespace(kind=kind, run_id=run, payload=json.loads(payload or "{}")) for kind, run, payload in self.sql(
+            "SELECT kind, run_id, payload FROM task_events")]
+        done, on = {"task_id": TASK, "summary": "done"}, (self.hermes / "config.yaml").read_text(encoding="utf-8")
+        read, changed, unsure = "gpt-6.2-sol · independent", ", the code changed after that · not independent", ", OMH cannot tell whether the code changed since · not independent"
+
+        def line(run: int, more: bool, ends: object) -> str:
+            self.claim(run=run)
+            self.sql("INSERT INTO task_events (task_id, run_id, kind, payload) VALUES (?, ?, 'owner_admitted', ?)", TASK, run, json.dumps({"session_id": f"worker-{run}"}))
+            with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK, "HERMES_SESSION_ID": f"worker-{run}"}):
+                _commit_file(self.repo, "app.py", f"VALUE = 2  # {run}\n", "work")
+                self.assertTrue(self.verify())
+                self.assertIn(f"`Review {TASK}", self.refusal("kanban_complete", done))
+                self.read_by(run, '{"output": "+VALUE = 2", "exit_code": 0, "error": null}')
+                self.assertEqual(self.refusal("kanban_complete", done), "")  # and Hermes refuses it
+                if more:
+                    _commit_file(self.repo, "more.py", f"x = {run}\n", "nobody read this")
+                    self.assertTrue(self.verify())
+                kept = self.repo.rename(self.repo.with_name("kept"))
+                try:
+                    ends(run)
+                finally:
+                    kept.rename(self.repo)
+            self.sql("DELETE FROM task_events")
+            self.sql("DELETE FROM task_runs")
+            return self.sql("SELECT body FROM task_comments ORDER BY id DESC LIMIT 1")[0][0]
+
+        def approved(run: int) -> None:
+            self.request_review(run)
+            self.sql("INSERT INTO task_runs (id, task_id, status) VALUES (?, ?, 'completed')", run + 50, TASK)
+            self.close(run=run + 50)
+
+        def switched_off(run: int) -> None:
+            self.switch("plugins:\n  enabled: [omh]\n")
+            self.close(run)
+            self.switch(on)
+
+        ways = {"kanban_complete": self.close, "approved by a person": approved, "by hand": lambda run: self.close(run=None)}
+        for number, (way, more, ends, said) in enumerate((*((way, more, ends, changed if more else read) for way, ends in ways.items() for more in (False, True)),
+                                                          ("its check switched off since", False, switched_off, unsure)), 1):
+            with self.subTest(way=way, more=more):
+                self.assertTrue((found := line(number, more, ends)).startswith("Written by claude-opus-5-6 · reviewed by gpt-6.2-sol") and found.endswith(said), found)
 
     def close_hears(self) -> str:
         self.assertTrue(self.verify())

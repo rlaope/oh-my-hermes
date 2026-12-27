@@ -250,9 +250,9 @@ def note_finished_card(task_id: str, board: str) -> None:
             if task is None or task.status != "done":
                 return
             runs, review_runs = _card_runs(kanban_db, connection, task_id)
-            line = review_line(runs, review_runs, hermes_home, omh_home,
-                               kanban_lifecycle.code_state(getattr(task, "workspace_path", "")) or note.get("card_code", ""),  # a scratch one is gone by now
-                               note.get("card_codes"))
+            code = kanban_lifecycle.code_state(getattr(task, "workspace_path", "")) or kanban_lifecycle.closing_receipt(
+                omh_home=omh_home, hermes_home=hermes_home, board=board, task_id=task_id).get("code", "")  # a scratch one is gone by now
+            line = review_line(runs, review_runs, hermes_home, omh_home, code, note.get("card_codes"))
             kanban_db.add_comment(connection, task_id, "omh", line)
     except _BOARD_ERRORS as error:
         _LOG.warning("no review line for card %s: %s", task_id, type(error).__name__)

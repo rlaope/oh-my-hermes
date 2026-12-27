@@ -200,17 +200,20 @@ class ReviewLineTest(_Card):
         self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · no clean review · not independent")
 
     def test_a_review_that_ran_out_of_steps_is_none(self) -> None:
-        """Hermes calls it completed; only its result says so, of a call that was waited for or in the background's store.
-        Mutation: count it, and nobody reads the change."""
+        """Hermes calls it completed; only its result says so: of a call that was waited for, in the background's store, or beside a helper
+        that was sent off while this one ran inline. Mutation: count it, and nobody reads the change."""
         self.home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
-        for background in (False, True):
+        for background in (False, True, "beside"):
             for reason in ("completed", "max_iterations"):
                 name = f"review-{background}-{reason}"
                 with self.subTest(background=background, reason=reason):
                     self.child(name, GPT, goal=REVIEW)
                     result = {"results": [{"task_index": 0, "status": "completed", "exit_reason": reason,
                                            "truncated": reason != "completed", "subagent_id": f"sa-{name}"}]}
-                    if background:
+                    if background == "beside":
+                        result = {"status": "dispatched", "delegation_id": "d", "subagent_ids": ["sa-other"], "units": [{"delegation_id": "d-1", "task_indexes": [1]}],
+                                  "inline_results": result["results"]}
+                    elif background:
                         self.home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, dispatched_at, result_json) "
                                           "VALUES (?, ?, 'completed', 0, ?)", (name, PARENT, json.dumps(result)))
                         result = {"status": "dispatched", "delegation_id": name, "subagent_ids": [f"sa-{name}"]}

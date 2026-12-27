@@ -76,6 +76,22 @@ class BindingTests(unittest.TestCase):
             )
             self.assertNotIn("task_index", read_ledger(home.omh, PARENT)["children"][0])
 
+    def test_a_helper_run_inline_beside_a_dispatched_one_ends_as_its_own_result_says(self) -> None:
+        """`inline_results` of Hermes' `_dispatch_background`, with and without subagent ids. Mutation: read only what was sent off."""
+        for named in (True, False):
+            with self.subTest(named=named), homes() as home:
+                for index in range(3):
+                    start(home, f"child-{index}", f"sa-{index}-x", "goal", now=NOW + index)
+                inline = {"task_index": 1, "status": "completed", "exit_reason": "max_iterations", "truncated": True, **({"subagent_id": "sa-1-x"} if named else {})}
+                result = {"status": "dispatched", "mode": "background", "delegation_id": "d", "subagent_ids": ["sa-0-x", "sa-2-x"], "inline_results": [inline],
+                          "units": [{"delegation_id": "d-1", "task_indexes": [0]}, {"delegation_id": "d-3", "task_indexes": [2]}]}
+                self.assertTrue(observe_delegate_call({"tool_name": "delegate_task", "result": json.dumps(result), "session_id": PARENT, "tool_call_id": "both",
+                                                       "turn_id": "turn-3", "duration_ms": 5_000, **home.hooks()}, now=NOW + 4))
+                record = read_ledger(home.omh, PARENT)
+                self.assertEqual([(child["task_index"], child.get("delegation_id"), child.get("exit")) for child in record["children"]],
+                                 [(0, "d-1", None), (1, None, {"exit_reason": "max_iterations", "truncated": True}), (2, "d-3", None)])
+                self.assertEqual([(call["mode"], call["task_count"]) for call in record["calls"]], [("background", 2), ("sync", 1)])
+
     def test_a_continued_child_ends_as_its_last_run_did(self) -> None:
         """Hermes keeps its subagent id. Mutation: keep the first run's end, and one that ran out of steps later looks finished."""
         with homes() as home:

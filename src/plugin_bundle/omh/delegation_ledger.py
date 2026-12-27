@@ -861,46 +861,30 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
         return False
     omh_home, hermes_home = homes
     root = root_session(session, hermes_home)
-    call_id = _text(kwargs.get("tool_call_id"))
     turn = _text(kwargs.get("turn_id"))
-    if payload.get("status") == "dispatched" and isinstance(payload.get("subagent_ids"), list):
-        order = [_text(item) for item in payload["subagent_ids"]]
-        main_id = _text(payload.get("delegation_id"))
-        by_index: dict[int, str] = {}
-        for unit in payload.get("units") if isinstance(payload.get("units"), list) else []:
-            if isinstance(unit, dict) and isinstance(unit.get("task_indexes"), list):
-                for index in unit["task_indexes"]:
-                    if isinstance(index, int) and not isinstance(index, bool):
-                        by_index[index] = _text(unit.get("delegation_id"))
-        # `subagent_ids` leaves out what was refused before its start; the numbers of the tasks do not.
-        refused = {index for index, _ in _indexed(payload.get("refused") if isinstance(payload.get("refused"), list) else [])}
-        tasks = sorted(by_index) if len(by_index) == len(order) else [
-            index for index in range(len(order) + len(refused)) if index not in refused]
-        call = {"call_id": call_id, "session_id": session, "turn_id": turn, "observed_at": moment,
-                "mode": "background", "task_count": len(order),
-                "delegation_ids": sorted({main_id, *by_index.values()} - {""})}
+    call = {"call_id": _text(kwargs.get("tool_call_id")), "session_id": session, "turn_id": turn, "observed_at": moment}
+    listed = {key: value if isinstance(value := payload.get(key), list) else [] for key in ("subagent_ids", "units", "refused", "results", "inline_results")}
+    order = [_text(item) for item in listed["subagent_ids"]] if payload.get("status") == "dispatched" else []
+    # What was waited for. One call can do both: a unit Hermes' pool did not take runs inline, and its result stands beside the ones sent off.
+    reported = sorted(_indexed(listed["results"] or listed["inline_results"]), key=lambda item: item[0])
+    main_id = _text(payload.get("delegation_id"))
+    unit_of = {index: _text(unit.get("delegation_id")) for unit in listed["units"] if isinstance(unit, dict) and isinstance(unit.get("task_indexes"), list)
+               for index in unit["task_indexes"] if isinstance(index, int) and not isinstance(index, bool)}
+    # `subagent_ids` leaves out what was refused before its start; the numbers of the tasks do not.
+    refused = {index for index, _ in _indexed(listed["refused"])}
+    tasks = sorted(unit_of) if len(unit_of) == len(order) else [index for index in range(len(order) + len(refused)) if index not in refused]
+    since = moment - (_number(kwargs.get("duration_ms")) or 0.0) / 1000.0 - 2.0
 
-        def bind(record: dict[str, Any]) -> bool:
-            record["calls"].append(call)
-            for index, subagent_id in zip(tasks, order):
-                for child in record["children"]:
-                    if subagent_id and child["subagent_id"] == subagent_id:
-                        child.update(call_id=call_id, task_index=index,
-                                     delegation_id=by_index.get(index) or main_id)
-            return True
-
-        return _update(omh_home, root, bind, now=moment)
-    results = payload.get("results")
-    if not isinstance(results, list):
-        return False
-    count = len(results)
-    duration = _number(kwargs.get("duration_ms")) or 0.0
-    since = moment - duration / 1000.0 - 2.0
-    call = {"call_id": call_id, "session_id": session, "turn_id": turn, "observed_at": moment,
-            "mode": "sync", "task_count": count, "delegation_ids": []}
-
-    def bind_sync(record: dict[str, Any]) -> bool:
-        record["calls"].append(call)
+    def bind(record: dict[str, Any]) -> bool:
+        if order:
+            record["calls"].append({**call, "mode": "background", "task_count": len(order), "delegation_ids": sorted({main_id, *unit_of.values()} - {""})})
+        for index, subagent_id in zip(tasks, order):
+            for child in record["children"]:
+                if subagent_id and child["subagent_id"] == subagent_id:
+                    child.update(call_id=call["call_id"], task_index=index, delegation_id=unit_of.get(index) or main_id)
+        if not reported:
+            return bool(order)
+        record["calls"].append({**call, "mode": "sync", "task_count": len(reported), "delegation_ids": []})
         started = sorted(
             (child for child in record["children"]
              if child["parent_session_id"] == session and "call_id" not in child
@@ -913,10 +897,9 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
         if by_id:
             pairs = [(child, *by_id[child["subagent_id"]]) for child in record["children"] if child["subagent_id"] in by_id]
         else:
-            by_index = dict(reported)
-            pairs = [(child, index, by_index.get(index, {})) for index, child in enumerate(started)] if len(started) == count else []
+            pairs = [(child, *item) for child, item in zip(started, reported)] if len(started) == len(reported) else []
         for child, index, entry in pairs:
-            child.update(call_id=call_id, task_index=index)
+            child.update(call_id=call["call_id"], task_index=index)
             if observed := valid_observed_route(entry.get("route")):  # Hermes 0.22.5+: where a backend-routed child ran
                 child["observed_route"] = observed
             if ended := exit_of(entry):
@@ -925,8 +908,7 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
             ledger_declines["sync_children_unpaired"] += 1
         return True
 
-    reported = _indexed(results)
-    return _update(omh_home, root, bind_sync, now=moment)
+    return _update(omh_home, root, bind, now=moment)
 
 
 def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None) -> bool:

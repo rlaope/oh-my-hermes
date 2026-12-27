@@ -25,7 +25,7 @@ from ..plugin_bundle.omh.runtime_paths import config_scalar_text, plugin_setting
 from ..runtime.state_store import read_state_result, update_state
 from . import config_adapter as adapter
 from .config_adapter import ConfigChange
-from .plugin_loader_observation import places_with_board, resolve_hermes_code_root
+from .plugin_loader_observation import config_layers, places_with_board, resolve_hermes_code_root
 
 # Whether the first `omh setup` of a home switches it on. An install that is there already never changes by itself.
 ON_FOR_NEW_INSTALLS = True
@@ -44,6 +44,7 @@ _POSTED = {"tool_progress": ("discord", "whatsapp", "mattermost", "matrix"),
            "interim_assistant_messages": ("discord", "telegram", "slack", "whatsapp", "matrix")}
 _PROGRESS = "HERMES_TOOL_PROGRESS_MODE"  # Hermes' older way to choose `tool_progress`; a line in the config would win over it. The other has none
 _OFF = {"false", "off", "no", "0"}
+_NOTHING, _ABSENT = (None, "", {}), object()  # what Hermes itself writes for "not set"; a key that is not there
 _SHAPE = "config.yaml is written in a way OMH does not edit. Write `plugins`, `kanban`, `delegation` and `platform_toolsets` as plain YAML"
 _LEFT = f"{_SHAPE}, or take `main_session: free` out yourself"
 
@@ -200,19 +201,21 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
         raise CannotHandOver(switched_off)
     bare = turn_off(text, record).text
     leaves = {} if _setting(text, "main_session") else {_SWITCH: "free"}
-    own, managed = adapter._document_body(text).splitlines(), _managed()
+    own, said = adapter._document_body(text).splitlines(), config_layers(text, (*_SECTIONS, "display", _PROGRESS), home)
+    if said is None and managed_config_layer()[0]:
+        raise CannotHandOver("Hermes did not say what your administrator's config sets, and that goes before what OMH would write here")
+    layers = said or [{}, {}]  # what Hermes makes of each config; without it the lines of this one have to do
     leaves |= {"kanban.default_assignee": profile, "kanban.auto_decompose": "false"}
-    for key in ("default_assignee", "auto_decompose"):
-        at = _line(managed, f"kanban.{key}")
-        if any(key in line for line in managed) and _given(managed, "kanban", key) and (at is None or _value(managed[at]).lower() != leaves[f"kanban.{key}"]):
-            raise CannotHandOver(f"your administrator's config sets `kanban.{key}`, and that goes before what OMH would write here")
+    for path in ("kanban.default_assignee", "kanban.auto_decompose"):
+        if (value := _reads(layers[1], path)) not in _NOTHING and str(value).lower() != leaves[path]:
+            raise CannotHandOver(f"your administrator's config sets `{path}`, and that goes before what OMH would write here")
     if card_contract.worker(home, text) == profile:
         leaves["delegation.oneshot_max_children"] = "3"
-        if not any(_given(lines, "delegation", key) for lines in (own, managed) for key in ROUTE_KEYS):
+        if not any(_given(own, "delegation", key) or _set(layers, f"delegation.{key}") for key in ROUTE_KEYS):
             leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who set anything of the helpers' route keeps it
     leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
     leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items() for chat in chats
-               if "display" in sections and not _chosen(own, home, key, chat)}
+               if "display" in sections and not _chosen(own, layers, home, key, chat)}
 
     def edit(body: str) -> ConfigChange:
         lines = body.splitlines()
@@ -232,6 +235,8 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
             if _line(lines, path) is None:  # else it is the person's own
                 parts = path.split(".")
                 above = [".".join(parts[:depth]) for depth in range(1, len(parts))]
+                if any(_line(lines, p) is None and _reads(layers[0], p, _ABSENT) is not _ABSENT for p in (*above, path)):
+                    raise CannotHandOver(_SHAPE)  # Hermes reads a key there that no line shows
                 record["made"] += [p for p in above if _line(lines, p) is None and p not in record["made"]]
                 lines = adapter._insert_block_leaf(lines, tuple(parts), value) or []
                 record["wrote"][path] = value
@@ -323,22 +328,27 @@ def _unset(lines: list[str], *path: str) -> bool:
     return adapter._insert_block_leaf(lines, path, "x") is not None
 
 
-def _managed() -> list[str]:
-    """The administrator's config, which Hermes lays over this one; it is only read, so a quoted key is the plain one it means."""
-    body = adapter._document_body(re.sub(r"(?m)^---[ \t]+(?=[^#\s])", "---\n", managed_config_layer()[1] or ""))  # it may begin beside its marker
-    return [re.sub(r"""(^\s*|[{,]\s*)(["'])([\w.-]+)\2(?=\s*:)""", r"\1\3", line) for line in body.splitlines()]
+def _reads(layer: Any, path: str, absent: Any = None) -> Any:
+    """What a parsed config holds at this path. One value in place of a section stands for all of it."""
+    for key in path.split("."):
+        layer = layer.get(key, absent) if isinstance(layer, dict) else absent if layer is None else layer
+    return layer
 
 
-def _chosen(own: list[str], home: Path, key: str, chat: str) -> bool:
+def _set(layers: list[Any], path: str) -> bool:
+    return any(_reads(layer, path) not in _NOTHING for layer in layers)
+
+
+def _chosen(own: list[str], layers: list[Any], home: Path, key: str, chat: str) -> bool:
     """Whether a choice of `key` for `chat` is saved anywhere Hermes reads one: this config and the administrator's, and for `tool_progress`
     its older list by chat and its variable, which the environment, an env file and a line at the root of either config can set."""
-    configs, places = [own, _managed()], [("display", key)]
+    places = [f"display.{key}"]
     if key == "tool_progress":
-        folders = home, resolve_hermes_code_root(home), Path(managed_config_layer()[0] or home / "config.yaml").parent
-        if os.environ.get(_PROGRESS) or any(_PROGRESS in _dotenv_keys(path) for path in (home / ".op.env", *(folder / ".env" for folder in folders))):
+        if os.environ.get(_PROGRESS) or any(_PROGRESS in _dotenv_keys(path) for path in (
+                home / ".env", home / ".op.env", resolve_hermes_code_root(home) / ".env")):
             return True
-        places += [("display", "tool_progress_overrides", chat), (_PROGRESS,)]
-    return any(not _unset(lines, *path) for lines in configs for path in places)
+        places += [f"display.tool_progress_overrides.{chat}", _PROGRESS]
+    return any(not _unset(own, *path.split(".")) or _set(layers, path) for path in places)
 
 
 def _given(lines: list[str], section: str, key: str) -> bool:

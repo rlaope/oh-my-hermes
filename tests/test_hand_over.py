@@ -18,7 +18,7 @@ from _cli_harness import run_cli
 from _module_patch import patch_modules
 from omh.commands import setup as setup_command
 from omh.install import config_adapter as adapter, hand_over
-from omh.install.plugin_loader_observation import places_with_board
+from omh.install.plugin_loader_observation import config_layers, places_with_board
 from omh.maintenance.doctor import hand_over_checks
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import card_contract, main_session
@@ -57,6 +57,10 @@ class HandOverCase(unittest.TestCase):
             place for place, tools in hermes_tools(text, places).items() if "kanban" in tools] if hermes else None)
         self.asked.start()
         self.addCleanup(self.asked.stop)
+        self.said = None  # what Hermes makes of the person's config and of the administrator's
+        layers = mock.patch.object(hand_over, "config_layers", side_effect=lambda *_: self.said)
+        layers.start()
+        self.addCleanup(layers.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         environ = mock.patch.dict(os.environ)
@@ -75,6 +79,9 @@ class HandOverCase(unittest.TestCase):
 
     def text(self, paths: OmhPaths | None = None) -> str:
         return (paths or self.paths).hermes_config_path.read_text(encoding="utf-8")
+
+    def not_quiet(self) -> list[str]:
+        return sorted(key for key in hand_over._POSTED if config_scalar_text(self.text(), ("display", "platforms", "discord", key)) != "false")
 
     def refused(self, *needles: str, paths: OmhPaths | None = None) -> None:
         before = self.text(paths)
@@ -173,31 +180,25 @@ class SwitchTests(HandOverCase):
 
     def test_a_choice_saved_anywhere_hermes_reads_one_stays(self) -> None:
         """The gateway exports a scalar at the root of config.yaml at its start; an administrator's folder lies over both files."""
-        name, managed = "HERMES_TOOL_PROGRESS_MODE", self.root / "managed"
-        managed.mkdir()
-        for own, files, kept in ((f"{name}: verbose\n", {}, ["tool_progress"]), (f"'{name}': new\n", {}, None), ("OTHER: verbose\n", {}, []),
-                                 (f"note: |\n  {name}: verbose\n", {}, []), ("", {self.root / ".op.env": f"{name}=verbose\n"}, ["tool_progress"]),
-                                 ("", {self.root / "hermes-agent" / ".env": f"{name}=verbose\n"}, ["tool_progress"]),
-                                 ("", {managed / ".env": f"{name}=verbose\n"}, ["tool_progress"]), ("", {managed / "config.yaml": f"{name}: all\n"}, ["tool_progress"]),
-                                 ("", {managed / "config.yaml": "display:\n  tool_progress: all\n"}, ["tool_progress"]),
-                                 ("", {managed / "config.yaml": "display: {interim_assistant_messages: true}\n"}, ["interim_assistant_messages", "tool_progress"]),
-                                 ("", {managed / "config.yaml": "\"display\":\n  'tool_progress': all\n"}, ["tool_progress"]),
-                                 ("", {managed / "config.yaml": '{"display": {"tool_progress": "all"}}\n'}, ["interim_assistant_messages", "tool_progress"]),
-                                 *(("", {managed / "config.yaml": f"{before}{{display: {{tool_progress: all}}}}\n"}, ["interim_assistant_messages", "tool_progress"])
-                                   for before in ("---\n", "# ours\n---\n# all of it\n", "%YAML 1.1\n---\n", "\ufeff---\n", "--- ", "--- # ours\n")),
-                                 ("", {managed / "config.yaml": "%YAML 1.1\n---\ndisplay:\n  tool_progress: all\n...\n"}, ["tool_progress"])):
-            with self.subTest(own=own, files=files), mock.patch.dict(os.environ, {"HERMES_MANAGED_DIR": str(managed)}):
+        name, both = "HERMES_TOOL_PROGRESS_MODE", sorted(hand_over._POSTED)
+        for own, files, managed, kept in (
+                (f"{name}: verbose\n", {}, None, ["tool_progress"]), (f"'{name}': new\n", {}, None, both), ("OTHER: verbose\n", {}, None, []),
+                (f"note: |\n  {name}: verbose\n", {}, None, []), ("", {".op.env": f"{name}=verbose\n"}, None, ["tool_progress"]),
+                ("", {"hermes-agent/.env": f"{name}=verbose\n"}, None, ["tool_progress"]), ("", {}, {name: "verbose"}, ["tool_progress"]),
+                ("", {}, {"display": {"tool_progress": False}}, ["tool_progress"]), ("", {}, {"display": {"interim_assistant_messages": True}}, both[:1]),
+                ("", {}, {"display": {"tool_progress": None}, name: ""}, []), ("", {}, {"display": "ours"}, both)):
+            with self.subTest(own=own, files=files, managed=managed):
+                self.said = None if managed is None else [{}, managed]
                 self.write(FRESH + own)
                 for path, text in files.items():
-                    path.parent.mkdir(exist_ok=True)
-                    path.write_text(text, encoding="utf-8")
+                    (self.root / path).parent.mkdir(exist_ok=True)
+                    (self.root / path).write_text(text, encoding="utf-8")
                 hand_over.switch(self.paths, True)
-                said = sorted(key for key in hand_over._POSTED if config_scalar_text(self.text(), ("display", "platforms", "discord", key)) != "false")
-                self.assertEqual(said, sorted(hand_over._POSTED) if kept is None else kept)
+                self.assertEqual(self.not_quiet(), kept)
                 hand_over.switch(self.paths, False)
                 self.assertEqual(self.text(), FRESH + own)
                 for path in files:
-                    path.unlink()
+                    (self.root / path).unlink()
 
     def test_the_dotenv_reader_agrees_with_hermes_own(self) -> None:
         try:
@@ -294,20 +295,18 @@ class SwitchTests(HandOverCase):
                     self.assertEqual(self.text(), f"{FRESH}delegation:\n  {own}\n")
 
     def test_what_an_administrator_set_goes_before_what_omh_would_write(self) -> None:
-        """Hermes lays that config over the person's. Mutation: read the person's alone."""
-        managed = self.root / "managed"
-        managed.mkdir()
-        for text, backend in ((None, "omh"), ("delegation:\n  model: haiku\n", None), ("'delegation':\n  \"model\": haiku\n", None), ("delegation:\n  max_iterations: 9\n", "omh"),
-                              ("kanban:\n  default_assignee: default\n  auto_decompose: false\n", "omh"), ('{"display": {"skin": "ours"}}\n', None), ("---\n{delegation: {model: haiku}}\n", None)):
-            with self.subTest(text=text), mock.patch.dict(os.environ, {"HERMES_MANAGED_DIR": str(managed)}):
-                (managed / "config.yaml").write_text(text or "", encoding="utf-8")
+        """Hermes lays that config over the person's. Mutations: read the person's alone; write on where Hermes gives no answer."""
+        ours = {"default_assignee": "default", "auto_decompose": False}
+        for managed, backend in (({}, "omh"), ({"delegation": {"model": "haiku"}}, None), ({"delegation": {"max_iterations": 9}}, "omh"), ({"kanban": ours}, "omh")):
+            with self.subTest(managed=managed):
+                self.said = [{}, managed]
                 self.write(FRESH)
                 self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
                 self.assertEqual(config_scalar_text(self.text(), ("delegation", "backend")), backend)
-        for text in ("kanban:\n  default_assignee: coder\n", "kanban:\n  auto_decompose: true\n", "kanban: {default_assignee: coder}\n", "--- {kanban: {default_assignee: coder}}\n"):
-            with self.subTest(text=text), mock.patch.dict(os.environ, {"HERMES_MANAGED_DIR": str(managed)}):
-                (managed / "config.yaml").write_text(text, encoding="utf-8")
-                self.write(FRESH)
+        self.write(FRESH)
+        for managed in ({"kanban": {"default_assignee": "coder"}}, {"kanban": {"auto_decompose": True}}, {"kanban": "x"}, None):
+            with self.subTest(managed=managed), mock.patch.dict(os.environ, {"HERMES_MANAGED_DIR": str(self.root)}):
+                self.said = managed and [{}, managed]
                 self.refused("administrator")
 
     def test_kanban_that_was_there_before_stays_after_off(self) -> None:
@@ -666,6 +665,52 @@ class AnswerTests(HandOverCase):
             self.write(f"{SMALL}{self.OFF[0]}\n")
             self.refused("`hermes tools enable kanban`")
         self.asked.start()
+
+    def test_a_choice_counts_however_it_is_written(self) -> None:
+        """In the person's config and in the administrator's. Mutation: read lines, and a spelling nobody thought of is overridden."""
+        def asked(text: str, keys: Iterable[str], _home: Path) -> list[dict] | None:
+            return config_layers(text, keys, Path.home() / ".hermes")  # only its code is used there
+
+        if asked("", (), self.root) is None:
+            self.skipTest("asks the Hermes that is installed")
+        managed, nothing, both = self.root / "managed", (), ("interim_assistant_messages", "tool_progress")
+        managed.mkdir()
+        progress = [text.format("tool_progress", "all") for text in (
+            "display:\n  !!str {}: {}\n", "display:\n  &a {}: {}\n", "display:\n  ? {}\n  : {}\n", '"display":\n  "\\u0074ool_progress": {1}\n', "display: !!map\n  {}: {}\n",
+            "x: &d {{{}: {}}}\ndisplay: *d\n", "x: &d {{{}: {}}}\ndisplay:\n  <<: *d\n", "x: &d display\n*d :\n  {}: {}\n", "--- {{display: {{{}: {}}}}}\n")]
+        model, worker = (['"delegation":\n  !!str model: haiku\n', "x: &d {model: haiku}\ndelegation:\n  <<: *d\n"],
+                         ["kanban:\n  !!str default_assignee: coder\n", "!!str kanban:\n  default_assignee: coder\n", "x: &d {default_assignee: coder}\nkanban: *d\n"])
+        with mock.patch.object(hand_over, "config_layers", asked), mock.patch.dict(os.environ, {"HERMES_MANAGED_DIR": str(managed)}):
+            for text, quiet in ((SMALL, nothing), *((text, both[1:]) for text in progress), ("display: ours\n", both)):
+                with self.subTest(administrator=text):
+                    (managed / "config.yaml").write_text(text, encoding="utf-8")
+                    self.write(FRESH)
+                    self.assertEqual((hand_over.switch(self.paths, True)["status"], self.not_quiet()), ("on", [*quiet]))
+            for text in model:
+                with self.subTest(administrator=text):
+                    (managed / "config.yaml").write_text(text, encoding="utf-8")
+                    self.write(FRESH)
+                    self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
+                    self.assertNotIn("backend: omh", self.text())
+            self.write(FRESH)
+            for text in (*worker, "x: [\n"):
+                with self.subTest(administrator=text):
+                    (managed / "config.yaml").write_text(text, encoding="utf-8")
+                    self.refused("administrator")
+            (managed / "config.yaml").unlink()
+            (managed / ".env").write_text("HERMES_TOOL_PROGRESS_MODE=new\n", encoding="utf-8")
+            hand_over.switch(self.paths, True)
+            self.assertEqual(self.not_quiet(), ["tool_progress"])
+            (managed / ".env").unlink()
+            for own in (*progress[:-1], *model, *worker):
+                with self.subTest(person=own):
+                    self.write(FRESH + own)
+                    before = asked(FRESH + own, ("display", "delegation", "kanban"), self.root)[0]
+                    hand_over.switch(self.paths, True)
+                    after = asked(self.text(), ("display", "delegation", "kanban"), self.root)[0]
+                    self.assertEqual({**after, **{key: {**after[key], **before[key]} for key in before}}, after, "what was there is there")
+                    self.assertFalse("tool_progress" in str(before) and "tool_progress: false" in self.text())
+                    self.assertFalse("model" in str(before) and "backend: omh" in self.text())
 
     def test_no_answer_is_none(self) -> None:
         for name, more in {"no Hermes": {}, "no such file": {"HERMES_PYTHON": str(self.root / "none")}}.items():
