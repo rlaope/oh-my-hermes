@@ -1866,7 +1866,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     for (let at = chat.items.length - 1; at >= 0; at--) {
       const i = chat.items[at];
       if (!chat.restored?.shown.has(i.id)) continue;
-      if ((i.kind === "user" ? sends.get(i) : byId.get(i.id)) || streamed.has(i.id)) break;
+      if ((i.kind === "user" ? sends.get(i) : byId.get(i.id) ?? teammates.get(i.id)) || streamed.has(i.id)) break;
       after.push(i.id);
       if (i.kind === "user" || i.kind === "splitTask") for (const id of after.splice(0)) takenOut.add(id);
     }
@@ -3214,10 +3214,11 @@ function reduceAction(state: AppState, a: Action): AppState {
         : state;
     case "chat.restored":
       return touchChat(state, a.bot, (c) => {
-        // what the person sent (or sent again) while the restore ran came after it, with all below
-        const [before, shown] = [new Set(ofTurns(a.before)), new Set(ofTurns(c.items))];
-        const sent = c.items.findIndex((i) => i.kind === "user" && i.id.startsWith("local-") && shown.has(i.id) && !before.has(i.id));
-        return { ...c, restored: { at: a.now, shown: sent < 0 ? shown : new Set(ofTurns(c.items.slice(0, sent))) } };
+        // what the person sent (or sent again) while the restore ran came after it, with all below that was not there
+        const had = new Set(ofTurns(a.before));
+        const ids = ofTurns(c.items);
+        const sent = ids.findIndex((id) => id.startsWith("local-") && !had.has(id));
+        return { ...c, restored: { at: a.now, shown: new Set(ids.filter((id, at) => sent < 0 || at < sent || had.has(id))) } };
       });
     case "chat.opened":
       return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot)), openError: null }));

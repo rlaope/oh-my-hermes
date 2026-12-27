@@ -50,7 +50,7 @@ async function started() {
         await restoring;
         if (params.hash === "none") return { success: true, restored_to: "none", reason: "", restored_files: ["a.txt"], history_removed: 0, error: "" };
         const of = (params.session as string) ?? "main";
-        left[of] = [...TURNS.slice(0, stays), ...left[of].filter((m) => m.queued)]; // the queue is not part of the history
+        left[of] = [...left[of].filter((m) => !m.queued).slice(0, stays), ...left[of].filter((m) => m.queued)]; // the queue is not part of the history
         return { success: true, restored_to: params.hash, reason: "", restored_files: [], history_removed: 2, error: "" };
       }
       if (op === "elsewhere.list") return { sessions: [] };
@@ -352,6 +352,43 @@ describe("a restored checkpoint", () => {
       await tick();
       expect(t.texts("kami")).toEqual(["first ask", "first answer", "never got there"]);
     }
+  });
+
+  it("a thread the bot opened, its first turn stopped without an answer: undoing the second leaves the first one's steps", async () => {
+    const t = await started();
+    const task = { id: "1", role: "user", text: "", ts: 100, kind: "split_task", split_task: { task: "look into it" } };
+    t.history("t-1", [task]);
+    await t.a.openThread("kami", "t-1");
+    const on = { bot: "kami", session: "t-1" };
+    t.emit({ event: "turn.start", ...on });
+    t.emit({ event: "tool.start", ...on, tool_id: "c-1", name: "terminal", detail: "ls" });
+    t.emit({ event: "turn.end", ...on, outcome: "interrupted" });
+    const at = Date.now() / 1000 + 1;
+    t.history("t-1", [task, { ...TURNS[2], ts: at }, { ...TURNS[3], ts: at + 1 }]);
+    t.emit({ event: "bot.restarted", bot: "kami", ok: true });
+    await later();
+    const kinds = () => t.chat("fold:kami:t-1").items.map((i) => i.kind);
+    expect(kinds()).toEqual(["splitTask", "activity", "user", "assistant"]);
+    t.left(1);
+    await t.a.rollbackRestore("kami", "abc", { session: "t-1" });
+    await tick();
+    expect(kinds()).toEqual(["splitTask", "activity"]);
+  });
+
+  it("a message sent while the restore runs, put above the undone turn by a server clock ahead: only that turn goes", async () => {
+    const t = await started();
+    const ahead = Date.now() / 1000 + 30;
+    t.history("main", [...TURNS.slice(0, 2), { ...TURNS[2], ts: ahead }, { ...TURNS[3], ts: ahead + 1 }]);
+    const answer = t.holdRestore();
+    const done = t.a.rollbackRestore("kami", "abc");
+    void t.a.send("try it another way");
+    t.emit({ event: "bot.restarted", bot: "kami", ok: true });
+    await later();
+    expect(t.texts("kami")).toEqual(["first ask", "first answer", "try it another way", "second ask", "second answer"]);
+    answer();
+    await done;
+    await tick();
+    expect(t.texts("kami")).toEqual(["first ask", "first answer", "try it another way"]);
   });
 
   it("a restore that took nothing out reads nothing", async () => {
