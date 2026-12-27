@@ -2403,7 +2403,7 @@ mod tests {
             let bin = tmp.join(name);
             std::fs::create_dir_all(&bin).unwrap();
             let exe = bin.join(name);
-            std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+            crate::test_program::copy(&std::env::current_exe().unwrap(), &exe);
             let child = std::process::Command::new(&exe)
                 .args(["fg::tests::stand_in_holds_a_file_open", "--exact", "--test-threads=1", "--quiet"])
                 .env("OMHER_FG_STAND_IN", &conv)

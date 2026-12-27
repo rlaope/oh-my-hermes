@@ -61,6 +61,8 @@ mod term_share;
 mod srgb_profile;
 mod term_choice;
 mod term_themes;
+#[cfg(all(test, unix))]
+mod test_program;
 mod bundled_themes;
 mod theme_check;
 mod theme_cli;
