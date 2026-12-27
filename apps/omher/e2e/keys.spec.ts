@@ -99,6 +99,63 @@ test("an address that changed while the page was open: nothing is sent, and the 
   expect((await asked("keys.model_set")).map((c) => c.seen)).toEqual([["default", "https://api.deepseek.com"], ["other", "https://moved.example"]]);
 });
 
+test("every other address is named before Save, and a use that cannot be told stops it", async ({ page }) => {
+  const bot = await open(page, { keys: [{ ...DEEPSEEK, also: [site("evil.example")] }, { ...DEEPSEEK, id: "zai", name: "Z.AI", saved: false, unclear: "mcp_servers.x.env" }] });
+  await expect(page.getByTestId("kv-row")).toContainText("It can also be sent to evil.example");
+  await page.getByTestId("kv-replace").click();
+  await expect(page.getByTestId("kv-where")).toHaveClass("vl-warn");
+  await expect(page.getByTestId("kv-where")).toHaveText("Hermes sends it to api.deepseek.com, the address of DeepSeek. It can also be sent to evil.example: other settings or providers of this bot use the same key.");
+  await page.getByTestId("kv-key").fill(KEY);
+  // a setting written meanwhile: the bridge refuses, whatever the page still shows
+  await mock("mock.vault", { bot, set: { keys: [{ ...DEEPSEEK, also: [site("evil.example"), site("later.example")] }] } });
+  await page.getByTestId("kv-save").click();
+  await expect(page.getByTestId("vl-said")).toContainText("Nothing was sent: the address changed");
+  await expect(page.getByTestId("kv-where")).toContainText("evil.example, later.example");
+  await mock("mock.vault", { bot, set: { keys: [DEEPSEEK], fail: { "keys.model_set": "unclear" } } });
+  await page.getByTestId("vl-again").click();
+  await expect(page.getByTestId("kv-where")).toHaveClass("vl-kept");
+  await page.getByTestId("kv-key").fill(KEY);
+  await page.getByTestId("kv-save").click();
+  await expect(page.getByTestId("vl-said")).toContainText("Nothing was sent: omher cannot tell every place the key would go.");
+  await mock("mock.vault", { bot, set: { fail: {}, keys: [{ ...DEEPSEEK, unclear: "mcp_servers.x.env" }] } });
+  await page.getByTestId("vl-again").click();
+  await expect(page.getByTestId("kv-where")).toContainText("“mcp_servers.x.env” in the settings of Kami uses this key too");
+  await page.getByTestId("kv-key").fill(KEY);
+  await expect(page.getByTestId("kv-save")).toBeDisabled();
+  await page.getByTestId("kv-key").press("Enter");
+  expect(await asked("keys.model_set")).toHaveLength(2);
+});
+
+test("a key that a save leaves in use is named before and after, and nothing is called replaced", async ({ page }) => {
+  await open(page, { keys: [{ ...DEEPSEEK, id: "anthropic", name: "Anthropic", others: ["ANTHROPIC_TOKEN"] }] });
+  const stays = "ANTHROPIC_TOKEN is also set for Anthropic. Saving leaves it, and Hermes may use it instead of the new key. Remove takes all of them away.";
+  await expect(page.getByTestId("kv-replace")).toHaveText("Save another key");
+  await page.getByTestId("kv-replace").click();
+  await expect(page.getByTestId("kv-stays")).toHaveText(stays);
+  await expect(page.getByTestId("kv-form")).not.toContainText(/replace/i);
+  await page.getByTestId("kv-key").fill(KEY);
+  await page.getByTestId("kv-save").click();
+  await expect(page.getByTestId("vl-said")).toHaveText(`The key of Anthropic is saved for Kami. Whether it works is not known here. ${stays}`);
+});
+
+test("a key in Hermes' own sign-in store is listed, and a second removal says there is nothing", async ({ page }) => {
+  const bot = await open(page, { keys: [{ ...DEEPSEEK, saved: false, store: true }] });
+  await expect(page.getByTestId("kv-row")).toContainText("A key is in Hermes' own sign-in store");
+  await page.getByTestId("kv-remove").click();
+  await mock("mock.vault", { bot, set: { keys: [{ ...DEEPSEEK, saved: false }] } }); // removed elsewhere meanwhile
+  await page.getByTestId("kv-remove-yes").click();
+  await expect(page.getByTestId("vl-said")).toHaveText("There was nothing to remove: Kami has no key for DeepSeek.");
+  await expect(page.getByTestId("kv-none")).toBeVisible();
+});
+
+test("the notice of a failed read stands clear of the list", async ({ page }) => {
+  const bot = await open(page);
+  await mock("mock.vault", { bot, set: { fail: { "keys.models": "unread" } } });
+  await page.getByTestId("vl-again").click();
+  const [a, b] = [await page.getByTestId("vl-fail").boundingBox(), await page.getByTestId("kv-rows").boundingBox()];
+  expect(b!.y - (a!.y + a!.height)).toBeGreaterThanOrEqual(8);
+});
+
 for (const [code, words] of [
   ["refused", "Hermes did not accept it. Nothing changed."],
   ["timeout", "No answer came, so it is not known whether it worked. The list, read again just now, shows a key for DeepSeek. It can be the old one."],
@@ -188,7 +245,7 @@ test("a key set by whoever manages the computer cannot be changed", async ({ pag
 for (const lang of ["en", "ko", "ja", "zh"])
   test(`fits 320 px with a form open, light and dark (${lang})`, async ({ page }) => {
     const far = site("a-very-long-name-of-a-server-somewhere.internal.example-company.com");
-    await open(page, { keys: [{ ...DEEPSEEK, address: "other", sites: [far], shared: ["Other One"] }, { ...DEEPSEEK, id: "b", name: "Another Provider", address: "other", sites: [far] }] }, lang);
+    await open(page, { keys: [{ ...DEEPSEEK, address: "other", sites: [far], also: [far, site("evil.example")], others: ["A_VERY_LONG_NAME_OF_A_VARIABLE_FOR_THE_PROVIDER_API_KEY"], store: true, unclear: "mcp_servers.a-very-long-name-of-a-server.env.DEEPSEEK_API_KEY", shared: ["Other One"] }, { ...DEEPSEEK, id: "b", name: "Another Provider", address: "other", sites: [far] }] }, lang);
     await page.getByTestId("kv-replace").first().click();
     const shot = (name: string) => page.getByTestId("connections-page").screenshot({ path: test.info().outputPath(`${lang}-${name}.png`) });
     for (const colorScheme of ["light", "dark"] as const) {

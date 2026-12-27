@@ -180,6 +180,8 @@ const NOT_OFFERED: Partial<Record<keyof typeof SETTING_ROWS, Record<string, stri
     "set.connections": "the page's own title: the page is the entry",
     "cn.agents": "a link line to Accounts, which is an entry",
     "vl.logins": "a line for each bot that opens its site logins; the page's own entry answers to login, password and the managers' names",
+    "kv.keys": "a line for each bot that opens its model keys; the page's own entry answers to key and model key",
+    "ak.keys": "a line for each bot that opens its app keys; the page's own entry answers to app and key",
   },
   providers: { "set.providers": "the page's own title: the page is the entry" },
   computer: {
@@ -216,6 +218,8 @@ function labels(text: string): Found[] {
   add(/className="st-k[^"]*">\s*<b[^>]*>\{t\("([\w.-]+)"\)\}/g);
   // a section heading, plain or with its label in a span
   add(/className="st-gh[^"]*">\s*(?:<span>)?\{t\("([\w.-]+)"\)/g);
+  // Connections' groups, one line of its table each
+  add(/\{ id: "[\w-]+",(?: about: "\w+",)? title: "([\w.-]+)", sub: /g);
   // Accounts › GitHub's heading
   add(/className="acc-gh">[\s\S]{0,200}?<b>\{t\("([\w.-]+)"\)\}<\/b>/g);
   return out;

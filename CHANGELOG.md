@@ -17,7 +17,9 @@ All notable changes will be documented here.
 - **omher saves a bot's model keys.** Settings › Connections has a Model keys view for each
   bot that is running: save, replace or remove the key its Hermes keeps for a provider such
   as DeepSeek or Anthropic, without a terminal. The address the key is sent to stands beside
-  the field, with a warning when it is not the provider's own. omher keeps no copy and never
+  the field, with a warning when it is not the provider's own. Every other place the bot's
+  settings would send the key to is named too, and no key is saved when one of them cannot be
+  told. A further key that Hermes may use instead is named as well. omher keeps no copy and never
   shows a saved key. OpenRouter and a few others still use Add key in Settings › Providers.
   Not on a phone.
 - **omher adds an app by its address and saves its key.** Settings › Connections has an App

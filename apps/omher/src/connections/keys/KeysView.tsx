@@ -7,7 +7,7 @@ import { useStore } from "../../state/store";
 import { rereadModels } from "../useConnections";
 import { FormEnd, off, SecretField } from "../vault/VaultView";
 import { KeyFrame, Result } from "./KeyFrame";
-import { keyFailed, keyFits, seenOf, whereText } from "./keys";
+import { goesText, hasKey, keyFailed, keyFits, plainWay, seenOf, staysText } from "./keys";
 import { useKeyList } from "./useKeyList";
 
 export function KeysView({ bot, botName, onBack }: { bot: string; botName: string; onBack: () => void }) {
@@ -17,7 +17,7 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
     botName,
     about: "keys",
     load: async () => (await s.vault("keys.models", { bot })).rows,
-    drawn: (rows, id) => rows.some((r) => r.saved && r.id === id),
+    drawn: (rows, id) => rows.some((r) => hasKey(r) && r.id === id),
     onBack,
     reread: () => rereadModels(bot),
   });
@@ -27,7 +27,11 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
     const names = { bot: botName, name: r.name };
     void list.act({
       work,
-      done: t(removing ? "kv.didRemove" : "kv.didSave", names),
+      done: (fresh) => {
+        const x = fresh?.find((y) => y.id === r.id) ?? (fresh && removing ? undefined : r);
+        const then = removing ? (fresh && x && hasKey(x) ? t("kv.now.saved", names) : "") : staysText(x ?? r, botName);
+        return [t(removing ? "kv.didRemove" : "kv.didSave", names), then].filter(Boolean).join("\n");
+      },
       failed: (code) => {
         const { kind, text } = keyFailed(code);
         return { kind, text: t(text, names) };
@@ -36,11 +40,11 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
       now: (fresh, kind) => {
         const x = fresh.find((y) => y.id === r.id);
         return {
-          close: !open?.isNew && !x?.saved, // its row is gone, and the form with it
+          close: !open?.isNew && !(x && hasKey(x)), // its row is gone, and the form with it
           text:
             !x ? t("kv.gone")
-            : kind === "changed" ? (removing ? "" : whereText(x, botName))
-            : t(!x.saved ? "kv.now.none" : removing || !r.saved ? "kv.now.saved" : "kv.now.either", names),
+            : kind === "changed" ? (removing ? "" : goesText(x, botName))
+            : t(!hasKey(x) ? "kv.now.none" : removing || !hasKey(r) ? "kv.now.saved" : "kv.now.either", names),
         };
       },
     });
@@ -48,18 +52,20 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
   const save = (e: FormEvent, r: KeyProvider | undefined) => {
     e.preventDefault();
     const key = (field.current?.value ?? "").trim();
-    if (!r || busy || asking || !key) return;
+    if (!r || busy || asking || !key || r.unclear) return;
     if (!keyFits(key)) return list.setSaid({ text: t("kv.badKey"), bad: true }); // it stays in the field, to be looked at
     list.empty();
     change(r, false, () => s.vault("keys.model_set", { bot, provider: r.id, key, seen: seenOf(r) }));
   };
 
-  const mine = (rows ?? []).filter((r) => r.saved);
+  const mine = (rows ?? []).filter(hasKey);
+  /** "Replace" only where the new key takes the place of the one in use. */
+  const label = (r: KeyProvider, of?: true): string => t(staysText(r, botName) ? (of ? "kv.anotherFor" : "kv.another") : of ? "kv.replaceFor" : "kv.replace", { name: r.name });
   const editing = (r: KeyProvider) => open?.on === "set" && !open.isNew && open.id === r.id;
-  const free = (rows ?? []).filter((r) => !r.saved && !r.locked).sort((a, b) => a.name.localeCompare(b.name));
+  const free = (rows ?? []).filter((r) => !hasKey(r) && !r.locked).sort((a, b) => a.name.localeCompare(b.name));
   const result = <Result said={said} />;
   const form = (r: KeyProvider | undefined, isNew: boolean) => (
-    <form className={isNew ? "st-grp vl-form" : "vl-form"} onSubmit={(e) => save(e, r)} aria-label={isNew ? t("kv.add") : t("kv.replaceFor", { name: r?.name ?? "" })} data-testid="kv-form">
+    <form className={isNew ? "st-grp vl-form" : "vl-form"} onSubmit={(e) => save(e, r)} aria-label={isNew || !r ? t("kv.add") : label(r, true)} data-testid="kv-form">
       {isNew && (
         <div className="vl-field">
           <label htmlFor="kv-provider">{t("kv.provider")}</label>
@@ -82,10 +88,14 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
         hint={
           r && (
             <>
-              <span className={r.address === "default" ? "vl-kept" : "vl-warn"} data-testid="kv-where">
-                {whereText(r, botName)}
+              <span className={plainWay(r) ? "vl-kept" : "vl-warn"} data-testid="kv-where">
+                {goesText(r, botName)}
               </span>
-              {!isNew && <span>{t("kv.replaces")} </span>}
+              {staysText(r, botName) ? (
+                <span className="vl-warn" data-testid="kv-stays">{staysText(r, botName)}</span>
+              ) : (
+                !isNew && <span>{t("kv.replaces")} </span>
+              )}
               {r.shared.length > 0 && <span>{t("kv.shared", { names: r.shared.join(", ") })}</span>}
             </>
           )
@@ -106,8 +116,8 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
         <button type="button" className="st-btn" {...off(busy)} onClick={() => leave(close)} data-testid="kv-cancel">
           {t("page.cancel")}
         </button>
-        <button type="submit" className="st-btn primary" disabled={!r || !has || !!blocked} {...off(busy)} data-testid="kv-save">
-          {busy ? t("vl.saving") : t(isNew ? "vl.save" : "kv.replace", { bot: botName })}
+        <button type="submit" className="st-btn primary" disabled={!r || !has || !!blocked || !!r.unclear} {...off(busy)} data-testid="kv-save">
+          {busy ? t("vl.saving") : isNew || !r ? t("vl.save", { bot: botName }) : label(r)}
         </button>
       </FormEnd>
     </form>
@@ -121,8 +131,8 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
           <div key={r.id} className="vl-row" data-testid="kv-row">
             <span className="svc-name">
               <b>{r.name}</b>
-              <span>{t(r.locked ? "kv.locked" : "kv.saved")}</span>
-              {r.address !== "default" && !editing(r) && <span>{whereText(r, botName)}</span>}
+              <span>{t(r.locked ? "kv.locked" : r.saved ? "kv.saved" : "kv.inStore")}</span>
+              {!plainWay(r) && !editing(r) && <span>{goesText(r, botName)}</span>}
             </span>
             {editing(r) ? (
               form(r, false)
@@ -142,8 +152,8 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
             ) : (
               !r.locked && (
                 <span className="vl-acts">
-                  <button type="button" className="st-btn" {...off(busy)} disabled={!!blocked} aria-label={t("kv.replaceFor", { name: r.name })} onClick={() => show({ on: "set", id: r.id, isNew: false })} data-from={`set:${r.id}`} data-testid="kv-replace">
-                    {t("kv.replace")}
+                  <button type="button" className="st-btn" {...off(busy)} disabled={!!blocked} aria-label={label(r, true)} onClick={() => show({ on: "set", id: r.id, isNew: false })} data-from={`set:${r.id}`} data-testid="kv-replace">
+                    {label(r)}
                   </button>
                   <button type="button" className="st-btn" {...off(busy)} aria-label={t("kv.removeFor", { name: r.name })} onClick={() => show({ on: "remove", id: r.id, isNew: false })} data-from={`remove:${r.id}`} data-testid="kv-remove">
                     {t("vl.remove")}

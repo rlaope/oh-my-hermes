@@ -14,8 +14,8 @@ export type Open = { on: "set" | "remove"; id: string; isNew: boolean } | null;
 export type Failed = { kind: "nothing" | "changed" | "unknown"; text: Key };
 interface Change<Row> {
   work: () => Promise<unknown>;
-  /** What a success comes to. */
-  done: string;
+  /** What a success comes to; as a function, once more with the list as it was read after it. */
+  done: string | ((rows: readonly Row[] | null) => string);
   failed: (code: string) => { kind: Failed["kind"]; text: string };
   /** What was emptied, said after a failure. */
   cleared: string;
@@ -141,20 +141,22 @@ export function useKeyList<Row>({ bot, botName, about, load, drawn, more, onClos
       if (gone.current) late.add({ bot, about, name: botName, text, bad });
       else setSaid({ text, bad });
     };
+    const did = (got: readonly Row[] | null) => (typeof done === "string" ? done : done(got));
     setBusy(true);
     setSaid(null);
     try {
       await work();
       close();
-      say(done, false);
-      if (!(await read()) && !gone.current) say(`${done} ${t("vl.now.unread")}`, false);
+      say(did(null), false);
+      const got = await read();
+      if (!gone.current) say(got ? did(got) : `${did(null)} ${t("vl.now.unread")}`, false);
     } catch (e) {
       const { kind, text } = failed(e instanceof VaultFail ? e.code : "failed");
       if (kind === "nothing") return say([text, cleared].filter(Boolean).join(" "), true);
       const got = await read();
       const then = got ? now(got, kind) : { text: t("vl.now.unread"), close: false };
       if (then.close) close();
-      say([text, then.text, then.close ? "" : cleared].filter(Boolean).join(" "), true);
+      say([text, then.text, then.close ? "" : cleared].filter(Boolean).join("\n"), true);
     } finally {
       setBusy(false);
       reread();

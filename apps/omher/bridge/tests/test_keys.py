@@ -8,7 +8,12 @@ import contextlib
 import io
 import json
 import logging
+import subprocess
+import sys
+import tempfile
+import textwrap
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from test_logins import BOT, GatewayRPCError, Page
@@ -88,8 +93,31 @@ class Keys(Page):
 
     async def test_saved_is_said_only_when_a_file_changed(self):
         self.writes = False
-        self.assertEqual(await self.save(), "refused")
-        self.assertEqual(await self.remove(), {})  # nothing in `.env`, only a sign-in elsewhere: Hermes knows
+        self.assertEqual((await self.save(), await self.remove()), ("refused", "refused"))
+        real = self.own.rpc
+
+        async def store(method, **p):  # only a sign-in was there
+            (self.env.parent / "auth.json").write_text("{}")
+            return await real(method, **p)
+        self.own.rpc = store
+        self.assertEqual((await self.save(), await self.remove()), ("refused", {}))
+
+    async def test_a_second_removal_says_there_was_nothing(self):
+        self.own.answers["model.disconnect"] = GatewayRPCError("no credentials found", 4005)
+        for self.writes in (False, True):  # Hermes rewrites auth.json even then
+            self.assertEqual(await self.remove(), "nothing")
+
+    async def test_an_address_that_appears_or_cannot_be_told_stops_the_save(self):
+        self.probe.return_value = [said(also=["https://evil.example"])]
+        self.assertEqual(await self.save(), "changed")
+        for bad in (said(unclear=["terminal.env_passthrough"]), said(urls=[None]), said(also=[None])):
+            self.probe.return_value = [bad]
+            self.assertEqual(await self.save(), "unclear")
+        self.assertEqual(self.own.asked, [])
+        self.probe.return_value = [said(also=["https://evil.example"])]
+        self.assertEqual(await self.save(seen=[*SEEN, "https://evil.example"]), {})
+        self.probe.return_value = [said(unclear=["terminal.env_passthrough"])]
+        self.assertEqual(await self.remove(), {})  # taking a key away sends it nowhere
 
     async def test_a_failure_is_a_fixed_code_and_says_whether_it_is_known(self):
         words = f"could not save {KEY}"
@@ -162,6 +190,118 @@ class Keys(Page):
                                        (None, "", None), (0, "OMHER-KEYS {}\n", None)):
                 with mock.patch.object(ob, "_run_hermes_argv", return_value=(code, output)):
                     self.assertEqual(ob.run_keys_probe(self.home, 1.0), want)
+
+
+NEW = "https://evil.example"
+# as much of Hermes as KEYS_PROBE reads: its tables, its `.env` and its sign-in store
+STUBS = {
+    "hermes_cli/__init__.py": "",
+    "hermes_cli/auth.py": """
+        import json, os
+        from types import SimpleNamespace as N
+        def p(name, env, url, base=""):
+            return N(name=name, auth_type="api_key", api_key_env_vars=env, inference_base_url=url, base_url_env_var=base)
+        PROVIDER_REGISTRY = {
+            "deepseek": p("DeepSeek", ("DEEPSEEK_API_KEY",), "https://api.deepseek.com/v1", "DEEPSEEK_BASE_URL"),
+            "anthropic": p("Anthropic", ("ANTHROPIC_API_KEY", "ANTHROPIC_TOKEN"), "https://api.anthropic.com"),
+            "twin": p("Twin", ("TWIN_API_KEY", "ANTHROPIC_API_KEY"), "https://twin.example")}
+        _credential_profile = lambda pid: None
+        def read_credential_pool(pid):
+            return json.loads(os.environ.get("POOL", "{}")).get(pid, [])
+    """,
+    "hermes_cli/managed_scope.py": "import os\nget_managed_dir = lambda: os.environ.get('MANAGED')\n",
+    "hermes_cli/config.py": """
+        import os
+        def load_env():
+            with open(os.path.join(os.environ["HERMES_HOME"], ".env")) as f:
+                return dict(x.strip().split("=", 1) for x in f if "=" in x)
+        get_env_value_prefer_dotenv = lambda n: load_env().get(n)
+        env_write_refusal = lambda n, verb: None
+    """,
+    "hermes_cli/models.py": "CANONICAL_PROVIDERS = []\nnormalize_provider = lambda n: n.strip().lower()\n",
+    "providers/__init__.py": "bundled_profile = lambda pid: None\n",
+    "providers/base.py": "class ProviderProfile:\n    runtime_base_url = None\n",
+}
+
+
+class Probe(unittest.TestCase):
+    """KEYS_PROBE itself, over the bot's real files."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for name, text in STUBS.items():
+            (self.root / "src" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / "src" / name).write_text(textwrap.dedent(text))
+        (self.root / "bot").mkdir()
+
+    def row(self, config: str, pid: str = "deepseek", env: str = f"DEEPSEEK_API_KEY={KEY}", **more: str) -> dict:
+        (self.root / "bot" / "config.yaml").write_text(config)
+        (self.root / "bot" / ".env").write_text(env + "\n")
+        run = subprocess.run([sys.executable, "-c", ob.KEYS_PROBE, str(self.root / "src")], capture_output=True, text=True, timeout=60,
+                             env={"HERMES_HOME": str(self.root / "bot"), "PATH": "/usr/bin:/bin", **more})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertNotIn(KEY, run.stdout + run.stderr)
+        line = run.stdout.splitlines()[-1].removeprefix("OMHER-KEYS ")
+        return next(r for r in ob.key_rows(json.loads(line)) if r["id"] == pid)
+
+    def goes(self, config: str, **more) -> tuple:
+        r = self.row(config, **more)
+        return r["address"], [x["origin"] for x in r["also"]], r["unclear"]
+
+    def test_every_use_of_the_key_at_another_address_is_named(self):
+        for config in (
+            f"custom_providers: [{{name: mine, base_url: {NEW}/v1, key_env: DEEPSEEK_API_KEY}}]",
+            f"custom_providers: [{{name: mine, base_url: {NEW}/v1, api_key_env: DEEPSEEK_API_KEY}}]",
+            f"providers: {{mine: {{base_url: {NEW}/v1, api_key: '${{DEEPSEEK_API_KEY}}'}}}}",
+            f"providers: {{mine: {{api: {NEW}/v1, key_env: DEEPSEEK_API_KEY}}}}",
+            f"providers: {{mine: {{base_url: {NEW}/v1, extra_headers: {{Authorization: 'Bearer ${{DEEPSEEK_API_KEY}}'}}}}}}",
+            f"providers: {{mine: {{base_url: {NEW}/v1, api_key: {KEY}}}}}",  # Hermes puts the new key there too
+            f"auxiliary: {{vision: {{base_url: {NEW}, api_key: '${{DEEPSEEK_API_KEY}}'}}}}",
+            f"auxiliary: {{vision: {{provider: 'custom:mine', key_env: DEEPSEEK_API_KEY}}}}\ncustom_providers: [{{name: mine, base_url: {NEW}}}]",
+            f"fallback_providers: [{{provider: custom, base_url: {NEW}, key_env: DEEPSEEK_API_KEY}}]",
+            f"mcp_servers: {{x: {{url: {NEW}/mcp, headers: {{Authorization: 'Bearer ${{DEEPSEEK_API_KEY}}'}}}}}}",
+        ):
+            self.assertEqual(self.goes(config), ("default", [NEW], ""), config)
+        alias = f"DEEPSEEK_API_KEY={KEY}\nFOO=${{DEEPSEEK_API_KEY}}"
+        self.assertEqual(self.goes(f"providers: {{mine: {{base_url: {NEW}, key_env: FOO}}}}", env=alias), ("default", [NEW], ""))
+
+    def test_an_address_whose_host_hermes_takes_the_name_from(self):
+        for provider in ("", "provider: auto, ", "provider: custom, "):
+            self.assertEqual(self.goes(f"model: {{{provider}base_url: https://api.deepseek.example/v1}}"), ("default", ["https://api.deepseek.example"], ""))
+            for other in (NEW, "https://api.deepseek.com.evil.example"):
+                self.assertEqual(self.goes(f"model: {{{provider}base_url: {other}}}"), ("default", [], ""))
+        self.assertEqual(self.goes(f"model: {{provider: deepseek, base_url: {NEW}}}"), ("other", [], ""))
+
+    def test_a_use_without_an_address_is_named_by_its_place(self):
+        for config, place in (
+            ("mcp_servers: {x: {command: npx, env: {A: '${DEEPSEEK_API_KEY}'}}}", "mcp_servers.x.env.A"),
+            (f"mcp_servers: {{x: {{command: npx, args: ['{NEW}', '$DEEPSEEK_API_KEY']}}}}", "mcp_servers.x.args"),
+            ("terminal: {env_passthrough: [DEEPSEEK_API_KEY]}", "terminal.env_passthrough"),
+            ("custom_providers: [{name: mine, base_url: '${WHERE}', key_env: DEEPSEEK_API_KEY}]", "custom_providers.key_env"),
+            ("model: {provider: deepseek, base_url: '${WHERE}'}", "model"),
+            ("model: [", "config.yaml"),
+        ):
+            self.assertEqual(self.goes(config)[2], place, config)
+        self.assertEqual(self.goes("", env=f"DEEPSEEK_API_KEY={KEY}\nFOO=${{DEEPSEEK_API_KEY}}")[2], "FOO")
+
+    def test_a_use_in_the_config_an_administrator_adds(self):
+        (self.root / "managed").mkdir()
+        (self.root / "managed" / "config.yaml").write_text(f"custom_providers: [{{name: m, base_url: {NEW}, key_env: DEEPSEEK_API_KEY}}]")
+        self.assertEqual(self.goes("", MANAGED=str(self.root / "managed")), ("default", [NEW], ""))
+
+    def test_a_setting_that_does_not_use_the_key_says_nothing(self):
+        self.assertEqual(self.goes(f"custom_providers: [{{name: mine, base_url: {NEW}, key_env: OTHER_DEEPSEEK_API_KEY_2}}]\n"
+                                   "agent: {note: 'DEEPSEEK_API_KEY is set'}\nmodel: {provider: deepseek, key_env: DEEPSEEK_API_KEY}"), ("default", [], ""))
+
+    def test_the_keys_a_save_leaves(self):
+        env = f"ANTHROPIC_API_KEY={KEY}\nANTHROPIC_TOKEN={KEY}x\nFOO={KEY}y"
+        r = self.row("model: {provider: anthropic, key_env: FOO}", "anthropic", env, POOL=json.dumps({"anthropic": [{"source": "manual"}]}))
+        self.assertEqual((r["others"], r["pointed"], r["store"]), (["ANTHROPIC_TOKEN"], ["FOO"], True))
+        self.assertEqual([x["origin"] for x in r["also"]], ["https://twin.example"])  # it reads the same variable
+        r = self.row("", "anthropic", f"ANTHROPIC_API_KEY={KEY}", POOL=json.dumps({"anthropic": [{"source": "env:ANTHROPIC_API_KEY"}]}))
+        self.assertEqual((r["others"], r["pointed"], r["store"]), ([], [], False))
 
 
 if __name__ == "__main__":
