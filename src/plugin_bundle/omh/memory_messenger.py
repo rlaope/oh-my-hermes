@@ -36,29 +36,14 @@ adapter, and a platform without one is not covered and stays shared:
 - signal: a DM's chat id is the sender (`chat_id == user_id`), a group's is
   "group:<id>".
 
-Discord has no DM check. The relay transport turns a missing `chat_type` into
-"dm" while keeping the platform `discord`, and its adapter labels every
-guild-less interaction "dm", user-installed app commands in group DMs
-included (`gateway/relay/adapter.py`); relayed events are authorized upstream
-and nothing in the provider's kwargs says an event was relayed. So every
-Discord conversation is a channel, with memory per `chat_id`. A thread Hermes
-auto-created from a channel message shares the parent channel's memory (see
-`memory_thread_parent`); other threads keep their own scope.
+Discord has no DM check: a relayed group DM reads "dm" too, and nothing here
+says so. Each conversation is a channel; a thread Hermes auto-created shares
+its parent's memory (`memory_thread_parent`).
 
 The authorized set is what Hermes would admit on the platform, read the way
-Hermes reads it and never written: `<PLATFORM>_ALLOWED_USERS` and
-`GATEWAY_ALLOWED_USERS` (the process environment and the profile's `.env`)
-together with the pairing store's approved users. A `GATEWAY_ALLOWED_USERS`
-entry counts for a platform only when it has that platform's id shape
-(`_GLOBAL_ENTRY_SHAPES`), so one global list may name the owner on two
-platforms. Every reading that could admit someone OMH cannot list makes the
-set unknown, and an unknown or open set has no owner: an allow-all flag, a
-`*` entry, an unreadable pairing file, or an authorization key in
-`config.yaml` (its members cannot be listed without a YAML parser). A board
-worker's profile is read more strictly: `single_operator_profile`. Every file
--- `.env`, `config.yaml`, the pairing files and WhatsApp's lid-mapping files -- is re-read only when its stat changes, so the set can be
-re-evaluated at every turn start: pairing a second person mid-session turns
-the owner's DM into that person's own DM at the next turn.
+Hermes reads it, never written, and again whenever a file's stat changes. What
+could admit someone OMH cannot list makes it unknown, and then there is no owner.
+`docs/MEMORY.md` has the rule, and the stricter one for a board worker.
 
 Stdlib only; no import of the `omh` control plane or of Hermes.
 """
@@ -71,6 +56,8 @@ import os
 from pathlib import Path
 import re
 from typing import Callable, Mapping
+
+from .kanban_board_reader import hermes_root
 
 DIRECT = "direct"
 CHANNEL = "channel"
@@ -298,6 +285,7 @@ class HermesAuthorization:
         self._home = Path(hermes_home) if hermes_home is not None else None
         self._environ = environ
         self._files = _StatCache()
+        self._siblings: dict[Path, HermesAuthorization] = {}
 
     def authorized(self, platform: str) -> AuthorizedSet:
         env_var = ALLOWLIST_ENV.get(platform) or {"qqbot": "QQ"}.get(platform, platform.upper().replace("-", "_")) + "_ALLOWED_USERS"
@@ -339,15 +327,24 @@ class HermesAuthorization:
         return any(same_person(conversation.platform, conversation.partner, alias, self._home) for alias in authorized.people[0])
 
     def single_operator_profile(self) -> bool:
-        """True when at most one person per platform can reach this profile, so that a card is the operator's own request.
+        """True when at most one person per platform can reach this installation, so that a card is the operator's own request.
 
-        Whoever is listed by id is counted, platform by platform. Any other way in has to be shut, wherever Hermes reads it."""
+        Its profiles share one board, and one profile's bot may serve another, which then lists nobody: all of them are read."""
         if self._home is None:
             return False
+        homes = {self._home, root := hermes_root(self._home), *(path for path in root.glob("profiles/[!.]*") if path.is_dir())}
+        reached = [self._siblings.setdefault(home, HermesAuthorization(home, environ=self._environ))._reached_by() for home in homes]
+        people: dict[str, list[frozenset[str]]] = {}
+        for platform, person in (pair for pairs in reached for pair in pairs or ()):
+            people.setdefault(platform, []).append(person)
+        return None not in reached and all(found[0] & other for found in people.values() for other in found)
+
+    def _reached_by(self) -> list[tuple[str, frozenset[str]]] | None:
+        """Each person listed by id for this profile, with the platform; None when any other way in is not shut, wherever Hermes reads it."""
         dotenv = self._files.read(self._home / ".env", _parse_dotenv)
         ways = [self._files.read(self._home / name, _uncommented) for name in ("config.yaml", "gateway.json")]
         if dotenv is None or None in ways:
-            return False
+            return None
         platforms = {*ALLOWLIST_ENV, ""}  # "" holds what the global list says of no platform OMH knows
         settings = (*(os.environ if self._environ is None else self._environ).items(), *dotenv.items())
         listed = [_split(value) for name, value in settings if name == ALLOWLIST_ENV["discord"]]
@@ -360,7 +357,10 @@ class HermesAuthorization:
             platforms.update(path.name.removesuffix("-approved.json") for path in folder.glob("*-approved.json"))
         way_in = (_ANY_WAY_IN.search(text := "\n".join(ways)) or (not listed or [] in listed) and _CHANNEL_WAY_IN.search(text)
                   or any(_ENABLED.search(block[2]) for block in _WEBHOOK.finditer(text)))
-        return not way_in and all(got.state == AUTH_CLOSED and len(got.people) <= 1 for got in map(self.authorized, platforms - {"gateway"}))
+        found = {platform: self.authorized(platform) for platform in platforms - {"gateway"}}
+        if way_in or any(got.state != AUTH_CLOSED for got in found.values()):
+            return None
+        return [(platform, person) for platform, got in found.items() for person in got.people]
 
     def _people(self, platform: str, ids: set[str]) -> tuple[frozenset[str], ...]:
         """One alias set per person: WhatsApp's phone, LID and "+"/device spellings of one person merge."""

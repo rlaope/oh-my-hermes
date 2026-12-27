@@ -162,7 +162,7 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
     # A review chain the person wrote is the one to read by; OMH's own come only where there is none.
     own = [name for name in ("review-deep", "review-wide") if name in map(canonical_mixture_category, load_mixture_chain_overrides(omh_home)[0])]
     if review:
-        chain = tuple(pair for name in own or (category, "review-deep", "review-wide") for pair in chains.get(name, ()))
+        chain = tuple(pair for name in sorted(own or ("review-deep", "review-wide"), key=lambda name: name != category) for pair in chains.get(name, ()))
         authors |= card_review.author_makers(hermes_home / "state.db", root_session(call["session"], hermes_home), omh_home)
     tried = {attempt.get("model") for attempt in node["attempts"]} if node else set()
 

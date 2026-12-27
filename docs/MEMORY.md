@@ -221,7 +221,8 @@ writes from every writing context.
 A Kanban worker is a console: Hermes starts it as
 `hermes -p <profile> --cli ... chat -q` (`hermes_cli/kanban_db_dispatch.py`),
 which builds its agent with `platform="cli"`, so its turns keep their records.
-It runs unattended, recognised by `HERMES_KANBAN_TASK` or
+The gateway starts one itself with `platform="kanban"`. It runs unattended,
+recognised by that platform, or by `HERMES_KANBAN_TASK` or
 `HERMES_SESSION_SOURCE=kanban` in the worker's environment, read at
 `initialize`. A worker gets no reminder, brief or digest, raises no brief,
 moves no counter and records no session close: a question asked or a digest
@@ -230,7 +231,8 @@ an unattended run to remove Hermes entries. A worker's default workspace is a
 scratch directory outside any repository, so the outside-repository rule below
 gives it user-global records, and still no project's. It gets them, and those of
 the channel its card was filed in, only while at most one person per platform can
-write to the profile. OMH decides that by one rule:
+write to any profile of this Hermes installation. All of them count, since they share
+the board, and one profile's bot may serve another. OMH decides it by one rule:
 
 - **Ids are counted, platform by platform:** `<PLATFORM>_ALLOWED_USERS` in the
   environment and in `.env`, and both pairing folders, for every platform. An entry
@@ -246,9 +248,9 @@ write to the profile. OMH decides that by one rule:
   `DISCORD_ALLOWED_CHANNELS`, and any `allowed_channels` in `config.yaml`, has to be
   empty too.
 
-Two things are not seen: a platform plugin of a third party that names its list
-differently, and another profile that shares the board, since only the worker's profile
-is judged.
+One thing is not seen: a platform plugin of a third party that names its list
+differently, or that lets people in without one.
+
 The card names the session that filed it, and that session's `origin_json` names
 the channel. A Discord direct message is such a channel of its own, so what was said
 there reaches only the worker of a card filed there. A card from anywhere else adds

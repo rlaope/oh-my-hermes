@@ -263,6 +263,13 @@ class ReviewerTest(_Routes):
                 self.assertEqual((route["model"], route["fallback_providers"]), (reader, []))
                 self.assertEqual("no other maker left" in route["label"], reader == GPT)
 
+    def test_each_of_two_review_chains_the_person_wrote_reads_its_own_step(self) -> None:
+        Path(self.home.omh, "routing", "model-chains.json").write_text(json.dumps({
+            "schema_version": MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, "categories": {"review-deep": [{"model": LUNA}], "review-wide": [{"model": GEMINI}]}}), encoding="utf-8")
+        self.define(*(dag_tests.node(name, category=f"review-{name}", role="review") for name in ("deep", "wide")))
+        found = self.routes(*({"goal": f"Read it [dag:feat/{name}]"} for name in ("deep", "wide")))
+        self.assertEqual([route["model"] for route in found], [LUNA, GEMINI])
+
     def test_an_excluded_provider_reads_nothing_however_its_name_is_written(self) -> None:
         self.assertEqual(self.model(cards.REVIEW), GPT)
         for name in ("other", "custom:other", "Custom:Other"):

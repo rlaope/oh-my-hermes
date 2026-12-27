@@ -469,6 +469,21 @@ class AuthorizedSetTests(_Messenger):
                 self.assertFalse(self.alone(owner, f"model: x\n{config}\n"))
         self.assertFalse(self.alone(owner, '{"platforms": {"telegram": {"allow_from": ["7"]}}}', name="gateway.json"))
 
+    def test_people_are_counted_over_every_profile_that_shares_the_board(self) -> None:
+        """A profile served by another one's bot has no list of its own, and any profile can file a card for it."""
+        ana, both = {"DISCORD_ALLOWED_USERS": DISCORD_OWNER}, {"DISCORD_ALLOWED_USERS": f"{DISCORD_OWNER},{DISCORD_OWNER[:-1]}0"}
+        self.assertNotEqual(*both["DISCORD_ALLOWED_USERS"].split(","))
+        bo = {"DISCORD_ALLOWED_USERS": both["DISCORD_ALLOWED_USERS"].split(",")[1]}
+        for name, root, worker, sibling, alone in (
+                ("one person at the shared bot", ana, {}, {}, True), ("two at the shared bot", both, {}, {}, False), ("two at a sibling's bot", ana, ana, both, False),
+                ("another one at a sibling's bot", ana, {}, bo, False), ("the same one everywhere", ana, ana, ana, True), ("a role at a sibling's bot", ana, {}, {**ana, "DISCORD_ALLOWED_ROLES": "7"}, False)):
+            with self.subTest(name=name):
+                homes = (self.hermes, self.hermes / "profiles" / "worker", self.hermes / "profiles" / "sibling")
+                for home, env in zip(homes, (root, worker, sibling)):
+                    home.mkdir(parents=True, exist_ok=True)
+                    (home / ".env").write_text("".join(f"{key}={value}\n" for key, value in env.items()), encoding="utf-8")
+                self.assertEqual([HermesAuthorization(home).single_operator_profile() for home in homes], [alone] * 3)
+
     def test_a_webhook_that_is_on_lets_in_words_of_nobody_known(self) -> None:
         owner, on = {"DISCORD_ALLOWED_USERS": DISCORD_OWNER}, '{"platforms": {"webhook": {"extra": {"port": 1}, "enabled": true}}}'
         self.assertFalse(self.alone({**owner, "WEBHOOK_ENABLED": "true"}))
