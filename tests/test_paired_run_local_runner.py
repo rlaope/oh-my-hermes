@@ -215,13 +215,20 @@ class PairedRunLocalRunnerTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             payload = json.loads(stdout)
             execution = payload["execution"]
-            self.assertTrue(execution["fan_in_ready"])
+            # Names the failing cell's state and crash reason; "False" says neither.
+            shown = json.dumps([
+                {key: cell[key] for key in (
+                    "workspace_id", "state", "authenticated", "cleanup_succeeded", "crash_reason",
+                )}
+                for cell in execution["cells"]
+            ], indent=2)
+            self.assertTrue(execution["fan_in_ready"], shown)
             self.assertEqual(len(execution["cells"]), 2)
             self.assertTrue(
-                all(cell["authenticated"] for cell in execution["cells"])
+                all(cell["authenticated"] for cell in execution["cells"]), shown
             )
             self.assertTrue(
-                all(cell["cleanup_succeeded"] for cell in execution["cells"])
+                all(cell["cleanup_succeeded"] for cell in execution["cells"]), shown
             )
             self.assertFalse(
                 any(repo.parent.glob(f"{repo.name}-paired-run-*"))

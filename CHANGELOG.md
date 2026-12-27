@@ -4,6 +4,9 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **A paired run no longer loses a cell to its own git calls.** The two arms added and
+  removed their worktrees at the same moment, and now and then git refused one: the cell
+  crashed, or its worktree stayed behind. These git calls now take turns.
 - **A pasted run of spaces or dots no longer holds up an answer.** OMH reads each message
   for a fitting skill before the model sees it. Tens of thousands of spaces, commas, dots
   or line breaks in a row, as in a pasted table or log, took it many seconds, and the
