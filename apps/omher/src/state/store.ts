@@ -916,6 +916,8 @@ export interface AppState {
   selectedBot: string | null;
   /** The removed computer whose bot's chat was open: Home (a phone's list) says why it closed. null = none. */
   computerGone: string | null;
+  /** The open chat came up without the person asking for it, maybe while they typed in another: its box takes no focus. */
+  uninvited: boolean;
   chats: Record<string, Chat>;
   unread: Record<string, number>;
   elsewhere: Record<string, Away[]>;
@@ -1257,6 +1259,7 @@ export function initialState(): AppState {
     botsRead: false,
     selectedBot: null,
     computerGone: null,
+    uninvited: false,
     chats: {},
     unread: {},
     elsewhere: {},
@@ -2117,7 +2120,7 @@ export type Action =
   /** A thread was archived: its row, its chat and the asks in it go. */
   | { type: "thread.gone"; bot: string; thread: string }
   /** Show a thread of `bot` in the main column (null: the bot's main chat). */
-  | { type: "ui.thread"; bot: string; thread: string | null }
+  | { type: "ui.thread"; bot: string; thread: string | null; uninvited?: boolean }
   /** A link line or a route card under the main-chat answer `message` of `bot` (once per id). */
   | { type: "thread.note"; bot: string; message: string; item: ThreadLinkItem | ThreadRouteItem }
   /** A thread the bot opened: its task's turn is on its way (`pendingTurn` = `id`), so a message typed there waits. */
@@ -2964,7 +2967,8 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "select": {
       const kanbanBoard = state.ui.kanbanBoard && !!(a.keepView || a.restoring);
       return {
-        ...state, selectedBot: a.bot, computerGone: a.keepView ? state.computerGone : null, unread: kanbanBoard ? state.unread : { ...state.unread, [a.bot]: 0 },
+        ...state, selectedBot: a.bot, computerGone: a.keepView ? state.computerGone : null, uninvited: false,
+        unread: kanbanBoard || a.keepView ? state.unread : { ...state.unread, [a.bot]: 0 },
         ui: { ...state.ui, view: a.keepView ? state.ui.view : "chat", thread: null, kanbanBoard },
       };
     }
@@ -2974,6 +2978,7 @@ function reduceAction(state: AppState, a: Action): AppState {
       return {
         ...state,
         selectedBot: a.bot,
+        uninvited: !!a.uninvited,
         // the chat opened is read: the thread's own key (`fold:<bot>:<thread>`, in the Dock count), or the main chat
         unread: { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
         ui: { ...state.ui, view: "chat", thread: a.thread, kanbanBoard: false },
@@ -5336,7 +5341,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // the open chat always has its row: a bot opened from Needs you, an @mention or Settings joins the list
     if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
     dispatch({ type: "select", bot, keepView, restoring });
-    markWatchSeen(bot);
+    if (!keepView) markWatchSeen(bot); // behind another page nobody has seen it: its unread stays
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
     if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
     if (!state.chats[bot]?.loaded || state.chats[bot]?.openError) jobs.push(readChat(bot).catch(fail));
@@ -5344,10 +5349,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   };
 
   /** `bots` and the open bot when it lives on a computer the bridge does not know yet (it restarted, omher attaches the
-   *  computer again): offline, as with a dropped link, so its chat and the words being typed stay where they are. */
+   *  computer again): offline, as with a dropped link, so its chat and the words being typed stay where they are. With
+   *  another bot of that computer in the list it is known, and the open one was deleted. */
   const withOpen = (bots: Bot[], removed?: string): Bot[] => {
     const open = state.bots.find((b) => b.name === state.selectedBot);
-    return open?.host && open.host.peer !== removed && !bots.some((b) => b.name === open.name)
+    return open?.host && open.host.peer !== removed && !bots.some((b) => b.host?.peer === open.host!.peer)
       ? [...bots, { ...open, status: "offline", running: false }] : bots;
   };
 
@@ -5359,11 +5365,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const from = state.bots.find((b) => b.name === state.selectedBot)?.host;
       dispatch({ type: "bots", bots: withOpen(r.bots, removed) });
       ensureRoster();
-      // the open bot is gone (its computer was removed): its chat closes to Home, never to another bot's chat, which
+      // the open bot is gone (deleted, or its computer was removed): its chat closes to Home, never to another bot's chat, which
       // would take the words being typed. Any other view stays.
       const gone = state.selectedBot;
       const next = gone && !state.bots.some((b) => b.name === gone) ? (selectSidebarBots(state)[0] ?? state.bots[0]) : undefined;
-      if (next && state.ui.view === "chat") dispatch({ type: "ui.home", computerGone: from?.label });
+      if (next && state.ui.view === "chat") dispatch({ type: "ui.home", computerGone: from && from.peer === removed ? from.label : undefined });
       if (next && !phonePage()) void selectBot(next.name, true); // a phone's list has no bot selected behind it
       // a reconnect whose bots.list failed left chats unread (stale): read them now, so their held rows go out
       const names = new Set(r.bots.map((b) => b.name));
@@ -5734,7 +5740,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // back where the press came from (the chat the note lands in), then the pending row goes
         const back = from.bot === bot && from.view === "chat" ? from.thread : null;
         moveTyped(back ? threadKey(bot, back) : bot);
-        if (state.selectedBot === bot && state.ui.thread === temp) dispatch({ type: "ui.thread", bot, thread: back });
+        if (state.selectedBot === bot && state.ui.thread === temp) dispatch({ type: "ui.thread", bot, thread: back, uninvited: true });
         dispatch({ type: "thread.gone", bot, thread: temp });
       }
       threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation);

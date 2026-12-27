@@ -479,6 +479,7 @@ export function Composer({
     // The bot list can arrive after the person has already started a sidebar search.
     if (document.activeElement?.matches('[data-testid="bot-search"]')) return;
     if (phonePage() && !reply) return; // opening a chat to read it does not raise a phone's keyboard
+    if (store.uninvited && !reply) return; // the rest of what was typed for another chat, and its Enter, go nowhere
     ref.current?.focus();
   }, [bot.name, reply?.session_id]);
 

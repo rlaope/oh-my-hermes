@@ -919,10 +919,32 @@ describe("store", () => {
     expect(store.getState().bots.find((b) => b.name === "friren")).toMatchObject({ status: "offline", host });
     await store.actions.reloadBots("another");
     expect(store.getState().selectedBot).toBe("friren");
+    f.emit({ event: "message", bot: "kami", id: "m1", text: "News" });
+    const unread = store.getState().unread.kami;
+    expect(unread).toBeGreaterThan(0);
     await store.actions.reloadBots("mac");
     expect(store.getState()).toMatchObject({ selectedBot: "kami", computerGone: "Mac mini", ui: { view: "home" } });
+    expect(store.getState().unread.kami).toBe(unread); // nobody saw that chat
     await store.actions.selectBot("kami");
     expect(store.getState().computerGone).toBe(null);
+  });
+
+  it("reloadBots: an open bot deleted on its own computer, which is still attached, closes and blames no computer", async () => {
+    const f = fakeBridge();
+    const host = { kind: "ssh" as const, peer: "mac", label: "Mac mini", host: "demo@mini.local" };
+    let deleted = false;
+    const request = f.bridge.request.bind(f.bridge);
+    f.bridge.request = (async (op: string, p: never) => {
+      const r = (await request(op as never, p)) as { bots: { name: string }[] };
+      return op !== "bots.list" ? r : { bots: r.bots.filter((b) => !deleted || b.name !== "friren").map((b) => ({ ...b, host })) };
+    }) as never;
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    await store.actions.selectBot("friren");
+    deleted = true;
+    await store.actions.reloadBots();
+    expect(store.getState().bots.some((b) => b.name === "friren")).toBe(false);
+    expect(store.getState()).toMatchObject({ computerGone: null, ui: { view: "home" } });
   });
 
   it("roster: bots hidden before the roster never enter it", async () => {
