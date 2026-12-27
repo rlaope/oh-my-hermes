@@ -10910,7 +10910,9 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn("self._mutate_session(conn, chat.runtime_id, chat, 'workspace', {'cwd': cwd})", move_body)
         self.assertNotIn('"session.workspace.move"', self.src)  # Hermes' gateway refuses it
         resolve_body = ast.unparse(self.fns["_resolve_bot_project_cwd"])
+        self.assertIn("an unknown or ambiguous name leaves the default folder unchanged", text)
         self.assertIn("conn.projects", resolve_body)
+        self.assertIn("len(matches) != 1", resolve_body)
         self.assertIn("os.path.isdir", resolve_body)
 
     def test_rule_85_discord_emoji_sync_is_explicit_only(self) -> None:

@@ -18340,12 +18340,19 @@ THREAD_HINT_HEAD = "[omher] Open threads:"
 # without saying so, it often put the JSON on the opening fence line and closed the fence on the next line;
 # split_blocks accepts that shape as well. The rule also says to end the turn right after the blocks: work done in
 # main after them is work the thread should have done (the bridge acts on blocks in any answer of the turn).
-# Sizes: SPLIT 321 + ROUTE 174 characters; the note with no open thread is 349, with one open thread at most ~690;
-# past that thread_hint shortens last lines and drops rows from the end to stay under THREAD_HINT_MAX.
-THREAD_HINT_SPLIT = ("If this request has several independent parts or is long work, reply with one fenced block per "
+# Keep the previous notes for exact readback of saved main-chat messages.
+_OLD_HINT_SPLIT = ("If this request has several independent parts or is long work, reply with one fenced block per "
                      "part, written on one line as ```omher-thread {\"title\": \"...\", \"task\": \"...\"}``` "
                      "(max 3) and a one-line note, then end your turn with no tool call; omher opens a thread for "
                      "each. Answer simple questions directly, with no block.")
+_OLD_HINT_SHORT = (f"{THREAD_HINT_HEAD} as in the last note. Same rules: ```omher-thread {{\"title\": \"...\", "
+                     "\"task\": \"...\"}``` per independent part (max 3), ```omher-thread-route {\"thread\": \"<id>\"}``` "
+                     "for an open thread.")
+_THREAD_BLOCK = '```omher-thread {"title":"…","task":"…","project":"…"}```'
+_PROJECT_RULE = "project: explicit target name only; omit comparisons/quotes/paths."
+THREAD_HINT_SPLIT = ("For long work or several independent parts, one block per part (max 3), "
+                     f"written on one line as {_THREAD_BLOCK}. {_PROJECT_RULE} "
+                     "Add a one-line note, then stop without tools; omher opens each thread. Answer simple questions directly.")
 THREAD_HINT_ROUTE = ("If this message continues an open thread, reply only ```omher-thread-route {\"thread\": \"<id>\"}```, "
                      "written on one line, and one sentence; omher asks the user before moving it.")
 # The full note goes on a main-chat message only when the open threads (ids and titles) or what one of them does (its
@@ -18353,9 +18360,8 @@ THREAD_HINT_ROUTE = ("If this message continues an open thread, reply only ```om
 # main-chat message, and after a slash command (`/new` starts a session that never saw a note). Threads that only run on
 # or change places do not count. Any other message carries this one line instead: the bot has that list, and the block
 # syntax stays in every message, so a rule pushed out by Hermes' context compression is still in front of the model.
-THREAD_HINT_SHORT = (f"{THREAD_HINT_HEAD} as in the last note. Same rules: ```omher-thread {{\"title\": \"...\", "
-                     "\"task\": \"...\"}``` per independent part (max 3), ```omher-thread-route {\"thread\": \"<id>\"}``` "
-                     "for an open thread.")
+THREAD_HINT_SHORT = (f"{THREAD_HINT_HEAD} {_THREAD_BLOCK} per independent part (≤3). {_PROJECT_RULE} "
+                     '```omher-thread-route {"thread":"<id>"}```')
 # Sent once when the person switches Thread mode off in a main chat whose history already carries a split hint, so
 # the model stops emitting ```omher-thread``` / ```omher-thread-route``` blocks and handles work directly in main.
 THREAD_HINT_OFF = (f"{THREAD_HINT_HEAD} off. Thread mode is disabled for this chat. Do not emit omher-thread or "
@@ -18412,13 +18418,17 @@ def _thread_hint_kind(text: str) -> tuple[int, str] | None:
     """Return ``(start_index, 'on' | 'off')`` when ``text`` ends with one of omher's thread notes, else None."""
     if not isinstance(text, str):
         return None
-    at = text.rfind(THREAD_HINT_HEAD)
+    # Match the separator we send, not an inline quote or a marker in a thread title.
+    at = text.rfind("\n\n" + THREAD_HINT_HEAD)
     if at < 0:
         return None
+    at += 2
     tail = text[at:].rstrip()
     if tail == THREAD_HINT_OFF:
         return at, "off"
-    if tail.endswith(THREAD_HINT_SPLIT) or tail.endswith(THREAD_HINT_ROUTE) or tail == THREAD_HINT_SHORT:
+    if tail in (THREAD_HINT_SHORT, _OLD_HINT_SHORT):
+        return at, "on"
+    if tail.endswith((THREAD_HINT_SPLIT, _OLD_HINT_SPLIT, THREAD_HINT_ROUTE)):
         return at, "on"
     return None
 
@@ -25230,7 +25240,7 @@ class Bridge:
     async def _resolve_bot_project_cwd(self, conn: Conn, project_ref: str) -> str | None:
         """Resolve an `omher-thread` project name strictly against projects Hermes listed for ``conn``'s profile."""
         needle = project_ref.strip().casefold()
-        if not needle:
+        if not needle or needle in (".", "..", "~") or "/" in needle or "\\" in needle or re.match(r"^[a-z]:", needle):
             return None
         if conn.projects is None:
             try:
@@ -25238,13 +25248,13 @@ class Bridge:
             except Exception as e:
                 log.debug("projects.tree during split %s: %s", conn.name, e)
                 return None
-        for proj in (conn.projects or ()):
-            if proj["name"].casefold() == needle or proj["id"].casefold() == needle:
-                candidates = ([proj["path"]] if proj.get("path") else []) + list(proj.get("folders") or ())
-                for folder in candidates:
-                    if isinstance(folder, str) and os.path.isabs(folder) and os.path.isdir(folder):
-                        return folder
-                return None
+        matches = [p for p in (conn.projects or ()) if needle in (p["name"].casefold(), p["id"].casefold())]
+        if len(matches) != 1:
+            return None
+        # _fetch_bot_projects puts the primary path first, followed by the other registered folders.
+        for folder in matches[0]["folders"]:
+            if os.path.isabs(folder) and os.path.isdir(folder):
+                return folder
         return None
 
     async def op_projects_list(self, p) -> dict:
