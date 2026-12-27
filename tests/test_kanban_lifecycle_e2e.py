@@ -913,52 +913,34 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
                     mock.patch.object(kanban_lifecycle, "verify_kanban_task", look):
                 self.assertFalse(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
 
-    def test_the_gate_drops_only_the_refusal_it_saw(self) -> None:
-        """Mutation: drop whatever refusal is there at the end, or one that reads like the first: the one that came
-        meanwhile is lost. Both come in one second here, so their text is the same."""
+    def test_the_gate_drops_only_the_refusals_it_saw(self) -> None:
+        """Mutation: drop every refusal that is there at the end, or keep one file for all: one that came meanwhile is lost."""
         self.enterContext(mock.patch.object(kanban_lifecycle, "_utc_now", return_value="2026-12-28T00:00:00Z"))
         tid = "t_7777aaaa"
         wt = self._compiled_task_without_create_hook(tid)
         task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
         self.assertTrue(verify_kanban_task(**task)["ok"])
-        refused = kanban_lifecycle._receipt_path(self.omh_home, "default", tid, self.hermes_home).with_suffix(".refused")
+        receipt = kanban_lifecycle._receipt_path(self.omh_home, "default", tid, self.hermes_home)
         valid = kanban_lifecycle._receipt_is_structurally_valid
 
         def refused_look() -> None:
             (wt / "stray.txt").touch()
             self.assertFalse(verify_kanban_task(**task)["ok"])
+            (wt / "stray.txt").unlink()
 
-        def refuse(*args: object, **kwargs: object) -> bool:
+        def refused_meanwhile(*args: object, **kwargs: object) -> bool:
             refused_look()
             return valid(*args, **kwargs)
 
-        for before in (False, True):
-            if before:
-                refused_look()
-                (wt / "stray.txt").unlink()
-            with self.subTest(before=before), mock.patch.object(kanban_lifecycle, "_receipt_is_structurally_valid", refuse):
-                self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
-                self.assertTrue(refused.exists())
-            (wt / "stray.txt").unlink()
-            refused.unlink()
-        refused_look()
-        (wt / "stray.txt").unlink()
-        real, late = {"replace": os.replace, "unlink": Path.unlink}, []
-
-        def just_before(call: str):
-            def run(path: object, *rest: object, **named: object) -> object:
-                if Path(str(path)) == refused and not late:  # the new refusal comes after every look, right before the gate acts
-                    late.append(call)
+        for before in range(3):
+            with self.subTest(before=before):
+                for _ in range(before):
                     refused_look()
-                    real["unlink"](wt / "stray.txt")
-                return real[call](path, *rest, **named)
-            return run
-
-        with mock.patch.object(os, "replace", just_before("replace")), mock.patch.object(Path, "unlink", just_before("unlink")):
-            self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
-        self.assertTrue(late and refused.exists())
-        self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
-        self.assertEqual(list(refused.parent.glob("*.refused*")), [])
+                with mock.patch.object(kanban_lifecycle, "_receipt_is_structurally_valid", refused_meanwhile):
+                    self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+                self.assertEqual(len(kanban_lifecycle._refusals(receipt)), 1)
+                self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+                self.assertEqual(kanban_lifecycle._refusals(receipt), [])
 
     def test_a_refused_look_is_still_known_when_the_scratch_folder_is_gone(self) -> None:
         tid = "t_77770000"
