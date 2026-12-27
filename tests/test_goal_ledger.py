@@ -455,6 +455,36 @@ class GoalLedgerTests(unittest.TestCase):
                     create_goal_ledger(paths, **{**first, **other}, goal_id="used")
                 self.assertEqual(goal_ledger_path(paths, "used").read_bytes(), stored)
 
+    def test_a_create_that_differs_behind_the_kept_length_is_another_goal(self) -> None:
+        """Mutation: compare what is kept for display: the limit of 1 second is complete on evidence for 10 seconds."""
+        long = "The report opens for every account in the sample " * 6
+        first = {"objective": "Fast report", "acceptance_criteria": [f"{long} within 10 seconds"],
+                 "objective_summary": f"{long} soon", "source": f"{long} by chat"}
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            create_goal_ledger(paths, **first, goal_id="long")
+            record_goal_checkpoint(paths, "long", "measured", criteria_refs=["AC001"], evidence_refs=["bench.log: 8 seconds"])
+            self.assertTrue(complete_goal_ledger(paths, "long", evidence_refs=["bench.log: 8 seconds"])["completed"])
+            path = goal_ledger_path(paths, "long")
+            stored = path.read_bytes()
+            self.assertEqual(create_goal_ledger(paths, **first, goal_id="long")["status"], "complete")
+            for other in (
+                {"acceptance_criteria": [f"{long} within 1 second"]},
+                {"acceptance_criteria": [{"id": "AC001", "summary": f"{long} within 1 second"}]},
+                {"objective_summary": f"{long} later"},
+                {"source": f"{long} by mail"},
+            ):
+                with self.subTest(other=other), self.assertRaisesRegex(ValueError, "long"):
+                    create_goal_ledger(paths, **{**first, **other}, goal_id="long")
+                self.assertEqual(path.read_bytes(), stored)
+
+            # A goal of an older OMH kept the short text only, so nothing can say that it is the same.
+            goal = json.loads(stored)
+            goal["acceptance_criteria"][0].pop("summary_sha256", None)
+            path.write_text(json.dumps(goal), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "long"):
+                create_goal_ledger(paths, **first, goal_id="long")
+
     def test_a_cleanup_criterion_of_ones_own_is_not_taken_for_the_one_a_loop_adds(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")

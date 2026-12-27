@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Final, Iterable
 
-from ..hashutil import sha256_text
+from ..hashutil import kept_text, sha256_text
 from ..local_store import ensure_dir, read_json_object, read_json_object_result, utc_now
 from ..plugin_bundle.omh.run_records import RUN_FILE
 from ..quality.completion_integrity import classify_completion_integrity
@@ -187,31 +187,23 @@ def _safe_summary(value: str, *, limit: int = 240) -> str:
     return summary[: limit - 1].rstrip() + "..."
 
 
-def _objective_summary(objective: str, explicit_summary: str | None) -> str:
-    if explicit_summary:
-        return _safe_summary(explicit_summary)
-    digest = sha256_text(objective)[:12]
-    return f"Objective stored by sha256 metadata ({digest})."
+def _kept_summary(key: str, text: str, *, limit: int = 240) -> dict[str, str]:
+    return kept_text(key, _safe_summary(text, limit=len(text)), _safe_summary(text, limit=limit))
 
 
 def _criteria_objects(criteria: Iterable[str | dict[str, Any]]) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for index, criterion in enumerate(criteria, start=1):
-        if isinstance(criterion, dict):
-            summary = _safe_summary(str(criterion.get("summary", "")).strip())
-            criterion_id = str(criterion.get("id") or f"AC{index:03d}")
-            required = bool(criterion.get("required", True))
-        else:
-            summary = _safe_summary(str(criterion).strip())
-            criterion_id = f"AC{index:03d}"
-            required = True
-        if not summary:
+        given = criterion if isinstance(criterion, dict) else {"summary": criterion}
+        summary = _kept_summary("summary", str(given.get("summary", "")))
+        criterion_id = str(given.get("id") or f"AC{index:03d}")
+        if not summary["summary"]:
             raise ValueError(f"acceptance criterion {criterion_id} requires a summary")
         result.append(
             {
                 "id": criterion_id,
-                "summary": summary,
-                "required": required,
+                **summary,
+                "required": bool(given.get("required", True)),
                 "status": "pending",
                 "evidence_refs": [],
             }
@@ -425,10 +417,10 @@ def create_goal_ledger(
         "created_at": now,
         "updated_at": now,
         "status": "active",
-        "source": _safe_summary(source, limit=120),
+        **_kept_summary("source", source, limit=120),
         "objective_storage": "sha256",
         "objective_hash": sha256_text(objective),
-        "objective_summary": _objective_summary(objective, objective_summary),
+        **_kept_summary("objective_summary", objective_summary or f"Objective stored by sha256 metadata ({sha256_text(objective)[:12]})."),
         "acceptance_criteria": _criteria_objects(acceptance_criteria),
         "checkpoints": [],
         "current_checkpoint": None,
@@ -442,9 +434,10 @@ def create_goal_ledger(
     given = {criterion["id"] for criterion in goal["acceptance_criteria"]}
 
     def made_from(record: dict[str, Any]) -> list[Any]:
-        # Never the progress. A loop may have added AC-SLOP since.
-        return [record.get(key) for key in ("objective_hash", "objective_summary", "source")] + [
-            (item["id"], item["summary"], item["required"]) for item in record["acceptance_criteria"]
+        # Never the progress. A loop may have added AC-SLOP since. A text that was cut counts with its digest; an older
+        # OMH stored none, so there the cut text is another one.
+        return [record.get(key) for key in ("objective_hash", "objective_summary", "objective_summary_sha256", "source", "source_sha256")] + [
+            (item["id"], item["summary"], item.get("summary_sha256"), item["required"]) for item in record["acceptance_criteria"]
             if item["id"] in given or any(item[key] != value for key, value in slop_cleanup_obligation_criterion().items())
         ]
 
@@ -462,9 +455,7 @@ def create_goal_ledger(
 
 def read_goal_ledger(paths: OmhPaths, goal_id: str) -> dict[str, Any]:
     goal = _read_goal(paths, goal_id)
-    validation = validate_goal_ledger(goal)
-    if not validation["ok"]:
-        raise ValueError("; ".join(validation["errors"]))
+    _raise_goal_validation_errors(goal)
     return goal
 
 
@@ -862,13 +853,7 @@ def build_goal_completion_gate(paths: OmhPaths, goal_id: str) -> dict[str, Any]:
     ]
     runtime_checks = [_linked_runtime_check(paths, run_id) for run_id in goal.get("linked_runtime_runs", [])]
     runtime_gaps = [check for check in runtime_checks if not check["satisfied"]]
-    status_gaps = []
-    if goal["status"] == "blocked":
-        status_gaps.append("goal status is blocked")
-    if goal["status"] == "failed":
-        status_gaps.append("goal status is failed")
-    if goal["status"] == "cancelled":
-        status_gaps.append("goal status is cancelled")
+    status_gaps = [f"goal status is {goal['status']}"] if goal["status"] in ("blocked", "failed", "cancelled") else []
     integrity_refusals = _completion_integrity_refusals(goal)
     slop_cleanup_check = _slop_cleanup_check(paths, goal)
     slop_cleanup_gap = slop_cleanup_check is not None and not slop_cleanup_check["satisfied"]
@@ -1131,15 +1116,8 @@ def complete_goal_ledger(
         mutation_digest=_mutation_digest("complete_goal_ledger", evidence),
     )
     replayed = replayed or replay["deduped"]
-    if not outcome:
-        # Replayed mutation_id: the completion already applied.
-        return {
-            "completed": goal.get("status") == "complete",
-            "replayed": replayed,
-            "goal": goal,
-            "completion_gate": build_goal_completion_gate(paths, goal_id),
-        }
-    if outcome["completed"]:
+    if not outcome or outcome["completed"]:
+        # No outcome is a replayed mutation_id: the completion already applied.
         # Re-derived from the persisted status, not from the gate verdict the
         # mutate callable computed before the write.
         return {
@@ -1335,15 +1313,6 @@ def _completion_gate_summary(
     integrity_refusals: list[dict[str, str]],
     slop_cleanup_gap: bool = False,
 ) -> str:
-    if (
-        not missing_required
-        and not active_blockers
-        and not runtime_gaps
-        and not status_gaps
-        and not integrity_refusals
-        and not slop_cleanup_gap
-    ):
-        return "Goal is ready for completion."
     parts = []
     if missing_required:
         parts.append(f"{len(missing_required)} required acceptance criteria remain pending")
@@ -1361,7 +1330,7 @@ def _completion_gate_summary(
         )
     if status_gaps:
         parts.append("; ".join(status_gaps))
-    return "; ".join(parts) + "."
+    return "; ".join(parts) + "." if parts else "Goal is ready for completion."
 
 
 def _completion_next_action(

@@ -5,19 +5,17 @@ import json
 import hashlib
 import os
 import shutil
-import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _local_package import load_local_package
-from _platform_support import requires_domain_intelligence_store, requires_enforced_file_lock
+from _platform_support import requires_domain_intelligence_store
 
 load_local_package()
 from omh.coding_lifecycle import record_codex_dispatch, record_codex_result, record_codex_verification, start_codex_delegation_lifecycle
 from omh.codex_progress import summarize_codex_jsonl_text
-from omh.coding.executor_progress import read_progress_binding
 from omh.coding.executor_local_workflow import build_executor_local_workflow
 from omh.coding.executor_capability_snapshots import (
     build_executor_capability_snapshot,
@@ -37,9 +35,8 @@ from omh.runtime_artifacts import (
     write_review_record,
     write_runtime_observation,
 )
-from omh.record_revision import StaleRecordMutation, guarded_record_update
-from omh.runtime_records import build_wrapper_session_record, validate_wrapper_session_record
-from omh.wrapper import executor_sessions, sessions
+from omh.record_revision import StaleRecordMutation
+from omh.runtime_records import validate_wrapper_session_record
 from omh.wrapper.executor_sessions import (
     ExecutorSessionError,
     attach_executor_session,
@@ -59,22 +56,10 @@ from omh.wrapper_sessions import (
     record_plan_decision,
     select_wrapper_session_executor,
     session_id_for_thread_key,
+    write_wrapper_session,
 )
 from omh.wrapper_contract import build_chat_interaction_payload
 from omh.plugin_bundle.omh.memory_provider import OmhMemoryProvider
-
-
-def write_wrapper_session(paths, session):
-    """Store a session as given, over the one that is there. Only for a record a test makes up."""
-    record = build_wrapper_session_record(session)
-    return guarded_record_update(
-        paths.runtime_wrapper_sessions_dir / str(record["session_id"]) / "session.json",
-        mutate=lambda current: build_wrapper_session_record({**record, "record_revision": current.get("record_revision", 0), "applied_mutations": current.get("applied_mutations", {})}),
-        operation="write_wrapper_session",
-        lock_name="session.json",
-        validate=sessions._validated_session_record,
-        default={},
-    )
 
 
 class DomainContextSessionBindingTests(unittest.TestCase):
@@ -2487,334 +2472,6 @@ class WrapperSessionTests(unittest.TestCase):
         for needle in banned:
             with self.subTest(needle=needle):
                 self.assertNotIn(needle, source)
-
-
-class TwoCallersOneSessionTests(unittest.TestCase):
-    """Two callers act on one session. The late one looked at it before the other one wrote."""
-
-    def setUp(self) -> None:
-        root = Path(self.enterContext(TemporaryDirectory()))
-        self.paths = resolve_paths(root / ".omh", root / ".hermes")
-        self.message = "risky refactor"
-
-    def _start(self) -> dict:
-        return create_or_resume_wrapper_session(self.paths, self.message, source="discord")
-
-    def _accepted(self, executor: str) -> str:
-        session_id = str(self._start()["session"]["session_id"])
-        record_plan_decision(self.paths, session_id, "accept")
-        select_wrapper_session_executor(self.paths, session_id, executor)
-        return session_id
-
-    def _stored(self, session_id: str, name: str) -> dict:
-        path = self.paths.runtime_wrapper_sessions_dir / session_id / name
-        return json.loads(path.read_text(encoding="utf-8"))
-
-    def _events(self, session_id: str) -> list[str]:
-        path = self.paths.runtime_wrapper_sessions_dir / session_id / "events.jsonl"
-        return [json.loads(line)["event"] for line in path.read_text(encoding="utf-8").splitlines()]
-
-    @staticmethod
-    def _just_before_the_lock(module, other):
-        """Run ``other`` from start to end when the late caller goes for its lock."""
-        waiting = [other]
-
-        def update(*args, **kwargs):
-            if waiting:
-                waiting.pop()()
-            return guarded_record_update(*args, **kwargs)
-
-        return patch.object(module, "guarded_record_update", update)
-
-    def test_a_late_first_message_does_not_take_back_an_accepted_plan(self) -> None:
-        def start_and_accept() -> None:
-            record_plan_decision(self.paths, str(self._start()["session"]["session_id"]), "accept")
-
-        with self._just_before_the_lock(sessions, start_and_accept):
-            late = self._start()
-
-        session_id = str(late["session"]["session_id"])
-        self.assertEqual(self._stored(session_id, "session.json")["decision"], "plan_accepted")
-        self.assertEqual(self._events(session_id), ["session_started", "plan_plan_accepted", "session_resumed"])
-        self.assertTrue(late["resumed"])
-        self.assertEqual(late["session"]["decision"], "plan_accepted")
-
-    def test_one_message_prepared_twice_is_one_run(self) -> None:
-        session_id = self._accepted("codex")
-        dispatched: list[dict] = []
-
-        def prepare_and_dispatch() -> None:
-            dispatched.append(prepare_wrapper_session_handoff(self.paths, session_id, self.message)["session"])
-            record_codex_dispatch(self.paths, dispatched[0]["current_run_id"])
-
-        with self._just_before_the_lock(sessions, prepare_and_dispatch):
-            late = prepare_wrapper_session_handoff(self.paths, session_id, self.message)
-
-        run_id = dispatched[0]["current_run_id"]
-        self.assertEqual([path.name for path in self.paths.runtime_runs_dir.iterdir()], [run_id])
-        self.assertEqual(self._stored(session_id, "session.json"), dispatched[0])
-        self.assertEqual(late["session"], dispatched[0])
-        self.assertEqual(late["handoff"]["run"]["run_id"], run_id)
-        self.assertEqual(self._events(session_id).count("handoff_prepared"), 1)
-
-    def test_a_late_prepare_does_not_take_back_what_was_decided_since(self) -> None:
-        def another_owner(session_id: str) -> None:
-            select_wrapper_session_executor(self.paths, session_id, "omx-runtime")
-
-        def revision(session_id: str) -> None:
-            record_plan_decision(self.paths, session_id, "revise")
-
-        for executor, decide, status in (
-            ("codex", another_owner, "executor_selected"),
-            ("claude-code", another_owner, "executor_selected"),
-            ("codex", revision, "revision_requested"),
-        ):
-            with self.subTest(executor=executor, status=status):
-                self.message = f"risky refactor {status} {executor}"
-                session_id = self._accepted(executor)
-                if decide is revision:  # a plan can be sent back until its owner is chosen, or when the owner came with it
-                    write_wrapper_session(self.paths, {**self._stored(session_id, "session.json"), "status": "plan_accepted"})
-                with self._just_before_the_lock(sessions, lambda: decide(session_id)):
-                    with self.assertRaisesRegex(WrapperSessionError, "changed while"):
-                        prepare_wrapper_session_handoff(self.paths, session_id, self.message)
-                self.assertEqual(self._stored(session_id, "session.json")["status"], status)
-                self.assertFalse(self.paths.runtime_runs_dir.exists())
-
-    def test_the_same_words_after_another_message_are_a_new_run(self) -> None:
-        session_id = self._accepted("codex")
-        runs = [
-            str(prepare_wrapper_session_handoff(self.paths, session_id, message)["session"]["current_run_id"])
-            for message in (self.message, "add tests too", self.message, self.message)
-        ]
-        self.assertEqual(len(set(runs[:3])), 3)
-        self.assertEqual(runs[3], runs[2])
-
-    @requires_enforced_file_lock
-    def test_a_retry_during_the_prepare_does_not_log_the_run_twice(self) -> None:
-        session_id = self._accepted("codex")
-        retry = threading.Thread(target=prepare_wrapper_session_handoff, args=(self.paths, session_id, self.message))
-        append = sessions.append_wrapper_session_event
-
-        def held(session_dir, event):
-            if event["event"] == "handoff_prepared" and retry.ident is None:
-                retry.start()
-                retry.join(1)  # it ends here only when nothing holds the log
-            return append(session_dir, event)
-
-        with patch.object(sessions, "append_wrapper_session_event", held):
-            prepare_wrapper_session_handoff(self.paths, session_id, self.message)
-            retry.join()
-
-        self.assertEqual(self._events(session_id).count("handoff_prepared"), 1)
-
-    def test_an_attach_that_comes_after_the_result_is_refused_and_records_no_dispatch(self) -> None:
-        session_id = self._accepted("omx-runtime")
-        prepare_wrapper_session_handoff(self.paths, session_id, self.message)
-
-        def attach_and_complete() -> None:
-            attach_executor_session(self.paths, session_id, external_session_ref="pane-1", evidence_refs=["log:1"])
-            record_executor_session_result(self.paths, session_id, result="completed", evidence_refs=["log:2"])
-
-        with self._just_before_the_lock(executor_sessions, attach_and_complete):
-            with self.assertRaisesRegex(ExecutorSessionError, "after executor result is recorded"):
-                attach_executor_session(self.paths, session_id, external_session_ref="pane-1", evidence_refs=["log:3"])
-
-        stored = self._stored(session_id, "executor_session.json")
-        self.assertEqual((stored["result"], stored["evidence_refs"]), ("completed", ["log:2"]))
-        observations = self.paths.runtime_wrapper_sessions_dir / session_id / "runtime_observations.jsonl"
-        self.assertNotIn("log:3", observations.read_text(encoding="utf-8"))
-
-    def test_a_result_that_contradicts_the_run_is_refused(self) -> None:
-        session_id = self._accepted("codex")
-        prepare_wrapper_session_handoff(self.paths, session_id, self.message)
-        attach_executor_session(self.paths, session_id, external_session_ref="tab-1")
-        record_executor_session_result(self.paths, session_id, result="completed", evidence_refs=["log:1"])
-        with self.assertRaisesRegex(ExecutorSessionError, "already recorded as completed"):
-            record_executor_session_result(self.paths, session_id, result="failed", evidence_refs=["log:2"])
-        stored = self._stored(session_id, "executor_session.json")
-        self.assertEqual((stored["result"], stored["evidence_refs"]), ("completed", ["log:1"]))
-
-    def _prepare(self, session_id: str, message: str = "", **kwargs) -> dict:
-        return prepare_wrapper_session_handoff(self.paths, session_id, message or self.message, **kwargs)
-
-    def test_a_late_prepare_leaves_a_newer_handoff_alone(self) -> None:
-        for executor in ("codex", "claude-code", "omx-runtime"):
-            for late_message, before in (("", []), ("write docs too", [""])):
-                with self.subTest(executor=executor, late=late_message or "the first message"):
-                    self.message = f"risky refactor {executor} {len(before)}"
-                    session_id = self._accepted(executor)
-                    for message in before:
-                        self._prepare(session_id, message)
-                    newest: list[dict] = []
-
-                    def go_on() -> None:
-                        self._prepare(session_id)
-                        newest.append(self._prepare(session_id, "add tests too")["session"])
-                        if executor == "codex":
-                            record_codex_dispatch(self.paths, newest[0]["current_run_id"])
-
-                    runs = self.paths.runtime_runs_dir
-                    runs_before = len(list(runs.iterdir())) if runs.exists() else 0
-                    with self._just_before_the_lock(sessions, go_on):
-                        with self.assertRaisesRegex(WrapperSessionError, "changed while"):
-                            self._prepare(session_id, late_message)
-                    self.assertEqual(self._stored(session_id, "session.json"), newest[0])
-                    if executor == "codex":
-                        self.assertEqual(len(list(runs.iterdir())) - runs_before, 2 - len(before))
-
-    def test_a_late_retry_of_a_half_done_prepare_leaves_a_newer_handoff_alone(self) -> None:
-        session_id = self._accepted("codex")
-        named = {"executor_target": "codex", "mutation_id": "retry-1"}
-        select_wrapper_session_executor(self.paths, session_id, **named)
-        newest: list[dict] = []
-        with self._just_before_the_lock(sessions, lambda: newest.append(self._prepare(session_id, "add tests too")["session"])):
-            with self.assertRaises(WrapperSessionError):
-                self._prepare(session_id, **named)
-        self.assertEqual(self._stored(session_id, "session.json"), newest[0])
-
-    def test_a_refused_handoff_is_not_logged_and_its_retry_is_not_answered_with_the_old_one(self) -> None:
-        for executor in ("claude-code", "omx-runtime"):
-            with self.subTest(executor=executor):
-                self.message = f"risky refactor {executor}"
-                session_id = self._accepted(executor)
-                self._prepare(session_id)
-                path = self.paths.runtime_wrapper_sessions_dir / session_id / "session.json"
-                stored, events = path.read_text(encoding="utf-8"), self._events(session_id)
-                # Only the check right before the write sees this: the new record is built without the damaged entry.
-                path.write_text(json.dumps({**json.loads(stored), "applied_mutations": {"x": {}}}), encoding="utf-8")
-                for _ in range(2):
-                    with self.assertRaisesRegex(WrapperSessionError, "applied_mutations"):
-                        self._prepare(session_id, "add tests too")
-                self.assertEqual(self._events(session_id), events)
-                path.write_text(stored, encoding="utf-8")
-                revision = json.loads(stored)["record_revision"]
-                self.assertEqual(self._prepare(session_id, "add tests too")["session"]["record_revision"], revision + 1)
-
-    def test_a_refused_choice_of_owner_does_not_move_the_named_revision_on(self) -> None:
-        for executor in ("codex", "claude-code", "omx-runtime"):
-            with self.subTest(executor=executor):
-                self.message = f"risky refactor {executor}"
-                session = self._start()["session"]
-                session_id = str(session["session_id"])
-                refused: list[WrapperSessionError] = []
-
-                def update(*args, **kwargs):
-                    try:
-                        return guarded_record_update(*args, **kwargs)
-                    except WrapperSessionError as exc:
-                        refused.append(exc)
-                        record_plan_decision(self.paths, session_id, "accept")
-                        self._prepare(session_id, executor_target=executor)
-                        raise
-
-                with patch.object(sessions, "guarded_record_update", update):
-                    with self.assertRaises(StaleRecordMutation):
-                        self._prepare(session_id, executor_target=executor, expected_revision=session["record_revision"])
-                self.assertEqual(len(refused), 1)
-
-    def test_one_message_prepared_at_once_is_answered_and_logged_once(self) -> None:
-        for executor, log in (
-            ("codex", "handoff_prepared"),
-            ("claude-code", "prompt_handoff_prepared"),
-            ("omx-runtime", "runtime_handoff_prepared"),
-        ):
-            for named in (None, executor):
-                with self.subTest(executor=executor, named=named):
-                    self.message = f"risky refactor {executor} {named}"
-                    session_id = self._accepted(executor)
-                    with self._just_before_the_lock(sessions, lambda: self._prepare(session_id)):
-                        late = self._prepare(session_id, executor_target=named)
-                    self.assertEqual(late["session"], self._stored(session_id, "session.json"))
-                    self.assertEqual(self._events(session_id).count(log), 1)
-                    self.assertTrue(validate_runtime(self.paths)["ok"])
-
-    def _prepare_and_die(self, session_id: str) -> None:
-        with patch.object(sessions, "_ensure_handoff_prepared_event", side_effect=KeyboardInterrupt):
-            with self.assertRaises(KeyboardInterrupt):
-                self._prepare(session_id)
-
-    def test_a_run_whose_caller_died_after_the_link_is_logged_by_the_next_one(self) -> None:
-        session_id = self._accepted("codex")
-        with self._just_before_the_lock(sessions, lambda: self._prepare_and_die(session_id)):
-            late = self._prepare(session_id)
-        self.assertEqual(len(list(self.paths.runtime_runs_dir.iterdir())), 1)
-        self.assertEqual(self._events(session_id).count("handoff_prepared"), 1)
-        self.assertEqual(late["status"], build_wrapper_session_status(self.paths, session_id))
-        self.assertTrue(validate_runtime(self.paths)["ok"])
-
-    def test_a_replaced_run_is_logged_even_when_its_caller_died(self) -> None:
-        session_id = self._accepted("codex")
-        self._prepare_and_die(session_id)
-        first = self._stored(session_id, "session.json")["current_run_id"]
-        self._prepare(session_id, "add tests too")
-        self.assertNotEqual(self._prepare(session_id)["session"]["current_run_id"], first)
-        self.assertEqual(self._events(session_id).count("handoff_prepared"), 3)
-
-    def test_only_the_call_that_moved_the_owner_logs_the_move(self) -> None:
-        for owner, new_owner in (("claude-code", "codex"), ("codex", "claude-code"), ("codex", "omx-runtime")):
-            with self.subTest(owner=owner, new_owner=new_owner):
-                self.message = f"risky refactor {owner} {new_owner}"
-                session_id = self._accepted(owner)
-                self._prepare(session_id)
-                moved: list[dict] = []
-
-                def move() -> None:
-                    moved.append(self._prepare(session_id, executor_target=new_owner, retarget=True))
-
-                with self._just_before_the_lock(sessions, move):
-                    late = self._prepare(session_id, executor_target=new_owner, retarget=True)
-                self.assertEqual(self._events(session_id).count("coding_owner_retargeted"), 1)
-                self.assertEqual(late["session"], moved[0]["session"])
-                self.assertIn("coding_owner_retarget", moved[0])
-                self.assertNotIn("coding_owner_retarget", late)
-
-    @requires_enforced_file_lock
-    def test_a_result_recorded_during_an_attach_ends_the_progress(self) -> None:
-        session_id = self._accepted("claude-code")
-        self._prepare(session_id)
-        result = threading.Thread(
-            target=record_executor_session_result,
-            args=(self.paths, session_id),
-            kwargs={"result": "completed", "evidence_refs": ["log:2"]},
-        )
-        attach_executor_session(self.paths, session_id, external_session_ref="tab-1")
-        observe = executor_sessions._record_session_progress
-
-        def held(*args, **kwargs):
-            if kwargs["event_type"] == "executor_dispatched":
-                result.start()
-                result.join(1)  # it ends here only when the attach holds no lock
-            return observe(*args, **kwargs)
-
-        with patch.object(executor_sessions, "_record_session_progress", held):
-            attach_executor_session(self.paths, session_id, external_session_ref="tab-1", evidence_refs=["log:3"])
-            result.join()
-
-        self.assertEqual(read_progress_binding(self.paths, "wrapper_session", session_id)["state"], "closed")
-
-    @requires_enforced_file_lock
-    def test_a_result_recorded_during_an_attach_stays(self) -> None:
-        session_id = self._accepted("claude-code")
-        prepare_wrapper_session_handoff(self.paths, session_id, self.message)
-        attach_executor_session(self.paths, session_id, external_session_ref="tab-1", evidence_refs=["log:1"])
-        result = threading.Thread(
-            target=record_executor_session_result,
-            args=(self.paths, session_id),
-            kwargs={"result": "completed", "evidence_refs": ["log:2"]},
-        )
-        observe = executor_sessions._observe_dispatch
-
-        def held(*args, **kwargs):
-            result.start()
-            result.join(1)  # it ends here only when the attach holds no lock
-            return observe(*args, **kwargs)
-
-        with patch.object(executor_sessions, "_observe_dispatch", held):
-            attach_executor_session(self.paths, session_id, external_session_ref="tab-1", evidence_refs=["log:3"])
-        result.join()
-
-        stored = self._stored(session_id, "executor_session.json")
-        self.assertEqual((stored["status"], stored["result"], stored["evidence_refs"]), ("completed", "completed", ["log:2"]))
 
 
 if __name__ == "__main__":

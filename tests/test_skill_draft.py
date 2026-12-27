@@ -528,6 +528,15 @@ class SkillDraftCliTests(unittest.TestCase):
         self.assertIn("hotfixes", show_skill_draft(self.paths, draft_id)["summary"])
         self.assertEqual(reopened["provenance"]["review"]["decision"], "pending")
 
+    def test_a_rejected_draft_does_not_answer_for_a_summary_that_differs_behind_the_kept_length(self) -> None:
+        """Mutation: compare the kept summary: a new request comes back as rejected long ago."""
+        long = "turn this into a skill: " + "release smoke verification across every supported host " * 20
+        draft_id = self.draft_command(*_new_command(f"{long} on fridays"))["draft"]["draft_id"]
+        reviewed = self.draft_command("learning", "skill-draft", "review", draft_id, "--decision", "reject")["draft"]
+        self.assertEqual(self.draft_command(*_new_command(f"{long} on fridays"))["draft"], reviewed)
+        self.assertIn("--decision revise", self.draft_command(*_new_command(f"{long} on hotfixes"), status=2)["error"])
+        self.assertEqual(show_skill_draft(self.paths, draft_id), reviewed)
+
     def test_a_summary_that_was_too_long_can_be_shortened(self) -> None:
         """Mutation: create only: the check asks for a shorter summary and the long one comes back for good."""
         oversized = "turn this into a skill: " + ("release smoke verification across every supported host " * 8)

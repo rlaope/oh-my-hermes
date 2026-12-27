@@ -4,6 +4,7 @@ import hashlib
 import re
 from typing import Any, Final
 
+from ..hashutil import kept_text
 from .self_improvement_store_contract import (
     SELF_IMPROVEMENT_STORE_ROUTING_SCHEMA_VERSION,
     self_improvement_store_destination_details,
@@ -59,6 +60,7 @@ def build_self_improvement_store_route_record(
     _validate_store_routing(routing)
     destination = _routing_destination(routing)
     now = _utc_now()
+    whole_title = re.sub(r"\s+", " ", title.strip()) or f"Review self-improvement store route to {destination}"
     record = {
         "schema_version": SELF_IMPROVEMENT_STORE_ROUTE_RECORD_SCHEMA_VERSION,
         "record_type": "self_improvement_store_route",
@@ -66,7 +68,7 @@ def build_self_improvement_store_route_record(
         "created_at": now,
         "updated_at": now,
         "status": PENDING_STORE_ROUTE_STATUS,
-        "title": _clean_title(title) or f"Review self-improvement store route to {destination}",
+        **kept_text("title", whole_title, whole_title[:120]),
         "source_ref": _clean_metadata(source_ref),
         "routing": routing,
         "destination_review": destination_review(destination),
@@ -272,10 +274,6 @@ def _validate_store_routing(routing: dict[str, Any]) -> None:
 
 def _clean_metadata(value: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_.:/@#-]+", "-", str(value).strip())[:160]
-
-
-def _clean_title(value: str) -> str:
-    return re.sub(r"\s+", " ", str(value).strip())[:120]
 
 
 def _object(value: object) -> dict[str, Any]:

@@ -341,10 +341,14 @@ def cmd_ops_recurring_intent_reconcile(args: argparse.Namespace) -> int:
         )
     except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
+    return _show(args, result, render_recurring_intent_reconcile_text(result))
+
+
+def _show(args: argparse.Namespace, payload: object, text: str) -> int:
     if _wants_json(args):
-        _print_json(result)
+        _print_json(payload)
     else:
-        print(render_recurring_intent_reconcile_text(result))
+        print(text)
     return 0
 
 
@@ -362,11 +366,7 @@ def cmd_ops_recurring_intent_decide(args: argparse.Namespace) -> int:
         )
     except (FileNotFoundError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json({"schema_version": "omh_ops_recurring_intent_decision/v1", "decision": decision})
-    else:
-        print(render_recurring_occurrence_decision_text(decision))
-    return 0
+    return _show(args, {"schema_version": "omh_ops_recurring_intent_decision/v1", "decision": decision}, render_recurring_occurrence_decision_text(decision))
 
 
 def _ops_list_payload(
@@ -406,11 +406,7 @@ def cmd_ops_recurring_intent_list(args: argparse.Namespace) -> int:
         summarize_fn=summarize_recurring_intent,
         items_key="intents",
     )
-    if _wants_json(args):
-        _print_json(payload)
-    else:
-        print(render_recurring_intent_list_text(payload))
-    return 0
+    return _show(args, payload, render_recurring_intent_list_text(payload))
 
 
 def cmd_ops_recurring_intent_show(args: argparse.Namespace) -> int:
@@ -419,11 +415,7 @@ def cmd_ops_recurring_intent_show(args: argparse.Namespace) -> int:
         intent = show_recurring_intent(paths, args.intent_id)
     except (FileNotFoundError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    if _wants_json(args):
-        _print_json({"schema_version": "omh_ops_recurring_intent_show/v1", "intent": intent})
-    else:
-        print(render_recurring_intent_text(intent))
-    return 0
+    return _show(args, {"schema_version": "omh_ops_recurring_intent_show/v1", "intent": intent}, render_recurring_intent_text(intent))
 
 
 def _emit_recurring_intent(args: argparse.Namespace, paths, record: dict, *, saved: bool) -> int:

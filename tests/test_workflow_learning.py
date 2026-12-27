@@ -524,6 +524,19 @@ class WorkflowLearningTests(unittest.TestCase):
             routes = ok([*home, "store-routes", "--include-resolved"])["store_routes"]
             self.assertEqual(routes, [discarded])
 
+    def test_a_decided_signal_under_a_title_that_differs_behind_the_kept_length_is_refused(self) -> None:
+        """Mutation: compare the kept title: another lesson comes back as discarded long ago."""
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            routing = build_self_improvement_store_routing("always run the linter before you commit")
+            long = "Run the linter " * 10
+            first = write_self_improvement_store_route(paths, build_self_improvement_store_route_record(routing, title=f"{long}first"))
+            discarded = review_self_improvement_store_route(paths, first["route_id"], decision="discard")
+            again = write_self_improvement_store_route(paths, build_self_improvement_store_route_record(routing, title=f"{long}first"))
+            self.assertEqual(again, discarded)
+            with self.assertRaisesRegex(WorkflowLearningError, "discarded"):
+                write_self_improvement_store_route(paths, build_self_improvement_store_route_record(routing, title=f"{long}last"))
+
     def test_a_decided_signal_from_another_source_kind_is_refused(self) -> None:
         """Mutation: compare the title only: the answer says chat and recorded, the file still says operator_feedback."""
         with TemporaryDirectory() as tmp:

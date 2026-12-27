@@ -32,8 +32,9 @@ All notable changes will be documented here.
   gone. Now these records are read, decided on and written in one step:
   - **Goals:** creating the same goal again keeps its progress; with other criteria it is
     refused. Before, it said ok and started the goal over.
-  - **Coding runs and sessions:** one request makes one run, a note no longer takes back a
-    verification, and a red CI result does not disappear under an older green one.
+  - **Coding runs:** a note no longer takes back a verification, a verification counts only
+    for the result it was made for, and a red CI result does not disappear under an older
+    green one.
   - **Watches, drafts and lessons:** a pause after three failures stays, recording a draft or
     lesson again keeps its review, and an approval or an outcome goes only to the version the
     command read.

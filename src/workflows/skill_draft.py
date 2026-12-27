@@ -35,6 +35,7 @@ import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from ..hashutil import kept_text
 from ..local_store import locked_json_update, read_json_object
 from ..paths import OmhPaths
 from ..skills.catalog import SkillDefinition, builtin_definitions, omh_skill_display_name
@@ -129,6 +130,7 @@ def build_skill_draft(
     if signal is None:
         return None
     summary, redaction_categories = sanitize_learning_text(message)
+    whole_summary = sanitize_learning_text(message, limit=None)[0]
     runs = _source_run_refs(source_runs)
     name = proposed_skill_name.strip()
     sections = {
@@ -145,7 +147,7 @@ def build_skill_draft(
         "created_at": created_at,
         "status": SKILL_DRAFT_STATUS,
         "proposed_skill_name": name,
-        "summary": summary or f"Reusable workflow draft proposed as {name}.",
+        **kept_text("summary", *((whole_summary, summary) if summary else (f"Reusable workflow draft proposed as {name}.",) * 2)),
         "instruction_set": sections,
         "provenance": {
             "selection": SKILL_DRAFT_SELECTION,
@@ -444,7 +446,7 @@ def write_skill_draft(paths: OmhPaths, draft: Mapping[str, Any]) -> dict[str, An
     def keep_review(stored: dict[str, Any]) -> dict[str, Any] | None:
         # A stored draft that no longer validates is of use to no command, so it is drafted anew.
         decision = "pending" if validate_skill_draft(stored) else stored["provenance"]["review"]["decision"]
-        if decision != "pending" and stored["summary"] == draft["summary"]:
+        if decision != "pending" and all(stored.get(key) == draft.get(key) for key in ("summary", "summary_sha256")):
             return None
         if decision in ("approve", "reject"):  # the id does not cover the summary
             raise WorkflowLearningError(

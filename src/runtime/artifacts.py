@@ -261,7 +261,7 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
     result = ("result", "participants", "evidence_refs")
     if stored.get("observed") and record["observed"] and any(record[key] != stored.get(key, record[key]) for key in result):
         raise ValueError(f"the run already has the result {stored['result']}; record --not-observed before another one")
-    if stored and record["observed"] != bool(stored.get("observed")) and (run_dir / WRAPPER_FILE).exists():
+    if record["observed"] != bool(stored.get("observed")) and (run_dir / WRAPPER_FILE).exists():
         write_wrapper_contract(run_dir, {"completion_status": "unknown"})
     atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
     _append_record_event(
@@ -675,17 +675,9 @@ def list_runs(paths: OmhPaths, *, limit: int | None = None) -> list[dict[str, An
     return _apply_limit(runs, limit)
 
 
-def read_events(run_dir: Path) -> list[dict[str, Any]]:
-    return read_events_result(run_dir)[0]
-
-
 def read_events_result(run_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
     path = run_dir / EVENTS_FILE
     return read_jsonl_objects(path)
-
-
-def read_runtime_observations(target_dir: Path) -> list[dict[str, Any]]:
-    return read_runtime_observations_result(target_dir)[0]
 
 
 def read_runtime_observations_result(target_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:

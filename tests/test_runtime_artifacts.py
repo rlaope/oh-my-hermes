@@ -290,6 +290,24 @@ class RunGateTests(unittest.TestCase):
                     now = summarize_delegated_coding_status(self.paths, run_id)["verification"]["observed"]
                     self.assertEqual(now, not declared)  # a contract asks for the exit statuses of this result
 
+    def test_the_first_result_of_a_run_ends_a_verification_given_before_it(self) -> None:
+        """Mutation: end it only where a delegation record was there: the run reports completion nobody checked."""
+        ways = {
+            "delegate": lambda run_id: self.runtime("delegate", run_id, "--requested", "--observed"),
+            "lifecycle": lambda run_id: lifecycle.record_codex_result(self.paths, run_id, result="completed"),
+        }
+        for name, record in ways.items():
+            with self.subTest(way=name), redirect_stdout(io.StringIO()):
+                run_id = lifecycle.start_codex_delegation_lifecycle(self.paths, "risky refactor")["run"]["run_id"]
+                lifecycle.record_codex_dispatch(self.paths, run_id)
+                self.assertEqual(self.runtime("wrapper", run_id, "--verification-observed"), 0)
+                self.assertNotIn("delegation", [key for key, value in show_run(self.paths, run_id).items() if value])
+                record(run_id)
+                self.assertEqual(self.next_action(run_id), "record_verification_evidence")
+
+                self.assertEqual(self.runtime("wrapper", run_id, "--verification-observed"), 0)
+                self.assertNotEqual(self.next_action(run_id), "record_verification_evidence")
+
     def test_a_failed_recheck_that_breaks_off_leaves_no_earlier_pass(self) -> None:
         contract = {"postconditions": [{"id": "tests", "command": "python -m unittest"}],
                     "output_shape": {"format": "json", "required_fields": ["status"]}}
@@ -2134,6 +2152,7 @@ class RuntimeArtifactTests(unittest.TestCase):
                 run_dir,
                 build_coding_delegation_payload("risky refactor", source="discord", executor_target="codex", include_message=True),
             )
+            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_wrapper_contract(
                 run_dir,
                 {
@@ -2143,7 +2162,6 @@ class RuntimeArtifactTests(unittest.TestCase):
                     "completion_status": "completed",
                 },
             )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
             write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
 
@@ -2185,6 +2203,7 @@ class RuntimeArtifactTests(unittest.TestCase):
                 run_dir,
                 build_coding_delegation_payload("risky refactor", source="discord", executor_target="codex", include_message=True),
             )
+            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_wrapper_contract(
                 run_dir,
                 {
@@ -2194,7 +2213,6 @@ class RuntimeArtifactTests(unittest.TestCase):
                     "completion_status": "completed",
                 },
             )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             (run_dir / "review.json").write_text(
                 json.dumps(
                     {
@@ -2279,6 +2297,7 @@ class RuntimeArtifactTests(unittest.TestCase):
             self.assertEqual(states["executor_dispatch_observed"], "pending")
             self.assertEqual(states["review_ci_merge_recorded_when_required"], "pending")
 
+            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_wrapper_contract(
                 run_dir,
                 {
@@ -2288,7 +2307,6 @@ class RuntimeArtifactTests(unittest.TestCase):
                     "completion_status": "completed",
                 },
             )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
             write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
             write_merge_record(run_dir, {"status": "ready", "target_branch": "main", "evidence_refs": ["ci"], "summary": "ready"})
