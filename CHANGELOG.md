@@ -27,9 +27,9 @@ All notable changes will be documented here.
   - **Status lists:** a run that was cancelled or ended leaves the list and a new dispatch
     brings it back. A quiet helper reads as running until something recorded its end. CI
     and merge show "not required" where a run needs neither.
-- **Nothing OMH saved is lost when a command runs twice or two run at once.** Many commands
+- **One OMH command no longer undoes what another one just saved.** Many commands
   read a record, decided, and wrote it back later. What another command saved in between was
-  gone. Now a record is read, decided on and written in one step:
+  gone. Now these records are read, decided on and written in one step:
   - **Goals:** creating the same goal again keeps its progress; with other criteria it is
     refused. Before, it said ok and started the goal over.
   - **Coding runs and sessions:** one request makes one run, a note no longer takes back a

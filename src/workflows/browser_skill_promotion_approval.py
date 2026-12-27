@@ -448,19 +448,6 @@ def _safe_path(root: Path, parts: tuple[str, ...]) -> Path:
     return current
 
 
-def _stage_file(root: Path, relative: str, text: str) -> None:
-    parts = tuple(Path(relative).parts)
-    if (
-        not parts
-        or Path(relative).is_absolute()
-        or any(part in {".", ".."} for part in parts)
-    ):
-        raise BrowserSkillPromotionApprovalError("reviewed package has an unsafe path")
-    destination = root.joinpath(*parts)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(text, encoding="utf-8", newline="")
-
-
 def _atomic_json(path: Path, value: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     for parent in (path.parent, *path.parent.parents):
