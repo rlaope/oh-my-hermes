@@ -21,7 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 from _delegation_state import PARENT, homes
-from _platform_support import requires_enforced_file_lock
+from _platform_support import requires_enforced_file_lock, requires_posix_permissions
 from test_capability_toggles import save_while_another_saves
 from test_dag_open_run_nudge import stored
 from test_dag_tool import node
@@ -175,6 +175,33 @@ class LaunchResumeTests(Home):
         self.assertEqual(sent(client), [])
         record_turn_end(self.home, STORED, TURN_OPEN, 3.0)  # a new turn
         self.assertEqual(read_turn_end(self.home, STORED), TURN_OPEN)
+
+    @requires_enforced_file_lock
+    def test_a_stop_kept_beside_the_record_outlives_an_older_end(self) -> None:
+        """Mutation: drop every stop beside the record that was there before the write, whatever its time."""
+        record_turn_end(self.home, STORED, TURN_OPEN, 1.0)
+        with file_lock(turn_ends_path(self.home)):
+            self.assertTrue(record_turn_end(self.home, STORED, TURN_STOPPED, 2.0))
+        for at in (1.0, 2.0):  # it began before the stop, or in the same tick of the clock
+            self.assertTrue(record_turn_end(self.home, STORED, TURN_INTERRUPTED, at))
+            self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
+        self.assertTrue(record_turn_end(self.home, STORED, TURN_OPEN, 3.0))
+        self.assertEqual(read_turn_end(self.home, STORED), TURN_OPEN)
+
+    def test_a_stop_in_the_record_outlives_an_end_of_the_same_tick(self) -> None:
+        record_turn_end(self.home, STORED, TURN_STOPPED, 2.0)
+        self.assertTrue(record_turn_end(self.home, STORED, TURN_INTERRUPTED, 2.0))
+        self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
+
+    @requires_posix_permissions
+    def test_a_folder_that_cannot_be_reached_may_hold_a_stop(self) -> None:
+        """Mutation: ask `exists()`, which says no where it may not look."""
+        self.assertIsNone(read_turn_end(self.home, STORED))
+        with mock.patch.object(local_store, "_acquire_os_file_lock", side_effect=local_store.FileLockTimeout("held")):
+            self.assertTrue(record_turn_end(self.home, STORED, TURN_STOPPED, 1.0))
+        self.addCleanup(self.home.chmod, 0o700)
+        self.home.chmod(0o600)
+        self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
 
     def test_a_folder_that_cannot_be_listed_may_hold_a_stop(self) -> None:
         """Mutation: take a failed listing for an empty one."""

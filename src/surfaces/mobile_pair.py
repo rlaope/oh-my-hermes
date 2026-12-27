@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..plugin_bundle.omh.awareness_delivery import _with_windows_retry
 from ..plugin_bundle.omh.net_scope import is_tailscale_address
 from ..system.local_store import file_lock
 from .mobile_status import Reader, Runner
@@ -326,22 +327,16 @@ def _fingerprint_of(line: KeyLine) -> str | None:
         return None
 
 
-def write_atomic(path: Path, data: bytes) -> Path:
-    """Write `path` whole: a temporary file beside it, fsynced, then renamed over it.
+def write_atomic(target: Path, data: bytes) -> None:
+    """Write `target` whole: a temporary file beside it, fsynced, then renamed over it.
 
-    `~/.ssh` is made 0700 when missing. A new file is 0600; an existing one keeps its mode. When `path` is a link,
-    its target is written, so a dotfiles link stays a link.
+    A new file is 0600; an existing one keeps its mode.
     """
-    target = Path(os.path.realpath(path)) if path.is_symlink() else path
-    directory = target.parent
-    if not directory.exists():
-        directory.mkdir(mode=0o700, parents=True)
-        os.chmod(directory, 0o700)
     try:
         mode = target.stat().st_mode & 0o777
     except FileNotFoundError:
         mode = 0o600
-    fd, temp = tempfile.mkstemp(prefix=".authorized_keys.", dir=directory)
+    fd, temp = tempfile.mkstemp(prefix=".authorized_keys.", dir=target.parent)
     done = False
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -349,12 +344,11 @@ def write_atomic(path: Path, data: bytes) -> Path:
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temp, mode)
-        os.replace(temp, target)
+        _with_windows_retry(lambda: os.replace(temp, target))
         done = True
     finally:
         if not done:
             Path(temp).unlink(missing_ok=True)
-    return target
 
 
 def permission_warnings(path: Path) -> list[str]:
@@ -605,20 +599,21 @@ def _carry_out(plan_for: Callable[[list[str]], Plan], path: Path, payload: dict[
     """The plan for the file, written unless this is a dry run; None when that failed, with the reason in `payload`.
 
     A plan that changes something is made again under the file's lock, from what is there then. `ssh-copy-id` and
-    editors take no lock: a line they add between that read and the write is lost.
+    editors take no lock: a line they add between that read and the write is lost. When `path` is a link, its target
+    is locked and written, so a dotfiles link stays a link and two links to one file take one lock.
     """
-    verb = "read"
+    verb, target = "read", Path(os.path.realpath(path))
     try:
         plan = plan_for(_read_lines(path))
         if plan.changes and not dry_run:
             verb = "write"
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with file_lock(path) as lock:  # not `private`: that would change the mode of an existing ~/.ssh
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with file_lock(target) as lock:  # not `private`: that would change the mode of an existing ~/.ssh
                 if not lock["enforced"]:
                     raise OSError(lock["reason"])
-                plan = plan_for(_read_lines(path))
+                plan = plan_for(_read_lines(target))
                 if plan.changes:
-                    write_atomic(path, _encode(plan.lines))
+                    write_atomic(target, _encode(plan.lines))
                 payload["changed"] = plan.changes
         return plan
     except OSError as error:

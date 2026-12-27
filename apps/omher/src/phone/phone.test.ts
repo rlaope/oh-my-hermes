@@ -125,6 +125,36 @@ describe("unsent text with the page open in two tabs", () => {
     expect((await open()).text("build:mini")).toBe("typed in B");
   });
 
+  it("text for a bot that left the list before it was saved is kept over an earlier send, and can be cleared", async () => {
+    const list = ["kami", "build:mini"];
+    const a = await open(list);
+    a.type("build:mini", "sent");
+    a.type("build:mini", "");
+    list.pop(); // its computer goes offline
+    a.type("build:mini", "not sent");
+    const b = await open(["kami"]);
+    expect(b.text("build:mini")).toBe("not sent");
+    b.type("build:mini", "");
+    expect((await open()).text("build:mini")).toBe("");
+  });
+
+  it("a tab of the version before, still open, has the last word on what it changed and on nothing else", async () => {
+    today({ kami: "old", build: "old too", "room/r1": "old room" });
+    const a = await open();
+    a.type("kami", "v1");
+    a.type("room/r1", "typed in A");
+    today({ kami: "v2", build: "old too", "room/r1": "old room" }); // the older tab types to kami
+    expect(["kami", "build", "room/r1"].map((await open()).text)).toEqual(["v2", "old too", "typed in A"]);
+    a.type("build", "typed in A"); // A saves again and still has v1
+    expect((await open()).text("kami")).toBe("v2");
+    today({ build: "old too", "room/r1": "old room" }); // the older tab sends it
+    a.type("room/r1", "more in A"); // seen by a tab that saves, not by one that opens
+    a.close();
+    expect(["kami", "build", "room/r1"].map((await open()).text)).toEqual(["", "typed in A", "more in A"]);
+    today({ kami: "v3", build: "old too", "room/r1": "old room" });
+    expect((await open()).text("kami")).toBe("v3");
+  });
+
   it("text an earlier version saved for a bot that is not in the list right now is kept too", async () => {
     today({ "build:mini": "old" });
     const a = await open(["kami"]);

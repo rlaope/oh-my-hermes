@@ -1,9 +1,10 @@
-import { draftText, isRoomDraftKey, validDraft, type SavedDraft } from "./drafts";
-import { isBotDraftKey, peerRecoveryBot, RESUME_KEY, type ResumeSnap } from "./resume";
+import { draftText, validDraft, type SavedDraft } from "./drafts";
+import { RESUME_KEY, type ResumeSnap } from "./resume";
 import { readStored, saveStored, storedKeys } from "../lib/storage";
 
 type Drafts = ResumeSnap["drafts"];
 export const DRAFT_PREFIX = RESUME_KEY + ".draft.";
+const OLDER_KEY = RESUME_KEY + ".older";
 
 // The snapshot also carries drafts for older versions. A closing tab cannot
 // wait for another writer, so each edited conversation has its own final say.
@@ -25,13 +26,9 @@ export function readDraftEdits(drafts: Drafts): Drafts {
 
 /** Advance the tab's baseline per successful key. A failed sibling or snapshot
  *  must not cause a retry to overwrite a newer edit in another tab. */
-export function saveDraftEdits(before: Drafts, local: Drafts, bots: readonly string[]): boolean {
+export function saveDraftEdits(before: Drafts, local: Drafts): boolean {
   let ok = true;
   for (const key of new Set([...Object.keys(before), ...Object.keys(local)])) {
-    // A peer can be explicitly removed even when there are no local bots.
-    if (!bots.length && !peerRecoveryBot(key)) continue;
-    // Agent sessions live only in the snapshot.
-    if (!isBotDraftKey(key, bots) && !isRoomDraftKey(key) && (key.startsWith("agent:") || Object.hasOwn(local, key))) continue;
     const old = Object.hasOwn(before, key) ? draftText(before[key]) : "";
     const value: SavedDraft | null = Object.hasOwn(local, key) ? local[key] : null;
     if (old === (value ? draftText(value) : "")) continue;
@@ -43,4 +40,12 @@ export function saveDraftEdits(before: Drafts, local: Drafts, bots: readonly str
     else Object.defineProperty(before, key, { value, configurable: true, enumerable: true, writable: true });
   }
   return ok;
+}
+
+/** The snapshot was last written by a tab of an older version. That tab knows no keys and writes every chat as it
+ *  remembers it, so only what differs from the last such snapshot was typed, sent or cleared there. */
+export function takeOlderEdits(drafts: Drafts): void {
+  const before: Drafts = JSON.parse(readStored(OLDER_KEY) || "{}");
+  saveDraftEdits(before, drafts);
+  saveStored(OLDER_KEY, JSON.stringify(before));
 }

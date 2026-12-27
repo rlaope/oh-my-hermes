@@ -19,7 +19,8 @@ Kept in `<omh_home>/tui/turn-ends.json`, the newest `MAX_SESSIONS` sessions.
 A file that cannot be read is left as it is. It may hold a stop, so every
 session reads as stopped until the file is moved away. A stop never waits for
 the file: when it is busy or broken, the stop is kept in a file of its own
-(`_own_stops`) until an end of that session is written that began after it.
+(`_own_stops`), with its time in the name. An end replaces only a stop that is
+older than itself, in the record and beside it: at the same time the stop stands.
 """
 
 from __future__ import annotations
@@ -44,9 +45,14 @@ def turn_ends_path(omh_home: Path) -> Path:
     return Path(omh_home) / "tui" / "turn-ends.json"
 
 
-def _own_stops(omh_home: Path, stored_id: str) -> list[Path]:
-    folder, prefix = turn_ends_path(omh_home).parent, f"stopped-{sha256_text(stored_id)}-"
-    return [path for path in folder.iterdir() if path.name.startswith(prefix)] if folder.exists() else []
+def _own_stops(omh_home: Path, stored_id: str) -> dict[Path, float]:
+    """The stops of `stored_id` beside the record, with their times. Only a folder that is missing holds none."""
+    prefix = f"stopped-{sha256_text(stored_id)}-at"
+    try:
+        return {path: float(path.name.removeprefix(prefix).rpartition("-")[0])
+                for path in turn_ends_path(omh_home).parent.iterdir() if path.name.startswith(prefix)}
+    except FileNotFoundError:
+        return {}
 
 
 def _entries(record: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -80,22 +86,22 @@ def record_turn_end(omh_home: Path, stored_id: str, end: str, at: float) -> bool
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
         entries = _entries(record)
-        # An end that waited for the lock is older than the stop it finds.
         new = next((entry for entry in entries if entry["id"] == stored_id and entry.get("end") == TURN_STOPPED
-                    and isinstance(entry.get("at"), (int, float)) and entry["at"] > at), {"id": stored_id, "end": end, "at": at})
+                    and isinstance(entry.get("at"), (int, float)) and entry["at"] >= at), {"id": stored_id, "end": end, "at": at})
         return {"schema_version": TURN_ENDS_SCHEMA,
                 "sessions": [*(entry for entry in entries if entry["id"] != stored_id), new][-MAX_SESSIONS:]}
 
     try:
-        stops = _own_stops(omh_home, stored_id)  # one that comes from here on stands
+        stops = _own_stops(omh_home, stored_id)
         locked_json_update(turn_ends_path(omh_home), change, timeout_seconds=0.0 if end == TURN_STOPPED else 1.0)
-        for stop in stops:
-            stop.unlink(missing_ok=True)
+        for stop, stopped_at in stops.items():
+            if stopped_at < at:
+                stop.unlink(missing_ok=True)
     except OSError:
         if end != TURN_STOPPED:
             return False
         try:
-            turn_ends_path(omh_home).with_name(f"stopped-{sha256_text(stored_id)}-{secrets.token_hex(6)}").touch()
+            turn_ends_path(omh_home).with_name(f"stopped-{sha256_text(stored_id)}-at{at}-{secrets.token_hex(6)}").touch()
         except OSError:
             return False
     return True

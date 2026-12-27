@@ -37,7 +37,7 @@ from pathlib import Path
 from unittest import mock
 
 from _local_package import load_local_package
-from _platform_support import requires_posix, requires_secure_dir_io
+from _platform_support import requires_posix, requires_posix_permissions, requires_secure_dir_io
 
 load_local_package()
 
@@ -962,6 +962,51 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
         (wt / "stray.txt").unlink()
         self.assertTrue(verify_kanban_task(**task)["ok"])
         self.assertEqual(kanban_lifecycle._refusals(path), [])
+
+    def test_a_check_that_failed_drops_no_refusal(self) -> None:
+        """Mutation: every look that ran its checks drops them: an older pass that is written last closes the card."""
+        tid = "t_7777cccc"
+        wt = self._compiled_task_without_create_hook(tid)
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        path = kanban_lifecycle._receipt_path(self.omh_home, "default", tid, self.hermes_home)
+        write, waiting = kanban_lifecycle._atomic_write_json, [True]
+
+        def two_looks_say_no_first(target: Path, value: object) -> None:
+            if target == path and waiting:
+                waiting.clear()
+                (wt / "stray.txt").touch()
+                self.assertFalse(verify_kanban_task(**task)["ok"])
+                (wt / "stray.txt").unlink()
+                with mock.patch.object(kanban_lifecycle, "run_check", return_value={"outcome": "completed", "exit_code": 1, "output": ""}):
+                    self.assertFalse(verify_kanban_task(**task)["ok"])
+            write(target, value)
+
+        with mock.patch.object(kanban_lifecycle, "_atomic_write_json", two_looks_say_no_first):
+            self.assertTrue(verify_kanban_task(**task)["ok"])
+        self.assertEqual(len(kanban_lifecycle._refusals(path)), 1)
+
+    @requires_posix_permissions
+    def test_a_receipts_folder_that_cannot_be_listed_closes_no_card(self) -> None:
+        """Mutation: take a failed listing for an empty one."""
+        tid = "t_7777dddd"
+        wt = self._compiled_task_without_create_hook(tid)
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        contract = {**kanban_lifecycle.load_task_contract(**task), "card": True, "reads": True}
+        folder = kanban_lifecycle._receipt_path(self.omh_home, "default", tid, self.hermes_home).parent
+        passed = verify_kanban_task(**task)
+        self.assertTrue(passed["ok"])
+        (wt / "stray.txt").touch()
+        self.assertFalse(verify_kanban_task(**task)["ok"])
+        (wt / "stray.txt").unlink()
+        self.addCleanup(folder.chmod, 0o700)
+        folder.chmod(0o111)
+        with mock.patch.object(kanban_lifecycle, "load_task_contract", return_value=contract), \
+                mock.patch.object(kanban_lifecycle, "verify_kanban_task", side_effect=TimeoutError), \
+                mock.patch.object(kanban_lifecycle, "_note_check"), \
+                mock.patch.object(kanban_lifecycle, "_block_card", return_value=True):
+            self.assertFalse(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+            wt.rename(wt.with_name("gone"))
+            self.assertIn("reopened", kanban_lifecycle.reopen_unverified_card(**task, run_id=passed["run_id"]))
 
     def test_a_refused_look_is_still_known_when_the_scratch_folder_is_gone(self) -> None:
         tid = "t_77770000"

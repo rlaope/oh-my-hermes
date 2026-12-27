@@ -17,12 +17,13 @@ import sys
 import tempfile
 import threading
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
 from _cli_harness import run_cli
 from _local_package import load_local_package
-from _platform_support import requires_enforced_file_lock
+from _platform_support import requires_enforced_file_lock, requires_posix_permissions
 
 load_local_package()
 
@@ -273,6 +274,18 @@ class PairFileTests(_Home):
         self.assertTrue(self.keys.is_symlink())
         self.assertIn("omh-mobile", real.read_text())
 
+    @requires_posix_permissions
+    def test_a_link_out_of_a_read_only_folder_is_followed(self) -> None:
+        real = self.home / "dotfiles" / "authorized_keys"
+        real.parent.mkdir()
+        real.touch()
+        self.keys.parent.mkdir(mode=0o700)
+        self.keys.symlink_to(real)
+        self.addCleanup(self.keys.parent.chmod, 0o700)
+        self.keys.parent.chmod(0o500)
+        self.assertEqual(self.pair(_app_line())[0]["status"], "paired")
+        self.assertIn("omh-mobile", real.read_text())
+
     @unittest.skipUnless(os.name == "posix", "modes")
     def test_a_group_writable_ssh_dir_is_named_in_next_steps(self) -> None:
         self.keys.parent.mkdir()
@@ -299,6 +312,18 @@ class SameInstantTests(_Home):
                     self.assertEqual((code, payload["status"], payload["changed"]), (1, "error", False))
                     self.assertEqual(payload["error"]["code"], "write_failed")
                     self.assertEqual(self.keys.read_bytes(), before)
+
+    @requires_enforced_file_lock
+    @unittest.skipUnless(os.name == "posix", "symlinks and modes")
+    def test_two_links_to_one_file_take_one_lock(self) -> None:
+        real = self.home / "dotfiles" / "authorized_keys"
+        real.parent.mkdir()
+        real.touch()
+        self.keys.parent.mkdir(mode=0o700)
+        self.keys.symlink_to(real)
+        with local_store.file_lock(real), mock.patch.object(mobile_pair, "file_lock", partial(local_store.file_lock, timeout_seconds=0)):
+            payload, code = self.pair(_app_line())
+        self.assertEqual((code, payload["status"], real.read_text()), (1, "error", ""))
 
     @requires_enforced_file_lock
     def test_both_keep_their_effect(self) -> None:

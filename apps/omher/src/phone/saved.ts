@@ -2,7 +2,7 @@
 // open too; those stay on the computer and are no longer listed here. Nothing in this file talks to the computer, so
 // clearing the list closes nothing there.
 import { allDrafts, loadDrafts, onDraftChange, saveDraft } from "../app/drafts";
-import { readDraftEdits, saveDraftEdits } from "../app/draftEdits";
+import { readDraftEdits, saveDraftEdits, takeOlderEdits } from "../app/draftEdits";
 import { dropTermOutbox } from "../chat/offlineOutbox";
 import { buildResume, parseResume, RESUME_KEY, type ResumeSnap } from "../app/resume";
 
@@ -20,16 +20,21 @@ export function withoutTerminals(snap: ResumeSnap): ResumeSnap {
   };
 }
 
+/** What is stored. `keyed` marks a snapshot of this version; one without it has news for the chats' own keys. */
 const read = (): ResumeSnap | null => {
   try {
-    return parseResume(localStorage.getItem(RESUME_KEY));
+    const raw = localStorage.getItem(RESUME_KEY);
+    const saved = parseResume(raw);
+    const snap = saved && withoutTerminals(saved);
+    if (snap && !JSON.parse(raw!).keyed) takeOlderEdits(snap.drafts);
+    return snap;
   } catch {
     return null;
   }
 };
 const putSaved = (snap: ResumeSnap | null) => {
   try {
-    if (snap) localStorage.setItem(RESUME_KEY, JSON.stringify(snap));
+    if (snap) localStorage.setItem(RESUME_KEY, JSON.stringify({ ...snap, keyed: true }));
     else localStorage.removeItem(RESUME_KEY);
   } catch {
     /* no storage: the page works, unsent text ends with it */
@@ -43,8 +48,7 @@ let stored: ResumeSnap["drafts"] = {};
  *  older omher kept on this phone for a terminal go too; nothing here could send or show them. */
 export function openSaved(): void {
   void dropTermOutbox().catch(() => undefined);
-  const snap = read();
-  const next = snap && withoutTerminals(snap);
+  const next = read();
   putSaved(next);
   loadDrafts((stored = readDraftEdits(next?.drafts ?? {})));
 }
@@ -58,7 +62,8 @@ export function keepDrafts(bots: () => { selected: string | null; names: string[
     const { selected, names } = bots();
     if (!names.length) return; // the bot list is not in yet: whose text it is cannot be told, so nothing is dropped
     const drafts = Object.fromEntries(Object.entries(allDrafts()).map(([k, v]) => [k, saveDraft(v)]));
-    saveDraftEdits(stored, drafts, names);
+    read();
+    saveDraftEdits(stored, drafts);
     // every chat with text counts as listed: a bot whose computer is off now has its text later
     putSaved(buildResume({ bot: selected, bots: [...names, ...Object.keys(drafts)], view: "home", session: null, panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts, sessions: [], messages: () => undefined }, Date.now()));
   };

@@ -164,7 +164,10 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 
 def _refusals(receipt: Path) -> list[Path]:
     """The looks refused since the last one that passed, each in a file of its own: who drops those it saw drops no newer one."""
-    return list(receipt.parent.glob(f"{receipt.stem}.*.refused"))
+    try:  # not `glob`: a folder it may not list looks empty to it
+        return [path for path in receipt.parent.iterdir() if path.match(f"{receipt.stem}.*.refused")]
+    except FileNotFoundError:
+        return []
 
 
 def _settle(refusals: Sequence[Path]) -> None:
@@ -1072,7 +1075,7 @@ def verify_kanban_task(
         checks=check_results,
         lineage_parents=lineage_parents,
         refusal_reason=refusal,
-        settles=refused_before,
+        settles=refused_before if final_ok else (),
     )
 
 
@@ -1289,11 +1292,14 @@ def evaluate_completion_gate(
     if contract.get("card_problem"):
         return False, "no_card_contract", str(contract["card_problem"])
 
+    try:
+        refused_before = _refusals(_receipt_path(omh_home, board_name, clean_tid, hermes_home))
+    except OSError as exc:
+        return False, "receipts_unreadable", str(exc)
     ws = _verification_workspace(snapshot, contract)
     if ws is None:
         return False, "workspace_unavailable", f"task {clean_tid} has no readable git workspace"
     as_it_is = _as_it_is(ws, contract)
-    refused_before = _refusals(_receipt_path(omh_home, board_name, clean_tid, hermes_home))
     current_head, clean_now, clean_err = _commit_state(ws, as_it_is)
     if not current_head and not as_it_is:
         return False, "git_head_unreadable", f"could not resolve HEAD in workspace for {clean_tid}; {_COMMIT_FIRST}"
