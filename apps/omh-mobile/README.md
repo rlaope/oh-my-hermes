@@ -155,6 +155,19 @@ A debug build is for working on the app, not for handing out: anyone with the un
 copy the SSH key out of it (`adb shell run-as`), and that key can chat with the paired computer's bots until
 `omh mobile unpair`. Turn USB debugging off when you are done.
 
+A release build cannot be read that way, and phones install it only when it is signed. The key belongs to the owner
+and is never in this repository. `src-tauri/gen/android/keystore.properties` (ignored by git) says where it is:
+
+```properties
+storeFile=/absolute/path/to/omh-mobile.jks
+keyAlias=omh-mobile
+password=…
+```
+
+`pnpm tauri android build --target aarch64 --apk` then signs with it. Without the file the APK stays unsigned.
+Every update must be signed with the same key: Android refuses another one, and the person would have to uninstall
+the app and pair again.
+
 What the generated project adds, all under `app/src/main`:
 
 - `MainActivity.kt`: Android 17's permission for the home network (when it is asked for:
