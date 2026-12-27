@@ -29800,7 +29800,8 @@ class Bridge:
             return Reply({})
         await link.close()
         await self._peer_turns_end(link, f"{link.label} was disconnected")
-        return Reply({}, lambda: self.emit("bots.update", ""))
+        # `removed`: a page tells a computer that is gone from one this bridge does not know yet (after a restart)
+        return Reply({}, lambda: self.emit("bots.update", "", removed=peer))
 
     async def _peer_bots(self, link: PeerLink) -> list[dict]:
         """The peer's rows for bots.list, read fresh when the link is up (else the last ones, offline)."""

@@ -203,7 +203,6 @@ interface Term {
   keyHold?: KeyHold;
   inputTarget?: { pty: number; run: number; runKey: object; revision: number };
   receipt?: (sent: boolean) => void;
-  localChannel?: number;
 }
 
 /** The PTY calls a terminal makes once its program runs. */
@@ -3683,12 +3682,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     canType: (id: string): boolean => {
       const t = terms.get(id);
       return !!t && t.hostId !== null && !t.closed && !t.held;
-    },
-    sessionForChannel: (pty: number, channel: number): string | undefined => {
-      for (const [sid, t] of terms) {
-        if (t.hostId === pty && t.localChannel === channel) return sid;
-      }
-      return undefined;
     },
     inputTarget: (id: string) => {
       const t = terms.get(id);

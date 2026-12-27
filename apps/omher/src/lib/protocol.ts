@@ -2433,7 +2433,8 @@ export type BridgeEvent =
   | (EventBase & { event: "chat.bg"; bg_waiting: number })
   | (EventBase & { event: "bot.status"; status: BotStatus; running: boolean })
   | (EventBase & { event: "elsewhere.update"; snapshot?: string })
-  | (EventBase & { event: "bots.update" })
+  /** `removed`: the computer the person took out of omher; its bots do not come back. */
+  | (EventBase & { event: "bots.update"; removed?: string })
   /** A peer's platforms (rule 45) landed after `bots.platforms` stopped waiting for them: read them again. */
   | (EventBase & { event: "platforms.update" })
   /** After `bots.restart` said ok: the bot is attached again (`ok`), or did not come back in time. Also `ok` when a

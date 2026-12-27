@@ -247,6 +247,10 @@
           "optional": true,
           "type": "string"
         },
+        "removed": {
+          "optional": true,
+          "type": "string"
+        },
         "session": {
           "optional": true,
           "type": "string"
