@@ -1005,13 +1005,11 @@ exit 0
 
     #[cfg(unix)]
     fn fake_ssh(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("omher-rterm-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let prog = dir.join("ssh");
-        std::fs::write(&prog, FAKE).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&prog, FAKE);
         (dir, prog)
     }
 

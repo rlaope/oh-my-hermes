@@ -103,7 +103,7 @@ def summarize_codex_jsonl_text(
         "assistant_visible_decisions": 0,
     }
     visible_decisions: list[str] = []
-    terminal_status = ""
+    terminal_status = test_result = ""
     for event in parsed_events:
         searchable = _safe_search_text(event)
         lowered = searchable.casefold()
@@ -113,6 +113,13 @@ def summarize_codex_jsonl_text(
             activity_counts["editing"] += 1
         if _is_confirmed_edit_event(lowered):
             activity_counts["editing_confirmed"] += 1
+        kind = _progress_event_type(searchable)
+        if kind.endswith("tests_passed"):
+            test_result = "passed"
+        elif kind.endswith("tests_failed") or (test_result and kind == "failure_discovered"):
+            test_result = "failed"
+        elif _is_test_event(lowered):
+            test_result = "started"
         if _is_test_event(lowered):
             activity_counts["testing"] += 1
         if _is_waiting_review_event(lowered):
@@ -143,6 +150,7 @@ def summarize_codex_jsonl_text(
         "malformed_event_count": malformed_count,
         "activity_counts": activity_counts,
         "observable_activity": activities,
+        "test_result": test_result,
         "assistant_visible_messages": visible_decisions[:3],
         "latest_assistant_visible_message": visible_decisions[-1] if visible_decisions else "",
         "chat_summary": _chat_summary(status, activities, visible_decisions),
@@ -389,7 +397,8 @@ def _safe_search_text(event: dict[str, Any]) -> str:
     if _hidden_event(event) or _raw_runtime_event(event):
         return ""
     parts: list[str] = []
-    _collect_safe_strings(event, parts)
+    # Codex wraps every finished message and command in this word: it says nothing of how the work went.
+    _collect_safe_strings({**event, "type": "item"} if event.get("type") == "item.completed" else event, parts)
     return " ".join(parts)
 
 
@@ -525,6 +534,8 @@ def _progress_context(progress: dict[str, object]) -> dict[str, object]:
 
 
 def _terminal_success_observed(text: str) -> bool:
+    if re.search(r"\b[1-9]\d* failed\b|\b(?:failures|errors)=[1-9]", text):  # "5 passed, 1 failed"
+        return False
     for match in _TERMINAL_SUCCESS_RE.finditer(text):
         prefix = text[max(0, match.start() - 80) : match.start()]
         if re.search(r"\b(no|not|never|without|pending|awaiting)\b", prefix):

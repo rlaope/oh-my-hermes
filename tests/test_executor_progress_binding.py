@@ -381,6 +381,28 @@ class EndedBindingTests(unittest.TestCase):
                 self.assertTrue(seen["reported"])
                 self.assertEqual(seen["event"]["status"], status)
 
+    def test_a_running_process_shows_the_newest_result_of_its_tests(self) -> None:
+        """Codex wraps each message in `item.completed`. Mutation: read that word, or an older pass, as passed tests."""
+        def log(*texts: str) -> dict[str, object]:
+            return summarize_codex_jsonl_text("\n".join(json.dumps(
+                {"type": "item.completed", "item": {"type": "agent_message", "text": text}}) for text in texts))
+
+        for index, (texts, event_type) in enumerate((
+            (("Running pytest",), "tests_started"),
+            (("Running pytest", "3 failed"), "tests_failed"),
+            (("Running pytest", "tests: 5 passed, 1 failed"), "tests_failed"),
+            (("Running pytest", "all tests passed"), "tests_passed"),
+            (("Running pytest", "all tests passed", "commit created"), "tests_passed"),
+            (("all tests passed", "Running pytest"), "tests_started"),
+            (("all tests passed", "Running pytest", "3 failed"), "tests_failed"),
+            (("Running pytest", "3 failed", "My survey is complete."), "tests_failed"),
+            (("Running pytest", "3 failed", "tests passed now"), "tests_passed"),
+        )):
+            with self.subTest(texts=texts):
+                self.bind(f"newest-{index}")
+                seen = self.look(process_status="running", codex_progress_summary=log(*texts))
+                self.assertEqual((seen["event"]["event_type"], seen["binding"]["state"]), (event_type, "active"))
+
     def test_a_new_dispatch_opens_a_closed_binding(self) -> None:
         # Whatever the restart is seen doing, the row is back.
         ends = ({"process_status": "cancelled"}, {"process_status": "failed"}, {"process_status": "blocked"})

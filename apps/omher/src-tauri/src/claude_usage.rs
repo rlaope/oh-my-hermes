@@ -965,8 +965,7 @@ mod tests {
         assert_eq!(relay(input.as_bytes(), &home, Some("default"), &config, None, None).0, b"project\n");
         // CLAUDE_CODE_SHELL_PREFIX: the command runs through the prefix, as Claude Code runs it
         let wrap = root.join("wrap.sh");
-        std::fs::write(&wrap, "#!/bin/sh\nprintf 'wrapped:'\nexec /bin/sh -c \"$1\"\n").unwrap();
-        std::fs::set_permissions(&wrap, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        crate::test_program::write(&wrap, "#!/bin/sh\nprintf 'wrapped:'\nexec /bin/sh -c \"$1\"\n");
         assert_eq!(relay(input.as_bytes(), &home, Some("default"), &config, None, Some(&wrap.to_string_lossy())).0, b"wrapped:project\n");
     }
 
