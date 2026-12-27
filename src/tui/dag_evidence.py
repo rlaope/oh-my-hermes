@@ -124,12 +124,13 @@ def _read_authenticated_record(
     return root, target, run, node, record, matches[0]
 
 
-def _read_regular_handoff(root: Path, target: str, run: str, node: str) -> str:
+def _read_regular_handoff(root: Path, target: str, run: str, row: Mapping[str, object]) -> str:
     """Read and sanitize the bounded local handoff file for an already authenticated node."""
     from ..plugin_bundle.omh import dag_run
 
     try:
-        with open_regular_read(dag_run.handoff_path(root, target, run, node)) as fd:
+        path = dag_run.handoff_path(root, target, run, str(row["id"])).with_name(dag_run.report_name(row))
+        with open_regular_read(path) as fd:
             raw = os.read(fd, HANDOFF_BYTES + 1)
     except (OSError, ValueError, RecursionError, SecureFileError):
         return ""
@@ -152,8 +153,8 @@ def read_handoff(
     )
     if loaded is None:
         return ""
-    root, target, run, node, _record, _row = loaded
-    return _read_regular_handoff(root, target, run, node)
+    root, target, run, _node, _record, row = loaded
+    return _read_regular_handoff(root, target, run, row)
 
 
 def read_step_evidence(
@@ -231,7 +232,7 @@ def read_step_evidence(
                         attempt_criteria.append((cid, cstatus))
 
     observed = tuple(cid for cid, status in attempt_criteria if cid in checks and status == "met")
-    handoff = _read_regular_handoff(root, target, run, node)
+    handoff = _read_regular_handoff(root, target, run, row)
     return StepEvidence(
         owner_session_id=target,
         run_id=run,

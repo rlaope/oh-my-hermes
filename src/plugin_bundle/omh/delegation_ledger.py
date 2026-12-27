@@ -19,6 +19,8 @@ writes what they say, metadata only, into one record per conversation
   its goals under. A synchronous call (a nested orchestrator, a one-shot
   run) lists results by task index only; its children are the ones that
   call started, in the order Hermes built them.
+  A call that stops a child is kept as the ask, and as the child's end when
+  the process it ran in answers that it is not running.
 * `subagent_stop`: the child's own status and duration.
 
 A second `subagent_start` naming a child already held, with the same session,
@@ -111,6 +113,8 @@ OBSERVED_ROUTE_FIELDS: Final = ("backend", "label", "provider", "model", "reason
 # What a chat reply last carried (`delegation_snapshot.py`): the moment, and whether its run is still open.
 POST_MOMENTS: Final = ("start", "count", "end")
 RUN_PHASES: Final = ("open", "closed")
+# The end of a child Hermes said it no longer runs when asked to stop it; the child's own stop replaces it.
+NOT_RUNNING: Final = "not_running"
 
 # The markers OMH ends a delegated goal with (`dag_run.task_for`, `team._delegate_entry`), so Hermes' 40-character
 # previews show the task first. The last whole marker in a goal binds: a goal handed out before an update opens with
@@ -457,6 +461,8 @@ def _valid_child(value: object) -> dict[str, Any] | None:
     resumes = value.get("resumes")
     if resumed is not None and isinstance(resumes, int) and not isinstance(resumes, bool) and 0 < resumes <= RESUME_LIMIT:
         entry.update(resumed_at=resumed, resumes=resumes)
+    if (asked := _number(value.get("stop_asked_at"))) is not None:
+        entry["stop_asked_at"] = asked
     index = value.get("task_index")
     if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < 1024:
         entry["task_index"] = index
@@ -808,7 +814,8 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
             # Hermes continued this child on its own conversation (`delegation.auto_resume`, or the parent's
             # `delegate_task(action='continue')`): the same subagent id and session start again. The earlier
             # stop (a usage limit, a restart) no longer describes it, and it now runs in this process.
-            item.pop("stop", None)
+            for ended in ("stop", "stop_asked_at", "exit"):
+                item.pop(ended, None)
             item["resumed_at"] = moment
             item["resumes"] = min(int(item.get("resumes", 0)) + 1, RESUME_LIMIT)
             if "host" in entry:
@@ -846,6 +853,25 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
         return False
     omh_home, hermes_home = homes
     root = root_session(session, hermes_home)
+    args = kwargs.get("args", kwargs.get("tool_input"))
+    # Hermes looks only among the caller's own children, so a helper's call says nothing about its siblings.
+    if isinstance(args, dict) and str(args.get("action")).strip().lower() == "stop" and session == root:
+        target, here = _text(args.get("subagent_id")), this_process() or {}
+        over = payload.get("status") == "dismissed" or "No live subagent" in str(payload.get("error"))
+
+        def ask(record: dict[str, Any]) -> bool:
+            child = next((item for item in record["children"] if item["subagent_id"] == target), None)
+            if child is None:
+                return False
+            child["stop_asked_at"] = moment
+            # Only the process a child ran in can say it is over: another one never knew it.
+            ran_in = child.get("host") or here
+            if over and "stop" not in child and all(ran_in.get(key) == here.get(key) for key in ("pid", "machine")):
+                child["stop"] = {"status": NOT_RUNNING, "observed_at": moment, "duration_ms": None}
+            return True
+
+        owners = {root, *_kanban_board_reader.conversation_session_ids(hermes_home, session)}
+        return any([_update(omh_home, owner, ask, now=moment) for owner in sorted(owners)])
     call_id = _text(kwargs.get("tool_call_id"))
     turn = _text(kwargs.get("turn_id"))
     if payload.get("status") == "dispatched" and isinstance(payload.get("subagent_ids"), list):
@@ -943,7 +969,7 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
 
     def close(record: dict[str, Any]) -> bool:
         for entry in record["children"]:
-            if entry["child_session_id"] == child and "stop" not in entry:
+            if entry["child_session_id"] == child and entry.get("stop", {}).get("status", NOT_RUNNING) == NOT_RUNNING:
                 entry["stop"] = stop
                 return True
         # A stop naming a session no start named: the child's id moved (compaction) or its start was lost.

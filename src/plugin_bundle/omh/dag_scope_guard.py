@@ -222,8 +222,10 @@ def dag_scope_directive(
         handoffs: set[str] = set()
         runtimes: list[str] = []
         for record, node, owner, parent_lane in bindings:
-            handoffs.add(_comparable(str(dag_run.handoff_path(home, owner, str(record["run"]), str(node["id"])))))
-            handoffs.add(_comparable(dag_run.node_handoff(record, home, str(node["id"]))))
+            own = dag_run.handoff_path(home, owner, str(record["run"]), str(node["id"]))
+            handoffs.add(_comparable(str(own.with_name(dag_run.report_name(node)))))
+            attempt = (node.get("attempts") or [None])[-1]
+            handoffs.add(_comparable(dag_run.node_handoff(record, home, str(node["id"]), attempt)))
             if parent_lane:
                 # The run's own runtime dir is the parent's to write while it holds the node: its handoff, the record.
                 runtimes.append(_comparable(str(dag_run.session_dir(home, owner))))
@@ -399,7 +401,8 @@ def bound_child_node(
                     or attempts[-1].get("lane") == "parent"
                     or dag_run.attempt_child(attempts[-1], children) is not bound_child):
                 return None
-        return record, node, owner, False
+        # Its report is its own attempt's: one given up must not write the report of the attempt after it.
+        return record, {**node, "attempts": attempts[:binding.get("attempt")]}, owner, False
     return None
 
 

@@ -29,7 +29,7 @@ import sqlite3
 from typing import Any, Final
 
 from . import card_contract, kanban_lifecycle, runtime_paths
-from .dag_run import handoff_path
+from .dag_run import report_name, session_dir
 from .delegation_backend_mode import OMH_BACKEND, read_backend_mode
 from .delegation_ledger import read_ledger
 from .hermes_delegation import _conversation_session_ids
@@ -95,8 +95,11 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
                 if child["review"]:
                     asked.add(name)
                     if node := child.get("dag"):
-                        reports[name] = {str(handoff_path(omh_home, segment, node["run"], node["node"]))
-                                         for segment in conversations[0][0]}
+                        # One file per attempt, up to the child's own.
+                        files = [report_name({"id": node["node"]}, {"report": n})
+                                 for n in range(1, node.get("attempt", 1) + 1)]
+                        reports[name] = {str(session_dir(omh_home, segment) / node["run"] / file)
+                                         for segment in conversations[0][0] for file in files}
                 if "stop" in child:
                     stops.add((name, child["stop"]["status"]))
             stops |= {(stop["child_session_id"], stop["status"]) for stop in ledger["unjoined_stops"]}

@@ -226,15 +226,14 @@ def _git_clean_head(workspace: str | Path | None) -> str:
     return head if rc_head == 0 and re.fullmatch(r"[0-9a-f]{40}", head) else ""
 
 
-def receipt_path(omh_home: str | Path, dispatch_digest: str, run: str, criterion_id: str) -> Path | None:
+def receipt_path(omh_home: str | Path, dispatch_digest: str, run: str, node: str, criterion_id: str) -> Path | None:
     if (
         not _DISPATCH_RE.fullmatch(dispatch_digest)
-        or not _RUN_OR_ID_RE.fullmatch(run)
-        or not _RUN_OR_ID_RE.fullmatch(criterion_id)
+        or not all(map(_RUN_OR_ID_RE.fullmatch, (run, node, criterion_id)))
     ):
         return None
     base = Path(omh_home).expanduser() / "runtime" / EVIDENCE_STORE_DIR
-    return base / dispatch_digest / run / f"{criterion_id}.json"
+    return base / dispatch_digest / run / f"{node}.{criterion_id}.json"
 
 
 def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
@@ -255,14 +254,7 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
             tmp.unlink()
 
 
-def read_observed_receipt(
-    omh_home: str | Path,
-    *,
-    dispatch_digest: str,
-    run: str,
-    criterion_id: str,
-) -> dict[str, Any] | None:
-    path = receipt_path(omh_home, dispatch_digest, run, criterion_id)
+def read_observed_receipt(path: Path | None) -> dict[str, Any] | None:
     if path is None or path.is_symlink() or path.parent.is_symlink() or not path.is_file():
         return None
     try:
@@ -311,7 +303,7 @@ def record_observed_receipt(
         or source not in VALID_EVIDENCE_SOURCES
     ):
         raise ValueError("invalid observed evidence receipt binding")
-    path = receipt_path(omh_home, dispatch_digest, run, criterion)
+    path = receipt_path(omh_home, dispatch_digest, run, node, criterion)
     if path is None:
         raise ValueError("invalid observed evidence receipt path")
     receipt: dict[str, Any] = {
@@ -535,9 +527,11 @@ def verify_observed_criteria(
     for item in observed_criteria:
         cid = str(item["id"])
         wanted_check = normalize_check_id(item["check"])
-        receipt = read_observed_receipt(omh_home, dispatch_digest=dispatch, run=run_id, criterion_id=cid)
+        path = receipt_path(omh_home, dispatch, run_id, node_id, cid)
+        if _receipt_absent(path):  # up to 7.0.0 the nodes of a run shared one file per criterion
+            path = path.with_name(f"{cid}.json")
+        receipt = read_observed_receipt(path)
         if receipt is None:
-            path = receipt_path(omh_home, dispatch, run_id, cid)
             reused = record.get("kanban_dispatch") and _receipt_absent(path) and _matching_lifecycle_receipt(
                 omh_home,
                 dispatch=dispatch,
