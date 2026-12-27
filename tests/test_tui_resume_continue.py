@@ -18,6 +18,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from _delegation_state import PARENT, homes
 from _platform_support import requires_enforced_file_lock
@@ -28,6 +29,7 @@ from test_tui_app import FakePoller, ScriptedTerminal
 from test_tui_gateway_recovery import HERMES_STOPPED, sent, streaming, wait_out
 from test_tui_modes import SID, RecordingClient, answer, make_app, notices, type_text
 from omh.plugin_bundle.omh.dag_open_run_nudge import RESUMABLE_REASONS, waiting_run
+from omh.system import local_store
 from omh.system.local_store import file_lock
 from omh.tui.app import (
     AUTO_CONTINUE_ESCAPED,
@@ -292,6 +294,32 @@ class TurnEndRecordTests(Home):
         app._on_input(Key(ENTER))
         self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
 
+    @requires_enforced_file_lock
+    def test_a_stop_over_a_held_record_goes_out_at_once_and_holds_after_a_restart(self) -> None:
+        """Mutation: wait for the shared record on a stop, or keep the stop only there."""
+        def esc(app):
+            app._on_input(Key(ESCAPE))
+
+        def command(app):
+            type_text(app, "/stop")
+            app._on_input(Key(ENTER))
+
+        for number, (stop, method) in enumerate(((esc, "session.interrupt"), (command, "slash.exec"))):
+            with self.subTest(method=method), mock.patch.object(self, "home", self.home / str(number)):
+                app, client, _now = self.app()
+                streaming(app, ours=True)
+                with (file_lock(turn_ends_path(self.home)),
+                      mock.patch.object(local_store.time, "sleep", side_effect=AssertionError("the stop waits"))):
+                    stop(app)
+                self.assertEqual(len(client.named(method)), 1)
+                resumed, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))  # it quit before the end
+                wait_out(resumed, now)
+                self.assertEqual(sent(client), [])
+                streaming(app, ours=True)  # a new turn: the stop is over
+                app._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
+                self.assertEqual(read_turn_end(self.home, STORED), TURN_DONE)
+                self.assertEqual([path.name for path in turn_ends_path(self.home).parent.glob("*stopped*")], [])
+
     def test_a_prompt_sent_during_a_turn_is_no_stop_whatever_the_busy_mode(self) -> None:
         app, _client, _now = self.app()
         app._take_settings({"config": {"display": {"busy_input_mode": "interrupt"}}})
@@ -336,24 +364,17 @@ class TurnEndsStoreTests(Home):
                 self.assertIsNone(read_turn_end(self.home, "x"))
 
     def test_a_broken_record_is_left_alone_and_no_session_goes_on_over_it(self) -> None:
-        """The stop could not be written. Mutation: read a broken record as an absent one."""
+        """It may hold a stop. Mutation: read a broken record as an absent one."""
         path = turn_ends_path(self.home)
         path.parent.mkdir(parents=True)
         for broken in ("{,}", "not json", "[]"):
             with self.subTest(broken=broken):
                 path.write_text(broken, encoding="utf-8")
-                self.assertFalse(record_turn_end(self.home, STORED, TURN_STOPPED, 0.0))
+                self.assertFalse(record_turn_end(self.home, STORED, TURN_DONE, 0.0))
                 self.assertEqual(path.read_text(encoding="utf-8"), broken)
                 app, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
                 wait_out(app, now)
                 self.assertEqual(sent(client), [])
-
-    @requires_enforced_file_lock
-    def test_a_stop_does_not_wait_ten_seconds_for_a_held_record(self) -> None:
-        with file_lock(turn_ends_path(self.home)):
-            began = time.monotonic()
-            self.assertFalse(record_turn_end(self.home, STORED, TURN_STOPPED, 0.0))
-            self.assertLess(time.monotonic() - began, 5.0)
 
     def test_an_unknown_end_or_no_id_is_not_written(self) -> None:
         self.assertFalse(record_turn_end(self.home, STORED, "elsewhere", 0.0))
