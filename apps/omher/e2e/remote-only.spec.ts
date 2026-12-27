@@ -10,6 +10,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { mock } from "./term-find-helpers";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const SHOTS = process.env.OMHER_REMOTE_SHOTS || "";
@@ -125,6 +126,39 @@ async function shots(page: Page, name: string) {
 }
 
 test.use({ colorScheme: "dark" });
+
+test("server Project Space starts by id and restores by the listed folder", async ({ page }) => {
+  await mock("mock.reset");
+  await mock("mock.projects", {
+    bot: "kami",
+    projects: [{ id: "p1", name: "Atlas", path: "/srv/atlas", folders: ["/srv/atlas"], is_auto: false }],
+  });
+  try {
+    await stub(page, { mode: "remote", host: "demo@vps", label: "VPS" });
+    const ops = sentOps(page);
+    await page.goto("/");
+    const tab = page.getByTestId("sidebar-mode-spaces");
+    await tab.click();
+    const group = page.getByTestId("space-group").filter({ hasText: "Atlas" });
+    await group.getByTestId("space-new-thread").click();
+    await expect(group.getByTestId(/^space-thread-stored-th/)).toHaveCount(1);
+    await group.getByTestId("space-open").click();
+    await page.getByTestId("space-page-new-thread").click();
+    await expect(group.getByTestId(/^space-thread-stored-th/)).toHaveCount(2);
+    await page.reload();
+    await tab.click();
+    await expect(group.getByTestId(/^space-thread-stored-th/)).toHaveCount(2);
+    const starts = ops.filter(({ op }) => op === "thread.project" || op === "thread.create");
+    expect(starts).toHaveLength(2);
+    for (const { op, params } of starts) {
+      expect(op).toBe("thread.project");
+      expect(params).toMatchObject({ bot: "kami", project_id: "p1" });
+      expect(params).not.toHaveProperty("cwd");
+    }
+  } finally {
+    await mock("mock.reset");
+  }
+});
 
 test("start offers local installation and SSH without running either one", async ({ page }) => {
   await stub(page, { mode: "local", fresh: true });

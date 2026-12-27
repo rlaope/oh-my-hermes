@@ -99,6 +99,7 @@ export const ko: Record<Key, string> = {
   "chat.noBotsHint": "Hermes에 아직 봇이 없어요. 왼쪽 위 + 메뉴에서 연결하세요.",
   "chat.pick": "봇을 선택하세요",
   "chat.connecting": "Hermes에 연결하는 중…",
+  "chat.stopFailed": "멈추지 못했어요: {error}",
 
   // sidebar (the Needs-you list above BOTS)
   "needs.more": "+{n}개 더",

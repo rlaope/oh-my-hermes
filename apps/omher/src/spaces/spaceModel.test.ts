@@ -13,6 +13,7 @@ import {
   matchFolderToProject,
   moveTargetsForBot,
   newThreadBots,
+  spaceThreadOptions,
   type SpaceSummaryLabels,
 } from "./spaceModel";
 
@@ -326,15 +327,17 @@ describe("the bot New thread in a Space starts on", () => {
     expect(defaultSpaceBot(only(), newThreadBots(only(), online, false), "mac:mini")).toBe("kami");
   });
 
-  it("is none for a folder on a server, and any bot, a remote one too, without a folder", () => {
-    expect(target("/work/shared", { server: true })).toBeNull();
+  it("uses only the server bot with a registered project, leaving No project alone", () => {
+    expect(target("/work/shared", { server: true })).toBe("friren");
+    expect(target("/work/solo", { server: true })).toBeNull();
+    expect(target("/home/demo/away", { server: true })).toBeNull();
     expect(target(null)).toBe("mac:mini");
     expect(target(null, { server: true })).toBe("mac:mini");
   });
 });
 
 describe("store integration — new thread cwd, moveThread, and inline ask resolution (#4112)", () => {
-  function fixture() {
+  function fixture(legacy = false) {
     const calls: { op: string; params: any }[] = [];
     let emit: ((e: BridgeEvent) => void) | null = null;
     const bridge: BridgeLike = {
@@ -362,11 +365,12 @@ describe("store integration — new thread cwd, moveThread, and inline ask resol
             session_projects: {},
           };
         }
-        if (op === "thread.create") {
+        if (op === "thread.project" && legacy) throw new Error("unknown_op");
+        if (op === "thread.create" || op === "thread.project") {
           return {
             thread: "th-1",
             title: params.title ?? "",
-            cwd: params.cwd ?? "",
+            cwd: op === "thread.project" ? "/work/fitness" : params.cwd ?? "",
             started_at: 100,
             running: false,
             needs: false,
@@ -386,6 +390,21 @@ describe("store integration — new thread cwd, moveThread, and inline ask resol
     const store = createStore(bridge);
     return { store, calls, emit: (e: BridgeEvent) => emit?.(e) };
   }
+
+  it.each([false, true])("sends a single project id and never retries as plain create (legacy: %s)", async (legacy) => {
+    const f = fixture(legacy);
+    await f.store.actions.init();
+    const spaces = () => buildSpaces(f.store.getState(), [], [], [], { noProjectLabel: "No project" });
+    const fitness = () => spaces().find((sp) => sp.name === "Fitness App")!;
+    const opts = spaceThreadOptions(fitness(), "kami", true);
+    const start = () => f.store.actions.newThread("kami", opts);
+    const tid = legacy ? null : "th-1";
+    expect(await Promise.all([start(), start()])).toEqual([tid, tid]);
+    expect(f.calls.filter((c) => ["thread.create", "thread.project"].includes(c.op))).toEqual([
+      { op: "thread.project", params: { bot: "kami", project_id: "p-fit", key: expect.any(String) } },
+    ]);
+    expect(fitness().threads.map((e) => e.row.thread)).toEqual(legacy ? [] : [tid]);
+  });
 
   it("starts a new thread in the Space folder, moves it to another project, and updates state when answering an ask", async () => {
     const f = fixture();

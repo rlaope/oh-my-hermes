@@ -560,6 +560,34 @@ for (const gpu of ["on", "off"] as Gpu[]) {
   });
 }
 
+test("GPU on: a picture shows even when the plain colour was drawn just before it", async ({ page }) => {
+  await shell(page);
+  await openApp(page, { term: { gpu: "off", cursorBlink: false } });
+  await newTerminal(page);
+  await feed(page, SCREEN);
+  await background(page, { type: "image", name: "busy", fit: "cover", soften: "none", veil: 0.5 }, { gpu: "on" });
+  await expect.poll(async () => { const f = await inForce(page); return [f.clear, f.gpu]; }).toEqual([true, true]);
+  // the theme's plain colour and then the clear one, both before a frame is shown, as when the picture is read quickly
+  await page.evaluate(() => {
+    type Term = { element?: HTMLElement; rows: number; options: { allowTransparency?: boolean; theme?: { background?: string } }; _core: { _renderService: { _renderer: { value: { renderRows(a: number, b: number): void } } } } };
+    const host = document.querySelector('[data-testid="terminal"] .xterm');
+    const term = [...(window as unknown as { __omherTerms: Set<Term> }).__omherTerms].find((t) => t.element === host)!;
+    const clear = term.options.theme!;
+    for (const theme of [{ ...clear, background: clear.background!.slice(0, 7) }, clear]) {
+      term.options.allowTransparency = theme === clear;
+      term.options.theme = theme;
+      term._core._renderService._renderer.value.renderRows(0, term.rows - 1);
+    }
+  });
+  await page.waitForTimeout(700);
+  // the rows under the text: one flat colour is no picture
+  const g = await grid(page);
+  const clip = { x: g.x, y: g.y + g.h * (g.rows - 6), width: g.w * g.cols, height: g.h * 5 };
+  const at = Array.from({ length: 60 }, (_, i) => ({ x: (((i * 37) % 97) / 97) * clip.width, y: (i / 60) * clip.height }));
+  const seen = await pixels(page, at, await page.screenshot({ animations: "disabled", clip }));
+  expect(new Set(seen.map(String)).size).toBeGreaterThan(4);
+});
+
 for (const name of DETAIL) {
   test(`${name}: no single pixel under the text falls below 4.5:1, filled, whole or repeated`, async ({ page }) => {
     await shell(page);

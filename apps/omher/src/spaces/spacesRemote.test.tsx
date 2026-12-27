@@ -68,13 +68,29 @@ describe("New thread in a Space's folder", () => {
     expect(button).toContain("on another computer");
   });
 
-  it("is not offered on a server, whose bots work in folders over there", () => {
+  it("is offered for a registered project on a server without the disabled folderAway tooltip", () => {
     current = listed([KAMI], "kami");
     expect(group("project:shared")).toContain('data-testid="space-new-thread"');
     expect(newThread(renderToStaticMarkup(<SpacePage spaceId="project:shared" />))).not.toContain("disabled");
     noteServerMode(REMOTE);
-    expect(group("project:shared")).not.toContain('data-testid="space-new-thread"');
-    expect(newThread(renderToStaticMarkup(<SpacePage spaceId="project:shared" />))).toContain("disabled");
+    expect(group("project:shared")).toContain('data-testid="space-new-thread"');
+    const btn = newThread(renderToStaticMarkup(<SpacePage spaceId="project:shared" />));
+    expect(btn).not.toContain("disabled");
+    expect(btn).not.toContain("on another computer");
+
+    // An auto-discovered project on a server stays disabled and keeps the folderAway tooltip.
+    current = reduce(current, {
+      type: "projects",
+      bot: KAMI.name,
+      data: {
+        supported: true,
+        projects: [project("shared", "/work/shared"), { ...project("auto-only", "/work/auto"), is_auto: true }],
+        session_projects: { "in-kami": "shared" },
+      },
+    });
+    const autoBtn = newThread(renderToStaticMarkup(<SpacePage spaceId="project:auto-only" />));
+    expect(autoBtn).toContain("disabled");
+    expect(autoBtn).toContain("on another computer");
   });
 
   it("without a folder takes every bot, also one on another computer or a server", () => {

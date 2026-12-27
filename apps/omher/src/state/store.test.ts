@@ -1043,6 +1043,14 @@ describe("store", () => {
     await store.actions.reloadBots();
     expect(store.getState().bots.some((b) => b.name === "friren")).toBe(false);
     expect(store.getState()).toMatchObject({ computerGone: null, ui: { view: "home" } });
+    // under an open Kanban board there is no box to type in: the board stays
+    deleted = false;
+    await store.actions.reloadBots();
+    await store.actions.selectBot("friren");
+    store.dispatch({ type: "ui.kanbanBoard", show: true });
+    deleted = true;
+    await store.actions.reloadBots();
+    expect(store.getState()).toMatchObject({ selectedBot: "kami", ui: { view: "chat", kanbanBoard: true } });
   });
 
   it("roster: bots hidden before the roster never enter it", async () => {

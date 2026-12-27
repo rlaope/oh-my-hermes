@@ -55,8 +55,11 @@ function store(a: RestoreAsk): void {
 }
 
 /** `f` runs whenever the question changes (resumeBoot.ts saves the snapshot again: an answer drops the held rows). */
-export function onAskChange(f: () => void): void {
+export function onAskChange(f: () => void): () => void {
   subs.add(f);
+  return () => {
+    subs.delete(f);
+  };
 }
 
 /** The question now (null: none). */

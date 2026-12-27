@@ -124,10 +124,10 @@ _QUOTED = re.compile(
 )
 # A sentence ends at ".", "!", "?" or ":" followed by a space or the end;
 # "0.1개", "v2.3" and "10:30" do not end one.
-_SENTENCE_END = re.compile(r"[.!?。！？:]+(?=\s|$)")
+_SENTENCE_END = re.compile(r"(?<![.!?。！？:])[.!?。！？:]+(?=\s|$)")
 # What may trail a request without changing it: "결제해줘~", "결제해줘 ㅎㅎ",
 # "결제해줘요 :)".
-_TRAILING = re.compile(r"[\s~^;:()ㄱ-ㆎ☀-➿\U0001f000-\U0001faff]+$")
+_TRAILING = re.compile(r"(?<![\s~^;:()ㄱ-ㆎ☀-➿\U0001f000-\U0001faff])[\s~^;:()ㄱ-ㆎ☀-➿\U0001f000-\U0001faff]+$")
 # Punctuation inside the sentence that only separates words.
 _SEPARATORS = re.compile(r"[,;:\"'“”‘’()\[\]<>]")
 
