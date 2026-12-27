@@ -6073,9 +6073,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return row.thread;
     } catch (e) {
       fail(e);
-      // where the press came from: the main chat, or a thread that is still there (it may have been a pending one itself)
+      // where the press came from: the main chat, or a thread that is still there. Not one that is itself still
+      // starting: its chat goes when the real row takes its place, and the line would go with it
       const was = from.bot === bot && from.view === "chat" ? from.thread : null;
-      const back = was && (state.chats[threadKey(bot, was)] || (state.threads[bot] ?? []).some((r) => r.thread === was)) ? was : null;
+      const wasRow = (state.threads[bot] ?? []).find((r) => r.thread === was);
+      const back = was && !wasRow?.pending && (wasRow || state.chats[threadKey(bot, was)]) ? was : null;
       const lands = back ? threadKey(bot, back) : bot;
       if (pending) {
         // back there, under whatever page is open by now, with what was typed; then the pending row goes
@@ -6102,11 +6104,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     threadNote(bot, tr("thread.goneElsewhere"));
   };
 
-  // `mayNavigate` is false once the person went elsewhere: the line then waits, marked unread, in the chat `lands`.
+  // `mayNavigate` is false once the person went elsewhere: the line then waits in the chat `lands`, which is
+  // marked unread unless it is on screen.
   const threadNote = (bot: string, text: string, mayNavigate = true, lands = bot) => {
     const here = state.selectedBot === bot && state.ui.view === "chat";
-    const key = here ? (state.ui.thread ? threadKey(bot, state.ui.thread) : bot) : mayNavigate ? bot : lands;
-    const note = () => dispatch({ type: "system.note", bot: key, text, now: now(), unread: !here && !mayNavigate });
+    const key = !mayNavigate ? lands : here && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
+    const note = () => dispatch({ type: "system.note", bot: key, text, now: now(), unread: !mayNavigate });
     if (here || !mayNavigate) note();
     else void selectBot(bot).then(note, note); // the chat's own read must not wipe the line
   };

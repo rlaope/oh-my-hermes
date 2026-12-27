@@ -39,9 +39,10 @@ async function started(held: string) {
     s,
     a: store.actions,
     said: (key: string) => (s().chats[key]?.items ?? []).flatMap((i) => (i.kind === "system" ? [i.text] : [])).join("\n"),
-    refuse: async () => {
+    /** Refuses the oldest request still out, or the one `at` places after it. */
+    refuse: async (at = 0) => {
       await tick();
-      waiting.shift()!.reject({ code: "gateway", message: "refused" });
+      waiting.splice(at, 1)[0].reject({ code: "gateway", message: "refused" });
       await tick();
     },
     answer: async (v: unknown) => {
@@ -94,6 +95,46 @@ describe("a thread that could not start, told late", () => {
     expect(t.s().uninvited).toBe(true);
     expect(t.said("fold:kami:t-old")).toContain("refused");
     expect(t.s().unread["fold:kami:t-old"] ?? 0).toBe(0);
+  });
+
+  it("in another chat of the same bot: the line is where the words went, with a mark", async () => {
+    const t = await started("thread.create");
+    await t.a.openThread("kami", "t-old");
+    void t.a.newThread("kami");
+    setDraft(`fold:kami:${t.s().ui.thread}`, "write the changelog");
+    void t.a.selectBot("kami");
+    await t.refuse();
+    expect(t.s().ui).toMatchObject({ view: "chat", thread: null });
+    expect(getDraft("fold:kami:t-old")).toBe("write the changelog");
+    expect(t.said("fold:kami:t-old")).toContain("refused");
+    expect(t.said("kami")).toBe("");
+    expect(t.s().unread["fold:kami:t-old"]).toBe(1);
+  });
+
+  it("under an open Kanban board: the board stays and the chat behind it is marked", async () => {
+    const t = await started("thread.create");
+    void t.a.newThread("kami");
+    t.a.setKanbanBoard(true);
+    await t.refuse();
+    expect(t.s().ui).toMatchObject({ view: "chat", thread: null, kanbanBoard: true });
+    expect(t.said("kami")).toContain("refused");
+    expect(t.s().unread.kami).toBe(1);
+    t.a.setKanbanBoard(false);
+    expect(t.s().unread.kami).toBe(0);
+  });
+
+  it("pressed on a thread that is still starting: no mark stays on it once it has its real row", async () => {
+    const t = await started("thread.create");
+    void t.a.newThread("kami", { cwd: "/w/a" });
+    void t.a.newThread("kami", { cwd: "/w/b" });
+    setDraft(`fold:kami:${t.s().ui.thread}`, "write the changelog");
+    t.a.openSettings();
+    await t.refuse(1);
+    await t.answer({ ...row("t-a"), model: "m", provider: "p", reasoning: "" });
+    expect(t.s().ui).toMatchObject({ view: "settings", thread: null });
+    expect(getDraft("kami")).toBe("write the changelog");
+    expect(t.said("kami")).toContain("refused");
+    expect(Object.entries(t.s().unread).filter(([, n]) => n)).toEqual([["kami", 1]]);
   });
 
   it("pressed on a pending thread that has its real row by now: the words go to the main chat, not to a gone thread", async () => {
