@@ -1194,6 +1194,8 @@ def _account(name: str, config: Mapping[str, Any], aliases: Mapping[str, str]) -
         if row.auth_type == "api_key":  # a login is known by its provider alone
             urls += [row.inference_base_url, env(row.base_url_env_var or "")]
             keys = [env(variable) for variable in row.api_key_env_vars]
+        if provider == "anthropic" and runtime.base_url_host_matches(urls[0], "azure.com"):  # the one built-in that takes the key of `model`
+            keys.append(runtime._azure_anthropic_env_key(model))
     keys += [entry.get("api_key"), entry.get("key_cmd"), env(str(entry.get("key_env") or ""))]
     urls = [str(url).strip() for url in urls if url]
     keys += [key for url in urls for key in runtime._host_gated_env_key_candidates(url, ollama=True)]

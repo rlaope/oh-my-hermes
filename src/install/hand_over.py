@@ -200,11 +200,15 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
         raise CannotHandOver(switched_off)
     bare = turn_off(text, record).text
     leaves = {} if _setting(text, "main_session") else {_SWITCH: "free"}
-    own = adapter._document_body(text).splitlines()
+    own, managed = adapter._document_body(text).splitlines(), _managed()
     leaves |= {"kanban.default_assignee": profile, "kanban.auto_decompose": "false"}
+    for key in ("default_assignee", "auto_decompose"):
+        at = _line(managed, f"kanban.{key}")
+        if any(key in line for line in managed) and _given(managed, "kanban", key) and (at is None or _value(managed[at]).lower() != leaves[f"kanban.{key}"]):
+            raise CannotHandOver(f"your administrator's config sets `kanban.{key}`, and that goes before what OMH would write here")
     if card_contract.worker(home, text) == profile:
         leaves["delegation.oneshot_max_children"] = "3"
-        if not any(_given(own, "delegation", key) for key in ROUTE_KEYS):
+        if not any(_given(lines, "delegation", key) for lines in (own, managed) for key in ROUTE_KEYS):
             leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who set anything of the helpers' route keeps it
     leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
     leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items() for chat in chats
@@ -319,13 +323,17 @@ def _unset(lines: list[str], *path: str) -> bool:
     return adapter._insert_block_leaf(lines, path, "x") is not None
 
 
+def _managed() -> list[str]:
+    """The administrator's config, which Hermes lays over this one; it is only read, so a quoted key is the plain one it means."""
+    return [re.sub(r"""(^\s*|[{,]\s*)(["'])([\w.-]+)\2(?=\s*:)""", r"\1\3", line) for line in (managed_config_layer()[1] or "").splitlines()]
+
+
 def _chosen(own: list[str], home: Path, key: str, chat: str) -> bool:
     """Whether a choice of `key` for `chat` is saved anywhere Hermes reads one: this config and the administrator's, and for `tool_progress`
     its older list by chat and its variable, which the environment, an env file and a line at the root of either config can set."""
-    place, text, _ = managed_config_layer()
-    configs, places = [own, (text or "").splitlines()], [("display", key)]
+    configs, places = [own, _managed()], [("display", key)]
     if key == "tool_progress":
-        folders = home, resolve_hermes_code_root(home), Path(place or home / "config.yaml").parent
+        folders = home, resolve_hermes_code_root(home), Path(managed_config_layer()[0] or home / "config.yaml").parent
         if os.environ.get(_PROGRESS) or any(_PROGRESS in _dotenv_keys(path) for path in (home / ".op.env", *(folder / ".env" for folder in folders))):
             return True
         places += [("display", "tool_progress_overrides", chat), (_PROGRESS,)]

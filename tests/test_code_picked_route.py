@@ -71,6 +71,9 @@ ACCOUNTS = (
     ({**_OWN, "model": {"provider": "anthropic", "base_url": f"{_AT}:8002/v1"}}, {}, "paid", ("anthropic",), ("openai-api",)),
     ({**_TWINS, "model": {"provider": "openai-api", "base_url": f"{_AT}:8005/v1"}}, {}, "paid", ("openai-api", "twin"), ("anthropic", "home")),
     (_TWINS, {"CUSTOM_BASE_URL": f"{_AT}:8005/v1"}, "paid", ("openrouter", "twin"), ("openai-api", "home")),
+    *(({**_TWINS, "model": {"provider": "anthropic", "base_url": "https://mine.openai.azure.com/anthropic", **key}}, environ, "paid", ("anthropic", "twin"), ("home",))
+      for key, environ in (({"api_key": "shared-key-1"}, {}), ({"key_env": "MINE"}, {"MINE": "shared-key-1"}), ({}, {"AZURE_ANTHROPIC_KEY": "shared-key-1"}))),
+    ({**_TWINS, "model": {"provider": "anthropic", "base_url": f"{_AT}:8007", "api_key": "shared-key-1"}}, {}, "paid", ("twin",), ("anthropic",)),  # not sent there
     ({**_TWINS, "model": {"provider": "openai-api", "base_url": "https://api.openai.com/v1"}}, _KEYS, "paid", ("home-twin",), ("openai-api",)),  # its own address: no entry lends a key
 )
 
@@ -114,6 +117,8 @@ def _hermes(config: dict, environ: dict | None = None) -> dict:
         "hermes_cli.runtime_provider": NS(
             load_config=lambda: config, _VERTEX_NAMES=("vertex",), _maybe_apply_codex_app_server_runtime=codex,
             _config_base_url_trustworthy_for_bare_custom=lambda url, provider: bool(url) and aliases.get(provider, provider) == "custom",
+            base_url_host_matches=lambda url, host: url.partition("://")[2].partition("/")[0].endswith(host),
+            _azure_anthropic_env_key=lambda model: values(model.get("key_env", "")) or model.get("api_key") or values("AZURE_ANTHROPIC_KEY") or "",
             _config_base_url_for_provider=lambda model, provider: model.get("base_url", "") if model.get("provider") == provider else "",
             _host_gated_env_key_candidates=lambda url, ollama: [values("OPENAI_API_KEY") if "//api.openai.com" in url.lower() else ""]),
         "hermes_cli.runtime_provider_backends": NS(_openrouter_endpoint=lambda *_: (values("CUSTOM_BASE_URL") or "https://openrouter.ai/api/v1",),

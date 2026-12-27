@@ -79,6 +79,11 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "git, the board) is printed to stderr by class name and the card gets no comment; its worker starts as usual.",
     ),
     ClassifiedSite(
+        "src/plugin_bundle/omh/hermes_delegation.py", "excluded_among", INTENTIONAL,
+        "Hermes' own resolvers answer what a provider runs on. One that raises tells no account, so every provider asked about "
+        "is left out while something is excluded, and the refusal says that OMH cannot tell the account.",
+    ),
+    ClassifiedSite(
         "src/plugin_bundle/omh/dag_run.py", "settle", INTENTIONAL,
         "A check runner or judge that raises proves nothing: settle refuses the accept as `check_error` naming "
         "the exception class, so a crashed check can never verify a criterion.",
@@ -1279,8 +1284,8 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # 136 -> 137 / 123 -> 124: `_look_before_work`, the run of a Kanban card's check before the work begins.
 # 137 -> 138 / 124 -> 125: `pre_tool_call`, which refuses for a turn no person started before it raises a gate's error again.
 # 138 -> 137 / 125 -> 124: `/persistent outcome` is gone, and the boundary of its stop with it.
-EXPECTED_HANDLER_COUNT = 137
-EXPECTED_ANCHOR_COUNT = 124
+EXPECTED_HANDLER_COUNT = 138
+EXPECTED_ANCHOR_COUNT = 125
 
 
 class DerivedSite(NamedTuple):
