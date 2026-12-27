@@ -1021,6 +1021,11 @@ def has_own_stop(child: dict[str, Any]) -> bool:
     return child.get("stop", {}).get("status", NOT_RUNNING) != NOT_RUNNING
 
 
+def has_own_notice(child: dict[str, Any]) -> bool:
+    """Whether that end is told of this child, not of its whole call: a notice of the child says more, and what it ran."""
+    return has_own_stop(child) and not child["stop"].get("of_call")
+
+
 def was_continued(child: Mapping[str, Any]) -> bool:
     """Whether a call started this child's present run. A resume by Hermes itself has no turn and no call."""
     return "resumed_at" in child and bool(child.get("parent_turn_id") or child.get("call_id"))
@@ -1071,6 +1076,8 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
         entries = result_entries(stored)
         # An older OMH's index can be another helper's: it says how an end came, never that there was one.
         place = child.get("place", child.get("task_index") if has_own_stop(child) else None)
+        if "resumed_at" in child and "place" not in child and not has_own_stop(child):  # nor did it note the call that continued one: this row can be the first call's
+            continue
         told = next((entry for entry in entries.values() if entry.get("subagent_id") == child["subagent_id"]), entries.get(place))
         entry = told or {"status": state}
         if ended := exit_of(entry):
@@ -1081,7 +1088,7 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
             seconds = _number(entry.get("duration_seconds"))
             began = child.get("resumed_at") or child["started_at"]
             child["stop"] = _call_end(entry, _number(completed) or (began + seconds if seconds else time.time()))
-            child["stop"]["of_call"] = not told  # a notice of the child itself says more, and what it ran (`with_unjoined_stop`)
+            child["stop"]["of_call"] = not told
         elif state in OPEN_DELEGATIONS and state != "unknown":  # "not running" was said of one that waits for its turn
             child.pop("stop", None)
     return current
@@ -1102,7 +1109,7 @@ def with_unjoined_stop(
     one a call continued (`current_children`) only once Hermes said that it is
     not running, or its process is gone: then the newest stop is its last run's.
     """
-    if has_own_stop(child) and not child["stop"].get("of_call") or was_continued(child) and "stop" not in child and "lost" not in child:
+    if has_own_notice(child) or was_continued(child) and "stop" not in child and "lost" not in child:
         return child
     names = {child["child_session_id"], *later}
     # A resumed child is answered only by a stop of the run that resumed it, not one an earlier run left behind.

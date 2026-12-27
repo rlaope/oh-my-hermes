@@ -24,7 +24,7 @@ from _delegation_state import PARENT, dispatched, homes, start, stop  # noqa: E4
 from omh.plugin_bundle.omh import dag_run, desktop_runs  # noqa: E402
 from omh.plugin_bundle.omh.delegation_graph import closing_usage  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import (  # noqa: E402
-    RESULT_JSON_LIMIT, ledger_key, observe_delegate_call, observe_subagent_stop, read_ledger)
+    RESULT_JSON_LIMIT, ledger_key, ledger_path, observe_delegate_call, observe_subagent_stop, read_ledger)
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.tui.dag_evidence import read_step_evidence  # noqa: E402
@@ -756,6 +756,9 @@ class AttemptReportTests(unittest.TestCase):
             self.assertEqual((refused["status"], refused.get("reason")), ("refused", "handoff_missing"), refused)
             self.assertIn("check.2.md", refused["say"])
             self.assertIn("check.2.md: what you did", calls_by_node(again)["check"]["context"])
+            # An OMH up to 7.0.0 reads this run too, and only `check.md`: it finds no report of the newest attempt.
+            self.assertEqual((old.exists(), old.with_name("check.1.md").read_text(encoding="utf-8")), (False, "2 tests red"))
+            self.assertNotIn("contract", record_of(home)["nodes"][1])
             old.with_name("check.2.md").write_text("all green", encoding="utf-8")
             done = call(action="settle", run="feat", node="check", outcome="accepted")
         self.assertEqual(done["state"], "done", done)
@@ -1069,14 +1072,40 @@ class ContinuedHelperTests(unittest.TestCase):
     def test_a_result_too_large_to_read_does_not_hide_that_the_check_never_ran(self) -> None:
         """Mutation: let the call's `completed` stand over the helper's own notice, which names what it ran."""
         moment = time.time()
-        for used, reason in (("read_file", "verify_never_ran"), ("terminal", None)):
-            with self.subTest(used=used), homes() as home:
+        for used, reason, last in (("read_file", "verify_never_ran", "child-a"), ("terminal", None, "child-a"), ("read_file", "verify_never_ran", "child-b")):
+            with self.subTest(used=used, last=last), homes() as home:
                 parent = self._continued(home, "background", moment, role="verify")
+                if last == "child-b":  # Hermes compacted the helper, so its notice names the new session
+                    home.session("child-a", "m1", parent=parent)
+                    home.rotate("child-a", last, at=moment + 110)
                 home.execute("UPDATE async_delegations SET state = 'completed', completed_at = ?, result_json = ? WHERE delegation_id = 'deleg-9'",
                              (moment + 130, json.dumps({"results": [{"task_index": 0, "status": "completed", "summary": "x" * RESULT_JSON_LIMIT}]})))
-                observe_subagent_stop({"parent_session_id": parent, "parent_turn_id": "turn-9", "child_session_id": "child-a", "child_status": "completed",
+                observe_subagent_stop({"parent_session_id": parent, "parent_turn_id": "turn-9", "child_session_id": last, "child_status": "completed",
                                        "duration_ms": 30_000, "tool_call_history": [{"tool": used}, {"tool": "write_file"}], **home.hooks()}, now=moment + 130)
                 self.assertEqual(self._settle(parent, moment + 131).get("reason"), reason)
+
+    def test_a_helper_the_release_before_continued_does_not_pass_on_its_first_calls_result(self) -> None:
+        """Up to 7.0.0 OMH kept the first call on a continued helper. Mutation: read that call's row as the end of its last run."""
+        moment = time.time()
+        with homes() as home:
+            with patch_modules(hermes_process(1000)):
+                parent = self._continued(home, "background", moment)
+                home.session("child-a", "m1", parent=parent)
+                home.rotate("child-a", "child-b", at=moment + 110)
+                stop(home, "child-b", "error", parent=parent, duration_ms=30_000, now=moment + 130)
+            path = ledger_path(home.omh, PARENT)
+            record = json.loads(path.read_text(encoding="utf-8"))
+            for child in record["children"]:
+                child.pop("place", None)
+                child.update(call_id="call-deleg-1", delegation_id="deleg-1", task_index=0)
+            path.write_text(json.dumps(record), encoding="utf-8")
+            home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, completed_at, result_json) VALUES ('deleg-1', ?, 'completed', ?, ?)",
+                         (PARENT, moment + 90, json.dumps({"results": [{"task_index": 0, "status": "completed", "exit_reason": "completed", "subagent_id": "sa-a"}]})))
+            with patch_modules(hermes_process(1000)):
+                before = self._settle(parent, moment + 131)
+            with patch_modules(hermes_process(5000)):
+                after = self._settle(parent, moment + 133)
+        self.assertEqual((before.get("reason"), after.get("reason")), ("child_running", "child_reported_failure"))
 
     def test_a_continued_helper_whose_result_never_comes_can_be_settled_from_the_chat(self) -> None:
         """Hermes pruned the row, could not write it, or the result was no JSON: a stop is the way out."""

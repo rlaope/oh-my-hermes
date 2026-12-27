@@ -92,16 +92,18 @@ class ContractFieldTests(unittest.TestCase):
         self.assertFalse(dag_run._record_shape_ok(newer))
 
     def test_a_second_attempts_record_is_refused_by_an_omh_that_reads_the_first_report(self) -> None:
-        """Mutation: number the report and keep the contract: up to 7.0.0 OMH takes the first attempt's report for the newest."""
+        """Inside a Docker or SSH terminal the first report stays where it is. Mutation: keep the contract: up to 7.0.0 OMH takes
+        that report for the newest."""
         for fields in ({}, {"stop": ["blocked"]}):
-            with self.subTest(fields=fields):
-                record = dag_run.new_record(PARENT, "feat", "", "", [contracted(node("api"), **fields)], 0)
-                api = record["nodes"][0]
-                dag_run.hand_out(api, "ready", 1.0)
-                self.assertEqual((dag_run.report_name(api), api.get("contract", 1)), ("api.md", 2 if fields else 1))
-                dag_run.hand_out(api, "failed", 2.0)
-                self.assertEqual((dag_run.report_name(api), api["contract"]), ("api.2.md", dag_run.NUMBERED_REPORT_CONTRACT))
-                self.assertTrue(dag_run._record_shape_ok(record))
+            for place in ("handoff_root", "backend"):
+                with self.subTest(fields=fields, place=place):
+                    record = dag_run.new_record(PARENT, "feat", "", "", [contracted(node("api"), **fields)], 0)
+                    record[place] = "ssh"
+                    api = record["nodes"][0]
+                    dag_run.hand_out(api, "ready", 1.0, record=record)
+                    self.assertEqual((dag_run.report_name(api), api.get("contract", 1)), ("api.md", 2 if fields else 1))
+                    dag_run.hand_out(api, "failed", 2.0, record=record)
+                    self.assertEqual((dag_run.report_name(api), api["contract"]), ("api.2.md", dag_run.NUMBERED_REPORT_CONTRACT))
 
     def test_the_child_gets_the_contract_right_after_its_prompt(self) -> None:
         with homes() as home:

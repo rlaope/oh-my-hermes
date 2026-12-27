@@ -6255,6 +6255,16 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
         self.assertEqual(self._row(self._stored())["status"], "dispatcher_failed")
         self.assertFalse(self._row(self._run_journal())["replay_safe"])
 
+    def test_a_dispatch_that_broke_off_before_its_worktree_keeps_the_recovery_report(self) -> None:
+        """Mutation: take the folder of the attempt before for this one's: the only report of the work it left is gone."""
+        self._dispatch(self._leaves_work, only_units=["a"])
+        left = self._row(self._stored())
+        self.assertEqual(left["recovery"]["outcome"], "recovery_available")
+        self.spawned.clear()
+        with mock.patch.object(fanout_dispatch, "TemporaryDirectory", side_effect=OSError("no space")), self.assertRaises(OSError):
+            self._dispatch(only_units=["a"])
+        self.assertEqual((self.spawned, self._row(self._stored())), ([], left))
+
     def test_the_printed_ready_list_is_the_stored_one(self) -> None:
         self._prepare(depends=False)
         self._dispatch(only_units=["a"])

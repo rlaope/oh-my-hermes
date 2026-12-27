@@ -73,7 +73,7 @@ from typing import Any
 from .. import dag_run, dag_workspace, omh_identities as _omh_identities, runtime_paths
 from ..capability_off import default_build_owner
 from ..delegation_graph import closing_usage, run_usage_text
-from ..delegation_ledger import current_children, has_own_stop, oneshot_children_spawned, read_ledger, with_unjoined_stop
+from ..delegation_ledger import current_children, has_own_notice, has_own_stop, oneshot_children_spawned, read_ledger, with_unjoined_stop
 from ..delegation_snapshot import dag_added_clause, shown_lanes
 from ..desktop_events import send_dag_changed
 from ..delegation_backend_mode import (
@@ -914,7 +914,7 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
     for index, child in enumerate(children):
         if stops:
             # Every session of the child first: the stop of an earlier one alone could hide how it ended.
-            if hermes_home is not None and "dag" in child and not has_own_stop(child):
+            if hermes_home is not None and "dag" in child and not has_own_notice(child):
                 later[index] = sorted(_kanban_board_reader.conversation_session_ids(hermes_home, child["child_session_id"]))
             children[index] = child = with_unjoined_stop(child, stops, later.get(index, ()))
         if has_own_stop(child) or "dag" not in child:
@@ -2345,7 +2345,7 @@ def _export(args: Mapping[str, object], record: dict[str, Any], path: Path,
         payload["spawn_plan"] = {field: str(plan[field]) for field in SPAWN_PLAN_FIELDS}
     for unit in units:  # before the goal, which names the report of the attempt this export opens
         node = next(item for item in record["nodes"] if item["id"] == unit["unit_id"])
-        attempt = dag_run.hand_out(node, derived[unit["unit_id"]]["state"], now)
+        attempt = dag_run.hand_out(node, derived[unit["unit_id"]]["state"], now, omh_home=omh_home, record=record)
         attempt["lane"] = "fanout"
     goal = export_goal(record, units, omh_home=omh_home)
     fanout_id = "fanout-" + hashlib.sha256(" ".join(goal.split()).encode("utf-8")).hexdigest()[:12]
