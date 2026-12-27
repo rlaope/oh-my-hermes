@@ -2912,10 +2912,10 @@ class AutoResumeTests(unittest.TestCase):
     over it, or name it stuck.
     """
 
-    def out(self, home, moment: float, *, probes: dict) -> None:
+    def out(self, home, moment: float, *, probes: dict, role: str = "") -> None:
         slots_table(home)
         with patch.object(dag_tool.time, "time", return_value=moment), patch_modules(probes):
-            call(action="define", run="feat", nodes=[node("api")])
+            call(action="define", run="feat", nodes=[node("api", role=role)])
             child_started(home, "feat", "api", now=moment + 1)
 
     def test_a_limit_stopped_child_hermes_will_resume_keeps_its_node_running(self) -> None:
@@ -3098,6 +3098,21 @@ class AutoResumeTests(unittest.TestCase):
                     stop(home, "child-api", "completed", duration_ms=60_000, now=moment + 80)
                     stop(home, "child-b", "error", duration_ms=20_000, now=moment + told_failed)
                     handoff(home, "feat", "api", "half of it")
+                    reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual(reply.get("reason"), reason, reply)
+
+    def test_a_check_step_counts_only_a_helper_known_to_have_run_it(self) -> None:
+        """Hermes tells no tools of the one that ended last. Mutation: let it hide that the newest never ran the check."""
+        moment = time.time()
+        for tools, newest, reason in (((), "completed", "verify_never_ran"), ((), "error", "child_reported_failure"),
+                                      (("terminal",), "completed", None)):
+            with self.subTest(tools=tools, newest=newest), homes() as home:
+                self.out(home, moment, probes=hermes_process(1000), role="verify")
+                with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
+                    start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 1)
+                    stop(home, "child-b", newest, duration_ms=8_000, now=moment + 9, tools=("read_file", "write_file"))
+                    stop(home, "child-api", "completed", duration_ms=10_000, now=moment + 10, tools=tools)
+                    handoff(home, "feat", "api", "looks fine")
                     reply = call(action="settle", run="feat", node="api", outcome="accepted")
                 self.assertEqual(reply.get("reason"), reason, reply)
 

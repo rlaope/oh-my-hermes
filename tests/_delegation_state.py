@@ -158,12 +158,12 @@ def dispatched(homes: Homes, subagent_ids: list[str], *, delegation_id: str = "d
 
 
 def stop(homes: Homes, child: str, status: str = "completed", *, parent: str = PARENT, duration_ms: int = 62_000,
-         now: float) -> bool:
+         now: float, tools: tuple[str, ...] = ()) -> bool:
     from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop
 
     return observe_subagent_stop(
         {"parent_session_id": parent, "parent_turn_id": "turn-3", "child_session_id": child, "child_role": "leaf",
-         "child_summary": "SECRET SUMMARY TEXT", "child_status": status, "tool_call_history": [],
+         "child_summary": "SECRET SUMMARY TEXT", "child_status": status, "tool_call_history": [{"tool": tool} for tool in tools],
          "duration_ms": duration_ms, **homes.hooks()},
         now=now,
     )

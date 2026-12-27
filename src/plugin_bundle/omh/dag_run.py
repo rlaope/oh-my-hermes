@@ -1742,7 +1742,7 @@ def _runs(child: Mapping[str, Any]) -> bool:
     return not isinstance(child.get("stop"), Mapping) and child_exit(child) is None and not child.get("lost")
 
 
-def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]], verify: bool = False) -> Mapping[str, Any] | None:
     """The child that speaks for this attempt: one that still runs before one that ended, one nobody asked to stop
     before one asked, one Hermes still means to resume before others asked, and of those the newest. Of the ended
     ones the last to end, for it left the report; a restart ended a lost one last if none began after it, unless a later
@@ -1781,8 +1781,9 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
 
     chosen = max(reversed(matched), key=standing, default=None)
     # Hermes may hold a helper back before it runs, so `end` can be too early. A newest one that failed keeps its word
-    # until another is known to have ended after it.
-    if chosen and not _runs(chosen) and cut_short(matched[-1]) and told_at(matched[-1]) > end(chosen):
+    # until another is known to have ended after it, and one of a check step until another is known to have used tools.
+    if chosen and not _runs(chosen) and (cut_short(matched[-1]) and told_at(matched[-1]) > end(chosen)
+                                         or verify and child_tools(chosen) is None):
         return matched[-1]
     return chosen
 
@@ -1860,9 +1861,9 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
             info["state"] = CARRIED
         elif last.get("outcome") in OUTCOMES:
             info["state"] = str(last["outcome"])
-            info["child"] = attempt_child(last, bound.get(node_id, []))
+            info["child"] = attempt_child(last, bound.get(node_id, []), is_verification(node))
         else:
-            child = attempt_child(last, bound.get(node_id, []))
+            child = attempt_child(last, bound.get(node_id, []), is_verification(node))
             if child is not None and child.get("lost"):
                 child = None
                 info["lost"] = True
