@@ -454,6 +454,8 @@ def _valid_child(value: object) -> dict[str, Any] | None:
     resumes = value.get("resumes")
     if resumed is not None and isinstance(resumes, int) and not isinstance(resumes, bool) and 0 < resumes <= RESUME_LIMIT:
         entry.update(resumed_at=resumed, resumes=resumes)
+        if (first := _number(value.get("first_started_at"))) is not None:
+            entry["first_started_at"] = first
     if (asked := _number(value.get("stop_asked_at"))) is not None:
         entry["stop_asked_at"] = asked
     for key in ("task_index", "place"):
@@ -840,7 +842,7 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
             # the parent's `delegate_task(action='continue')`). It belongs to that call now: only what it was asked for
             # and the route it runs on stay, no end, call, delegation, turn, start or process of its earlier run.
             entry.update({key: item[key] for key in ("route", "observed_route", "review", "dag") if key in item},
-                         resumed_at=moment, resumes=min(int(item.get("resumes", 0)) + 1, RESUME_LIMIT))
+                         resumed_at=moment, resumes=min(int(item.get("resumes", 0)) + 1, RESUME_LIMIT), first_started_at=first_start(item))
         record["children"] = [item for item in record["children"] if item["subagent_id"] != subagent_id] + [entry]
         return True
 
@@ -1015,6 +1017,11 @@ def _resumed_now(hermes_home: Path | None, child_session: str) -> bool:
         "AND json_extract(record_json, '$.session_id') = ? AND (state = 'running' "
         "AND json_extract(record_json, '$.run_origin') = 'auto' OR state = 'claimed' "
         "AND json_extract(record_json, '$.auto_claim'))", (child_session,)))
+
+
+def first_start(child: Mapping[str, Any]) -> float:
+    """When the child was made, however often it was continued since."""
+    return child.get("first_started_at", child["started_at"])
 
 
 def has_own_stop(child: dict[str, Any]) -> bool:

@@ -124,7 +124,7 @@ import unicodedata
 
 from . import dag_core, dag_workspace
 from .awareness_delivery import LOCK_MECHANISM_NONE, _awareness_delivery_lock, _with_windows_retry
-from .delegation_ledger import child_exit, child_failure, cut_short, exit_of, ledger_key
+from .delegation_ledger import child_exit, child_failure, cut_short, exit_of, first_start, ledger_key
 from .hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS, MIXTURE_CATEGORY_ALIASES
 from .iso_datetime import strict_fromisoformat
 from .omh_identities import IDENTITY_REFERENCE_RE, resolve_identity
@@ -1783,12 +1783,14 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
     if not chosen or _runs(chosen):
         return chosen
     # `end` is a guess: Hermes may hold a helper back before it runs, or tell of it late. So what speaks against the newest
-    # one always stands, and a check step's other helper counts only when it is known to have used tools.
+    # one always stands, by its last start and by its first (the other may only have been continued), and a check step's
+    # other helper counts only when it is known to have used tools.
     newest = matched[-1]
-    used = child_tools(newest) if verify else None
-    if cut_short(newest) or used and not verify_ran(used) or verify and child_tools(chosen) is None:
-        return newest
-    return chosen
+    for one in (newest, max(reversed(matched), key=first_start)):
+        used = child_tools(one) if verify else None
+        if cut_short(one) or used and not verify_ran(used):
+            return one
+    return newest if verify and child_tools(chosen) is None else chosen
 
 
 def stop_targets(attempt: Mapping[str, Any]) -> list[str]:
