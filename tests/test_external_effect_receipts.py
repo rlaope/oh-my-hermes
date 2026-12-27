@@ -109,7 +109,6 @@ def _prepared_run(paths: OmhPaths) -> str:
 def _executed_run(paths: OmhPaths) -> str:
     run_id = _prepared_run(paths)
     run_dir = paths.runtime_runs_dir / run_id
-    write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
     write_wrapper_contract(
         run_dir,
         {
@@ -119,6 +118,7 @@ def _executed_run(paths: OmhPaths) -> str:
             "completion_status": "completed",
         },
     )
+    write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
     write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review-comment"]})
     return run_id
 

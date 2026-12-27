@@ -252,7 +252,8 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
     """Change what ``delegation`` names. An observed result gives way to another one only after it was taken back.
 
     A stored result that goes or comes ends the verification, first: a write that breaks off in between leaves a
-    result nobody verified.
+    result nobody verified. Only the very first one keeps a verification given with a completed answer: that answer
+    is this result (`write_wrapper_contract`).
     """
     stored = read_runtime_record(run_dir / DELEGATION_FILE) or {}
     record = build_delegation_record({**stored, **delegation})
@@ -261,7 +262,8 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
     result = ("result", "participants", "evidence_refs")
     if stored.get("observed") and record["observed"] and any(record[key] != stored.get(key, record[key]) for key in result):
         raise ValueError(f"the run already has the result {stored['result']}; record --not-observed before another one")
-    if record["observed"] != bool(stored.get("observed")) and (run_dir / WRAPPER_FILE).exists():
+    wrapper = read_runtime_record(run_dir / WRAPPER_FILE)
+    if wrapper and record["observed"] != bool(stored.get("observed")) and (stored or wrapper.get("completion_status") != "completed"):
         write_wrapper_contract(run_dir, {"completion_status": "unknown"})
     atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
     _append_record_event(
@@ -280,7 +282,10 @@ def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, 
         said, status = wrapper.get("verification_observed"), wrapper.get("completion_status", "completed")
         failed = ("blocked", "failed", "cancelled")
         refused = bool(wrapper.get("unobserved_gaps")) or status in failed
-        stands = stored.get("verification_observed") and not refused and status == "completed" and said is not False
+        # A completed answer nobody recorded a result for is a new result: a verification from before is not of it.
+        new = "completion_status" in wrapper and stored.get("completion_status") != "completed" and not (
+            read_runtime_record(run_dir / DELEGATION_FILE) or {}).get("observed")
+        stands = stored.get("verification_observed") and not refused and status == "completed" and said is not False and not new
         if said and not refused:
             stored = {**stored, "unobserved_gaps": []}
             if stored.get("completion_status") in failed:

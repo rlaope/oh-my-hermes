@@ -63,7 +63,6 @@ class ConformanceTests(unittest.TestCase):
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             run_id = _prepared_delegation_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_wrapper_contract(
                 run_dir,
                 {
@@ -73,6 +72,7 @@ class ConformanceTests(unittest.TestCase):
                     "completion_status": "completed",
                 },
             )
+            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
             write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
             write_merge_record(run_dir, {"status": "ready", "target_branch": "main", "evidence_refs": ["merge-ready"]})
@@ -91,7 +91,6 @@ class ConformanceTests(unittest.TestCase):
             paths = resolve_paths(root / ".omh", root / ".hermes")
             run_id = _prepared_delegation_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_wrapper_contract(
                 run_dir,
                 {
@@ -101,6 +100,7 @@ class ConformanceTests(unittest.TestCase):
                     "completion_status": "completed",
                 },
             )
+            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
             write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
             _corrupt_ci_checks(run_dir)
@@ -131,7 +131,6 @@ class ConformanceTests(unittest.TestCase):
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             run_id = _prepared_delegation_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_wrapper_contract(
                 run_dir,
                 {
@@ -141,6 +140,7 @@ class ConformanceTests(unittest.TestCase):
                     "completion_status": "completed",
                 },
             )
+            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
             write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
             write_merge_record(run_dir, {"status": "ready", "target_branch": "main", "evidence_refs": ["merge-ready"]})
@@ -169,7 +169,6 @@ class ConformanceTests(unittest.TestCase):
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             run_id = _prepared_delegation_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_wrapper_contract(
                 run_dir,
                 {
@@ -179,6 +178,7 @@ class ConformanceTests(unittest.TestCase):
                     "completion_status": "completed",
                 },
             )
+            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
             write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
             write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
             write_merge_record(run_dir, {"status": "ready", "target_branch": "main", "evidence_refs": ["merge-ready"]})

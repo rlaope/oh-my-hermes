@@ -52,7 +52,6 @@ def _executed_run(paths: OmhPaths) -> str:
     message = "implement safe conformance adapter without overclaiming"
     payload = build_coding_delegation_payload(message, source="discord", executor_target="codex")
     write_coding_delegation(run_dir, coding_delegation_record_payload(payload, message))
-    write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
     write_wrapper_contract(
         run_dir,
         {
@@ -62,6 +61,7 @@ def _executed_run(paths: OmhPaths) -> str:
             "completion_status": "completed",
         },
     )
+    write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
     write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review-comment"]})
     return run_id
 
