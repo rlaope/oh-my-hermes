@@ -1246,3 +1246,102 @@ test("the bridge does not know the open bot's computer for a moment: the chat an
   await mock("peers.detach", { peer: "mac" });
   await page.context().close();
 });
+
+for (const width of [390, 320])
+  test(`a chat and its thread keep the bot's name, its face and the last buttons clear, ${width}px`, async ({ browser }) => {
+    const title = "Easy walk on Saturday with the dog, about two hours, along the lake or through the forest";
+    await mock("thread.create", { bot: "kami", title });
+    const { thread } = (await mock("thread.list", { bot: "kami" })).threads.find((r: { title: string }) => r.title === title);
+    const page = await open(browser, { width, theme: "dark" });
+    // longer than the screen, so its end lies on the message box
+    const says = async (bot: string, where: string) => {
+      const text = `The end of the ${where}.`;
+      await mock("mock.emit", { held: true, events: [{ event: "turn.start", bot },
+        ...[1, 2, 3, 4].map((n) => ({ event: "message", bot, id: `${where}${width}${n}`, role: "assistant", ts: Date.now() / 1000, text: n < 4 ? "A line of the answer.\n\n".repeat(6) : text })),
+        { event: "turn.end", bot, outcome: "done" }] });
+      await expect(page.getByText(text)).toBeInViewport();
+      await expect(page.getByTestId("copy-answer").last()).toBeInViewport();
+      await shot(page, `clear-${where}-${width}`);
+      return page.evaluate(() => {
+        const box = (e: Element) => e.getBoundingClientRect();
+        const lowest = (sel: string, from: ParentNode) => Math.max(...[...from.querySelectorAll(sel)].map((e) => box(e).bottom));
+        const row = [...document.querySelectorAll(".msg.a.face")].find((e) => e.querySelector(".msg-face:not(.blank)"))!;
+        const head = document.querySelector(".head")!;
+        const name = head.querySelector(".who-btn > .head-title")!;
+        const last = [...document.querySelectorAll(".msg.a.face")].at(-1)!;
+        return {
+          nameCut: name.scrollWidth - name.clientWidth,
+          pastScreen: Math.max(...[...head.querySelectorAll("*")].map((e) => box(e).right)) - innerWidth,
+          underFace: box(row.querySelector(".msg-col")!).top - lowest(".msg-face, .msg-face *", row), // the picture, not only its box
+          // an answer's buttons to the next answer
+          underEach: Math.min(...[...document.querySelectorAll(".msg.a.face")].slice(-4, -1).map((e, i, all) => box((all[i + 1] ?? last).querySelector(".b")!).top - lowest(".copy-btn svg", e))),
+          underButtons: box(document.querySelector(".composer")!).top - lowest(".copy-btn svg", last),
+        };
+      });
+    };
+    await page.getByTestId("phone-bot-kami").tap();
+    const chat = await says("kami", "chat");
+    await page.getByTestId("phone-threads").tap();
+    await page.getByTestId(`phone-thread-${thread}`).tap();
+    await expect(page.getByTestId("thread-title")).toHaveText(title);
+    const inThread = await says(`fold:kami:${thread}`, "thread");
+    for (const at of [chat, inThread]) {
+      expect(at.nameCut).toBeLessThanOrEqual(0);
+      expect(at.pastScreen).toBeLessThanOrEqual(0);
+      expect(at.underFace).toBeGreaterThanOrEqual(2);
+      expect(at.underEach).toBeGreaterThanOrEqual(4);
+      expect(at.underButtons).toBeGreaterThanOrEqual(14); // the coloured line over the box is up to 10px high
+    }
+    // a name or a title is cut only when the two do not fit the line, and then no room on it is left. The runner's font
+    // decides which ones fit, so the letters are also set wider
+    for (const spacing of ["normal", "0.05em", "0.15em"])
+      for (const [name, short] of [
+        ["Kami", "Plan"],
+        ["Weekend planner two", "Plan"],
+        ["Kami", title],
+        ["Weekend planner for the whole family and friends", title],
+        ["Weekend planner for the whole family and friends", "Plan"],
+      ]) {
+        const got = await page.evaluate(([n, t, wide]) => {
+          const head = document.querySelector<HTMLElement>(".head")!;
+          const els = [head.querySelector(".who-btn > .head-title")!, head.querySelector(".th-head-title")!] as HTMLElement[];
+          els.forEach((e, i) => {
+            e.firstChild!.nodeValue = i ? t : n;
+            e.style.letterSpacing = wide;
+          });
+          const box = (e: Element) => e.getBoundingClientRect();
+          const end = box(head).right - parseFloat(getComputedStyle(head).paddingRight);
+          return { cut: els.map((e) => e.scrollWidth > e.clientWidth + 1), need: els.map((e) => e.scrollWidth), free: end - box(els[1]).right, high: box(head).height };
+        }, [name, short, spacing]);
+        const what = `${name} / ${short}, letters ${spacing}: ${JSON.stringify(got)}`;
+        expect(got.high, what).toBe(48);
+        expect(got.free, what).toBeGreaterThanOrEqual(0);
+        if (got.cut.includes(true)) expect(got.free, what).toBeLessThanOrEqual(5); // the header's gap at its end is 4px
+        if (got.cut[0] !== got.cut[1]) expect(got.need[got.cut.indexOf(true)], what).toBeGreaterThan(got.need[got.cut.indexOf(false)]); // the longer one gives way
+      }
+    // the text being read stays where it is when the finished answer gets its buttons
+    const bot = `fold:kami:${thread}`;
+    const line = page.getByText("Still writing.");
+    const over = async () => Math.round((await page.locator(".composer").boundingBox())!.y - (await line.boundingBox())!.y);
+    await mock("mock.emit", { held: true, events: [{ event: "turn.start", bot }, { event: "delta", bot, text: "Still writing.\n" }] });
+    await expect(line).toBeInViewport();
+    await expect.poll(over).toBeGreaterThan(20);
+    const writing = await over();
+    await mock("mock.emit", { held: true, events: [{ event: "message", bot, id: `w${width}`, role: "assistant", ts: Date.now() / 1000, text: "Still writing." }, { event: "turn.end", bot, outcome: "done" }] });
+    await expect(page.locator(".msg.a.face", { has: line }).getByTestId("copy-answer")).toBeVisible();
+    await expect.poll(over).toBe(writing);
+    await page.context().close();
+  });
+
+test("a message from another bot has no copy button and no room for one", async ({ browser }) => {
+  const page = await open(browser);
+  await page.getByTestId("phone-bot-omh-tui").tap();
+  const { delivery_id } = await mock("mock.botAsk", { bot: "default", to: "omh-tui", message: "Is the build green?", expecting: "yes or no" });
+  await mock("mock.botDeliver", { delivery_id });
+  const text = page.getByTestId("bot-in-text").last();
+  await expect(text).toBeVisible();
+  const under = (await page.getByTestId("bot-in-expect").last().boundingBox())!.y;
+  const box = (await text.boundingBox())!;
+  expect(under - box.y - box.height).toBeLessThan(10);
+  await page.context().close();
+});
