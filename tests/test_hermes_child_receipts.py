@@ -264,10 +264,6 @@ class HermesChildReceiptTests(unittest.TestCase):
         signature.write_text('{"schema_version":"hermes_child_observation_signature/v1","hmac_sha256":"bad"}')
         with self.assertRaises(ReceiptVerificationError):
             load_hermes_child_receipt(self.omh_home, "run-1", "2026-08-27T00:00:00Z")
-        for field in ('"bad"', "7", "null"):
-            with self.subTest(hmac_sha256=field), self.assertRaises(ReceiptVerificationError):
-                (run_dir / "observation.json").write_text(f'{_RELEASED_OBSERVATION[:-1]}, "hmac_sha256": {field}}}')
-                load_hermes_child_receipt(self.omh_home, "run-1", "2026-08-27T00:00:00Z")
         for key_case in ("missing", "short", "symlink"):
             with self.subTest(key_case=key_case), TemporaryDirectory(prefix="omh-key-case-") as raw:
                 home = (Path(raw) / ".omh").resolve()
@@ -343,6 +339,23 @@ class OneReceiptTests(unittest.TestCase):
         write_released_receipt(self.omh_home)
         receipt = load_hermes_child_receipt(self.omh_home, "run-1")
         self.assertEqual((receipt.status, receipt.elapsed_seconds), ("completed", 0.536))
+
+    def test_a_released_receipt_with_anything_added_is_refused(self) -> None:
+        self.run_dir.rmdir()
+        record = write_released_receipt(self.omh_home) / "observation.json"
+        added = [f'{_RELEASED_OBSERVATION[:-1]}, {field}}}' for field in (
+            '"hmac_sha256": null', '"hmac_sha256": 7', '"hmac_sha256": "bad"', '"hmac_sha256": "\u00f6"', '"not_a_field": Infinity',
+        )]
+        for body in (*added, _RELEASED_OBSERVATION.replace('"cost_status": null', '"cost_status": Infinity')):
+            with self.subTest(body=body[-40:]):
+                record.write_text(body, encoding="utf-8")
+                with self.assertRaises(ReceiptVerificationError):
+                    load_hermes_child_receipt(self.omh_home, "run-1")
+                status, stdout, stderr = run_cli(
+                    ["--omh-home", str(self.omh_home), "coding", "hermes-child", "status", "--run-id", "run-1"]
+                )
+                self.assertEqual((status, stdout), (2, ""))
+                self.assertIn("invalid", stderr)
 
 
 class ObservationKeyCreationTests(unittest.TestCase):

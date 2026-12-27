@@ -409,7 +409,7 @@ class HermesChildCliTests(unittest.TestCase):
             "--run-id", "child-456",
         ])
         self.assertEqual((status, stdout), (2, ""))
-        self.assertIn("unreadable", stderr)
+        self.assertIn("invalid", stderr)
         self.assertNotIn(secret, stdout + stderr)
 
     def test_status_rejects_shape_valid_tampered_observation(self) -> None:

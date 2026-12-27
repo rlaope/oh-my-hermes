@@ -14,7 +14,7 @@ from ..coding.hermes_child_dispatch import DispatchConfirmationError, DispatchRe
 from ..system.approval_tier import TIER_AUTO_ALLOWED, resolve_approval_tier
 from ..system.security_posture import resolve_security_posture
 from ..coding.hermes_child_receipts import ReceiptVerificationError, hermes_child_run_dir, read_hermes_child_observation, reserve_hermes_child_run, write_signed_observation
-from ..coding.routing_observation import JsonValue, authenticate_child_observation, build_routing_observation, render_routing_status_rows, validate_routing_observation
+from ..coding.routing_observation import JsonValue, authenticate_child_observation, build_routing_observation, render_routing_status_rows
 from ..core.errors import OmhError
 from ..system.local_store import atomic_write_json, read_json_object
 from .common import _paths, _print_json, _wants_json
@@ -133,8 +133,6 @@ def cmd_hermes_child_status(args: argparse.Namespace) -> int:
         if not (_run_dir(args) / "observation.json").exists():
             raise OmhError(f"Hermes child run not found: {args.run_id}") from exc
         raise OmhError(f"Hermes child observation is unreadable: {exc}") from exc
-    if validate_routing_observation(observation) or observation.get("run_id") != args.run_id:
-        raise OmhError("Hermes child observation is invalid")
     _emit(args, observation)
     return 0
 
