@@ -86,7 +86,7 @@ function brand() {
 let raf
 function aura() {
   cancelAnimationFrame(raf)
-  let cv = $("canvas")
+  let cv = $(".art canvas")
   if (!cv) return
   let g = cv.getContext("2d"),
     seed = 62

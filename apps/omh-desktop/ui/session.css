@@ -14,7 +14,10 @@ body {
 button {
   min-width: 0;
 }
-#app > main,
+#mainView {
+  display: contents;
+}
+#mainView > main,
 .stage {
   min-height: 0;
 }
@@ -615,11 +618,122 @@ button small.modeltype {
   border-top: 1px solid var(--line);
   margin: 6px 4px 10px;
 }
-nav .caption .groupCount {
+
+/* A fixed grouping switch keeps either inventory within a single scroll area. */
+nav .groupTools {
+  margin: 17px 2px 4px;
+  gap: 6px;
+  flex: none;
+}
+.groupSwitch {
+  flex: 1;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #0e0f13;
+  border: 1px solid #26272e;
+}
+.groupSwitch button {
+  padding: 4px 5px;
+  gap: 6px;
+  flex: 1;
+  font-size: 12px;
+  font-weight: 530;
   color: var(--dim);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  padding: 0 6px;
-  background: #ffffff0c;
   border-radius: 6px;
+}
+.groupSwitch [aria-pressed="true"] {
+  color: var(--ink);
+  background: #2b2c35;
+  box-shadow:
+    inset 0 1px #ffffff09,
+    0 1px 4px #0003;
+}
+.groupSwitch [aria-pressed="true"] svg {
+  color: #ef9cca;
+}
+.groupTools svg.i,
+.groupRow svg.i {
+  width: 14px;
+  height: 14px;
+}
+.groupTools > .icon {
+  padding: 7px;
+}
+nav .groupRow {
+  margin: 10px 1px 2px;
+  gap: 2px;
+}
+.groupHead {
+  color: #a8adbb;
+  font-size: 12px;
+  font-weight: 560;
+  flex: 1;
+  justify-content: flex-start;
+  padding: 5px 6px;
+  gap: 6px;
+}
+.groupHead .mini {
+  display: inline-flex;
+  color: #818797;
+}
+.groupHead .mini svg {
+  width: 12px;
+  height: 12px;
+}
+.byFolder .groupHead {
+  color: #d3d5df;
+  font-size: 12.5px;
+}
+.byFolder .groupHead .clip {
+  direction: rtl;
+  unicode-bidi: plaintext;
+  text-align: left;
+}
+.groupRow .newHere {
+  padding: 6px;
+  color: var(--dim);
+}
+nav .threadGroup .groupCount {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: #aeb1c0;
+  padding: 0 5px;
+  background: #ffffff0c;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+nav .byFolder .thread {
+  padding-left: 25px;
+}
+nav .threadGroup .thread {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 35px;
+}
+
+.composer.winter {
+  border-radius: 16px;
+  isolation: isolate;
+}
+.snowfall {
+  position: absolute;
+  left: -21px;
+  top: -67px;
+  width: calc(100% + 42px);
+  height: 120px;
+  pointer-events: none;
+  user-select: none;
+  z-index: 2;
+}
+.stage .activity > .orbit {
+  color: #ec9ccd;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stage .activity .eyes i,
+  .stage .shimmer,
+  .art .eyes,
+  .art .eyes i {
+    animation: none;
+  }
 }

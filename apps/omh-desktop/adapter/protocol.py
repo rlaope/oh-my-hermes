@@ -178,8 +178,33 @@ def decision(request):
         choices = ["deny", *(c for c in ("once", "session") if isinstance(offered, list) and c in offered)]
         return {"prompt": command, "choices": choices, **pick(p, "command description")}
     if request.method == "clarify":
-        questions = [pick(q, "qid question choices multi_select omh_closed_choices")
-                     for q in rows(p.get("questions")) if q.get("qid") and q.get("question")]
+        batch = p.get("questions")
+        if not isinstance(batch, list) or len(rows(batch)) != len(batch):
+            return None
+        questions = []
+        seen = set()
+        for raw in batch:
+            qid, prompt, choices = raw.get("qid"), raw.get("question"), raw.get("choices")
+            if (not isinstance(qid, str) or not qid.strip() or qid in seen
+                    or not isinstance(prompt, str) or not prompt.strip()):
+                return None
+            if choices is not None and (not isinstance(choices, list)
+                                        or not all(isinstance(v, str) and v.strip() for v in choices)):
+                return None
+            closed = raw.get("omh_closed_choices") is True
+            if closed and not choices:
+                return None
+            seen.add(qid)
+            question = {"qid": qid, "question": prompt, "choices": choices or [],
+                        "multi_select": bool(choices) and raw.get("multi_select") is True,
+                        "omh_closed_choices": closed}
+            # Hermes replay includes earlier server-locked answers, including a skipped null.
+            prior = p.get("answers")
+            if isinstance(prior, dict) and qid in prior:
+                if prior[qid] is not None and not isinstance(prior[qid], str):
+                    return None
+                question["locked"] = prior[qid]
+            questions.append(question)
         if questions:
             first = questions[0]
             return {"prompt": first["question"], "choices": first.get("choices") or [], "questions": questions}
@@ -196,12 +221,21 @@ def response(card, answer):
     questions = card["questions"]
     if not isinstance(answer, dict):
         answer = {questions[0]["qid"]: answer}
+    if set(answer) - {q["qid"] for q in questions}:
+        raise ValueError("Answer only questions in this request.")
     answers = {}
     for question in questions:
         qid = question["qid"]
+        if "locked" in question:
+            answers[qid] = question["locked"]
+            continue
         value = answer.get(qid)
         if question.get("multi_select"):
             values = value if isinstance(value, list) else [value]
+            if not values:
+                raise ValueError("Select at least one response.")
+            if question.get("omh_closed_choices") and any(v not in question["choices"] for v in values):
+                raise ValueError("Choose only offered responses.")
             value = json.dumps([text(v) for v in values], ensure_ascii=False)
         elif question.get("omh_closed_choices") and value not in question.get("choices", []):
             raise ValueError("Choose an offered response.")

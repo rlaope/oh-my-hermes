@@ -194,6 +194,51 @@ class TestBridge(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("shell.exec", session_id="another", command="echo blocked")
 
+    def test_sidebar_recovers_only_local_visible_folders_without_resuming_or_granting_access(self):
+        scratch = self.call("session.create", project="none")["info"]["cwd"]
+        selected = str(self.root / "project")
+        db = sqlite3.connect(self.root / "state.db")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, created_source TEXT,
+                                   message_count INTEGER, hidden INTEGER, cwd TEXT);
+            CREATE TABLE messages (session_id TEXT);
+        """)
+        rows = [
+            ("chat", "tui", 0, scratch), ("repo", "cli", 0, selected),
+            ("private", "tui", 1, "/hidden"), ("messenger", "telegram", 0, "/messenger"),
+            ("gateway", "tui", 0, "/stale"), ("legacy", "tui", 0, None),
+            ("malformed", "tui", 0, "not/absolute"), ("unlisted", "tui", 0, "/unlisted"),
+        ]
+        for sid, source, hidden, cwd in rows:
+            db.execute("INSERT INTO sessions VALUES (?, 'local', ?, 1, ?, ?)", (sid, source, hidden, cwd))
+            db.execute("INSERT INTO messages VALUES (?)", (sid,))
+        db.commit()
+        listed = [{"id": row[0], "source": "local"} for row in rows[:-1]]
+        listed[4]["cwd"] = "/moved"
+        self.peer.returned["session.list"] = {"sessions": listed}
+        self.peer.calls.clear()
+        actual = self.call("session.list")["sessions"]
+        self.assertEqual([(s["project"], s["cwd"]) for s in actual], [
+            ("none", scratch), ("folder", selected), ("", ""), ("", ""), ("folder", "/moved"),
+            ("", ""), ("", ""),
+        ])
+        self.assertEqual([verb for verb, _ in self.peer.calls], ["session.list", "session.active_list"])
+        with self.assertRaises(ValueError):
+            self.call("session.resume", session_id="unlisted")
+        resumed = self.call("session.resume", session_id="repo")
+        self.assertFalse(resumed["info"].get("cwd"))
+        self.assertEqual(self.peer.calls[-1], ("session.resume", {"session_id": "repo", "cols": 140}))
+
+    def test_active_draft_fills_missing_folder_even_without_a_persisted_row(self):
+        live = self.call("session.create", project="none")
+        self.peer.returned["session.list"] = {"sessions": [
+            {"id": live["stored_id"], "source": "local"}, {"id": "unknown", "source": "local"},
+        ]}
+        first, second = self.call("session.list")["sessions"]
+        self.assertEqual((first["project"], first["cwd"]), ("none", live["info"]["cwd"]))
+        self.assertEqual((second["project"], second["cwd"]), ("", ""))
+
     def test_session_scoped_model_guard_and_reasoning(self):
         options = self.call("model.options")
         self.assertEqual(len([m for m in options["models"] if m["model"] == "new"]), 2)
@@ -332,6 +377,12 @@ class TestBridge(unittest.TestCase):
         listed = bridge.handle("session.list", {})["sessions"]
         self.assertEqual([row["title"] for row in listed], ["session-0"])
         self.assertFalse(listed[0]["resumable"])
+        self.assertEqual((listed[0]["project"], listed[0]["cwd"]), ("", ""))
+        db.execute("ALTER TABLE sessions ADD COLUMN cwd TEXT")
+        db.execute("UPDATE sessions SET cwd = '/selected'")
+        db.commit()
+        listed = bridge.handle("session.list", {})["sessions"]
+        self.assertEqual([(s["project"], s["cwd"]) for s in listed], [("folder", "/selected")])
         params = {"session_id": listed[0]["id"]}
         self.assertEqual(bridge.handle("session.transcript", params)["history"][0]["content"], "content-0")
         for method in ("session.resume", "session.create", "tasks.command", "prompt.submit", "model.switch"):

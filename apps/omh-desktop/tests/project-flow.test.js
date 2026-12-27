@@ -106,6 +106,13 @@ test("a project choice is required for every new chat, including after selecting
     assert.deepEqual(paramsFor("session.create")[i + 1], { project: "folder", cwd: "/work/selected" })
     assert.equal(paramsFor("prompt.submit").length, i + 2)
   }
+  await click("groupBy:projects")
+  assert.match(app.innerHTML, /No project/)
+  assert.match(app.innerHTML, /New chat in \/work\/selected/)
+  await click("newHere:0")
+  assert.match(app.innerHTML, /aria-label="\/work\/selected"/)
+  assert.equal(paramsFor("session.create").length, 3)
+  await click("groupBy:status")
   await click("new")
   type("/dag new task")
   await click("project")

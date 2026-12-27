@@ -8,6 +8,7 @@ import sqlite3
 
 from omh.tui import profile_sessions as stores
 
+from environment import project_fields
 from protocol import history, text
 
 
@@ -21,6 +22,28 @@ def _local_filter(db):
     if "created_source" in columns:
         clause += f" AND lower(coalesce(nullif(s.created_source, ''), s.source)) IN {_LOCAL}"
     return clause, columns
+
+
+def stored_folders(home, ids):
+    """Fill older picker replies from just the visible, local session IDs they named."""
+    if not ids:
+        return {}
+    try:
+        with stores._store(home) as (db, _):
+            clause, columns = _local_filter(db)
+            if "cwd" not in columns:
+                return {}
+            # The native picker returns one page at a time. Bound the query even
+            # on older owners that ignore the page limit.
+            keys = ids[:500]
+            marks = ",".join("?" for _ in keys)
+            return dict(db.execute(f"""
+                SELECT s.id, s.cwd FROM sessions s
+                WHERE s.id IN ({marks}) AND {clause} AND length(s.cwd) <= 4096
+                """, (*keys, *stores._NOISE)))
+    except (OSError, sqlite3.Error):
+        # A missing, linked, busy or incompatible store must not block live history.
+        return {}
 
 
 class LocalHistory:
@@ -45,18 +68,20 @@ class LocalHistory:
         with stores._store(self.home) as (db, identity):
             clause, columns = _local_filter(db)
             activity = "coalesce(s.last_activity_at,s.started_at)" if "last_activity_at" in columns else "s.started_at"
+            directory = "CASE WHEN length(s.cwd) <= 4096 THEN s.cwd END" if "cwd" in columns else "NULL"
             records = db.execute(f"""
-                SELECT s.id, substr(s.title, 1, 240), s.source, {activity}, s.message_count
+                SELECT s.id, substr(s.title, 1, 240), s.source, {activity}, s.message_count, {directory}
                 FROM sessions s WHERE {clause}
                 ORDER BY 4 DESC, s.id DESC LIMIT 501
                 """, stores._NOISE).fetchall()
         result = []
         inventory = stores.Inventory()
-        for index, (sid, title, source, updated, count) in enumerate(records[:500]):
+        for index, (sid, title, source, updated, count, cwd) in enumerate(records[:500]):
             handle = "history-" + secrets.token_hex(16)
             inventory._targets[handle] = (self.details["profile"], self.home, sid, identity)
             result.append({"id": handle, "title": title or f"Conversation {index + 1}", "source": source,
-                           "updated": updated, "message_count": count, "resumable": False, "status": "idle"})
+                           "updated": updated, "message_count": count, "resumable": False, "status": "idle",
+                           **project_fields(self.env, cwd)})
         self.inventory = inventory
         return {"sessions": result, "truncated": len(records) > 500}
 

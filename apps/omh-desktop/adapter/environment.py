@@ -31,16 +31,24 @@ def _workspaces(env) -> Path:
 
 
 def project_kind(env, cwd) -> str:
-    if not isinstance(cwd, str) or not cwd:
+    if not isinstance(cwd, str) or not cwd or len(cwd) > 4096 or "\x00" in cwd:
         return ""
     path = Path(cwd)
+    if not path.is_absolute() or ".." in path.parts:
+        return ""
     # Classify a resumed workspace without persisting another copy of the session list.
     root = _workspaces(env)
     if path.is_relative_to(root):
         parts = path.relative_to(root).parts
-        if parts and parts[0].startswith("chat-") and ".." not in parts:
+        if parts and parts[0].startswith("chat-"):
             return "none"
     return "folder"
+
+
+def project_fields(env, cwd):
+    """Display metadata only. Never stat a historic or remote workspace."""
+    kind = project_kind(env, cwd)
+    return {"project": kind, "cwd": cwd if kind else ""}
 
 
 def project_directory(env, params, *, create=False) -> Path:

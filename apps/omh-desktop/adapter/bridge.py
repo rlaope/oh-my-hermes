@@ -15,7 +15,8 @@ from omh.tui.gateway import Event, GatewayCallError, GatewayExited, GatewayTimeo
 
 # Finder launches this entry with -I. Only add packaged siblings, never the selected project.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from environment import Environment, files, preview, project_directory, project_kind, workspace  # noqa: E402
+from environment import Environment, files, preview, project_directory, project_fields, project_kind, workspace  # noqa: E402
+from offline import LocalHistory, stored_folders  # noqa: E402
 import protocol as rpc  # noqa: E402
 from tasks import Tasks  # noqa: E402
 
@@ -107,9 +108,16 @@ class Connection:
     def read(self, method, p):
         if method == "session.list":
             result = rpc.session_list(self.call, self.details["profile"], p.get("page"))
+            missing = [row["id"] for row in result["sessions"] if not row.get("cwd")
+                       and row["source"].lower() in ("cli", "tui", "desktop", "local")]
+            folders = stored_folders(Path(self.env["HERMES_HOME"]), missing)
+            active = {s["stored_id"]: s["info"].get("cwd") for s in self.sessions.copy().values()}
             for row in result["sessions"]:
-                row["project"] = project_kind(self.env, row.get("cwd"))
-                self.listed[row["id"]] = row
+                sid = row["id"]
+                # Enrich the sidebar only. A local read must never grant resume
+                # authority or supply a working directory for a gateway request.
+                self.listed[sid] = dict(row)
+                row.update(project_fields(self.env, row.get("cwd") or folders.get(sid) or active.get(sid)))
             return result
         if method == "plugins.list":
             return rpc.plugins(self.call)
@@ -343,7 +351,6 @@ class Bridge:
         if method == "environment":
             return self.environment().describe()
         if method == "offline":
-            from offline import LocalHistory
             env = self.environment()
             history = LocalHistory(env, params.get("profile", env.profile))
             self.close()

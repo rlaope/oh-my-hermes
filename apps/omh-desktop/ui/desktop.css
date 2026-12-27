@@ -1318,12 +1318,14 @@ aside {
   color: transparent;
   background: linear-gradient(
     105deg,
-    #91949e 0%,
-    #91949e 35%,
-    #eeedf5 48%,
-    #eeedf5 52%,
-    #91949e 65%,
-    #91949e 100%
+    #bd9eb8 0%,
+    #ccaaca 34%,
+    #f1b5d5 43%,
+    #fff2fc 49%,
+    #ffe8f4 52%,
+    #dbb6f3 60%,
+    #bd9eb8 70%,
+    #bd9eb8 100%
   );
   background-size: 280% 100%;
   background-clip: text;

@@ -1,0 +1,255 @@
+import { sessionGroup } from "./inbox.js"
+import { icon, btn, ic, mini, esc, spin } from "./art.js"
+
+export const title = (s) =>
+  s.title || s.preview || s.messages?.find((m) => m.role === "user")?.text || "New conversation"
+function ago(raw) {
+  if (!raw) return ""
+  const date = Number(raw) ? Number(raw) * (Number(raw) < 1e12 ? 1000 : 1) : Date.parse(raw)
+  if (!Number.isFinite(date)) return ""
+  const m = Math.max(0, Math.round((Date.now() - date) / 60000))
+  return m < 1 ? "now" : m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d"
+}
+
+export function grouping(profile, mode, storage = globalThis.localStorage) {
+  const key = "omh.desktop.groupBy." + profile
+  try {
+    if (mode === "status" || mode === "projects") storage.setItem(key, mode)
+    else mode = storage.getItem(key)
+  } catch {
+    /* The switch still works without persistent storage. */
+  }
+  return mode === "projects" ? "projects" : "status"
+}
+
+// Never merge unrelated repositories with the same basename. Never put an
+// unidentified legacy session in the explicit No project group.
+export function sessionProject(session, live) {
+  const row = live?.info?.project || live?.info?.cwd ? live.info : session
+  if (row.project === "none") return "none"
+  if (typeof row.cwd === "string" && row.cwd.startsWith("/")) return row.cwd.replace(/\/+$/, "") || "/"
+  return "unknown"
+}
+
+const statuses = ["Needs you", "Working", "Unread", "Idle"]
+
+export function sessionGroups(s) {
+  const projects = s.groupBy === "projects"
+  const groups = new Map()
+  const liveById = new Map()
+  for (const c of s.open) {
+    liveById.set(c.id, c)
+    liveById.set(c.stored, c)
+  }
+  s.sessions.forEach((session, i) => {
+    const live = liveById.get(session.id)
+    const status = sessionGroup(session, live, s.inbox)
+    const key = projects ? sessionProject(session, live) : status
+    if (!groups.has(key)) groups.set(key, { key, rows: [] })
+    groups.get(key).rows.push({ session, i, live, status })
+  })
+  if (!projects) return statuses.filter((k) => groups.has(k)).map((k) => ({ ...groups.get(k), label: k }))
+  const folders = [...groups.keys()].filter((k) => k.startsWith("/"))
+  // Shortest unique path suffix keeps similarly named checkouts distinguishable.
+  const paths = folders.map((path) => path.split("/").filter(Boolean))
+  const root = new Map()
+  const counts = paths.map((parts) => {
+    let node = root
+    return parts
+      .slice()
+      .reverse()
+      .map((part) => {
+        if (!node.has(part)) node.set(part, { count: 0, children: new Map() })
+        const entry = node.get(part)
+        entry.count++
+        node = entry.children
+        return entry
+      })
+  })
+  folders.forEach((key, i) => {
+    const length = counts[i].findIndex((entry) => entry.count === 1) + 1
+    const label = length ? paths[i].slice(-length).join("/") : key
+    groups.get(key).label = ["No project", "Unknown folder"].includes(label) ? key : label
+  })
+  if (groups.has("none")) groups.get("none").label = "No project"
+  if (groups.has("unknown")) groups.get("unknown").label = "Unknown folder"
+  return [...folders, "none", "unknown"].filter((k) => groups.has(k)).map((k) => groups.get(k))
+}
+
+function thread(s, { session, i, live, status }) {
+  const state =
+    status === "Working"
+      ? spin
+      : status !== "Idle"
+        ? '<i class="status ' + (status === "Unread" ? "cyan" : "amber") + '"></i>'
+        : "<small>" + (session.resumable === false ? icon("view") : esc(ago(session.updated))) + "</small>"
+  const name = live?.title || title(session)
+  return btn(
+    "session:" + i,
+    '<span class="clip">' + esc(name) + "</span>" + state,
+    "wide thread " + (!s.page && s.c === live ? "sel" : ""),
+    name + " · " + status,
+  )
+}
+
+function groupView(s, { key, label, rows }) {
+  const projects = s.groupBy === "projects"
+  const folded = s.folded?.has(key)
+  const folder = key.startsWith("/")
+  const tooltip = folder ? key : label
+  const symbol = folder ? "folder" : key === "none" ? "chat" : "stack"
+  const summary = '<span class="groupCount">' + rows.length + "</span>"
+  const header =
+    '<button type="button" class="groupHead" aria-expanded="' +
+    !folded +
+    '" data-action="fold:' +
+    esc(encodeURIComponent(key)) +
+    '" title="' +
+    esc(tooltip) +
+    '">' +
+    mini(folded ? "right" : "down") +
+    (projects ? icon(symbol) + '<span class="clip">' + esc(label) + "</span>" : esc(label)) +
+    summary +
+    "</button>"
+  const add =
+    projects && !s.offline && key !== "unknown"
+      ? ic(
+          "newHere:" + rows[0].i,
+          "plus",
+          folder ? "New chat in " + key : "New chat without a project",
+          "newHere",
+        )
+      : ""
+  return (
+    '<section class="threadGroup' +
+    (projects ? " byFolder" : "") +
+    '"><div class="row groupRow">' +
+    header +
+    add +
+    "</div>" +
+    (folded ? "" : rows.map((row) => thread(s, row)).join("")) +
+    "</section>"
+  )
+}
+
+function switcher(s) {
+  const choice = (mode, symbol, label) =>
+    '<button type="button" data-action="groupBy:' +
+    mode +
+    '" aria-pressed="' +
+    ((s.groupBy || "status") === mode) +
+    '">' +
+    icon(symbol) +
+    label +
+    "</button>"
+  return (
+    '<div class="row groupTools"><div class="groupSwitch" role="group" aria-label="Group conversations by">' +
+    choice("status", "switch", "Status") +
+    choice("projects", "folder", "Projects") +
+    "</div>" +
+    ic("refresh", "refresh", "Refresh sessions") +
+    "</div>"
+  )
+}
+
+function draw(s) {
+  return (
+    '<nav><div class="row navtop" data-tauri-drag-region><span class="space" data-tauri-drag-region></span>' +
+    ic("collapse", "side", "Hide sidebar") +
+    ic("search", "search", "Search conversations and actions") +
+    "</div>" +
+    (s.offline
+      ? [["reconnect", "refresh", "Reconnect to Hermes"]]
+      : [
+          ["new", "plus", "New conversation"],
+          ["automations", "clock", "Automations"],
+          ["plugins", "grid", "Plugins"],
+        ]
+    )
+      .map(([key, i, n]) =>
+        btn(
+          key,
+          icon(i) + n + (key === "new" ? '<kbd class="end">⌘N</kbd>' : ""),
+          "wide navmain " + (s.page === key || (!s.page && key === "new" && !s.c.id) ? "sel" : ""),
+        ),
+      )
+      .join("") +
+    switcher(s) +
+    '<div class="scroll">' +
+    sessionGroups(s)
+      .map((group) => groupView(s, group))
+      .join("") +
+    (s.nextPage
+      ? btn("older", "More conversations", "wide dim")
+      : !s.sessions.length
+        ? '<p class="muted">' +
+          (s.listing ? "Loading conversations…" : "No recent sessions in this profile.") +
+          "</p>"
+        : "") +
+    '</div><div class="profile row">' +
+    btn(
+      "profiles",
+      '<div class="avatar">' +
+        esc(s.profile.slice(0, 1).toUpperCase()) +
+        '</div><span class="clip">' +
+        esc(s.profile) +
+        "<small>Hermes profile</small></span>" +
+        mini(),
+      "",
+      "Choose Hermes profile",
+    ) +
+    ic("settings", "gear", "Connection details") +
+    "</div></nav>"
+  )
+}
+
+// Session list snapshots and folded sets are replaced on change. Compare only
+// the mutable fields in open chats that can affect a sidebar row.
+const cache = new WeakMap()
+export function sidebar(s) {
+  const last = cache.get(s)
+  const keys = [
+    s.sessions,
+    s.inbox,
+    s.inbox?.revision,
+    s.groupBy,
+    s.folded,
+    s.c,
+    s.c.id,
+    s.profile,
+    s.offline,
+    s.page,
+    !!s.nextPage,
+    !s.sessions.length && !!s.listing,
+    Math.floor(Date.now() / 60000),
+  ]
+  const equal =
+    last &&
+    keys.every((key, i) => key === last.keys[i]) &&
+    last.live.length === s.open.length &&
+    s.open.every((c, i) => {
+      const l = last.live[i]
+      return (
+        l.c === c &&
+        l.stored === c.stored &&
+        l.title === c.title &&
+        l.running === c.running &&
+        l.waiting === !!c.decisions?.length &&
+        l.cwd === c.info?.cwd &&
+        l.project === c.info?.project
+      )
+    })
+  if (equal) return last.html
+  const live = s.open.map((c) => ({
+    c,
+    stored: c.stored,
+    title: c.title,
+    running: c.running,
+    waiting: !!c.decisions?.length,
+    cwd: c.info?.cwd,
+    project: c.info?.project,
+  }))
+  const html = draw(s)
+  cache.set(s, { keys, live, html })
+  return html
+}

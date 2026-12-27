@@ -33,6 +33,7 @@ class Client:
         self.inbox = Queue()
         self.events = []
         self.seq = 0
+        self.interview = False
         Thread(target=self._read, daemon=True).start()
 
     def _read(self):
@@ -50,7 +51,9 @@ class Client:
         require(frame is not None, "The bridge exited unexpectedly.")
         if frame.get("event"):
             self.events.append(frame)
-            require(frame["event"] not in {"error", "disconnected", "decision"}, frame)
+            require(frame["event"] not in {"error", "disconnected"}, frame)
+            if frame["event"] == "decision":
+                require(self.interview and frame["params"]["kind"] == "clarify", frame)
         return frame
 
     def call(self, method, *, expected_error=None, **params):
@@ -113,6 +116,31 @@ def attached(env):
                 child.wait()
                 raise
             require(child.returncode == 0, f"Adapter exited with code {child.returncode}")
+
+
+def interview(client, model, sid):
+    client.interview = True
+    client.call("prompt.submit", session_id=sid, text="desktop-smoke-interview")
+    # Depending on the installed transport this is a batch or two sequential requests.
+    answered = 0
+    while answered < 2:
+        card = client.wait("decision", sid)
+        answers = {}
+        for item in card["questions"]:
+            if answered == 0:
+                require(item["multi_select"] and len(item["choices"]) == 2, item)
+                answers[item["qid"]] = [item["choices"][0], "추가 항목"]
+            else:
+                require(not item["choices"], item)
+                answers[item["qid"]] = "인터뷰 결과"
+            answered += 1
+        client.call("decision", session_id=sid, request_id=card["request_id"], answer=answers)
+    client.turn(sid)
+    client.interview = False
+    require(not client.call("approval.pending", session_id=sid)["requests"], "Stale interview")
+    reply = json.loads(model.interviews[-1])
+    require([r["user_response"] for r in reply["responses"]] == [["Notes", "추가 항목"], "인터뷰 결과"], reply)
+    print("PASS  Live Hermes interview, mixed selections, custom text and Korean free response")
 
 
 def exercise(env, model):
@@ -191,6 +219,10 @@ def exercise(env, model):
     with attached(env) as client:
         sessions = client.call("session.list")["sessions"]
         require(any(s["id"] == stored and s["resumable"] for s in sessions), sessions)
+        locations = {s["id"]: (s["project"], s["cwd"]) for s in sessions}
+        require(locations.get(stored) == ("folder", str(workspace)), locations)
+        require(locations.get(scratch["stored_id"]) == ("none", str(blank)), locations)
+        print("PASS  Project and No project visible in the sidebar after restart before any resume")
         restored = client.call("session.resume", session_id=scratch["stored_id"])
         require(restored["info"]["project"] == "none" and restored["info"]["cwd"] == str(blank), restored["info"])
         client.call("prompt.submit", session_id=restored["session_id"], text="desktop-smoke-scope")
@@ -213,6 +245,8 @@ def exercise(env, model):
         require("acknowledged" in answer["text"], answer)
         fork = client.call("session.fork", session_id=sid, title="Desktop smoke fork")
         require(fork["branched_session_id"] != stored, fork)
+        branch = next(s for s in client.call("session.list")["sessions"] if s["id"] == fork["branched_session_id"])
+        require(branch["project"] == "folder" and branch["cwd"] == str(workspace), branch)
         print("PASS  Side question with async response and conversation fork")
         command = "/persistent background desktop-smoke-background"
         plan = client.call("tasks.command", session_id=sid, text=command)
@@ -224,6 +258,13 @@ def exercise(env, model):
         check = client.call("tasks.command", session_id=sid, text=lookup)
         require(check["background"][0].get("kanban_status"), check)
         print("PASS  Background Persistent confirmation, Kanban receipt and board lookup")
+        interview(client, model, sid)
+        client.call("offline", profile="default")
+        records = client.call("session.list")["sessions"]
+        locations = {(s["project"], s["cwd"]) for s in records}
+        require({("folder", str(workspace)), ("none", str(blank))} <= locations, locations)
+        require(all(not s["resumable"] and s["id"].startswith("history-") for s in records), records)
+        print("PASS  Read-only local history retains project groups with ephemeral handles")
 
 
 if __name__ == "__main__":

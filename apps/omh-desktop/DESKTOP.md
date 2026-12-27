@@ -29,8 +29,18 @@ omher's build products, terminal emulator, chat history, profiles or process man
 working directory. Existing Hermes tool permissions still apply. The desktop keeps up to
 eight recent folder paths per profile and never automatically selects one for a fresh draft.
 
-The sidebar groups conversations by **Needs you**, **Working**, **Unread** and **Idle**,
-in that order. When a reply arrives in another chat or an inactive window, its unread
+## Organize conversations
+
+Use **Status** or **Projects** in the sidebar. The app remembers this choice per profile.
+Status orders the groups by **Needs you**, **Working**, **Unread** and **Idle**. Projects
+groups conversations by their recorded working directory. Equal folder names include
+enough parent directories to tell them apart. **No project** collects chats created in
+the app's separate directories. **Unknown folder** is for older or incomplete records
+without a reliable path. The sidebar never resumes a chat to discover its directory.
+Choose a group heading to collapse it. The plus button starts a draft in that project
+or selects it for your current unsent draft. Sending is still a separate action.
+
+When a reply arrives in another chat or an inactive window, its unread
 marker remains until the conversation is focused. Read markers use session IDs and activity
 metadata stored locally per profile. The first inventory is a baseline. Offline history has
 temporary handles and does not change live read markers. Drafts and loaded messages stay in
@@ -38,6 +48,24 @@ memory. Switching profiles detaches the previous client on the next connection.
 For an unavailable gateway, **Browse local history** uses the local read-only inventory.
 It shows up to 500 eligible conversations and a bounded transcript. Choose **Reconnect to
 Hermes** for live work. No prompts are queued offline or replayed after an ambiguous reply.
+
+## Appearance
+
+Select the gear next to the active profile to toggle **Snow effects** on the composer.
+The desktop ports the OMH palette, frost, typing ripples and send wave from omher's
+ComposerAura. Flakes pause outside the active window. Reduced motion disables the effect.
+The macOS icon uses a geometric H on a near-black background. Regenerate the tracked icon sizes
+from `icon.svg` with `pnpm tauri icon icon.svg --output <temporary-directory>`, then
+copy the matching filenames into `src-tauri/icons/`.
+
+## Answer interviews
+
+Open a conversation under **Needs you** to answer a pending Hermes question.
+For a single choice, typing a custom answer replaces the selected option.
+For multiple choices, a custom answer is included alongside checked items.
+Closed questions allow only their offered values. The **Reply** button or Cmd/Ctrl+Enter
+submits the current set. **Skip** declines that request. Unsubmitted choices stay
+with the pending question in memory when you switch conversations.
 
 ## In a conversation
 

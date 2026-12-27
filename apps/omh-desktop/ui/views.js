@@ -1,6 +1,8 @@
 import { projectArgs } from "./project.js"
-import { sessionGroup } from "./inbox.js"
+import { sidebar, title } from "./sidebar.js"
+export { title }
 import { textOf } from "./state.js"
+import { interview } from "./interview.js"
 import { icon, btn, ic, mini, esc, brand, spin } from "./art.js"
 import { mark, transcript, taskView, persistent, details } from "./render.js"
 
@@ -11,8 +13,6 @@ export const base = (path) =>
     .at(-1) ||
   path ||
   "Choose folder"
-export const title = (s) =>
-  s.title || s.preview || s.messages?.find((m) => m.role === "user")?.text || "New conversation"
 export const item = (key, i, label, meta = "", end = "") =>
   btn(
     key,
@@ -55,13 +55,6 @@ export const workflows = [
   ["/btw", "Ask a side question"],
 ]
 
-function ago(raw) {
-  if (!raw) return ""
-  const date = Number(raw) ? Number(raw) * (Number(raw) < 1e12 ? 1000 : 1) : Date.parse(raw)
-  if (!Number.isFinite(date)) return ""
-  const m = Math.max(0, Math.round((Date.now() - date) / 60000))
-  return m < 1 ? "now" : m < 60 ? m + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d"
-}
 function intro(s) {
   const p = s.env?.profiles.find((p) => p.name === s.profile)
   const row = (i, n, v, ok) =>
@@ -104,86 +97,6 @@ function intro(s) {
           btn("offline", "Browse local history", "historyLink")
         : btn("retry", "Check again", "primary")) +
     "</div></div>"
-  )
-}
-
-function sidebar(s) {
-  const groups = { "Needs you": [], Working: [], Unread: [], Idle: [] }
-  s.sessions.forEach((session, i) => {
-    const live = ref(s, session)
-    const group = sessionGroup(session, live, s.inbox)
-    const state =
-      group === "Working"
-        ? spin
-        : group !== "Idle"
-          ? '<i class="status ' + (group === "Unread" ? "cyan" : "amber") + '"></i>'
-          : "<small>" +
-            (session.resumable === false ? icon("view") : esc(ago(session.updated))) +
-            "</small>"
-    groups[group].push(
-      btn(
-        "session:" + i,
-        '<span class="clip">' + esc(live?.title || title(session)) + "</span>" + state,
-        "wide thread " + (!s.page && s.c === live ? "sel" : ""),
-        title(session),
-      ),
-    )
-  })
-  return (
-    '<nav><div class="row navtop" data-tauri-drag-region><span class="space" data-tauri-drag-region></span>' +
-    ic("collapse", "side", "Hide sidebar") +
-    ic("search", "search", "Search conversations and actions") +
-    "</div>" +
-    (s.offline
-      ? [["reconnect", "refresh", "Reconnect to Hermes"]]
-      : [
-          ["new", "plus", "New conversation"],
-          ["automations", "clock", "Automations"],
-          ["plugins", "grid", "Plugins"],
-        ]
-    )
-      .map(([key, i, n]) =>
-        btn(
-          key,
-          icon(i) + n + (key === "new" ? '<kbd class="end">⌘N</kbd>' : ""),
-          "wide navmain " + (s.page === key || (!s.page && key === "new" && !s.c.id) ? "sel" : ""),
-        ),
-      )
-      .join("") +
-    '<div class="scroll">' +
-    Object.entries(groups)
-      .map(([group, rows]) =>
-        rows.length || group === "Idle"
-          ? '<div class="caption row">' +
-            group +
-            (rows.length ? '<span class="groupCount">' + rows.length + "</span>" : "") +
-            (group === "Idle" ? ic("refresh", "refresh", "Refresh sessions", "end") : "") +
-            "</div>" +
-            rows.join("")
-          : "",
-      )
-      .join("") +
-    (s.nextPage
-      ? btn("older", "More conversations", "wide dim")
-      : !s.sessions.length
-        ? '<p class="muted">' +
-          (s.listing ? "Loading conversations…" : "No recent sessions in this profile.") +
-          "</p>"
-        : "") +
-    '</div><div class="profile row">' +
-    btn(
-      "profiles",
-      '<div class="avatar">' +
-        esc(s.profile.slice(0, 1).toUpperCase()) +
-        '</div><span class="clip">' +
-        esc(s.profile) +
-        "<small>Hermes profile</small></span>" +
-        mini(),
-      "",
-      "Choose Hermes profile",
-    ) +
-    ic("settings", "gear", "Connection details") +
-    "</div></nav>"
   )
 }
 
@@ -404,42 +317,11 @@ function menu(s) {
 function decision(c) {
   const d = c.decisions[0]
   if (!d) return ""
-  if (d.questions?.length)
-    return (
-      '<section class="decision scroll">' +
-      d.questions
-        .map(
-          (q, i) =>
-            '<fieldset id="q' +
-            i +
-            '"><legend>' +
-            esc(q.question) +
-            "</legend>" +
-            (q.choices || [])
-              .map(
-                (option, index) =>
-                  '<label><input type="' +
-                  (q.multi_select ? "checkbox" : "radio") +
-                  '" name="q' +
-                  i +
-                  '" value="' +
-                  index +
-                  '">' +
-                  esc(option) +
-                  "</label>",
-              )
-              .join("") +
-            (q.omh_closed_choices
-              ? ""
-              : '<input type="text" aria-label="Your answer" placeholder="Your answer">') +
-            "</fieldset>",
-        )
-        .join("") +
-      btn("decision", "Reply", "primary") +
-      "</section>"
-    )
+  if (d.questions?.length) return interview(d)
   return (
-    '<section class="decision scroll" aria-label="Waiting for your answer"><h3>' +
+    '<section class="decision scroll" data-key="' +
+    esc(d.request_id) +
+    '" aria-label="Waiting for your answer"><h3>' +
     esc(d.prompt || d.kind) +
     "</h3>" +
     (d.description ? "<p>" + esc(d.description) + "</p>" : "") +
@@ -471,7 +353,9 @@ function composer(s, home) {
     '">' +
     decision(c) +
     persistent(c) +
-    '<div class="composer">' +
+    (s.snow === false
+      ? '<div class="composer">'
+      : '<div class="composer winter"><canvas class="snowfall" aria-hidden="true" width="0" height="0"></canvas>') +
     (c.files.length
       ? '<div class="attachments">' +
         c.files
@@ -562,7 +446,7 @@ function integrations(s) {
   )
 }
 
-export function body(s) {
+export function body(s, includeSidebar = true) {
   const c = s.c
   if (!s.connected) return "<main>" + intro(s) + "</main>"
   const home =
@@ -590,7 +474,7 @@ export function body(s) {
             taskView(c) +
             composer(s, false)
   return (
-    (s.collapsed ? "" : sidebar(s)) +
+    (!includeSidebar || s.collapsed ? "" : sidebar(s)) +
     "<main>" +
     topbar(s) +
     '<div class="deck"><div class="stage">' +

@@ -1,9 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-<defs>
- <linearGradient id="ink" x2=".8" y2="1"><stop stop-color="#322136"/><stop offset="1" stop-color="#110f19"/></linearGradient>
- <linearGradient id="rose"><stop stop-color="#ca8bf4"/><stop offset=".53" stop-color="#ff8acd"/><stop offset="1" stop-color="#ffa399"/></linearGradient>
- <path id="wing" d="M164 344C257 411 324 361 378 521Q326 463 260 451Q184 428 164 344ZM195 450Q312 478 353 531Q218 535 195 450ZM254 544Q307 538 358 560Q298 597 254 544Z"/>
-</defs>
-<rect x="66" y="66" width="892" height="892" rx="218" fill="url(#ink)" stroke="#4e394e" stroke-width="6"/>
-<g fill="url(#rose)"><use href="#wing"/><use href="#wing" transform="translate(1024 0) scale(-1 1)"/><rect x="399" y="425" width="77" height="182" rx="39"/><rect x="548" y="425" width="77" height="182" rx="39"/><path d="M512 229q3 65 62 70-60 4-62 67-8-63-63-67 55-6 63-70Z"/></g>
+  <title>Oh-My-Hermes</title>
+  <defs>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="288" y1="224" x2="768" y2="832">
+      <stop stop-color="#eb49ba"/>
+      <stop offset=".48" stop-color="#9b4cff"/>
+      <stop offset="1" stop-color="#69b5ee"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="192" fill="#0e0b14"/>
+  <path fill="url(#ink)" d="M256 224H384V432H640V224H768V832H640V560H384V736H256Z"/>
 </svg>

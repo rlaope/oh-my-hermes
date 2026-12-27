@@ -1,6 +1,9 @@
+import { grouping, sessionProject, sidebar } from "./sidebar.js"
 import { createInbox } from "./inbox.js"
 import { projectArgs, chooseProject, recentProjects, stageRoute } from "./project.js"
+import { attachSnow, snowSpark, sendWave } from "./snow.js"
 import { followPointer } from "./gaze.js"
+import { interviewAnswers, interviewInput } from "./interview.js"
 import { $, btn, ic, esc, icon, aura, spin } from "./art.js"
 import { body, menu, projectMenu, commands, workflows, item, caption, ref, title, base } from "./views.js"
 import { details, markdown } from "./render.js"
@@ -25,6 +28,9 @@ const s = {
   defaults: {},
   catalog: workflows,
   collapsed: false,
+  groupBy: "status",
+  folded: new Set(),
+  snow: localStorage.getItem("omh.desktop.snow") !== "off",
   drawer: false,
   modal: null,
   menu: "",
@@ -34,6 +40,7 @@ const s = {
 const call = (c, method, params = {}) => rpc(method, { ...params, session_id: c.id })
 const action = (handler) => Promise.resolve().then(handler).catch(report)
 const valid = (c) => s.connected && c === s.c
+let paintedNav = ""
 let painted,
   timer,
   refreshTimer,
@@ -111,9 +118,9 @@ function dialog() {
 function render() {
   if (composing) return
   const controls = () =>
-    Array.from(document.querySelectorAll(".decision input,.dialog input,.dialog textarea")).filter(
-      (field) => field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement,
-    )
+    Array.from(
+      document.querySelectorAll(".decision:not(.interview) input,.dialog input,.dialog textarea"),
+    ).filter((field) => field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)
   const savedInputs = controls().map((field) => ({
     id: field.id,
     name: field.name,
@@ -121,6 +128,7 @@ function render() {
     value: field.value,
   }))
   const priorDecision = $(".decision")?.dataset.key
+  const interviewScroll = $(".interviewBody")?.scrollTop || 0
   const el = document.activeElement,
     id = el?.id
   const focus = id && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
@@ -141,17 +149,26 @@ function render() {
     "aside",
     ".newpanel",
   ].map((k) => [k, $(k)?.scrollTop || 0, $(k)?.scrollLeft || 0])
-  const fields = ["answer", "modelQuery", "query", "draft"].map((k) => [k, $("#" + k)?.value])
-  const canvas = $("canvas")
-  app.innerHTML = body(s) + dialog()
-  if (canvas && $("canvas")) $("canvas").replaceWith(canvas)
+  const fields = ["modelQuery", "query", "draft"].map((k) => [k, $("#" + k)?.value])
+  const canvas = $(".art canvas")
+  const navigation = s.connected && !s.collapsed ? sidebar(s) : ""
+  const content = body(s, false) + dialog()
+  // Leave the navigation DOM and its scroll position intact while replies stream.
+  const main = $("#mainView")
+  if (main && paintedNav === navigation) main.innerHTML = content
+  else {
+    app.innerHTML = navigation + '<div id="mainView">' + content + "</div>"
+    paintedNav = navigation
+  }
+  if (canvas && $(".art canvas")) $(".art canvas").replaceWith(canvas)
   else aura()
+  attachSnow(s.c.running, !!s.c.draft)
   for (const [key, value] of fields) {
     const field = $("#" + key)
     if (field && value != null && painted === s.c && key !== "draft") field.value = value
   }
-  if (painted === s.c && s.c.decisions[0])
-    $(".decision")?.setAttribute("data-key", String(s.c.decisions[0].request_id))
+  if (painted === s.c && priorDecision === $(".decision")?.dataset.key && $(".interviewBody"))
+    $(".interviewBody").scrollTop = interviewScroll
   if (painted === s.c)
     for (const [i, field] of controls().entries()) {
       const saved = savedInputs[i]
@@ -165,11 +182,15 @@ function render() {
     if (detail) detail.open = true
   }
   fit()
-  if (focus && painted === s.c) {
+  if (
+    focus &&
+    painted === s.c &&
+    (!el.closest(".decision") || priorDecision === $(".decision")?.dataset.key)
+  ) {
     const field = document.getElementById(id)
     if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
       field.focus({ preventScroll: true })
-      field.setSelectionRange(sel.start, sel.end)
+      if (sel.start != null) field.setSelectionRange(sel.start, sel.end)
     }
   }
   for (const [key, top, left] of scroll) {
@@ -211,10 +232,20 @@ function markRead() {
 }
 function syncSessions(list) {
   s.sessions = list.filter((row) => row.id)
+  const listed = new Set(s.sessions.map((row) => row.id))
+  const additions = []
   for (const c of s.open) {
-    if (!s.sessions.some((t) => t.id === c.stored || t.id === c.id) && !c.readOnly)
-      s.sessions.unshift({ id: c.stored, title: title(c), resumable: true })
+    if (c.readOnly || listed.has(c.stored) || listed.has(c.id)) continue
+    additions.push({
+      id: c.stored,
+      title: title(c),
+      resumable: true,
+      project: c.info.project,
+      cwd: c.info.cwd,
+    })
+    listed.add(c.stored)
   }
+  s.sessions.unshift(...additions.reverse())
   s.inbox.sync(s.sessions, visibleChat())
 }
 async function refresh(more = false) {
@@ -265,6 +296,8 @@ async function connect(offline = false) {
     const profile = s.env.profiles.find((p) => p.name === s.profile)
     s.profileKey = profile?.home || s.profile
     s.inbox = createInbox(s.profileKey)
+    s.groupBy = grouping(s.profileKey, undefined)
+    s.folded = new Set()
     s.recents = recentProjects(s.profileKey, localStorage)
     s.draftChat = null
     s.connected = true
@@ -683,6 +716,7 @@ async function submit(override, confirmed = false) {
         }),
       )
     }
+    if (!override && valid(c)) sendWave()
     if (!override && draft === c.draft) {
       c.draft = ""
       c.files = []
@@ -756,7 +790,9 @@ function palette(onlyCommands = false) {
     .map(([key, i, n, shortcut]) => item(key, i, n, "", shortcut ? "<kbd>" + shortcut + "</kbd>" : ""))
     .join("")
   const sessions = s.sessions
-    .map((t, i) => item("session:" + i, "chat", title(t), t.cwd || t.source))
+    .map((t, i) =>
+      item("session:" + i, "chat", title(t), t.project === "none" ? "No project" : t.cwd || t.source),
+    )
     .join("")
   const commandsList = s.catalog.map(([name, desc], i) => item("insert:" + i, "term", name, desc)).join("")
   if (s.offline) return finder("Search local history", [["Conversations", sessions]])
@@ -869,21 +905,16 @@ function edit(value) {
 function threadItems(key, c) {
   return key === "agents" ? c.agents : [...(c.tasks.background || []), ...c.jobs]
 }
-async function decide(c, index) {
+async function decide(c, index, element) {
   const card = c.decisions[0]
-  if (!card || card.sending) return
-  let answer = index === undefined ? $("#answer")?.value : card.choices[index]
-  if (card.questions) {
-    answer = {}
-    for (const [i, q] of card.questions.entries()) {
-      const root = $("#q" + i)
-      const custom = root.querySelector("input[type=text]")?.value.trim()
-      const choices = [...root.querySelectorAll("input:checked")].map((el) => q.choices[Number(el.value)])
-      const response = custom ? [custom] : choices
-      if (!response.length) throw Error("Answer each question before replying.")
-      answer[q.qid] = q.multi_select ? response : response[0]
-    }
-  }
+  if (!card || card.sending || element.closest(".decision")?.dataset.key !== String(card.request_id)) return
+  const answer = card.questions
+    ? index === "skip"
+      ? null
+      : interviewAnswers(card, (i) => $("#q" + i + " input")?.focus())
+    : index === undefined
+      ? $("#answer")?.value
+      : card.choices[index]
   card.sending = true
   try {
     await call(c, "decision", { request_id: card.request_id, answer })
@@ -953,19 +984,58 @@ async function act(element) {
       if (profile === s.profile) return close()
       return switchProfile(profile)
     }
+    case "toggleSnow":
+      s.snow = !s.snow
+      localStorage.setItem("omh.desktop.snow", s.snow ? "on" : "off")
+      return act({ dataset: { action: "settings" } })
     case "settings":
       return modal(
-        "Connection",
-        details({
-          profile: s.profile,
-          project: c.info.project || (c.id ? "Session" : "Not selected"),
-          workspace: c.info.cwd || "",
-          omh_version: s.env.version,
-          model: c.info.model,
-          provider: c.info.provider,
-          features: s.connection.capabilities,
-        }),
+        "Settings",
+        btn(
+          "toggleSnow",
+          icon("spark") + 'Snow effects<span class="end pink">' + (s.snow ? "On" : "Off") + "</span>",
+          "wide soft",
+        ) +
+          caption("Connection") +
+          details({
+            profile: s.profile,
+            project: c.info.project || (c.id ? "Session" : "Not selected"),
+            workspace: c.info.cwd || "",
+            omh_version: s.env.version,
+            model: c.info.model,
+            provider: c.info.provider,
+            features: s.connection.capabilities,
+          }),
       )
+    case "groupBy": {
+      if (idx === s.groupBy) break
+      s.groupBy = grouping(s.profileKey, idx)
+      render()
+      const scroll = $("nav .scroll")
+      if (scroll) scroll.scrollTop = 0
+      $('nav [aria-pressed="true"]')?.focus({ preventScroll: true })
+      return
+    }
+    case "fold": {
+      const group = decodeURIComponent(idx)
+      const folded = new Set(s.folded)
+      if (folded.has(group)) folded.delete(group)
+      else folded.add(group)
+      s.folded = folded
+      render()
+      const toggled = Array.from(document.querySelectorAll(".groupHead")).find(
+        (button) => button.getAttribute("data-action") === raw,
+      )
+      if (toggled instanceof HTMLElement) toggled.focus({ preventScroll: true })
+      return
+    }
+    case "newHere": {
+      const row = s.sessions[idx]
+      if (!row || s.offline || c.pending) return
+      const path = sessionProject(row, ref(s, row))
+      if (path === "unknown") return
+      return selectProject(c, path === "none" ? { project: "none" } : { project: "folder", cwd: path })
+    }
     case "collapse":
       s.collapsed = !s.collapsed
       break
@@ -1166,7 +1236,7 @@ async function act(element) {
       notify("Interruption requested")
       break
     case "decision":
-      return decide(c, idx)
+      return decide(c, idx, element)
     case "collapseTasks":
       c.collapsed = !c.collapsed
       break
@@ -1217,10 +1287,13 @@ app.addEventListener("click", (e) => {
 app.addEventListener("input", (e) => {
   if (e.target.id === "draft") {
     s.c.draft = e.target.value
+    snowSpark(e.target)
     updateDraft(s.c)
     fit()
     s.menu = /^\/[^\s]*$/.test(s.c.draft) ? "slash" : ""
     $("#popup").innerHTML = menu(s)
+  } else if (e.target.closest(".interview")) {
+    interviewInput(s.c.decisions[0], e.target)
   } else if (e.target.matches("#query,#modelQuery")) {
     filter()
     if (s.modal?.files) searchWorkspace(e.target.value)
@@ -1231,6 +1304,8 @@ app.addEventListener("compositionstart", () => {
 })
 app.addEventListener("compositionend", () => {
   composing = false
+  // A cancellation or a new question can arrive while the IME owns the field.
+  if ($(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) render()
 })
 document.addEventListener("keydown", (e) => {
   if (e.isComposing || composing || e.keyCode === 229) return
@@ -1245,6 +1320,11 @@ document.addEventListener("keydown", (e) => {
     return
   }
   if (!s.connected || s.busy) return
+  if (command && key === "enter" && e.target instanceof HTMLElement && e.target.closest(".interview")) {
+    e.preventDefault()
+    if (!e.repeat) action(() => decide(s.c, undefined, e.target))
+    return
+  }
   if (s.offline && command && !["k", "b"].includes(key)) return
   if (command && !s.modal) {
     const shortcut =

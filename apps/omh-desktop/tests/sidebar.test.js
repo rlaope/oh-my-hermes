@@ -1,0 +1,90 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { grouping, sessionGroups, sidebar } from "../ui/sidebar.js"
+import { conversation } from "../ui/state.js"
+import { createInbox } from "../ui/inbox.js"
+
+function state() {
+  const sessions = [
+    { id: "a", cwd: "/apps/alpha/link", title: "first", project: "folder" },
+    { id: "b", cwd: "/apps/beta/link", title: "second", project: "folder", running: true },
+    { id: "c", cwd: "/apps/alpha/link/", title: "third" },
+    { id: "d", cwd: "/private/Workspaces/chat-a", project: "none", title: "personal" },
+    { id: "e", cwd: "/private/Workspaces/chat-b", project: "none", title: "personal too" },
+    { id: "f", cwd: "", title: "older" },
+  ]
+  return {
+    c: conversation(),
+    sessions,
+    open: [],
+    profile: "test",
+    groupBy: "projects",
+    inbox: createInbox("test"),
+  }
+}
+
+test("same-named folders get unique suffixes and projectless sessions share a separate group", () => {
+  const s = state()
+  const groups = sessionGroups(s)
+  assert.deepEqual(
+    groups.map(({ label, rows }) => [label, rows.map((r) => r.i)]),
+    [
+      ["alpha/link", [0, 2]],
+      ["beta/link", [1]],
+      ["No project", [3, 4]],
+      ["Unknown folder", [5]],
+    ],
+  )
+  const html = sidebar(s)
+  assert.doesNotMatch(html, /Workspaces|chat-a|data-action="newHere:5"/)
+  assert.match(html, /data-action="newHere:3"/)
+  assert.match(html, /data-action="groupBy:projects" aria-pressed="true"/)
+  s.offline = true
+  assert.doesNotMatch(sidebar(s), /newHere/)
+})
+
+test("switching and folding leaves session indexes intact and preserves live status", () => {
+  const s = state()
+  const live = conversation({
+    session_id: "live",
+    stored_id: "a",
+    info: { project: "folder", cwd: "/work/live" },
+  })
+  s.open.push(live)
+  assert.match(sidebar(s), /title="\/work\/live"/)
+  live.decisions.push({ request_id: "question" })
+  assert.match(sidebar(s), /first · Needs you/)
+  s.inbox.complete("d", false)
+  assert.match(sidebar(s), /personal · Unread/)
+  s.folded = new Set(["/work/live"])
+  assert.doesNotMatch(sidebar(s), /data-action="session:0"/)
+  assert.match(sidebar(s), /data-action="session:1"/)
+  s.groupBy = "status"
+  assert.deepEqual(
+    sessionGroups(s).map((g) => g.label),
+    ["Needs you", "Working", "Unread", "Idle"],
+  )
+  assert.match(sidebar(s), /data-action="session:0"/)
+  s.inbox.read("d")
+  assert.doesNotMatch(sidebar(s), /personal · Unread/)
+})
+
+test("view preference is per profile and ignores malformed saved values", () => {
+  const data = new Map()
+  const storage = { getItem: (k) => data.get(k), setItem: (k, v) => data.set(k, v) }
+  assert.equal(grouping("a", undefined, storage), "status")
+  grouping("a", "projects", storage)
+  assert.equal(grouping("a", undefined, storage), "projects")
+  assert.equal(grouping("b", undefined, storage), "status")
+  data.set("omh.desktop.groupBy.a", "invalid")
+  assert.equal(grouping("a", undefined, storage), "status")
+})
+
+test("a new snapshot invalidates cached sidebar markup without leaking folder text as HTML", () => {
+  const s = state()
+  assert.match(sidebar(s), /first · Idle/)
+  s.sessions = [{ id: "other", title: "<img onerror=bad>", cwd: '/tmp/<a href="x">' }]
+  const view = sidebar(s)
+  assert.doesNotMatch(view, /first · Idle|<img|<a href/)
+  assert.match(view, /&lt;img/)
+})

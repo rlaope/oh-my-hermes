@@ -5,6 +5,7 @@ const stable = (id) => typeof id === "string" && id && !/^history-[0-9a-f]{32}$/
 export function createInbox(profile, storage) {
   const key = "omh.desktop.inbox.v1." + profile
   const marks = new Map()
+  let revision = 0
   // A live completion can precede the list update for that turn. Only consume
   // this allowance once. A later restart must catch changes on older gateways
   // that return the creation timestamp for every version of a conversation.
@@ -20,6 +21,7 @@ export function createInbox(profile, storage) {
   }
 
   function save() {
+    revision++
     // Keep recent conversations and prefer unread ones over older read markers.
     if (marks.size > 1000) {
       const ordered = [...marks].sort(
@@ -44,6 +46,9 @@ export function createInbox(profile, storage) {
 
   return {
     complete,
+    get revision() {
+      return revision
+    },
     read(id) {
       if (!stable(id)) return
       const prior = marks.get(id) || { updated: 0, readAt: 0 }
