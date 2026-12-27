@@ -6,7 +6,7 @@ import "./secure.css";
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import type { SecureKind } from "../../lib/protocol";
 import { phonePage, serverLabel, useServerMode } from "../../app/remote";
-import { askOpen, secureTitle, useStore, type SecureAnswer, type SecureFail, type SecureItem, type SecureWay } from "../../state/store";
+import { askOpen, botShown, secureTitle, useStore, type SecureAnswer, type SecureFail, type SecureItem, type SecureWay } from "../../state/store";
 import { composing } from "../../lib/ime";
 import { t, type Key } from "../../i18n";
 import { useAskGate } from "./askGate";
@@ -147,7 +147,7 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
     // the whole window losing the focus is not the person leaving the card
     if (!e.currentTarget.contains(e.relatedTarget) && document.hasFocus()) setInside(false);
   };
-  const who = s.bots.find((b) => b.name === bot.split(":")[0])?.display_name ?? bot;
+  const who = botShown(s, bot);
   const id = `secure-${item.request_id}`;
   const plainHttp = ask.origin?.startsWith("http://") && !loopback(ask.host ?? "");
 

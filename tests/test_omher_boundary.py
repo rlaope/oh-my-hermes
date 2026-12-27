@@ -4833,7 +4833,15 @@ class AnUncleanEndAsksWhatComesBack(unittest.TestCase):
         launched = self.mark.split("pub fn launched(home: Option<PathBuf>)", 1)[1].split("\n}\n", 1)[0]
         # without the lock: a clean end, and no Run, so nothing is written, cleared or written again later
         self.assertLess(launched.index("take_lock_at_start(&h)"), launched.index("launch_in(&home"))
-        self.assertIn("        take_lock(home)\n", self.mark.split("fn take_lock_at_start(home: &Path)", 1)[1].split("\n}\n", 1)[0])
+        # a start gets the lock only through its tries, and each try only through take_lock on this home
+        start = self.mark.split("fn take_lock_at_start(home: &Path) -> Option<std::fs::File> {\n", 1)[1].split("\n}\n", 1)[0]
+        self.assertEqual(start.strip(), "take_lock_in_five(home, || std::thread::sleep(std::time::Duration::from_millis(10)))")
+        tries = self.mark.split("fn take_lock_in_five(home: &Path, mut pause: impl FnMut()) -> Option<std::fs::File> {\n", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("        take_lock(home)\n    })", tries)
+        self.assertEqual(re.findall(r"[\w.:]+\(", tries), [".find_map(", "pause(", "take_lock("])
+        code = "\n".join(line for line in self.mark.splitlines() if not line.lstrip().startswith("//"))
+        for only, calls in (("take_lock_at_start(", 2), ("take_lock_in_five(", 2)):  # its own line and one caller
+            self.assertEqual(code.count(only), calls, only)
         # who only asks (rule 120) takes no exclusive lock and makes no file
         held = self.mark.split("pub fn held(home: &Path)", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("libc::LOCK_SH | libc::LOCK_NB", held)

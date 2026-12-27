@@ -768,7 +768,7 @@ if (isMain) {
   const need = (k) => { const v = process.env[k]; if (!v) throw new Error(`omher remote: ${k} is not set`); return v; };
   // Access is required unless explicitly turned off (a local test): this server hands out the bots.
   const access = process.env.OMHER_ACCESS === "off" ? null : createAccessVerifier({ team: need("OMHER_ACCESS_TEAM"), aud: need("OMHER_ACCESS_AUD") });
-  if (!access) console.log("omher remote: Cloudflare Access check is OFF (OMHER_ACCESS=off)");
+  if (!access) console.log("omher remote: Cloudflare Access check is OFF (OMHER_ACCESS=off): everyone who can open this address can use the bots");
   // Compared with the browser's Origin header (scheme, host and port only): anything more refuses every phone.
   const origin = need("OMHER_WEB_ORIGIN");
   if (!URL.canParse(origin) || new URL(origin).origin !== origin) throw new Error(`omher remote: OMHER_WEB_ORIGIN must be scheme://host[:port], not ${origin}`);

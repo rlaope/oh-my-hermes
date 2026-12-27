@@ -2269,6 +2269,11 @@ export function chatTarget(key: string, known: Iterable<string> = []): { bot: st
 }
 /** The bot names a chat key can start with: the listed bots and the bots whose threads are listed. */
 export const botNames = (s: AppState): string[] => [...s.bots.map((b) => b.name), ...Object.keys(s.threads)];
+/** The name a person knows the bot of a chat by. A thread's or a folder chat's key is never shown. */
+export function botShown(s: AppState, key: string): string {
+  const { bot } = chatTarget(key, botNames(s));
+  return s.bots.find((b) => b.name === bot)?.display_name ?? bot;
+}
 
 /** The bots whose "will brief you here" line was already shown (`localStorage["omher.briefNoticed"]`). */
 export function briefNoticed(): string[] {
@@ -4231,7 +4236,7 @@ export function lateMessage(it: ClarifyItem): string {
 /** Who an ask comes from, as the Needs-you list names it: the bot's name, or for a SESSIONS chat its route's
  *  label (the session's folder and agent, "web-app · Claude Code"). */
 export function askFrom(state: AppState, key: string): string {
-  return chatRoute(key)?.label ?? state.bots.find((b) => b.name === key)?.display_name ?? key;
+  return chatRoute(key)?.label ?? botShown(state, key);
 }
 
 /** An approval's title in the person's language. Hermes words it in English (its pattern's description, or the
@@ -7735,8 +7740,7 @@ const noteGate = createNoteGate();
 export function notifySessionEvent(ev: BridgeEvent, state: AppState): void {
   if (!notifyEnabled()) return;
   const watching = (bot: string) => watchingChat(state, bot);
-  const name = (bot: string) => chatRoute(bot)?.label ?? state.bots.find((b) => b.name === bot)?.display_name ?? bot;
-  const note = noteFor(ev, { name, watching, errors: notifyErrorsEnabled() });
+  const note = noteFor(ev, { name: (key) => askFrom(state, key), watching, errors: notifyErrorsEnabled() });
   if (!note) return;
   const asks = ev.event === "approval.request" || ev.event === "clarify.request" || ev.event === "secure.request";
   const empty = ev.event === "clarify.request" && !ev.question.trim();
