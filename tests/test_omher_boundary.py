@@ -9961,6 +9961,38 @@ class TrackCDProtocolBoundary(unittest.TestCase):
         self.assertIn("followlinks=False", skills_src)
         self.assertIn("is_symlink()", skills_src)
 
+    def test_room_attachment_save_download_stays_desktop_dialog_only(self) -> None:
+        import json
+
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("save_download", doc)
+
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("async fn save_download(", lib)
+        fn_body = lib[lib.index("async fn save_download("):]
+        fn_body = fn_body[: fn_body.index("\n}\n")]
+        self.assertIn("session_files::safe_name", fn_body)
+        self.assertIn("file_download::MAX_BYTES", fn_body)
+        self.assertIn("blocking_save_file()", fn_body)
+        self.assertIn("file_download::save_bytes_to_path", fn_body)
+
+        dl = (SHELL / "file_download.rs").read_text(encoding="utf-8")
+        save_body = dl[dl.index("pub fn save_bytes_to_path("):]
+        self.assertIn("O_NOFOLLOW", save_body)
+        self.assertIn("is_symlink()", save_body)
+        self.assertIn("is_dir()", save_body)
+        self.assertIn("MAX_BYTES", save_body)
+
+        phone_allow = json.loads((UI_SRC.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8"))
+        self.assertNotIn("save_download", phone_allow)
+
+        guest = (SHELL / "web_preview.rs").read_text(encoding="utf-8")
+        self.assertIn(".on_download(|_, _| false)", guest)
+
+        rooms = (UI_SRC / "pages" / "Rooms.tsx").read_text(encoding="utf-8")
+        self.assertIn("saveBase64Download(", rooms)
+        self.assertNotIn("triggerBase64Download", rooms)
+
 
 class UsageCliQuotaBoundary(unittest.TestCase):
     """Rule 17 addition (#3480): fixed read-only CLI quota reads for `agy usage --json` and `ocx account list --quota --json`."""

@@ -4778,6 +4778,7 @@ export const zh: Record<Key, string> = {
   "rooms.noteBytes": "{n} / 4096 字节",
   "rooms.purposeLong": "用途最多 500 个字符。",
   "rooms.recover": "恢复草稿",
+  "rooms.downloadEmpty": "文件为空，无法下载此附件。",
   "rooms.unconfirmed": "无法确认操作结果。重试前请先查看群聊。",
   "row.chatChanged": "对话已更改。请重新打开并确认目标。",
   "row.clearBusy": "请等当前回复结束后再清除对话。",
