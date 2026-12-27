@@ -1845,7 +1845,8 @@ class DocPins(unittest.TestCase):
         # 120: terminal themes as checked data files a person and an agent edit; pictures from the shell's dialog, never a path.
         # 121: Hermes' secure prompts on a card in the chat; the value goes only into the response frame, never stored.
         # 122: Settings › Connections, one read-only op that starts no gateway and unlocks nothing; refused to a phone.
-        self.assertTrue(6 <= len(rules) <= 122, len(rules))
+        # 123: picked answers of a question card are saved one by one, never submitted, and reach the bot when time runs out.
+        self.assertTrue(6 <= len(rules) <= 123, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -11000,6 +11001,37 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertNotIn("discord_emoji_request", conn_src)
         listed = self.src.split("GUARDED_READ_OPS = frozenset({", 1)[1].split("})", 1)[0]
         self.assertNotIn('"memory.sync_discord_emoji"', listed)
+
+
+class SavedAnswersAreRule123(unittest.TestCase):
+    """Rule 123: a picked answer goes to Hermes' own `clarify.lock`, and only Submit or the end of the wait ends the ask."""
+
+    def setUp(self) -> None:
+        self.src, _tree, self.fns = _bridge_ast()
+
+    def test_the_rule_is_written(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for words in ("123. Answers a person picks on a bot's question card are kept one by one, before Submit, through one bridge op (`clarify.save`)",
+                      "It never submits the ask", "no pick leaves the bridge before Submit", "Picks are not written to disk or to a log",
+                      "answers go only as an ordinary message of that chat (`answerLate`), on the person's press",
+                      "the bridge refuses to keep it (`asks_secret`, the page's own word list)",
+                      "Picks leave the bridge's memory with their ask",
+                      "an older one is refused and answered with the newer pick", "a page sends only what the person changes there",
+                      "Text counts once the person has left its field; a field that is only drawn again", "of at most 16,000 characters (`PHONE_PICK_MAX`)"):
+            self.assertIn(words, text)
+
+    def test_only_the_lock_helper_sends_a_pick_and_nothing_stores_one(self) -> None:
+        self.assertEqual([n for n, f in self.fns.items() if '"clarify.lock"' in (ast.get_source_segment(self.src, f) or "")], ["_lock_answer"])
+        save, lock, last = (ast.get_source_segment(self.src, self.fns[n]) or "" for n in ("op_clarify_save", "_lock_answer", "_interview_last"))
+        self.assertLess(save.index("iv.held[qid] = answer"), save.index("self._lock_answer("))
+        self.assertLess(save.index("if qid in iv.secret:"), save.index("iv.held[qid] = answer"))
+        self.assertLess(save.index("if rev != now:"), save.index("iv.held[qid] = answer"))
+        self.assertEqual(sorted(n for n, f in self.fns.items() if ".batches.clear()" in (ast.get_source_segment(self.src, f) or "")), ["_clear_batches"])
+        for body in (save, lock):
+            for word in ("log.", "write", "open(", "print("):
+                self.assertNotIn(word, body)
+        self.assertIn('log.info("last picks not handed over: %s", type(e).__name__)', last)
+        self.assertNotIn("write", ast.get_source_segment(self.src, self.fns["clarify_limit"]) or "")
 
 
 class SecurePromptsAreRule121(unittest.TestCase):

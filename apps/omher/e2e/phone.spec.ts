@@ -222,6 +222,115 @@ test("a folder chat's ask is answered in Needs you, and nothing there or in its 
   await page.context().close();
 });
 
+test("picks on a phone's question card are back after a reload, every row takes a finger, and only new answers go late", async ({ browser }) => {
+  const page = await open(browser);
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 14_000 });
+  await page.getByTestId("phone-tab-needs").tap();
+  const card = page.getByTestId("phone-need").getByTestId("card-interview");
+  await expect(card).toContainText("Answers you picked or finished typing go to the bot when time runs out.");
+  await card.getByRole("radio", { name: "Users" }).tap();
+  await card.getByRole("checkbox", { name: "Fixes" }).tap();
+  const saves = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save").length;
+  await expect.poll(saves).toBe(2);
+  for (const h of await card.locator(".iv-chip").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
+  await fits(page, "question card in Needs you");
+  await shot(page, "question-needs-mock");
+  await page.reload();
+  await page.getByTestId("phone-bot-kami").tap();
+  const again = page.locator(".thread").getByTestId("card-interview");
+  await expect(again.getByRole("radio", { name: "Users" })).toBeChecked();
+  await expect(again.getByRole("checkbox", { name: "Fixes" })).toBeChecked();
+  for (const h of await again.locator(".iv-chip").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
+  await shot(page, "question-chat-mock");
+  const late = page.getByRole("button", { name: "Answer anyway" });
+  await expect(late).toBeVisible({ timeout: 20_000 });
+  expect((await late.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expect(page.getByTestId("card-line")).toContainText("the bot got 2 of 3 answers");
+  expect(await saves()).toBe(2);
+  await late.tap();
+  const form = page.getByTestId("card-late-form");
+  for (const h of await form.locator(".iv-chip, .card-in").evaluateAll((all) => all.map((r) => r.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
+  // the button is drawn smaller than the area that takes the tap
+  expect(await form.locator(".card-btn").evaluate((el) => {
+    el.scrollIntoView({ block: "center" });
+    const r = el.getBoundingClientRect();
+    return [-21, 0, 21].every((dy) => el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2 + dy)));
+  })).toBe(true);
+  await shot(page, "question-late-mock");
+  await form.locator("input.card-in").last().fill("the beta");
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  await form.getByRole("button", { name: "Send as a message" }).tap();
+  await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.send").at(-1)?.params.text).toMatch(/^My answers to your questions:\n- .+\n  → the beta$/);
+  expect([...page.ops].filter((op) => !OPS.includes(op))).toEqual([]);
+  await page.context().close();
+});
+
+test("the phone's Back leaves an answer's text field: its text is kept, and the end takes no focus later", async ({ browser }) => {
+  const page = await open(browser);
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 9_000 });
+  await page.getByTestId("phone-bot-kami").tap();
+  await page.locator(".thread").getByTestId("card-interview").locator("input.card-in").last().fill("the beta");
+  await page.goBack();
+  await expect(page.getByTestId("phone")).toHaveAttribute("data-view", "home");
+  await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save").map((c: any) => c.params.answer)).toEqual(["the beta"]);
+  await page.getByTestId("phone-bot-kami").tap();
+  await expect(page.getByTestId("card-line")).toContainText("the bot got 1 of 3 answers", { timeout: 12_000 });
+  await expect(page.getByTestId("card-late-form")).toHaveCount(0);
+  await page.context().close();
+});
+
+for (const how of ["the link drops", "the bridge asks for the chat to be read again", "the person goes Back"])
+  test(`half-typed text on a phone does not replace the computer's newer answer when ${how}`, async ({ browser }) => {
+    const links: (() => void)[] = [];
+    const page = await open(browser);
+    await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+      ws.connectToServer();
+      links.push(() => void ws.close());
+    });
+    await page.reload();
+    await mock("mock.ask", { bot: "kami", kind: "interview" });
+    await page.getByTestId("phone-bot-kami").tap();
+    const card = page.locator(".thread").getByTestId("card-interview");
+    const field = card.locator("input.card-in").last();
+    await field.tap();
+    await page.keyboard.type("old words");
+    const ask = (await mock("mock.asked", { bot: "kami" })).asks.at(-1);
+    expect(await mock("clarify.save", { bot: "kami", request_id: ask.request_id, question_id: "q3", answer: "newer words", rev: 0 })).toEqual({ saved: true, rev: 1 });
+    const opened = (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.open").length;
+    if (how === "the link drops") {
+      links.forEach((f) => f());
+      await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.open").length, { timeout: 20_000 }).toBeGreaterThan(opened);
+    } else if (how === "the person goes Back") await page.goBack();
+    else {
+      await mock("mock.emit", { events: [{ event: "chat.resync", bot: "kami" }] });
+      await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.open").length).toBeGreaterThan(opened);
+      await page.waitForTimeout(1500);
+      expect((await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save")).toHaveLength(1);
+      await field.evaluate((e: HTMLElement) => e.blur());
+    }
+    await page.waitForTimeout(2000);
+    expect((await mock("mock.asked", { bot: "kami" })).asks.at(-1).answers).toEqual({ q3: "newer words" });
+    if (how === "the person goes Back") await page.getByTestId("phone-bot-kami").tap();
+    await expect(card.getByTestId("ask-saved")).toHaveText("Saved so far: Anything to leave out? → newer words", { timeout: 20_000 });
+    await expect(field).toHaveValue("old words");
+    await shot(page, "question-two-pages-mock");
+    await page.context().close();
+  });
+
+test("a pick the bridge refuses from a phone is said to be not saved", async ({ browser }) => {
+  const page = await open(browser, { slow: [], refuse: { "clarify.save": { ok: false, error: { code: "forbidden", message: "clarify.save is not available from a phone" } } } });
+  page.late.letGo();
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
+  await page.getByTestId("phone-tab-needs").tap();
+  const card = page.getByTestId("phone-need").getByTestId("card-interview");
+  await card.getByRole("radio", { name: "Users" }).tap();
+  await expect(card).toContainText("Some answers here are not saved. They go to the bot only when you press Submit.");
+  await expect(card).not.toContainText("go to the bot when time runs out");
+  await fits(page, "a pick that is not saved");
+  await shot(page, "question-not-saved-mock");
+  await page.context().close();
+});
+
 /** A slow link: the bridge's answers to these ops wait until let go, and `refuse` gives an op an answer of its own.
  *  `cut` drops it for good. */
 async function slow(page: Page, ops: string[], refuse: Record<string, object> = {}) {

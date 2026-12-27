@@ -3,7 +3,7 @@ import { clippedTitle } from "../ui/clippedTitle";
 // (`fold:<bot>:<thread>`). Same Chat parts as the main chat; only where the words go differs. The composer's bottom
 // bar holds the thread's own model control (chat/model/ModelPicker.slot.tsx with `thread`).
 import { useCallback, useEffect, useMemo } from "react";
-import { selectAsks, useStore, type MessageItem } from "../state/store";
+import { askingIn, useStore, type MessageItem } from "../state/store";
 import type { Bot } from "../lib/protocol";
 import { Timeline } from "../chat/parts/Timeline";
 import { Composer } from "../chat/parts/Composer";
@@ -102,7 +102,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           bot={as}
           voice={bot}
           running={!!chat?.turn}
-          asking={selectAsks(s).some((a) => a.bot === key && a.item.kind === "secure") ? "secure" : selectAsks(s).some((a) => a.bot === key)}
+          asking={askingIn(s, key)}
           // `$skill` and `/command` menus, as in the bot's main chat: they are the bot's, listed under its own name
           skills
           skillsOf={bot.name}
