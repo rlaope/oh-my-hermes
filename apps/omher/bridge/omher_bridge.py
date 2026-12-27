@@ -24014,11 +24014,17 @@ class Bridge:
             raise BridgeError("bad_request", "unknown password manager")
         key = (conn.name, p["name"])
         self._logins_locking.append(key)
+        done = False
         try:
-            await self._login_rpc(conn, "vault.lock", LOGIN_WRITE_TIMEOUT, name=p["name"])
-            # an unlock on its way may not have reached Hermes yet, and would open what was just locked: lock after it too
+            with contextlib.suppress(BridgeError):
+                await self._login_rpc(conn, "vault.lock", LOGIN_WRITE_TIMEOUT, name=p["name"])
+                done = True
+            # an unlock on its way may not have reached Hermes yet, and would open what was just locked: lock after it too.
+            # Also when the first call failed, as an unlock may have ended while it waited; the last one says what came of it
             if pending := self._logins_busy.get(key):
                 await asyncio.wait([pending])
+                done = False
+            if not done:
                 await self._login_rpc(conn, "vault.lock", LOGIN_WRITE_TIMEOUT, name=p["name"])
         finally:
             self._logins_locking.remove(key)

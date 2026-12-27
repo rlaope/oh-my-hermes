@@ -223,7 +223,8 @@ test("a Lock from another page during an unlock is not told as a wrong password"
   await expect(page.getByTestId("vl-unlock-go")).toHaveText("Unlocking…");
   await expect.poll(async () => (await asked("managers.unlock")).length).toBe(1);
   await mock("managers.lock", { bot, name: "onepassword" });
-  await expect(page.getByTestId("vl-said")).toContainText("Lock was pressed while this was being unlocked");
+  // it claims no state of its own: the Lock can still fail, and the line above comes from the fresh list
+  await expect(page.getByTestId("vl-said")).toHaveText("Lock was pressed while this was being unlocked, maybe on another page. That says nothing about the password you typed. The line above shows how it is now. The field was emptied.");
   await expect(page.getByTestId("vl-said")).not.toContainText("Check the master password");
   await expect(page.getByTestId("vl-master")).toBeFocused();
   await page.keyboard.type("made-up-master");

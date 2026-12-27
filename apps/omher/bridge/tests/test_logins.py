@@ -301,6 +301,48 @@ class Logins(unittest.IsolatedAsyncioTestCase):
         for refused, said in ((True, "refused"), (False, {})):
             self.assertEqual(await self.ask("managers.unlock", name="onepassword", password=MASTER), said)
 
+    async def test_a_lock_whose_own_call_fails_still_locks_after_the_unlock(self):
+        ask = {"name": "onepassword"}
+        # what the two Locks meet, whether Hermes refuses the unlock, whether it ends before the first Lock fails -> Lock says
+        for n, (locks, refused, ends_first, said) in enumerate((
+                ((TimeoutError(), {}), False, False, {}), ((TimeoutError(), {}), True, False, {}),
+                ((TimeoutError(), {}), False, True, {}), (({}, TimeoutError()), False, False, "timeout"),
+                ((TimeoutError(), OSError()), False, False, "unknown")), 1):
+            gate, sent, fail = asyncio.Event(), asyncio.Event(), asyncio.Event()
+            order, answers = [], iter(locks)
+
+            async def unlock(method, *, _timeout=None, **params):
+                await gate.wait()
+                order.append("unlock")
+                if refused:
+                    raise GatewayRPCError("nope", 5095)
+                return {}
+
+            async def rpc(method, *, _timeout=None, **params):
+                if method != "vault.lock":
+                    return self.client.answers[method]
+                order.append("lock")
+                sent.set()
+                await fail.wait()
+                answer = next(answers)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            self.own.rpc, self.client.rpc = unlock, rpc
+            first = asyncio.ensure_future(self.ask("managers.unlock", password=MASTER, **ask))
+            while self.bridge.gateway_factory.await_count < n:
+                await asyncio.sleep(0)
+            lock = asyncio.ensure_future(self.ask("managers.lock", **ask))
+            await sent.wait()
+            for step in (gate, fail) if ends_first else (fail, gate):
+                step.set()
+                for _ in range(20):
+                    await asyncio.sleep(0)
+            self.assertEqual(await first, "locked", n)
+            self.assertEqual(await lock, said, n)
+            self.assertEqual(order, ["lock", "unlock", "lock"], n)
+            self.assertEqual(self.bridge._logins_locking, [])
+
 
 if __name__ == "__main__":
     unittest.main()
