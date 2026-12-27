@@ -19974,7 +19974,7 @@ KEYS_WRITE_TIMEOUT = 60.0      # Hermes asks the provider for its models before 
 # addresses get this key) and of rule 127's probe (is this variable free). It reads the bot's config.yaml and the one an
 # administrator puts over it. A setting uses a variable when it is its name (key_env and the like, a list of what a program
 # may see), refers to it (${NAME}, $NAME), or is an address whose host Hermes derives the name from (api.deepseek.example:
-# DEEPSEEK_API_KEY; *.openai.azure.com: OPENAI_API_KEY). So does an address in a section with a provider's name (Hermes
+# DEEPSEEK_API_KEY; *.openai.azure.com: OPENAI_API_KEY). So does an address in a speech, voice, image or video section with a provider's name (Hermes
 # picks the key of tts.openai by that name) and one in a variable of `.env` with it (XAI_STT_BASE_URL). An OpenRouter
 # address of another host can get OPENAI_API_KEY. A variable of `.env` that refers to another one counts as that one, and a
 # row of the sign-in store can name a variable for another provider (`readers`).
@@ -20061,7 +20061,7 @@ def search(var, value="", skip=None, keys=False):
             out.append((hit, above, at, None))
     for _, who, found, at in nodes:
         if at[1:2] != ("mcp_servers",):
-            by_name = section(at[-1]) & names if len(at) > 2 else set()
+            by_name = section(at[-1]) & names if len(at) > 2 and at[1] in ("tts", "stt", "image_gen", "video_gen", "voice") else set()
             if by_name and who and not found:  # image_gen.openai.provider: the address of that entry
                 found = [x for _, w, more, _ in nodes if w == who for x in more]
             for x in found:
@@ -20069,7 +20069,8 @@ def search(var, value="", skip=None, keys=False):
                 if hit:
                     out.append((hit, None, at, whole(x)))
     for n, x in env.items():
-        if (n.endswith("BASE_URL") or n == "HF_ENDPOINT") and x:  # a custom endpoint can be named here only (CUSTOM_BASE_URL)
+        if (n.endswith("BASE_URL") or n == "HF_ENDPOINT") and x and n not in {c.base_url_env_var for c in keyed.values()}:
+            # a custom endpoint can be named here only (CUSTOM_BASE_URL); a provider's own variable is its address, read there
             also = {derived(x), {"OPENROUTER_BASE_URL": "OPENAI_API_KEY", "HF_ENDPOINT": "HF_TOKEN"}.get(n)}
             hit = {v for v in names if v in also or "_" + v.removesuffix("API_KEY") in "_" + n}
             if hit:

@@ -221,6 +221,7 @@ STUBS = {
             "deepseek": p("DeepSeek", ("DEEPSEEK_API_KEY",), "https://api.deepseek.com/v1", "DEEPSEEK_BASE_URL"),
             "anthropic": p("Anthropic", ("ANTHROPIC_API_KEY", "ANTHROPIC_TOKEN"), "https://api.anthropic.com"),
             "twin": p("Twin", ("TWIN_API_KEY", "ANTHROPIC_API_KEY"), "https://twin.example"),
+            "cn": p("CN", ("CN_API_KEY",), "https://cn.example", "DEEPSEEK_CN_BASE_URL"),
             "openai-api": p("OpenAI API", ("OPENAI_API_KEY",), "https://api.openai.com/v1", "OPENAI_BASE_URL")}
         _credential_profile = lambda pid: None
         def read_credential_pool(pid):
@@ -351,6 +352,13 @@ class Probe(unittest.TestCase):
             self.assertEqual(self.goes(config, env=f"DEEPSEEK_API_KEY={KEY}\n{env}"), ("default", [NEW], ""), config or env)
         self.assertEqual(self.goes(f"tts: {{openai: {{base_url: {NEW}}}}}\nmcp_servers: {{deepseek: {{url: {NEW}}}}}",
                                    env=f"DEEPSEEK_API_KEY={KEY}\nXAI_STT_BASE_URL={NEW}\nNOT_DEEPSEEKER_BASE_URL={NEW}"), ("default", [], ""))
+
+    def test_a_name_the_person_chose_is_no_provider(self):
+        for config, env in ((f"model_aliases: {{deepseek: {{provider: custom, base_url: {NEW}}}}}", ""), (f"model: {{aliases: {{deepseek: {{provider: custom, base_url: {NEW}}}}}}}", ""),
+                            ("", f"DEEPSEEK_CN_BASE_URL={NEW}")):  # the last is another provider's own address
+            self.assertEqual(self.goes(config, env=f"DEEPSEEK_API_KEY={KEY}\n{env}"), ("default", [], ""), config or env)
+        r = self.row("", env=f"DEEPSEEK_API_KEY={KEY}\nDEEPSEEK_BASE_URL={NEW}")
+        self.assertEqual(([x["origin"] for x in r["sites"]], r["also"], r["unclear"]), ([NEW], [], ""))
 
     def test_an_openai_key_goes_to_hosts_hermes_takes_for_openai(self):
         for config, more in (("model: {provider: custom, base_url: 'https://x.openai.azure.com/v1'}", ""), (f"model: {{provider: openrouter, base_url: {NEW}}}", ""),
