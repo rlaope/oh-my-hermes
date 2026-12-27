@@ -29,7 +29,7 @@ import sqlite3
 from typing import Any, Final
 
 from . import runtime_paths
-from .dag_run import report_name, session_dir
+from .dag_run import ended_badly, report_name, session_dir
 from .delegation_backend_mode import OMH_BACKEND, read_backend_mode
 from .delegation_ledger import current_children, has_own_stop, read_ledger, was_continued
 from .hermes_delegation import _conversation_session_ids
@@ -104,6 +104,7 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
         stops |= {(child["child_session_id"], child["stop"]["status"]) for child in children if has_own_stop(child)}
         unjoined = {(stop["child_session_id"], stop["status"]) for ledger in ledgers for stop in ledger["unjoined_stops"]}
         continued = {child["child_session_id"] for child in children if was_continued(child)}
+        cut_short = {child["child_session_id"] for child in children if ended_badly(child)}
         if {child["child_session_id"] for child in started} - seen:  # a child whose session is gone
             judged.append(({_UNKNOWN}, False, False))
         for segments, delegated in conversations:
@@ -121,7 +122,7 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
             reading = bool(asked & segments) and not delegated and tools <= _READS
             # An unjoined stop of a continued review may be of an earlier run.
             ends = stops if continued & segments else stops | unjoined
-            clean = (reading and bool(tools) and all(map(maker, models))
+            clean = (reading and bool(tools) and all(map(maker, models)) and not cut_short & segments
                      and {status for name, status in ends if name in segments} == {"completed"})
             judged.append((models, reading, clean))
     return judged

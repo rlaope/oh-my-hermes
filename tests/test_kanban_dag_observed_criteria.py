@@ -322,28 +322,36 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertIsNone(self._complete())
 
     def test_the_later_of_two_releases_receipts_counts(self) -> None:
-        """Mutation: read the shared file only without the node's own: a failure an older OMH saw afterwards is accepted."""
+        """Mutation: order the two files by their clocks, or read the shared one only without the node's own: what an
+        older OMH saw afterwards is not read. A new check settles it."""
         (self.repo / "test_fixture.py").write_text(PASSING, encoding="utf-8")
         self._define_observed(run="old", prose=False)
         handoff(self.home, "old", "build")
         call(action="settle", run="old", node="build", outcome="accepted")
-        self.assertTrue(self._run_evidence("python -m unittest test_fixture")["all_pass"])
+
+        def verdict() -> str:
+            record = dag_run.read_run(dag_run.record_path(self.home.omh, PARENT, "old"))
+            return kanban_dag_evidence.verify_observed_criteria(
+                record, next(item for item in record["nodes"] if item["id"] == "verify"), omh_home=self.home.omh, workspace=self.repo)[0]
+
+        def checked() -> str:
+            self.assertTrue(self._run_evidence("python -m unittest test_fixture")["all_pass"])
+            return verdict()
+
+        self.assertEqual(checked(), "")
         own, = (self.home.omh / "runtime" / kanban_dag_evidence.EVIDENCE_STORE_DIR).glob("*/old/*.json")
-        receipt = json.loads(own.read_text(encoding="utf-8"))
-        handoff(self.home, "old", "verify", text=f"CRITERION suite #{self._token('old')}: met - ran it")
+        receipt, shared = json.loads(own.read_text(encoding="utf-8")), own.with_name("suite.json")
         for changes, reason in (
-                ({"observed_at": "2999-01-01T00:00:00+00:00"}, "criteria_evidence_failed"),
-                ({}, "criteria_evidence_failed"),  # in the same second: nobody knows which came first
-                # Another node's later result, good or bad, took the place of whatever stood there for this one.
-                ({"observed_at": "2999-01-01T00:00:00+00:00", "node": "another"}, "criteria_evidence_stale"),
-                ({"observed_at": "2999-01-01T00:00:00+00:00", "node": "another", "status": "passed"}, "criteria_evidence_stale"),
-                ({"observed_at": "2000-01-01T00:00:00+00:00"}, None)):
+                ({"status": "failed"}, "criteria_evidence_failed"),
+                ({"status": "failed", "observed_at": "2000-01-01T00:00:00+00:00"}, "criteria_evidence_failed"),  # a clock set back
+                ({"status": "failed", "observed_at": "2999-01-01T00:00:00+00:00"}, "criteria_evidence_failed"),
+                # Another node's result, good or bad, took the place of whatever stood there for this one.
+                ({"status": "failed", "node": "another"}, "criteria_evidence_stale"),
+                ({"node": "another"}, "criteria_evidence_stale"),
+                ({"status": "?"}, "criteria_evidence_missing")):  # one nobody can read
             with self.subTest(changes=changes):
-                own.with_name("suite.json").write_text(json.dumps({**receipt, "status": "failed", **changes}), encoding="utf-8")
-                record = dag_run.read_run(dag_run.record_path(self.home.omh, PARENT, "old"))
-                verdict = kanban_dag_evidence.verify_observed_criteria(
-                    record, next(item for item in record["nodes"] if item["id"] == "verify"), omh_home=self.home.omh, workspace=self.repo)
-                self.assertEqual(verdict[0], reason or "", verdict)
+                shared.write_text(json.dumps({**receipt, **changes}), encoding="utf-8")
+                self.assertEqual((verdict(), checked()), (reason, ""))
 
     def test_prose_only_criteria_remain_supported_for_subjective_work(self) -> None:
         res = call(

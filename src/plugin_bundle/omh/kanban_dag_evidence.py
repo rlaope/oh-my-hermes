@@ -275,6 +275,15 @@ def read_observed_receipt(path: Path | None) -> dict[str, Any] | None:
     return parsed
 
 
+def _mark(path: Path) -> str:
+    """Which bytes are there; "" when none can be read."""
+    try:
+        with path.open("rb") as handle:
+            return hashlib.sha256(handle.read(_MAX_RECEIPT_BYTES + 1)).hexdigest()
+    except OSError:
+        return ""
+
+
 def record_observed_receipt(
     omh_home: str | Path,
     *,
@@ -319,6 +328,7 @@ def record_observed_receipt(
         "source": source,
         "exit_code": exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else None,
         "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "replaces": _mark(path.with_name(f"{criterion}.json")),
     }
     _write_json_atomic(path, receipt)
     return receipt
@@ -529,11 +539,10 @@ def verify_observed_criteria(
         wanted_check = normalize_check_id(item["check"])
         path = receipt_path(omh_home, dispatch, run_id, node_id, cid)
         shared = path.with_name(f"{cid}.json")  # up to 7.0.0 one file for all nodes of a run; such an OMH may still write it
-        receipt, old = read_observed_receipt(path), read_observed_receipt(shared)
-        if _receipt_absent(path):
-            path, receipt = shared, old
-        elif receipt and old:  # whoever wrote it last there may have written over a failure of this node
-            receipt = max(old, receipt, key=lambda item: (str(item.get("observed_at")), item["status"] != "passed"))
+        receipt = read_observed_receipt(path)
+        # One written there since then is later, whatever the clocks say, and may stand where this node's failure stood.
+        if _receipt_absent(path) or receipt and not _receipt_absent(shared) and (_mark(shared) or None) != receipt.get("replaces"):
+            path, receipt = shared, read_observed_receipt(shared)
         if receipt is None:
             reused = record.get("kanban_dispatch") and _receipt_absent(path) and _matching_lifecycle_receipt(
                 omh_home,
