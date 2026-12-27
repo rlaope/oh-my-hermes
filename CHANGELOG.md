@@ -24,8 +24,13 @@ All notable changes will be documented here.
   site's login, a one-time code, a password manager's master password, a skill's key or
   the sudo password, a card in the chat takes it. Before, omher could not ask you, so the
   bot was told no. What you type goes to Hermes once, and omher keeps no copy.
-  - A phone can take a login and a one-time code. The other three are for the computer.
-    A bot on another computer still cannot ask you.
+  - On a phone you can type a site login or a one-time code only when the phone reaches
+    omher over Tailscale. A phone that comes through Cloudflare cannot: Cloudflare could
+    read what you type, so the card sends you to the computer. The other three are always
+    for the computer.
+  - Over Tailscale a notification can tell your phone that a bot waits for a login or a
+    code while no page is open. It names no site. The bot waits at most three minutes.
+  - A bot on another computer still cannot ask you.
   - A login card shows the address of the site. A shown password hides again when you
     leave the field or the window.
   - A question card that seems to ask for a password or key tells you not to type it there.
@@ -35,6 +40,15 @@ All notable changes will be documented here.
 - **omher asks before it changes your Discord bot.** It uploaded the Star Codex emoji and
   changed the bot's `config.yaml` on its own when the bot connected. Now it does so only
   when you press Sync now in Settings › Memory, and keeps the file's line endings.
+- **omher no longer takes you away from what you opened.**
+  - Settings, a page, a room or another bot opened while omher is still starting stays
+    open; the last chat no longer takes its place.
+  - A new thread that could not start, a Stop that failed or a restored checkpoint no
+    longer takes you out of Settings or another page you opened meanwhile.
+- **omher keeps typed words with the right bot.** When the computer of the open bot was
+  removed or not yet connected again, the first bot in the list took its place, and what
+  you typed next could go to it. Now the chat stays, or closes and says why, and your
+  words stay with their bot. You can also type in a new thread while it is being made.
 - **omher keeps your place through a lost connection or a slow bot.**
   - When Hermes drops part of a running answer, omher reads the chat again. Before, the
     bot could look busy for ever and later messages did not appear.
@@ -56,6 +70,10 @@ All notable changes will be documented here.
   - Download on a file in a Room works in the macOS app; it opens the Save dialog.
   - An answer that arrives while Settings, Tasks or another page covers the chat now
     counts as unread.
+  - When restoring a checkpoint also undoes the newest turn, that turn now leaves the chat
+    too.
+  - A notification and the Needs-you list name the bot, never the internal name of a chat.
+  - With more than one omher page open, an account at its limit is switched once, not twice.
   - The Diff tab counts changed lines that start with `++` or `--`.
   - On Windows, omher finds coding agents that npm installed as `.cmd` files.
   - Worktrees are checked and removed in the repository they belong to.
@@ -88,10 +106,16 @@ All notable changes will be documented here.
   - Notifications no longer tell of account quotas or of a terminal that waits.
   - The page can use only what one list in omher names. "Always allow", `/yolo`,
     `/persistent` and a shell check in `/goal` are refused from there.
+  - A phone you already use with omher loses all of this too once you update.
+  - In a thread, a long title ends in "..." and leaves room for the bot's name, and the
+    buttons under an answer stay clear of the next one.
+  - With the Cloudflare Access check off (`OMHER_ACCESS=off`), which Tailscale needs today,
+    everyone who can open the address can use your bots. The server now says so when it
+    starts. Use it only in a Tailscale network of your own, and never with Funnel.
 - **omher shows every connection on one page.** Settings › Connections lists the
   messengers, apps, model providers, GitHub and GitLab accounts, password managers and
-  plugin keys your bots use, with what needs you first. It only reads: it starts no bot
-  and unlocks nothing, and what it cannot tell it calls "Not checked". The page is not
+  plugin keys your bots use, with what needs you first. The list only reads: it starts no
+  bot and unlocks nothing, and what it cannot tell it calls "Not checked". The page is not
   on a phone yet. Accounts now also marks a sign-in that Hermes 1.0.6 calls "signed out".
 - **omher no longer says "Not sent" about a message Hermes has.** When the link dropped
   after a message went out, omher showed it twice, once as not sent, and "Send again"
