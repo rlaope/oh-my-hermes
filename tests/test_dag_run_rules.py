@@ -23,7 +23,8 @@ load_local_package()
 from _delegation_state import PARENT, dispatched, homes, start, stop  # noqa: E402
 from omh.plugin_bundle.omh import dag_run, desktop_runs  # noqa: E402
 from omh.plugin_bundle.omh.delegation_graph import closing_usage  # noqa: E402
-from omh.plugin_bundle.omh.delegation_ledger import ledger_key, observe_delegate_call, read_ledger  # noqa: E402
+from omh.plugin_bundle.omh.delegation_ledger import (  # noqa: E402
+    RESULT_JSON_LIMIT, ledger_key, observe_delegate_call, observe_subagent_stop, read_ledger)
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.tui.dag_evidence import read_step_evidence  # noqa: E402
@@ -983,13 +984,13 @@ class ContinuedHelperTests(unittest.TestCase):
 
     LATER = "20261020_160000_later"
 
-    def _continued(self, home, mode: str, moment: float, rotated: str = "") -> str:
+    def _continued(self, home, mode: str, moment: float, rotated: str = "", role: str = "") -> str:
         """`api` ran and was continued 100 seconds later, by a call that still runs. Returns the parent's session."""
         slots_table(home)
         for column in ("result_json TEXT", "completed_at REAL"):
             home.execute(f"ALTER TABLE async_delegations ADD COLUMN {column}")
         home.session(PARENT, "claude-opus-5-5")
-        call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("ui", depends_on=("api",))])
+        call(action="define", run="feat", nodes=[node("api", scope=() if role else ("a.py",), role=role), node("ui", depends_on=("api",))])
         handoff(home, "feat", "api", "half of it")
         start(home, "child-a", "sa-a", "Node api [dag:feat/api]", now=moment)
         dispatched(home, ["sa-a", "sa-sibling"], now=moment)
@@ -1064,6 +1065,18 @@ class ContinuedHelperTests(unittest.TestCase):
                     stop(home, "child-a", parent=parent, duration_ms=90_000, now=moment + 131)
                     refused = self._settle(parent, moment + 132)
                     self.assertEqual((refused["status"], refused.get("reason")), ("refused", reason), refused)
+
+    def test_a_result_too_large_to_read_does_not_hide_that_the_check_never_ran(self) -> None:
+        """Mutation: let the call's `completed` stand over the helper's own notice, which names what it ran."""
+        moment = time.time()
+        for used, reason in (("read_file", "verify_never_ran"), ("terminal", None)):
+            with self.subTest(used=used), homes() as home:
+                parent = self._continued(home, "background", moment, role="verify")
+                home.execute("UPDATE async_delegations SET state = 'completed', completed_at = ?, result_json = ? WHERE delegation_id = 'deleg-9'",
+                             (moment + 130, json.dumps({"results": [{"task_index": 0, "status": "completed", "summary": "x" * RESULT_JSON_LIMIT}]})))
+                observe_subagent_stop({"parent_session_id": parent, "parent_turn_id": "turn-9", "child_session_id": "child-a", "child_status": "completed",
+                                       "duration_ms": 30_000, "tool_call_history": [{"tool": used}, {"tool": "write_file"}], **home.hooks()}, now=moment + 130)
+                self.assertEqual(self._settle(parent, moment + 131).get("reason"), reason)
 
     def test_a_continued_helper_whose_result_never_comes_can_be_settled_from_the_chat(self) -> None:
         """Hermes pruned the row, could not write it, or the result was no JSON: a stop is the way out."""
