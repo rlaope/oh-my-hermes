@@ -172,8 +172,8 @@ def _chat(home: Path, session: str) -> tuple[str, str, str] | None:
     return (platform, chat, thread) if free and chat and not host.in_delegated_child() and not host.fork_origin() else None
 
 
-def _repositories(home: Path, profile: str, words: str = "", supplied: str | None = None) -> handover_repository.Project | None:
-    return _safe(handover_repository.current, home, profile, _safe(runtime_paths.runtime_cwd), words, supplied, failed=handover_repository.UNAVAILABLE)
+def _repositories(home: Path, profile: str, words: str = "", supplied: str | None = None, *, discover: bool = False) -> handover_repository.Project | None:
+    return _safe(handover_repository.current, home, profile, _safe(runtime_paths.runtime_cwd), words, supplied, discover, failed=handover_repository.UNAVAILABLE)
 
 
 def _hand_over(home: Path, repositories: handover_repository.Project | None = None) -> str:
@@ -346,7 +346,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     profile = profile or current_profile_name("default")
     origin = turn_origin()
     persons, order, words, bot = _who(kwargs, chat[0], origin)
-    repositories = _repositories(home, profile, words if persons and not order else "")
+    repositories = _repositories(home, profile, words if persons and not order else "", discover=True)
     turn = _Turn(chat, key, person, profile, home, _hand_over(home, repositories), origin, repositories=repositories)
     turn.persons, turn.bot = persons, bot
     if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
@@ -670,12 +670,16 @@ def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str
             "Something failed on the way, so the card may be new already. Look at it with kanban_show and tell the person what is true."))
     folder, changed = args.get("workspace_path"), {"body": card} if reply else {}
     project = turn.repositories
+    if not project and ("project" in args or "project_id" in args):
+        return _refuse("No card created. Ask which registered project the person wants before filing.")
     if project:
         if turn.replies:
             return _refuse("One task per request. Check the first card instead of filing another.")
         if project != _repositories(turn.home, turn.profile, turn.words, args.get("project")) or not (root := _safe(project.select, turn.words, args, card)):
             return _refuse("No card created. Confirm one registered repository for the whole job. If unclear or several need changes, "
                            "ask the person to narrow the scope; never default to the primary or file a partial task.")
+        # The scope citation is for this turn only, not worker instructions.
+        card = changed["body"] = card.partition("\n")[2]
         folder = changed["workspace_path"] = str(root)
         changed["project"] = project.identity
         if project.board:

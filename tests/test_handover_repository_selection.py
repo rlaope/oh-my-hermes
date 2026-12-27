@@ -33,11 +33,11 @@ class RepositorySelectionTests(unittest.TestCase):
             _init_repo(root)
         _commit_file(self.second, "invoice.py", "RATE = 1", "invoices")
         self.words = "Fix the tax calculation on printed invoices."
-        self.args = dict(workspace_kind="worktree", assignee="default", body="Reply: Fixing it.\nRepository: invoice.py\n" + CARD)
-
+        self.args = dict(workspace_kind="worktree", assignee="default", project="p_shop",
+                         body='Reply: Fixing it.\nScope: ["one", "tax calculation", "unused", "owner"]\nRepository: invoice.py\n' + CARD)
         self.project = chat.handover_repository.Project("p_shop", "shop", (self.first, self.second))
 
-    def choose(self, *, words=None, evidence="invoice.py", **args):
+    def choose(self, *, words=None, evidence="invoice.py", scope=None, **args):
         turn = chat._Turn(
             ("local", "", ""),
             "",
@@ -52,6 +52,8 @@ class RepositorySelectionTests(unittest.TestCase):
             narrowed=True,
         )
         data = {**self.args, "body": self.args["body"].replace("invoice.py", evidence), **args}
+        if scope is not None:
+            data["body"] = data["body"].replace('["one", "tax calculation", "unused", "owner"]', json.dumps(scope))
         with patch.dict(chat._turns, {"turn": turn}), patch.object(chat, "_repositories", return_value=self.project):
             return chat.before_tool(dict(turn_id="turn", tool_name="kanban_create"), data)
 
@@ -67,9 +69,19 @@ class RepositorySelectionTests(unittest.TestCase):
             self.assertEqual(result["args"]["board"], "shop")
             self.assertEqual(result["args"]["workspace_path"], str(self.second))
 
+    def test_fix_and_regression_share_one_repository(self):
+        words = "청구서 세율 오류를 수정하고 회귀 테스트를 추가해 주세요."
+        with patch.object(chat.chat_card, "already_passes", return_value="") as check:
+            result = self.choose(words=words, body='Reply: Fixing it.\nScope: ["one", "청구서 세율", "unused", "owner"]\nRepository: invoice.py\n' + CARD)
+            self.assertEqual(result["action"], "modify", result)
+            self.assertEqual(check.call_args.args[1], str(self.second))
+            self.assertNotIn("Scope:", result["args"]["body"])
+
     def test_named_primary_and_secondary(self):
         for root in self.project.roots:
-            result = self.choose(words=f"Change {root.name} only", evidence="named", workspace_kind="dir", workspace_path=str(root))
+            roles = ["target" if item == root else "unused" for item in self.project.roots]
+            result = self.choose(words=f"Change {root.name} only", scope=["one", f"Change {root.name}", *roles],
+                                 evidence="named", workspace_kind="dir", workspace_path=str(root))
             self.assertEqual(result["args"]["workspace_path"], str(root))
 
     def test_no_fallback_or_partial_card_before_checks(self):
@@ -77,6 +89,11 @@ class RepositorySelectionTests(unittest.TestCase):
             for args in (
                 dict(evidence="app.py"),
                 dict(evidence="missing"),
+                dict(body="Repository: invoice.py\n" + CARD),
+                dict(evidence="invoice.py\nScope: []"),
+                dict(evidence="invoice.py\n  repository: app.py"),
+                dict(evidence=str(self.second / "invoice.py")),
+                dict(project=None),
                 dict(evidence="../nova/invoice.py"),
                 dict(evidence="invoice.py\nRepository: app.py"),
                 dict(words="Change atlas and nova", evidence="named"),
@@ -96,16 +113,17 @@ class RepositorySelectionTests(unittest.TestCase):
             baseline.assert_not_called()
 
     def test_change_scope_is_not_a_mention(self):
-        for words in (
-            "atlas는 참고만 하고 nova에서만 변경해 주세요",
-            "atlas를 제외하고 nova만 수정해",
-            "atlas 말고 nova를 고쳐줘",
-            "atlas와 비교해서 nova에서 수정해주세요",
-            "‘atlas 수정’이라는 문구를 nova에서만 변경해",
-            "nova만 수정하고 atlas는 건드리지 마",
+        for words, phrase in (
+            ("atlas는 참고만 하고 nova에서만 변경해 주세요", "nova에서만 변경해"),
+            ("atlas를 제외하고 nova만 수정해", "nova만 수정해"),
+            ("atlas 말고 nova를 고쳐줘", "nova를 고쳐줘"),
+            ("atlas와 비교해서 nova에서 수정해주세요", "nova에서 수정"),
+            ("‘atlas 수정’이라는 문구를 nova에서만 변경해", "nova에서만 변경해"),
+            ("nova만 수정하고 atlas는 건드리지 마", "nova만 수정"),
         ):
             with self.subTest(words=words):
-                self.assertEqual(self.choose(words=words, evidence="named")["args"]["workspace_path"], str(self.second))
+                result = self.choose(words=words, evidence="named", scope=["one", phrase, "context", "target"])
+                self.assertEqual(result["args"]["workspace_path"], str(self.second))
 
     def test_invalid_scope_blocks_even_unique_file(self):
         with patch.object(chat.chat_card, "already_passes", return_value="") as check, patch.object(chat, "_baseline") as baseline:
@@ -128,6 +146,55 @@ class RepositorySelectionTests(unittest.TestCase):
                         self.assertEqual(result["action"], "block")
             check.assert_not_called()
             baseline.assert_not_called()
+
+    def test_exclusion_beats_unique_file_and_multiple_is_not_one(self):
+        with patch.object(chat.chat_card, "already_passes") as check, patch.object(chat, "_baseline") as baseline:
+            for words, decision in (
+                ("Do not touch nova. Fix the tax calculation.", ["one", "tax calculation", "unused", "context"]),
+                ("Never change nova. Fix the tax calculation.", ["one", "nova", "unused", "target"]),
+                ("nova에는 손대지 말고 세율 오류를 고쳐줘", ["one", "세율 오류", "unused", "owner"]),
+                ("No cambies nova; cambia atlas", ["one", "cambia atlas", "target", "context"]),
+                ("Fix atlas and add tests in nova", ["one", "Fix atlas", "target", "target"]),
+                ("Fix the tax calculation and change the display", ["multiple", "tax calculation", "unused", "owner"]),
+                ("Fix it", ["unsure", "Fix it", "unused", "owner"]),
+                ("Edit /outside/nova", ["one", "nova", "unused", "target"]),
+            ):
+                for evidence in ("named", "invoice.py"):
+                    result = self.choose(words=words, scope=decision, workspace_path=str(self.second), evidence=evidence)
+                    self.assertEqual(result["action"], "block", words)
+                    self.assertIn("ask", result["message"])
+            check.assert_not_called()
+            baseline.assert_not_called()
+
+    def test_scope_and_evidence_must_agree(self):
+        words = "Ne modifiez pas nova. Corrigez la taxe dans atlas."
+        scope = ["one", "Corrigez la taxe dans atlas", "target", "context"]
+        with patch.object(chat.chat_card, "already_passes", return_value="") as check, patch.object(chat, "_baseline") as baseline:
+            for bad in (scope, ["one", "nova", "context", "context"], ["one", "taxe", "unused", "owner"],
+                        ["one", "nova", "target", "target"], ["one", "atlas", "target", "unused"],
+                        ["one", "nova", "target", "context"], ["one", "fake atlas", "target", "context"],
+                        ["multiple", "nova", "context", "target"], ["unsure", "nova", "context", "target"], [], ["one", "nova", "target"]):
+                for evidence in ("invoice.py", "named"):
+                    with self.subTest(bad=bad, evidence=evidence):
+                        result = self.choose(words=words, scope=bad, evidence=evidence, workspace_path=str(self.second))
+                        self.assertEqual(result["action"], "block")
+            for evidence in ("invoice.py", "named"):
+                self.assertEqual(self.choose(words=words, scope=scope, evidence=evidence)["action"],
+                                 "modify" if evidence == "named" else "block")
+            self.assertEqual(check.call_count, 1)
+            self.assertEqual(check.call_args.args[1], str(self.first))
+            baseline.assert_not_called()
+
+    def test_tool_name_is_not_a_target(self):
+        docker = self.home / "docker"
+        _init_repo(docker)
+        self.project = chat.handover_repository.Project("p_shop", "shop", (docker, self.second))
+        words = "Usa docker para verificar el impuesto."
+        scope = ["one", "impuesto", "context", "owner"]
+        self.assertEqual(self.choose(words=words, scope=scope, evidence="named")["action"], "block")
+        self.assertEqual(self.choose(words=words, scope=scope)["args"]["workspace_path"], str(self.second))
+        explicit = self.choose(words="修正対象: docker リポジトリ", scope=["one", "docker リポジトリ", "target", "unused"], evidence="named")
+        self.assertEqual(explicit["args"]["workspace_path"], str(docker))
 
     def test_stale_and_untracked_evidence(self):
         (self.second / "local.py").write_text("local", encoding="utf-8")
@@ -157,6 +224,7 @@ class RepositorySelectionTests(unittest.TestCase):
         project = SimpleNamespace(id="p_shop", slug="shop", board_slug="default", archived=False,
                                   folders=[SimpleNamespace(path=str(root)) for root in self.project.roots])
         projects = SimpleNamespace(
+            list_projects=lambda conn, profile, include_archived: [project],
             shared_projects_root=lambda home: (home, "default"),
             project_for_path=lambda conn, path, profile: project if Path(path) in self.project.roots else None,
             get_project=lambda conn, key, profile: project if profile == "default" and key in ("shop", "p_shop") else None,
@@ -169,13 +237,14 @@ class RepositorySelectionTests(unittest.TestCase):
             host.open("shop 프로젝트에서 청구서 세율 계산을 수정해 주세요.")
             tools = host.request([{"name": "kanban_create"}])
             self.assertIn(json.dumps([str(self.first), str(self.second)]), tools[0]["description"])
-            result = host.before("kanban_create", {**self.args, "project": "shop"})
+            result = host.before("kanban_create", {**self.args, "project": "shop", "body": self.args["body"].replace("tax calculation", "청구서 세율")})
             self.assertEqual(result["args"]["project"], project.id)
             self.assertEqual(result["args"]["workspace_path"], str(self.second))
             self.assertEqual(check.call_args.args[1], str(self.second))
 
     def test_native_explicit_project_outside_cwd(self):
         self.words = "shop 프로젝트에서 청구서 세율 계산을 수정해 주세요."
+        self.args["body"] = self.args["body"].replace("tax calculation", "청구서 세율")
         self.exercise_project(explicit=True)
 
     def exercise_project(self, explicit):
@@ -256,16 +325,19 @@ from unittest.mock import patch
 with patch.object(db, 'read_board_metadata', return_value={'project_id': 'other'}):
     assert not chat._repositories(home, 'default').roots
 assert not chat._repositories(home, 'foreign').roots
-assert chat._repositories(home, 'default', f'{pid} 프로젝트에서 수정') == scope
-assert chat._repositories(home, 'default', 'Hermes 프로젝트 shop에서 수정') == scope
+assert chat._repositories(home, 'default', f'{pid} 프로젝트에서 수정', pid) == scope
+assert chat._repositories(home, 'default', 'Hermes 프로젝트 shop에서 수정', 'shop') == scope
 for request in ('private 프로젝트에서 수정', 'missing 프로젝트에서 수정', 'shop 프로젝트와 other 프로젝트에서 수정',
                 'shop 프로젝트와 other 프로젝트를 수정', '“shop 프로젝트에서 수정”이라는 인용', 'shop 프로젝트 말고 other 프로젝트', 'shop 프로젝트는 참고만 해'):
     assert not chat._repositories(home, 'default', request).roots, request
 with patch.object(db, 'read_board_metadata', return_value={'project_profile': 'foreign', 'project_id': pid}):
     assert not chat._repositories(home, 'default').roots
+for key in ('private', 'missing'):
+    assert not chat._repositories(home, 'default', key, key).roots
+assert not chat._repositories(home, 'default', 'shop other', 'shop', discover=True).roots
 assert chat._repositories(home / 'profiles' / 'foreign', 'foreign') is None
 for foreign in ('other', 'private', 'fake'):
-    assert not scope.select('Change ' + foreign, dict(workspace_kind='dir', workspace_path=str(home.parent / foreign)), 'Repository: named')
+    assert not scope.select('Change ' + foreign, dict(project=pid, workspace_kind='dir', workspace_path=str(home.parent / foreign)), 'Repository: named')
 from hermes_cli import plugin_session
 from gateway import session_context
 explicit = sys.argv[4] == '1'
@@ -283,7 +355,7 @@ with patch.object(plugin_session, 'session_source', return_value='tui'), patch.o
     offered = chat._narrow({'tools': [tool]}, turn)['tools'][0]
     assert 'project' in offered['parameters']['properties']
     assert json.dumps([str(first), str(second)]) in offered['description']
-args = dict(title='invoice', body=sys.argv[2], assignee='default', workspace_kind=sys.argv[3])
+args = dict(title='invoice', project=pid, body=sys.argv[2], assignee='default', workspace_kind=sys.argv[3])
 if explicit:
     args['project'] = 'SHOP' if sys.argv[3] == 'worktree' else pid
 with patch.object(chat.chat_card, 'already_passes') as check, patch.object(chat, '_baseline') as baseline:
