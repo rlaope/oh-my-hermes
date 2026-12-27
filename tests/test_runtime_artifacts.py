@@ -2170,6 +2170,7 @@ class RunWriterTests(unittest.TestCase):
     def test_a_not_observed_line_in_the_journal_keeps_what_the_files_show(self) -> None:
         run_id = self._verified()
         self.assertEqual([self._pass(run_id, "ci"), *self._merge(run_id)], [0, 0, 0])
+        self.paths.runtime_journal_events_path.unlink()  # so each line below is the first one about its step
         before = show_run(self.paths, run_id)["lifecycle"]
         self._observe(run_id, "merge:not_observed", "verification:not_observed")
         after = show_run(self.paths, run_id)["lifecycle"]
