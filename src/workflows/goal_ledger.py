@@ -411,7 +411,9 @@ def create_goal_ledger(
     goal_id: str | None = None,
     objective_summary: str | None = None,
     linked_runtime_runs: Iterable[str] | None = None,
+    outcome: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Make a goal once: the same call again returns the stored goal (`outcome["replayed"]`), another one is refused."""
     if not objective.strip():
         raise ValueError("objective is required")
     goal_id = _storage_id(goal_id or new_goal_id(objective), "goal_id")
@@ -433,14 +435,27 @@ def create_goal_ledger(
         "quality_gates": [],
         "linked_runtime_runs": _linked_runtime_runs(linked_runtime_runs),
     }
-    validation = validate_goal_ledger(goal)
-    if not validation["ok"]:
-        raise ValueError("; ".join(validation["errors"]))
+    _raise_goal_validation_errors(goal)
     ensure_dir(_goal_dir(paths, goal_id), private=True)
     ensure_dir(_goal_dir(paths, goal_id) / "evidence", private=True)
-    return _guarded_goal_update(
-        paths, goal_id, lambda current: dict(goal), operation="create_goal_ledger", default={}
-    )[0]
+    given = {criterion["id"] for criterion in goal["acceptance_criteria"]}
+
+    def made_from(record: dict[str, Any]) -> list[Any]:
+        # Never the progress. A loop may have added AC-SLOP since.
+        return [record.get(key) for key in ("objective_hash", "objective_summary", "source")] + [
+            (item["id"], item["summary"], item["required"]) for item in record["acceptance_criteria"]
+            if item["id"] in given or item["id"] != SLOP_CLEANUP_CRITERION_ID
+        ]
+
+    def mutate(current: dict[str, Any]) -> dict[str, Any] | None:
+        if current:
+            _raise_goal_validation_errors(current)
+            if made_from(current) != made_from(goal) or not set(goal["linked_runtime_runs"]) <= set(current["linked_runtime_runs"]):
+                raise ValueError(f"goal {goal_id} exists and was made from other inputs; it stays as it is, use another goal id")
+        _record_goal_outcome(outcome, current or goal, replayed=bool(current), applied=True)
+        return None if current else goal
+
+    return _guarded_goal_update(paths, goal_id, mutate, operation="create_goal_ledger", default={})[0]
 
 
 def read_goal_ledger(paths: OmhPaths, goal_id: str) -> dict[str, Any]:

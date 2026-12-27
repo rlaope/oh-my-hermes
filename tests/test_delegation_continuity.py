@@ -16,6 +16,9 @@ reconciliation, and the awareness guardrail text.
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -50,6 +53,27 @@ from omh.plugin_bundle.omh.awareness import (  # noqa: E402
 from omh.coding.pi_family_interop import RUNTIME_HOME
 
 _MESSAGE = "fix the broken login flow in src/auth.py and add a regression test"
+
+
+# A delegation that has seen no goal yet and stops right before it makes one, until the other has ended or for one second.
+_HELD_DELEGATION = """
+import json, sys, time
+from pathlib import Path
+from _local_package import load_local_package
+load_local_package()
+from omh.commands import coding
+from omh.paths import resolve_paths
+root, block = Path(sys.argv[1]), json.loads(sys.argv[2])
+create = coding.create_goal_ledger
+def held(*args, **kwargs):
+    print("held", flush=True)
+    end = time.monotonic() + 1
+    while not (root / "ended").exists() and time.monotonic() < end:
+        time.sleep(0.01)
+    return create(*args, **kwargs)
+coding.create_goal_ledger = held
+print(json.dumps(coding._record_delegation_continuity(resolve_paths(root / ".omh", root / ".hermes"), {"delegation_continuity": block})))
+"""
 
 
 def _merge_payload() -> dict[str, object]:
@@ -125,6 +149,23 @@ class LedgerCreationTests(unittest.TestCase):
             # recreate (and reset) the ledger.
             goal = read_goal_ledger(paths, first["goal_id"])
             self.assertTrue(any(c["summary"] == "made progress" for c in goal["checkpoints"]))
+
+    def test_two_delegations_at_once_make_one_goal_and_keep_its_run(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            payload = _merge_payload()
+            with subprocess.Popen(
+                [sys.executable, "-B", "-c", _HELD_DELEGATION, tmp, json.dumps(payload["delegation_continuity"])],
+                cwd=Path(__file__).parent, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+            ) as other:
+                self.assertEqual(other.stdout.readline().strip(), "held")
+                record = payload["delegation_continuity_record"] = _record_delegation_continuity(paths, payload)
+                _link_delegation_continuity_run(paths, payload, "run-abc")
+                (Path(tmp) / "ended").touch()
+                records = [record, json.loads(other.communicate(timeout=60)[0])]
+            self.assertEqual(read_goal_ledger(paths, record["goal_id"])["linked_runtime_runs"], ["run-abc"])
+            self.assertEqual([item["recorded"] for item in records], [True, True])
+            self.assertEqual(sorted((item["created"], item["linked"]) for item in records), [(False, True), (True, False)])
 
     def test_a_linked_run_is_an_in_progress_checkpoint_not_a_completion(self) -> None:
         with TemporaryDirectory() as tmp:

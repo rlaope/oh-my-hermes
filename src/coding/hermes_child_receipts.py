@@ -22,7 +22,7 @@ from .hermes_child_evaluation import (
     seal_evaluation_binding,
 )
 from .routing_observation import validate_routing_observation
-from ..system.local_store import atomic_write_json
+from ..system.local_store import locked_json_update
 from ..system.metadata_safety import require_opaque_metadata_ref
 from ..system.secure_regular_file import (
     SecureFileError,
@@ -223,8 +223,14 @@ def write_signed_observation(
         raise ReceiptVerificationError("Hermes child observation is invalid")
     key = load_or_create_observation_key(run_dir.parent)
     signature = hmac.new(key, canonical_observation(payload), hashlib.sha256).hexdigest()
+
+    def signed(stored: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        if claim == "prepared" and stored.get("claim") == "observed":
+            raise ReceiptVerificationError(f"Hermes child run {run_dir.name} has started; its record stays, prepare another run id")
+        return {**payload, "hmac_sha256": signature}
+
     # One file, so no reader and no crash can pair a record with another record's signature.
-    atomic_write_json(run_dir / "observation.json", {**payload, "hmac_sha256": signature}, private=True)
+    locked_json_update(run_dir / "observation.json", signed, private=True)
     return payload
 
 

@@ -845,6 +845,44 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
         assert blocked is not None
         self.assertIn("missing_receipt", blocked["message"])
 
+    def test_a_look_that_ran_no_check_leaves_the_passed_receipt(self) -> None:
+        tid = "t_6666dddd"
+        wt = self._compiled_task_without_create_hook(tid)
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        passed = verify_kanban_task(**task)
+        self.assertTrue(passed["ok"])
+        self._exec("UPDATE tasks SET status = 'done', current_run_id = NULL WHERE id = ?", (tid,))
+        self._exec("UPDATE task_runs SET status = 'completed', outcome = 'completed' WHERE task_id = ?", (tid,))
+        stray = wt / "stray.txt"
+        stray.touch()
+        dirty = verify_kanban_task(**task)
+        self.assertEqual((dirty["ok"], dirty["dirty"], dirty["refusal_reason"]), (False, True, "dirty_worktree"))
+        self.assertEqual(kanban_lifecycle.load_task_receipt(**task), passed)
+        stray.unlink()
+        with mock.patch.object(kanban_lifecycle, "_check_parent_lineage", return_value=(False, "parent_lineage_missing:t_1:abc", {})):
+            self.assertEqual(verify_kanban_task(**task)["refusal_reason"], "parent_lineage_missing:t_1:abc")
+        self.assertEqual(kanban_lifecycle.load_task_receipt(**task), passed)
+        (row,) = read_kanban_board(self.hermes_home, board="default", omh_home=self.omh_home)["tasks"]
+        self.assertEqual(row["verification_status"], "verified")
+
+    def test_a_folder_that_changes_while_the_gate_looks_does_not_close_on_the_old_pass(self) -> None:
+        """Mutation: the gate reads the stored receipt after its own look was refused."""
+        tid = "t_6666eeee"
+        wt = self._compiled_task_without_create_hook(tid)
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        self.assertTrue(verify_kanban_task(**task)["ok"])
+        contract = {**kanban_lifecycle.load_task_contract(**task), "reads": True}
+        verify = kanban_lifecycle.verify_kanban_task
+
+        def meanwhile(**look: object) -> dict:
+            (wt / "stray.txt").touch()
+            return verify(**look)
+
+        with mock.patch.object(kanban_lifecycle, "load_task_contract", return_value=contract):
+            self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+            with mock.patch.object(kanban_lifecycle, "verify_kanban_task", meanwhile):
+                self.assertFalse(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+
     def test_verify_task_honours_declared_timeout(self) -> None:
         tid = "t_6666cccc"
         wt = self.root / "wt-timeout"
