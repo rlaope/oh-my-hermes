@@ -28,7 +28,9 @@ is the contract behind them.
   yourself, such as Tailscale. The app opens no port and runs no relay. On
   Android 17 and later the app asks for Nearby devices when the computer may be
   on your home network, and cannot reach it there without that. It does not ask
-  for a Tailscale address.
+  for a Tailscale address. If your Wi-Fi itself hands out addresses that start
+  with 100.64 to 100.127, allow Nearby devices for the app in the phone's
+  settings, because the app takes such an address for Tailscale's.
 - To build the app: Node 22+, pnpm, Rust (stable) with the
   `aarch64-linux-android` target, JDK 17, and the Android SDK and NDK
   (`ANDROID_HOME`, `NDK_HOME`).

@@ -6,7 +6,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("the home network permission", () => {
   it("is for a computer that may be on the home network", () => {
     for (const h of ["studio.local", "Studio.local.", "studio", "studio.lan", "10.0.0.4", "192.168.0.9", "172.16.0.1", "172.31.9.9", "169.254.1.1", "fe80::1", "2001:db8::5"]) expect(mayBeHome(h), h).toBe(true);
-    for (const h of ["100.64.0.2", "studio.tail1234.ts.net", "fd7a:115c:a1e0::1", "8.8.8.8", "172.32.0.1", "192.169.0.1"]) expect(mayBeHome(h), h).toBe(false);
+    for (const h of ["100.64.0.2", "studio.tail1234.ts.net", "fd7a:115c:a1e0::1", "[fd7a:115c:a1e0::1]", "8.8.8.8", "172.32.0.1", "192.169.0.1"]) expect(mayBeHome(h), h).toBe(false);
   });
 
   it("is asked for once per try, only when it is missing, and any answer goes on", async () => {

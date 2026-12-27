@@ -14,7 +14,7 @@ const android = (): NetworkBridge | undefined => (window as { omhAndroid?: Netwo
 /** Whether the computer may be on the home network. Not so: a public IPv4 address, and Tailscale's names and addresses,
  *  because Android leaves VPN connections out of the permission. */
 export function mayBeHome(host: string): boolean {
-  const h = host.trim().toLowerCase().replace(/\.$/, "");
+  const h = host.trim().toLowerCase().replace(/^\[|\]$|\.$/g, "");
   if (/^\d+(?:\.\d+){3}$/.test(h)) return /^(?:10|127|169\.254|192\.168|172\.(?:1[6-9]|2\d|3[01]))\./.test(h);
   return !h.endsWith(".ts.net") && !h.startsWith("fd7a:115c:a1e0:");
 }

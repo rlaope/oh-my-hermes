@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { askNetwork } from "../../omher/src/phone/homeNetwork";
+import { askNetwork, networkBlocked } from "../../omher/src/phone/homeNetwork";
 import { backend, type Backend } from "./backend";
 import { dropSavedChat } from "./look";
 import { Home } from "./screens/Home";
@@ -61,7 +61,12 @@ export function App() {
     backend()
       .then(async (b) => {
         const c = await b.configGet();
-        if (c.link && linked(c)) await askNetwork(c.link.host);
+        if (c.link && linked(c) && networkBlocked(c.link.host)) {
+          // a screen first: should Android's answer never come, the app is still there to use
+          setBe(b);
+          setConfig(c);
+          await askNetwork(c.link.host);
+        }
         const target = takeLaunchTarget() ?? location.hash.slice(1);
         if (linked(c) && target !== "home" && target !== "setup" && openChat(b)) return;
         setBe(b);
