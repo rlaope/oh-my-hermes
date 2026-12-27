@@ -22,7 +22,7 @@ from typing import Any
 
 from . import card_review, runtime_paths
 from .delegation_ledger import asks_for_review, bound_node, current_call, root_session
-from .hermes_delegation import canonical_mixture_category, effective_mixture_category_chains
+from .hermes_delegation import canonical_mixture_category, effective_mixture_category_chains, load_mixture_chain_overrides
 from .tools.delegate_route_tool import reachable_positions
 
 _LOG = logging.getLogger("omh.delegation_provider")
@@ -167,9 +167,10 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
     def reachable(chain: Iterable[tuple[str, str]], but: Iterable[str]) -> list[tuple[str, str, str, str]]:
         return [item for item in reachable_positions(chain, hermes_home, omh_home) if item[3] not in tried and card_review.maker(item[3]) not in but]
 
-    left = reachable(chain, ())
-    # The review chains name few makers; with none of another there, any chain's model of one is the better reader.
-    others = (reachable(chain, authors) or reachable((pair for pairs in chains.values() for pair in pairs), authors)) if review else left
+    left, others = reachable(chain, ()), reachable(chain, authors if review else ())
+    # OMH's own review chains name few makers; with none of another there, any chain's model of one is the better reader.
+    if not others and review and not any("review" in name for name in load_mixture_chain_overrides(omh_home)[0]):
+        others = reachable((pair for pairs in chains.values() for pair in pairs), authors)
     route: dict[str, Any] = {"label": f"omh:{category}"}
     if review:  # an empty list too: without one Hermes takes the profile's fallbacks
         route["fallback_providers"] = [{"provider": item[2], "model": item[3]} for item in others[1:]]

@@ -537,6 +537,17 @@ webhooks: {routes: {a: {skills: [x]}}}
             section_edit_guard(["skills: {external_dirs: []}"], "skills"),
         )
 
+    def test_a_flow_mapping_below_its_key_is_not_written_beside(self) -> None:
+        # A key added there leaves a file Hermes cannot read at all.
+        for own in ("  {a: 1}", "  # mine\n  {a: 1,\n   b: 2}", "  a:\n    {b: 1}", "  a: # mine\n\n    {b: 1}"):
+            with self.subTest(own=own):
+                text = f"kanban:\n{own}\nmodel: x\n"
+                self.assertIn("flow kanban configuration", section_edit_guard(text.splitlines(), "kanban"))
+                self.assertEqual(section_edit_guard(text.splitlines(), "memory"), "", "another section's is no concern")
+        for own in ("  a: {b: 1}", "  a:\n    - {b: 1}", "  a: |\n    {b: 1}"):
+            with self.subTest(own=own):
+                self.assertEqual(section_edit_guard(f"kanban:\n{own}\n".splitlines(), "kanban"), "")
+
     def test_an_indented_root_document_stays_refused(self) -> None:
         # With no key at column 0 the whole root mapping is indented, so an
         # indented `skills:` is the root key itself and this editor cannot

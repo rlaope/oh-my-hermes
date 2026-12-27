@@ -150,7 +150,8 @@ class SwitchTests(HandOverCase):
     def test_a_display_omh_cannot_edit_stays_as_it_is_and_the_work_is_handed_over(self) -> None:
         for own in ("display: {skin: mine}\n", "display: {}\n", "display: null\n", "display :\n  skin: mine\n",
                     "display:\n  platforms: {discord: {tool_progress: new}}\n", 'display:\n  platforms:\n    "discord":\n      tool_progress: new\n',
-                    "display:\n  tool_progress_overrides: {discord: verbose}\n"):
+                    "display:\n  tool_progress_overrides: {discord: verbose}\n", "display:\n  {skin: mine}\n",
+                    "display:\n  tool_progress_overrides:\n    {discord: verbose}\n"):
             for text in (f"{FRESH}{own}", f"{own}{FRESH}"):
                 with self.subTest(text=text[:60], own=own):
                     self.write(text)

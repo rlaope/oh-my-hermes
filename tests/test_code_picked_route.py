@@ -30,6 +30,7 @@ from test_local_session_status import _Host  # noqa: E402
 
 from omh.plugin_bundle.omh import dag_run, delegation_ledger, register  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import read_ledger  # noqa: E402
+from omh.plugin_bundle.omh.hermes_delegation import MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION  # noqa: E402
 
 GPT, LUNA = "gpt-6.2-sol", "gpt-6-luna"
 CONFIG = """\
@@ -245,6 +246,21 @@ class ReviewerTest(_Routes):
                 (route,) = self.routes({"goal": cards.REVIEW})
                 self.assertEqual(route["model"], reader)
                 self.assertNotIn("no other maker", route["label"])
+
+    def test_a_review_chain_the_person_wrote_is_not_left(self) -> None:
+        self.home.execute("UPDATE session_model_usage SET model = ?", (GPT,))
+        config = Path(self.home.hermes, "config.yaml")
+        config.write_text(CONFIG.replace(OPUS, "deepseek-flash"), encoding="utf-8")
+        routing = Path(self.home.omh, "routing")
+        (routing / "model-providers.json").write_text(json.dumps({"schema_version": "model_provider_routes/v1", "models": {
+            GPT: {"provider": "other", "model": GPT}, "deepseek-flash": {"provider": "house", "model": "deepseek-flash"}}}), encoding="utf-8")
+        for name in ("review-deep", "review"):
+            with self.subTest(name=name):
+                (routing / "model-chains.json").write_text(json.dumps({
+                    "schema_version": MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, "categories": {name: [{"model": GPT}]}}), encoding="utf-8")
+                (route,) = self.routes({"goal": cards.REVIEW})
+                self.assertEqual(route["model"], GPT)
+                self.assertIn("no other maker left", route["label"])
 
     def test_without_another_maker_the_route_and_the_card_both_say_so(self) -> None:
         self.serve()

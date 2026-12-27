@@ -161,6 +161,11 @@ All notable changes will be documented here.
   installed. `omh doctor` and the impact check after an edit look there too.
   `lsp_tools: false` still keeps the tools off.
 
+- **`omh handover on` no longer breaks a config with `{…}` on the line below its key.**
+  With `kanban:` and `{max_spawn: 2}` on two lines, OMH wrote its setting beside the
+  braces and Hermes could not read the file any more. OMH now leaves such a section
+  alone and says so.
+
 - **After `omh setup` a chat gets two messages for a request, and code a second
   reader.** Discord, WhatsApp, Matrix, Mattermost, Telegram and Slack show the
   acknowledgement and the result, without a line for every tool call; the terminal
