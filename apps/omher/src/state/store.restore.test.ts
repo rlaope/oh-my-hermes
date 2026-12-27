@@ -4,6 +4,8 @@ import type { Bot, BridgeEvent } from "../lib/protocol";
 import { createStore, type BridgeLike } from "./store";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+/** A read and a restore in one millisecond look like a read that started after the restore. */
+const later = () => new Promise((r) => setTimeout(r, 3));
 const kami: Bot = { name: "kami", display_name: "Kami", is_default: true, model: "m", provider: "p", description: "", status: "online", running: false };
 const TURNS = [
   { id: "1", role: "user", text: "first ask", ts: 100 },
@@ -162,12 +164,50 @@ describe("a restored checkpoint", () => {
     t.history("main", [...TURNS.slice(0, 2), { id: "5", role: "user", text: "third ask", ts: at }, { id: "6b", role: "assistant", text: "third answer", ts: at }]);
     const go = t.holdRead();
     t.emit({ event: "bot.restarted", bot: "kami", ok: true });
-    await tick();
+    await later();
     await t.a.rollbackRestore("kami", "abc");
     go();
     await tick();
     await tick();
     expect(t.texts("kami")).toEqual(["first ask", "first answer"]);
+  });
+
+  it("a question saved with a later time than its turn's start: the steps above it go too", async () => {
+    const t = await started();
+    t.history("main", TURNS.slice(0, 2));
+    await t.a.send("third ask");
+    t.emit({ event: "turn.start", bot: "kami" });
+    t.emit({ event: "tool.start", bot: "kami", tool_id: "c-1", name: "terminal", detail: "ls" });
+    t.emit({ event: "message", bot: "kami", id: "6", text: "third answer" });
+    t.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    const at = Date.now() / 1000 + 0.2;
+    t.history("main", [...TURNS.slice(0, 2), { id: "5", role: "user", text: "third ask", ts: at }, { id: "6", role: "assistant", text: "third answer", ts: at + 1 }]);
+    t.emit({ event: "bot.restarted", bot: "kami", ok: true });
+    await later();
+    expect(t.chat("kami").items.map((i) => (i.kind === "activity" ? "steps" : i.id))).toEqual(["1", "2", "steps", "5", "6"]);
+    await t.a.rollbackRestore("kami", "abc");
+    await tick();
+    expect(t.chat("kami").items.map((i) => i.id)).toEqual(["1", "2"]);
+    expect(t.chat("kami").lastTurn).toBeNull();
+  });
+
+  it("a message sent before an older read lands stays, though a server clock ahead puts it above the removed turn", async () => {
+    const t = await started();
+    const ahead = Date.now() / 1000 + 30;
+    t.history("main", [...TURNS.slice(0, 2), { ...TURNS[2], ts: ahead }, { ...TURNS[3], ts: ahead + 1 }]);
+    const old = t.holdRead();
+    t.emit({ event: "bot.restarted", bot: "kami", ok: true });
+    await later();
+    await t.a.rollbackRestore("kami", "abc");
+    void t.a.send("try it another way");
+    await tick();
+    const next = t.holdRead(); // the read after the restore
+    old();
+    await tick();
+    expect(t.texts("kami")).toEqual(["first ask", "first answer", "try it another way", "second ask", "second answer"]);
+    next();
+    await tick();
+    expect(t.texts("kami")).toEqual(["first ask", "first answer", "try it another way"]);
   });
 
   it("a read that was already out brings the old history: the chat is read once more", async () => {
@@ -176,7 +216,7 @@ describe("a restored checkpoint", () => {
       if (session) await t.a.openThread("kami", session);
       const go = t.holdRead();
       t.emit({ event: "bot.restarted", bot: "kami", ok: true }); // reads every loaded chat of the bot again
-      await tick();
+      await later();
       await t.a.rollbackRestore("kami", "abc", session ? { session } : undefined);
       go();
       await tick();
