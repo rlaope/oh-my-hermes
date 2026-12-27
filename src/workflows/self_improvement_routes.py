@@ -36,9 +36,9 @@ def write_self_improvement_store_route(paths: OmhPaths, record: dict[str, Any]) 
         if stored.get("status", PENDING_STORE_ROUTE_STATUS) == PENDING_STORE_ROUTE_STATUS:
             return record
         validate_self_improvement_store_route_record(stored)
-        if stored["title"] != record["title"]:
+        if stored["title"] != record["title"] or stored["routing"]["signal"]["source_kind"] != record["routing"]["signal"]["source_kind"]:
             raise WorkflowLearningError(
-                f"store route {record['route_id']} is {stored['status']} under another title; a new signal needs its own --source-ref"
+                f"store route {record['route_id']} is {stored['status']} under another title or source kind; a new signal needs its own --source-ref"
             )
         return None
 
@@ -62,14 +62,16 @@ def review_self_improvement_store_route(
     reviewer_ref: str = "operator",
     review_note: str = "",
 ) -> dict[str, Any]:
-    show_self_improvement_store_route(paths, route_id)  # a wrong id leaves no lock file
-    return locked_json_update(
-        self_improvement_store_route_path(paths, route_id),
-        lambda stored: reviewed_self_improvement_store_route_record(
+    seen = show_self_improvement_store_route(paths, route_id)  # a wrong id leaves no lock file
+
+    def decide(stored: dict[str, Any]) -> dict[str, Any]:
+        if stored != seen:
+            raise WorkflowLearningError(f"store route {route_id} was changed meanwhile: look at it again and review that version")
+        return reviewed_self_improvement_store_route_record(
             stored, decision=decision, destination=destination, reviewer_ref=reviewer_ref, review_note=review_note,
-        ),
-        private=True,
-    )
+        )
+
+    return locked_json_update(self_improvement_store_route_path(paths, route_id), decide, private=True)
 
 
 def list_self_improvement_store_routes(

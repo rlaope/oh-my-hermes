@@ -524,6 +524,48 @@ class WorkflowLearningTests(unittest.TestCase):
             routes = ok([*home, "store-routes", "--include-resolved"])["store_routes"]
             self.assertEqual(routes, [discarded])
 
+    def test_a_decided_signal_from_another_source_kind_is_refused(self) -> None:
+        """Mutation: compare the title only: the answer says chat and recorded, the file still says operator_feedback."""
+        with TemporaryDirectory() as tmp:
+            home = ["--omh-home", str(Path(tmp) / ".omh"), "--hermes-home", str(Path(tmp) / ".hermes"), "learning"]
+            signal = [*home, "route-signal", "always run the linter before you commit", "--source-ref", "m1", "--record"]
+            status, stdout, stderr = run_cli([*signal, "--source-kind", "operator_feedback"])
+            self.assertEqual(status, 0, stderr)
+            route_id = json.loads(stdout)["store_route"]["route_id"]
+            status, stdout, stderr = run_cli([*home, "review-route", route_id, "--decision", "discard"])
+            self.assertEqual(status, 0, stderr)
+            discarded = json.loads(stdout)["store_route"]
+
+            status, stdout, stderr = run_cli([*signal, "--source-kind", "chat"])
+
+            self.assertEqual(status, 2, stdout)
+            self.assertIn("--source-ref", stderr)
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            self.assertEqual(self_improvement_routes.show_self_improvement_store_route(paths, route_id), discarded)
+
+    def test_an_approval_does_not_reach_a_destination_changed_after_the_command_looked(self) -> None:
+        """Mutation: review what is stored now: the approval of one destination approves another."""
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            routing = build_self_improvement_store_routing("always run the linter before you commit")
+            route_id = write_self_improvement_store_route(paths, build_self_improvement_store_route_record(routing))["route_id"]
+            look = self_improvement_routes.show_self_improvement_store_route
+
+            def changed_just_after(*args) -> dict:
+                seen = look(*args)
+                with mock.patch.object(self_improvement_routes, "show_self_improvement_store_route", look):
+                    review_self_improvement_store_route(
+                        paths, route_id, decision="change_destination", destination="memory_candidate",
+                    )
+                return seen
+
+            with (
+                mock.patch.object(self_improvement_routes, "show_self_improvement_store_route", changed_just_after),
+                self.assertRaisesRegex(WorkflowLearningError, "changed"),
+            ):
+                review_self_improvement_store_route(paths, route_id, decision="approve_destination")
+            self.assertEqual(look(paths, route_id)["status"], "changed")
+
     @requires_enforced_file_lock
     def test_a_route_review_decides_under_the_lock_of_the_route(self) -> None:
         """Mutation: read, review, then write: a second review in between is written over."""

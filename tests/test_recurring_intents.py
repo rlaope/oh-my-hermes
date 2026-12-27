@@ -850,6 +850,38 @@ class RecurringIntentCliTests(unittest.TestCase):
             self.assertEqual(stored["lifecycle"]["state"], "paused")
             self.assertFalse(stored["required_approval"]["granted"])
 
+    def test_an_approval_does_not_reach_a_revision_made_after_the_command_looked(self) -> None:
+        """Mutation: activate what is stored now: a daily approval activates the weekly schedule."""
+        for before in ("activated", "paused"):
+            with self.subTest(before=before), TemporaryDirectory() as tmp:
+                paths = _paths_from_tmp(tmp)
+                record = _activated_intent()
+                if before == "paused":
+                    record = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z", **COMPLETE_FAILURE_POLICY)
+                intent_id = write_recurring_intent(paths, record)["intent_id"]
+                base = ["--omh-home", str(paths.omh_home), "ops"]
+                activate = [*base, "recurring-intent-activate", intent_id, "--observer", "hermes-runtime",
+                            "--approval-ref", "daily-only", "--activation-surface", "hermes-automation"]
+                look = recurring_intents.show_recurring_intent
+
+                def revised_just_after(*args):
+                    seen = look(*args)
+                    with mock.patch.object(recurring_intents, "show_recurring_intent", look):
+                        status, _, err = run_cli([*base, "recurring-intent-revise", intent_id, "--schedule", "every week"])
+                    self.assertEqual(status, 0, err)
+                    return seen
+
+                with mock.patch.object(recurring_intents, "show_recurring_intent", revised_just_after):
+                    status, _, err = run_cli(activate)
+
+                stored = show_recurring_intent(paths, intent_id)
+                self.assertEqual(status, 2, stored["required_approval"])
+                self.assertIn("changed", err)
+                self.assertEqual(stored["lifecycle"]["state"], "paused")
+                self.assertFalse(stored["required_approval"]["granted"])
+                status, _, err = run_cli(activate)  # a new look at the weekly revision may approve it
+                self.assertEqual(status, 0, err)
+
     def test_a_wrong_id_leaves_no_file_behind(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = _paths_from_tmp(tmp)

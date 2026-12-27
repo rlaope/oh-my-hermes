@@ -550,6 +550,26 @@ class SkillDraftCliTests(unittest.TestCase):
             self.draft_command("learning", "skill-draft", "review", draft_id, "--decision", "approve")
         self.assertEqual(looked, [draft_id])
 
+    def test_an_approval_does_not_reach_a_draft_replaced_after_the_command_looked(self) -> None:
+        """Mutation: review what is stored now: the approval of one summary activates another."""
+        draft_id = self.draft_command(*_new_command(EXPLICIT_TEACH_REQUEST))["draft"]["draft_id"]
+        review = ["learning", "skill-draft", "review", draft_id, "--decision", "approve"]
+        look = skill_draft.show_skill_draft
+
+        def replaced_just_after(*args) -> dict:
+            seen = look(*args)
+            self.draft_command(*_new_command("turn this into a skill: the smoke checklist, on every hotfix instead"))
+            return seen
+
+        with mock.patch.object(skill_draft, "show_skill_draft", replaced_just_after):
+            error = self.draft_command(*review, status=2)["error"]
+
+        self.assertIn("changed", error)
+        stored = show_skill_draft(self.paths, draft_id)
+        self.assertIn("hotfix", stored["summary"])
+        self.assertFalse(skill_draft_is_active(stored))
+        self.assertTrue(self.draft_command(*review)["activated"])  # a new look may approve it
+
     def test_a_review_of_a_wrong_id_leaves_no_file_behind(self) -> None:
         error = self.draft_command("learning", "skill-draft", "review", "no-such", "--decision", "approve", status=2)["error"]
         self.assertIn("skill draft not found: no-such", error)

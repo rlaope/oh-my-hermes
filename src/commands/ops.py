@@ -317,8 +317,7 @@ def cmd_ops_recurring_intent_bind(args: argparse.Namespace) -> int:
     if args.unbind:
         if args.profile is not None or args.job_id is not None or args.bound_by is not None:
             raise OmhError("--unbind cannot be combined with --profile, --job-id, or --bound-by")
-        said = f"No cron link remains on {args.intent_id}. Hermes cron was not changed."
-        return _change_recurring_intent(args, unbind_recurring_intent_cron, said)
+        return _change_recurring_intent(args, unbind_recurring_intent_cron, f"No cron link remains on {args.intent_id}. Hermes cron was not changed.")
     if args.job_id is None or args.bound_by is None:
         raise OmhError("linking an intent requires --job-id and --bound-by")
     return _change_recurring_intent(
