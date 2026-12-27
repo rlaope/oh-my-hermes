@@ -29,7 +29,7 @@ import sqlite3
 from typing import Any, Final
 
 from . import runtime_paths
-from .dag_run import report_name, session_dir
+from .dag_run import node_handoff, read_run, record_path
 from .delegation_backend_mode import OMH_BACKEND, read_backend_mode
 from .delegation_ledger import current_children, cut_short, has_own_stop, read_ledger, was_continued, with_unjoined_stop
 from .hermes_delegation import _conversation_session_ids
@@ -95,11 +95,12 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
             if child["review"]:
                 asked.add(name := child["child_session_id"])
                 if node := child.get("dag"):
-                    # One file per attempt, up to the child's own; the first wrote to the one without a number.
-                    files = [report_name({"id": node["node"]}, {"report": n if n > 1 else None})
-                             for n in range(1, node.get("attempt", 1) + 1)]
-                    reports[name] = {str(session_dir(omh_home, segment) / node["run"] / file)
-                                     for segment in conversations[0][0] for file in files}
+                    reports[name] = {
+                        # Its own attempt's file; the first one's got its number only when the next attempt went out.
+                        node_handoff(record, omh_home, node["node"], {**attempt, "report": attempt.get("report") if attempt["n"] > 1 else None})
+                        for segment in conversations[0][0] if (record := read_run(record_path(omh_home, segment, node["run"])))
+                        for item in record["nodes"] if item["id"] == node["node"]
+                        for attempt in item.get("attempts", ()) if attempt["n"] == node.get("attempt", 1)}
         told = [stop for ledger in ledgers for stop in ledger["unjoined_stops"]]
         segments_of = {name: segments for segments, _ in conversations for name in segments}
         children = [with_unjoined_stop(child, told, segments_of.get(child["child_session_id"], ()))

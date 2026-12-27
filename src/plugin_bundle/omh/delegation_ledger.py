@@ -463,10 +463,6 @@ def _valid_child(value: object) -> dict[str, Any] | None:
     ended = exit_of(value.get("exit")) if isinstance(value.get("exit"), dict) else {}
     if ended:
         entry["exit"] = ended
-    if "resumed_at" in entry and "place" not in entry:
-        # Continued by an older OMH, which kept what the call before said of it: nothing here tells of its present run.
-        for key in ("delegation_id", "task_index", "exit"):
-            entry.pop(key, None)
     stop = value.get("stop")
     if isinstance(stop, dict) and _number(stop.get("observed_at")) is not None:
         stop_entry: dict[str, Any] = {
@@ -602,6 +598,14 @@ def parse_ledger(raw: object) -> dict[str, Any] | None:
         items = raw.get(key)
         record[key] = [item for item in map(validate, items if isinstance(items, list) else [])
                        if item is not None][-limit:]
+    for child in record["children"]:
+        # An older OMH kept what the call before said of a child that was continued. Without a call known to have come
+        # since, nothing here tells of its present run.
+        if "resumed_at" in child and "place" not in child and not any(
+                call["call_id"] == child.get("call_id") and call["observed_at"] >= child["resumed_at"]
+                and child.get("delegation_id", "") in ("", *call["delegation_ids"]) for call in record["calls"]):
+            for key in ("delegation_id", "task_index", "exit"):
+                child.pop(key, None)
     stops = raw.get("unjoined_stops")
     unjoined: list[dict[str, Any]] = []
     for item in (stops if isinstance(stops, list) else []):
