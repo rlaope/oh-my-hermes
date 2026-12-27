@@ -24187,7 +24187,7 @@ class Bridge:
         """Whether a phone can still be told of this kind: the web server that sends the notices is connected."""
         return not self.read_only and kind in SECURE_PHONE_KINDS and any(self._is_push_ws(ws) for ws in self.clients)
 
-    async def op_secure_hold(self, p) -> dict:
+    async def op_secure_hold(self, p, ws=None) -> dict:
         """The push watcher says what became of the notice of one login or code prompt. ``accepted``: a push service took
         it for a subscribed phone, so the prompt stays open for the rest of Hermes' own time, for as long as that web
         server is here to open. Otherwise nobody was told, and a prompt no page can take is declined at once."""

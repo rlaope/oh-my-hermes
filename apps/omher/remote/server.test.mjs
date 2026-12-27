@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeFakeBundle, runInstaller, installArgs } from "./installerFixture.mjs";
 import { PHONE_OPS } from "./relay.mjs";
 import { REFUSED_OPS } from "./refused.fixture.mjs";
@@ -421,6 +421,24 @@ describe("server hardening regressions", () => {
       ["unknown", req({}, "192.168.0.9"), "http://localhost:8797"],
     ];
     for (const [way, r, origin, access = null] of cases) expect(wayIn(r, origin, access), `${origin} ${JSON.stringify(r.headers)}`).toBe(way);
+  });
+
+  it("lets a bot wait for a phone only at an address where a phone may answer", async () => {
+    const ecdh = crypto.createECDH("prime256v1");
+    const p256dh = ecdh.generateKeys().toString("base64url"), auth = crypto.randomBytes(16).toString("base64url");
+    const access = { verify: async () => ({ email: "a@b.example" }) };
+    for (const [accepted, opts] of [
+      [true, { origin: "https://mac.tail1234.ts.net" }], [true, { origin: "http://127.0.0.1:8797" }],
+      [false, { origin: ORIGIN }], [false, { origin: "https://mac.tail1234.ts.net", access }],
+    ]) {
+      const posts = [], calls = [];
+      const { push } = await serve({ ...opts, pushOpts: { askDelayMs: 0, transport: async (url) => (posts.push(url), { status: 201 }) } });
+      expect(push.subscribe({ endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh, auth } }).ok).toBe(true);
+      push.setBridgeCaller(async (op, params) => calls.push([op, params.accepted]));
+      push.handleBridgeEvent({ event: "secure.waiting", bot: "kami", request_id: "r", kind: "vault.code", left_s: 60 });
+      await vi.waitFor(() => expect(calls, opts.origin).toEqual([["secure.hold", accepted]]));
+      expect(posts).toHaveLength(accepted ? 1 : 0);
+    }
   });
 
   it("tells the bridge it is a phone once, whatever mark a changed page sends or leaves out", async () => {

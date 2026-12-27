@@ -370,12 +370,17 @@ function directLoopback(req) {
  * It goes by the server's own settings first; a phone can only make its own way look worse.
  */
 export function wayIn(req, origin, access) {
-  const names = Object.keys(req.headers);
-  if (access || names.some((k) => k.startsWith("cf-") || k === "cdn-loop")) return "cloudflare";
+  if (Object.keys(req.headers).some((k) => k.startsWith("cf-") || k === "cdn-loop")) return "cloudflare";
+  const way = setUpWay(origin, access);
+  return way === "local" && !directLoopback(req) ? "unknown" : way;
+}
+
+/** The way by the server's settings alone: the best a phone that opens this address can have. */
+export function setUpWay(origin, access) {
+  if (access) return "cloudflare";
   const at = new URL(origin);
   if (at.protocol === "https:" && at.hostname.endsWith(".ts.net")) return "tailscale";
-  if (["127.0.0.1", "localhost", "[::1]"].includes(at.hostname) && directLoopback(req)) return "local";
-  return "unknown";
+  return ["127.0.0.1", "localhost", "[::1]"].includes(at.hostname) ? "local" : "unknown";
 }
 
 const SECURITY_HEADERS = {
@@ -418,7 +423,9 @@ export async function startServer({ port = 0, dist, origin, phoneToken, hostToke
   const relay = createRelay({ phoneToken, hostToken, origins: [origin], buildId, trustCfHeader: trustCf, log, limiter });
   const findBridge = bridgeOf ?? (() => relay.invokeAsServer("bridge_url"));
   const effectiveStateDir = stateDir || process.env.OMHER_STATE_DIR || path.join(os.homedir(), ".omher", "remote");
-  const push = createPushService({ stateDir: effectiveStateDir, log, ...(pushOpts || {}) });
+  const push = createPushService({
+    stateDir: effectiveStateDir, log, takesLogins: ["tailscale", "local"].includes(setUpWay(origin, access)), ...(pushOpts || {}),
+  });
   const pushWatcher = watchPush ? startPushWatcher({ push, findBridge, log }) : null;
   const sockets = new Set();
   const MAX_PUSH_BODY_BYTES = 64 * 1024;
