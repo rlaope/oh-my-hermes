@@ -5395,14 +5395,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       const before = new Set(state.bots.map((b) => b.name));
       const was = new Map(state.bots.map((b) => [b.name, b.status]));
+      const firstBots = !state.botsRead;
       const r = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots: r.bots });
-      ensureRoster();
-      // the open bot is gone (its computer was removed): the first listed bot takes its place. A chat or thread of
-      // the gone bot moves to the new bot's chat; any other view stays.
-      const gone = state.selectedBot;
-      const next = gone && !state.bots.some((b) => b.name === gone) ? (selectSidebarBots(state)[0] ?? state.bots[0]) : undefined;
-      if (next) void selectBot(next.name, state.ui.view !== "chat");
+      const saved = firstBots && !opts.startAtHome ? opts.resume?.() : null;
+      const back = saved ? forBots(saved, r.bots.map((b) => b.name)) : null;
+      ensureRoster(back?.bot ?? null);
+      // the open bot is gone (its computer was removed), or none was picked yet (first bots.list failed or was empty):
+      // the first listed bot takes its place. A chat or thread moves to the new bot's chat; any other view stays.
+      const picked = selectMissingBot(firstBots, back?.bot ?? null);
       // a reconnect whose bots.list failed left chats unread (stale): read them now, so their held rows go out
       const names = new Set(state.bots.map((b) => b.name));
       // a computer attached since, or whose link just went down (rule 45): its bots' platforms now, not at the next
@@ -5421,9 +5422,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         else staleThreads.add(t.bot);
       }
       const missingThreads = selectSidebarBots(state)
-        .filter((b) => online(b) && !threadsListed.has(b.name) && !staleThreads.has(b.name) && !threadsInFlight.has(b.name))
+        .filter((b) => online(b) && !threadsListed.has(b.name) && !staleThreads.has(b.name) && !threadsInFlight.has(b.name) && b.name !== picked?.bot)
         .map((b) => b.name);
       await Promise.allSettled([
+        ...(picked ? [picked.job] : []),
         ...stale.map(readChat),
         ...[...staleThreads].map(rereadThreads),
         ...missingThreads.map(loadThreads),
@@ -5438,17 +5440,39 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
   };
 
+  function selectMissingBot(firstBots: boolean, resumeBot: string | null = null): { bot: string; job: Promise<void> } | null {
+    const cur = state.selectedBot;
+    if (cur && state.bots.some((b) => b.name === cur)) return null;
+    if (!cur && opts.startAtHome) return null;
+    const listed = selectSidebarBots(state).map((b) => b.name);
+    const next =
+      (resumeBot && listed.includes(resumeBot) ? resumeBot : undefined) ??
+      listed[0] ??
+      state.bots.find((b) => b.is_default)?.name ??
+      state.bots[0]?.name;
+    if (!next) return null;
+    return { bot: next, job: selectBot(next, state.ui.view !== "chat", firstBots) };
+  }
+
   /** After a reconnect: events were missed, so re-read the lists and every loaded chat, and ask the bots outside
    *  the list again for the prompts that may have arrived meanwhile. */
   const resync = async () => {
     for (const k of Object.keys(modelsLoadedAt)) delete modelsLoadedAt[k];
+    const firstBots = !state.botsRead;
+    if (!state.hello) {
+      void bridge.request("hello", {}).then((hello) => dispatch({ type: "hello", hello }), () => {});
+    }
+    let back: ReturnType<typeof forBots> | null = null;
     try {
       const r = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots: r.bots });
-      ensureRoster();
+      const saved = firstBots && !opts.startAtHome ? opts.resume?.() : null;
+      back = saved ? forBots(saved, r.bots.map((b) => b.name)) : null;
+      ensureRoster(back?.bot ?? null);
     } catch (e) {
       return fail(e);
     }
+    const picked = selectMissingBot(firstBots, back?.bot ?? null);
     const names = new Set(state.bots.map((b) => b.name));
     const loaded = Object.entries(state.chats).filter(([n, c]) => c.loaded && names.has(n)).map(([n]) => n);
     const threaded = new Set(Object.keys(state.threads).filter((n) => names.has(n)));
@@ -5456,17 +5480,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (online(b) || b.name === state.selectedBot) threaded.add(b.name);
     }
     if (state.selectedBot && names.has(state.selectedBot)) threaded.add(state.selectedBot);
+    if (picked && !state.threads[picked.bot]) threaded.delete(picked.bot);
     const herBots = Object.entries(state.herSession)
       .filter(([b, sid]) => names.has(b) && state.chats[folderKey(b, sid)]?.loaded)
       .map(([b]) => b);
     await Promise.allSettled([
+      ...(picked ? [picked.job] : []),
       // through readChat: a chat the quiet watch is already reading is not read twice
       ...loaded.map(readChat),
       ...[...threaded].map(rereadThreads),
       ...herBots.map((b) => actions.openHer(b)),
       ...peekUnlisted(),
-      loadElsewhere(),
-      loadRoutines(),
+      ...(picked ? [] : [loadElsewhere(), loadRoutines()]),
       loadAutomations(),
       loadPlatforms(),
     ]);
@@ -6307,6 +6332,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         await bridge.request("chat.interrupt", { bot });
       } catch (e) {
         fail(e);
+        dispatch({ type: "system.note", bot, text: tr("chat.stopFailed", { error: errText(e) }), now: now() });
       }
     },
     async respondApproval(requestId, choice, bot) {
