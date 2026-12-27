@@ -334,7 +334,9 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         for changes, reason in (
                 ({"observed_at": "2999-01-01T00:00:00+00:00"}, "criteria_evidence_failed"),
                 ({}, "criteria_evidence_failed"),  # in the same second: nobody knows which came first
-                ({"observed_at": "2999-01-01T00:00:00+00:00", "node": "another"}, None),
+                # Another node's later result, good or bad, took the place of whatever stood there for this one.
+                ({"observed_at": "2999-01-01T00:00:00+00:00", "node": "another"}, "criteria_evidence_stale"),
+                ({"observed_at": "2999-01-01T00:00:00+00:00", "node": "another", "status": "passed"}, "criteria_evidence_stale"),
                 ({"observed_at": "2000-01-01T00:00:00+00:00"}, None)):
             with self.subTest(changes=changes):
                 own.with_name("suite.json").write_text(json.dumps({**receipt, "status": "failed", **changes}), encoding="utf-8")

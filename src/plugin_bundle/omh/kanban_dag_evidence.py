@@ -532,8 +532,8 @@ def verify_observed_criteria(
         receipt, old = read_observed_receipt(path), read_observed_receipt(shared)
         if _receipt_absent(path):
             path, receipt = shared, old
-        elif receipt and old and (old.get("node"), old.get("attempt_token")) == (node_id, token):
-            receipt = max(receipt, old, key=lambda item: (str(item.get("observed_at")), item["status"] != "passed"))
+        elif receipt and old:  # whoever wrote it last there may have written over a failure of this node
+            receipt = max(old, receipt, key=lambda item: (str(item.get("observed_at")), item["status"] != "passed"))
         if receipt is None:
             reused = record.get("kanban_dispatch") and _receipt_absent(path) and _matching_lifecycle_receipt(
                 omh_home,

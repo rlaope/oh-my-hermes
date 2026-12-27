@@ -839,9 +839,11 @@ def child_failure(child: Mapping[str, Any] | None) -> str:
     return word if word in CHILD_FAILURE_STOPS else ""
 
 
-def ended_badly(child: Mapping[str, Any]) -> bool:
-    """Whether `settle` refuses ``accepted`` for how this child ended."""
+def ended_badly(child: Mapping[str, Any], verify: bool = False) -> bool:
+    """Whether `settle` refuses ``accepted`` for how this child ended, or as a ``verify`` child that ran no check."""
     ended = child_exit(child) or {}
+    if verify and (tools := child_tools(child)) and not verify_ran(tools):
+        return True
     return bool(child_failure(child)) or ended.get("truncated") is True or ended.get("exit_reason") == "max_iterations" \
         or ended.get("schema_valid") is False
 
@@ -1766,7 +1768,8 @@ def _runs(child: Mapping[str, Any]) -> bool:
     return not isinstance(child.get("stop"), Mapping) and child_exit(child) is None and not child.get("lost")
 
 
-def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]],
+                  verify: bool = False) -> Mapping[str, Any] | None:
     """The child that speaks for this attempt: one that still runs before one that ended, one nobody asked to stop
     before one asked, one Hermes still means to resume before others asked, and of those the newest. Of the ended
     ones the last to end, for it left the report; a restart ended a lost one, unless a later process replaced it or
@@ -1796,7 +1799,7 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
         if _runs(child):
             return (1 + ("waiting_resume" in child) if child.get("stop_asked_at") else 3), 0.0
         if child.get("lost") and not any(
-                end(other) > end(child) and (ended_badly(other) or other.get("host") != child.get("host")) for other in matched):
+                end(other) > end(child) and (ended_badly(other, verify) or other.get("host") != child.get("host")) for other in matched):
             return 0, float("inf")
         return 0, end(child)
 
@@ -1876,9 +1879,9 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
             info["state"] = CARRIED
         elif last.get("outcome") in OUTCOMES:
             info["state"] = str(last["outcome"])
-            info["child"] = attempt_child(last, bound.get(node_id, []))
+            info["child"] = attempt_child(last, bound.get(node_id, []), is_verification(node))
         else:
-            child = attempt_child(last, bound.get(node_id, []))
+            child = attempt_child(last, bound.get(node_id, []), is_verification(node))
             if child is not None and child.get("lost"):
                 child = None
                 info["lost"] = True
