@@ -295,6 +295,17 @@ for (const width of [320, 390])
       const box = e.closest(".thread") ?? e;
       return box.scrollWidth - box.clientWidth;
     })).toBeLessThanOrEqual(0);
+    await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
+    const card = timeline.getByTestId("card-interview");
+    const low = () => card.locator(".iv-chip, .card-btn, .card-in").evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().height < 44).map((e) => e.textContent || e.className));
+    await expect(card.getByTestId("iv-skip-all")).toBeVisible();
+    expect(await low()).toEqual([]);
+    await card.getByRole("radio", { name: "Users" }).click();
+    await expect(card.getByTestId("iv-skip-all")).toHaveCount(0);
+    expect(await low()).toEqual([]);
+    if (process.env.QUESTION_SHOTS) await card.screenshot({ path: `${process.env.QUESTION_SHOTS}/narrow-card-${width}.png` });
+    await card.getByRole("button", { name: "Submit" }).click();
+    await expect(card).toHaveCount(0);
     const name = page.locator(".composer-bar .mp-l");
     await expect(name).toHaveText("Opus 5.5");
     expect(await name.evaluate((e) => [e.getClientRects().length, e.clientHeight < 24, e.scrollWidth <= e.clientWidth])).toEqual([1, true, true]);

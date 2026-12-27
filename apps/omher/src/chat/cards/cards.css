@@ -1010,6 +1010,6 @@
   color: var(--quiet);
 }
 /* a finger's height, on the phone's page too */
-.window.narrow :is(.card-late-b, .iv-chip) {
+.window.narrow :is(.card-late-b, .iv-chip, .iv .card-btn, .iv .card-in) {
   min-height: 44px;
 }
