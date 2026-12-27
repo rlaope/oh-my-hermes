@@ -11,6 +11,7 @@ from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 from ..system.hashutil import sha256_text
 from ..system.paths import OmhPaths
 from .recurring_intents import (
+    _dict_at,
     failure_pause_holds_this_revision,
     list_recurring_intents_for_reconcile,
     record_recurring_intent_occurrence,
@@ -96,7 +97,7 @@ def _binding_key(record: Mapping[str, Any]) -> tuple[str, str] | None:
 
 
 def _reconcile_record(
-    record: dict[str, Any], proof: Mapping[str, Any], observed: datetime | None, shared: bool = False,
+    record: dict[str, Any], proof: Mapping[str, Any], observed: datetime | None, records: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], dict[str, tuple[datetime, str]]]:
     entry: dict[str, Any] = {"intent_id": record.get("intent_id", ""), "drift_flags": [], "recorded_run_refs": []}
     if validate_recurring_intent(record):
@@ -119,6 +120,11 @@ def _reconcile_record(
         flags.append("paused_mismatch")
     # One Hermes run cannot be the receipt of two intents: while several
     # activated intents link the same job, none of them may claim its runs.
+    # A paused one is reported but does not block the active one.
+    shared = sum(
+        _binding_key(other) == _binding_key(record) and _dict_at(other, "lifecycle").get("state") == "activated"
+        for other in records
+    ) > 1
     pending = {} if shared else _new_executions(record, job, observed)
     if shared:
         flags.append("shared_job_binding")
@@ -157,36 +163,33 @@ def reconcile_recurring_intents(
         raise ValueError("recording Hermes executions requires a named observer and a valid proof timestamp")
     records = list_recurring_intents_for_reconcile(paths)
     observed = _instant(observed_at)
-    # Only an activated intent can take a receipt, so a paused intent linked to
-    # the same job is reported but does not block the active one.
-    binding_counts: dict[tuple[str, str], int] = {}
-    for record in records:
-        lifecycle = record.get("lifecycle")
-        if (key := _binding_key(record)) is not None and isinstance(lifecycle, Mapping) \
-                and lifecycle.get("state") == "activated":
-            binding_counts[key] = binding_counts.get(key, 0) + 1
-    if intent_id is not None:
-        records = [record for record in records if record["intent_id"] == intent_id]
-        if not records:
-            raise FileNotFoundError(intent_id)
+    selected = [record for record in records if intent_id in (None, record["intent_id"])]
+    if intent_id is not None and not selected:
+        raise FileNotFoundError(intent_id)
+    recorded: list[str] = []
+
+    def record_pending(updated: dict[str, Any]) -> dict[str, Any] | None:
+        # The list may be older than the lock: links and runs are looked up again.
+        _, pending = _reconcile_record(updated, cron_proof, observed, list_recurring_intents_for_reconcile(paths))
+        for run_id, (_, outcome) in pending.items():
+            if updated["lifecycle"]["state"] != "activated":
+                break
+            occurrence_id = f"cron-{sha256_text(updated['intent_id'] + ':' + run_id)[:24]}"
+            updated = record_recurring_intent_occurrence(
+                updated, runtime_run_ref=run_id, runtime_surface="hermes_cron", observer=observer,
+                outcome=outcome, observed_at=observed_at, occurrence_id=occurrence_id,
+            )
+            recorded.append(run_id)
+        return updated if recorded else None
+
     results = []
-    for record in records:
-        shared = binding_counts.get(_binding_key(record) or ("", ""), 0) > 1
-        entry, pending = _reconcile_record(record, cron_proof, observed, shared)
+    for record in selected:
+        entry, pending = _reconcile_record(record, cron_proof, observed, records)
         if record_observed and pending and record["lifecycle"]["state"] == "activated":
-            updated = record
-            for run_id, (_, outcome) in pending.items():
-                if updated["lifecycle"]["state"] != "activated":
-                    break
-                occurrence_id = f"cron-{sha256_text(record['intent_id'] + ':' + run_id)[:24]}"
-                updated = record_recurring_intent_occurrence(
-                    updated, runtime_run_ref=run_id, runtime_surface="hermes_cron", observer=observer,
-                    outcome=outcome, observed_at=observed_at, occurrence_id=occurrence_id,
-                )
-                entry["recorded_run_refs"].append(run_id)
-            update_recurring_intent(paths, updated)
-            after, _ = _reconcile_record(updated, cron_proof, observed, shared)
-            entry = after | {"recorded_run_refs": entry["recorded_run_refs"]}
+            recorded.clear()
+            updated = update_recurring_intent(paths, record["intent_id"], record_pending)
+            entry, _ = _reconcile_record(updated, cron_proof, observed, list_recurring_intents_for_reconcile(paths))
+            entry["recorded_run_refs"] = list(recorded)
         results.append(entry)
     return {
         "schema_version": "omh_recurring_intent_reconcile/v1",

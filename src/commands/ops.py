@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from ..installer import OmhError
@@ -245,103 +246,89 @@ def cmd_ops_recurring_intent(args: argparse.Namespace) -> int:
             source=args.source,
         )
         written = intent if args.dry_run else write_recurring_intent(paths, intent)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
     return _emit_recurring_intent(args, paths, written, saved=not args.dry_run)
 
 
-def cmd_ops_recurring_intent_revise(args: argparse.Namespace) -> int:
+def _change_recurring_intent(args: argparse.Namespace, change: Callable, said: str = "", **fields: Any) -> int:
+    """Change the stored intent and show it, or say `said` to a person."""
     try:
         paths = _paths(args)
-        current = show_recurring_intent(paths, args.intent_id)
-        revised = revise_recurring_intent(
-            current,
-            title=args.title or None,
-            schedule=args.schedule if args.schedule != "" else None,
-            delivery=args.delivery if args.delivery != "" else None,
-            silence=args.silence if args.silence != "" else None,
-            scope=args.scope_note if args.scope_note != "" else None,
-            owner=args.owner if args.owner != "" else None,
-            owner_kind=args.owner_kind or None,
-            overlap_posture=args.overlap_posture or None,
-            missed_run_posture=args.missed_run_posture or None,
-            retry_posture=args.retry_posture or None,
-            retry_max_attempts=args.retry_max_attempts,
-            backfill_posture=args.backfill_posture or None,
-            backfill_max_windows=args.backfill_max_windows,
-            failure_pause_posture=args.failure_pause_posture or None,
-            failure_pause_threshold=args.failure_pause_threshold,
-            policy_preset=args.policy_preset or None,
-        )
-        written = update_recurring_intent(paths, revised)
-    except (FileNotFoundError, ValueError) as exc:
+        written = update_recurring_intent(paths, args.intent_id, partial(change, **fields))
+    except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
+    if said and not _wants_json(args):
+        print(said)
+        return 0
     return _emit_recurring_intent(args, paths, written, saved=True)
+
+
+def cmd_ops_recurring_intent_revise(args: argparse.Namespace) -> int:
+    return _change_recurring_intent(
+        args,
+        revise_recurring_intent,
+        title=args.title or None,
+        schedule=args.schedule if args.schedule != "" else None,
+        delivery=args.delivery if args.delivery != "" else None,
+        silence=args.silence if args.silence != "" else None,
+        scope=args.scope_note if args.scope_note != "" else None,
+        owner=args.owner if args.owner != "" else None,
+        owner_kind=args.owner_kind or None,
+        overlap_posture=args.overlap_posture or None,
+        missed_run_posture=args.missed_run_posture or None,
+        retry_posture=args.retry_posture or None,
+        retry_max_attempts=args.retry_max_attempts,
+        backfill_posture=args.backfill_posture or None,
+        backfill_max_windows=args.backfill_max_windows,
+        failure_pause_posture=args.failure_pause_posture or None,
+        failure_pause_threshold=args.failure_pause_threshold,
+        policy_preset=args.policy_preset or None,
+    )
 
 
 def cmd_ops_recurring_intent_activate(args: argparse.Namespace) -> int:
-    try:
-        paths = _paths(args)
-        current = show_recurring_intent(paths, args.intent_id)
-        activated = activate_recurring_intent(
-            current,
-            observer=args.observer,
-            observer_kind=args.observer_kind,
-            approval_ref=args.approval_ref,
-            activation_surface=args.activation_surface,
-        )
-        written = update_recurring_intent(paths, activated)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    return _emit_recurring_intent(args, paths, written, saved=True)
+    return _change_recurring_intent(
+        args,
+        activate_recurring_intent,
+        observer=args.observer,
+        observer_kind=args.observer_kind,
+        approval_ref=args.approval_ref,
+        activation_surface=args.activation_surface,
+    )
 
 
 def cmd_ops_recurring_intent_occurrence(args: argparse.Namespace) -> int:
-    try:
-        paths = _paths(args)
-        current = show_recurring_intent(paths, args.intent_id)
-        recorded = record_recurring_intent_occurrence(
-            current,
-            runtime_run_ref=args.runtime_run_ref,
-            runtime_surface=args.runtime_surface,
-            observer=args.observer,
-            observer_kind=args.observer_kind,
-            outcome=args.outcome,
-            reason=args.reason,
-            overlapped_run_ref=args.overlapped_run_ref,
-            attempt=args.attempt,
-        )
-        written = update_recurring_intent(paths, recorded)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    return _emit_recurring_intent(args, paths, written, saved=True)
+    return _change_recurring_intent(
+        args,
+        record_recurring_intent_occurrence,
+        runtime_run_ref=args.runtime_run_ref,
+        runtime_surface=args.runtime_surface,
+        observer=args.observer,
+        observer_kind=args.observer_kind,
+        outcome=args.outcome,
+        reason=args.reason,
+        overlapped_run_ref=args.overlapped_run_ref,
+        attempt=args.attempt,
+    )
 
 
 def cmd_ops_recurring_intent_bind(args: argparse.Namespace) -> int:
-    try:
-        paths = _paths(args)
-        current = show_recurring_intent(paths, args.intent_id)
-        if args.unbind:
-            if args.profile is not None or args.job_id is not None or args.bound_by is not None:
-                raise ValueError("--unbind cannot be combined with --profile, --job-id, or --bound-by")
-            linked = unbind_recurring_intent_cron(current)
-        else:
-            if args.job_id is None or args.bound_by is None:
-                raise ValueError("linking an intent requires --job-id and --bound-by")
-            linked = bind_recurring_intent_cron(
-                current,
-                profile="default" if args.profile is None else args.profile,
-                job_id=args.job_id,
-                bound_by=args.bound_by,
-                binding_surface="omh ops recurring-intent-bind",
-            )
-        written = update_recurring_intent(paths, linked)
-    except (FileNotFoundError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    if not _wants_json(args) and args.unbind:
-        print(f"No cron link remains on {args.intent_id}. Hermes cron was not changed.")
-        return 0
-    return _emit_recurring_intent(args, paths, written, saved=True)
+    if args.unbind:
+        if args.profile is not None or args.job_id is not None or args.bound_by is not None:
+            raise OmhError("--unbind cannot be combined with --profile, --job-id, or --bound-by")
+        said = f"No cron link remains on {args.intent_id}. Hermes cron was not changed."
+        return _change_recurring_intent(args, unbind_recurring_intent_cron, said)
+    if args.job_id is None or args.bound_by is None:
+        raise OmhError("linking an intent requires --job-id and --bound-by")
+    return _change_recurring_intent(
+        args,
+        bind_recurring_intent_cron,
+        profile="default" if args.profile is None else args.profile,
+        job_id=args.job_id,
+        bound_by=args.bound_by,
+        binding_surface="omh ops recurring-intent-bind",
+    )
 
 
 def cmd_ops_recurring_intent_reconcile(args: argparse.Namespace) -> int:
@@ -353,7 +340,7 @@ def cmd_ops_recurring_intent_reconcile(args: argparse.Namespace) -> int:
             paths, cron_proof_payload(paths.hermes_home), intent_id=args.intent_id,
             record_observed=args.record_observed, observer=args.observer,
         )
-    except (FileNotFoundError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json(result)

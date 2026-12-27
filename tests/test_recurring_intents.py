@@ -1,17 +1,24 @@
 from __future__ import annotations
 
+import contextlib
 import json
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from _cli_harness import run_cli
 from _local_package import load_local_package
+from _platform_support import requires_enforced_file_lock
 
 load_local_package()
 from omh.chat_router import route_chat_message
 from omh.hermes_ops import build_scheduled_ops_blueprint, validate_hermes_ops_blueprint
 from omh.paths import OmhPaths
+from omh.system import local_store
+from omh.workflows import recurring_intents
 from omh.wrapper_contract import build_chat_interaction_payload
 from omh.workflows.recurring_intents import (
     RECURRING_OCCURRENCE_SCHEMA_VERSION,
@@ -92,6 +99,15 @@ class RecurringIntentCronBindingTests(unittest.TestCase):
         self.assertEqual(recurring_intent_revision_id(link), recurring_intent_revision_id(active))
         self.assertEqual(unbind_recurring_intent_cron(link), active)
         self.assertNotIn("cron_binding", active)
+
+    def test_the_same_link_again_keeps_the_time_it_was_made(self) -> None:
+        """Mutation: stamp every bind anew: a failure between the two calls is older than the link and never counts."""
+        fields = dict(profile="default", job_id="job-1", bound_by="operator", binding_surface="cli")
+        linked = bind_recurring_intent_cron(build_recurring_intent(REQUEST), **fields, bound_at="2026-12-10T00:00:00Z")
+        self.assertEqual(bind_recurring_intent_cron(linked, **fields), linked)
+        for changed in ({"job_id": "job-2"}, {"bound_by": "ann"}):
+            again = bind_recurring_intent_cron(linked, **(fields | changed))
+            self.assertNotEqual(again["cron_binding"]["bound_at"], "2026-12-10T00:00:00Z")
 
     def test_binding_validation_rejects_path_components_and_empty_provenance(self) -> None:
         record = build_recurring_intent(REQUEST)
@@ -603,8 +619,9 @@ class RecurringIntentStoreTests(unittest.TestCase):
 
             activated = update_recurring_intent(
                 paths,
-                activate_recurring_intent(
-                    written,
+                written["intent_id"],
+                lambda stored: activate_recurring_intent(
+                    stored,
                     observer="hermes-runtime",
                     approval_ref="approval-1",
                     activation_surface="hermes-automation",
@@ -621,13 +638,36 @@ class RecurringIntentStoreTests(unittest.TestCase):
             self.assertEqual(index["authority"], "cache_only")
             self.assertEqual(index["intents"][0]["lifecycle_state"], "activated")
 
+    @requires_enforced_file_lock
+    def test_a_create_that_comes_late_does_not_replace_the_activated_intent(self) -> None:
+        """Mutation: look for the file before the lock: the paused draft replaces the activated record."""
+        with TemporaryDirectory() as tmp:
+            paths = _paths_from_tmp(tmp)
+            active = _activated_intent()
+            draft = build_recurring_intent(REQUEST, intent_id=active["intent_id"], created_at="2026-06-16T00:00:00Z")
+            check, stored = recurring_intents.recurring_intent_exists, [draft]
+
+            def created_just_after(*args):
+                """The other call creates and activates once this one has looked, unless the lock keeps it out."""
+                found = check(*args)
+                path = paths.recurring_intents_dir / f"{active['intent_id']}.json"
+                with contextlib.suppress(local_store.FileLockTimeout):
+                    stored.append(local_store.locked_json_update(path, lambda _: active, private=True, timeout_seconds=0))
+                return found
+
+            with mock.patch.object(recurring_intents, "recurring_intent_exists", created_just_after):
+                write_recurring_intent(paths, draft)
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                write_recurring_intent(paths, active)
+            self.assertEqual(show_recurring_intent(paths, active["intent_id"]), stored[-1])
+
     def test_update_requires_an_existing_record(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = _paths_from_tmp(tmp)
             intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
 
             with self.assertRaises(FileNotFoundError):
-                update_recurring_intent(paths, intent)
+                update_recurring_intent(paths, intent["intent_id"], lambda stored: intent)
 
     def test_show_rejects_path_traversal_intent_ids(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -779,6 +819,44 @@ class RecurringIntentCliTests(unittest.TestCase):
             self.assertTrue(validation["ok"])
             self.assertEqual(validation["recurring_intents"]["intent_count"], 1)
 
+    @requires_enforced_file_lock
+    def test_a_second_occurrence_does_not_undo_the_pause_after_three_failures(self) -> None:
+        """Mutation: decide on the record as it was before the lock: active and approved again, the third failure gone."""
+        with TemporaryDirectory() as tmp:
+            paths = _paths_from_tmp(tmp)
+            record = _activated_intent()
+            for run in ("run-1", "run-2"):
+                record = record_recurring_intent_occurrence(
+                    record, runtime_run_ref=run, runtime_surface="hermes", observer="cron", outcome="failed",
+                )
+            intent_id = write_recurring_intent(paths, record)["intent_id"]
+            command = ["--omh-home", str(paths.omh_home), "ops", "recurring-intent-occurrence", intent_id,
+                       "--runtime-surface", "hermes", "--observer", "cron", "--outcome"]
+            # A skipped window neither ends nor adds to a row of failures, so both orders end in the pause.
+            children = [
+                subprocess.Popen(
+                    [sys.executable, "-B", "-c", _HELD_AT_THE_WRITE, role, tmp, *command, *outcome],
+                    cwd=Path(__file__).parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
+                )
+                for role, outcome in (("holds", ["skipped", "--reason", "overlap"]),
+                                      ("passes", ["failed", "--runtime-run-ref", "run-3"]))
+            ]
+            said = [child.communicate(timeout=60) for child in children]
+            accepted = [outcome for child, outcome in zip(children, ("skipped", "failed")) if child.returncode == 0]
+
+            stored = show_recurring_intent(paths, intent_id)
+            self.assertIn("failed", accepted, said)
+            self.assertEqual([item["outcome"] for item in stored["occurrences"]], ["failed", "failed", *accepted])
+            self.assertEqual(stored["lifecycle"]["state"], "paused")
+            self.assertFalse(stored["required_approval"]["granted"])
+
+    def test_a_wrong_id_leaves_no_file_behind(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = _paths_from_tmp(tmp)
+            status, _, err = run_cli(["--omh-home", str(paths.omh_home), "ops", "recurring-intent-bind", "no-such", "--unbind"])
+            self.assertEqual(status, 2, err)
+            self.assertFalse(paths.recurring_intents_dir.exists())
+
     def test_cli_defaults_to_plain_text_for_people(self) -> None:
         with TemporaryDirectory() as tmp:
             omh_home = Path(tmp) / ".omh"
@@ -805,6 +883,43 @@ class RecurringIntentCliTests(unittest.TestCase):
 
             self.assertNotEqual(status, 0)
             self.assertIn("outside", stderr)
+
+
+# One real `omh` command. "holds" stops at the write of the intent until the other has ended, one second at the most.
+_HELD_AT_THE_WRITE = """
+import sys, time
+from pathlib import Path
+from _local_package import load_local_package
+load_local_package()
+from omh.cli import main
+from omh.system import local_store
+
+role, tmp = sys.argv[1], Path(sys.argv[2])
+held, ended = tmp / "held", tmp / "ended"
+write = local_store.atomic_write_text
+
+def wait_for(mark, seconds):
+    limit = time.monotonic() + seconds
+    while not mark.exists() and time.monotonic() < limit:
+        time.sleep(0.01)
+
+def hold(path, *args, **kwargs):
+    if path.parent.name == "intents":
+        held.touch()
+        wait_for(ended, 1)
+    return write(path, *args, **kwargs)
+
+# Every import is done before the hold starts, or its one second is over before the other has read a thing.
+main([*sys.argv[3:5], "ops", "recurring-intent-list"])
+if role == "holds":
+    local_store.atomic_write_text = hold
+    sys.exit(main(sys.argv[3:]))
+wait_for(held, 30)
+try:
+    sys.exit(main(sys.argv[3:]))
+finally:
+    ended.touch()
+"""
 
 
 def _activated_intent() -> dict:
