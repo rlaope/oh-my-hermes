@@ -819,7 +819,8 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
     path = dag_run.record_path(omh_home, durable, run)
     with dag_run.admission_lock(path.parent) as admission, dag_run.locked(path):
         _require_unused_destination(path, durable)
-        retiring = dag_run.make_room(omh_home, durable, _children(omh_home, segments, hermes_home), now, admission)
+        retiring, history = dag_run.make_room(
+            omh_home, durable, _children(omh_home, segments, hermes_home), now, admission, base)
         _require_unused_destination(path, durable)
         backend = terminal_backend()
         if backend:
@@ -849,9 +850,11 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
         dag_run.require_workspace_scopes(record)
         carry = None
         if base is not None:
+            if history is None:
+                history = dag_run.carry_history(omh_home, admission, base)
             carry = dag_run.carry_forward(
                 record, base,
-                [prior for prior, source in dag_run.every_run(omh_home) if source not in retiring and
+                [prior for prior, source in history.earlier if source not in retiring and
                  (prior.get("run") != run or prior.get("session_id") != durable)],
                 handoff_of=lambda prior, node: _prior_handoff(omh_home, prior, node), now=now, remote=bool(backend))
         _require_unused_destination(path, durable)
