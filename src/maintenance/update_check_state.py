@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from ..local_store import atomic_write_json, ensure_dir, file_lock, read_json_object_result
+from ..local_store import atomic_write_json, ensure_dir, file_lock, locked_json_update, read_json_object_result
 from ..paths import OmhPaths
 
 UPDATE_CHECK_POLICY_SCHEMA_VERSION = "omh_update_check_policy/v1"
@@ -61,19 +61,17 @@ def update_check_policy_recorded(paths: OmhPaths) -> bool:
 
 
 def write_update_check_policy(paths: OmhPaths, *, mode: str | None = None, interval_hours: float | None = None) -> dict[str, Any]:
-    current = read_update_check_policy(paths)
-    resolved_mode = current["mode"] if mode is None else mode
-    if resolved_mode not in UPDATE_CHECK_MODES:
-        raise ValueError(f"unsupported update-check mode: {resolved_mode!r}; expected one of {', '.join(UPDATE_CHECK_MODES)}")
-    resolved_interval = current["interval_hours"] if interval_hours is None else interval_hours
-    if isinstance(resolved_interval, bool) or not isinstance(resolved_interval, (int, float)) or not MIN_UPDATE_CHECK_INTERVAL_HOURS <= resolved_interval <= MAX_UPDATE_CHECK_INTERVAL_HOURS:
-        raise ValueError(f"update-check interval-hours must be a number between {MIN_UPDATE_CHECK_INTERVAL_HOURS} and {MAX_UPDATE_CHECK_INTERVAL_HOURS}")
-    policy = {"schema_version": UPDATE_CHECK_POLICY_SCHEMA_VERSION, "mode": resolved_mode, "interval_hours": float(resolved_interval)}
-    profile, _error = read_json_object_result(paths.setup_profile_path)
-    profile = profile or {}
-    profile["update_check"] = policy
-    atomic_write_json(paths.setup_profile_path, profile, private=True)
-    return policy
+    def change(profile: dict[str, Any]) -> dict[str, Any]:
+        current = read_update_check_policy(paths)
+        resolved_mode = current["mode"] if mode is None else mode
+        if resolved_mode not in UPDATE_CHECK_MODES:
+            raise ValueError(f"unsupported update-check mode: {resolved_mode!r}; expected one of {', '.join(UPDATE_CHECK_MODES)}")
+        resolved_interval = current["interval_hours"] if interval_hours is None else interval_hours
+        if isinstance(resolved_interval, bool) or not isinstance(resolved_interval, (int, float)) or not MIN_UPDATE_CHECK_INTERVAL_HOURS <= resolved_interval <= MAX_UPDATE_CHECK_INTERVAL_HOURS:
+            raise ValueError(f"update-check interval-hours must be a number between {MIN_UPDATE_CHECK_INTERVAL_HOURS} and {MAX_UPDATE_CHECK_INTERVAL_HOURS}")
+        return {**profile, "update_check": {**current, "mode": resolved_mode, "interval_hours": float(resolved_interval)}}
+
+    return locked_json_update(paths.setup_profile_path, change, private=True)["update_check"]
 
 
 def read_update_check_cache(paths: OmhPaths) -> dict[str, Any]:

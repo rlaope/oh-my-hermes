@@ -8,11 +8,18 @@ so both the positive routes and the overroute guards are locked.
 
 from __future__ import annotations
 
+from argparse import Namespace
+from contextlib import redirect_stdout
+import io
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from _platform_support import requires_enforced_file_lock
+from omh.capabilities import toggles
 from omh.capabilities.toggles import (
     CAPABILITY_POLICY_SCHEMA_VERSION,
     CapabilityPolicyError,
@@ -28,12 +35,36 @@ from omh.capabilities.toggles import (
     write_capability_policy,
 )
 from omh.capabilities.families import capability_family_projection
+from omh.commands import capability_policy
+from omh.maintenance.auto_resume_state import read_auto_resume_mode, write_auto_resume_mode
+from omh.maintenance.update_check_state import read_update_check_policy, write_update_check_policy
 from omh.paths import resolve_paths
 from omh.profiles.setup import write_setup_profile
 from omh.routing.chat import route_chat_message
 from omh.skills.catalog import CORE_SKILLS, installable_skill_names
+from omh.system import local_store
 from omh.workflows.memory import read_project_memory_policy
 from _route_owner import route_owner
+
+
+def save_while_another_saves(save, other) -> None:
+    """Run `save`; when it is about to write, `other` saves too and gets a third of a second to finish.
+
+    A thread stands for the second process: every `file_lock` opens its own handle, so the two exclude each other
+    alike. With a lock around read and write `other` has to wait, so the hold ends by itself.
+    """
+    write = local_store.atomic_write_text
+    second = threading.Thread(target=other)
+
+    def held(*args, **kwargs):
+        if second.ident is None:
+            second.start()
+            second.join(0.3)
+        return write(*args, **kwargs)
+
+    with mock.patch.object(local_store, "atomic_write_text", held):
+        save()
+        second.join(30)
 
 
 class _PathsMixin:
@@ -172,6 +203,94 @@ class CapabilityPolicyPersistenceTests(_PathsMixin, unittest.TestCase):
 
     def test_an_unknown_family_in_a_hand_edited_file_is_ignored(self) -> None:
         self.assertEqual(disabled_family_ids({"disabled_families": ["not_a_family"]}), ())
+
+
+@requires_enforced_file_lock
+class SetupProfileWritersTests(_PathsMixin, unittest.TestCase):
+    """Two OMH commands save another choice in setup-profile.json at once. Mutation: read before the lock."""
+
+    def test_every_writer_keeps_what_another_saved_just_before_its_write(self) -> None:
+        writers = {
+            "auto_resume": lambda paths: write_auto_resume_mode(paths.omh_home, "off"),
+            "update_check": lambda paths: write_update_check_policy(paths, mode="notify"),
+            "capability_policy": lambda paths: write_capability_policy(paths, ["memory"]),
+            "org_rule_source_policy": lambda paths: toggles.write_org_rule_source_policy(paths, enabled=True),
+            "default_build_owner_policy": lambda paths: toggles.write_default_build_owner_policy(paths, "codex"),
+            "memory_policy": lambda paths: write_setup_profile(paths, memory_mode="off"),
+        }
+        for key, save in writers.items():
+            other_key = "auto_resume" if key != "auto_resume" else "org_rule_source_policy"
+            for stored in (True, False):
+                with self.subTest(writer=key, stored=stored), tempfile.TemporaryDirectory() as tmp:
+                    paths, alone = self._paths(Path(tmp)), self._paths(Path(tmp) / "alone")
+                    if stored:
+                        write_setup_profile(paths)
+                    save_while_another_saves(lambda: save(paths), lambda: writers[other_key](paths))
+                    both = json.loads(paths.setup_profile_path.read_text(encoding="utf-8"))
+                    save(alone)
+                    writers[other_key](alone)
+                    expected = json.loads(alone.setup_profile_path.read_text(encoding="utf-8"))
+                    for name in (key, other_key):
+                        self.assertEqual(both.get(name), expected[name], name)
+
+    def test_on_an_empty_home_setup_and_a_choice_both_hold_in_either_order(self) -> None:
+        steps = [write_setup_profile, lambda paths: write_auto_resume_mode(paths.omh_home, "off"),
+                 lambda paths: write_update_check_policy(paths, mode="notify")]
+        for order in (steps, steps[::-1]):
+            with self.subTest(setup_first=order is steps), tempfile.TemporaryDirectory() as tmp:
+                paths = self._paths(Path(tmp))
+                for step in order:
+                    step(paths)
+                self.assertEqual(read_auto_resume_mode(paths.omh_home), "off")
+                self.assertEqual(read_update_check_policy(paths)["mode"], "notify")
+                stored = json.loads(paths.setup_profile_path.read_text(encoding="utf-8"))
+                self.assertEqual(stored["schema_version"], "setup_profile/v1")
+
+    def test_a_held_profile_leaves_the_hermes_config_alone_too(self) -> None:
+        """Mutation: hide the skills in config.yaml before the profile is locked."""
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._paths(Path(tmp))
+            paths.hermes_config_path.parent.mkdir(parents=True, exist_ok=True)
+            paths.hermes_config_path.write_text("display:\n  skin: ares\n", encoding="utf-8")
+            args = Namespace(omh_home=str(paths.omh_home), hermes_home=str(paths.hermes_home), family="retain_knowledge",
+                             hide_in_hermes=True)
+            said = io.StringIO()
+            with (mock.patch.object(local_store, "_acquire_os_file_lock", side_effect=local_store.FileLockTimeout("held")),
+                  redirect_stdout(said)):
+                status = capability_policy.cmd_capability_policy_disable(args)
+            self.assertEqual(paths.hermes_config_path.read_text(encoding="utf-8"), "display:\n  skin: ares\n")
+            self.assertEqual((status, said.getvalue()), (2, "held\n"))
+
+    def test_a_setup_rerun_keeps_a_memory_mode_chosen_meanwhile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._paths(Path(tmp))
+            write_setup_profile(paths)
+            save_while_another_saves(lambda: write_setup_profile(paths, memory_mode="off"),
+                                     lambda: write_setup_profile(paths, default_executor="codex"))
+            stored = json.loads(paths.setup_profile_path.read_text(encoding="utf-8"))
+            self.assertEqual((stored["memory_mode"], stored["default_executor"]), ("off", "codex"))
+
+    def test_mode_and_interval_saved_at_once_both_hold(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._paths(Path(tmp))
+            save_while_another_saves(lambda: write_update_check_policy(paths, mode="notify"),
+                                     lambda: write_update_check_policy(paths, interval_hours=6))
+            policy = read_update_check_policy(paths)
+            self.assertEqual((policy["mode"], policy["interval_hours"]), ("notify", 6.0))
+
+    def test_two_families_switched_at_once_are_both_switched(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._paths(Path(tmp))
+            write_capability_policy(paths, ["learn_and_gather"])
+
+            def switch(command, family):
+                args = Namespace(omh_home=str(paths.omh_home), hermes_home=str(paths.hermes_home), family=family)
+                return lambda: command(args)
+
+            with redirect_stdout(io.StringIO()):
+                save_while_another_saves(switch(capability_policy.cmd_capability_policy_disable, "retain_knowledge"),
+                                         switch(capability_policy.cmd_capability_policy_enable, "learn_and_gather"))
+            self.assertEqual(disabled_family_ids(read_capability_policy(paths)), ("retain_knowledge",))
 
 
 class MemoryFamilyEnforcementTests(_PathsMixin, unittest.TestCase):

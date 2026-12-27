@@ -77,7 +77,7 @@ def cmd_update_check_set(args: argparse.Namespace) -> int:
         return 2
     try:
         policy = write_update_check_policy(_paths(args), mode=mode, interval_hours=interval_hours)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"omh: {exc}", file=sys.stderr)
         return 2
     if _wants_json(args):

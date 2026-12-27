@@ -32,7 +32,7 @@ from __future__ import annotations
 from typing import Any, Iterable
 import re
 
-from ..local_store import atomic_write_json, read_json_object
+from ..local_store import locked_json_update, read_json_object
 from ..paths import OmhPaths
 from ..plugin_bundle.omh.user_owner_ids import configured_owner_ids
 from ..skills.catalog import CORE_SKILLS, installable_skill_names
@@ -162,9 +162,7 @@ def write_capability_policy(
 ) -> dict[str, Any]:
     """Read-modify-write the policy, preserving every other profile field."""
     policy = build_capability_policy(disabled_families, files_removed=files_removed)
-    profile = read_json_object(paths.setup_profile_path) or {}
-    profile["capability_policy"] = policy
-    atomic_write_json(paths.setup_profile_path, profile, private=True)
+    locked_json_update(paths.setup_profile_path, lambda profile: {**profile, "capability_policy": policy}, private=True)
     return policy
 
 
@@ -301,9 +299,7 @@ def write_org_rule_source_policy(
     policy = build_org_rule_source_policy(
         enabled=enabled, source_path=source_path, attestation_key_path=attestation_key_path
     )
-    profile = read_json_object(paths.setup_profile_path) or {}
-    profile["org_rule_source_policy"] = policy
-    atomic_write_json(paths.setup_profile_path, profile, private=True)
+    locked_json_update(paths.setup_profile_path, lambda profile: {**profile, "org_rule_source_policy": policy}, private=True)
     return policy
 
 
@@ -370,9 +366,7 @@ def read_default_build_owner_policy(paths: OmhPaths) -> dict[str, Any]:
 def write_default_build_owner_policy(paths: OmhPaths, owner: str) -> dict[str, Any]:
     """Read-modify-write the standing default build owner policy, preserving every other profile field."""
     policy = build_default_build_owner_policy(owner)
-    profile = read_json_object(paths.setup_profile_path) or {}
-    profile["default_build_owner_policy"] = policy
-    atomic_write_json(paths.setup_profile_path, profile, private=True)
+    locked_json_update(paths.setup_profile_path, lambda profile: {**profile, "default_build_owner_policy": policy}, private=True)
     return policy
 
 

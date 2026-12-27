@@ -23,6 +23,7 @@ from ..capabilities.toggles import (
     disabled_family_ids,
     disabled_family_workflows,
     enabled_workflow_names,
+    family_is_enabled,
     family_labels_by_id,
     normalize_family_id,
     org_rule_source_attestation_key_path,
@@ -34,7 +35,6 @@ from ..capabilities.toggles import (
     resolve_default_build_owner_target,
     retained_core_skills,
     toggleable_family_ids,
-    write_capability_policy,
     write_default_build_owner_policy,
 )
 from ..install.config_adapter import (
@@ -46,6 +46,7 @@ from ..install.config_adapter import (
     update_config,
 )
 from ..install.installer import skill_directory_name, skill_footprint_reconcile_hint
+from ..local_store import locked_json_update
 from ..routing.policy import RETIRED_SKILL_TARGETS
 from . import pr_delivery as _pr_delivery_cli  # the person-only checks `pr-delivery on/off` already use
 from .common import _paths, _print_json, _wants_json
@@ -160,38 +161,38 @@ def _apply(args: argparse.Namespace, *, turn_on: bool) -> int:
         return 2
 
     current = read_capability_policy(paths)
-    disabled = set(disabled_family_ids(current))
-    already = (family_id not in disabled) if turn_on else (family_id in disabled)
-    if turn_on:
-        disabled.discard(family_id)
-    else:
-        disabled.add(family_id)
-
-    preview = build_capability_policy(sorted(disabled), files_removed=False)
+    already = family_is_enabled(current, family_id) == turn_on
     dry_run = bool(getattr(args, "dry_run", False))
     sync_hermes = bool(getattr(args, "unhide_in_hermes" if turn_on else "hide_in_hermes", False))
     hermes_skill_names = _family_hermes_skill_names(family_id)
     hermes_sync_payload: dict[str, object] | None = None
+    preview = update = None
 
-    if sync_hermes:
-        def _sync_hermes_disabled(config_text: str) -> object:
-            if turn_on:
-                return remove_disabled_skills(
-                    config_text, [*hermes_skill_names, *_family_retired_hermes_skill_names(family_id)]
-                )
-            return ensure_disabled_skills(config_text, hermes_skill_names)
-
-        try:
-            update = update_config(
-                paths.hermes_config_path,
-                _sync_hermes_disabled,
-                omh_home=paths.omh_home,
-                dry_run=dry_run,
+    def _sync_hermes_disabled(config_text: str) -> object:
+        if turn_on:
+            return remove_disabled_skills(
+                config_text, [*hermes_skill_names, *_family_retired_hermes_skill_names(family_id)]
             )
-        except (ConfigWriteRefused, ValueError) as error:
-            print(str(error))
-            return 2
+        return ensure_disabled_skills(config_text, hermes_skill_names)
 
+    def _switch(profile: dict[str, object]) -> dict[str, object]:
+        nonlocal preview, update
+        disabled = {*disabled_family_ids(read_capability_policy(paths))} - {family_id}
+        preview = build_capability_policy(disabled if turn_on else {*disabled, family_id})
+        if sync_hermes:
+            update = update_config(paths.hermes_config_path, _sync_hermes_disabled, omh_home=paths.omh_home, dry_run=dry_run)
+        return {**profile, "capability_policy": preview}
+
+    try:
+        if dry_run or already:
+            _switch({})
+        else:  # the profile is locked first: a busy one leaves the Hermes config alone too
+            locked_json_update(paths.setup_profile_path, _switch, private=True)
+    except (ConfigWriteRefused, ValueError, OSError) as error:
+        print(str(error))
+        return 2
+
+    if update is not None:
         hermes_sync_payload = {
             "requested": True,
             "action": "unhide" if turn_on else "hide",
@@ -235,8 +236,6 @@ def _apply(args: argparse.Namespace, *, turn_on: bool) -> int:
         still_hidden = sorted(set(hermes_skill_names) & set(_safe_hermes_disabled_skills(paths)))
         if still_hidden:
             payload["still_hidden_in_hermes"] = still_hidden
-    if not dry_run and not already:
-        payload["policy_after"] = write_capability_policy(paths, sorted(disabled), files_removed=False)
 
     if _wants_json(args):
         _print_json(payload)

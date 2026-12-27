@@ -6,7 +6,7 @@ from typing import Any
 
 from ..capabilities.toggles import build_capability_policy, read_capability_policy, toggleable_family_ids
 from ..executors import CODING_EXECUTOR_TARGETS, canonical_executor_profile
-from ..local_store import atomic_write_json, read_json_object, utc_now
+from ..local_store import locked_json_update, read_json_object, utc_now
 from ..paths import OmhPaths
 from .team import inspect_operating_model, operating_model_ids
 
@@ -159,29 +159,37 @@ def write_setup_profile(
 
     What else a person keeps in the file stays in the file: the result is printed and logged.
     """
-    memory_mode = resolve_setup_memory_mode(paths, memory_mode)
-    profile = build_setup_profile(values, default_executor=default_executor, operating_model=operating_model, memory_mode=memory_mode)
-    stored = profile
-    existing = read_json_object(paths.setup_profile_path)
-    if isinstance(existing, dict) and existing.get("schema_version") == SETUP_PROFILE_SCHEMA_VERSION:
-        # A rerun changes what its flags name; every other choice in the file is the person's.
-        if not (values or default_executor or operating_model):
-            profile.update({key: existing[key] for key, valid in _CHOSEN.items() if key in existing and valid(existing[key])})
-        own = {key: existing[key] for key in ("capability_policy", "parallelism") if isinstance(existing.get(key), dict)}
-        try:
-            policy = read_capability_policy(paths)
-        except (TypeError, ValueError):  # damaged: repaired with the families in it that exist
-            listed = own["capability_policy"].get("disabled_families")
-            known = toggleable_family_ids()
-            policy = own["capability_policy"] = build_capability_policy([item for item in listed if item in known] if isinstance(listed, list) else [])
-        stored = {**existing, **profile, **own}
-        profile["capability_policy"] = policy
-        profile["parallelism"] = _known_parallelism(own.get("parallelism", {}))
-        written_at = existing.get("updated_at")
-        if isinstance(written_at, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|\+00:00)", written_at) and {**stored, "updated_at": written_at} == existing:
-            return {**profile, "updated_at": written_at}
-    if not dry_run:
-        atomic_write_json(paths.setup_profile_path, stored, private=True)
+    profile: dict[str, Any] = {}
+
+    def change(existing: dict[str, Any]) -> dict[str, Any] | None:
+        nonlocal profile
+        stored = profile = build_setup_profile(
+            values, default_executor=default_executor, operating_model=operating_model, memory_mode=resolve_setup_memory_mode(paths, memory_mode))
+        # No schema line: another command saved its choice before the first setup.
+        if existing.get("schema_version", SETUP_PROFILE_SCHEMA_VERSION) == SETUP_PROFILE_SCHEMA_VERSION:
+            # A rerun changes what its flags name; every other choice in the file is the person's.
+            if not (values or default_executor or operating_model):
+                profile.update({key: existing[key] for key, valid in _CHOSEN.items() if key in existing and valid(existing[key])})
+            own = {key: existing[key] for key in ("capability_policy", "parallelism") if isinstance(existing.get(key), dict)}
+            try:
+                policy = read_capability_policy(paths)
+            except (TypeError, ValueError):  # damaged: repaired with the families in it that exist
+                listed = own["capability_policy"].get("disabled_families")
+                known = toggleable_family_ids()
+                policy = own["capability_policy"] = build_capability_policy([item for item in listed if item in known] if isinstance(listed, list) else [])
+            stored = {**existing, **profile, **own}
+            profile["capability_policy"] = policy
+            profile["parallelism"] = _known_parallelism(own.get("parallelism", {}))
+            written_at = existing.get("updated_at")
+            if isinstance(written_at, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|\+00:00)", written_at) and {**stored, "updated_at": written_at} == existing:
+                profile["updated_at"] = written_at
+                return None
+        return stored
+
+    if dry_run:
+        change(read_json_object(paths.setup_profile_path) or {})
+    else:
+        locked_json_update(paths.setup_profile_path, change, private=True)
     return profile
 
 
@@ -204,10 +212,7 @@ def resolve_setup_memory_mode(paths: OmhPaths, requested: str | None) -> str | N
     """
     if str(requested or "").strip():
         return requested
-    existing = read_json_object(paths.setup_profile_path)
-    if not isinstance(existing, dict):
-        return None
-    policy = existing.get("memory_policy")
+    policy = (read_json_object(paths.setup_profile_path) or {}).get("memory_policy")
     if not isinstance(policy, dict) or policy.get("mode_source") != "explicit":
         return None
     mode = str(policy.get("mode", "") or "").strip()
