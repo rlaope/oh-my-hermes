@@ -17,7 +17,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import card_contract, chat_card, kanban_board_reader, kanban_lifecycle, open_goals, outcome_card, project_shell, runtime_paths
+from . import card_contract, chat_card, handover_repository, kanban_board_reader, kanban_lifecycle, open_goals, outcome_card, project_shell, runtime_paths
 from .hermes_session_commands import BACKFILL_SEPARATOR, host_command_turn, person_request_text
 from .jev_consent import _flatten
 from .local_middleware import local_llm_request_middleware
@@ -133,6 +133,7 @@ class _Turn:
     looks: int = 0
     replies: dict[str, str] = field(default_factory=dict)  # tool call that wrote a card -> what the chat wrote above it for the person
     baselines: dict[str, dict[str, Any]] = field(default_factory=dict)  # tool call -> what the metric of its Outcome gave
+    repositories: handover_repository.Project | None = None
     words: str = ""  # what the person just wrote
     waiting: dict[str, tuple[str, int]] = field(default_factory=dict)  # task -> board and event of a question shown before
     restarted: set[str] = field(default_factory=set)  # tasks this turn put back to work
@@ -171,9 +172,15 @@ def _chat(home: Path, session: str) -> tuple[str, str, str] | None:
     return (platform, chat, thread) if free and chat and not host.in_delegated_child() and not host.fork_origin() else None
 
 
-def _hand_over(home: Path) -> str:
+def _repositories(home: Path, profile: str) -> handover_repository.Project | None:
+    return _safe(handover_repository.current, home, profile, _safe(runtime_paths.runtime_cwd), failed=handover_repository.UNAVAILABLE)
+
+
+def _hand_over(home: Path, repositories: handover_repository.Project | None = None) -> str:
     folder = _safe(runtime_paths.runtime_cwd)
     place = f" with workspace_path {folder}, or the folder the person names" if folder else ""
+    if repositories:
+        place = repositories.guidance()
     board = " Use the board even where a note in this chat offers omher-thread blocks." if omher_turn() else ""
     return ("[OMH main session] Everyday jobs are yours, now and without a task: apps, the screen, websites, accounts, messages, mail, reminders, "
             "notes, a search or a comparison, the person's own files outside a project. Use your own and connected tools, the shell too; a "
@@ -336,8 +343,9 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     kind, _, whose = key.split(":", 3)[-1].partition(":")  # `build_session_key`: a direct chat is its chat's, a shared one names nobody
     place = ":".join(filter(None, chat[1:]))
     person = frozenset() if kind == "dm" or whose in (place, f"{scope}:{place}") else _ids(chat[0], user, other)
-    turn = _Turn(chat, key, person, profile or current_profile_name("default"), home,
-                 _hand_over(home), turn_origin())
+    profile = profile or current_profile_name("default")
+    repositories = _repositories(home, profile)
+    turn = _Turn(chat, key, person, profile, home, _hand_over(home, repositories), turn_origin(), repositories=repositories)
     turn.persons, order, words, turn.bot = _who(kwargs, chat[0], turn.origin)
     if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
         left = [f"- {task} \"{rows[-1]['title']}\"" for (_, task), rows in _events(turn, "t.status = 'ready'", kinds=("created",)).items()]
@@ -658,6 +666,17 @@ def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str
         return _safe(_change, turn, args, title, card, failed=_refuse(
             "Something failed on the way, so the card may be new already. Look at it with kanban_show and tell the person what is true."))
     folder, changed = args.get("workspace_path"), {"body": card} if reply else {}
+    project = turn.repositories
+    if project:
+        if turn.replies:
+            return _refuse("One task per request. Check the first card instead of filing another.")
+        if project != _repositories(turn.home, turn.profile) or not (root := _safe(project.select, turn.words, args, card)):
+            return _refuse("No card created. Confirm one registered repository for the whole job. If unclear or several need changes, "
+                           "ask the person to narrow the scope; never default to the primary or file a partial task.")
+        folder = changed["workspace_path"] = str(root)
+        changed["project"] = project.identity
+        if project.board:
+            changed["board"] = project.board
     if isinstance(folder, str) and folder and not Path(folder).is_absolute():  # Hermes never starts a card with "."
         folder = changed["workspace_path"] = str((_safe(runtime_paths.runtime_cwd) or Path()) / Path(folder).expanduser())
     if "metric" in outcome_card.lines(card):

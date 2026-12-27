@@ -314,6 +314,28 @@ commit. A changed file that git tracks still has to be committed.
 
 #### Where to work on a Handover card
 
+When the chat is in a Hermes Project with several folders, Handover uses
+Hermes' path lookup for that chat's profile, not the last active project.
+You can describe the change without naming a repository. For example, for
+an invoice rounding error the chat can inspect the registered repositories
+read-only and find the calculation in `billing/rounding.py` in just one.
+The primary folder does not break a tie.
+
+For the chat writing `kanban_create`: use one `Repository:` line after
+`Reply:`. Give the relative path of a tracked file unique to the repository
+that owns the behavior and explain why in `Known facts:`. For an explicit
+request use `Repository: named` and the named root as `workspace_path`.
+OMH rechecks the registration and supplies the project, its board when set,
+and the selected absolute root before measuring a baseline or trying the
+card's check. Only registered Git roots with their own `.git` directory
+qualify, not subdirectories, symlink aliases or linked checkouts.
+
+Hermes judges intent. The hook checks the selection, not the meaning of the
+request. If the evidence is ambiguous or work requires multiple repositories,
+ask which single change to make before filing anything. Do not split the
+request or start one part. A changed registration requires a fresh lookup.
+This does not sandbox the worker or change single-folder handovers.
+
 For isolated Git changes, create the card with `workspace_kind: worktree`
 and the absolute repository root as `workspace_path`. Hermes assigns a linked
 checkout at dispatch. Use `workspace_kind: dir` when the work belongs in the
