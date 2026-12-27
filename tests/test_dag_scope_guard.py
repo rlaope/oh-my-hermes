@@ -9,6 +9,7 @@ write goes through the real hook entry with the child's session id.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import stat
 import subprocess
 import time
@@ -228,6 +229,29 @@ class OtherCallsPassTest(_Run):
             self.assertIsNone(self.write("child-api", str(handoff)))
             self.assertBlocked(self.write("child-api", str(handoff.with_name("ui.md"))), "api")
 
+    def test_a_helper_writes_the_report_of_its_own_attempt_and_no_other(self) -> None:
+        """Mutation: let the node's newest attempt name the file: a helper given up writes the next one's report."""
+        dag_tests.ask_stop(self.home, "sa-api", dag_tests.STOPPING)
+        retried = dag_tests.call(action="settle", run=RUN, node="api", outcome="failed", provider_error=True)
+        self.assertEqual(retried["settled"]["outcome"], "retry", retried)
+        start(self.home, "child-new", "sa-new", f"Node api [dag:{RUN}/api]", now=time.time())
+        path = dag_run.record_path(self.home.omh, PARENT, RUN)
+        record = dag_run.read_run(path)
+        assert record is not None
+        record["workspace_root"] = str(self.home.omh.parent.resolve())
+        remote = self.home.omh.parent.resolve() / "remote"
+        for fields in ({}, {"backend": "docker", "handoff_root": str(remote)}):
+            record.update(fields)
+            dag_run.write_run(path, record)
+            new = Path(dag_run.node_handoff(record, self.home.omh, "api"))
+            with self.subTest(**fields), mock.patch.dict(os.environ, {"TERMINAL_CWD": str(self.home.omh.parent)}):
+                self.assertEqual((new.name, remote in new.parents), ("api.2.md", bool(fields)))
+                old = new.with_name("api.md")
+                self.assertIsNone(self.write("child-api", str(old)))
+                self.assertBlocked(self.write("child-api", str(new)), "api")
+                self.assertIsNone(self.write("child-new", str(new)))
+                self.assertBlocked(self.write("child-new", str(old)), "api")
+
     def test_a_target_outside_the_workspace_passes(self) -> None:
         scratch = self.home.omh.parent / "scratch" / "probe.txt"
         self.assertIsNone(self.write("child-api", str(scratch)))
@@ -237,6 +261,7 @@ class OtherCallsPassTest(_Run):
         self.assertIsNone(self.write("plain-child", "src/ui.py"))
 
     def test_a_settled_node_or_a_cancelled_run_holds_nothing(self) -> None:
+        dag_tests.child_ended(self.home, "api")
         dag_tests.handoff(self.home, RUN, "api")
         settled = dag_tests.call(action="settle", run=RUN, node="api", outcome="accepted")
         self.assertEqual(settled["status"], "ok", settled)
@@ -329,6 +354,7 @@ class ReadOnlyNodeTest(_Run):
         self.assertIsNone(self.write("child-notes", "docs/anything.md"))
 
     def test_a_settled_read_only_node_holds_nothing(self) -> None:
+        dag_tests.child_ended(self.home, "explore")
         dag_tests.handoff(self.home, RUN, "explore")
         settled = dag_tests.call(action="settle", run=RUN, node="explore", outcome="accepted")
         self.assertEqual(settled["status"], "ok", settled)

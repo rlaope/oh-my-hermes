@@ -113,7 +113,7 @@ OBSERVED_ROUTE_FIELDS: Final = ("backend", "label", "provider", "model", "reason
 # What a chat reply last carried (`delegation_snapshot.py`): the moment, and whether its run is still open.
 POST_MOMENTS: Final = ("start", "count", "end")
 RUN_PHASES: Final = ("open", "closed")
-# The end of a child Hermes said it no longer runs when asked to stop it; the child's own stop replaces it.
+# The end of a child Hermes said it no longer runs when asked to stop it (`has_own_stop`).
 NOT_RUNNING: Final = "not_running"
 
 # The markers OMH ends a delegated goal with (`dag_run.task_for`, `team._delegate_entry`), so Hermes' 40-character
@@ -969,7 +969,7 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
 
     def close(record: dict[str, Any]) -> bool:
         for entry in record["children"]:
-            if entry["child_session_id"] == child and entry.get("stop", {}).get("status", NOT_RUNNING) == NOT_RUNNING:
+            if entry["child_session_id"] == child and not has_own_stop(entry):
                 entry["stop"] = stop
                 return True
         # A stop naming a session no start named: the child's id moved (compaction) or its start was lost.
@@ -982,10 +982,15 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
     return _update(omh_home, root, close, now=moment)
 
 
+def has_own_stop(child: dict[str, Any]) -> bool:
+    """Whether Hermes reported this child's end; `NOT_RUNNING` is only inferred, and any report outranks it."""
+    return child.get("stop", {}).get("status", NOT_RUNNING) != NOT_RUNNING
+
+
 def with_unjoined_stop(
     child: dict[str, Any], stops: Sequence[dict[str, Any]], later: Sequence[str] = ()
 ) -> dict[str, Any]:
-    """``child`` with the newest unjoined stop naming it, or one of ``later`` (its continuations), if it has no stop.
+    """``child`` with the newest unjoined stop naming it, or one of ``later`` (its continuations), if it has no stop of its own.
 
     Hermes names the sessions as they are when a child stops: a parent its
     rotating compaction moved since the start files the stop under the new
@@ -995,7 +1000,7 @@ def with_unjoined_stop(
     graph and `omh_dag` read a child's stop through this one rule. A child
     Hermes resumed (``resumed_at``) takes only a stop observed since then.
     """
-    if isinstance(child.get("stop"), dict):
+    if has_own_stop(child):
         return child
     names = {child["child_session_id"], *later}
     # A resumed child is answered only by a stop of the run that resumed it, not one an earlier run left behind.

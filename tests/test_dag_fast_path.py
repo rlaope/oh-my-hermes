@@ -28,7 +28,7 @@ from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from test_dag_criteria import record_bytes, record_of, token_of  # noqa: E402
 from test_dag_criteria import handoff as criteria_handoff  # noqa: E402
-from test_dag_tool import call, child_started, handoff, node, oneshot_config, slots_table  # noqa: E402
+from test_dag_tool import call, child_ended, child_started, handoff, node, oneshot_config, slots_table  # noqa: E402
 
 # Three build nodes, one verify node: the widest graph the fast path takes.
 FEATURE = [
@@ -506,6 +506,7 @@ class ParentScopeGuardTests(unittest.TestCase):
             oneshot_config(home, 1)
             call(action="define", run="feat", nodes=[node("api", scope=("src/api.py",))])
             child_started(home, "feat", "api")  # the one child the budget had
+            child_ended(home, "api")
             out = call(action="settle", run="feat", node="api", outcome="failed", provider_error=True)
             self.assertEqual(out["for_parent"], ["api"], out)
             self.assertIsNone(self.write(home, "src/elsewhere.py"))

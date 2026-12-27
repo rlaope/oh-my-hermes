@@ -36,6 +36,9 @@ from omh.plugin_bundle.omh.kanban_receipt_store import (
 from omh.plugin_bundle.omh.tools import evidence_tool
 
 
+PASSING = "import unittest\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\n"
+
+
 def _init_git_repo(repo: Path) -> str:
     subprocess.run(["git", "init", "-q"], cwd=str(repo), check=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(repo), check=True)
@@ -284,6 +287,38 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         # Re-running the trusted runner on attempt 2 satisfies the criterion.
         self.assertTrue(self._run_evidence("python -m unittest test_fixture")["all_pass"])
         self.assertEqual(call(action="settle", run="retryrun", node="verify", outcome="accepted")["status"], "ok")
+        self.assertIsNone(self._complete())
+
+    def test_two_verify_nodes_with_one_check_both_keep_their_receipt(self) -> None:
+        """Mutation: leave the node out of the receipt's path: the second node's receipt replaces the first's."""
+        (self.repo / "test_fixture.py").write_text(PASSING, encoding="utf-8")
+        check = "python -m unittest test_fixture"
+        defined = call(action="define", run="two", criteria=[{"id": "suite", "text": "Tests pass", "check": check}],
+                       nodes=[node("build", scope=("test_fixture.py",)),
+                              *(dict(node(name, depends_on=("build",), role="verify"), local=False)
+                                for name in ("unit", "docs"))])
+        self.assertEqual(defined["status"], "ok", defined)
+        handoff(self.home, "two", "build")
+        call(action="settle", run="two", node="build", outcome="accepted")
+        for name in ("unit", "docs"):
+            self.assertTrue(self._run_evidence(check)["all_pass"])
+            handoff(self.home, "two", name, text=f"CRITERION suite #{self._token('two', name)}: met - ran it")
+            settled = call(action="settle", run="two", node=name, outcome="accepted")
+            self.assertEqual(settled["status"], "ok", settled)
+        self.assertIsNone(self._complete())
+
+    def test_a_receipt_of_the_release_before_still_counts(self) -> None:
+        """Mutation: read only the node's own file. The receipt lay at `<run>/<criterion>.json`."""
+        (self.repo / "test_fixture.py").write_text(PASSING, encoding="utf-8")
+        self._define_observed(run="old", prose=False)
+        handoff(self.home, "old", "build")
+        call(action="settle", run="old", node="build", outcome="accepted")
+        self.assertTrue(self._run_evidence("python -m unittest test_fixture")["all_pass"])
+        store = self.home.omh / "runtime" / kanban_dag_evidence.EVIDENCE_STORE_DIR
+        receipt, = store.glob("*/old/*.json")
+        receipt.rename(receipt.with_name("suite.json"))
+        handoff(self.home, "old", "verify", text=f"CRITERION suite #{self._token('old')}: met - ran it")
+        self.assertEqual(call(action="settle", run="old", node="verify", outcome="accepted")["status"], "ok")
         self.assertIsNone(self._complete())
 
     def test_prose_only_criteria_remain_supported_for_subjective_work(self) -> None:
@@ -774,7 +809,7 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
 
         # Model write_file into runtime/kanban_dag_evidence/ is blocked by evidence_store_guard.
         dispatch = worker_binding()
-        forged_target = receipt_path(self.home.omh, dispatch, "reused", "suite")
+        forged_target = receipt_path(self.home.omh, dispatch, "reused", "verify", "suite")
         assert forged_target is not None
         blocked_write = pre_tool_call(
             tool_name="write_file",

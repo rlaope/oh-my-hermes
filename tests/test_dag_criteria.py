@@ -26,7 +26,7 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from _delegation_state import PARENT, homes, start  # noqa: E402
+from _delegation_state import PARENT, homes, start, stop  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from test_dag_tool import (  # noqa: E402
@@ -803,16 +803,19 @@ class AttemptTests(unittest.TestCase):
         with homes() as home:
             to_check(home)
             first = token_of(record_of(home), "check")
-            handoff(home, "feat", "check", ALL_MET)
+            left = handoff(home, "feat", "check", ALL_MET).read_text(encoding="utf-8")
             call(action="settle", run="feat", node="check", outcome="failed", reason="the curl failed")
             call(action="repair", run="feat", node="check", nodes=[node("fix", scope=("src/api.py",))])
             handoff(home, "feat", "fix")
             fixed = call(action="settle", run="feat", node="fix", outcome="accepted")
+            missing = call(action="settle", run="feat", node="check", outcome="accepted")
+            handoff(home, "feat", "check", left)  # copied into its own report, the old lines still do not count
             rerun = call(action="settle", run="feat", node="check", outcome="accepted")
             handoff(home, "feat", "check", ALL_MET)
             accepted = call(action="settle", run="feat", node="check", outcome="accepted")
         second = told_token(fixed)
         self.assertNotEqual(second, first)
+        self.assertEqual(missing["reason"], "handoff_missing", missing)
         self.assertEqual(rerun["reason"], "criteria_unobserved", rerun)
         self.assertIn(f"#{second}", rerun["say"])
         self.assertEqual((accepted["state"], accepted["verdict"]), ("done", "verified"), accepted)
@@ -822,11 +825,12 @@ class AttemptTests(unittest.TestCase):
         with homes() as home:
             to_check(home)
             guesses = "".join(marked(ALL_MET, guess) for guess in ("2", "02", "1", "000000", "ffffff", "T"))
-            handoff(home, "feat", "check", ALL_MET + guesses)
+            left = handoff(home, "feat", "check", ALL_MET + guesses).read_text(encoding="utf-8")
             call(action="settle", run="feat", node="check", outcome="failed")
             call(action="repair", run="feat", node="check", nodes=[node("fix", scope=("src/api.py",))])
             handoff(home, "feat", "fix")
             call(action="settle", run="feat", node="fix", outcome="accepted")
+            handoff(home, "feat", "check", left)
             rerun = call(action="settle", run="feat", node="check", outcome="accepted")
         self.assertEqual(rerun["reason"], "criteria_unobserved", rerun)
 
@@ -834,9 +838,10 @@ class AttemptTests(unittest.TestCase):
         """Mutation: read the handoff on a provider-error retry, so the dead attempt records statuses."""
         with homes() as home:
             to_check(home)
-            handoff(home, "feat", "check", ALL_MET)
+            left = handoff(home, "feat", "check", ALL_MET).read_text(encoding="utf-8")
             retried = call(action="settle", run="feat", node="check", outcome="failed", provider_error=True)
             first = record_of(home)
+            handoff(home, "feat", "check", left)
             stale = call(action="settle", run="feat", node="check", outcome="accepted")
         check = next(item for item in first["nodes"] if item["id"] == "check")
         self.assertEqual(check["attempts"][0]["outcome"], "retry")
@@ -879,6 +884,7 @@ class AttemptTests(unittest.TestCase):
             (home.hermes / "config.yaml").write_text("delegation:\n  oneshot_max_children: 2\n", encoding="utf-8")
             call(action="define", run="feat", nodes=NODES, criteria=CRITERIA)
             start(home, "child-build", "sa-build", "Node build [dag:feat/build]", now=time.time())
+            stop(home, "child-build", now=time.time())
             start(home, "child-other", "sa-other", "Look something up", now=time.time())
             handoff(home, "feat", "build")
             mine = call(action="settle", run="feat", node="build", outcome="accepted")

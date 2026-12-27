@@ -31,7 +31,7 @@ from typing import Any, Final
 from . import card_contract, kanban_lifecycle, runtime_paths
 from .dag_run import report_name, session_dir
 from .delegation_backend_mode import OMH_BACKEND, read_backend_mode
-from .delegation_ledger import read_ledger
+from .delegation_ledger import has_own_stop, read_ledger
 from .hermes_delegation import _conversation_session_ids
 from .kanban_board_reader import _worker_state_db, hermes_root
 from .sqlite_readonly import connect_readonly
@@ -100,7 +100,7 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
                                  for n in range(1, node.get("attempt", 1) + 1)]
                         reports[name] = {str(session_dir(omh_home, segment) / node["run"] / file)
                                          for segment in conversations[0][0] for file in files}
-                if "stop" in child:
+                if has_own_stop(child):
                     stops.add((name, child["stop"]["status"]))
             stops |= {(stop["child_session_id"], stop["status"]) for stop in ledger["unjoined_stops"]}
             if children.keys() - seen:  # a child whose session is gone

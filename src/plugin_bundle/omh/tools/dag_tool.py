@@ -74,7 +74,7 @@ from typing import Any
 from .. import dag_run, dag_workspace, omh_identities as _omh_identities, runtime_paths
 from ..capability_off import default_build_owner
 from ..delegation_graph import closing_usage, run_usage_text
-from ..delegation_ledger import exit_of, oneshot_children_spawned, read_ledger, with_unjoined_stop
+from ..delegation_ledger import exit_of, has_own_stop, oneshot_children_spawned, read_ledger, with_unjoined_stop
 from ..delegation_snapshot import dag_added_clause, shown_lanes
 from ..desktop_events import send_dag_changed
 from ..delegation_backend_mode import (
@@ -912,16 +912,15 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
     alive: dict[tuple[int, int | None, str], bool | None] = {}
     gone: list[int] = []
     for index, child in enumerate(children):
-        host = child.get("host")
-        if "stop" in child or host is None:
+        if has_own_stop(child) or "dag" not in child:
             continue
         if stops and hermes_home is not None:
             session = child["child_session_id"]
             later = sorted(_kanban_board_reader.conversation_session_ids(hermes_home, session) - {session})
-            returned = with_unjoined_stop(child, stops, later) if later else child
-            if "stop" in returned:
-                children[index] = returned
-                continue
+            children[index] = child = with_unjoined_stop(child, stops, later)
+        host = child.get("host")
+        if "stop" in child or host is None:
+            continue
         key = (host["pid"], host["started"], host["machine"])
         if key not in alive:
             alive[key] = process_alive(host)
