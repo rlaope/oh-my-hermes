@@ -3166,6 +3166,49 @@
       },
       "result": "{ ok: boolean }"
     },
+    "keys.model_remove": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "keys.model_set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        },
+        "seen": {
+          "optional": false,
+          "type": "string[]"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "keys.models": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ bot: string; rows: KeyProvider[] }"
+    },
     "links.places": {
       "params": {
         "bot": {
