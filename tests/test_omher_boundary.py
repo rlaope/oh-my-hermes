@@ -10853,8 +10853,9 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertEqual(asked, {"vault.sources", "list"})
         allowed = (ROOT / "apps" / "omher" / "remote" / "phone-allow.json").read_text(encoding="utf-8")
         self.assertNotIn("connections.", allowed)
-        page = (ROOT / "apps" / "omher" / "src" / "settings" / "Settings.slot.tsx").read_text(encoding="utf-8")
-        self.assertIn('phonePage() ? APP_PAGES.filter((p) => p.id !== "connections")', page)
+        # and the phone's page has no Settings page that could show it: its build fails when one is loaded
+        build = (ROOT / "apps" / "omher" / "vite.phone.config.ts").read_text(encoding="utf-8")
+        self.assertIn(r"/\/src\/settings\/(?:(?:agents|providers)\/|Settings\.slot\.tsx$)/i", build)
 
     def test_rule_120_terminal_theme_files_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
@@ -10891,8 +10892,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         # one change at a time in every process, and no lock taken through a link
         self.assertIn("layout::ensure_safe_target(home, &at)", choice)
         self.assertIn("let _turn = turn(home)?;\n    let was = read(home);", choice)
-        host = (self.omher / "src" / "sessions" / "theme-host.ts").read_text(encoding="utf-8")
-        self.assertIn('typeof window === "undefined" || phonePage()) return null', host)
+        build = (self.omher / "vite.phone.config.ts").read_text(encoding="utf-8")
+        self.assertIn(r"/\/src\/sessions\/theme-host\.ts$/i", build)
 
     def test_rule_119_spaces_projects_and_thread_move_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))

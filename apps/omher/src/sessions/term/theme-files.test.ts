@@ -79,8 +79,6 @@ describe("a theme kept as a file", () => {
     expect(s.host.read).not.toHaveBeenCalled();
     vi.stubGlobal("window", {});
     expect(termThemePick("dark", { ...TERM_DEFAULTS, themeDark: "file:a" }).id).toBe("omher-dark");
-    vi.stubGlobal("window", { __OMHER_RELAY__: "ws://x", __TAURI_INTERNALS__: {} }); // a phone
-    expect(termThemePick("light", { ...TERM_DEFAULTS, themeLight: "file:a" }).id).toBe("omher-light");
   });
 
   it("follows an edit from outside; a broken one keeps the last look and says why", async () => {
