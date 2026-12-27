@@ -77,7 +77,7 @@ OBSERVATION_SCHEMA: dict[str, object] = {
 
 
 def observe_plugin_tool_call(tool_name: str, args: dict[str, Any], kwargs: dict[str, Any]) -> dict[str, Any] | None:
-    metadata = _observation_metadata(args, kwargs)
+    metadata = _native_hermes_observation_metadata(args, kwargs)
     return _record_observation(metadata, event="tool_call", tool=tool_name, hook="")
 
 
@@ -95,7 +95,7 @@ def host_session_id(kwargs: dict[str, Any]) -> str:
 
 
 def observe_plugin_hook_call(hook_name: str, kwargs: dict[str, Any]) -> dict[str, Any] | None:
-    metadata = _observation_metadata({}, kwargs)
+    metadata = _native_hermes_observation_metadata({}, kwargs)
     return _record_observation(metadata, event="hook_call", tool="", hook=hook_name)
 
 
@@ -148,6 +148,27 @@ def _observation_metadata(args: dict[str, Any], kwargs: dict[str, Any]) -> dict[
             metadata[key] = kwargs[key]
         elif args.get(key) is not None:
             metadata[key] = args[key]
+    return metadata
+
+
+NATIVE_HERMES_HOST = "hermes-agent"
+
+
+def _native_hermes_observation_metadata(args: dict[str, Any], kwargs: dict[str, Any]) -> dict[str, Any]:
+    metadata = _observation_metadata(args, kwargs)
+    trusted = _observation_metadata({}, kwargs)
+    if "host" not in trusted and "session_id" not in trusted:
+        return metadata
+
+    session_id = str(trusted.get("session_id", "") or "").strip()
+    host = str(trusted.get("host", "") or "").strip()
+    if not session_id:
+        metadata.pop("session_id", None)
+        metadata["host"] = host or NATIVE_HERMES_HOST
+        return metadata
+
+    metadata["session_id"] = session_id
+    metadata["host"] = host or NATIVE_HERMES_HOST
     return metadata
 
 

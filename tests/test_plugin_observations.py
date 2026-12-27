@@ -594,6 +594,34 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(stdout, "")
             self.assertIn("requires --hook", stderr)
 
+    def test_native_hermes_callbacks_use_trusted_host_identity(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch_modules({"omh.paths": None, "omh.plugin_observations": None}), mock.patch.dict(
+                os.environ, {"OMH_HOME": str(root / ".omh")}
+            ):
+                hook = observe_plugin_hook_call("pre_tool_call", {"session_id": "session-native"})
+                tool = host_observation.observe_plugin_tool_call(
+                    "omh_status",
+                    {"host": "model-supplied", "session_id": "model-session"},
+                    {"session_id": "session-native"},
+                )
+                missing = observe_plugin_hook_call("pre_tool_call", {})
+
+            self.assertIsNotNone(hook)
+            self.assertEqual(hook["host"], "hermes-agent")
+            self.assertEqual(hook["session_id"], "session-native")
+            self.assertEqual(
+                hook["evidence_refs"],
+                ["plugin:hook_call:pre_tool_call:host=hermes-agent:session=session-native"],
+            )
+            self.assertIsNotNone(tool)
+            self.assertEqual(tool["host"], "hermes-agent")
+            self.assertEqual(tool["session_id"], "session-native")
+            self.assertIsNone(missing)
+            rows = (root / ".omh" / "runtime" / "plugin_host_observations.jsonl").read_text().splitlines()
+            self.assertEqual(len(rows), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
