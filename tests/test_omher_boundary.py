@@ -10965,6 +10965,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
                     "A saved key is never shown, not even in part", "omher tries no key with a provider, but Hermes itself asks",
                     "as a warning when it is not the provider's own or cannot be told",
                     "the bridge reads the settings again and refuses when they differ",
+                    "no key is saved and the page names the place", "A key is said to be replaced only when no other one for the provider stays",
                     "never that nothing changed", "one with a terminal can read the key, which the page says too"):
             self.assertIn(pin, doc)
         tree = ast.parse(BRIDGE.read_text(encoding="utf-8"))
@@ -10980,6 +10981,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn("_is_phone_ws", ast.unparse(fns["op_keys_models"]))
         change = ast.unparse(fns["_key_change"])
         self.assertLess(change.index("p.get('seen')"), change.index("_login_rpc"))
+        self.assertLess(change.index("row['unclear']"), change.index("_login_rpc"))
         self.assertEqual(change.count("_login_rpc"), 1)
         ops = {"keys.models", "keys.model_set", "keys.model_remove"}
         sets = {getattr(n.targets[0], "id", ""): n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)}

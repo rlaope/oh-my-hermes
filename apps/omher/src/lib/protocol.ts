@@ -594,6 +594,13 @@ export interface KeyProvider {
   name: string;
   /** A key is in the bot's `.env`. It may be wrong or used up: nobody tried it here. */
   saved: boolean;
+  /** A key or sign-in for it is in Hermes' own sign-in store (`hermes auth add`). */
+  store: boolean;
+  /** Variables of the provider's further keys, which a save leaves and Hermes may use instead of the new key. Remove
+   *  clears them. */
+  others: string[];
+  /** The same for a variable that the bot's settings name. Remove leaves it. */
+  pointed: string[];
   /** Whoever manages this computer set it, so it cannot be changed here. */
   locked: boolean;
   /** Other providers that use the same key. */
@@ -602,6 +609,10 @@ export interface KeyProvider {
    *  `unknown`: it cannot be told, and `sites` is what is known of it. */
   address: "default" | "other" | "unknown";
   sites: { origin: string; host: string; reads_as?: string }[];
+  /** Every further address a saved key can reach: other settings of the bot use the key too, or other providers do. */
+  also: KeyProvider["sites"];
+  /** The setting or variable that uses the key and whose address cannot be read, else "". No key is saved then. */
+  unclear: string;
 }
 
 /** One MCP app of a bot: a catalog entry, or a server only its config has (`apps.list`, BOUNDARY rule 41). `state` comes from the bot's

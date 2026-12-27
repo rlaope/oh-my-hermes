@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { KeyProvider } from "../../lib/protocol";
-import { keyFailed, keyFits, seenOf, siteText, whereText } from "./keys";
+import { goesText, hasKey, keyFailed, keyFits, plainWay, seenOf, siteText, staysText, whereText } from "./keys";
 
-const row = (x: Partial<KeyProvider>): KeyProvider => ({ id: "p", name: "Prov", saved: false, locked: false, shared: [], address: "default", sites: [{ origin: "https://a.example", host: "a.example" }], ...x });
+const row = (x: Partial<KeyProvider>): KeyProvider => ({ id: "p", name: "Prov", saved: false, store: false, others: [], pointed: [], locked: false, shared: [], address: "default", sites: [{ origin: "https://a.example", host: "a.example" }], also: [], unclear: "", ...x });
 
 describe("model keys", () => {
   it("takes a key only as Hermes would keep it", () => {
@@ -18,9 +18,25 @@ describe("model keys", () => {
     expect(siteText({ origin: "https://xn--pple-43d.com", host: "xn--pple-43d.com", reads_as: "\u0430pple.com" })).toBe("xn--pple-43d.com (\u0430pple.com)");
     expect(seenOf(row({ address: "other" }))).toEqual(["other", "https://a.example"]);
   });
+  it("names every further address, sends them along, and says when one cannot be told", () => {
+    const also = [{ origin: "https://b.example", host: "b.example" }, { origin: "http://127.0.0.1:9", host: "127.0.0.1" }];
+    expect(plainWay(row({}))).toBe(true);
+    expect(plainWay(row({ also }))).toBe(false);
+    expect(goesText(row({ also }), "Kami")).toMatch(/the address of Prov\.\nIt can also be sent to b\.example, http:\/\/127\.0\.0\.1:9:/);
+    expect(seenOf(row({ also }))).toEqual(["default", "https://a.example", "https://b.example", "http://127.0.0.1:9"]);
+    expect(plainWay(row({ unclear: "terminal.env_passthrough" }))).toBe(false);
+    expect(goesText(row({ unclear: "terminal.env_passthrough" }), "Kami")).toMatch(/“terminal\.env_passthrough” in the settings of Kami.*saves no key here/s);
+  });
+  it("names the keys a save leaves in place", () => {
+    expect(staysText(row({ saved: true }), "Kami")).toBe("");
+    expect(staysText(row({ others: ["A_TOKEN", "B_TOKEN"] }), "Kami")).toMatch(/A_TOKEN, B_TOKEN.*may use it instead.*Remove takes all of them away/);
+    expect(staysText(row({ pointed: ["FOO"] }), "Kami")).toMatch(/Kami name FOO/);
+    expect(staysText(row({ store: true }), "Kami")).toContain("sign-in store");
+    expect([row({}), row({ store: true }), row({ saved: true }), row({ pointed: ["FOO"] })].map(hasKey)).toEqual([false, true, true, false]);
+  });
   it("says that nothing changed only for the failures it knows", () => {
     expect(keyFailed("refused").kind).toBe("nothing");
-    expect(keyFailed("changed").kind).toBe("changed");
+    for (const code of ["changed", "unclear", "nothing", "not_found"]) expect(keyFailed(code).kind).toBe("changed");
     for (const code of ["unknown", "timeout", "failed", "toString", "constructor"]) expect(keyFailed(code).kind).toBe("unknown");
   });
 });

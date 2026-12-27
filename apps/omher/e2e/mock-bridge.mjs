@@ -1954,6 +1954,7 @@ const vaultOf = (bot) =>
   });
 const vault = (p, op) => {
   const v = vaultOf(needBotAny(p).name);
+  for (const r of v.keys) Object.assign(r, { store: false, others: [], pointed: [], also: [], unclear: "", ...r });
   if (v.off) throw new OpError("bot_offline", "the bot is off");
   if (v.fail?.[op]) throw new OpError(v.fail[op], "It failed.");
   return v;
@@ -2715,14 +2716,16 @@ const OPS = {
     const r = vault(p, "keys.model_set").keys.find((x) => x.id === p.provider);
     if (!r) throw new OpError("not_found", "Hermes has no such provider.");
     if (r.locked) throw new OpError("locked", "It is set by whoever manages this computer.");
-    if (JSON.stringify(p.seen) !== JSON.stringify([r.address, ...r.sites.map((x) => x.origin)])) throw new OpError("changed", "The address of this provider changed.");
+    if (JSON.stringify(p.seen) !== JSON.stringify([r.address, ...[...r.sites, ...r.also].map((x) => x.origin)])) throw new OpError("changed", "The address of this provider changed.");
+    if (r.unclear) throw new OpError("unclear", "It cannot be told where this key would be sent.");
     r.saved = true;
     return {};
   },
   "keys.model_remove": (p) => {
     const r = vault(p, "keys.model_remove").keys.find((x) => x.id === p.provider);
     if (!r) throw new OpError("not_found", "Hermes has no such provider.");
-    r.saved = false;
+    if (!r.saved && !r.store) throw new OpError("nothing", "There was nothing to remove.");
+    Object.assign(r, { saved: false, store: false, others: [] });
     return {};
   },
   "connections.status": (p) => {

@@ -7,11 +7,32 @@ import { t, type Key } from "../../i18n";
 export const keyFits = (key: string): boolean => /^(?!.*\$\{)[!-~]{1,4096}$/.test(key);
 
 /** What the bridge compares with the settings as they are when the key arrives. */
-export const seenOf = (r: KeyProvider): string[] => [r.address, ...r.sites.map((x) => x.origin)];
+export const seenOf = (r: KeyProvider): string[] => [r.address, ...[...r.sites, ...r.also].map((x) => x.origin)];
+
+/** Whether the bot has a key for the provider that Remove takes away. */
+export const hasKey = (r: KeyProvider): boolean => r.saved || r.store;
 
 /** An address as a line shows it: with http named, and with the letters of a name that the network knows by others. */
 export const siteText = (x: KeyProvider["sites"][number]): string =>
   `${x.origin.startsWith("http://") ? x.origin : x.host}${x.reads_as ? ` (${x.reads_as})` : ""}`;
+
+/** Where a saved key goes: the provider's address, every other one, and a use whose address nobody can read. */
+export const goesText = (r: KeyProvider, bot: string): string =>
+  [
+    whereText(r, bot),
+    r.also.length ? t("kv.to.also", { site: r.also.map(siteText).join(", ") }) : "",
+    r.unclear ? t("kv.to.unclear", { place: r.unclear, bot }) : "",
+  ].filter(Boolean).join("\n"); // one statement to a line
+/** Nothing about it needs a warning. */
+export const plainWay = (r: KeyProvider): boolean => r.address === "default" && !r.also.length && !r.unclear;
+
+/** The provider's other keys, which a save leaves and Hermes may use instead of the new one; "" when there are none. */
+export const staysText = (r: KeyProvider, bot: string): string =>
+  [
+    r.others.length ? t("kv.stays.names", { names: r.others.join(", "), name: r.name }) : "",
+    r.pointed.length ? t("kv.stays.pointed", { names: r.pointed.join(", "), name: r.name, bot }) : "",
+    r.store ? t("kv.stays.store", { name: r.name }) : "",
+  ].filter(Boolean).join("\n"); // one statement to a line
 
 export function whereText(r: KeyProvider, bot: string): string {
   const site = r.sites.map(siteText).join(", ");
@@ -33,9 +54,11 @@ const NOTHING: Record<string, Key> = {
   unread: "kv.e.unread",
   locked: "kv.locked",
 };
-/** `changed`: nothing was sent, as the page was out of date. Every other word: nobody knows. */
+/** `changed`: nothing was done, as the page was out of date. Every other word: nobody knows. */
 export const keyFailed = (code: string): { kind: "nothing" | "changed" | "unknown"; text: Key } =>
   Object.hasOwn(NOTHING, code) ? { kind: "nothing", text: NOTHING[code] }
   : code === "changed" ? { kind: "changed", text: "kv.e.changed" }
+  : code === "unclear" ? { kind: "changed", text: "kv.e.unclear" }
+  : code === "nothing" ? { kind: "changed", text: "kv.e.nothing" }
   : code === "not_found" ? { kind: "changed", text: "kv.e.gone" }
   : { kind: "unknown", text: "vl.e.unknown" };
