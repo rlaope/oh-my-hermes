@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- the app lock (KeyboxPlugin.kt); Android gives it without a question -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Android 17: the computer on the same Wi-Fi. Asked for only when its address may be there (homeNetwork.ts). -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />

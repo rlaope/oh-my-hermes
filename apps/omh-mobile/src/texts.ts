@@ -7,6 +7,9 @@ export type Lang = (typeof LANGS)[number];
 
 export const TEXTS = {
   back: ["Back", "뒤로", "戻る", "返回"],
+  "lock.title": ["The app is locked", "앱이 잠겨 있어요", "アプリはロックされています", "应用已锁定"],
+  "lock.ask": ["Unlock your bot chat", "봇 채팅 잠금 해제", "ボットのチャットのロックを解除", "解锁机器人聊天"],
+  "lock.open": ["Unlock", "잠금 해제", "ロックを解除", "解锁"],
   "setup.title": ["Connect to your computer", "컴퓨터에 연결하기", "コンピューターに接続", "连接电脑"],
   "setup.lede": [
     "The phone signs in over SSH with its own key. It never asks for or keeps a password.",

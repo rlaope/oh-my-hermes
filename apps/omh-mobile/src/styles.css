@@ -472,6 +472,15 @@ p {
 .fp.new {
   color: var(--danger);
 }
+.lock {
+  display: grid;
+  align-content: center;
+  gap: 16px;
+  text-align: center;
+}
+.lock h1 {
+  font-size: 20px;
+}
 .said {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

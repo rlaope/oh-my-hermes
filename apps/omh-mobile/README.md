@@ -113,6 +113,13 @@ When the file cannot be opened any more, the app says so and connects to nothing
 itself: "Make a new key" on the setup screen does, and the phone is then paired again. The computer and its pinned
 host key stay. An error that may pass, such as a busy Keystore, is shown as an error and offers no new key.
 
+**App lock** (the chat's Settings, off by default). With it on, the file starts with `auth:` and Android opens it only in
+the 10 seconds after the person has given the phone's fingerprint or screen lock (`unlock` in `lib.rs`). The app is
+locked at every start and after 2 minutes in the background: the connection closes, the opened key leaves memory, and
+only the lock screen shows. Turning the lock on or off asks first. The list of recent apps shows no picture of the
+app; before Android 13 that also blocks screenshots. Widgets keep showing the last status. Android throws the key
+away when the phone's screen lock is removed; the app then offers a new one, with the lock off.
+
 ### `widget-snapshot.json`
 
 Written through the `widget_snapshot_save` command after every good status answer. A widget reads this file; it cannot

@@ -12,7 +12,7 @@ use russh::keys::PrivateKey;
 
 use crate::error::LinkError;
 use crate::files;
-use crate::keybox::Keybox;
+use crate::keybox::{Keybox, LOCKED};
 
 pub const KEY_FILE: &str = "chat_key";
 const OLD_KEY_FILES: [&str; 2] = ["id_ed25519", "chat_ed25519"];
@@ -55,6 +55,19 @@ pub fn forget_key(dir: &Path) -> Result<(), LinkError> {
     remove_key(dir, KEY_FILE)
 }
 
+/// Whether the app lock is on: the key's file says so.
+pub fn lock_is_on(dir: &Path) -> bool {
+    std::fs::read(dir.join(KEY_FILE)).is_ok_and(|b| b.starts_with(LOCKED.as_bytes()))
+}
+
+/// Seal the key again with the app lock on or off. The old file and the key that opens it stay until the new one is in place.
+pub fn reseal(dir: &Path, keybox: &dyn Keybox, key: &PrivateKey, lock: bool) -> Result<(), LinkError> {
+    let pem = key.to_openssh(LineEnding::LF).map_err(LinkError::storage)?;
+    files::write_atomic(&dir.join(KEY_FILE), keybox.seal(&pem, lock)?.as_bytes(), 0o600).map_err(LinkError::storage)?;
+    let _ = keybox.settled(lock); // the file is in place; what is left over opens nothing, and the next start tries again
+    Ok(())
+}
+
 fn remove_key(dir: &Path, name: &str) -> Result<(), LinkError> {
     files::remove(&dir.join(name)).map_err(LinkError::storage)?;
     files::remove(&dir.join(format!("{name}.pub"))).map_err(LinkError::storage)
@@ -66,8 +79,7 @@ fn generate(dir: &Path, keybox: &dyn Keybox) -> Result<PrivateKey, LinkError> {
     let pair = Ed25519Keypair::from_seed(&seed);
     seed.fill(0);
     let key = PrivateKey::new(KeypairData::Ed25519(pair), KEY_COMMENT).map_err(LinkError::storage)?;
-    let pem = key.to_openssh(LineEnding::LF).map_err(LinkError::storage)?;
-    files::write_atomic(&dir.join(KEY_FILE), keybox.seal(&pem)?.as_bytes(), 0o600).map_err(LinkError::storage)?;
+    reseal(dir, keybox, &key, false)?;
     let line = public_line(&key)?;
     files::write_atomic(&dir.join(format!("{KEY_FILE}.pub")), format!("{line}\n").as_bytes(), 0o644).map_err(LinkError::storage)?;
     Ok(key)
@@ -122,11 +134,20 @@ mod tests {
     /// Reverses the text; `Err` stands for what Android's Keystore answers.
     struct Reversed(Option<fn() -> LinkError>);
     impl Keybox for Reversed {
-        fn seal(&self, text: &str) -> Result<String, LinkError> {
+        fn seal(&self, text: &str, _lock: bool) -> Result<String, LinkError> {
             Ok(text.chars().rev().collect())
         }
         fn open(&self, sealed: &str) -> Result<String, LinkError> {
-            self.0.map_or_else(|| self.seal(sealed), |e| Err(e()))
+            self.0.map_or_else(|| self.seal(sealed, false), |e| Err(e()))
+        }
+        fn settled(&self, _lock: bool) -> Result<(), LinkError> {
+            Ok(())
+        }
+        fn confirm(&self, _title: &str) -> Result<(), LinkError> {
+            Ok(())
+        }
+        fn away_too_long(&self) -> Result<bool, LinkError> {
+            Ok(false)
         }
     }
 

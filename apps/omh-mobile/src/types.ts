@@ -11,6 +11,8 @@ export interface ConfigView {
   link: Link | null;
   pinned_fingerprint: string | null;
   data_dir: string;
+  /** The app lock is on and the person has not unlocked it yet. */
+  locked: boolean;
 }
 
 export type HostKeyState = "new" | "pinned" | "mismatch";
@@ -34,6 +36,7 @@ export type LinkErrorKind =
   | "unreachable"
   | "auth_rejected"
   | "key_lost"
+  | "locked"
   | "timeout"
   | "ssh"
   | "omh_missing"

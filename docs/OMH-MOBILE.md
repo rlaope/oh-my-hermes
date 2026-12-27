@@ -173,6 +173,14 @@ the code, and never offers to trust another one. A code adds a computer. It
 cannot change one: while the phone is linked to another computer the code is
 refused, and so is a key that differs from the one the app has pinned.
 
+### App lock
+
+In the app, Settings > App lock asks for the phone's fingerprint or screen lock
+when the app opens and after 2 minutes in the background. It is off until you
+turn it on, and needs a screen lock on the phone. While the app is locked it has
+no connection to the computer. Widgets still show the computer's last status.
+Forgetting the computer, or making a new key, turns the lock off.
+
 ## The link
 
 - One computer per app install: a label, a host, a port and a user.

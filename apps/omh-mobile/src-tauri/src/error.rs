@@ -33,6 +33,10 @@ pub enum LinkError {
     Storage { detail: String },
     #[error("This phone can no longer open the app's key. Make a new one on the setup screen and pair again.")]
     KeyLost,
+    #[error("The app is locked.")]
+    Locked,
+    #[error("This phone has no screen lock. Set one in the phone's settings first.")]
+    NoScreenLock,
     #[error("omher is not open for phones. Open omher on the computer and turn on Settings > General > Phone app.")]
     OmherClosed,
     #[error("This phone is not paired with the computer any more. Pair it again.")]
@@ -69,6 +73,8 @@ impl LinkError {
             LinkError::InvalidLink { .. } => "invalid_link",
             LinkError::Storage { .. } => "storage",
             LinkError::KeyLost => "key_lost",
+            LinkError::Locked => "locked",
+            LinkError::NoScreenLock => "no_screen_lock",
             LinkError::OmherClosed => "omher_closed",
             LinkError::NotPaired => "not_paired",
             LinkError::OmhOld => "omh_old",

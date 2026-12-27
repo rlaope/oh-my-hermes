@@ -3,6 +3,7 @@ import { askNetwork, networkBlocked } from "../../omher/src/phone/homeNetwork";
 import { backend, type Backend } from "./backend";
 import { dropSavedChat } from "./look";
 import { Home } from "./screens/Home";
+import { Lock } from "./screens/Lock";
 import { Setup } from "./screens/Setup";
 import { asLinkError, type ConfigView, type LinkError } from "./types";
 import { ErrorNotice } from "./ui";
@@ -65,31 +66,34 @@ export function App() {
   const [fatal, setFatal] = useState<LinkError | null>(null);
   useVisualViewport();
 
-  useEffect(() => {
-    backend()
-      .then(async (b) => {
-        const c = await b.configGet();
-        if (c.link && linked(c) && networkBlocked(c.link.host)) {
-          // a screen first: should Android's answer never come, the app is still there to use
-          setBe(b);
-          setConfig(c);
-          setAsking(true);
-          await askNetwork(c.link.host);
-        }
-        const target = takeLaunchTarget() ?? location.hash.slice(1);
-        if (linked(c) && target !== "home" && target !== "setup" && openChat(b)) return;
-        setAsking(false);
-        setBe(b);
-        setCode(takeCode());
-        setConfig(c);
-        setScreen(linked(c) && target !== "setup" ? "home" : "setup");
-      })
-      .catch((e) => setFatal(asLinkError(e)));
-  }, []);
+  const start = async (b: Backend) => {
+    const c = await b.configGet();
+    if (c.locked) {
+      setBe(b);
+      setConfig(c);
+      return;
+    }
+    if (c.link && linked(c) && networkBlocked(c.link.host)) {
+      // a screen first: should Android's answer never come, the app is still there to use
+      setBe(b);
+      setConfig(c);
+      setAsking(true);
+      await askNetwork(c.link.host);
+    }
+    const target = takeLaunchTarget() ?? location.hash.slice(1);
+    if (linked(c) && target !== "home" && target !== "setup" && openChat(b)) return;
+    setAsking(false);
+    setBe(b);
+    setCode(takeCode());
+    setConfig(c);
+    setScreen(linked(c) && target !== "setup" ? "home" : "setup");
+  };
+  useEffect(() => void backend().then(start).catch((e) => setFatal(asLinkError(e))), []);
 
   // A widget tap while the app is already running (MainActivity.onNewIntent). Setup owns the screen through the save.
   useEffect(() => {
     const onLaunch = () => {
+      if (config?.locked) return; // it is taken after the unlock
       const target = takeLaunchTarget();
       if (be && target === "chat" && screen === "home") openChat(be);
       if (be && target === "setup") {
@@ -99,7 +103,7 @@ export function App() {
     };
     window.addEventListener("omh-launch", onLaunch);
     return () => window.removeEventListener("omh-launch", onLaunch);
-  }, [be, screen]);
+  }, [be, screen, config]);
 
   if (fatal)
     return (
@@ -110,6 +114,7 @@ export function App() {
       </div>
     );
   if (!be || !config) return <div className="screen" />;
+  if (config.locked) return <Lock be={be} onOpen={() => void start(be).catch((e) => setFatal(asLinkError(e)))} />;
 
   if (screen === "setup")
     return (

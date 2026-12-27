@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import "../settings/settings.css";
 import { phoneApp } from "../app/remote";
 import { PhoneInstallHelp } from "../home/PhoneStart";
@@ -6,7 +6,7 @@ import { setSoundsEnabled, soundsEnabled } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Lang } from "../i18n";
 import { PushSettingsRows } from "../settings/PushSettings";
 import { notifyEnabled, setNotifyEnabled, useStore, type TextSize, type Theme } from "../state/store";
-import { openAppScreen } from "./appLink";
+import { appLockGet, appLockSet, openAppScreen } from "./appLink";
 import { useConnection } from "./Connection";
 
 const THEMES: readonly { v: Theme; label: "look.system" | "look.light" | "look.dark" }[] = [
@@ -81,6 +81,7 @@ export function PhoneSettings() {
           setSounds(v === "on");
         }}
       />
+      {phoneApp() && <AppLock />}
       <section aria-labelledby="ph-conn">
         <h2 className="ph-h" id="ph-conn">{t("set.connection")}</h2>
         <p className="ph-kv" data-testid="phone-connection-state" data-state={state}>
@@ -101,5 +102,33 @@ export function PhoneSettings() {
       </section>
       <p className="ph-note" data-testid="phone-computer-note">{t("phone.onComputer")}</p>
     </div>
+  );
+}
+
+/** Android's own prompt comes before the choice changes; a prompt the person closes changes nothing. */
+function AppLock() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState("");
+  useEffect(() => void appLockGet().then(setOn, () => undefined), []);
+  if (on === null) return null;
+  const pick = (next: boolean) => {
+    setFailed("");
+    appLockSet(next, t("phone.app.lock")).then(setOn, (e: { kind?: string; message?: string }) => {
+      if (e?.kind === "no_screen_lock") setFailed(t("phone.app.lockNoScreen"));
+      else if (e?.kind !== "locked") setFailed(t("phone.app.failed", { error: e?.message ?? String(e) }));
+    });
+  };
+  return (
+    <>
+      <Choice
+        id="applock"
+        label={t("phone.app.lock")}
+        value={on ? "on" : "off"}
+        options={[{ v: "on", label: t("set.on") }, { v: "off", label: t("set.off") }]}
+        onPick={(v) => (v === "on") !== on && pick(v === "on")}
+        hint={t("phone.app.lockHint")}
+      />
+      {failed && <p className="ph-note" role="alert">{failed}</p>}
+    </>
   );
 }

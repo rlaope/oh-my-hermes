@@ -7,6 +7,8 @@ export interface Backend {
   readonly kind: "tauri" | "mock";
   configGet(): Promise<ConfigView>;
   publicKey(): Promise<string>;
+  /** The phone asks for the fingerprint or screen lock, under this title. */
+  unlock(title: string): Promise<void>;
   /** Another key in place of one that is lost; one that opens stays. */
   renewKey(): Promise<string>;
   readCode(text: string): Promise<Code>;
@@ -26,7 +28,10 @@ class TauriBackend implements Backend {
     return invoke<T>(cmd, args);
   }
   configGet() {
-    return this.call<ConfigView>("config_get");
+    return this.call<ConfigView>("app_start");
+  }
+  unlock(title: string) {
+    return this.call<void>("unlock", { title });
   }
   renewKey() {
     return this.call<string>("renew_key");

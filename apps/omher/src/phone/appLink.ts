@@ -32,6 +32,7 @@ let askAgainAt = 0;
 const subs = new Set<() => void>();
 
 function setProblem(next: AppProblem | null): void {
+  if (next?.kind === "locked") return location.replace("/index.html"); // the app's lock screen
   problem = next;
   askAgainAt = next && LASTING.has(next.kind) ? Date.now() + ASK_AGAIN_MS : 0;
   for (const f of subs) f();
@@ -86,6 +87,11 @@ export function tryAgain(): void {
 /** Ends every chat this app has open. A page that loads waits for it, so that it ends none of its own. */
 const closeChats = (): Promise<unknown> => invoke("chat_close", { id: null }).catch(() => undefined);
 let ready: Promise<unknown> = Promise.resolve();
+
+/** The app lock: the phone's fingerprint or screen lock before anything of the bots shows. */
+export const appLockGet = (): Promise<boolean> => invoke<boolean>("app_lock_get");
+/** Android asks the person first, under this title. */
+export const appLockSet = (on: boolean, title: string): Promise<boolean> => invoke<boolean>("app_lock_set", { on, title });
 
 /** The app's own screens are its first page: the computer's status, and pairing. */
 export const openAppScreen = (screen: "home" | "setup"): void => void closeChats().then(() => location.assign(`/index.html#${screen}`));

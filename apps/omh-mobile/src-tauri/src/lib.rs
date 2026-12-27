@@ -14,7 +14,7 @@ pub mod widget;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -34,6 +34,10 @@ pub const STATUS_COMMAND: &str = "omh mobile status --json";
 pub const CHAT_COMMAND: &str = "omh mobile chat";
 
 /// The open SSH connection, reused by every status poll and the chat while it lasts.
+/// How long the app may be in the background before the app lock closes it (AWAY_MS in KeyboxPlugin.kt).
+#[cfg(mobile)]
+const AWAY: std::time::Duration = std::time::Duration::from_secs(120);
+
 struct Live {
     target: Target,
     pinned: String,
@@ -49,12 +53,20 @@ pub struct AppState {
     /// Goes up when every chat is closed: one that was still opening then is not kept.
     chat_round: AtomicU32,
     key: Mutex<Option<Arc<PrivateKey>>>,
-    keybox: Box<dyn Keybox>,
+    keybox: Arc<dyn Keybox>,
+    /// Nothing uses the key until `unlock`. Always false while the app lock is off.
+    locked: AtomicBool,
+    /// Goes up when the app comes to the front or leaves it, so that an old countdown does not lock it.
+    #[cfg(mobile)]
+    visit: AtomicU32,
 }
 
 impl AppState {
-    pub fn new(dir: PathBuf, keybox: Box<dyn Keybox>) -> Self {
+    pub fn new(dir: PathBuf, keybox: Arc<dyn Keybox>) -> Self {
         AppState {
+            locked: AtomicBool::new(keys::lock_is_on(&dir)),
+            #[cfg(mobile)]
+            visit: AtomicU32::new(0),
             dir,
             live: tokio::sync::Mutex::new(None),
             last_probe: tokio::sync::Mutex::new(None),
@@ -71,6 +83,9 @@ impl AppState {
     }
 
     fn key_in(&self, slot: &mut Option<Arc<PrivateKey>>) -> Result<Arc<PrivateKey>, LinkError> {
+        if self.locked.load(Ordering::SeqCst) {
+            return Err(LinkError::Locked);
+        }
         if let Some(k) = slot.as_ref() {
             return Ok(k.clone());
         }
@@ -93,11 +108,60 @@ impl AppState {
         }
     }
 
+    /// Ask for the phone's fingerprint or screen lock. The answer takes as long as the person does.
+    async fn confirm(&self, title: String) -> Result<(), LinkError> {
+        let keybox = self.keybox.clone();
+        tokio::task::spawn_blocking(move || keybox.confirm(&title)).await.map_err(LinkError::storage)?
+    }
+
+    /// Android opens the key only just after `confirm`, so a page that skips it gets nothing. A phone whose screen lock
+    /// was removed has lost the key: it unlocks to say so.
+    async fn unlock(&self, title: String) -> Result<(), LinkError> {
+        match self.confirm(title).await {
+            Ok(()) | Err(LinkError::NoScreenLock) => {}
+            Err(e) => return Err(e),
+        }
+        let mut slot = self.key.lock().map_err(LinkError::storage)?;
+        self.locked.store(false, Ordering::SeqCst);
+        match self.key_in(&mut slot) {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                self.locked.store(!matches!(e, LinkError::KeyLost), Ordering::SeqCst);
+                Err(e)
+            }
+        }
+    }
+
+    /// Close every connection and drop the opened key, when the app lock is on.
+    async fn lock(&self) -> Result<(), LinkError> {
+        {
+            let mut slot = self.key.lock().map_err(LinkError::storage)?;
+            if !keys::lock_is_on(&self.dir) {
+                return Ok(());
+            }
+            self.locked.store(true, Ordering::SeqCst);
+            *slot = None;
+        }
+        self.close_chats();
+        self.forget_connection().await;
+        Ok(())
+    }
+
+    /// Turn the app lock on or off; both take the phone's fingerprint or screen lock.
+    async fn set_lock(&self, on: bool, title: String) -> Result<(), LinkError> {
+        self.key()?;
+        self.confirm(title).await?;
+        let mut slot = self.key.lock().map_err(LinkError::storage)?;
+        let key = self.key_in(&mut slot)?;
+        keys::reseal(&self.dir, self.keybox.as_ref(), &key, on)
+    }
+
     fn view(&self, cfg: &AppConfig) -> ConfigView {
         ConfigView {
             link: cfg.link.clone(),
             pinned_fingerprint: cfg.pin().map(|p| p.fingerprint.clone()),
             data_dir: self.dir.display().to_string(),
+            locked: self.locked.load(Ordering::SeqCst),
         }
     }
 
@@ -159,6 +223,7 @@ pub struct ConfigView {
     link: Option<Link>,
     pinned_fingerprint: Option<String>,
     data_dir: String,
+    locked: bool,
 }
 
 #[derive(Serialize)]
@@ -192,9 +257,37 @@ async fn config_get(state: State<'_, AppState>) -> Result<ConfigView, LinkError>
     Ok(state.view(&config::load(&state.dir)?))
 }
 
+/// The app's first page starts with this, also when Android loads it after a long time away (KeyboxPlugin.kt).
+#[tauri::command]
+async fn app_start(state: State<'_, AppState>) -> Result<ConfigView, LinkError> {
+    if keys::lock_is_on(&state.dir) {
+        if state.keybox.away_too_long().unwrap_or(true) {
+            state.lock().await?;
+        }
+        let _ = state.keybox.settled(true);
+    }
+    Ok(state.view(&config::load(&state.dir)?))
+}
+
 #[tauri::command]
 async fn public_key(state: State<'_, AppState>) -> Result<String, LinkError> {
     keys::public_line(state.key()?.as_ref())
+}
+
+#[tauri::command]
+async fn unlock(state: State<'_, AppState>, title: String) -> Result<(), LinkError> {
+    state.unlock(title).await
+}
+
+#[tauri::command]
+async fn app_lock_get(state: State<'_, AppState>) -> Result<bool, LinkError> {
+    Ok(keys::lock_is_on(&state.dir))
+}
+
+#[tauri::command]
+async fn app_lock_set(state: State<'_, AppState>, on: bool, title: String) -> Result<bool, LinkError> {
+    state.set_lock(on, title).await?;
+    Ok(keys::lock_is_on(&state.dir))
 }
 
 #[tauri::command]
@@ -248,6 +341,9 @@ impl AppState {
 
     /// The key goes first: a crash after it leaves an address that opens nothing, never a key without an owner.
     async fn forget_computer(&self) -> Result<ConfigView, LinkError> {
+        if self.locked.load(Ordering::SeqCst) {
+            return Err(LinkError::Locked);
+        }
         let mut pending = self.last_probe.lock().await;
         *pending = None;
         self.close_chats();
@@ -370,6 +466,24 @@ fn own_pages_only<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("own-pages").on_navigation(|_, url| own_page(url)).build()
 }
 
+/// Android may stop the app's clock in the background; then the check at the return locks it (`config_get`).
+#[cfg(mobile)]
+fn lock_when_away(app: &tauri::AppHandle, event: &tauri::WindowEvent) {
+    let (tauri::WindowEvent::Suspended | tauri::WindowEvent::Resumed) = event else { return };
+    let visit = app.state::<AppState>().visit.fetch_add(1, Ordering::SeqCst) + 1;
+    if matches!(event, tauri::WindowEvent::Resumed) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(AWAY).await;
+        let state = app.state::<AppState>();
+        if state.visit.load(Ordering::SeqCst) == visit {
+            let _ = state.lock().await;
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default().plugin(own_pages_only());
@@ -382,13 +496,21 @@ pub fn run() {
             let keybox = keybox::android::Keystore(app.state::<tauri::plugin::PluginHandle<tauri::Wry>>().inner().clone());
             #[cfg(not(target_os = "android"))]
             let keybox = keybox::Unsealed;
-            app.manage(AppState::new(dir, Box::new(keybox)));
+            app.manage(AppState::new(dir, Arc::new(keybox)));
             Ok(())
         })
+        .on_window_event(|_window, _event| {
+            #[cfg(mobile)]
+            lock_when_away(_window.app_handle(), _event);
+        })
         .invoke_handler(tauri::generate_handler![
+            app_start,
             config_get,
             public_key,
             renew_key,
+            unlock,
+            app_lock_get,
+            app_lock_set,
             read_code,
             connect_probe,
             pin_host_key,
@@ -437,7 +559,7 @@ mod tests {
     #[tokio::test]
     async fn forgetting_the_computer_leaves_nothing_of_it() {
         let d = files::testdir::TestDir::new("forget");
-        let app = AppState::new(d.0.clone(), Box::new(Unsealed));
+        let app = AppState::new(d.0.clone(), Arc::new(Unsealed));
         let old = public_line_of(&app);
         let host = keys::ensure_key(&d.0.join("host")).unwrap().public_key().clone();
         let link = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };
@@ -463,10 +585,92 @@ mod tests {
         keys::public_line(app.key().unwrap().as_ref()).unwrap()
     }
 
+    /// A phone whose key opens only while `confirmed`, as the Android Keystore does it.
+    #[derive(Default)]
+    struct Phone {
+        refuses: AtomicBool,
+        confirmed: AtomicBool,
+        lost: AtomicBool,
+    }
+    impl Keybox for Phone {
+        fn seal(&self, text: &str, lock: bool) -> Result<String, LinkError> {
+            Unsealed.seal(text, lock)
+        }
+        fn open(&self, sealed: &str) -> Result<String, LinkError> {
+            if self.lost.load(Ordering::SeqCst) {
+                return Err(LinkError::KeyLost);
+            }
+            if sealed.starts_with(keybox::LOCKED) && !self.confirmed.swap(false, Ordering::SeqCst) {
+                return Err(LinkError::Locked);
+            }
+            Unsealed.open(sealed)
+        }
+        fn settled(&self, _lock: bool) -> Result<(), LinkError> {
+            Ok(())
+        }
+        fn confirm(&self, _title: &str) -> Result<(), LinkError> {
+            if self.lost.load(Ordering::SeqCst) {
+                return Err(LinkError::NoScreenLock);
+            }
+            if self.refuses.load(Ordering::SeqCst) {
+                return Err(LinkError::Locked);
+            }
+            self.confirmed.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        fn away_too_long(&self) -> Result<bool, LinkError> {
+            Ok(false)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_app_lock_keeps_the_key_until_the_person_unlocks() {
+        let d = files::testdir::TestDir::new("lock");
+        let phone = Arc::new(Phone::default());
+        let app = || AppState::new(d.0.clone(), phone.clone());
+        let kind = |e: Option<LinkError>| e.map(|e| e.kind());
+        let first = app();
+        let line = public_line_of(&first);
+        first.lock().await.unwrap();
+        assert_eq!(public_line_of(&first), line, "off until it is turned on");
+
+        phone.refuses.store(true, Ordering::SeqCst);
+        assert_eq!(kind(first.set_lock(true, String::new()).await.err()), Some("locked"));
+        assert!(!keys::lock_is_on(&d.0));
+        phone.refuses.store(false, Ordering::SeqCst);
+        first.set_lock(true, String::new()).await.unwrap();
+        assert!(keys::lock_is_on(&d.0));
+        assert_eq!(public_line_of(&first), line, "the person has just unlocked it");
+
+        first.lock().await.unwrap();
+        for locked in [&first, &app()] {
+            assert_eq!(kind(locked.key().err()), Some("locked"));
+            assert_eq!(kind(locked.renew_key().err()), Some("locked"));
+            assert_eq!(kind(locked.forget_computer().await.err()), Some("locked"));
+            assert_eq!(kind(locked.set_lock(false, String::new()).await.err()), Some("locked"));
+            phone.refuses.store(true, Ordering::SeqCst);
+            assert_eq!(kind(locked.unlock(String::new()).await.err()), Some("locked"));
+            assert_eq!(kind(locked.key().err()), Some("locked"));
+            phone.refuses.store(false, Ordering::SeqCst);
+            locked.unlock(String::new()).await.unwrap();
+            assert_eq!(public_line_of(locked), line);
+        }
+
+        // the screen lock was removed: Android has thrown the key away, and the app says so
+        let after = app();
+        phone.lost.store(true, Ordering::SeqCst);
+        assert_eq!(kind(after.unlock(String::new()).await.err()), Some("key_lost"));
+        assert_eq!(kind(after.key().err()), Some("key_lost"));
+        phone.lost.store(false, Ordering::SeqCst);
+        first.set_lock(false, String::new()).await.unwrap();
+        assert!(!keys::lock_is_on(&d.0));
+        assert_eq!(public_line_of(&app()), line);
+    }
+
     #[test]
     fn only_a_lost_key_is_replaced_and_only_when_asked() {
         let d = files::testdir::TestDir::new("renew");
-        let app = || AppState::new(d.0.clone(), Box::new(Unsealed));
+        let app = || AppState::new(d.0.clone(), Arc::new(Unsealed));
         let first = public_line_of(&app());
         let same = app().renew_key().unwrap();
         assert_eq!(keys::public_line(&same).unwrap(), first, "one that opens stays");
@@ -483,7 +687,7 @@ mod tests {
     #[tokio::test]
     async fn checking_a_known_computer_never_changes_the_active_link_until_confirmed() {
         let d = files::testdir::TestDir::new("staged-link");
-        let app = AppState::new(d.0.clone(), Box::new(Unsealed));
+        let app = AppState::new(d.0.clone(), Arc::new(Unsealed));
         let a = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };
         let b = Link { label: "laptop".into(), host: "laptop.local".into(), port: 2222, user: "work".into() };
         let ka = keys::ensure_key(&d.0.join("a")).unwrap().public_key().clone();
@@ -523,7 +727,7 @@ mod tests {
     #[tokio::test]
     async fn a_code_adds_a_computer_and_never_changes_one() {
         let d = files::testdir::TestDir::new("code");
-        let app = AppState::new(d.0.clone(), Box::new(Unsealed));
+        let app = AppState::new(d.0.clone(), Arc::new(Unsealed));
         let ours = keys::ensure_key(&d.0.join("a")).unwrap().public_key().clone();
         let theirs = keys::ensure_key(&d.0.join("b")).unwrap().public_key().clone();
         let link = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };
@@ -551,7 +755,7 @@ mod tests {
     #[tokio::test]
     async fn confirmation_is_bound_to_the_entire_checked_link_and_fingerprint() {
         let d = files::testdir::TestDir::new("pin-guard");
-        let app = AppState::new(d.0.clone(), Box::new(Unsealed));
+        let app = AppState::new(d.0.clone(), Arc::new(Unsealed));
         let shown = keys::ensure_key(&d.0.join("a")).unwrap().public_key().clone();
         let other = keys::ensure_key(&d.0.join("b")).unwrap().public_key().clone();
         let link = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };

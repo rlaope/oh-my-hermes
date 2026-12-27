@@ -56,8 +56,8 @@ export function mockBackend(q: URLSearchParams): Backend {
   const link: Link = { label: "studio", host: "studio.local", port: 22, user: "me" };
   let cfg: ConfigView =
     mode === "setup"
-      ? { link: null, pinned_fingerprint: null, data_dir: "(browser mock)" }
-      : { link, pinned_fingerprint: FP, data_dir: "(browser mock)" };
+      ? { link: null, pinned_fingerprint: null, data_dir: "(browser mock)", locked: false }
+      : { link, pinned_fingerprint: FP, data_dir: "(browser mock)", locked: false };
   return {
     kind: "mock",
     async configGet() {
@@ -66,6 +66,7 @@ export function mockBackend(q: URLSearchParams): Backend {
     async publicKey() {
       return KEY;
     },
+    async unlock() {},
     async renewKey() {
       return KEY;
     },
