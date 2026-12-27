@@ -781,7 +781,9 @@ dispatch-summary row is written after the dispatch ended, so it is terminal
 whatever word it carries — including a unit the workspace preflight refused
 before its spawn, which is stuck, needs a human, and will never move on its
 own. A marker means the unit is in flight now, so its state is read literally. None of this moves `lifecycle_state`, which still
-advances on journal events alone — and `all_units_terminal` is false for an
+advances on journal events alone. The stored verdict can only take a rung back:
+a unit whose report says it failed or declined, and a pass made for another
+contract or base, are not `integration_ready` — and `all_units_terminal` is false for an
 empty roster, because "nothing to wait for" and "everything finished" are
 different answers.
 
@@ -830,7 +832,7 @@ already takes, and the three terminal states are assigned only after exit.
 | `data_missing` | Objects the work needs are absent in its isolation — partial-clone blobs, a missing base commit, a ref that was described but never fetched. | no |
 | `progress_stalled` | The process is alive and the work is not moving: no new output past the threshold (15 minutes, `UNIT_STALL_AFTER_SECONDS`), **or** the same *failure-shaped* line repeating three times even while bytes grow. Repetition alone is not a stall — a green run prints `... ok` endlessly — so only lines matching `_FAILURE_SHAPED_WORDS` are counted. | no |
 | `failed` | The process ended without a verified result. Exit code 0 with the required result record missing is this state, with reason `result_missing` — never `verified`. So is a declared check the dispatcher ran and saw fail (`verification_failed`). | yes |
-| `unverified` | The process exited 0 and its result record validated, but no verification was observed: none was declared, or none was asked to run (reason `verification_not_observed`). Nothing failed and nothing was verified; a retry would repeat finished work, and proof of the work still has to come from somewhere. | yes |
+| `unverified` | The process exited 0 and its result record validated, but no verification was observed: none was declared, or none was asked to run (reason `verification_not_observed`), or the one observed was for another contract or base (reason `verified_for_another_contract_or_base`). Nothing failed and nothing was verified; a retry would repeat finished work, and proof of the work still has to come from somewhere. | yes |
 | `verified` | The result record validated against the contract and its verification was observed. The only success state. | yes |
 
 The three non-`running` mid-run states above the stall are conditions retrying

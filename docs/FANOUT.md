@@ -470,6 +470,12 @@ of review.
   or `--run-verification` not given) ends `unit_state: unverified` with
   `unit_state_reason: verification_not_observed`: nothing ran and failed, so
   it is not `failed`, and nothing was verified, so it is not `verified` either.
+  A stored pass counts while the contract is the same and the commit to
+  dispatch on descends from the one the pass was made for, so merging a unit
+  keeps its pass. After another check, on a base that does not descend, or when
+  git gives no answer, the next dispatch stores the unit as `unverified` with
+  `unit_state_reason: verified_for_another_contract_or_base`, and it is no
+  longer ready. `omh coding fanout status` reads the same stored rows.
   Under `--dry-run` the flag only names the commands in
   `planned_verification_commands`. This runs inside the same sanctioned
   dispatch bridge as the unit spawns themselves: still operator-invoked, still

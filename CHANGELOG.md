@@ -6,15 +6,18 @@ All notable changes will be documented here.
 
 - **Each attempt answers for itself.** A retry could pass on what the attempt before it
   had left behind. Now every attempt has its own report, its own result and its own end:
-  - **DAG runs:** a check that runs again needs a new report. No step is accepted, repaired
-    or built on while a helper of it still runs. If Hermes never reports a helper's end,
-    the refusal names the helper and the stop to ask for; then the step can be closed as
-    failed or blocked, whatever Hermes answers.
+  - **DAG runs:** a check that runs again needs a new report. No step is accepted or built
+    on while a helper of it still runs, and a repair starts only once every running helper
+    of the step was asked to stop. If Hermes never reports a helper's end, the refusal
+    names the helper and the stop to ask for; then the step can be closed as failed or
+    blocked, whatever Hermes answers.
   - **Parallel coding:** a unit that says it failed or declined is not ready, releases no
-    unit that waits for it, and `omh coding fanout dispatch` exits 1. A pass counts only for
-    the check and the commit it was made for. Finished work survives a dispatcher that
-    died, and no message advises removing a worktree. A second dispatch of a running unit
-    starts nothing and exits 75, with or without a repair budget.
+    unit that waits for it, and `omh coding fanout dispatch` exits 1. A pass counts as long
+    as the contract is the same and the new base builds on the commit it was made for:
+    merging a unit keeps its pass, changing its check does not. `omh coding fanout status`
+    says the same. Finished work survives a dispatcher that died, and no message advises
+    removing a worktree. A second dispatch of a running unit starts nothing and exits 75,
+    with or without a repair budget.
   - **Child agents (`omh coding hermes-child`):** a run has one signed file. A damaged one is
     reported as invalid, `cancel` says "asked to stop" until the run really ended, and an
     ID whose start was refused can be used again. An older OMH cannot read the runs this
