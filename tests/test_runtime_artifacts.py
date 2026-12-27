@@ -2230,6 +2230,7 @@ class RunWriterTests(unittest.TestCase):
         ("the same after a line about the merge", (*P, "o merge:not_observed", "check failed"), False),
         ("CI that failed after its pass in the file", (*P, *J, "o ci:failed"), False),
         ("a review that failed after its pass in the file", (*P, *J, "o review:failed"), False),
+        ("CI that failed while the check stood failed", (*J, "o verification:failed", "o ci:failed", "o verification"), False),
         ("CI that failed in the file", (*J, "ci failed"), False),
         ("a review that failed in the file", (*J, "review failed"), False),
         ("a failed result in the file", (*J, "result failed"), False),

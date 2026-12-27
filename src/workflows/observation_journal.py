@@ -464,7 +464,7 @@ def _validate_observation_event_prerequisites(
         return []
     steps = lifecycle_steps(prior_events)
     required = list(_PREREQUISITES[event_name])
-    # A stop is recorded whatever review or CI is owed: refusing the line would hide it.
+    # A stop needs the steps before it recorded, not passed: refusing the line would hide it.
     if status == "observed" and event_name in {"ci_result_observed", "merge_gate_observed", "merge_observed"}:
         if "review_result_observed" in steps or _journal_review_required(paths, run_id):
             required.append("review_result_observed")
@@ -473,7 +473,8 @@ def _validate_observation_event_prerequisites(
             required.append("ci_result_observed")
     if event_name == "merge_observed":
         required.append("merge_gate_observed")
-    missing = [step for step in required if steps.get(step) != "observed"]
+    enough = {"observed"} if status == "observed" else {"observed", "owed", *RUN_STOPS}
+    missing = [step for step in required if steps.get(step) not in enough]
     return [f"{event_name} requires {_join_required_events(missing)}"] if missing else []
 
 
