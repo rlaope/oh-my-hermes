@@ -578,6 +578,38 @@ test("a late result does not wait for a slow list, and a form opened again says 
   expect(await kept(page)).not.toContain(PASSWORD);
 });
 
+for (const way of ["dropped", "put back as it was"])
+  test(`the words of a late failure are not said about another login, its form ${way}`, async ({ page }) => {
+    const B = { ...ROW, id: "vault_mock2", origin: "https://b.example.com", host: "b.example.com", identifier: "bee" };
+    const bot = await open(page, { rows: [ROW, B], slow: 600, fail: { "logins.update": "refused" } });
+    await page.getByTestId("vl-edit").first().click();
+    await saveAndLeave(page, { "vl-user": "moved", "vl-password": PASSWORD });
+    await expect(page.getByTestId("vl-late")).toContainText("It was not accepted.");
+    await mock("mock.vault", { bot, set: { slowList: 2500 } });
+    await page.getByTestId("vl-late-show").click();
+    await expect(page.getByTestId("vl-user")).toHaveValue("moved"); // and the list is being read again
+    const change = () => mock("mock.vault", { bot, set: { slowList: 0, rows: [ROW, { ...B, identifier: "bee2", revision: 3 }] } });
+    const edit = async () => {
+      await page.getByTestId("vl-edit").nth(1).click();
+      await expect(page.getByTestId("vl-user")).toHaveValue("bee");
+      await page.getByTestId("vl-password").fill(PASSWORD);
+    };
+    if (way === "dropped") {
+      await page.keyboard.press("Escape");
+      await page.getByTestId("vl-drop-yes").click();
+      await expect(page.getByTestId("vl-again")).toHaveText("Check again"); // the list came with no form open
+      await edit();
+      await change();
+      await page.getByTestId("vl-again").click();
+    } else {
+      await page.getByTestId("vl-user").fill(ROW.identifier);
+      await edit();
+      await change(); // the list still on its way shows it
+    }
+    await expect(page.getByTestId("vl-said")).toContainText("This login was changed somewhere else meanwhile: it is now https://b.example.com with bee2.");
+    await expect(page.getByTestId("vl-said")).not.toContainText("not accepted");
+  });
+
 test("a manager setting that failed says what the manager is now, not that nothing changed", async ({ page }) => {
   const bot = await open(page, { managers: [{ id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: true, count: 1 }], fail: { "managers.set": "refused" } });
   await mock("mock.vault", { bot, set: { managers: [{ id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: false, count: 1 }] } }); // Hermes locked it first
