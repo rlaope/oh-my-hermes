@@ -10905,7 +10905,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             "Moving a thread (`thread.move`, triggered only by an explicit person action \"Move to project…\") calls Hermes' own `session.mutate` with the `workspace` operation strictly on a recorded thread of that bot",
         ):
             self.assertIn(_flat(snippet), text)
-        self.assertIn("Remote-only New thread sends `thread.project` with the selected bot’s project ID, never a path.", text)
+        self.assertIn("Remote-only New thread sends `thread.project` with the selected bot's project ID, never a path.", text)
         self.assertIn('"thread.project": self.op_thread_create', self.src)
         for name in ("PEER_FORWARD", "PHONE_OPS", "GUARDED_READ_OPS"):
             allowed = re.search(name + r" = frozenset\(\{(.*?)\}\)", self.src, re.S).group(1)
@@ -10917,7 +10917,9 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn("self._mutate_session(conn, chat.runtime_id, chat, 'workspace', {'cwd': cwd})", move_body)
         self.assertNotIn('"session.workspace.move"', self.src)  # Hermes' gateway refuses it
         resolve_body = ast.unparse(self.fns["_resolve_bot_project_cwd"])
+        self.assertIn("an unknown or ambiguous name leaves the default folder unchanged", text)
         self.assertIn("conn.projects", resolve_body)
+        self.assertIn("len(matches) != 1", resolve_body)
         self.assertIn("os.path.isdir", resolve_body)
 
     def test_rule_85_discord_emoji_sync_is_explicit_only(self) -> None:
