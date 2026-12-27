@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .hashutil import sha256_text
-from .local_store import atomic_write_json, file_lock, read_json_object_result
+from .local_store import atomic_write_json, file_lock, read_stored
 
 RECORD_REVISION_KEY = "record_revision"
 APPLIED_MUTATIONS_KEY = "applied_mutations"
@@ -429,10 +429,8 @@ def guarded_record_update(
     with file_lock(lock_path, timeout_seconds=timeout_seconds, private=private) as lock:
         lock_enforced = bool(lock.get("enforced", False))
         lock_mechanism = str(lock.get("mechanism", ""))
-        current, read_error = read_json_object_result(path)
+        current = read_stored(path)
         if current is None:
-            if read_error is not None and path.exists():
-                raise ValueError(f"{path}: {read_error}")
             if default is None:
                 raise FileNotFoundError(path)
             current = dict(default)

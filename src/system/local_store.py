@@ -331,6 +331,20 @@ def read_json_object_result(
         return None, str(exc)
 
 
+class UnreadableRecord(OSError, ValueError):
+    """A stored record is there and cannot be read, so it is not written over. Callers catch the one or the other."""
+
+
+def read_stored(path: Path) -> dict[str, Any] | None:
+    """The record a locked change starts from; None only when there is none."""
+    record, error = read_json_object_result(path)
+    if error is not None:
+        broken = UnreadableRecord(f"{path}: {error}")
+        broken.broken_file = path
+        raise broken
+    return record
+
+
 def read_runtime_record(path: Path) -> dict[str, Any] | None:
     """A stored run, session, or handoff record, read with today's profile ids.
 
@@ -505,12 +519,13 @@ def locked_json_update(
     private: bool = False,
     timeout_seconds: float = 10.0,
 ) -> dict[str, Any]:
+    """``mutate_fn`` gets what is stored now and returns the new record, or None to write nothing."""
     with file_lock(path, timeout_seconds=timeout_seconds, private=private):
-        current, _ = read_json_object_result(path)
+        current = read_stored(path)
         if current is None:
-            current = dict(default) if default is not None else {}
+            current = dict(default or {})
         updated = mutate_fn(current)
         if updated is None:
-            updated = current
+            return current
         atomic_write_json(path, updated, private=private)
         return updated

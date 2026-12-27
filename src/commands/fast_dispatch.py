@@ -630,7 +630,7 @@ def run_command(args: argparse.Namespace, raw_argv: list[str]) -> int:
 def _broken(exc: BaseException | None) -> str:
     """What to do about the damaged file `read_json_object` stopped at, or "" when that is not what went wrong."""
     path = getattr(exc, "broken_file", None)
-    return path and f"omh: {path} is broken ({exc}). Move it away and run the command again; only what this file held is lost." or ""
+    return path and f"omh: {path} is broken ({str(exc).removeprefix(f'{path}: ')}). Move it away and run the command again; only what this file held is lost." or ""
 
 
 def fast_main(raw_argv: list[str]) -> int | None:

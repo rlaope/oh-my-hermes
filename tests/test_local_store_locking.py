@@ -6,6 +6,7 @@ import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import mock
 
 from _local_package import load_local_package
@@ -20,6 +21,7 @@ from omh.local_store import (
     read_json_object,
 )
 from omh.system import local_store
+from omh.system.record_revision import guarded_record_update
 
 class FakeMsvcrt:
     """Stand-in for the Windows locking API, exercised on every platform.
@@ -80,6 +82,49 @@ class LocalStoreLockingTests(unittest.TestCase):
             assert final is not None
             for index in range(worker_count):
                 self.assertEqual(final.get(f"key-{index}"), index)
+
+    def test_a_file_that_cannot_be_read_is_refused_and_left_alone(self) -> None:
+        """Mutation: start from {} when the read failed: the person's file is replaced by one key."""
+        for broken in (b'{"kept": 1,}\n', b'["a", "list"]\n', b"\xff\xfe"):
+            with self.subTest(broken=broken), TemporaryDirectory() as tmp:
+                path = Path(tmp) / "state.json"
+                path.write_bytes(broken)
+                updates = (
+                    lambda: locked_json_update(path, lambda current: {**current, "new": 1}, default={}),
+                    lambda: guarded_record_update(path, mutate=lambda current: {**current, "new": 1}, operation="probe",
+                                                  lock_name="state.json", default={}),
+                )
+                for update in updates:
+                    # Callers catch the one or the other.
+                    for caught in (OSError, ValueError):
+                        with self.assertRaises(caught) as raised:
+                            update()
+                        self.assertEqual(raised.exception.broken_file, path)
+                        self.assertIn(str(path), str(raised.exception))
+                    self.assertEqual(path.read_bytes(), broken)
+
+    def test_no_change_writes_nothing(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            self.assertEqual(locked_json_update(path, lambda current: None, default={"a": 1}), {"a": 1})
+            self.assertFalse(path.exists())
+            path.write_text('{"kept":1}', encoding="utf-8")
+            self.assertEqual(locked_json_update(path, lambda current: None), {"kept": 1})
+            self.assertEqual(path.read_text(encoding="utf-8"), '{"kept":1}')
+
+    def test_a_dispatch_goes_on_over_a_broken_signal_file(self) -> None:
+        """Mutation: raise an error that is no OSError: a hint for the ranking ends the dispatch."""
+        from omh.coding import dispatch_failure_recovery as recovery, fanout_dispatch as dispatch
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "signals.json"
+            path.write_text("{,}", encoding="utf-8")
+            paths = SimpleNamespace(executor_auth_failure_signals_path=path, executor_limit_signals_path=path)
+            recovery.record_auth_failure_signal(paths, "codex", run_ref="r", unit_id="u", pattern_label="p")
+            recovery.clear_auth_failure_signal(paths, "codex")
+            dispatch._record_limit_signal(paths, "codex", run_ref="r", unit_id="u", pattern_label="p")
+            dispatch._clear_limit_signal(paths, "codex")
+            self.assertEqual(path.read_text(encoding="utf-8"), "{,}")
 
     def test_concurrent_atomic_writes_do_not_collide_on_temp_file(self) -> None:
         writer_count = 24
