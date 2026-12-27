@@ -4778,6 +4778,7 @@ export const ko: Record<Key, string> = {
   "rooms.noteBytes": "{n} / 4096바이트",
   "rooms.purposeLong": "목적은 500자까지 입력할 수 있어요.",
   "rooms.recover": "초안 복구",
+  "rooms.downloadEmpty": "파일이 비어 있어 첨부파일을 다운로드하지 못했어요.",
   "rooms.unconfirmed": "처리 여부를 확인하지 못했어요. 다시 시도하기 전에 대화방을 확인하세요.",
   "row.chatChanged": "대화가 바뀌었어요. 다시 열어서 대상을 확인해 주세요.",
   "row.clearBusy": "답변이 끝난 뒤 대화를 지워 주세요.",

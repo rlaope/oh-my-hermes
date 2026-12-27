@@ -4783,6 +4783,7 @@ export const en = {
   "rooms.noteBytes": "{n} / 4096 bytes",
   "rooms.purposeLong": "Use up to 500 characters for the purpose.",
   "rooms.recover": "Restore draft",
+  "rooms.downloadEmpty": "Could not download this attachment because the file was empty.",
   "rooms.unconfirmed": "Delivery unconfirmed. Check the room before trying again.",
   "row.chatChanged": "The conversation changed. Reopen it and check the target.",
   "row.clearBusy": "Wait for the current reply to finish before clearing the chat.",
