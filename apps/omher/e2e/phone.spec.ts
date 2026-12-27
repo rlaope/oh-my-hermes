@@ -1109,5 +1109,33 @@ for (const width of [390, 320])
       expect(at.underEach).toBeGreaterThanOrEqual(4);
       expect(at.underButtons).toBeGreaterThanOrEqual(14); // the coloured line over the box is up to 10px high
     }
+    // a name or a title is cut only where the two do not fit, and never for the other's empty half
+    for (const [name, short, nameCut, titleCut] of [
+      ["Kami", "Plan", false, false],
+      ["Weekend planner two", "Plan", false, false],
+      ["Kami", title, false, true],
+      ["Weekend planner for the whole family and friends", title, true, true],
+    ] as const) {
+      const got = await page.evaluate(([n, t]) => {
+        const head = document.querySelector(".head")!;
+        const els = [head.querySelector(".who-btn > .head-title")!, head.querySelector(".th-head-title")!];
+        els[0].firstChild!.nodeValue = n;
+        els[1].firstChild!.nodeValue = t;
+        return { cut: els.map((e) => e.scrollWidth > e.clientWidth), past: Math.max(...[...head.querySelectorAll("*")].map((e) => e.getBoundingClientRect().right)) - innerWidth, high: head.getBoundingClientRect().height };
+      }, [name, short]);
+      expect(got, `${name} / ${short}`).toEqual({ cut: [nameCut, titleCut], past: expect.any(Number), high: 48 });
+      expect(got.past).toBeLessThanOrEqual(0);
+    }
+    // the text being read stays where it is when the finished answer gets its buttons
+    const bot = `fold:kami:${thread}`;
+    const line = page.getByText("Still writing.");
+    const over = async () => Math.round((await page.locator(".composer").boundingBox())!.y - (await line.boundingBox())!.y);
+    await mock("mock.emit", { held: true, events: [{ event: "turn.start", bot }, { event: "delta", bot, text: "Still writing.\n" }] });
+    await expect(line).toBeInViewport();
+    await expect.poll(over).toBeGreaterThan(20);
+    const writing = await over();
+    await mock("mock.emit", { held: true, events: [{ event: "message", bot, id: `w${width}`, role: "assistant", ts: Date.now() / 1000, text: "Still writing." }, { event: "turn.end", bot, outcome: "done" }] });
+    await expect(page.locator(".msg.a.face", { has: line }).getByTestId("copy-answer")).toBeVisible();
+    await expect.poll(over).toBe(writing);
     await page.context().close();
   });

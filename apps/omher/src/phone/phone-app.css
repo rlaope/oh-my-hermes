@@ -129,8 +129,8 @@
   overflow-x: hidden;
 }
 /* copy and read aloud hang 22px under their answer: room for them, or the next bubble covers them and the last pair
-   lies on the message box's coloured line */
-.window.phone .msg.a .b:has(> .msg-copy) {
+   lies on the message box's coloured line. From the first word on: the text does not move when they come */
+.window.phone .msg.a .b.md {
   margin-bottom: 14px;
 }
 /* a thread: the bot's whole face over its answer, as in the main chat */
@@ -138,16 +138,18 @@
   width: 28px;
   height: 28px;
 }
-/* and one line at the top: the bot's name stays, the thread's title ends in "…" */
+/* and one line at the top: the bot's name and the thread's title are each as wide as they are, and only where both do
+   not fit the longer one ends in "…" */
 .window.phone.narrow .main .th-head {
   flex-wrap: nowrap;
 }
 .window.phone.narrow .main .th-head .who-btn {
-  flex: none;
-  max-width: 45%;
+  flex: 1 1 40%;
+  max-width: max-content;
 }
 .window.phone.narrow .main .th-head-title {
-  flex: 1 1 0;
+  flex: 1 1 40%;
+  max-width: max-content;
 }
 
 /* ---- a tab: title, list, tabs ---- */
