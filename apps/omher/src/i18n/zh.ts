@@ -594,7 +594,7 @@ export const zh: Record<Key, string> = {
   "kv.e.gone": "Hermes 中已没有这个服务商，因此没有发送任何内容。",
   "kv.e.unclear": "没有发送任何内容：omher 无法确定密钥的全部去向。",
   "kv.e.nothing": "没有可删除的内容：{bot} 没有 {name} 的密钥。",
-  "kv.about": "Hermes 会把密钥以可读文本保存在 {bot} 的 .env 文件中，在终端用 hermes auth add 添加的密钥则保存在它的 auth.json 中。如果旧密钥也写在 config.yaml 里，那里也会替换，而 Hermes 为该文件做的备份可能仍含有密钥。用你的电脑账号运行的程序和能使用终端的机器人都能读到它。omher 不保留副本。",
+  "kv.about": "Hermes 会把密钥以可读文本保存在 {bot} 的 .env 文件中。如果旧密钥也写在 config.yaml 里，那里也会替换，而 Hermes 为该文件做的备份可能仍含有密钥。用你的电脑账号运行的程序和能使用终端的机器人都能读到它。omher 不保留副本。",
   "kv.kept": "保存后，Hermes 会用这个密钥向服务商请求模型列表。地址在 {bot} 的设置里，机器人自己也能更改。",
   "kv.others": "不在此列表中的服务商（例如 OpenRouter）的密钥在设置 › 模型服务商中添加。",
   "vl.logins": "网站登录信息",

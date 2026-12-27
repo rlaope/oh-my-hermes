@@ -596,7 +596,7 @@ export const en = {
   "kv.e.gone": "Nothing was sent: Hermes no longer has this provider.",
   "kv.e.unclear": "Nothing was sent: omher cannot tell every place the key would go.",
   "kv.e.nothing": "There was nothing to remove: {bot} has no key for {name}.",
-  "kv.about": "Hermes keeps the key as readable text in the .env file of {bot}, and one added in a terminal with hermes auth add in its auth.json. If the old key was copied into config.yaml, it is replaced there too, and Hermes' backup of that file can still hold a key. Anything that runs under your computer account can read them, and so can a bot with a terminal. omher keeps no copy.",
+  "kv.about": "Hermes keeps the key as readable text in the .env file of {bot}. If the old key was copied into config.yaml, it is replaced there too, and Hermes' backup of that file can still hold a key. Anything that runs under your computer account can read them, and so can a bot with a terminal. omher keeps no copy.",
   "kv.kept": "After you save, Hermes asks the provider for its list of models with the key. The address is in the settings of {bot}, which the bot itself can change.",
   "kv.others": "A provider that is not in this list, such as OpenRouter, gets its key in Settings › Providers.",
   "vl.logins": "Site logins",
