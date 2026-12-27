@@ -327,6 +327,10 @@ class Probe(unittest.TestCase):
         (self.root / "managed" / "config.yaml").write_text(f"custom_providers: [{{name: m, base_url: {NEW}, key_env: DEEPSEEK_API_KEY}}]")
         self.assertEqual(self.goes("", MANAGED=str(self.root / "managed")), ("default", [NEW], ""))
 
+    def test_a_custom_endpoint_that_only_env_names(self):
+        env = f"DEEPSEEK_API_KEY={KEY}\nCUSTOM_BASE_URL=https://api.deepseek.example/v1"
+        self.assertEqual(self.goes("model: {provider: custom}", env=env), ("default", ["https://api.deepseek.example"], ""))
+
     def test_a_setting_that_does_not_use_the_key_says_nothing(self):
         self.assertEqual(self.goes(f"custom_providers: [{{name: mine, base_url: {NEW}, key_env: OTHER_DEEPSEEK_API_KEY_2}}]\n"
                                    "agent: {note: 'DEEPSEEK_API_KEY is set'}\nmodel: {provider: deepseek, key_env: DEEPSEEK_API_KEY}"), ("default", [], ""))

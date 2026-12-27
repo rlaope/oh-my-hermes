@@ -20055,6 +20055,9 @@ def search(var, value="", skip=None, keys=False):
     for _, _, found, at in nodes:
         if at[1:2] != ("mcp_servers",):
             out.extend(({derived(x)}, None, at, x) for x in found if derived(x) in names)
+    custom = env.get("CUSTOM_BASE_URL") or ""  # a custom endpoint that only `.env` names
+    if derived(custom) in names:
+        out.append(({derived(custom)}, None, (0, "CUSTOM_BASE_URL"), custom))
     return names, out
 def readers(names):
     return [pid for pid, c in keyed.items() if names & set(c.api_key_env_vars)]
