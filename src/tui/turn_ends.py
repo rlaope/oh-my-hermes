@@ -17,7 +17,9 @@ it here under the session's stored id:
 
 Kept in `<omh_home>/tui/turn-ends.json`, the newest `MAX_SESSIONS` sessions.
 A file that cannot be read is left as it is. It may hold a stop, so every
-session reads as stopped until the file is moved away.
+session reads as stopped until the file is moved away. A stop never waits for
+the file: when it is busy or broken, the stop is kept in a file of its own
+(`_own_stop`) until a later end of that session is written.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..system.hashutil import sha256_text
 from ..system.local_store import locked_json_update, read_json_object_result
 
 TURN_ENDS_SCHEMA = "omh_tui_turn_ends/v1"
@@ -38,6 +41,10 @@ MAX_SESSIONS = 128
 
 def turn_ends_path(omh_home: Path) -> Path:
     return Path(omh_home) / "tui" / "turn-ends.json"
+
+
+def _own_stop(omh_home: Path, stored_id: str) -> Path:
+    return turn_ends_path(omh_home).with_name(f"stopped-{sha256_text(stored_id)}")
 
 
 def _entries(record: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -55,7 +62,7 @@ def read_turn_end(omh_home: Path, stored_id: str) -> str | None:
     if not stored_id:
         return None
     record, error = read_json_object_result(turn_ends_path(omh_home))
-    if error is not None:
+    if error is not None or _own_stop(omh_home, stored_id).exists():
         return TURN_STOPPED
     end = next((entry.get("end") for entry in reversed(_entries(record)) if entry["id"] == stored_id), None)
     return end if end in TURN_ENDS else None
@@ -71,7 +78,13 @@ def record_turn_end(omh_home: Path, stored_id: str, end: str, at: float) -> bool
         return {"schema_version": TURN_ENDS_SCHEMA, "sessions": [*kept, {"id": stored_id, "end": end, "at": at}][-MAX_SESSIONS:]}
 
     try:
-        locked_json_update(turn_ends_path(omh_home), change, timeout_seconds=1.0)  # the person's stop waits for this
+        locked_json_update(turn_ends_path(omh_home), change, timeout_seconds=0.0 if end == TURN_STOPPED else 1.0)
+        _own_stop(omh_home, stored_id).unlink(missing_ok=True)
     except OSError:
-        return False
+        if end != TURN_STOPPED:
+            return False
+        try:
+            _own_stop(omh_home, stored_id).touch()
+        except OSError:
+            return False
     return True

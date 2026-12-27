@@ -26,8 +26,11 @@ def update_check_cache_path(paths: OmhPaths) -> Path:
 
 
 def read_update_check_policy(paths: OmhPaths) -> dict[str, Any]:
-    profile, _error = read_json_object_result(paths.setup_profile_path)
-    raw = (profile or {}).get("update_check")
+    return _policy_in(read_json_object_result(paths.setup_profile_path)[0] or {})
+
+
+def _policy_in(profile: dict[str, Any]) -> dict[str, Any]:
+    raw = profile.get("update_check")
     mode, interval_hours = DEFAULT_UPDATE_CHECK_MODE, DEFAULT_UPDATE_CHECK_INTERVAL_HOURS
     if isinstance(raw, dict):
         candidate_mode = str(raw.get("mode", "")).strip()
@@ -62,7 +65,7 @@ def update_check_policy_recorded(paths: OmhPaths) -> bool:
 
 def write_update_check_policy(paths: OmhPaths, *, mode: str | None = None, interval_hours: float | None = None) -> dict[str, Any]:
     def change(profile: dict[str, Any]) -> dict[str, Any]:
-        current = read_update_check_policy(paths)
+        current = _policy_in(profile)
         resolved_mode = current["mode"] if mode is None else mode
         if resolved_mode not in UPDATE_CHECK_MODES:
             raise ValueError(f"unsupported update-check mode: {resolved_mode!r}; expected one of {', '.join(UPDATE_CHECK_MODES)}")

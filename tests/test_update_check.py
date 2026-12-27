@@ -543,6 +543,25 @@ class CorruptDiskStateNeverRaisesTests(unittest.TestCase):
             self.assertIn(str(paths.setup_profile_path), err)
             self.assertEqual(paths.setup_profile_path.read_text(encoding="utf-8"), '{"x": 1,}')
 
+    def test_a_new_mode_keeps_the_interval_of_the_record_it_holds(self) -> None:
+        """Mutation: open the profile a second time under the lock."""
+        with TemporaryDirectory() as tmp:
+            paths = _paths(Path(tmp))
+            write_update_check_policy(paths, mode="notify", interval_hours=6)
+            read, reads = Path.read_text, []
+
+            def once(path, *args, **kwargs):
+                if path == paths.setup_profile_path:
+                    reads.append(path)
+                    if len(reads) == 2:
+                        raise OSError("busy")
+                return read(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "read_text", once):
+                write_update_check_policy(paths, mode="auto")
+            policy = read_update_check_policy(paths)
+            self.assertEqual((policy["mode"], policy["interval_hours"]), ("auto", 6.0))
+
     def test_set_says_when_another_command_holds_the_profile(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = _paths(Path(tmp))
