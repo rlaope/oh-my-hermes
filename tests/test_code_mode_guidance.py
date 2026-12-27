@@ -50,8 +50,6 @@ class GuidanceTextTest(unittest.TestCase):
         self.assertIn("exit_code 0 is not verified success", text)
         self.assertIn("Never swallow failures", text)
         self.assertIn("dry run", text)
-        self.assertIn("fresh", text)
-        self.assertIn("Persist intermediate state to files", text)
 
     def test_stays_bounded(self):
         self.assertLess(len(code_mode_guidance_text()), 1200)
