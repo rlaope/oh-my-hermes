@@ -345,7 +345,7 @@ class EndedBindingTests(unittest.TestCase):
         )
         for signal in (
             {"process_status": "cancelled"},
-            {"profile_progress_summary": {"latest_progress_event_type": "system"}},
+            {"profile_progress_summary": {"latest_progress_event": {"event_type": "system"}}},
         ):
             signal = build_safe_progress_signal(executor_profile="claude-code", **signal)
             binding = observe_executor_progress(self.paths, binding, signal)["binding"]
@@ -398,7 +398,7 @@ class EndedBindingTests(unittest.TestCase):
                 self.assertEqual(self.active(), 1)
                 self.assertEqual(self.look(process_status="running")["binding"]["state"], "active")
 
-    def test_an_attach_with_a_log_opens_the_row_a_block_closed(self) -> None:
+    def test_an_attach_with_a_log_opens_a_closed_wrapper_row(self) -> None:
         # The attach hands over the log it saw and not that it dispatched.
         paths = resolve_paths(self.root / "wrapper" / ".omh", self.root / "wrapper" / ".hermes")
         session_id = str(create_or_resume_wrapper_session(paths, "risky refactor", source="discord")["session"]["session_id"])
@@ -406,7 +406,7 @@ class EndedBindingTests(unittest.TestCase):
         select_wrapper_session_executor(paths, session_id, "codex")
         prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
         open_executor_session(paths, session_id, observed=True, external_session_ref="thread-1", evidence_refs=["button"])
-        for end in ({"explicit_event_type": "executor_blocked"},):
+        for end in ({"explicit_event_type": "executor_blocked"}, {"process_status": "failed"}, {"process_status": "cancelled"}):
             with self.subTest(end=end):
                 binding = read_progress_binding(paths, "wrapper_session", session_id)
                 closed = observe_executor_progress(
@@ -433,7 +433,7 @@ class EndedBindingTests(unittest.TestCase):
                 self.assertEqual(self.active(), 1)
 
     def test_a_closed_record_of_the_released_version_loads_and_opens(self) -> None:
-        self.look(process_status="cancelled")
+        self.look(process_status="blocked")
         path = self.paths.runtime_runs_dir / "run-1" / "executor_progress" / "binding.json"
         record = json.loads(path.read_text(encoding="utf-8"))
         # The one key that version does not write.
@@ -442,4 +442,5 @@ class EndedBindingTests(unittest.TestCase):
 
         self.assertEqual(read_progress_binding(self.paths, "run", "run-1")["state"], "closed")
         self.assertEqual(self.active(), 0)
-        self.assertEqual(self.look(explicit_event_type="executor_dispatched")["binding"]["state"], "active")
+        # It does not say whether a block or an end closed it, so work that goes on opens it, as that version does.
+        self.assertEqual(self.look(process_status="running")["binding"]["state"], "active")

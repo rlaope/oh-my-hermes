@@ -1268,10 +1268,13 @@ def should_report_event(binding: dict[str, Any], event: dict[str, Any], *, now: 
 
 
 def _recorded_end_holds(binding: dict[str, Any], event: dict[str, Any]) -> bool:
-    """The binding ended on record, and neither the caller nor the process says that it was dispatched again."""
+    """The run ended on record, and neither the caller nor the process says that it was dispatched again.
+
+    A wrapper session's end does not hold: an attach hands over the log it saw, not that it dispatched.
+    """
     signal = event.get("signal") or {}
     # Not the event type: a restart in a dirty tree reads as `diff_started`.
-    return binding.get("state") == "closed" and binding.get("ended") is True and not (
+    return binding["target_type"] == "run" and binding.get("ended") is True and not (
         signal.get("explicit_event_type") == "executor_dispatched"
         or str(signal.get("process_status", "")).casefold() in _DISPATCHED_PROCESS_STATUSES
     )
