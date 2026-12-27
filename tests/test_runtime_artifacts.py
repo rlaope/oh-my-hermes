@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+import io
 import json
 import os
 import stat
@@ -13,7 +15,14 @@ from _local_package import load_local_package
 from _platform_support import requires_posix_permissions
 
 load_local_package()
+from omh.cli import main
 from omh.paths import resolve_paths
+from omh.wrapper.lifecycle import (
+    record_codex_dispatch,
+    record_codex_result,
+    record_codex_verification,
+    start_codex_delegation_lifecycle,
+)
 from omh.chat_router import route_chat_message, routing_record_payload
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
 from omh.coding.executor_local_workflow import build_executor_local_workflow
@@ -2088,6 +2097,154 @@ _STORE_SCHEMA_VERSIONS = {
     "run_lineage_checkpoints.jsonl": "run_lineage_checkpoint/v1",
     "workspace_bindings.jsonl": "workspace_binding_guard/v1",
 }
+
+
+class RunWriterTests(unittest.TestCase):
+    """The `omh runtime` commands that write a run's files, next to the journal that `runtime observe` writes."""
+
+    def setUp(self) -> None:
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.homes = ["--omh-home", str(Path(tmp.name) / ".omh"), "--hermes-home", str(Path(tmp.name) / ".hermes")]
+        self.paths = resolve_paths(Path(tmp.name) / ".omh", Path(tmp.name) / ".hermes")
+
+    def _start(self) -> str:
+        run_id = str(start_codex_delegation_lifecycle(self.paths, "diagnose installation health")["run"]["run_id"])
+        record_codex_dispatch(self.paths, run_id)
+        return run_id
+
+    def _verified(self) -> str:
+        run_id = self._start()
+        record_codex_result(self.paths, run_id, result="completed", evidence_refs=["log:1"])
+        record_codex_verification(self.paths, run_id)
+        return run_id
+
+    def _runtime(self, run_id: str, *argv: str) -> int:
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            return main([*self.homes, "runtime", argv[0], "--run", run_id, *argv[1:]])
+
+    def _observe(self, run_id: str, *lines: str) -> int:
+        """`runtime observe` with `event` or `event:status` lines. Returns the exit code of the last one."""
+        code = 0
+        for line in lines:
+            event, _, status = line.partition(":")
+            code = self._runtime(run_id, "observe", "--runtime-profile", "omx-runtime", "--event", event,
+                                 "--status", status or "observed", "--summary", line, "--evidence-ref", "x:1", "--worker-ref", "w:1")
+        return code
+
+    def _pass(self, run_id: str, gate: str) -> int:
+        by = ("--reviewer", "kim") if gate == "review" else ("--provider", "gh", "--check", "tests:passed")
+        return self._runtime(run_id, gate, "--status", "passed", *by, "--evidence-ref", f"{gate}:1")
+
+    def _merge(self, run_id: str) -> tuple[int, int]:
+        return (self._runtime(run_id, "merge", "--ready", "--evidence-ref", "pr:1"),
+                self._runtime(run_id, "merge", "--merged", "--merge-commit", "abc1234"))
+
+    def _next(self, run_id: str) -> str:
+        return str(summarize_delegated_coding_status(self.paths, run_id)["next_action"])
+
+    DONE = ("worker_dispatch", "worker_result", "verification")
+    STOPPED = ("delegate", "--requested", "--observed", "--result", "failed")
+
+    def test_a_note_keeps_the_dispatch_the_check_and_the_result(self) -> None:
+        dispatched = self._start()
+        self.assertEqual(self._runtime(dispatched, "wrapper", "--response-observed", "--message", "codex replied"), 0)
+        self.assertEqual(self._next(dispatched), "wait_for_executor_evidence")
+
+        verified = self._verified()
+        for note in (("wrapper", "--message", "note"), ("delegate", "--requested", "--not-observed", "--message", "note")):
+            with self.subTest(command=note[0]):
+                self.assertEqual(self._runtime(verified, *note), 0)
+                self.assertEqual(self._next(verified), "report_completion_with_evidence")
+        shown = show_run(self.paths, verified)
+        self.assertEqual((shown["wrapper"]["completion_status"], shown["wrapper"]["message"]), ("completed", "note"))
+        self.assertEqual((shown["delegation"]["result"], shown["delegation"]["message"]), ("completed", "note"))
+        self.assertEqual(shown["delegation"]["evidence_refs"], ["log:1"])
+
+    def test_a_not_observed_line_in_the_journal_keeps_what_the_files_show(self) -> None:
+        run_id = self._verified()
+        self.assertEqual([self._pass(run_id, "ci"), *self._merge(run_id)], [0, 0, 0])
+        before = show_run(self.paths, run_id)["lifecycle"]
+        self._observe(run_id, "merge:not_observed", "verification:not_observed")
+        after = show_run(self.paths, run_id)["lifecycle"]
+        self.assertTrue(after["merge_observed"] and after["verification_observed"])
+        self.assertEqual(after["observation_status"], before["observation_status"])
+
+    def test_a_new_answer_about_the_check_replaces_the_old_one(self) -> None:
+        run_id = self._verified()
+        self.assertEqual(self._pass(run_id, "ci"), 0)
+        self._runtime(run_id, "wrapper", "--prompt-dispatched", "--completion-status", "failed", "--gap", "tests failed")
+        self.assertEqual(self._next(run_id), "record_verification_evidence")
+        self.assertEqual(self._merge(run_id), (2, 2))
+
+        # A new pass ends the failure. The CI before the failure has to pass again too.
+        self._runtime(run_id, "wrapper", "--verification-observed")
+        shown = show_run(self.paths, run_id)
+        self.assertEqual((shown["wrapper"]["unobserved_gaps"], shown["lifecycle"]["failed"]), ([], False))
+        self.assertEqual((self._next(run_id), self._pass(run_id, "ci")), ("record_ci_evidence", 0))
+        self.assertEqual(self._merge(run_id), (0, 0))
+
+    def test_a_stopped_result_is_refused_after_a_merge(self) -> None:
+        in_file, in_journal = self._verified(), self._start()
+        self.assertEqual(self._merge(in_file), (0, 0))
+        self.assertEqual(self._observe(in_journal, *self.DONE, "merge_readiness", "merge"), 0)
+        for where, run_id in (("merge.json", in_file), ("journal", in_journal)):
+            with self.subTest(merge=where):
+                before = summarize_delegated_coding_status(self.paths, run_id)
+                self.assertEqual(self._runtime(run_id, *self.STOPPED), 2)
+                after = summarize_delegated_coding_status(self.paths, run_id)
+                self.assertEqual((after["lifecycle"], after["next_action"]), (before["lifecycle"], before["next_action"]))
+                self.assertEqual((after["lifecycle"]["merge_observed"], after["lifecycle"]["failed"]), (True, False))
+
+    def test_a_merge_is_refused_after_a_failed_ci_or_review(self) -> None:
+        for gate in ("ci", "review"):
+            for older_pass in (False, True):
+                with self.subTest(gate=gate, older_pass_in_the_file=older_pass):
+                    run_id = self._verified()
+                    if older_pass:
+                        self.assertEqual((self._pass(run_id, "review"), self._pass(run_id, "ci")), (0, 0))
+                    self.assertEqual(self._observe(run_id, f"{gate}:failed"), 0)
+                    self.assertEqual(self._merge(run_id), (2, 2))
+                    self.assertEqual(self._next(run_id), f"record_{gate}_evidence")
+
+                    self.assertEqual(self._pass(run_id, gate), 0)
+                    if gate == "review":
+                        self.assertEqual(self._pass(run_id, "ci"), 0)
+                    self.assertEqual(self._merge(run_id), (0, 0))
+                    self.assertFalse(show_run(self.paths, run_id)["lifecycle"]["failed"])
+
+    def test_a_failed_check_in_the_journal_outranks_an_older_pass_in_the_file(self) -> None:
+        run_id = self._verified()
+        self._observe(run_id, *self.DONE, "verification:failed")
+        self.assertEqual((self._next(run_id), self._merge(run_id)), ("record_verification_evidence", (2, 2)))
+        record_codex_verification(self.paths, run_id)
+        self.assertEqual(self._merge(run_id), (0, 0))
+
+    def test_the_journal_hears_of_a_stop_in_a_file_and_of_the_pass_after_it(self) -> None:
+        for name, stop, go_on in (
+            ("ci", ("ci", "--status", "failed", "--provider", "gh", "--check", "tests:failed", "--evidence-ref", "ci:1"), ("ci",)),
+            ("result", self.STOPPED, self.DONE),
+        ):
+            with self.subTest(stop=name):
+                run_id = self._start()
+                self._observe(run_id, *self.DONE)
+                self.assertEqual(self._runtime(run_id, *stop), 0)
+                self.assertEqual(self._observe(run_id, "merge_readiness"), 2)
+                self.assertEqual(self._observe(run_id, *go_on, "merge_readiness", "merge"), 0)
+
+        passed_in_the_file = self._start()
+        self._observe(passed_in_the_file, *self.DONE, "ci", "ci:failed")
+        self.assertEqual(self._pass(passed_in_the_file, "ci"), 0)
+        self.assertEqual(self._observe(passed_in_the_file, "merge_readiness", "merge"), 0)
+
+    def test_a_late_line_after_a_merge_in_the_file_takes_nothing_back(self) -> None:
+        run_id = self._start()
+        self._observe(run_id, *self.DONE)
+        self.assertEqual(self._merge(run_id), (0, 0))
+        self._observe(run_id, "worker_dispatch", "worker_result:failed", "cancelled")
+        status = summarize_delegated_coding_status(self.paths, run_id)
+        self.assertEqual((status["next_action"], status["execution"]["status"]), ("report_merged", "completed"))
+        self.assertFalse(status["lifecycle"]["failed"] or status["lifecycle"]["cancelled"])
 
 
 class OptionalRuntimeStoreValidatorRegistryTests(unittest.TestCase):

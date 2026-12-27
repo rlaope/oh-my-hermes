@@ -347,14 +347,14 @@ def cmd_runtime_wrapper(args: argparse.Namespace) -> int:
     try:
         wrapper = write_wrapper_contract(
             run_dir,
-            {
+            {key: value for key, value in {
                 "prompt_dispatched": args.prompt_dispatched,
                 "hermes_response_observed": args.response_observed,
                 "verification_observed": args.verification_observed,
                 "completion_status": args.completion_status,
-                "unobserved_gaps": args.gap or [],
-                "message": args.message or "",
-            },
+                "unobserved_gaps": args.gap,
+                "message": args.message,
+            }.items() if value},  # an option that was not given takes nothing back
         )
     except ValueError as exc:
         raise OmhError(str(exc)) from exc
@@ -1529,7 +1529,7 @@ def _add_runtime_commands(sub) -> None:
     runtime_wrapper.add_argument("--prompt-dispatched", action="store_true")
     runtime_wrapper.add_argument("--response-observed", action="store_true")
     runtime_wrapper.add_argument("--verification-observed", action="store_true")
-    runtime_wrapper.add_argument("--completion-status", choices=WRAPPER_COMPLETION_STATUSES, default="unknown")
+    runtime_wrapper.add_argument("--completion-status", choices=WRAPPER_COMPLETION_STATUSES)
     runtime_wrapper.add_argument("--gap", action="append")
     runtime_wrapper.add_argument("--message", default="")
     runtime_wrapper.set_defaults(func=cmd_runtime_wrapper)

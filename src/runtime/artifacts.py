@@ -69,7 +69,7 @@ from ..external_effect_receipts import (
     success_claim_citation,
     validate_external_effect_receipt_store,
 )
-from ..workflows.observation_journal import observation_failure_diagnostic
+from ..workflows.observation_journal import RUN_STOPS, lifecycle_steps, observation_failure_diagnostic
 from ..workflows.approval_receipts import validate_approval_receipt_store
 from ..workflows.blocked_work_records import decision_history, validate_blocked_work_record_store
 from ..workflows.decision_gates import validate_decision_gate_store
@@ -229,9 +229,62 @@ def append_event(run_dir: Path, event: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
+def open_run_attempt(paths: OmhPaths, run_id: str) -> None:
+    """Start an attempt of a run: what the attempt before it showed no longer counts, what it owed still does."""
+    run_dir = paths.runtime_runs_dir / run_id
+    _tell_journal(run_dir, "worker_dispatch")
+    with file_lock(run_dir / RUN_FILE, private=True):
+        # The result goes last: cut off before it, the run still reads as stopped and can be dispatched again.
+        for name, build in (
+            (MERGE_FILE, build_merge_record),
+            (CI_FILE, build_ci_record),
+            (REVIEW_FILE, build_review_record),
+            (WRAPPER_FILE, build_wrapper_record),
+            (DELEGATION_FILE, build_delegation_record),
+        ):
+            stored = read_runtime_record(run_dir / name)
+            if stored and stored.get("status") != "not_required":
+                atomic_write_json(run_dir / name, build({"run_id": run_id, "requested": True}), private=True)
+
+
+def _run_steps(run_dir: Path) -> dict[str, str]:
+    """What the journal holds of this run, for the writers of the run's own files."""
+    journal = runtime_store_path_for_run_dir(run_dir, EVENTS_FILE)
+    events = read_jsonl_objects(journal)[0] if journal else []
+    return lifecycle_steps(event for event in events if event.get("run_id") == run_dir.name)
+
+
+def _merged(run_dir: Path) -> bool:
+    return bool((read_runtime_record(run_dir / MERGE_FILE) or {}).get("merged")) or _run_steps(run_dir).get("merge_observed") == "observed"
+
+
+def _tell_journal(run_dir: Path, *events: str, status: str = "observed") -> None:
+    """Write a result of the run's files to the journal too: only the order of its lines says which of two is newer.
+
+    The files cannot say it. Their times are whole seconds, and `wrapper.json` has one time for several steps. The
+    journal refuses a line whose steps before it are not there; then the run has that step in its files alone.
+    """
+    if status not in {"observed", *RUN_STOPS} or runtime_store_path_for_run_dir(run_dir, EVENTS_FILE) is None:
+        return
+    for event in events:
+        _append_runtime_observation_to_journal(
+            run_dir,
+            {"target_type": "run", "target_id": run_dir.name, "event_type": event, "status": status, "summary": f"{event} {status}"},
+        )
+
+
 def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any]:
+    """Record a run's executor result. An observed one is not replaced by an unobserved one."""
     record = build_delegation_record(delegation)
-    atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
+    with file_lock(run_dir / RUN_FILE, private=True):
+        stored = read_runtime_record(run_dir / DELEGATION_FILE) or {}
+        if record["result"] in RUN_STOPS and _merged(run_dir):
+            raise ValueError("the run's merge is recorded; its executor result cannot become a failure")
+        if stored.get("observed") and not record["observed"]:
+            record = {**stored, "message": record["message"] or stored.get("message", "")}
+        atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
+    if delegation.get("observed"):
+        _tell_journal(run_dir, "worker_result", status="observed" if record["result"] == "completed" else record["result"])
     append_event(
         run_dir,
         {
@@ -245,8 +298,18 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
 
 
 def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, Any]:
-    record = build_wrapper_record(wrapper)
-    atomic_write_json(run_dir / WRAPPER_FILE, record, private=True)
+    """Record what a wrapper saw of a run. A field left out keeps what was seen before."""
+    verified, gaps, status = (wrapper.get(key) for key in ("verification_observed", "unobserved_gaps", "completion_status"))
+    with file_lock(run_dir / RUN_FILE, private=True):
+        stored = read_runtime_record(run_dir / WRAPPER_FILE) or {}
+        if verified or gaps or status in {"started", *RUN_STOPS}:  # a newer check, or a new start, replaces the old check whole
+            stored = {key: stored[key] for key in stored if key not in {"verification_observed", "unobserved_gaps", "completion_status"}}
+        record = build_wrapper_record({**stored, **wrapper})
+        atomic_write_json(run_dir / WRAPPER_FILE, record, private=True)
+    if record["prompt_dispatched"] and _run_steps(run_dir).get("executor_dispatch_observed") != "observed":
+        _tell_journal(run_dir, "worker_dispatch")
+    if verified or gaps or status in RUN_STOPS:
+        _tell_journal(run_dir, "verification", status="observed" if verified else "blocked" if gaps else str(status))
     append_event(
         run_dir,
         {
@@ -484,6 +547,10 @@ def _write_gate_record(
             "data": {field: record[field] for field in event_fields},
         },
     )
+    if kind != "merge":
+        _tell_journal(run_dir, kind, status="observed" if record["status"] == "passed" else record["status"])
+    elif record["ready"]:
+        _tell_journal(run_dir, "merge_gate", *(["merge"] if record["merged"] else []))
     evidence_refs = record.get("evidence_refs", []) if isinstance(record.get("evidence_refs"), list) else []
     _record_external_effect_for_run(
         run_dir, kind, record, external_ref=external_ref_fn(record, evidence_refs), evidence_refs=evidence_refs
@@ -559,7 +626,7 @@ def append_journal_observation(paths: OmhPaths, observation: dict[str, Any]) -> 
 def _append_runtime_observation_to_journal(target_dir: Path, record: dict[str, Any]) -> None:
     try:
         runtime_dir = target_dir.parents[1]
-        paths = OmhPaths(omh_home=runtime_dir.parent, hermes_home=Path("~/.hermes").expanduser())
+        paths = OmhPaths(omh_home=runtime_dir.parent, hermes_home=runtime_dir.parent)  # the journal has no use for a Hermes home
         append_observation_event(
             paths,
             {
@@ -598,7 +665,15 @@ def _lifecycle_projection_from_shown(shown: dict[str, Any]) -> dict[str, Any]:
         harness=str(run.get("harness", "")),
         phase=str(run.get("phase", "")),
     )
-    return merge_lifecycle_projection(legacy, journal)
+    return merge_lifecycle_projection(legacy, journal, _shown_steps(shown))
+
+
+def _shown_steps(shown: dict[str, Any]) -> dict[str, str]:
+    """What the journal holds of a shown run. A merge in the run's own file is the end too: what had passed stays passed."""
+    events = _list_or_empty(shown.get("journal_events"))
+    if _object_or_empty(shown.get("merge")).get("merged"):
+        return {str(event.get("event")): "observed" for event in events if event.get("status") == "observed"}
+    return lifecycle_steps(events)
 
 
 def _legacy_lifecycle_projection(shown: dict[str, Any]) -> dict[str, Any]:
@@ -918,6 +993,9 @@ def summarize_delegated_coding_status(paths: OmhPaths, run_id: str) -> dict[str,
     merge_record = _object_or_empty(shown.get("merge"))
     runtime_observations = runtime_observations_for_target(_list_or_empty(shown.get("runtime_observations")), "run", run_id)
     lifecycle = _object_or_empty(shown.get("lifecycle"))
+    steps = _shown_steps(shown)
+    if steps.get("executor_result_observed") == "owed":
+        delegation = {}  # the file still holds the attempt before the newest dispatch
     legacy_runtime_observation = summarize_runtime_observation_status(runtime_observations)
     handoff = _object_or_empty(coding.get("executor_handoff"))
     review = _object_or_empty(handoff.get("review"))
@@ -931,9 +1009,11 @@ def summarize_delegated_coding_status(paths: OmhPaths, run_id: str) -> dict[str,
         delegation.get("result")
         or ("completed" if lifecycle.get("execution_observed") else "not_observed" if prepared else "unknown")
     )
+    if lifecycle.get("merge_observed") and execution_status in RUN_STOPS:
+        execution_status = "completed"  # a merged run did not fail
     prompt_dispatched = bool(wrapper.get("prompt_dispatched", False)) or bool(lifecycle.get("prompt_dispatched", False))
     response_observed = bool(wrapper.get("hermes_response_observed", False))
-    verification_observed = bool(wrapper.get("verification_observed", False)) or bool(lifecycle.get("verification_observed", False))
+    verification_observed = bool(lifecycle.get("verification_observed", False))
     # A handoff that declared a contract is verified by its receipt, never by
     # a flag: the wrapper/lifecycle booleans above can be written from a
     # report's wording, so with a contract they are necessary but not enough.
@@ -955,10 +1035,10 @@ def summarize_delegated_coding_status(paths: OmhPaths, run_id: str) -> dict[str,
     review_required = bool(review.get("required", coding.get("review_required", False)))
     review_workflow = review.get("workflow") if review else coding.get("review_workflow")
     review_status = _review_status_summary(review_required, review_workflow, review, review_record)
-    review_status = _apply_lifecycle_review_status(review_status, lifecycle)
+    review_status = _owed_gate(_apply_lifecycle_review_status(review_status, lifecycle), steps.get("review_result_observed"))
     ci_required = bool(ci_record) or review_status["status"] == "passed"
     ci_status = _ci_status_summary(ci_required, ci_record)
-    ci_status = _apply_lifecycle_ci_status(ci_status, lifecycle, review_status)
+    ci_status = _owed_gate(_apply_lifecycle_ci_status(ci_status, lifecycle, review_status), steps.get("ci_result_observed"))
     merge_required = bool(merge_record) or ci_status["status"] == "passed"
     merge_status = _merge_status_summary(merge_required, merge_record)
     merge_status = _apply_lifecycle_merge_status(merge_status, lifecycle)
@@ -1683,6 +1763,13 @@ def _merge_status_summary(required: bool, record: dict[str, Any]) -> dict[str, A
         "evidence_refs": [],
         "summary": "",
     }
+
+
+def _owed_gate(status: dict[str, Any], held: str | None) -> dict[str, Any]:
+    """A review or CI that the journal holds as stopped or owed is still required, whatever older pass the file has."""
+    if held in {None, "observed", "not_observed"} or status["status"] in {"failed", "blocked", "pending"}:
+        return status
+    return {**status, "required": True, "observed": False, "status": "not_observed", "satisfied": False}
 
 
 def _apply_lifecycle_review_status(status: dict[str, Any], lifecycle: dict[str, Any]) -> dict[str, Any]:

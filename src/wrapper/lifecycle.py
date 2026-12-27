@@ -33,6 +33,7 @@ from ..memory import memory_recall_pack_for_handoff, memory_surface_for_source, 
 from ..runtime.artifacts import (
     append_event,
     create_prepared_coding_delegation_run,
+    open_run_attempt,
     stored_handoff_contract,
     summarize_delegated_coding_status,
     validate_runtime,
@@ -129,8 +130,11 @@ def record_codex_dispatch(paths: OmhPaths, run_id: str) -> dict[str, object]:
     run_dir = _existing_run_dir(paths, run_id)
     status = summarize_delegated_coding_status(paths, run_id)
     next_action = str(status.get("next_action", ""))
-    if next_action not in {"dispatch_to_executor", "wait_for_executor_evidence"}:
+    if next_action not in {
+        "dispatch_to_executor", "wait_for_executor_evidence", "surface_executor_blocker", "surface_executor_cancellation",
+    }:
         raise CodingLifecycleError(f"cannot dispatch Codex handoff while next_action is {next_action}")
+    open_run_attempt(paths, run_id)
     wrapper = write_wrapper_contract(
         run_dir,
         {

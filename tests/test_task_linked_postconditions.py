@@ -334,13 +334,12 @@ class DispatcherTests(unittest.TestCase):
         self.assertFalse(_unit_verification_is_observed(paths, core["run_ref"]))
 
     def test_an_earlier_attempts_pass_does_not_outlive_a_failure_in_this_one(self) -> None:
-        paths, core, _checks = self._dispatch(
+        _paths, core, _checks = self._dispatch(
             edits={"pkg/mod.py": _BROKEN_MODULE},
             stale_pass=True,
             task_linked_test_runner=_RUNNER,
         )
 
-        self.assertTrue(_unit_verification_is_observed(paths, core["run_ref"]))
         self.assertEqual(core["verification_status"], "failed")
         self.assertFalse(core["unit_verification_observed"])
         self.assertEqual(core["unit_state"], "failed")

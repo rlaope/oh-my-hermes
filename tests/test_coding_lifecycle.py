@@ -4,6 +4,7 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from _local_package import load_local_package
 
@@ -20,6 +21,8 @@ from omh.memory import capture_project_memory_candidate, memory_recall_pack_for_
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE
 from project_identity_fixture import memory_paths as resolve_paths
 from omh.profiles.setup import write_setup_profile
+from omh.runtime import artifacts
+from omh.runtime.artifacts import append_journal_observation, write_ci_record, write_delegation, write_review_record
 from omh.coding.executor_capability_snapshots import (
     build_executor_capability_snapshot,
     executor_capability_snapshot_path,
@@ -307,6 +310,91 @@ class CodingLifecycleTests(unittest.TestCase):
 
             with self.assertRaises(CodingLifecycleError):
                 record_codex_verification(paths, run_id)
+
+
+class RedispatchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.paths = resolve_paths(Path(tmp.name) / ".omh", Path(tmp.name) / ".hermes")
+
+    def _start(self, *journal: str) -> str:
+        """A run whose work, review and CI all passed. The journal holds the lines given here."""
+        run_id = str(start_codex_delegation_lifecycle(self.paths, "risky refactor")["run"]["run_id"])
+        self._finish(run_id)
+        for event in journal:
+            append_journal_observation(self.paths, {"run_id": run_id, "event": event})
+        self._pass_gates(run_id)
+        return run_id
+
+    def _finish(self, run_id: str) -> dict[str, object]:
+        record_codex_dispatch(self.paths, run_id)
+        record_codex_result(self.paths, run_id, result="completed", evidence_refs=["codex-log"])
+        return record_codex_verification(self.paths, run_id)["status"]
+
+    def _pass_gates(self, run_id: str) -> None:
+        run_dir = self.paths.runtime_runs_dir / run_id
+        write_review_record(run_dir, {"status": "passed", "reviewer": "kim", "evidence_refs": ["pr:1"]})
+        write_ci_record(run_dir, {"status": "passed", "provider": "gh", "checks": ["tests:passed"], "evidence_refs": ["ci:1"]})
+
+    def _stop(self, run_id: str, result: str) -> None:
+        write_delegation(self.paths.runtime_runs_dir / run_id, {"requested": True, "observed": True, "result": result})
+
+    def test_a_blocked_run_can_be_dispatched_again(self) -> None:
+        journal = ("worker_dispatch", "worker_result", "verification", "review", "ci")
+        for result in ("blocked", "cancelled", "failed"):
+            for lines in ((), journal):
+                with self.subTest(result=result, journal=lines):
+                    run_id = self._start(*lines)
+                    self._stop(run_id, result)
+
+                    again = record_codex_dispatch(self.paths, run_id)["status"]
+                    self.assertEqual(again["next_action"], "wait_for_executor_evidence")
+                    self.assertFalse(any(again["lifecycle"][stop] for stop in ("blocked", "failed", "cancelled")))
+                    self.assertFalse(again["lifecycle"]["review_observed"] or again["lifecycle"]["ci_observed"])
+
+                    # The review and the CI belong to the attempt before. They are asked for again.
+                    self.assertEqual(self._finish(run_id)["next_action"], "record_review_evidence")
+                    self._pass_gates(run_id)
+                    done = report_codex_delegation_lifecycle(self.paths, run_id)
+                    self.assertEqual(done["next_action"], "record_merge_readiness")
+                    self.assertEqual(done["lifecycle"]["observation_status"], "ci_observed")
+                    self.assertTrue(done["runtime_validation"]["ok"])
+
+    def test_a_dispatch_cut_off_between_two_files_can_be_repeated(self) -> None:
+        write = artifacts.atomic_write_json
+        for lines in ((), ("worker_dispatch", "worker_result", "verification")):
+            for cut in range(6):
+                with self.subTest(files_written=cut, journal=lines):
+                    run_id = self._start(*lines)
+                    run_dir = self.paths.runtime_runs_dir / run_id
+                    artifacts.write_merge_record(run_dir, {"status": "ready", "target_branch": "main", "evidence_refs": ["pr:1"]})
+                    self._stop(run_id, "blocked")
+                    left = [cut]
+
+                    def cut_off(*args: object, **kwargs: object) -> None:
+                        if not left[0]:
+                            raise KeyboardInterrupt
+                        left[0] -= 1
+                        write(*args, **kwargs)
+
+                    with mock.patch.object(artifacts, "atomic_write_json", cut_off), self.assertRaises(KeyboardInterrupt):
+                        record_codex_dispatch(self.paths, run_id)
+
+                    # It reads as stopped until the last of the five files is written.
+                    self.assertEqual(report_codex_delegation_lifecycle(self.paths, run_id)["lifecycle"]["blocked"], cut < 5)
+                    self.assertEqual(self._finish(run_id)["next_action"], "record_review_evidence")
+
+    def test_a_run_stopped_in_the_journal_can_be_dispatched_again(self) -> None:
+        for event in ("blocked", "cancelled"):
+            with self.subTest(event=event):
+                run_id = str(start_codex_delegation_lifecycle(self.paths, "diagnose installation health")["run"]["run_id"])
+                record_codex_dispatch(self.paths, run_id)
+                append_journal_observation(self.paths, {"run_id": run_id, "event": event})
+
+                done = self._finish(run_id)
+                self.assertEqual(done["next_action"], "report_completion_with_evidence")
+                self.assertEqual((done["lifecycle"]["observation_status"], done["lifecycle"][event]), ("verification_observed", False))
 
 
 if __name__ == "__main__":
