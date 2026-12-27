@@ -337,14 +337,14 @@ class RunGateTests(unittest.TestCase):
         run_dir, receipt = self.paths.runtime_runs_dir / run_id, artifacts.read_handoff_contract_receipt
         left = [True]
 
-        def replaced_after(path: Path) -> dict | None:
-            found = receipt(path)
+        def replaced_after(*args: object, **options: object) -> dict:
+            found = show_run(*args, **options)
             if left and left.pop():
                 artifacts.write_delegation(run_dir, {"observed": False, "result": "not_observed"})
                 lifecycle.record_codex_result(self.paths, run_id, result="completed", evidence_refs=["log:2"])
             return found
 
-        with mock.patch.object(artifacts, "read_handoff_contract_receipt", replaced_after):
+        with mock.patch.object(artifacts, "show_run", replaced_after):
             status = summarize_delegated_coding_status(self.paths, run_id)
         self.assertEqual((status["execution"]["evidence_refs"], status["verification"]["observed"]), (["log:2"], False))
 
@@ -352,7 +352,7 @@ class RunGateTests(unittest.TestCase):
         passed = {path: path.read_bytes() for path in run_dir.glob("*.json")}
         lifecycle.record_codex_verification(self.paths, run_id, postcondition_exit_statuses={"tests": 1})
         failed = {path: path.read_bytes() for path in run_dir.glob("*.json")}
-        record, rounds, swap = artifacts.read_runtime_record, [1, 2], [True]
+        record, rounds, swap = artifacts.read_runtime_record, [1, 2, 3, 4], [True]
 
         def put(files: dict[Path, bytes]) -> None:
             for path, content in files.items():
