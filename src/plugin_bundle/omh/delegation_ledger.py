@@ -465,9 +465,10 @@ def _valid_child(value: object) -> dict[str, Any] | None:
     ended = exit_of(value.get("exit")) if isinstance(value.get("exit"), dict) else {}
     if ended:
         entry["exit"] = ended
-    stop = value.get("stop")
-    if isinstance(stop, dict) and _number(stop.get("observed_at")) is not None:
-        entry["stop"] = _stop_of(stop)
+    for key in ("stop", "told"):
+        stop = value.get(key)
+        if isinstance(stop, dict) and _number(stop.get("observed_at")) is not None:
+            entry[key] = _stop_of(stop)
     return entry
 
 
@@ -982,30 +983,30 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
     if _text(kwargs.get("child_status")) != "timeout" and _resumed_now(hermes_home, child):
         return False
     root = root_session(parent, hermes_home)
-    stop: dict[str, Any] = {
-        "status": _text(kwargs.get("child_status"), WORD_LIMIT),
-        "observed_at": moment,
-        "duration_ms": _duration(kwargs.get("duration_ms")),
-    }
-    tools = tools_of(kwargs.get("tool_call_history"))
-    if tools:
-        stop["tools"] = tools
+    stop = _stop_of({"status": kwargs.get("child_status"), "observed_at": moment, "duration_ms": kwargs.get("duration_ms"),
+                     "tools": kwargs.get("tool_call_history")})
 
     def close(record: dict[str, Any]) -> bool:
         for entry in record["children"]:
             if entry["child_session_id"] == child and was_continued(entry):
-                break  # it names no run, and a batch reports late: kept for when nothing of the child runs any more
+                # It names no run, and a batch reports late: kept for when nothing of the child runs any more.
+                entry["told"] = max(stop, entry.get("told", stop), key=_against)
+                break
             if entry["child_session_id"] == child and not has_own_stop(entry):
                 entry["stop"] = stop
                 return True
         # A stop naming a session no start named: the child's id moved (compaction) or its start was lost.
-        unjoined: dict[str, Any] = {"child_session_id": child, **{key: stop[key] for key in ("status", "observed_at", "duration_ms")}}
-        if tools:
-            unjoined["tools"] = tools
-        record["unjoined_stops"].append(unjoined)
+        record["unjoined_stops"].append({"child_session_id": child, **stop})
         return True
 
     return _update(omh_home, root, close, now=moment)
+
+
+def _against(stop: Mapping[str, Any]) -> tuple[bool, bool, bool, bool]:
+    """How much an end speaks against a helper of which nobody knows which run it ended, so that the worst one counts: it failed,
+    it ran tools but no check (`verify_ran`), it says which tools it ran, it is not only its call's."""
+    tools = tools_of(stop.get("tools"))
+    return stop["status"] != "completed", bool(tools) and not _dag_run.verify_ran(tools), bool(tools), not stop.get("of_call")
 
 
 def _resumed_now(hermes_home: Path | None, child_session: str) -> bool:
@@ -1123,13 +1124,12 @@ def with_unjoined_stop(
     since = _number(child.get("resumed_at"))
     found = [stop for stop in stops if stop["child_session_id"] in names
              and (since is None or (_number(stop.get("observed_at")) or 0.0) >= since)]
+    found += [child["told"]] if "told" in child else []
     if not found:
         return child
     if has_own_stop(child):
         found.append(child["stop"])
-    # Stops of a continued child do not say which run they end, so one that failed outranks a later success.
-    stop = max(found, key=lambda item: (
-        was_continued(child) and item["status"] != "completed", not item.get("of_call"), item["observed_at"]))
+    stop = max(found, key=lambda item: (*(_against(item) if was_continued(child) else ()), item["observed_at"]))
     if stop is child.get("stop"):
         return child
     return {**child, "stop": _stop_of(stop)}
