@@ -25,7 +25,7 @@ from omh.plugin_bundle.omh.delegation_ledger import observe_delegate_call  # noq
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.tui import dag_block  # noqa: E402
 from test_dag_run_rules import calls_by_node, record_of  # noqa: E402
-from test_dag_tool import call, child_started, choose, handoff, node, slots_table  # noqa: E402
+from test_dag_tool import STOPPING, ask_stop, call, child_started, choose, handoff, node, slots_table  # noqa: E402
 
 
 def _prompt(detail: str) -> str:
@@ -155,6 +155,8 @@ class ExtendedProducerRepairTests(unittest.TestCase):
                 self._sync_exit(home, time.time())
             elif evidence not in ("running", "late"):
                 stop(home, f"child-{target}", "failed", now=time.time())
+            else:
+                ask_stop(home, "sa-two", STOPPING)  # it still runs: given up, not come back
         settled = call(action="settle", run="job", node="two", outcome="failed", reason="still broken")
         eligible = evidence in ("failed", "result", "parent", "fanout")
         self.assertEqual(settled["state"], "needs_repair" if eligible else "stopped")

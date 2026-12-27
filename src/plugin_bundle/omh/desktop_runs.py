@@ -39,6 +39,7 @@ from .dag_run import (
     node_role,
     parks_left,
     read_run,
+    report_name,
     valid_id,
 )
 from .delegation_graph import (
@@ -175,13 +176,13 @@ def _read_capped(path: Path, cap: int) -> bytes | None:
         os.close(descriptor)
 
 
-def _handoff(root: Path, key: str, run: str, node_id: str, remote: bool) -> tuple[dict[str, Any], str]:
+def _handoff(root: Path, key: str, run: str, name: str, remote: bool) -> tuple[dict[str, Any], str]:
     """A node's local handoff as the page shows it, and its cleaned text before links were made inert."""
     missing = {"text": "", "truncated": False, "present": False}
     if remote:
         return missing, ""
     folder = _confined(root, key, run)
-    path = _confined(root, key, run, f"{node_id}.md")
+    path = _confined(root, key, run, name)
     if folder is None or path is None or _is_plain(folder, stat.S_IFDIR) is not True:
         return missing, ""
     raw = _read_capped(path, HANDOFF_BYTES)
@@ -405,7 +406,7 @@ def _node(root: Path, key: str, record: Mapping[str, Any], node: Mapping[str, An
     attempts = [_attempt(attempt, index, native=not record.get("kanban_dispatch"))
                 for index, attempt in enumerate(raw_attempts)]
     child = info.get("child") if isinstance(info.get("child"), Mapping) else (bound[-1] if bound else None)
-    handoff, handoff_text = _handoff(root, key, str(record["run"]), node_id, bool(record.get("handoff_root")))
+    handoff, handoff_text = _handoff(root, key, str(record["run"]), report_name(node), bool(record.get("handoff_root")))
     entry: dict[str, Any] = {
         "id": node_id,
         "label": _text(node.get("label"), 80) or node_id,

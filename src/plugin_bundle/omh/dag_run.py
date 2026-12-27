@@ -412,22 +412,33 @@ def record_path(omh_home: Path, session_id: str, run: str) -> Path:
     return session_dir(omh_home, session_id) / f"{run}.json"
 
 
+def report_name(node: Mapping[str, Any], attempt: Mapping[str, Any] | None = None) -> str:
+    """The file the node's newest attempt, or the one given, reports in: ``<node>.<n>.md`` from the second on. One
+    stored before each had its own (no ``report``) keeps the first's ``<node>.md``."""
+    attempts = node.get("attempts")
+    attempt = attempt or (attempts[-1] if isinstance(attempts, list) and attempts else None)
+    number = attempt.get("report") if isinstance(attempt, Mapping) else None
+    return f"{node['id']}.{number}.md" if isinstance(number, int) and number > 1 else f"{node['id']}.md"
+
+
 def handoff_path(omh_home: Path, session_id: str, run: str, node: str) -> Path:
-    """Where a node's child writes its report and its dependents read it, on this host."""
+    """Where a node's first attempt writes its report, on this host; a later one writes beside it (`report_name`)."""
     return session_dir(omh_home, session_id) / run / f"{node}.md"
 
 
-def node_handoff(record: Mapping[str, Any], omh_home: Path, node: str) -> str:
-    """Where a node's child writes its report and its dependents read it.
+def node_handoff(record: Mapping[str, Any], omh_home: Path, node: str,
+                 attempt: Mapping[str, Any] | None = None) -> str:
+    """Where a node's newest attempt, or the one given, writes its report and its dependents read it.
 
     Under the run's pinned ``handoff_root`` inside its Docker or SSH terminal
     (`dag_tool.backend_root`, the terminal user's own home) when it has one,
     else on this host (`handoff_path`).
     """
     root = record.get("handoff_root")
+    name = report_name(next(item for item in record["nodes"] if item["id"] == node), attempt)
     if isinstance(root, str) and root:
-        return posixpath.join(root, ledger_key(str(record["session_id"])), str(record["run"]), f"{node}.md")
-    return str(handoff_path(omh_home, str(record["session_id"]), str(record["run"]), node))
+        return posixpath.join(root, ledger_key(str(record["session_id"])), str(record["run"]), name)
+    return str(handoff_path(omh_home, str(record["session_id"]), str(record["run"]), node).with_name(name))
 
 
 def _number(value: object) -> float | None:
@@ -893,7 +904,7 @@ def _handoff_lint(record: Mapping[str, Any]) -> list[str]:
     known = {str(item["id"]) for item in record["nodes"]}
     key = ledger_key(str(record["session_id"]))
     run = str(record["run"])
-    valid_suffixes = tuple(f"/{key}/{run}/{nid}.md" for nid in known)
+    valid_suffixes = tuple(f"/{key}/{run}/{report_name(item)}" for item in record["nodes"])
     carried_paths: set[str] = set()
     for item in record["nodes"]:
         last = (item.get("attempts") or [None])[-1]
@@ -1736,8 +1747,14 @@ def bound_children(children: Sequence[Mapping[str, Any]], run: str) -> dict[str,
     return by_node
 
 
+def _runs(child: Mapping[str, Any]) -> bool:
+    """Whether nothing says this child ended: no stop, no exit of a synchronous call, no restart that took it."""
+    return not isinstance(child.get("stop"), Mapping) and child_exit(child) is None and not child.get("lost")
+
+
 def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
-    """The newest child that started for this attempt, if one did."""
+    """The child that speaks for this attempt: one that still runs before one that ended, one nobody asked to stop
+    before one asked, and of those the newest."""
     out = _number(attempt.get("handed_out_at")) or 0.0
     # A short park can end within the normal binding slack: its old child must not take the fresh attempt.
     slack = 0.0 if attempt.get("resume_handle") else BIND_SLACK_SECONDS
@@ -1745,8 +1762,9 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
     barred = attempt.get("not_children")
     barred = barred if isinstance(barred, list) else []
     matched = [child for child in children if (_number(child.get("started_at")) or 0.0) >= out - slack
-               and child.get("subagent_id") not in barred]
-    return matched[-1] if matched else None
+               and child.get("subagent_id") not in barred
+               and (child.get("dag") or {}).get("attempt") in (None, attempt.get("n"))]
+    return max(reversed(matched), key=lambda child: _runs(child) and 2 - bool(child.get("stop_asked_at")), default=None)
 
 
 def stop_targets(attempt: Mapping[str, Any]) -> list[str]:
@@ -1833,10 +1851,10 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
                 info["waiting_resume"] = dict(child["waiting_resume"])
             if child is None:
                 info["state"] = "handed_out"
-            elif isinstance(child.get("stop"), Mapping):
-                info["state"] = STOPPED if stopped_by_person(last, child) else "returned"
-            else:
+            elif _runs(child):
                 info["state"] = "running"
+            else:
+                info["state"] = STOPPED if stopped_by_person(last, child) else "returned"
         base[node_id] = info
     # A root's latest repair group, all accepted, stands in for it; older groups' unaccepted nodes are superseded.
     # A verification root is the exception: the group fixed what it found, and only the root running again says
@@ -2345,8 +2363,7 @@ def _live_children(children: Sequence[Mapping[str, Any]]) -> list[str]:
     """The subagent ids among ``children`` that may still be running: no stop, not ended by a restart, and not one
     Hermes holds for its own resume (no interrupt reaches that one)."""
     return [str(child["subagent_id"]) for child in children
-            if child.get("subagent_id") and not isinstance(child.get("stop"), Mapping) and not child.get("lost")
-            and not isinstance(child.get("waiting_resume"), Mapping)]
+            if child.get("subagent_id") and _runs(child) and not isinstance(child.get("waiting_resume"), Mapping)]
 
 
 def pause(record: dict[str, Any], children: Sequence[Mapping[str, Any]], now: float, *,
@@ -2432,13 +2449,13 @@ def resume(record: dict[str, Any], children: Sequence[Mapping[str, Any]], now: f
     node joins the attempt's ``stop_asked``, which the next attempt will not bind (`_barred_children`). Left as it
     is: a node whose child was asked to stop and has not reported it (``stopping``; it reads `STOPPED` once it does,
     and waits for another resume), one Hermes holds for its own resume, and anything on the failure path. Returns
-    ``redo`` as ``[(node id, the closed attempt's number)]``, ``stopping`` and ``was_paused``.
+    ``redo`` and ``stopping`` (node ids) and ``was_paused``.
     """
     if record.get("cancelled_at") is not None:
         raise DagRefusal("run_cancelled", "The run was cancelled; it cannot be resumed.")
     derived = derive(record, children, now)
     bound = bound_children(children, str(record["run"]))
-    redo: list[tuple[str, int]] = []
+    redo: list[str] = []
     stopping: list[str] = []
     for node in record["nodes"]:
         node_id = str(node["id"])
@@ -2456,7 +2473,7 @@ def resume(record: dict[str, Any], children: Sequence[Mapping[str, Any]], now: f
                       now)
             dag_workspace.discard(record, last)
             last.update(settled_at=now, outcome=STOPPED, reason=STOPPED_REASON, provider_error=False)
-            redo.append((node_id, int(last.get("n") or len(attempts))))
+            redo.append(node_id)
         elif info["state"] == "running":
             stopping.append(node_id)
     was_paused = record.pop("paused_at", None) is not None
@@ -2558,13 +2575,8 @@ def running_children(record: Mapping[str, Any], derived: Mapping[str, Mapping[st
         node_id = str(node["id"])
         if derived[node_id]["state"] != "running":
             continue
-        child = derived[node_id].get("child") or {}
-        if not isinstance(child, Mapping) or isinstance(child.get("stop"), Mapping):
-            continue
-        subagent = child.get("subagent_id")
-        if not subagent:
-            continue
-        rows.append({"id": node_id, "label": str(node["label"]), "subagent_id": str(subagent),
+        rows.append({"id": node_id, "label": str(node["label"]),
+                     "subagent_id": str(derived[node_id]["child"]["subagent_id"]),
                      "open_for_s": int(ages.get(node_id, 0.0))})
     return rows
 
@@ -2643,6 +2655,8 @@ def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool
         return attempts[-1]
     attempt = {"n": len(attempts) + 1, "handed_out_at": now, "stage": "dispatched", "fallback": on_fallback(attempts),
                "settled_at": None, "outcome": "", "reason": "", "provider_error": False}
+    if attempts:
+        attempt["report"] = attempt["n"]
     handle = resume_handle_for(attempts)
     if handle:
         attempt["resume_handle"] = handle
@@ -2731,29 +2745,17 @@ def _leftovers_line(record: Mapping[str, Any], node: Mapping[str, Any]) -> str:
             "editing; keep what is right, undo what is wrong in your SCOPE.")
 
 
-def stopped_handoff_name(node_id: str, attempt: int) -> str:
-    """The file a stopped attempt's partial report is set aside as, beside the node's handoff (`resume`)."""
-    return f"{node_id}.stopped-{attempt}.md"
-
-
 def _stopped_line(record: Mapping[str, Any], node: Mapping[str, Any], stopped: Mapping[str, Any],
                   omh_home: Path) -> str:
     """What a fresh attempt is told when the person stopped the one before it: nothing of that attempt was accepted
     and nothing was rolled back, so it looks before it writes and repeats no side effect."""
-    handoff = node_handoff(record, omh_home, str(node["id"]))
+    handoff = node_handoff(record, omh_home, str(node["id"]), stopped)
     # `shlex.quote` is POSIX shell quoting; a Windows shell reads those quotes differently.
     shown, left = _fit([shlex.quote(path) for path in node["write_scope"]], LEFTOVER_PATHS_CHARS, " ")
     more = f" (+{left} more paths)" if left else ""
     look = (f"if this is a git checkout, inspect `git status --short -- {' '.join(shown)}`{more} and `git diff HEAD` "
             "on the same paths" if shown else "look at what your SCOPE holds now")
-    # Only a handoff on this host is ever set aside (`dag_tool.set_aside_handoff`), after the resume was recorded:
-    # whether it was is read from the file being there, the one thing this module reads of a handoff.
-    aside = Path(handoff).with_name(stopped_handoff_name(str(node["id"]), int(stopped.get("n") or 0)))
-    if not record.get("handoff_root") and aside.is_file() and not aside.is_symlink():
-        report = f"Its partial report is at {aside}: read it for what was done, not as a result."
-    else:
-        report = (f"If {handoff} is already there it is that attempt's partial report: read it for what was done, "
-                  "then replace it with your own.")
+    report = f"Its partial report, if it wrote one, is at {handoff}: read it for what was done, not as a result."
     return ("The person stopped this node's earlier attempt mid-work. Nothing of it was accepted and nothing was "
             f"rolled back, so its edits may be on disk half done: before you change anything, {look}. {report} Keep "
             "what is right, finish or redo the rest, and do not repeat a side effect that already happened (a commit, "
@@ -2800,10 +2802,11 @@ def task_for(
         lines.extend([*contract, ""])
     attempts = node.get("attempts") or []
     if attempts and attempts[-1].get("resume_handle"):
+        parked = next((item for item in reversed(attempts) if item.get("outcome") == "parked"), None)
         lines.extend([f"Resume the still-running wait: {attempts[-1]['resume_handle']}. "
                       "Check its result before starting any replacement work. What the earlier attempt left to do "
-                      f"is in the handoff at {node_handoff(record, omh_home, str(node['id']))}: read it first, and "
-                      "when you finish, write the handoff again, keeping what that attempt reported and dropping "
+                      f"is in its handoff at {node_handoff(record, omh_home, str(node['id']), parked)}: read it first, "
+                      "and when you finish, write your own handoff, keeping what that attempt reported and dropping "
                       f"its `{PARKED_PREFIX}` line (a handoff that still has one is not accepted).", ""])
     if len(attempts) > 1 and attempts[-2].get("outcome") == STOPPED:
         lines.extend([_stopped_line(record, node, attempts[-2], omh_home), ""])
@@ -2817,8 +2820,8 @@ def task_for(
         stop = "" if question.endswith((".", "?", "!")) else "."
         lines.extend([f"Escalated from {escalated.get('escalated_from')} to {escalated.get('escalated_to')}. The "
                       f"previous attempt stopped on this question: {question}{stop} Read its handoff at "
-                      f"{node_handoff(record, omh_home, str(node['id']))} for what it found, decide the question, "
-                      "then do the task.", ""])
+                      f"{node_handoff(record, omh_home, str(node['id']), escalated)} for what it found, decide the "
+                      "question, then do the task.", ""])
     cycle = int(node.get("cycle") or 0)
     if cycle >= REPLAN_CYCLE:
         root = _root(node)
@@ -2848,8 +2851,8 @@ def task_for(
         guidance = (
             "Do not retry the same approach; before editing, write two or three approaches that differ in kind "
             "into the handoff, rule out what the failures refute, and take the one that remains. "
-            "Read earlier handoffs (<node id>.md beside your handoff) for evidence (test ids, errors, measurements), "
-            "not for their plan. If every listed failure is an infrastructure cut (provider error, interrupted child), "
+            "Read earlier handoffs (<node id>.md, a later attempt's <node id>.<attempt>.md, beside your handoff) for "
+            "evidence (test ids, errors, measurements), not for their plan. If every listed failure is an infrastructure cut (provider error, interrupted child), "
             "retrying the same approach is right; say so in the handoff."
         )
         # Keep the latest six identities, flags and a reason excerpt even for a long strategy.
@@ -3396,22 +3399,24 @@ def settle(
                 or _CONTROL.search(handle) or any(char in handle for char in "\r\n\t")):
             raise DagRefusal("invalid_handle", "parked needs a nonempty handle of at most 120 characters on one line.")
         wake_at = _park_deadline(wake_at, now)
-    if outcome == "escalated":
-        result = _escalate(nodes[node_id], reason, now)
-        dag_workspace.finish(record, nodes[node_id], outcome, child_tools(info["child"]), read_workspace)
-        return result
     child = info["child"]
     waiting = info.get("waiting_resume")
-    if isinstance(waiting, Mapping) and isinstance(child, Mapping):
+    # A child asked to stop can be given up whatever Hermes answered: one that never reports must not hold the run.
+    if info["state"] == "running" and not (outcome in ("failed", "blocked") and child.get("stop_asked_at")):
         sid = child.get("subagent_id")
-        when = (f"after its limit resets ({_clock(waiting['at'])})" if isinstance(waiting.get("at"), (int, float))
-                else "once the gateway is up")
+        when = ("has not reported its end" if not waiting else
+                f"is resumed by Hermes after its limit resets ({_clock(waiting['at'])})"
+                if isinstance(waiting.get("at"), (int, float)) else "is resumed by Hermes once the gateway is up")
         raise DagRefusal(
-            "child_resume_pending",
-            f"Hermes will resume node {node_id}'s child {sid} {when}, on its own conversation and worktree, and its "
-            f"result settles the node then. Wait for it; to give it up, call delegate_task(action='stop', "
-            f"subagent_id='{sid}') first, then settle the node.",
+            "child_resume_pending" if waiting else "child_running",
+            f"Node {node_id}'s child {sid} {when}, and its result settles the node then. Wait for it. If it already "
+            f"came back, or to give it up, call delegate_task(action='stop', subagent_id='{sid}') first: when that "
+            "says the child is not running, settle the node as you meant to; else settle it failed or blocked.",
         )
+    if outcome == "escalated":
+        result = _escalate(nodes[node_id], reason, now)
+        dag_workspace.finish(record, nodes[node_id], outcome, child_tools(child), read_workspace)
+        return result
     stop = child.get("stop") if isinstance(child, Mapping) else None
     if outcome == "accepted" and isinstance(stop, Mapping) and stop.get("status") in CHILD_FAILURE_STOPS:
         raise DagRefusal(
@@ -3450,8 +3455,7 @@ def settle(
     if reason and record.get("backend"):
         # A run on a Docker or SSH terminal checks the reason before its backend is asked, so a bad one sends nothing.
         _plain(reason, MAX_REASON_CHARS, "invalid_reason", "The reason is one short line.")
-    retries = sum(1 for item in nodes[node_id]["attempts"] if item.get("outcome") == "retry")
-    retrying = outcome == "failed" and bool(provider_error) and retries < MAX_PROVIDER_RETRIES
+    retrying = outcome == "failed" and bool(provider_error) and retry_count(nodes[node_id]) < MAX_PROVIDER_RETRIES
     ids = ([item["id"] for item in run_criteria(record)]
            if is_verification(nodes[node_id]) and outcome in ("accepted", "failed", "blocked") and not retrying else [])
     unread = ""
@@ -3472,19 +3476,17 @@ def settle(
         if handed_back:
             unread = ""  # the file was read: only ``accepted`` minds the line
         if outcome == "accepted" and not found and not unread:
-            attempts = nodes[node_id]["attempts"]
-            after_stop = (" of this attempt (what the attempt the person stopped left does not count)"
-                          if len(attempts) > 1 and attempts[-2].get("outcome") == STOPPED else "")
+            after = " (an earlier attempt's does not count)" if len(nodes[node_id]["attempts"]) > 1 else ""
             raise DagRefusal(
                 "handoff_missing",
-                f"Node {node_id} has no handoff file{after_stop}, and the nodes after it read one. Write it from "
-                "the child's result, or settle the node failed.",
+                f"Node {node_id} has no handoff file {report_name(nodes[node_id])}{after}, and the nodes after it read "
+                "one. Write it from the child's result, or settle the node failed.",
             )
         if outcome == "accepted" and handed_back:
             raise DagRefusal(
                 HANDOFF_PARKED,
-                f"Node {node_id}'s handoff has a line starting `{PARKED_PREFIX}`: its child handed a wait back, or the "
-                "attempt that resumed it never wrote its report, so the work is not shown finished. Settle it parked "
+                f"Node {node_id}'s handoff has a line starting `{PARKED_PREFIX}`: its child handed a wait back, so the "
+                "work is not shown finished. Settle it parked "
                 "with that wait as the handle and a wake_at when the wait is still running; when the work is done, "
                 "write the handoff from the child's result without that line and settle again; else settle it "
                 "failed or blocked.",

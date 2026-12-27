@@ -19,7 +19,6 @@ What is held:
 from __future__ import annotations
 
 import json
-import os
 import time
 import unittest
 from unittest.mock import patch
@@ -379,10 +378,8 @@ class ResumeTests(PauseTestCase):
             resumed = resume(home, self.t0 + 20)
             self.assertEqual(resumed["status"], "resumed", resumed)
             self.assertEqual((resumed["redo"], resumed["stopping"], resumed["was_paused"]), (["b", "c"], [], True))
-            # The partial report is set aside, not accepted and not deleted.
-            self.assertFalse(partial.exists())
-            aside = partial.with_name("b.stopped-1.md")
-            self.assertEqual(aside.read_text(encoding="utf-8"), "half of it")
+            # The partial report stays where it is: it is the stopped attempt's, and never the fresh one's.
+            self.assertEqual((partial.name, partial.read_text(encoding="utf-8")), ("b.md", "half of it"))
             ready = at(self.t0 + 21, action="ready", run=RUN)
             self.assertEqual(ready["state"], "running")
             self.assertEqual(sorted(node_id for call in ready["calls"] for node_id in call["nodes"]), ["b", "c"])
@@ -392,10 +389,11 @@ class ResumeTests(PauseTestCase):
                          if task["goal"].endswith(f"[dag:{RUN}/b]"))
             self.assertIn("The person stopped", brief)
             self.assertIn("git status --short -- src/b.py", brief)
-            # The brief names the set-aside report by its file; the directory is spelled as the store resolved it (on
+            # The brief names the partial report by its file; the directory is spelled as the store resolved it (on
             # Windows a temp path can come back as its 8.3 short name), so only the name and the sentence are pinned.
-            self.assertIn("Its partial report is at ", brief)
-            self.assertIn(f"{aside.name}: read it for what was done, not as a result.", brief)
+            self.assertIn("Its partial report, if it wrote one, is at ", brief)
+            self.assertIn(f"{partial.name}: read it for what was done, not as a result.", brief)
+            self.assertRegex(brief, r"write your report to \S+b\.2\.md:")
             self.assertIn("do not repeat a side effect", brief)
             record = record_of(home)
             self.assertEqual(record["repairs"], {})
@@ -406,7 +404,7 @@ class ResumeTests(PauseTestCase):
                 self.assertEqual(dag_run.retry_count(next(n for n in record["nodes"] if n["id"] == node_id)), 0)
                 self.assertEqual(dag_run.cycles_left(record, node_id), dag_run.MAX_REPAIR_CYCLES)
             self.assertEqual(len(attempts(home, "a")), 1)  # the accepted node was not touched
-            # A settle with no new child and no new handoff is not a success: the old report is gone.
+            # A settle with no new child and no new handoff is not a success: the old report is not this attempt's.
             refused = at(self.t0 + 22, action="settle", run=RUN, node="b", outcome="accepted")
             self.assertEqual((refused["status"], refused["reason"]), ("refused", "handoff_missing"), refused)
             for node_id in ("b", "c"):
@@ -463,11 +461,10 @@ class ResumeTests(PauseTestCase):
             child(home, "verify", self.t0 + 4)
             pause(home, self.t0 + 5)
             stopped(home, "verify", "interrupted", self.t0 + 6)
-            # On a remote terminal nothing can set the old report aside; here it is, and its lines are stale.
-            with patch.object(dag_tool, "set_aside_handoff", return_value=""):
-                self.assertEqual(resume(home, self.t0 + 7)["redo"], ["verify"])
-            handoff(home, RUN, "verify", f"CRITERION c1 #{old}: met - ran `make test`, exit 0\n")
+            self.assertEqual(resume(home, self.t0 + 7)["redo"], ["verify"])
             at(self.t0 + 8, action="ready", run=RUN)
+            # The fresh child copied what the stopped one had written: its lines are stale.
+            handoff(home, RUN, "verify", f"CRITERION c1 #{old}: met - ran `make test`, exit 0\n")
             new = attempts(home, "verify")[-1]["token"]
             self.assertNotEqual(new, old)
             child(home, "verify", self.t0 + 9, attempt=2)
@@ -531,27 +528,21 @@ class ResumeTests(PauseTestCase):
             again = resume(home, self.t0 + 16)
             self.assertEqual((again["redo"], again["was_paused"]), (["c"], False))
 
-    def test_a_partial_handoff_that_could_not_be_set_aside_is_still_not_the_new_attempts_report(self) -> None:
-        """The resume moves a stopped attempt's handoff away. When that move does not happen (its name is taken
-        here), the file left in place is older than the fresh attempt, so an accepted settle does not take it."""
+    def test_a_partial_handoff_is_not_the_new_attempts_report(self) -> None:
+        """What the stopped attempt wrote stays in its own file, so an accepted settle of a later one never takes it."""
         with homes() as home:
             open_run(home, self.t0)
             handoff(home, RUN, "b")  # what the stopped attempt had written so far
             pause(home, self.t0 + 10)
             for key in ("b", "c"):
                 stopped(home, key, "interrupted", self.t0 + 11)
-            path = dag_run.handoff_path(home.omh, str(record_of(home)["session_id"]), RUN, "b")
-            os.utime(path, (self.t0 + 9, self.t0 + 9))
-            path.with_name(dag_run.stopped_handoff_name("b", 1)).write_text("in the way", encoding="utf-8")
             self.assertEqual(resume(home, self.t0 + 12)["redo"], ["b", "c"])
-            self.assertTrue(path.is_file(), "the move did not happen: the partial report is still in place")
             at(self.t0 + 13, action="ready", run=RUN)
             child(home, "b", self.t0 + 14, attempt=2)
             stopped(home, "b", "completed", self.t0 + 15, attempt=2)
             refused = at(self.t0 + 16, action="settle", run=RUN, node="b", outcome="accepted")
             self.assertEqual((refused["status"], refused["reason"]), ("refused", "handoff_missing"), refused)
             self.assertIn("does not count", refused["say"])
-            # A provider-error retry writes no report either: the attempt after it is still not the file's author.
             retried = at(self.t0 + 17, action="settle", run=RUN, node="b", outcome="failed", provider_error=True,
                          reason="the provider dropped the call")
             self.assertEqual(retried["status"], "ok", retried)

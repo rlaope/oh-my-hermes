@@ -14,6 +14,7 @@ from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import sqlite3
@@ -37,7 +38,7 @@ from omh.coding.executors import EXTERNAL_CLI_PROFILES  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh import host_process  # noqa: E402
 from omh.plugin_bundle.omh import runtime_paths  # noqa: E402
-from omh.plugin_bundle.omh.delegation_ledger import dag_binding, read_ledger  # noqa: E402
+from omh.plugin_bundle.omh.delegation_ledger import dag_binding, observe_delegate_call, read_ledger  # noqa: E402
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.routing import owner_preference  # noqa: E402
@@ -72,7 +73,10 @@ def call(**arguments: object) -> dict:
 
 
 def handoff(home, run: str, node_id: str, text: str = "done") -> Path:
+    """Write the report of the node's newest attempt, in the file its child is told."""
     path = dag_run.handoff_path(home.omh, PARENT, run, node_id)
+    record = dag_run.read_run(dag_run.record_path(home.omh, PARENT, run)) or {"nodes": []}
+    path = path.with_name(next((dag_run.report_name(item) for item in record["nodes"] if item["id"] == node_id), path.name))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
@@ -81,6 +85,23 @@ def handoff(home, run: str, node_id: str, text: str = "done") -> Path:
 def child_started(home, run: str, node_id: str, *, now: float | None = None) -> None:
     start(home, f"child-{node_id}", f"sa-{node_id}", f"Node {node_id} [dag:{run}/{node_id}]",
           now=time.time() if now is None else now)
+
+
+def child_ended(home, node_id: str, *, now: float | None = None) -> None:
+    stop(home, f"child-{node_id}", now=time.time() if now is None else now)
+
+
+# What Hermes answers a `delegate_task(action='stop')`: it interrupts the child, does not run it, or cannot tell.
+STOPPING = {"action": "stop", "status": "interrupt_requested"}
+NOT_LIVE = {"error": "No live subagent in this conversation's spawn tree. It may have already finished."}
+NOT_CONFIRMED = {"error": "Could not confirm Stop in the session store. The child may still run."}
+
+
+def ask_stop(home, subagent_id: str, answer: dict, *, session: str = PARENT, now: float | None = None) -> bool:
+    return observe_delegate_call(
+        {"tool_name": "delegate_task", "args": {"action": "stop", "subagent_id": subagent_id}, "session_id": session,
+         "result": json.dumps(answer), "tool_call_id": "stop-1", "turn_id": "turn-3", **home.hooks()},
+        now=time.time() if now is None else now)
 
 
 def slots_table(home, *, running: list[tuple[str, int]] = ()) -> None:
@@ -899,9 +920,11 @@ class IdentityNodeTests(unittest.TestCase):
             ])
             for node_id in ("a", "b", "c"):
                 child_started(home, "feat", node_id)
+            child_ended(home, "a")
             retried = call(action="settle", run="feat", node="a", outcome="failed", provider_error=True)
             for node_id in ("b", "c"):
                 handoff(home, "feat", node_id)
+                child_ended(home, node_id)
             call(action="settle", run="feat", node="b", outcome="accepted")
             left = call(action="settle", run="feat", node="c", outcome="accepted")
         # a's retry is held only while siblings run; once the child budget is
@@ -932,9 +955,9 @@ class SettleTests(unittest.TestCase):
         with homes() as home:
             self._run(home)
             child_started(home, "feat", "api")
+            stop(home, "child-api", now=time.time())
             missing = call(action="settle", run="feat", node="api", outcome="accepted")
             handoff(home, "feat", "api")
-            stop(home, "child-api", now=time.time())
             accepted = call(action="settle", run="feat", node="api", outcome="accepted")
         self.assertEqual(missing["reason"], "handoff_missing")
         self.assertEqual([c["nodes"] for c in accepted["calls"]], [["docs"]])
@@ -1506,11 +1529,11 @@ class RemoteBackendTests(unittest.TestCase):
                 slots_table(home)
                 said = [dag_tool.omh_dag_handler({"action": "define", "run": "feat", "nodes": FEATURE},
                                                  session_id=PARENT)]
-                child_started(home, "feat", "api")
+                child_started(home, "feat", "api", now=1_800_000_000.0)
+                stop(home, "child-api", now=1_800_000_000.0)
                 said.append(dag_tool.omh_dag_handler(
                     {"action": "settle", "run": "feat", "node": "api", "outcome": "accepted"}, session_id=PARENT))
                 handoff(home, "feat", "api")
-                stop(home, "child-api", now=time.time())
                 for arguments in ({"action": "settle", "run": "feat", "node": "api", "outcome": "accepted"},
                                   {"action": "settle", "run": "feat", "node": "ui", "outcome": "failed"},
                                   {"action": "status", "run": "feat"}):
@@ -1963,11 +1986,13 @@ class OneShotBudgetTests(unittest.TestCase):
             child_started(home, "feat", "a")
             child_started(home, "feat", "b")
             # a's child died on a provider error; c's call has not started its child yet, and will take the last one.
+            child_ended(home, "a")
             retried = call(action="settle", run="feat", node="a", outcome="failed", provider_error=True)
             again = call(action="ready", run="feat")
             child_started(home, "feat", "c")
             for item in ("b", "c"):
                 handoff(home, "feat", item)
+                child_ended(home, item)
             call(action="settle", run="feat", node="b", outcome="accepted")
             left = call(action="settle", run="feat", node="c", outcome="accepted")
             handoff(home, "feat", "a")
@@ -2022,9 +2047,11 @@ class OneShotBudgetTests(unittest.TestCase):
     def _failed_verify(self, home) -> None:
         call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("verify", role="verify", depends_on=("api",))])
         child_started(home, "feat", "api")
+        child_ended(home, "api")
         handoff(home, "feat", "api")
         call(action="settle", run="feat", node="api", outcome="accepted")
         child_started(home, "feat", "verify")
+        child_ended(home, "verify")
         call(action="settle", run="feat", node="verify", outcome="failed", reason="2 tests red")
 
     def test_repair_and_extend_refuse_more_nodes_than_children_left(self) -> None:
@@ -2049,6 +2076,7 @@ class OneShotBudgetTests(unittest.TestCase):
                 oneshot_config(home, 2)
                 call(action="define", run="feat", nodes=[node("api", scope=("a.py",))])
                 child_started(home, "feat", "api")
+                child_ended(home, "api")
                 handoff(home, "feat", "api")
                 call(action="settle", run="feat", node="api", outcome="accepted")
                 path = dag_run.record_path(home.omh, PARENT, "feat")
@@ -2747,7 +2775,20 @@ class RestartTests(unittest.TestCase):
         self.assertEqual(next(node["status"] for node in graph["nodes"] if node.get("dag_node") == "api"), "returned",
                          "omh_dag and the graph read one stop")
 
-    def test_a_childs_lineage_is_read_only_when_it_is_about_to_be_lost_beside_an_unjoined_stop(self) -> None:
+    def test_a_child_that_came_back_in_its_own_continuation_settles_while_its_process_lives(self) -> None:
+        """Mutation: read the lineage only for a child whose process is gone: the node reads running for good."""
+        moment = time.time()
+        with homes() as home:
+            self.out(home, moment, probes=hermes_process(1000))
+            home.session("child-api", "glm-5.3-flash", parent=PARENT)
+            home.rotate("child-api", "child-api-b", at=moment + 10)
+            stop(home, "child-api-b", now=moment + 30)
+            handoff(home, "feat", "api")
+            with patch.object(dag_tool.time, "time", return_value=moment + 60), patch_modules(hermes_process(1000)):
+                accepted = call(action="settle", run="feat", node="api", outcome="accepted")
+        self.assertEqual(accepted["status"], "ok", accepted)
+
+    def test_a_childs_lineage_is_read_only_beside_an_unjoined_stop(self) -> None:
         """Mutation: read it for every child, or for every lost one (a state.db read on the common path)."""
         moment = time.time()
         with homes() as home:
@@ -2889,6 +2930,27 @@ class AutoResumeTests(unittest.TestCase):
         self.assertIn("do not dispatch it again", ready["say"])
         self.assertEqual(refused["status"], "refused")
         self.assertEqual(refused["reason"], "child_resume_pending")
+
+    def test_a_child_hermes_will_resume_can_be_given_up_once_it_was_asked_to_stop(self) -> None:
+        """The promise can outlive the stop: Hermes had claimed the resume, or could not reach its store. Mutation:
+        keep no ask for a child that already has an end: every settle is refused, and asks for the same stop again."""
+        moment = time.time()
+        for answer in (NOT_LIVE, NOT_CONFIRMED):
+            for outcome in ("failed", "blocked"):
+                with self.subTest(answer=answer, outcome=outcome), homes() as home:
+                    self.out(home, moment, probes=hermes_process(1000))
+                    stop(home, "child-api", "error", now=moment + 30)
+                    resumable_table(home, [("sa-api", "claimed", promised(auto_attempts=1))])
+                    handoff(home, "feat", "api", "half of it")
+                    with patch.object(dag_tool.time, "time", return_value=moment + 60), \
+                            patch_modules(hermes_process(1000)):
+                        before = call(action="settle", run="feat", node="api", outcome=outcome, reason="limit")
+                        ask_stop(home, "sa-api", answer, now=moment + 50)
+                        refused = call(action="settle", run="feat", node="api", outcome="accepted")
+                        given_up = call(action="settle", run="feat", node="api", outcome=outcome, reason="limit")
+                    for reply in (before, refused):
+                        self.assertEqual((reply["status"], reply.get("reason")), ("refused", "child_resume_pending"), reply)
+                    self.assertEqual(given_up["status"], "ok", given_up)
 
     def test_a_restart_ended_child_hermes_will_resume_is_not_lost_or_offered_again(self) -> None:
         moment = time.time()
@@ -3100,6 +3162,25 @@ class ExportTests(unittest.TestCase):
         for fanout, units, goal in exports:
             self.assertEqual(build_fanout_contract(goal, units)["fanout_id"], fanout["fanout_id"])
             self.assertIn(fanout["fanout_id"], fanout["units_file"])
+
+    def test_an_export_after_an_escalation_names_the_report_that_settle_reads(self) -> None:
+        """Mutation: write the goal before the attempt is handed out: it names the escalated attempt's report."""
+        with homes() as home:
+            slots_table(home)
+            choose(home, "codex")
+            call(action="define", run="feat", goal="ship it", nodes=[
+                node("api", scope=("src/api.py",), owner="codex", prompt=f"{PROMPT}\nReport in {{{{handoff}}}}"),
+                node("verify", role="verify", depends_on=("api",))])
+            for number, name in enumerate(("api.md", "api.2.md")):
+                exported = call(action="export", run="feat", owner="codex")
+                self.assertEqual(exported["status"], "ok", exported)
+                goal = Path(exported["fanout"]["goal_file"]).read_text(encoding="utf-8")
+                self.assertRegex(goal, rf"Report in \S+/feat/{re.escape(name)}\n")
+                if not number:
+                    call(action="settle", run="feat", node="api", outcome="escalated", reason="which store?")
+            self.assertEqual(handoff(home, "feat", "api").name, "api.2.md")
+            accepted = call(action="settle", run="feat", node="api", outcome="accepted")
+        self.assertEqual(accepted["status"], "ok", accepted)
 
     def test_an_exported_node_is_never_handed_to_delegate_task(self) -> None:
         with homes() as home:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 import time
 import unittest
 from unittest.mock import patch
@@ -43,7 +44,8 @@ def call(**arguments: object) -> dict:
 
 
 def write_handoff(home, node: str) -> None:
-    path = dag_run.handoff_path(home.omh, PARENT, "export", node)
+    record = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "export"))
+    path = Path(dag_run.node_handoff(record, home.omh, node))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("done", encoding="utf-8")
 

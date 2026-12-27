@@ -19,11 +19,15 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from _delegation_state import PARENT, homes  # noqa: E402
-from omh.plugin_bundle.omh import dag_run  # noqa: E402
+from _delegation_state import PARENT, homes, start, stop  # noqa: E402
+from omh.plugin_bundle.omh import dag_run, desktop_runs  # noqa: E402
+from omh.plugin_bundle.omh.delegation_ledger import ledger_key, observe_delegate_call, read_ledger  # noqa: E402
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
-from test_dag_tool import PROMPT, call, child_started, handoff, node, slots_table  # noqa: E402
+from omh.tui.dag_evidence import read_step_evidence  # noqa: E402
+from test_dag_tool import (  # noqa: E402
+    NOT_LIVE, PROMPT, STOPPING, ask_stop, call, child_ended, child_started, handoff, node, slots_table,
+)
 
 
 def calls_by_node(result: dict) -> dict[str, dict]:
@@ -264,6 +268,7 @@ class ParkedNodeTests(unittest.TestCase):
             with patch.object(dag_tool.time, "time", return_value=moment):
                 call(action="define", run="feat", nodes=[node("a")])
                 child_started(home, "feat", "a", now=moment)
+                child_ended(home, "a", now=moment)
                 call(action="settle", run="feat", node="a", outcome="parked",
                      handle="proc:short", wake_at=moment + 1)
             with patch.object(dag_tool.time, "time", return_value=moment + 1):
@@ -373,6 +378,7 @@ class ParkedNodeTests(unittest.TestCase):
             with patch.object(dag_tool.time, "time", return_value=moment):
                 call(action="define", run="feat", nodes=[node("a"), node("b", depends_on=("a",))])
                 child_started(home, "feat", "a", now=moment)
+                child_ended(home, "a", now=moment)
                 parked = call(action="settle", run="feat", node="a", outcome="parked",
                               handle="ci:run-987", wake_at=moment + 60)
             self.assertEqual(parked["status"], "ok", parked)
@@ -502,6 +508,7 @@ class ComposedDagLifecycleTests(unittest.TestCase):
                 self.assertEqual(set(calls_by_node(defined)), {"baseline"})
                 self.assertNotIn("verify_without_baseline:verify", defined["lint"])
                 child_started(home, "feat", "baseline", now=moment)
+                child_ended(home, "baseline", now=moment)
                 parked = call(action="settle", run="feat", node="baseline", outcome="parked",
                               handle="ci:baseline-123", wake_at=moment + 60)
                 self.assertEqual(states(parked), {"baseline": "parked", "api": "waiting", "verify": "waiting"})
@@ -715,11 +722,227 @@ class AttemptBindingTests(unittest.TestCase):
             with patch.object(dag_tool.time, "time", return_value=moment):
                 call(action="define", run="feat", nodes=[node("a", scope=("a.py",))])
             child_started(home, "feat", "a", now=moment + 1)
+            child_ended(home, "a", now=moment + 50)
             with patch.object(dag_tool.time, "time", return_value=moment + 60):
                 retried = call(action="settle", run="feat", node="a", outcome="failed", provider_error=True)
         # The first attempt's child started before the retry was handed out: the retry has no child yet.
         self.assertEqual(states(retried)["a"], "handed_out")
         self.assertEqual(retried["calls"][0]["route"]["action"], "fallback")
+
+
+class AttemptReportTests(unittest.TestCase):
+    """Each attempt reports in a file of its own, and only that file settles it."""
+
+    def test_a_rerun_check_is_not_accepted_on_the_report_of_the_attempt_before(self) -> None:
+        """Mutation: name every attempt's report `<node>.md`."""
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
+                                                     node("check", role="verify", depends_on=("api",))])
+            first = dag_run.handoff_path(home.omh, PARENT, "feat", "api")
+            first.parent.mkdir(parents=True, exist_ok=True)
+            first.write_text("built", encoding="utf-8")
+            call(action="settle", run="feat", node="api", outcome="accepted")
+            old = first.with_name("check.md")
+            old.write_text("2 tests red", encoding="utf-8")
+            call(action="settle", run="feat", node="check", outcome="failed", reason="2 tests red")
+            call(action="repair", run="feat", node="check", nodes=[node("fix", scope=("a.py",))])
+            first.with_name("fix.md").write_text("fixed", encoding="utf-8")
+            again = call(action="settle", run="feat", node="fix", outcome="accepted")
+            refused = call(action="settle", run="feat", node="check", outcome="accepted")
+            self.assertEqual((refused["status"], refused.get("reason")), ("refused", "handoff_missing"), refused)
+            self.assertIn("check.2.md", refused["say"])
+            self.assertIn("check.2.md: what you did", calls_by_node(again)["check"]["context"])
+            old.with_name("check.2.md").write_text("all green", encoding="utf-8")
+            done = call(action="settle", run="feat", node="check", outcome="accepted")
+        self.assertEqual(done["state"], "done", done)
+
+    def test_the_run_page_and_the_tui_show_the_newest_attempts_report(self) -> None:
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="feat", nodes=[node("api")])
+            handoff(home, "feat", "api", "first words")
+            call(action="settle", run="feat", node="api", outcome="failed", provider_error=True)
+            handoff(home, "feat", "api", "second words")
+            page = desktop_runs.run_detail(home.omh, home.hermes, ledger_key(PARENT), "feat")
+            pane = read_step_evidence(home.omh, PARENT, "d:feat:api")
+        self.assertEqual(page["nodes"][0]["handoff"]["text"], "second words")
+        self.assertEqual(pane.handoff, "second words")
+
+    def test_a_damaged_report_number_reads_as_the_first_ones_file(self) -> None:
+        for number in (None, False, True, 0, -2, 2.0, "2", [2]):
+            with self.subTest(number=number):
+                self.assertEqual(dag_run.report_name({"id": "api", "attempts": [{"report": number}]}), "api.md")
+        for attempts in (None, [], ["x"], {"report": 2}):
+            with self.subTest(attempts=attempts):
+                self.assertEqual(dag_run.report_name({"id": "api", "attempts": attempts}), "api.md")
+
+    def test_a_stored_attempt_without_a_report_number_keeps_the_first_ones_file(self) -> None:
+        """A run of the release before: its second attempt is out, and its child was told `<node>.md`."""
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="feat", nodes=[node("api")])
+            call(action="settle", run="feat", node="api", outcome="failed", provider_error=True)
+            path = dag_run.record_path(home.omh, PARENT, "feat")
+            record = record_of(home)
+            for attempt in record["nodes"][0]["attempts"]:
+                attempt.pop("report", None)
+            path.write_text(json.dumps(record), encoding="utf-8")
+            report = dag_run.handoff_path(home.omh, PARENT, "feat", "api")
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text("done", encoding="utf-8")
+            accepted = call(action="settle", run="feat", node="api", outcome="accepted")
+        self.assertEqual(len(record["nodes"][0]["attempts"]), 2)
+        self.assertEqual(accepted["state"], "done", accepted)
+
+
+class LiveChildTests(unittest.TestCase):
+    """A node whose helper still runs is not settled; one asked to stop can be given up, never accepted."""
+
+    def _out(self, home, *children: str) -> None:
+        slots_table(home)
+        call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
+                                                 node("ui", scope=("a.py",), depends_on=("api",))])
+        for name in children:
+            start(home, f"child-{name}", f"sa-{name}", "Node api [dag:feat/api]", now=time.time())
+
+    def _settle(self, outcome: str, **arguments: object) -> dict:
+        return call(action="settle", run="feat", node="api", outcome=outcome, **arguments)
+
+    def test_no_outcome_settles_a_node_while_its_child_runs(self) -> None:
+        for outcome, more in (("accepted", {}), ("failed", {}), ("failed", {"provider_error": True}), ("blocked", {}),
+                              ("escalated", {"reason": "which store?"}),
+                              ("parked", {"handle": "ci:1", "wake_at": time.time() + 900})):
+            with self.subTest(outcome=outcome, **more), homes() as home:
+                self._out(home, "a")
+                handoff(home, "feat", "api", "half of it")
+                before = record_of(home)
+                refused = self._settle(outcome, **more)
+                self.assertEqual((refused["status"], refused.get("reason")), ("refused", "child_running"), refused)
+                self.assertIn("delegate_task(action='stop', subagent_id='sa-a')", refused["say"])
+                self.assertEqual(record_of(home), before)
+
+    def test_an_earlier_child_that_still_runs_keeps_the_node_running(self) -> None:
+        """Mutation: let the newest child speak for the attempt."""
+        with homes() as home:
+            self._out(home, "a", "b")
+            stop(home, "child-b", now=time.time())
+            handoff(home, "feat", "api")
+            status = call(action="status", run="feat")
+            refused = self._settle("accepted")
+            stop(home, "child-a", now=time.time())
+            accepted = self._settle("accepted")
+        self.assertEqual(states(status)["api"], "running")
+        self.assertEqual((refused["status"], refused.get("reason")), ("refused", "child_running"), refused)
+        self.assertIn("sa-a", refused["say"])
+        self.assertEqual(accepted["status"], "ok", accepted)
+
+    def test_every_helper_that_runs_is_asked_to_stop_before_the_node_is_given_up(self) -> None:
+        """Mutation: take the ask of the newest helper for all of them: the repair goes out beside the first."""
+        with homes() as home:
+            self._out(home, "a", "b")
+            said = []
+            for subagent in ("sa-b", "sa-a"):
+                refused = self._settle("failed")
+                self.assertEqual((refused["status"], refused.get("reason")), ("refused", "child_running"), refused)
+                said.append(f"subagent_id='{subagent}'" in refused["say"])
+                ask_stop(home, subagent, STOPPING)
+            given_up = self._settle("failed")
+        self.assertEqual(said, [True, True])
+        self.assertEqual(given_up["status"], "ok", given_up)
+
+    def test_a_provider_error_after_an_escalation_gets_its_retry(self) -> None:
+        with homes() as home:
+            self._out(home, "a")
+            settled = []
+            for number, (outcome, more) in enumerate((("failed", {"provider_error": True}),
+                                                      ("escalated", {"reason": "which store?"}),
+                                                      ("failed", {"provider_error": True}))):
+                if number:
+                    start(home, f"child-{number}", f"sa-{number}", "Node api [dag:feat/api]", now=time.time())
+                stop(home, f"child-{number or 'a'}", "error", now=time.time())
+                settled.append(self._settle(outcome, **more)["settled"]["outcome"])
+        self.assertEqual(settled, ["retry", "escalated", "retry"])
+
+    def test_a_helper_asked_to_stop_can_be_given_up_and_the_run_goes_on(self) -> None:
+        for more in ({"provider_error": True}, {}):
+            with self.subTest(**more), homes() as home:
+                self._out(home, "a")
+                handoff(home, "feat", "api", "half of it")
+                ask_stop(home, "sa-a", STOPPING)
+                refused = self._settle("accepted")
+                self.assertEqual((refused["status"], refused.get("reason")), ("refused", "child_running"), refused)
+                on = self._settle("failed", **more)
+                self.assertEqual(on["status"], "ok", on)
+                if not more:
+                    on = call(action="repair", run="feat", node="api", nodes=[node("fix", scope=("a.py",))])
+                self.assertEqual([row["nodes"] for row in on["calls"]], [["api"] if more else ["fix"]])
+
+    def test_a_helper_hermes_no_longer_runs_is_over_and_its_node_settles(self) -> None:
+        with homes() as home:
+            self._out(home, "a")
+            handoff(home, "feat", "api")
+            ask_stop(home, "sa-a", NOT_LIVE)
+            accepted = self._settle("accepted")
+        self.assertEqual(accepted["status"], "ok", accepted)
+
+    def test_an_end_hermes_reported_outranks_the_answer_that_the_helper_is_not_running(self) -> None:
+        """Mutation: keep `not_running` over the helper's own error. The node is accepted on half a report."""
+        later = "20261020_160000_later"
+        for rotated in ("", "the parent", "the helper"):
+            for asked_first in (True, False):
+                with self.subTest(rotated=rotated, asked_first=asked_first), homes() as home:
+                    self._out(home, "a")
+                    handoff(home, "feat", "api", "half of it")
+                    moment, child, parent = time.time(), "child-a", PARENT
+                    home.session(PARENT, "claude-opus-5-5")
+                    home.session("child-a", "glm-5.3-flash", parent=PARENT)
+                    if rotated == "the parent":
+                        parent = later
+                        home.rotate(PARENT, later, at=moment)
+                    elif rotated:
+                        child = "child-a-2"
+                        home.rotate("child-a", child, at=moment)
+                    reports = [lambda: ask_stop(home, "sa-a", NOT_LIVE, session=parent),
+                               lambda: stop(home, child, "error", parent=parent, now=time.time())]
+                    for report in reports if asked_first else reversed(reports):
+                        report()
+                    refused = json.loads(dag_tool.omh_dag_handler(
+                        {"action": "settle", "run": "feat", "node": "api", "outcome": "accepted"}, session_id=parent))
+                    self.assertEqual((refused["status"], refused.get("reason")),
+                                     ("refused", "child_reported_failure"), refused)
+
+    def test_what_a_given_up_helper_writes_later_is_not_the_new_attempts_report(self) -> None:
+        with homes() as home:
+            self._out(home, "a")
+            old = handoff(home, "feat", "api", "half of it")
+            ask_stop(home, "sa-a", STOPPING)
+            self._settle("failed", provider_error=True)
+            start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=time.time())
+            stop(home, "child-b", now=time.time())
+            old.write_text("late words", encoding="utf-8")
+            refused = self._settle("accepted")
+            new = handoff(home, "feat", "api", "done")
+            accepted = self._settle("accepted")
+        self.assertEqual((old.name, new.name), ("api.md", "api.2.md"))
+        self.assertEqual((refused["status"], refused.get("reason")), ("refused", "handoff_missing"), refused)
+        self.assertEqual(accepted["status"], "ok", accepted)
+
+    def test_a_helper_started_again_runs_whatever_its_earlier_run_said(self) -> None:
+        """Mutation: clear the stop and keep the exit of a synchronous call: the node reads returned."""
+        with homes() as home:
+            self._out(home, "a")
+            observe_delegate_call(
+                {"tool_name": "delegate_task", "session_id": PARENT, "tool_call_id": "sync-1", "turn_id": "turn-3",
+                 "result": json.dumps({"results": [{"task_index": 0, "status": "error", "exit_reason": "error"}]}),
+                 **home.hooks()}, now=time.time())
+            stop(home, "child-a", "error", now=time.time())
+            self.assertEqual(states(call(action="status", run="feat"))["api"], "returned")
+            self.assertIn("exit", read_ledger(home.omh, PARENT)["children"][0])
+            start(home, "child-a", "sa-a", "Node api [dag:feat/api]", now=time.time())
+            self.assertEqual(states(call(action="status", run="feat"))["api"], "running")
+            handoff(home, "feat", "api", "half of it")
+            self.assertEqual(self._settle("accepted")["reason"], "child_running")
 
 
 class ProviderErrorTests(unittest.TestCase):

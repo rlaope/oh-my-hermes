@@ -6,6 +6,7 @@ import json
 import os
 import time
 import unittest
+from unittest.mock import patch
 
 from _local_package import load_local_package
 
@@ -28,6 +29,9 @@ from omh.plugin_bundle.omh.delegation_ledger import (  # noqa: E402
     title_from_goal,
     with_unjoined_stop,
 )
+
+from test_card_review import GPT, OPUS, REVIEW, _Card  # noqa: E402
+from test_dag_tool import NOT_CONFIRMED, NOT_LIVE, STOPPING, ask_stop  # noqa: E402
 
 NOW = 1_800_000_000.0
 GOALS = ("Refresh HUD docs for the graph flag", "Polish HUD CLI output", "TASK: Update HUD tests\nVERIFY: ...")
@@ -154,6 +158,87 @@ class ResumeTests(unittest.TestCase):
             start(home, "child-a", "sa-0-aaaa", "goal", now=NOW + 3)
             child = read_ledger(home.omh, PARENT)["children"][0]
         self.assertEqual((child["resumed_at"], child["resumes"]), (NOW + 3, 2))
+
+
+class StopAnswerTests(unittest.TestCase):
+    """What Hermes answers a call that stops a child is kept: always the ask, and the end when it no longer runs it."""
+
+    def _child(self, home) -> dict:
+        return read_ledger(home.omh, PARENT)["children"][0]
+
+    def test_a_stop_answered_with_no_live_subagent_ends_the_child(self) -> None:
+        for answer, over in ((NOT_LIVE, True), ({"action": "stop", "status": "dismissed"}, True), (STOPPING, False),
+                             ({"action": "stop", "status": "stop_recorded"}, False),
+                             (NOT_CONFIRMED, False)):
+            with self.subTest(answer=answer), homes() as home:
+                start(home, "child-a", "sa-0-aaaa", "goal", now=NOW)
+                self.assertTrue(ask_stop(home, "sa-0-aaaa", answer, now=NOW + 5))
+                child = self._child(home)
+                self.assertEqual(child["stop_asked_at"], NOW + 5)
+                self.assertEqual(child.get("stop"),
+                                 {"status": "not_running", "observed_at": NOW + 5, "duration_ms": None} if over else None)
+
+    def test_the_answer_of_another_process_records_only_the_ask(self) -> None:
+        """Mutation: take the answer of any process: a second Hermes never knew the child, which still runs."""
+        here, there = ({"pid": pid, "started": 1, "machine": "m"} for pid in (1, 2))
+        for asker in (here, None):
+            with self.subTest(asker=asker), homes() as home:
+                with patch.object(delegation_ledger, "this_process", return_value=there):
+                    start(home, "child-a", "sa-0-aaaa", "Edit it [dag:run1/n4]", now=NOW)
+                with patch.object(delegation_ledger, "this_process", return_value=asker):
+                    ask_stop(home, "sa-0-aaaa", NOT_LIVE, now=NOW + 5)
+                child = self._child(home)
+                self.assertEqual((child["stop_asked_at"], child["host"]), (NOW + 5, there))
+                self.assertNotIn("stop", child)
+
+    def test_only_the_childs_own_parent_is_told_its_end(self) -> None:
+        """Hermes says `No live subagent` to a sibling about a child that works. Mutation: take that as its end."""
+        later = "20261020_160000_later"
+        for asker, over in ((PARENT, True), (later, True), ("child-b", False)):
+            with self.subTest(asker=asker), homes() as home:
+                home.session(PARENT, "claude-opus-5-5")
+                home.session("child-b", "glm-5.3-flash", parent=PARENT)
+                start(home, "child-a", "sa-0-aaaa", "goal", now=NOW)
+                start(home, "child-b", "sa-1-bbbb", "goal", now=NOW)
+                if asker == later:
+                    home.rotate(PARENT, later, at=NOW + 1)
+                self.assertTrue(ask_stop(home, "sa-0-aaaa", NOT_LIVE, session=asker, now=NOW + 5))
+                child = self._child(home)
+                self.assertEqual((child["stop_asked_at"], "stop" in child), (NOW + 5, over))
+
+    def test_a_resume_clears_the_ask_and_the_end(self) -> None:
+        with homes() as home:
+            start(home, "child-a", "sa-0-aaaa", "goal", now=NOW)
+            ask_stop(home, "sa-0-aaaa", NOT_LIVE, now=NOW + 5)
+            start(home, "child-a", "sa-0-aaaa", "goal", now=NOW + 60)
+            child = self._child(home)
+        self.assertEqual(child["resumed_at"], NOW + 60)
+        self.assertFalse({"stop", "stop_asked_at"} & set(child))
+
+    def test_the_childs_own_end_replaces_the_inferred_one_and_is_never_replaced_by_it(self) -> None:
+        for asked_first in (True, False):
+            with self.subTest(asked_first=asked_first), homes() as home:
+                start(home, "child-a", "sa-0-aaaa", "goal", now=NOW)
+                if asked_first:
+                    ask_stop(home, "sa-0-aaaa", NOT_LIVE, now=NOW + 5)
+                stop(home, "child-a", "error", now=NOW + 6)
+                if not asked_first:
+                    ask_stop(home, "sa-0-aaaa", NOT_LIVE, now=NOW + 7)
+                record = read_ledger(home.omh, PARENT)
+                self.assertEqual((record["children"][0]["stop"]["status"], record["unjoined_stops"]), ("error", []))
+
+
+class ReviewEndTests(_Card):
+    def test_a_review_that_came_back_is_clean_though_a_stop_was_asked_first(self) -> None:
+        """Mutation: count the inferred end beside the review's own: `card_review` reads two ends, not one clean one."""
+        later = "20261020_160000_later"
+        self.child("review", GPT, goal=REVIEW, status="")
+        self.home.rotate(PARENT, later, at=time.time())
+        self.home.usage(later, OPUS, last_seen=2.0)
+        ask_stop(self.home, "sa-review", NOT_LIVE, session=later)
+        self.assertNotIndependent()
+        self.stopped("review", parent=later)
+        self.assertIndependent()
 
 
 class HookEntryTests(unittest.TestCase):

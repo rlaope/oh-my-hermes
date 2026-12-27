@@ -32,7 +32,7 @@ from _delegation_state import PARENT, homes  # noqa: E402
 from omh.plugin_bundle.omh import dag_run, desktop_events  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import ledger_key  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
-from test_dag_tool import CODING, FEATURE, call, child_started, choose, handoff, node, slots_table  # noqa: E402
+from test_dag_tool import CODING, FEATURE, call, child_ended, child_started, choose, handoff, node, slots_table  # noqa: E402
 
 IDENTIFIERS = {"session_key", "run", "session_id"}
 
@@ -105,6 +105,7 @@ class WritingActionsTests(unittest.TestCase):
             with patch.object(dag_tool.time, "time", return_value=moment):
                 call(action="define", run="feat", nodes=[node("a"), node("b", depends_on=("a",))])
                 child_started(home, "feat", "a", now=moment)
+                child_ended(home, "a", now=moment)
                 with recorded() as parked_sent:
                     parked = call(action="settle", run="feat", node="a", outcome="parked", handle="ci:run-987",
                                   wake_at=moment + 3600)

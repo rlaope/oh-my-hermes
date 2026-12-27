@@ -6770,6 +6770,14 @@ def _dag_recheck_due(root: dict, group: list[dict], cycles: int) -> bool:
     return len(failed) <= cycles
 
 
+def dag_report_name(node: dict) -> str:
+    """The file a node's newest attempt reports in, as OMH names it (`dag_run.report_name`)."""
+    attempts = node.get("attempts")
+    last = attempts[-1] if isinstance(attempts, list) and attempts else None
+    number = last.get("report") if isinstance(last, dict) else None
+    return f"{node['id']}.{number}.md" if isinstance(number, int) and number > 1 else f"{node['id']}.md"
+
+
 def dag_to_run(record: dict, bot: str, handoffs=()) -> dict:
     """One `omh_dag/v1` record as an AgentRun (src/lib/runs.ts has the same mapping as `fromDag`, but for what only
     this side reads from the verify attempts: each criterion's status, the count and an attempt's own read)."""
@@ -6820,7 +6828,7 @@ def dag_to_run(record: dict, bot: str, handoffs=()) -> dict:
             if state in ("done", "failed", "blocked") and "ended" in end:
                 node["ended"] = end["ended"]
         if n["id"] in handoffs:
-            node["handoff"] = f"{n['id']}.md"
+            node["handoff"] = dag_report_name(n)
         nodes.append(node)
     repairs = record.get("repairs")
     groups: dict = repairs if isinstance(repairs, dict) else {}
@@ -12129,12 +12137,12 @@ class DagRuns:
         return out
 
     @staticmethod
-    def _handoff_file(root: Path, path: Path, node: str) -> Path | None:
-        """`<run>/<node>.md` next to the record, when it is a plain file inside the dag dir (no symlinks)."""
+    def _handoff_file(root: Path, path: Path, node: str, name: str) -> Path | None:
+        """`<run>/<name>` next to the record, when it is a plain file inside the dag dir (no symlinks)."""
         if not DAG_ID.match(node):
             return None
         folder = path.parent / path.stem
-        f = folder / f"{node}.md"
+        f = folder / name
         if folder.is_symlink() or f.is_symlink() or not f.is_file():
             return None
         real, top = os.path.realpath(f), os.path.realpath(root)
@@ -12143,8 +12151,8 @@ class DagRuns:
         return f
 
     def _handoff_names(self, root: Path, path: Path, rec: dict) -> set[str]:
-        ids = [str(n["id"]) for n in rec.get("nodes") or [] if isinstance(n, dict) and isinstance(n.get("id"), str)]
-        return {i for i in ids if self._handoff_file(root, path, i) is not None}
+        nodes = [n for n in rec.get("nodes") or [] if isinstance(n, dict) and isinstance(n.get("id"), str)]
+        return {n["id"] for n in nodes if self._handoff_file(root, path, n["id"], dag_report_name(n)) is not None}
 
     def list(self, bot: str, profile_dir: Path, now: float | None = None) -> list[dict]:
         runs = [run_summary(run) for _, _, run in self._owned(bot, profile_dir, now)]
@@ -12154,7 +12162,7 @@ class DagRuns:
     def _read_run_detail(self, root: Path, path: Path | None, run: dict) -> dict:
         handoffs, whole = {}, {}
         for node in run["nodes"]:
-            f = self._handoff_file(root, path, node["id"]) if node.get("handoff") and path else None
+            f = self._handoff_file(root, path, node["id"], node["handoff"]) if node.get("handoff") and path else None
             if f is None:
                 continue
             try:

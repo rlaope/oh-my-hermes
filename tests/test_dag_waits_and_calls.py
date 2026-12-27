@@ -38,7 +38,7 @@ from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.skills.dag_ulw_skill import DEFINITION, run_loop_reference  # noqa: E402
 from test_dag_run_rules import calls_by_node, record_of, states  # noqa: E402
-from test_dag_tool import call, child_started, handoff, node, slots_table  # noqa: E402
+from test_dag_tool import call, child_ended, child_started, handoff, node, slots_table  # noqa: E402
 
 CRITERIA = [{"id": "csv", "text": "The export API returns CSV"}, {"id": "docs", "text": "The docs page names it"}]
 # `a` lets `c` start; `b` lets nothing start before `verify`, which waits on all three.
@@ -183,6 +183,7 @@ class WakeTests(unittest.TestCase):
         with patch.object(dag_tool.time, "time", return_value=moment):
             call(action="define", run="feat", nodes=[node("a"), node("b", depends_on=("a",))])
             child_started(home, "feat", "a", now=moment)
+            child_ended(home, "a", now=moment)
             return call(action="settle", run="feat", node="a", outcome="parked", handle="ci:run-987",
                         wake_at=moment + wait)
 
@@ -287,6 +288,7 @@ class WakeTests(unittest.TestCase):
             with patch.object(dag_tool.time, "time", return_value=moment + 90):
                 call(action="ready", run="feat")
                 child_started(home, "feat", "a", now=moment + 90)
+                child_ended(home, "a", now=moment + 90)
                 call(action="settle", run="feat", node="a", outcome="parked", handle="ci:run-988",
                      wake_at=moment + 3690)
             with patch.object(dag_tool.time, "time", return_value=moment + 200):
@@ -396,13 +398,12 @@ class ParkedSayTests(unittest.TestCase):
 
 
 class ParkedHandoffTests(unittest.TestCase):
-    """Every park now leaves a handoff behind (the task tells the child to write one), and the node has one file."""
+    """Every park leaves a handoff behind (the task tells the child to write one), in the parked attempt's file."""
 
     PARKED = "Built the client.\nPARKED: ci:run-9 is running; check with `gh run view 9`\nLeft: wire the CLI.\n"
 
     def test_a_handoff_that_still_has_its_parked_line_is_not_accepted(self) -> None:
-        """Mutation: check only that the file is there: a resumed child that died is accepted on the parked
-        attempt's report, and the nodes after it read work that says it is unfinished."""
+        """Mutation: check only that the file is there: the nodes after it read work that says it is unfinished."""
         with homes() as home:
             moment = time.time()
             slots_table(home)
@@ -412,10 +413,14 @@ class ParkedHandoffTests(unittest.TestCase):
                 first = call(action="settle", run="feat", node="a", outcome="accepted")
                 call(action="settle", run="feat", node="a", outcome="parked", handle="ci:run-9", wake_at=moment + 600)
                 call(action="ready", run="feat", node="a", handle="ci:run-9")
+                missing = call(action="settle", run="feat", node="a", outcome="accepted")
+                handoff(home, "feat", "a", self.PARKED)
                 stale = call(action="settle", run="feat", node="a", outcome="accepted")
                 batch = call(action="settle", run="feat", settles=[{"node": "a", "outcome": "accepted"}])
                 handoff(home, "feat", "a", "Built the client.\nCI run 9 passed.\nWired the CLI.\n")
                 done = call(action="settle", run="feat", node="a", outcome="accepted")
+        # A resumed child that wrote nothing is not accepted on the parked attempt's report.
+        self.assertEqual(missing["reason"], "handoff_missing", missing)
         for refused in (first, stale, batch):
             self.assertEqual((refused["status"], refused["reason"]), ("refused", dag_run.HANDOFF_PARKED), refused)
         self.assertIn("Settle it parked with that wait as the handle", first["say"])
@@ -531,13 +536,14 @@ class TaskTextTests(unittest.TestCase):
                      wake_at=moment + 600)
                 woken = call(action="ready", run="feat", node="a", handle="ci:run-9")
         context = calls_by_node(woken)["a"]["context"]
-        # The one handoff file of the node, as its own handoff line names it (the tool resolves the home's path).
-        path = context.split("write your report to ")[1].split(": what you did")[0]
-        self.assertTrue(path.endswith("a.md"), path)
+        # The parked attempt's file, beside the one this attempt's own handoff line names (the tool resolves the path).
+        own = context.split("write your report to ")[1].split(": what you did")[0]
+        self.assertTrue(own.endswith("a.2.md"), own)
+        path = own.replace("a.2.md", "a.md")
         self.assertIn(
             "Resume the still-running wait: ci:run-9. Check its result before starting any replacement work. What "
-            f"the earlier attempt left to do is in the handoff at {path}: read it first, and when you finish, write "
-            "the handoff again, keeping what that attempt reported and dropping its "
+            f"the earlier attempt left to do is in its handoff at {path}: read it first, and when you finish, write "
+            "your own handoff, keeping what that attempt reported and dropping its "
             f"`{dag_run.PARKED_PREFIX}` line (a handoff that still has one is not accepted).", context)
 
     def test_every_node_of_a_run_with_criteria_reads_them_in_the_shared_block(self) -> None:

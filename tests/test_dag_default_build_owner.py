@@ -18,7 +18,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from test_dag_tool import PARENT, call, child_started, choose, handoff, homes, node, slots_table
+from test_dag_tool import PARENT, call, child_ended, child_started, choose, handoff, homes, node, slots_table
 from test_plugin_dag_owner_executors import DEVIN, owned, write_executors
 
 from omh.capabilities.toggles import (
@@ -278,6 +278,7 @@ class DagStandingDefaultBuildOwnerTests(unittest.TestCase):
             self.assertTrue(reused.get("reused"), reused)
 
             child_started(home, "feat", "b1")
+            child_ended(home, "b1")
             handoff(home, "feat", "b1")
             settled_b1 = call(action="settle", run="feat", node="b1", outcome="accepted")
             self.assertEqual(settled_b1.get("calls"), [], settled_b1)
@@ -382,6 +383,7 @@ class DagStandingDefaultBuildOwnerTests(unittest.TestCase):
             handoff(home, "feat", "api")
             call(action="settle", run="feat", node="api", outcome="accepted")
             child_started(home, "feat", "verify")
+            child_ended(home, "verify")
             call(action="settle", run="feat", node="verify", outcome="failed", reason="test red")
 
             repaired = call(

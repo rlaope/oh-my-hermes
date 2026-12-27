@@ -74,7 +74,7 @@ from typing import Any
 from .. import dag_run, dag_workspace, omh_identities as _omh_identities, runtime_paths
 from ..capability_off import default_build_owner
 from ..delegation_graph import closing_usage, run_usage_text
-from ..delegation_ledger import exit_of, oneshot_children_spawned, read_ledger, with_unjoined_stop
+from ..delegation_ledger import exit_of, has_own_stop, oneshot_children_spawned, read_ledger, with_unjoined_stop
 from ..delegation_snapshot import dag_added_clause, shown_lanes
 from ..desktop_events import send_dag_changed
 from ..delegation_backend_mode import (
@@ -865,7 +865,7 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
 
 def _prior_handoff(omh_home: Path, prior: Mapping[str, Any], node: str) -> str:
     """An earlier run's handoff for ``node`` when it is a plain file on this host, else ""."""
-    path = dag_run.handoff_path(omh_home, str(prior["session_id"]), str(prior["run"]), node)
+    path = Path(dag_run.node_handoff(prior, omh_home, node))
     return str(path) if path.is_file() and not path.is_symlink() else ""
 
 
@@ -890,11 +890,10 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
     (`_resume_promises`), whether a restart ended it or it stopped on a
     failure such as a usage limit, is marked ``waiting_resume`` instead, with
     no stop: its node stays running until the resumed run reports. Only a process Hermes' own probes say ended
-    counts (`host_process.process_alive`). Before that mark, with
-    ``hermes_home``, a child's own lineage is read: a child Hermes rotated
-    since it started stops under its continuation's id, and a stop naming a
-    later segment of it is its own. That is the only state.db read here,
-    and only for a child about to be marked lost while a stop is unjoined.
+    counts (`host_process.process_alive`). While a stop is unjoined, with
+    ``hermes_home``, the lineage of a dag child with none is read: a child
+    Hermes rotated since it started stops under its continuation's id, and a
+    stop naming a later segment of it is its own.
     """
     children: list[dict[str, Any]] = []
     stops: list[dict[str, Any]] = []
@@ -913,22 +912,20 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
     alive: dict[tuple[int, int | None, str], bool | None] = {}
     gone: list[int] = []
     for index, child in enumerate(children):
+        if has_own_stop(child) or "dag" not in child:
+            continue
+        if stops and hermes_home is not None:
+            session = child["child_session_id"]
+            later = sorted(_kanban_board_reader.conversation_session_ids(hermes_home, session) - {session})
+            children[index] = child = with_unjoined_stop(child, stops, later)
         host = child.get("host")
         if "stop" in child or host is None:
             continue
         key = (host["pid"], host["started"], host["machine"])
         if key not in alive:
             alive[key] = process_alive(host)
-        if alive[key] is not False:
-            continue
-        if stops and hermes_home is not None:
-            session = child["child_session_id"]
-            later = sorted(_kanban_board_reader.conversation_session_ids(hermes_home, session) - {session})
-            returned = with_unjoined_stop(child, stops, later) if later else child
-            if "stop" in returned:
-                children[index] = returned
-                continue
-        gone.append(index)
+        if alive[key] is False:
+            gone.append(index)
     # A dag child that stopped on a failure, or that a restart ended, may be one Hermes promised to resume
     # (`delegation.auto_resume`): it is waiting, not lost or returned, and offering its node again would run the
     # same work twice beside the resumed child.
@@ -940,7 +937,7 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
         promise = waiting.get(children[index]["subagent_id"])
         if promise is None:
             continue
-        child = {key: value for key, value in children[index].items() if key != "stop"}
+        child = {key: value for key, value in children[index].items() if key not in ("stop", "exit")}
         child["waiting_resume"] = promise
         children[index] = child
     for index in gone:
@@ -1175,18 +1172,14 @@ def read_handoff(record: Mapping[str, Any], omh_home: Path, node: str, task_id: 
     file of this host). Otherwise the host check, then, for a run kept on a
     Docker or SSH terminal, the same path in that backend.
 
-    A file of this host that still has a ``PARKED:`` line is found, with
-    ``dag_run.HANDOFF_PARKED`` as unread: its child handed a wait back, or the
-    attempt that resumed the park never wrote its own report over the parked
-    one, and `settle` refuses ``accepted`` for it. Inside a Docker or SSH
-    terminal the line is not looked for (the probe answers only whether the
-    file is there).
+    A file of this host that has a ``PARKED:`` line is found, with
+    ``dag_run.HANDOFF_PARKED`` as unread: its child handed a wait back, and
+    `settle` refuses ``accepted`` for it. Inside a Docker or SSH terminal the
+    line is not looked for (the probe answers only whether the file is there).
     """
     if record.get("handoff_root"):
         return backend_handoff(dag_run.node_handoff(record, omh_home, node), task_id)
-    path = dag_run.handoff_path(omh_home, str(record["session_id"]), str(record["run"]), node)
-    if _left_by_stopped_attempt(record, path, node):
-        return False, ""
+    path = Path(dag_run.node_handoff(record, omh_home, node))
     if path.is_file() and not path.is_symlink():
         head = _host_head(path)
         return True, dag_run.handoff_signal(head) if head is not None else ""
@@ -1195,40 +1188,12 @@ def read_handoff(record: Mapping[str, Any], omh_home: Path, node: str, task_id: 
     return backend_handoff(str(path), task_id)
 
 
-def set_aside_handoff(record: Mapping[str, Any], omh_home: Path, node: str, attempt: int) -> str:
-    """Move the partial handoff a stopped attempt left out of the way, so the fresh attempt's settle cannot find it
-    and call it this attempt's report; returns where it went, or ``""`` when nothing moved.
-
-    On this host only, a plain file only, and never over a file already there: a handoff inside a Docker or SSH
-    terminal stays where it is (the fresh attempt's brief says to replace it, `dag_run._stopped_line`). Nothing is
-    deleted: the file keeps its content beside the node's handoff, as `dag_run.stopped_handoff_name` names it.
-    """
-    if record.get("handoff_root") or record.get("backend") in REMOTE_BACKENDS:
-        return ""
-    path = dag_run.handoff_path(omh_home, str(record["session_id"]), str(record["run"]), node)
-    target = path.with_name(dag_run.stopped_handoff_name(node, attempt))
-    try:
-        if path.is_symlink() or not path.is_file() or target.is_symlink() or target.exists():
-            return ""
-        os.replace(path, target)
-    except OSError:
-        return ""
-    return str(target)
-
-
 def resume_stopped(record: dict[str, Any], path: Path, children: Sequence[Mapping[str, Any]], omh_home: Path,
                    now: float) -> dict[str, Any]:
-    """The person's resume of one run (`dag_run.resume`), written, then each redone node's partial handoff set aside.
-
-    The record is written first: a resume that cannot be recorded moves no file. Returns ``redo`` (node ids),
-    ``stopping`` and ``was_paused``.
-    """
+    """The person's resume of one run (`dag_run.resume`), written; returns what it did."""
     result = dag_run.resume(record, children, now)
     dag_run.write_run(path, record)
-    for node_id, number in result["redo"]:
-        set_aside_handoff(record, omh_home, node_id, number)
-    return {"redo": [node_id for node_id, _number in result["redo"]], "stopping": list(result["stopping"]),
-            "was_paused": bool(result["was_paused"])}
+    return result
 
 
 def read_handoff_criteria(record: Mapping[str, Any], omh_home: Path, node: str,
@@ -1245,9 +1210,7 @@ def read_handoff_criteria(record: Mapping[str, Any], omh_home: Path, node: str,
     """
     if record.get("handoff_root"):
         return backend_criterion_lines(dag_run.node_handoff(record, omh_home, node), task_id)
-    path = dag_run.handoff_path(omh_home, str(record["session_id"]), str(record["run"]), node)
-    if _left_by_stopped_attempt(record, path, node):
-        return False, "", []
+    path = Path(dag_run.node_handoff(record, omh_home, node))
     if path.is_file() and not path.is_symlink():
         head = _host_head(path)
         if head is None:
@@ -1257,34 +1220,6 @@ def read_handoff_criteria(record: Mapping[str, Any], omh_home: Path, node: str,
     if record.get("backend") not in REMOTE_BACKENDS:
         return False, "", []
     return backend_criterion_lines(str(path), task_id)
-
-
-def _left_by_stopped_attempt(record: Mapping[str, Any], path: Path, node: str) -> bool:
-    """Whether the handoff on this host is what an attempt the person stopped left, not the open attempt's report.
-
-    `set_aside_handoff` moves that file away at the resume; this is the check behind it, for a move that did not
-    happen (a crash between the record's write and the move, a name already taken). The open attempt follows one
-    the person stopped, with nothing between them but provider-error retries (which write no report of their own),
-    and the file was last written more than a second before the first attempt after that stop went out: no child
-    since the stop wrote it, so it counts as missing. The second covers a filesystem that keeps whole seconds. Only
-    a file of this host is dated; a handoff inside a Docker or SSH terminal is not (`dag_run._stopped_line` tells
-    the fresh child to replace it).
-    """
-    if record.get("backend") in REMOTE_BACKENDS:
-        return False
-    attempts = next((item.get("attempts") or [] for item in record["nodes"] if item["id"] == node), [])
-    last_stop = max((index for index, item in enumerate(attempts) if item.get("outcome") == dag_run.STOPPED),
-                    default=None)
-    if last_stop is None or last_stop == len(attempts) - 1:
-        return False
-    since = attempts[last_stop + 1:]
-    if any(item.get("outcome") != "retry" for item in since[:-1]):
-        return False  # a park or an escalation since: its next attempt reads the file on purpose
-    try:
-        written = path.lstat().st_mtime
-    except OSError:
-        return False
-    return written < dag_run.opened_at(since[0]) - 1.0
 
 
 def _host_head(path: Path) -> bytes | None:
@@ -1308,7 +1243,7 @@ def _current_report(omh_home: Path, path: Path, since: float) -> bool:
     try:
         root = omh_home.resolve()
         relative = path.relative_to(omh_home)
-        # A filesystem may keep only whole seconds, as in _left_by_stopped_attempt.
+        # A filesystem may keep only whole seconds.
         since -= 1.0
         if os.name == "nt":
             # No descriptor-relative open on Windows. Refuse links before opening and check the opened identity.
@@ -1354,7 +1289,7 @@ def derive_for_dispatch(record: Mapping[str, Any], children: Sequence[Mapping[st
         since = dag_run.opened_at(attempt)  # Re-offering the same attempt moves handed_out_at only.
         if since <= 0 or attempt.get("lane") in ("parent", "fanout"):
             continue
-        path = dag_run.handoff_path(omh_home, record["session_id"], record["run"], node["id"])
+        path = Path(dag_run.node_handoff(record, omh_home, node["id"]))
         if _current_report(omh_home, path, since):
             info["lost_handoff"] = str(path)
     return derived
@@ -2480,6 +2415,10 @@ def _export(args: Mapping[str, object], record: dict[str, Any], path: Path,
                 "spawn_plan_required",
                 f"{len(units)} units need a spawn_plan answering {', '.join(SPAWN_PLAN_FIELDS)}.")
         payload["spawn_plan"] = {field: str(plan[field]) for field in SPAWN_PLAN_FIELDS}
+    for unit in units:  # before the goal, which names the report of the attempt this export opens
+        node = next(item for item in record["nodes"] if item["id"] == unit["unit_id"])
+        attempt = dag_run.hand_out(node, derived[unit["unit_id"]]["state"], now)
+        attempt["lane"] = "fanout"
     goal = export_goal(record, units, omh_home=omh_home)
     fanout_id = "fanout-" + hashlib.sha256(" ".join(goal.split()).encode("utf-8")).hexdigest()[:12]
     folder = dag_run.handoff_path(omh_home, str(record["session_id"]), str(record["run"]), "x").parent
@@ -2488,10 +2427,6 @@ def _export(args: Mapping[str, object], record: dict[str, Any], path: Path,
     units_file, goal_file = folder / f"{fanout_id}-units.json", folder / f"{fanout_id}-goal.txt"
     units_file.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     goal_file.write_text(goal + "\n", encoding="utf-8")
-    for unit in units:
-        node = next(item for item in record["nodes"] if item["id"] == unit["unit_id"])
-        attempt = dag_run.hand_out(node, derived[unit["unit_id"]]["state"], now)
-        attempt["lane"] = "fanout"
     record["updated_at"] = now
     dag_run.write_run(path, record)
     derived = derive_for_dispatch(record, children, now, omh_home)

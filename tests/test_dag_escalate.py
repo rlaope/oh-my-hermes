@@ -67,10 +67,10 @@ class EscalationClimbsTheLadderTest(unittest.TestCase):
             self.assertEqual(node["escalations"], [{"from": "quick", "to": "unspecified-low", "at": now + 1}])
             self.assertEqual(dag_run.derive(record, [], now + 2)["api"]["state"], "ready")
 
+            handoff = dag_run.node_handoff(record, home.omh, "api")  # the escalated attempt's, before the next goes out
             calls = _out(record, now + 2, home.omh)
             self.assertEqual(calls[0]["category"], "unspecified-low")
             context = calls[0]["tasks"][0]["context"]
-            handoff = dag_run.node_handoff(record, home.omh, "api")
             paragraph = (f"Escalated from quick to unspecified-low. The previous attempt stopped on this question: "
                          f"{QUESTION} Read its handoff at {handoff} for what it found, decide the question, then do "
                          "the task.")
@@ -332,6 +332,7 @@ class ScopeGuardTest(unittest.TestCase):
             blocked = write()
             assert blocked is not None
             self.assertEqual(blocked["action"], "block")
+            dag_tests.child_ended(home, "api")
             settled = dag_tests.call(action="settle", run="feat", node="api", outcome="escalated", reason=QUESTION)
             self.assertEqual(settled["settled"]["outcome"], "escalated", settled)
             # The settle's own ready handed the node out again: write the record back to the closed attempt.

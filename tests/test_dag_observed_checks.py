@@ -65,7 +65,7 @@ class LocalChecks(unittest.TestCase):
         self.open_check()
         self.assertTrue(self.probe()["passed"])
         store = self.home.omh / "runtime" / receipts.EVIDENCE_STORE_DIR
-        path, = store.glob("*/feat/api.json")
+        path, = store.glob("*/feat/check.api.json")
         original = path.read_bytes()
         valid = json.loads(original)
         for malformed in (json.dumps(dict(valid, status=[])), json.dumps(dict(valid, source={})),
@@ -314,7 +314,7 @@ class Unavailable(unittest.TestCase):
         self.assertTrue(self.probe()["passed"])
         self.assertEqual(call(action="settle", run="feat", settles=batch)["verdict"], "verified")
         store = self.home.omh / "runtime" / "kanban_dag_evidence"
-        target, = store.rglob("api.json")
+        target, = store.rglob("check.api.json")
         for tool, args in [("write_file", {"path": str(target)}),
                            ("patch", {"patch": f"*** Begin Patch\n*** Delete File: {target}\n*** End Patch"})]:
             held = pre_tool_call(tool_name=tool, args=args, session_id=PARENT, task_id="terminal",
