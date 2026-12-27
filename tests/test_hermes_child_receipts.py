@@ -8,7 +8,9 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from _cli_harness import run_cli
 from omh.coding import hermes_child_receipts
+from omh.coding.hermes_child_dispatch import _DISPATCH_OBSERVATION_AUTHORITY, HermesChildObservation
 from omh.coding.hermes_child_receipts import (
     ReceiptVerificationError,
     load_hermes_child_receipt as _load_hermes_child_receipt,
@@ -20,6 +22,32 @@ from omh.coding.routing_observation import (
     build_routing_observation,
 )
 from paired_run_support import resign_observation, write_observed_receipt
+
+# The two files the released 7.0.0 wrote for one completed child, signed with the key b"k" * 32.
+_RELEASED_OBSERVATION = (
+    '{"category": null, "child_session_id": "run-1", "claim": "observed", "cost_source": null, "cost_status": null,'
+    ' "cost_usd": null, "current_action": null, "dispatch_id": null, "elapsed_seconds": 0.536, "fallback_chain":'
+    ' [{"model": "m", "provider": "p", "reasoning": "low"}], "fallback_index": 0, "lane": null,'
+    ' "observed_at": "2026-12-27T08:40:09.906581Z", "parent_session_id": "parent-1",'
+    ' "provenance": "runtime_observation", "rate_tokens_per_second": null, "reason": "dispatch_completed",'
+    ' "role": "agent_maintainer", "routing_provenance": null, "run_id": "run-1",'
+    ' "schema_version": "routing_observation/v1", "selected_model": "m", "selected_owner": "hermes_child",'
+    ' "selected_provider": "p", "selected_reasoning": "low", "status": "completed", "tokens": null, "tools": null,'
+    ' "turn": null}'
+)
+_RELEASED_SIGNATURE = (
+    '{"hmac_sha256": "b4ebe4d4d9d79042e2f39496941f31c6587fcc4060e60e052f3c00c9f85e08ad",'
+    ' "schema_version": "hermes_child_observation_signature/v1"}'
+)
+
+
+def write_released_receipt(omh_home: Path) -> Path:
+    run_dir = omh_home / "coding" / "hermes-child" / "run-1"
+    run_dir.mkdir(parents=True)
+    (run_dir.parent / ".observation-hmac-key").write_bytes(b"k" * 32)
+    (run_dir / "observation.json").write_text(_RELEASED_OBSERVATION, encoding="utf-8")
+    (run_dir / "observation.signature.json").write_text(_RELEASED_SIGNATURE, encoding="utf-8")
+    return run_dir
 
 
 def load_hermes_child_receipt(
@@ -192,7 +220,7 @@ class HermesChildReceiptTests(unittest.TestCase):
         for filename in ("observation.json", "observation.signature.json"):
             with self.subTest(filename=filename), TemporaryDirectory(prefix="omh-receipt-link-") as raw:
                 home = (Path(raw) / ".omh").resolve()
-                run_dir = write_observed_receipt(home, "run-1")
+                run_dir = write_released_receipt(home)
                 target = Path(raw) / filename
                 (run_dir / filename).replace(target)
                 (run_dir / filename).symlink_to(target)
@@ -221,7 +249,7 @@ class HermesChildReceiptTests(unittest.TestCase):
         ):
             with self.subTest(filename=filename), TemporaryDirectory(prefix="omh-receipt-size-") as raw:
                 home = (Path(raw) / ".omh").resolve()
-                run_dir = write_observed_receipt(home, "run-1")
+                run_dir = write_released_receipt(home)
                 target = run_dir.parent / filename if filename.startswith(".") else run_dir / filename
                 target.write_bytes(b"x" * size)
                 with self.assertRaises(ReceiptVerificationError):
@@ -231,7 +259,7 @@ class HermesChildReceiptTests(unittest.TestCase):
         for run_id in ("../escape", "nested/run", r"..\\escape"):
             with self.subTest(run_id=run_id), self.assertRaises(ReceiptVerificationError):
                 load_hermes_child_receipt(self.omh_home, run_id, "2026-08-27T00:00:00Z")
-        run_dir = write_observed_receipt(self.omh_home, "run-1")
+        run_dir = write_released_receipt(self.omh_home)
         signature = run_dir / "observation.signature.json"
         signature.write_text('{"schema_version":"hermes_child_observation_signature/v1","hmac_sha256":"bad"}')
         with self.assertRaises(ReceiptVerificationError):
@@ -252,11 +280,100 @@ class HermesChildReceiptTests(unittest.TestCase):
                     load_hermes_child_receipt(home, "run-1", "2026-08-27T00:00:00Z")
 
 
+class OneReceiptTests(unittest.TestCase):
+    """A record and its signature are one file: nobody can meet one without the other."""
+
+    def setUp(self) -> None:
+        temp = TemporaryDirectory(prefix="omh-one-receipt-")
+        self.addCleanup(temp.cleanup)
+        self.omh_home = (Path(temp.name) / ".omh").resolve()
+        self.run_dir = self.omh_home / "coding" / "hermes-child" / "run-1"
+        self.run_dir.mkdir(parents=True)
+
+    def write(self, status: str) -> None:
+        prepared = status == "prepared"
+        child = None if prepared else authenticate_child_observation({"status": status, "run_id": "run-1"})
+        event = None if prepared else HermesChildObservation(
+            status, "parent-1", "run-1", 1, "m", None, "2026-08-27T00:00:00Z", None, "m", 30.0, 0.5,
+            _DISPATCH_OBSERVATION_AUTHORITY,
+        )
+        write_signed_observation(self.run_dir, build_routing_observation(child_dispatch=child, run_id="run-1"), event)
+
+    def test_a_crash_while_a_receipt_is_replaced_leaves_a_valid_one(self) -> None:
+        replace_file = hermes_child_receipts.atomic_write_json
+        for files_replaced, expected in ((0, "failed"), (1, "completed")):
+            with self.subTest(files_replaced=files_replaced):
+                self.write("failed")
+                left = files_replaced
+
+                def dying(path: Path, data: dict[str, object], **options: bool) -> None:
+                    nonlocal left
+                    if left:
+                        replace_file(path, data, **options)
+                        left -= 1
+                    if not left:
+                        raise KeyboardInterrupt
+
+                with patch.object(hermes_child_receipts, "atomic_write_json", dying), self.assertRaises(KeyboardInterrupt):
+                    self.write("completed")
+                self.assertEqual(load_hermes_child_receipt(self.omh_home, "run-1").status, expected)
+
+    def test_a_status_read_between_two_writes_is_valid(self) -> None:
+        replace_file = hermes_child_receipts.atomic_write_json
+        seen = []
+
+        def then_read(path: Path, data: dict[str, object], **options: bool) -> None:
+            replace_file(path, data, **options)
+            code, stdout, stderr = run_cli(
+                ["--omh-home", str(self.omh_home), "coding", "hermes-child", "status", "--run-id", "run-1"]
+            )
+            seen.append(stderr if code else json.loads(stdout)["status"])
+
+        with patch.object(hermes_child_receipts, "atomic_write_json", then_read):
+            for status in ("prepared", "running", "completed"):
+                self.write(status)
+        self.assertEqual(seen, ["prepared", "running", "completed"])
+
+    def test_a_receipt_of_the_released_version_loads(self) -> None:
+        self.run_dir.rmdir()
+        write_released_receipt(self.omh_home)
+        receipt = load_hermes_child_receipt(self.omh_home, "run-1")
+        self.assertEqual((receipt.status, receipt.elapsed_seconds), ("completed", 0.536))
+
+    def test_a_released_receipt_with_anything_added_is_refused(self) -> None:
+        self.run_dir.rmdir()
+        record = write_released_receipt(self.omh_home) / "observation.json"
+        added = [f'{_RELEASED_OBSERVATION[:-1]}, {field}}}' for field in (
+            '"hmac_sha256": null', '"hmac_sha256": 7', '"hmac_sha256": "bad"', '"hmac_sha256": "\u00f6"', '"not_a_field": Infinity',
+        )]
+        for body in (*added, _RELEASED_OBSERVATION.replace('"cost_status": null', '"cost_status": Infinity')):
+            with self.subTest(body=body[-40:]):
+                record.write_text(body, encoding="utf-8")
+                with self.assertRaises(ReceiptVerificationError):
+                    load_hermes_child_receipt(self.omh_home, "run-1")
+                status, stdout, stderr = run_cli(
+                    ["--omh-home", str(self.omh_home), "coding", "hermes-child", "status", "--run-id", "run-1"]
+                )
+                self.assertEqual((status, stdout), (2, ""))
+                self.assertIn("invalid", stderr)
+        record.write_text(_RELEASED_OBSERVATION, encoding="utf-8")
+        for body in (_RELEASED_SIGNATURE.replace("/v1", "/v2"), _RELEASED_SIGNATURE.replace("{", '{"more": 1, ')):
+            with self.subTest(signature=body[-40:]), self.assertRaises(ReceiptVerificationError):
+                record.with_name("observation.signature.json").write_text(body, encoding="utf-8")
+                load_hermes_child_receipt(self.omh_home, "run-1")
+
+
 class ObservationKeyCreationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = TemporaryDirectory(prefix="omh-observation-key-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+
+    def test_observation_key_uses_binary_mode_when_platform_requires_it(self) -> None:
+        with patch.object(hermes_child_receipts.os, "O_BINARY", 0x8000, create=True):
+            flags = hermes_child_receipts.observation_key_open_flags()
+
+        self.assertEqual(flags & 0x8000, 0x8000)
 
     def test_two_creators_at_one_home_read_the_same_whole_key(self) -> None:
         # Park one creator between drawing its key bytes and publishing them,

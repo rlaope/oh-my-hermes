@@ -13,8 +13,8 @@ import sys
 from ..coding.hermes_child_dispatch import DispatchConfirmationError, DispatchRecursionError, HermesChildDispatchError, HermesChildObservation, HermesChildRequest, dispatch_hermes_child
 from ..system.approval_tier import TIER_AUTO_ALLOWED, resolve_approval_tier
 from ..system.security_posture import resolve_security_posture
-from ..coding.hermes_child_receipts import ReceiptVerificationError, hermes_child_run_dir, observation_key_open_flags, observation_signature_valid, read_hermes_child_observation, write_signed_observation
-from ..coding.routing_observation import JsonValue, authenticate_child_observation, build_routing_observation, render_routing_status_rows, validate_routing_observation
+from ..coding.hermes_child_receipts import ReceiptVerificationError, hermes_child_run_dir, read_hermes_child_observation, reserve_hermes_child_run, write_signed_observation
+from ..coding.routing_observation import JsonValue, authenticate_child_observation, build_routing_observation, render_routing_status_rows
 from ..core.errors import OmhError
 from ..system.local_store import atomic_write_json, read_json_object
 from .common import _paths, _print_json, _wants_json
@@ -54,23 +54,15 @@ def cmd_hermes_child_dispatch(args: argparse.Namespace) -> int:
     _validate_metadata_args(args)
     prompt = _read_prompt(args.prompt_file)
     run_dir = _run_dir(args)
-    run_dir.mkdir(mode=0o700, exist_ok=True)
-    reservation_path = run_dir / "dispatch.reserved"
-    try:
-        reservation = os.open(
-            reservation_path,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-            0o600,
-        )
-    except FileExistsError as exc:
-        raise OmhError(f"Hermes child run already exists: {args.run_id}") from exc
-    os.close(reservation)
-    active_path = run_dir / "active.json"
     run_nonce = secrets.token_hex(32)
     terminal_event: HermesChildObservation | None = None
+    active_path: Path | None = None  # set once this dispatch holds the id: only then is the record its own to remove
 
     def observe(item: HermesChildObservation) -> None:
-        nonlocal terminal_event
+        nonlocal terminal_event, active_path
+        if item.status == "prepared":  # the preflight passed and nothing was spawned: a refused start uses up no id
+            reserve_hermes_child_run(run_dir)
+            active_path = run_dir / "active.json"
         observation = _observed_payload(args, item.status)
         _write_observation(
             args,
@@ -111,10 +103,11 @@ def cmd_hermes_child_dispatch(args: argparse.Namespace) -> int:
             confirmed=True,
             observe=observe,
         )
-    except (DispatchConfirmationError, DispatchRecursionError, HermesChildDispatchError, ValueError) as exc:
+    except (DispatchConfirmationError, DispatchRecursionError, HermesChildDispatchError, ReceiptVerificationError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
     finally:
-        active_path.unlink(missing_ok=True)
+        if active_path is not None:
+            active_path.unlink(missing_ok=True)
 
     usage: dict[str, JsonValue] = {
         key: value
@@ -140,21 +133,14 @@ def cmd_hermes_child_status(args: argparse.Namespace) -> int:
         if not (_run_dir(args) / "observation.json").exists():
             raise OmhError(f"Hermes child run not found: {args.run_id}") from exc
         raise OmhError(f"Hermes child observation is unreadable: {exc}") from exc
-    if (
-        validate_routing_observation(observation)
-        or observation.get("run_id") != args.run_id
-        or not _observation_signature_valid(args, observation)
-    ):
-        raise OmhError("Hermes child observation is invalid")
     _emit(args, observation)
     return 0
 
 
 def cmd_hermes_child_cancel(args: argparse.Namespace) -> int:
     _validate_run_id(args.run_id)
-    active_path = _run_dir(args) / "active.json"
     try:
-        active = read_json_object(active_path)
+        active = read_json_object(_run_dir(args) / "active.json")
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise OmhError(f"Hermes child active record is unreadable: {exc}") from exc
     if active is None:
@@ -164,18 +150,20 @@ def cmd_hermes_child_cancel(args: argparse.Namespace) -> int:
     try:
         current_identity = _process_identity(pid)
     except (OSError, ValueError) as exc:
-        active_path.unlink(missing_ok=True)
         raise OmhError(f"Hermes child run is no longer active: {args.run_id}") from exc
     if current_identity != active["process_identity"]:
         raise OmhError("Hermes child active process identity does not match")
     try:
         os.kill(pid, signal.SIGTERM)
     except ProcessLookupError as exc:
-        active_path.unlink(missing_ok=True)
         raise OmhError(f"Hermes child run is no longer active: {args.run_id}") from exc
-    observation = _cancelled_from_existing(args)
-    _emit(args, observation)
-    return 0
+    # A signal is a request: how the child ended is the dispatcher's to record and `status`' to show.
+    print(f"omh: asked {args.run_id} to stop; `status` shows its end once that is recorded", file=sys.stderr)
+    try:
+        return cmd_hermes_child_status(args)
+    except OmhError as exc:  # the signal is out, so this is no failed cancel
+        print(f"omh: its status is not readable now: {exc}", file=sys.stderr)
+        return 0
 
 
 def _prepared_observation(args: argparse.Namespace) -> dict[str, JsonValue]:
@@ -202,32 +190,6 @@ def _observed_payload(args: argparse.Namespace, status: str) -> dict[str, JsonVa
     )
 
 
-def _cancelled_from_existing(args: argparse.Namespace) -> dict[str, JsonValue]:
-    try:
-        existing = read_hermes_child_observation(_run_dir(args))
-    except ReceiptVerificationError as exc:
-        raise OmhError(f"Hermes child observation is unreadable: {exc}") from exc
-    provider = str(existing.get("selected_provider") or "hermes")
-    model = str(existing.get("selected_model") or "unknown")
-    reasoning = str(existing.get("selected_reasoning") or "unknown")
-    route = {
-        "selected_model": f"{provider}/{model}",
-        "selected_reasoning_effort": reasoning,
-        "role": "agent_maintainer",
-        "executor_profile": "hermes_child",
-        "chain": [{"provider": provider, "model_id": model, "reasoning_effort": reasoning}],
-    }
-    return build_routing_observation(
-        route=route,
-        child_dispatch=authenticate_child_observation(
-            {"status": "cancelled", "run_id": args.run_id}
-        ),
-        parent_session_id=str(existing.get("parent_session_id") or ""),
-        child_session_id=str(existing.get("child_session_id") or args.run_id),
-        run_id=args.run_id,
-    )
-
-
 def _run_dir(args: argparse.Namespace) -> Path:
     try:
         return hermes_child_run_dir(_paths(args).omh_home, args.run_id, create_root=True)
@@ -244,17 +206,6 @@ def _write_observation(
         return write_signed_observation(_run_dir(args), observation, dispatch_observation)
     except ReceiptVerificationError as exc:
         raise OmhError(str(exc)) from exc
-
-
-def _observation_signature_valid(
-    args: argparse.Namespace,
-    observation: dict[str, JsonValue],
-) -> bool:
-    return observation_signature_valid(_run_dir(args), observation)
-
-
-def _observation_key_open_flags() -> int:
-    return observation_key_open_flags()
 
 
 def _emit(args: argparse.Namespace, observation: dict[str, JsonValue]) -> None:

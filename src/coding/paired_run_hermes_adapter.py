@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from ..quality.paired_run_model import ArmRole, PairedRunDecision
@@ -21,7 +20,7 @@ from .hermes_child_receipts import (
     ReceiptVerificationError,
     hermes_child_run_dir,
     load_hermes_child_receipt,
-    observation_key_open_flags,
+    reserve_hermes_child_run,
     write_signed_observation,
 )
 from .paired_run_dispatch_model import PairedRunDispatchCell
@@ -63,25 +62,12 @@ def run_hermes_paired_cell(
         exposure_digest(arm.exposed_skills),
         cell.execution_revision,
     )
-    try:
-        run_dir = hermes_child_run_dir(
-            config.paths.omh_home,
-            cell.workspace_id,
-            create_root=True,
-        )
-        run_dir.mkdir(mode=0o700, exist_ok=True)
-        reservation = os.open(
-            run_dir / "dispatch.reserved",
-            observation_key_open_flags(),
-            0o600,
-        )
-        os.close(reservation)
-    except (FileExistsError, OSError, ReceiptVerificationError) as exc:
-        raise PairedRunRunnerFailure("paired-run child reservation failed") from exc
     terminal: HermesChildObservation | None = None
 
     def observe(item: HermesChildObservation) -> None:
         nonlocal terminal
+        if item.status == "prepared":  # the preflight passed: a refused start leaves the cell's id free
+            reserve_hermes_child_run(run_dir)
         observation = _child_observation(
             config,
             cell,
@@ -97,6 +83,7 @@ def run_hermes_paired_cell(
             terminal = item
 
     try:
+        run_dir = hermes_child_run_dir(config.paths.omh_home, cell.workspace_id, create_root=True)
         result = dispatch_hermes_child(
             HermesChildRequest(
                 prompt=prompt,
@@ -116,6 +103,8 @@ def run_hermes_paired_cell(
             confirmed=True,
             observe=observe,
         )
+    except ReceiptVerificationError as exc:
+        raise PairedRunRunnerFailure(str(exc)) from exc
     except (
         DispatchConfirmationError,
         DispatchRecursionError,
