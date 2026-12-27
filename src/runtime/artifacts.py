@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 import json
 import re
@@ -46,6 +47,7 @@ from ..local_store import (
     ensure_dir,
     ensure_file,
     file_lock,
+    locked_json_update,
     read_json_object,
     read_json_object_result,
     read_jsonl_objects,
@@ -219,6 +221,16 @@ def create_prepared_coding_delegation_run(paths: OmhPaths, metadata: dict[str, A
     return run
 
 
+@contextmanager
+def locked_run(paths: OmhPaths, run_id: str) -> Iterator[Path]:
+    """The run's folder, held from the check of its records to the write. The writers below do not lock it themselves."""
+    run_dir = paths.runtime_runs_dir / run_id
+    if not (run_dir / RUN_FILE).exists():
+        raise FileNotFoundError(run_id)
+    with file_lock(run_dir / RUN_FILE, private=True):
+        yield run_dir
+
+
 def append_event(run_dir: Path, event: dict[str, Any]) -> dict[str, Any]:
     item = build_event_record(event)
     ensure_dir(run_dir, private=True)
@@ -229,36 +241,37 @@ def append_event(run_dir: Path, event: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
-def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any]:
-    record = build_delegation_record(delegation)
-    atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
+def _append_record_event(run_dir: Path, event: str, message: str, record: dict[str, Any], *fields: str) -> None:
     append_event(
         run_dir,
-        {
-            "event": "delegation_recorded",
-            "level": "info",
-            "message": f"delegation {record['result']}",
-            "data": {"requested": record["requested"], "observed": record["observed"]},
-        },
+        {"event": event, "level": "info", "message": message, "data": {field: record[field] for field in fields}},
+    )
+
+
+def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any]:
+    """Change what ``delegation`` names. An observed result gives way to another one only after it was taken back."""
+    stored = read_runtime_record(run_dir / DELEGATION_FILE) or {}
+    record = build_delegation_record({**stored, **delegation})
+    if {**record, "updated_at": stored.get("updated_at")} == stored:
+        return stored
+    result = ("result", "participants", "evidence_refs")
+    if stored.get("observed") and record["observed"] and any(record[key] != stored.get(key) for key in result):
+        raise ValueError(f"the run already has the result {stored['result']}; record --not-observed before another one")
+    atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
+    _append_record_event(
+        run_dir, "delegation_recorded", f"delegation {record['result']}", record, "requested", "observed"
     )
     return record
 
 
 def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, Any]:
-    record = build_wrapper_record(wrapper)
-    atomic_write_json(run_dir / WRAPPER_FILE, record, private=True)
-    append_event(
-        run_dir,
-        {
-            "event": "wrapper_contract_recorded",
-            "level": "info",
-            "message": f"wrapper contract {record['completion_status']}",
-            "data": {
-                "prompt_dispatched": record["prompt_dispatched"],
-                "hermes_response_observed": record["hermes_response_observed"],
-                "verification_observed": record["verification_observed"],
-            },
-        },
+    """Change what ``wrapper`` names and keep the rest of the stored record."""
+    record = locked_json_update(
+        run_dir / WRAPPER_FILE, lambda stored: build_wrapper_record({**stored, **wrapper}), private=True
+    )
+    _append_record_event(
+        run_dir, "wrapper_contract_recorded", f"wrapper contract {record['completion_status']}", record,
+        "prompt_dispatched", "hermes_response_observed", "verification_observed",
     )
     return record
 
@@ -266,20 +279,9 @@ def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, 
 def write_routing_decision(run_dir: Path, routing: dict[str, Any]) -> dict[str, Any]:
     record = build_routing_record(routing)
     atomic_write_json(run_dir / "routing.json", record, private=True)
-    append_event(
-        run_dir,
-        {
-            "event": "routing_decision_recorded",
-            "level": "info",
-            "message": f"routing {record['action']} {record['selected_skill']}",
-            "data": {
-                "source": record["source"],
-                "action": record["action"],
-                "selected_skill": record["selected_skill"],
-                "confidence": record["confidence"],
-                "score": record["score"],
-            },
-        },
+    _append_record_event(
+        run_dir, "routing_decision_recorded", f"routing {record['action']} {record['selected_skill']}", record,
+        "source", "action", "selected_skill", "confidence", "score",
     )
     return record
 
@@ -287,20 +289,10 @@ def write_routing_decision(run_dir: Path, routing: dict[str, Any]) -> dict[str, 
 def write_coding_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any]:
     record = build_coding_delegation_record(delegation)
     atomic_write_json(run_dir / CODING_DELEGATION_FILE, record, private=True)
-    append_event(
-        run_dir,
-        {
-            "event": "coding_delegation_recorded",
-            "level": "info",
-            "message": f"coding delegation {record['action']} {record['recommended_workflow']}",
-            "data": {
-                "source": record["source"],
-                "action": record["action"],
-                "intent": record["intent"],
-                "recommended_workflow": record["recommended_workflow"],
-                "status": record["status"],
-            },
-        },
+    _append_record_event(
+        run_dir, "coding_delegation_recorded",
+        f"coding delegation {record['action']} {record['recommended_workflow']}", record,
+        "source", "action", "intent", "recommended_workflow", "status",
     )
     return record
 
@@ -322,18 +314,10 @@ def stored_handoff_contract(run_dir: Path) -> dict[str, Any] | None:
 def write_handoff_contract_receipt(run_dir: Path, receipt: dict[str, Any]) -> dict[str, Any]:
     """Store the latest exit-status receipt for the run's handoff contract."""
     atomic_write_json(run_dir / HANDOFF_CONTRACT_RECEIPT_FILENAME, receipt, private=True)
-    append_event(
-        run_dir,
-        {
-            "event": "handoff_contract_receipt_recorded",
-            "level": "info",
-            "message": f"handoff contract {receipt['status']} {receipt['verdict']}",
-            "data": {
-                "status": receipt["status"],
-                "verdict": receipt["verdict"],
-                "unobserved_postconditions": list(receipt["unobserved_postconditions"]),
-            },
-        },
+    _append_record_event(
+        run_dir, "handoff_contract_receipt_recorded",
+        f"handoff contract {receipt['status']} {receipt['verdict']}", receipt,
+        "status", "verdict", "unobserved_postconditions",
     )
     return receipt
 
@@ -475,15 +459,7 @@ def _write_gate_record(
 ) -> dict[str, Any]:
     record = builder({"run_id": _run_id_for_dir(run_dir), **payload})
     atomic_write_json(run_dir / filename, record, private=True)
-    append_event(
-        run_dir,
-        {
-            "event": f"{kind}_recorded",
-            "level": "info",
-            "message": f"{kind} {record['status']}",
-            "data": {field: record[field] for field in event_fields},
-        },
-    )
+    _append_record_event(run_dir, f"{kind}_recorded", f"{kind} {record['status']}", record, *event_fields)
     evidence_refs = record.get("evidence_refs", []) if isinstance(record.get("evidence_refs"), list) else []
     _record_external_effect_for_run(
         run_dir, kind, record, external_ref=external_ref_fn(record, evidence_refs), evidence_refs=evidence_refs

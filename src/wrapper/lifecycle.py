@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Mapping
 
 from ..plugin_bundle.omh.run_records import (
@@ -33,6 +32,7 @@ from ..memory import memory_recall_pack_for_handoff, memory_surface_for_source, 
 from ..runtime.artifacts import (
     append_event,
     create_prepared_coding_delegation_run,
+    locked_run,
     stored_handoff_contract,
     summarize_delegated_coding_status,
     validate_runtime,
@@ -126,20 +126,20 @@ def start_codex_delegation_lifecycle(
 
 
 def record_codex_dispatch(paths: OmhPaths, run_id: str) -> dict[str, object]:
-    run_dir = _existing_run_dir(paths, run_id)
-    status = summarize_delegated_coding_status(paths, run_id)
-    next_action = str(status.get("next_action", ""))
-    if next_action not in {"dispatch_to_executor", "wait_for_executor_evidence"}:
-        raise CodingLifecycleError(f"cannot dispatch Codex handoff while next_action is {next_action}")
-    wrapper = write_wrapper_contract(
-        run_dir,
-        {
-            "prompt_dispatched": True,
-            "hermes_response_observed": True,
-            "verification_observed": False,
-            "completion_status": "started",
-        },
-    )
+    with locked_run(paths, run_id) as run_dir:
+        status = summarize_delegated_coding_status(paths, run_id)
+        next_action = str(status.get("next_action", ""))
+        if next_action not in {"dispatch_to_executor", "wait_for_executor_evidence"}:
+            raise CodingLifecycleError(f"cannot dispatch Codex handoff while next_action is {next_action}")
+        wrapper = write_wrapper_contract(
+            run_dir,
+            {
+                "prompt_dispatched": True,
+                "hermes_response_observed": True,
+                "verification_observed": False,
+                "completion_status": "started",
+            },
+        )
     _record_run_progress(
         paths,
         run_id,
@@ -161,22 +161,22 @@ def record_codex_result(
     participants: list[str] | tuple[str, ...] | None = None,
     evidence_refs: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, object]:
-    run_dir = _existing_run_dir(paths, run_id)
-    status = summarize_delegated_coding_status(paths, run_id)
-    if str(status.get("next_action")) != "wait_for_executor_evidence":
-        raise CodingLifecycleError(f"cannot record Codex result while next_action is {status.get('next_action')}")
-    if result not in OBSERVED_RESULTS:
-        raise CodingLifecycleError("executor result must be completed, blocked, failed, or cancelled")
-    delegation = write_delegation(
-        run_dir,
-        {
-            "requested": True,
-            "observed": True,
-            "participants": list(participants or ["codex"]),
-            "result": result,
-            "evidence_refs": list(evidence_refs or []),
-        },
-    )
+    with locked_run(paths, run_id) as run_dir:
+        status = summarize_delegated_coding_status(paths, run_id)
+        if str(status.get("next_action")) != "wait_for_executor_evidence":
+            raise CodingLifecycleError(f"cannot record Codex result while next_action is {status.get('next_action')}")
+        if result not in OBSERVED_RESULTS:
+            raise CodingLifecycleError("executor result must be completed, blocked, failed, or cancelled")
+        delegation = write_delegation(
+            run_dir,
+            {
+                "requested": True,
+                "observed": True,
+                "participants": list(participants or ["codex"]),
+                "result": result,
+                "evidence_refs": list(evidence_refs or []),
+            },
+        )
     _record_run_progress(
         paths,
         run_id,
@@ -207,41 +207,41 @@ def record_codex_verification(
     observed: `completion_status="completed"` with no exit statuses writes a
     receipt that says `prepared_not_observed`, and verification stays pending.
     """
-    run_dir = _existing_run_dir(paths, run_id)
-    status = summarize_delegated_coding_status(paths, run_id)
-    execution = status.get("execution", {})
-    if not isinstance(execution, dict) or not execution.get("observed"):
-        raise CodingLifecycleError("cannot record verification before executor evidence is observed")
-    if execution.get("status") in {"blocked", "cancelled", "failed"}:
-        raise CodingLifecycleError(
-            "cannot record successful verification for a blocked, cancelled, or failed executor result"
-        )
-    unobserved_gaps = list(gaps or [])
-    verification_observed = completion_status == "completed" and not unobserved_gaps
-    contract = stored_handoff_contract(run_dir)
-    receipt: dict[str, object] | None = None
-    if contract is None:
-        if postcondition_exit_statuses:
+    with locked_run(paths, run_id) as run_dir:
+        status = summarize_delegated_coding_status(paths, run_id)
+        execution = status.get("execution", {})
+        if not isinstance(execution, dict) or not execution.get("observed"):
+            raise CodingLifecycleError("cannot record verification before executor evidence is observed")
+        if execution.get("status") in {"blocked", "cancelled", "failed"}:
             raise CodingLifecycleError(
-                "this run's handoff declares no handoff_contract/v1; exit statuses have no postcondition to record against"
+                "cannot record successful verification for a blocked, cancelled, or failed executor result"
             )
-    else:
-        try:
-            receipt = build_handoff_contract_receipt(contract, dict(postcondition_exit_statuses or {}))
-        except HandoffContractError as exc:
-            raise CodingLifecycleError(str(exc)) from exc
-        write_handoff_contract_receipt(run_dir, receipt)
-        verification_observed = verification_observed and contract_verification_observed(contract, receipt)
-    wrapper = write_wrapper_contract(
-        run_dir,
-        {
-            "prompt_dispatched": True,
-            "hermes_response_observed": True,
-            "verification_observed": verification_observed,
-            "completion_status": completion_status,
-            "unobserved_gaps": unobserved_gaps,
-        },
-    )
+        unobserved_gaps = list(gaps or [])
+        verification_observed = completion_status == "completed" and not unobserved_gaps
+        contract = stored_handoff_contract(run_dir)
+        receipt: dict[str, object] | None = None
+        if contract is None:
+            if postcondition_exit_statuses:
+                raise CodingLifecycleError(
+                    "this run's handoff declares no handoff_contract/v1; exit statuses have no postcondition to record against"
+                )
+        else:
+            try:
+                receipt = build_handoff_contract_receipt(contract, dict(postcondition_exit_statuses or {}))
+            except HandoffContractError as exc:
+                raise CodingLifecycleError(str(exc)) from exc
+            write_handoff_contract_receipt(run_dir, receipt)
+            verification_observed = verification_observed and contract_verification_observed(contract, receipt)
+        wrapper = write_wrapper_contract(
+            run_dir,
+            {
+                "prompt_dispatched": True,
+                "hermes_response_observed": True,
+                "verification_observed": verification_observed,
+                "completion_status": completion_status,
+                "unobserved_gaps": unobserved_gaps,
+            },
+        )
     result: dict[str, object] = {
         "schema_version": LIFECYCLE_SCHEMA_VERSION,
         "wrapper": wrapper,
@@ -377,13 +377,6 @@ def _progress_event_for_result(result: str) -> str:
         "failed": "executor_failed",
         "cancelled": "executor_cancelled",
     }.get(result, "progress_observed")
-
-
-def _existing_run_dir(paths: OmhPaths, run_id: str) -> Path:
-    run_dir = paths.runtime_runs_dir / run_id
-    if not (run_dir / RUN_FILE).exists():
-        raise FileNotFoundError(run_id)
-    return run_dir
 
 
 def _lifecycle_status(next_action: str) -> str:

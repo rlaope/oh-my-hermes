@@ -1,18 +1,24 @@
 from __future__ import annotations
 
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+import io
 import json
 import os
 import stat
+import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from _local_package import load_local_package
-from _platform_support import requires_posix_permissions
+from _platform_support import requires_enforced_file_lock, requires_posix_permissions
 
 load_local_package()
+from omh.cli import main
+from omh.commands import runtime as runtime_commands
 from omh.paths import resolve_paths
 from omh.chat_router import route_chat_message, routing_record_payload
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
@@ -50,6 +56,7 @@ from omh.runtime_artifacts import (
     write_wrapper_contract,
 )
 from omh.runtime import records as runtime_records
+from omh.wrapper import lifecycle
 from omh.runtime.records import (
     OPTIONAL_RUNTIME_STORE_VALIDATORS,
     RUNTIME_OBSERVATION_EVENTS,
@@ -60,6 +67,164 @@ from omh.runtime.records import (
     validate_executor_prompting_contract,
     validate_isolation_plan,
 )
+
+
+def race(module, writer, held, other):
+    """Stop ``held`` just before ``module.writer`` until ``other`` has ended, or for a second when a lock keeps it out.
+
+    Returns what each call returned or raised. The lock is per open file, so two threads exclude each other as two
+    processes do.
+    """
+    real, results = getattr(module, writer), {}
+    at_the_write, other_ended = threading.Event(), threading.Event()
+
+    def stop_once(*args, **kwargs):
+        if threading.current_thread() is thread:
+            at_the_write.set()
+            other_ended.wait(1)
+        return real(*args, **kwargs)
+
+    def run(name, call, ended):
+        try:
+            results[name] = call()
+        except Exception as exc:
+            results[name] = exc
+        finally:
+            ended.set()
+
+    thread = threading.Thread(target=run, args=("held", held, at_the_write))
+    with mock.patch.object(module, writer, stop_once):
+        thread.start()
+        at_the_write.wait(20)
+        run("other", other, other_ended)
+        thread.join(20)
+    return results["held"], results["other"]
+
+
+class RunGateTests(unittest.TestCase):
+    """A gate is checked and written in one step, and a record keeps what a later call does not mention."""
+
+    def setUp(self) -> None:
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.paths = resolve_paths(self.home / ".omh", self.home / ".hermes")
+
+    def runtime(self, command: str, run_id: str, *args: str) -> int:
+        return main(["--omh-home", str(self.paths.omh_home), "--hermes-home", str(self.home / ".hermes"),
+                     "runtime", command, "--run", run_id, *args])
+
+    def verified_run(self, *passed: str) -> str:
+        run_id = lifecycle.start_codex_delegation_lifecycle(self.paths, "risky refactor")["run"]["run_id"]
+        lifecycle.record_codex_dispatch(self.paths, run_id)
+        lifecycle.record_codex_result(self.paths, run_id, result="completed", evidence_refs=["log:1"])
+        lifecycle.record_codex_verification(self.paths, run_id)
+        for gate in passed:
+            self.assertEqual(self.gate(gate, run_id, "passed"), 0)
+        return run_id
+
+    def gate(self, gate: str, run_id: str, status: str) -> int:
+        return self.runtime(gate, run_id, "--status", status, *(("--check", f"unit:{status}") if gate == "ci" else ()))
+
+    def wrapper(self, run_id: str) -> dict:
+        return show_run(self.paths, run_id)["wrapper"]
+
+    def next_action(self, run_id: str) -> str:
+        return summarize_delegated_coding_status(self.paths, run_id)["next_action"]
+
+    @requires_enforced_file_lock
+    def test_a_pass_checked_before_a_failure_is_not_written_over_it(self) -> None:
+        cases = (
+            ((), "review", "passed", "review", "surface_review_blocker"),
+            (("review",), "ci", "passed", "ci", "surface_ci_blocker"),
+            (("review", "ci"), "merge", "ready", "ci", "surface_ci_blocker"),
+        )
+        for before, gate, status, failing, blocker in cases:
+            with self.subTest(gate=gate), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                run_id = self.verified_run(*before)
+
+                _, failed = race(
+                    runtime_commands,
+                    f"write_{gate}_record",
+                    lambda: self.gate(gate, run_id, status),
+                    lambda: self.gate(failing, run_id, "failed"),
+                )
+
+                shown = show_run(self.paths, run_id)
+                self.assertEqual(failed, 0)
+                self.assertEqual(shown[failing]["status"], "failed")
+                self.assertEqual(shown["events"][-1]["message"], f"{failing} failed")
+                self.assertEqual(self.next_action(run_id), blocker)
+
+    def test_a_note_keeps_what_was_recorded_before(self) -> None:
+        with redirect_stdout(io.StringIO()):
+            run_id = self.verified_run()
+            before, recorded = self.next_action(run_id), self.wrapper(run_id)
+            self.assertEqual(self.runtime("wrapper", run_id, "--message", "note"), 0)
+
+        after = self.wrapper(run_id)
+        self.assertTrue(after["verification_observed"])
+        self.assertEqual(self.next_action(run_id), before)
+        self.assertEqual({**recorded, "message": "note", "updated_at": after["updated_at"]}, after)
+
+    def test_a_gap_or_a_failure_takes_a_verification_back(self) -> None:
+        for said in (
+            ("--gap", "tests not run"),
+            ("--completion-status", "failed"),
+            ("--verification-observed", "--gap", "tests not run"),
+        ):
+            with self.subTest(said=said), redirect_stdout(io.StringIO()):
+                run_id = self.verified_run()
+                self.assertEqual(self.runtime("wrapper", run_id, *said), 0)
+                self.assertFalse(self.wrapper(run_id)["verification_observed"])
+                self.assertEqual(self.next_action(run_id), "record_verification_evidence")
+
+                self.assertEqual(self.runtime("wrapper", run_id, "--verification-observed"), 0)
+                self.assertTrue(self.wrapper(run_id)["verification_observed"])
+                self.assertEqual(self.wrapper(run_id)["unobserved_gaps"], [])
+
+    @requires_enforced_file_lock
+    def test_a_result_is_not_replaced_by_the_other_way_to_write_one(self) -> None:
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            run_id = lifecycle.start_codex_delegation_lifecycle(self.paths, "risky refactor")["run"]["run_id"]
+            lifecycle.record_codex_dispatch(self.paths, run_id)
+
+            first, second = race(
+                lifecycle,
+                "write_delegation",
+                lambda: lifecycle.record_codex_result(self.paths, run_id, result="completed", evidence_refs=["log:1"]),
+                lambda: self.runtime("delegate", run_id, "--observed", "--result", "failed", "--evidence-ref", "log:2"),
+            )
+
+        kept = show_run(self.paths, run_id)["delegation"]
+        accepted = (["completed"] if isinstance(first, dict) else []) + (["failed"] if second == 0 else [])
+        self.assertEqual(accepted, [kept["result"]])
+        self.assertEqual(kept["evidence_refs"], ["log:1"] if kept["result"] == "completed" else ["log:2"])
+
+    def test_a_recorded_result_stays_until_it_is_taken_back(self) -> None:
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            run_id = self.verified_run()
+            shown = show_run(self.paths, run_id)
+
+            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--result", "failed"), 2)
+            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:2"), 2)
+            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:1"), 0)
+            again = show_run(self.paths, run_id)
+            self.assertEqual((again["delegation"], again["events"]), (shown["delegation"], shown["events"]))
+
+            self.assertEqual(self.runtime("delegate", run_id, "--message", "note"), 0)
+            noted = show_run(self.paths, run_id)["delegation"]
+            self.assertEqual({**shown["delegation"], "message": "note", "updated_at": noted["updated_at"]}, noted)
+
+            self.assertEqual(self.runtime("delegate", run_id, "--not-observed"), 0)
+            taken_back = show_run(self.paths, run_id)["delegation"]
+            self.assertEqual((taken_back["result"], taken_back["evidence_refs"]), ("not_observed", []))
+            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--result", "failed"), 0)
+            self.assertEqual(show_run(self.paths, run_id)["delegation"]["result"], "failed")
+
+    def test_a_delegation_without_a_result_is_not_available(self) -> None:
+        with redirect_stdout(io.StringIO()):
+            run_id = create_run(self.paths, {"skill": "plan"})["run_id"]
+            self.assertEqual(self.runtime("delegate", run_id, "--requested"), 0)
+        self.assertEqual(show_run(self.paths, run_id)["delegation"]["result"], "not_available")
 
 
 class RuntimeArtifactTests(unittest.TestCase):
