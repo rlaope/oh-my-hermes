@@ -4384,15 +4384,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_custom_agent_runs_exactly_its_program_and_arguments_with_no_shell() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("omher-custom-start-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let rec = dir.join("argv.txt");
         let first = dir.join("stdin.txt");
         let stub = dir.join("bin").join("stub-agent");
-        std::fs::write(&stub, format!("#!/bin/sh\nfor a in \"$0\" \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\nread l; printf '%s\\n' \"$l\" > '{}'\nexit 0\n", rec.display(), first.display())).unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&stub, format!("#!/bin/sh\nfor a in \"$0\" \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\nread l; printf '%s\\n' \"$l\" > '{}'\nexit 0\n", rec.display(), first.display()));
         let c = crate::custom_agents::CustomAgent { id: "stub".into(), label: "Stub".into(), program: "stub-agent".into(), args: vec!["acp".into(), "--model=x:y".into(), "a/b=c".into()], install: String::new() };
         let chats = ChatSessions::default();
         let (out, sink) = collect();

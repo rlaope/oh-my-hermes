@@ -1689,7 +1689,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_bridge_that_exits_after_ready_comes_back_on_a_new_port() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("omher-bridge-revive-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let py = dir.join("python");
@@ -1701,8 +1700,7 @@ echo "OMHER_BRIDGE_READY {\"port\": $((40000+n))}"
 if [ $n -eq 1 ]; then sleep 0.3; exit 7; fi
 cat >/dev/null
 "#;
-        std::fs::write(&py, script).unwrap();
-        std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&py, script);
         let b = Bridge::new();
         b.inner.lock().unwrap().python = Some(py.clone());
         b.start(None);
