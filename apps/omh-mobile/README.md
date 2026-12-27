@@ -17,8 +17,9 @@ omher's own phone page (`apps/omher/src/phone`), built with `apps/omher/vite.pho
 commands `chat_open`, `chat_send` and `chat_close` in the place of the page's WebSocket. A linked phone opens on the chat;
 its Settings tab leads to Home and setup.
 
-Colours, type and corners follow omher's design contract ([`apps/omher/DESIGN.md`](../omher/DESIGN.md)), its
-"amethyst" dark set; the chat follows the look picked in its Settings, light or dark.
+Colours, type and corners are omher's ([`apps/omher/DESIGN.md`](../omher/DESIGN.md)): the app's own two screens load
+`apps/omher/src/theme/tokens.css`. They follow the language, theme and colour set picked in the chat's Settings, and the
+phone's own language and theme before that. Their words, in English, Korean, Japanese and Chinese, are in `src/texts.ts`.
 
 ## Develop
 
@@ -81,8 +82,8 @@ which starts only the status and the chat.
    Pins are kept per host and port. Another host or port is another computer and starts from the fingerprint check;
    pointing the link back at a pinned host and port holds it to that pin again. Changing the name or user keeps it.
 
-"Forget this computer" on the setup screen deletes the link, the pins, the key, the widgets' snapshot and the chat
-page's saved drafts. The next computer gets another key.
+"Forget this computer" on the setup screen deletes the link, the pins, the key, the widgets' snapshot and what the chat
+page saved, but for the language, theme and colour set. The next computer gets another key.
 
 Outside the home network, bring your own route to the computer (Tailscale or similar). The app opens no port and
 runs no relay.
@@ -222,6 +223,5 @@ What the generated project adds, all under `app/src/main`:
 
 - The iOS project and its WidgetKit widget: `tauri ios init` needs Xcode on the build Mac. An iOS widget extension
   cannot read the app's own container, so the snapshot will need to move to a shared App Group container then.
-- A light theme and other languages for the app's own two screens (setup and Home): they are dark and in English. The
-  chat page has both.
+- A light look and other languages for the widgets: they are dark and in English.
 - The app icons are omher's, copied.

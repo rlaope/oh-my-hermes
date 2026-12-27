@@ -1,6 +1,8 @@
 // How the Home screen writes the status payload's values. A null is something the computer could not observe: it is
 // drawn as "—", never as 0, 0% or "no".
 
+import { t, type TextKey } from "./texts";
+
 export const DASH = "—";
 
 export function show(v: string | number | boolean | null | undefined): string {
@@ -36,7 +38,7 @@ export function bytesText(n: number | null | undefined): string {
 
 export function usageText(used: number | null | undefined, total: number | null | undefined): string {
   if (used == null && total == null) return DASH;
-  return `${bytesText(used)} of ${bytesText(total)}`;
+  return t("usage", { used: bytesText(used), total: bytesText(total) });
 }
 
 export function uptimeText(seconds: number | null | undefined): string {
@@ -44,9 +46,9 @@ export function uptimeText(seconds: number | null | undefined): string {
   const d = Math.floor(seconds / 86400);
   const h = Math.floor((seconds % 86400) / 3600);
   const m = Math.floor((seconds % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
+  if (d > 0) return t("time.dh", { a: d, b: h });
+  if (h > 0) return t("time.hm", { a: h, b: m });
+  return t("time.m", { b: m });
 }
 
 export function loadText(load: number | null | undefined): string {
@@ -72,11 +74,11 @@ export function progressText(done: number | null | undefined, total: number | nu
 export function agoText(then: number | null, now: number): string {
   if (then == null) return DASH;
   const s = Math.max(0, Math.round((now - then) / 1000));
-  if (s < 5) return "just now";
-  if (s < 60) return `${s} s ago`;
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return `${Math.floor(s / 86400)} d ago`;
+  if (s < 5) return t("ago.now");
+  if (s < 60) return t("ago.s", { n: s });
+  if (s < 3600) return t("ago.m", { n: Math.floor(s / 60) });
+  if (s < 86400) return t("ago.h", { n: Math.floor(s / 3600) });
+  return t("ago.d", { n: Math.floor(s / 86400) });
 }
 
 export function osText(os: string | null | undefined, version: string | null | undefined, arch: string | null | undefined): string {
@@ -90,11 +92,9 @@ export function osText(os: string | null | undefined, version: string | null | u
  *  charger that is attached but not charging reports `charging: false` with `source: "ac"`, so `charging` alone
  *  cannot tell "on battery". */
 export function powerText(charging: boolean | null | undefined, source: string | null | undefined): string {
-  if (charging === true) return "charging";
-  if (source === "ac") return "on power";
-  if (source === "battery") return "on battery";
-  if (source === "ups") return "on UPS";
-  return DASH;
+  const known: Record<string, TextKey> = { ac: "power.ac", battery: "power.battery", ups: "power.ups" };
+  if (charging === true) return t("power.charging");
+  return source && known[source] ? t(known[source]) : DASH;
 }
 
 /** A low battery is a concern only while the computer runs from it. */

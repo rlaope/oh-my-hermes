@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { backend, type Backend } from "./backend";
+import { dropSavedChat } from "./look";
 import { Home } from "./screens/Home";
 import { Setup } from "./screens/Setup";
 import { asLinkError, type ConfigView, type LinkError } from "./types";
@@ -33,12 +34,6 @@ function openChat(be: Backend): boolean {
   return true;
 }
 
-/** The chat page keeps drafts and places in the lists under this app's origin: they belong to one computer. */
-function dropSavedChat(): void {
-  localStorage.clear();
-  sessionStorage.clear();
-}
-
 // The visible height follows the soft keyboard (the visual viewport), so the button under the form stays above it.
 function useVisualViewport() {
   useEffect(() => {
@@ -62,7 +57,6 @@ export function App() {
   useVisualViewport();
 
   useEffect(() => {
-    window.omhAndroid?.setPageLook?.(8, 7, 13, false); // --bg: the chat may have been light
     backend()
       .then(async (b) => {
         const c = await b.configGet();

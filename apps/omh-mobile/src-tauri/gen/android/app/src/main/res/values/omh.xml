@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The native colours (window and widget), as src/styles.css defines them: one flat surface, no gradients. Brand,
+<!-- The native colours. `omh_window` is the page's (the bg token in apps/omher/src/theme/tokens.css); the widgets keep omher's
+     "amethyst" dark set: one flat surface, no gradients. Brand,
      accent and edge are the omh TUI's own launch colours (src/tui/theme.py, LAUNCH_PALETTES["spectrum"]). -->
 <resources>
+    <color name="omh_window">#FFFFFFFF</color>
     <color name="omh_page">#FF08070D</color>
     <color name="omh_line">#FF27222E</color>
     <color name="omh_line_strong">#FF3B3350</color>

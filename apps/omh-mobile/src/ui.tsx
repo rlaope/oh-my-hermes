@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { DASH } from "./format";
+import { t, type TextKey } from "./texts";
 import type { LinkError } from "./types";
 
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" } as const;
@@ -23,23 +24,30 @@ export const Icon = {
   ),
 };
 
-const TITLES: Partial<Record<LinkError["kind"], string>> = {
-  unreachable: "Can't reach the computer",
-  timeout: "The computer did not answer",
-  auth_rejected: "The computer refused this phone's key",
-  host_key_mismatch: "The computer's host key changed",
-  not_pinned: "Host key not checked yet",
-  not_configured: "No computer linked",
-  omh_missing: "omh is not on the computer",
-  command_failed: "omh status failed",
-  bad_payload: "omh status could not be read",
-  invalid_link: "Check the link",
-  storage: "The app could not save its files",
-};
-
-export function errorTitle(e: LinkError): string {
-  return TITLES[e.kind] ?? "Connection problem";
+/** A sentence whose `code` parts are drawn as code. */
+export function Words({ children }: { children: string }) {
+  return (
+    <>
+      {children.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}
+    </>
+  );
 }
+
+const HELP: Partial<Record<LinkError["kind"], TextKey>> = {
+  unreachable: "help.unreachable",
+  timeout: "help.unreachable",
+  auth_rejected: "help.notPaired",
+  host_key_mismatch: "help.keyChanged",
+  not_pinned: "help.noComputer",
+  not_configured: "help.noComputer",
+  omh_missing: "help.omhMissing",
+  bad_payload: "err.status",
+  invalid_link: "err.checkAgain",
+  invalid_host: "err.host",
+  invalid_user: "err.user",
+  invalid_port: "err.port",
+  storage: "err.storage",
+};
 
 /** Errors the setup screen settles (the host key, the link itself), as opposed to ones a retry may clear. */
 export function needsSetup(e: LinkError): boolean {
@@ -47,10 +55,12 @@ export function needsSetup(e: LinkError): boolean {
 }
 
 export function ErrorNotice({ error, children }: { error: LinkError; children?: ReactNode }) {
+  const help = HELP[error.kind];
+  const typed = error.kind.startsWith("invalid_"); // about the form, not about a connection
   return (
     <div className="notice bad" role="alert">
-      <div className="title">{errorTitle(error)}</div>
-      <p className="detail">{error.message}</p>
+      {!typed && <div className="title">{t("err.title")}</div>}
+      <p className="detail">{help ? t(help) : t("help.failed", { error: error.message })}</p>
       {children}
     </div>
   );

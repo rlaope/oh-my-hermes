@@ -23,9 +23,8 @@ class MainActivity : TauriActivity() {
   private var snapshotWatch: FileObserver? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    // The app's first page is dark (omher's amethyst set): light status and navigation bar icons until the chat says
-    // otherwise (`setPageLook`).
-    enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+    // Bar icons for the phone's own light or dark theme until the page says otherwise (`setPageLook`).
+    enableEdgeToEdge(SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT), SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
     // Edge to edge, the window no longer shrinks for the soft keyboard, and the WebView does not report every system bar
     // as a safe area. Keep the page clear of all of them: pad the content by the bars and the cutout (the keyboard at
@@ -57,7 +56,11 @@ class MainActivity : TauriActivity() {
     // Keys go to the focused view. A window opened by a tap is in touch mode, where Android focuses no view, and the
     // WebView takes the focus only from a tap the page lets through.
     webView.isFocusableInTouchMode = true
-    webView.post { webView.requestFocus() }
+    webView.post {
+      webView.requestFocus()
+      // until a page has drawn, the colour behind it shows: the window's, or the page before it (`setPageLook`)
+      webView.setBackgroundColor(Color.TRANSPARENT)
+    }
   }
 
   override fun onDestroy() {

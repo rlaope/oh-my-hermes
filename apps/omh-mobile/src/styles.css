@@ -1,38 +1,11 @@
-/* omh-mobile's own screens (the computer's status, and pairing); the chat has omher's look (apps/omher). The brand colours are the TUI's own launch look (src/tui/theme.py, LAUNCH_PALETTES["spectrum"] and
-   the default skin src/omh/skins/omh.yaml): rose for the wordmark, soft violet for section labels and the one action
-   that matters on a screen, muted violet for frames and rules, cyan for a page heading. The surface and ink ladder are
-   omher's "amethyst" dark set (apps/omher/DESIGN.md): one flat background, no gradients. Amber and red appear only
-   when a value needs a look or is a problem. Mono for the wordmark, labels, data and buttons; the platform sans only
-   for sentences. Sections are ruled lines, not boxed cards. */
+/* omh-mobile's own screens (the computer's status, and pairing). Colours, type and corners are omher's tokens
+   (apps/omher/src/theme/tokens.css, imported in main.tsx) in the theme and colour set picked in the chat's Settings. One
+   flat background, no gradients but the accent fill of the one action that matters. Amber and red appear only when a
+   value needs a look or is a problem. Mono for data, keys and commands. Sections are ruled lines, not boxed cards. */
 :root {
-  --bg: #08070d;
-  --raise: #13111a;
-  --raise2: #1d1928;
-  --line-soft: #1b1724;
-  --line: #27222e;
-  --line-strong: #3b3350;
-  --ink: #f5f2f8;
-  --body: #ddd7e9;
-  --muted: #a39bb3;
-  --quiet: #8e81a6;
-  --brand: #f778ba;
-  --accent: #b79cff;
-  --on-accent: #08070d;
-  --edge: #6e5a9e;
-  --heading: #7fdbff;
-  --ok: #6fd1a0;
-  --warn: #eaaf55;
-  --bad: #ee868e;
-  --bad-wash: #1a0d12;
-  --cell: #a39bb3;
-  --cell-off: #241f2d;
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-  --mono: "SF Mono", ui-monospace, Menlo, "Cascadia Mono", Consolas, "Roboto Mono", monospace;
-  --r: 4px;
-  --gutter: 20px;
-  --ease-snappy: cubic-bezier(0.05, 0.9, 0.1, 1);
+  --bad-wash: color-mix(in srgb, var(--danger) 8%, var(--bg));
+  --gutter: 16px;
   --vvh: 100dvh;
-  color-scheme: dark;
 }
 
 * {
@@ -67,6 +40,11 @@ h2,
 p {
   margin: 0;
 }
+/* Korean breaks between words, as in omher (base.css) */
+[lang="ko"] {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
 
 .screen {
   height: var(--vvh);
@@ -93,14 +71,14 @@ p {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 52px;
-  padding: 4px 6px 4px var(--gutter);
+  min-height: 48px;
+  padding: 2px 6px 2px var(--gutter);
+  border-bottom: 1px solid var(--line-soft);
 }
-.wordmark {
+.topbar h1 {
   flex: 1;
-  font: 700 17px/1 var(--mono);
-  letter-spacing: -0.01em;
-  color: var(--brand);
+  font: 600 17px/1.35 var(--font);
+  color: var(--ink);
 }
 .icon-btn {
   width: 44px;
@@ -132,7 +110,7 @@ p {
   border-radius: var(--r);
   background: transparent;
   color: var(--muted);
-  font: 500 13px/1 var(--mono);
+  font: 500 14px/1 var(--font);
 }
 .text-btn:active {
   background: var(--raise);
@@ -144,15 +122,17 @@ p {
   padding: 12px 0 4px;
 }
 .host-name {
-  font: 600 30px/1.15 var(--mono);
-  letter-spacing: -0.03em;
+  font: 600 28px/1.25 var(--font);
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 .host-meta {
   margin-top: 6px;
-  font: 13px/1.4 var(--mono);
+  font: 13px/1.5 var(--font);
   color: var(--muted);
+}
+.host-meta > span {
+  white-space: nowrap;
 }
 .fresh {
   display: flex;
@@ -160,7 +140,7 @@ p {
   flex-wrap: wrap;
   gap: 0 10px;
   margin-top: 4px;
-  font: 12px/1.6 var(--mono);
+  font: 13px/1.6 var(--font);
   color: var(--quiet);
 }
 .fresh .addr {
@@ -172,7 +152,7 @@ p {
   margin-right: 10px;
 }
 .fresh .bad {
-  color: var(--bad);
+  color: var(--danger);
 }
 .spin {
   display: inline-block;
@@ -186,13 +166,13 @@ p {
   align-items: center;
   gap: 10px;
   margin: 0 0 14px;
-  font: 600 12px/1 var(--mono);
-  color: var(--accent);
+  font: 600 13px/1.35 var(--font);
+  color: var(--ink);
 }
 .rule > i {
   flex: 1;
   height: 1px;
-  background: var(--edge);
+  background: var(--line);
 }
 .rule b {
   margin-right: -2px;
@@ -200,16 +180,17 @@ p {
   color: var(--muted);
 }
 .rule .meta {
+  font: 400 12px/1.35 var(--mono);
   color: var(--muted);
 }
 
 /* ---- metric rows: name | meter | value, detail under the meter -------------------------------------------- */
 .metric {
   display: grid;
-  grid-template-columns: 4.5ch 1fr 5.5ch;
+  grid-template-columns: 60px 1fr 48px;
   align-items: center;
   column-gap: 12px;
-  font: 13px/1.4 var(--mono);
+  font: 13px/1.4 var(--font);
 }
 .metric + .metric {
   margin-top: 14px;
@@ -240,11 +221,11 @@ p {
 }
 .metric.warn .val,
 .metric.warn .state {
-  color: var(--warn);
+  color: var(--warn-text);
 }
 .metric.bad .val,
 .metric.bad .state {
-  color: var(--bad);
+  color: var(--danger);
 }
 
 .cells {
@@ -255,17 +236,17 @@ p {
 .cells > i {
   flex: 1;
   min-width: 2px;
-  background: var(--cell-off);
+  background: var(--raise2);
   transition: background-color 0.3s var(--ease-snappy);
 }
 .cells > i.on {
-  background: var(--cell);
+  background: var(--muted);
 }
 .cells.warn > i.on {
-  background: var(--warn);
+  background: var(--warn-text);
 }
 .cells.bad > i.on {
-  background: var(--bad);
+  background: var(--danger);
 }
 /* unknown is not zero: a dotted floor instead of empty cells */
 .cells.unknown > i {
@@ -280,7 +261,7 @@ p {
   gap: 2px 16px;
   margin-bottom: 18px;
   padding-left: 12px;
-  border-left: 1px solid var(--edge);
+  border-left: 1px solid var(--line-strong);
   font: 12px/1.6 var(--mono);
   color: var(--body);
 }
@@ -298,7 +279,7 @@ p {
   display: flex;
   flex-wrap: wrap;
   margin-top: 14px;
-  font: 13px/1.6 var(--mono);
+  font: 13px/1.6 var(--font);
   color: var(--body);
 }
 .rule + .flags {
@@ -310,10 +291,10 @@ p {
   color: var(--quiet);
 }
 .flags .warn {
-  color: var(--warn);
+  color: var(--warn-text);
 }
 .flags .bad {
-  color: var(--bad);
+  color: var(--danger);
 }
 .note {
   margin-top: 6px;
@@ -321,7 +302,7 @@ p {
   color: var(--muted);
 }
 .note.warn {
-  color: var(--warn);
+  color: var(--warn-text);
 }
 
 /* ---- buttons ----------------------------------------------------------------------------------------------- */
@@ -342,26 +323,25 @@ p {
   border-radius: var(--r);
   background: transparent;
   color: var(--ink);
-  font: 500 14px/1 var(--mono);
+  font: 500 14px/1.2 var(--font);
 }
 .btn:active {
   background: var(--raise2);
 }
 .btn.primary {
   min-height: 52px;
-  border-color: var(--accent);
-  background: var(--accent);
+  border: 0;
+  background: var(--accent-fill);
   color: var(--on-accent);
   font-size: 15px;
   font-weight: 600;
 }
 .btn.primary:active {
-  background: var(--ink);
-  border-color: var(--ink);
+  opacity: 0.85;
 }
 .btn.danger {
-  border-color: var(--bad);
-  color: var(--bad);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 .btn.danger:active {
   background: var(--bad-wash);
@@ -370,7 +350,7 @@ p {
 .btn.primary:disabled {
   border-color: var(--line);
   background: var(--raise);
-  color: var(--quiet);
+  color: var(--muted);
   cursor: default;
 }
 .btn.small {
@@ -404,7 +384,7 @@ p {
   margin-top: 20px;
 }
 .notice.bad {
-  border-left-color: var(--bad);
+  border-left-color: var(--danger);
   background: var(--bad-wash);
 }
 .notice.ok {
@@ -415,7 +395,7 @@ p {
   color: var(--ink);
 }
 .notice.bad .title {
-  color: var(--bad);
+  color: var(--danger);
 }
 .notice.ok .title {
   color: var(--ok);
@@ -434,14 +414,8 @@ p {
 }
 
 /* ---- setup ------------------------------------------------------------------------------------------------- */
-.page-title {
-  margin-top: 4px;
-  font: 700 19px/1.35 var(--mono);
-  letter-spacing: -0.01em;
-  color: var(--heading);
-}
 .lede {
-  margin: 8px 0 28px;
+  margin: 8px 0 24px;
   font-size: 14px;
   color: var(--muted);
 }
@@ -452,7 +426,7 @@ p {
 .field > span {
   display: block;
   margin-bottom: 6px;
-  font: 12px/1.2 var(--mono);
+  font: 13px/1.3 var(--font);
   color: var(--muted);
 }
 .field input {
@@ -478,8 +452,9 @@ p {
   gap: 10px;
 }
 .mono-box {
+  margin-top: 12px;
   padding: 2px 0 2px 12px;
-  border-left: 1px solid var(--edge);
+  border-left: 1px solid var(--line-strong);
   font: 12.5px/1.6 var(--mono);
   color: var(--body);
   word-break: break-all;
@@ -495,12 +470,12 @@ p {
   color: var(--muted);
 }
 .fp.new {
-  color: var(--bad);
+  color: var(--danger);
 }
 .fp-label {
   margin-top: 12px;
   margin-bottom: 2px;
-  font: 12px/1.2 var(--mono);
+  font: 12px/1.3 var(--font);
   color: var(--quiet);
 }
 .notice .title + .fp {
@@ -513,6 +488,7 @@ p {
 }
 .step code,
 .notice .hint code {
+  white-space: nowrap;
   font: 12.5px var(--mono);
   color: var(--body);
 }

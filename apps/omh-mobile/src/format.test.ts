@@ -72,15 +72,15 @@ describe("time", () => {
 describe("battery", () => {
   it("on the charger but not charging is on power, not on battery", () => {
     // macOS "charged" / "AC attached", Linux "full" / "not charging"
-    expect(powerText(false, "ac")).toBe("on power");
+    expect(powerText(false, "ac")).toBe("On power");
     expect(batteryTone(5, false, "ac")).toBeUndefined();
   });
   it("charging and on battery", () => {
-    expect(powerText(true, "ac")).toBe("charging");
-    expect(powerText(false, "battery")).toBe("on battery");
-    expect(powerText(false, "ups")).toBe("on UPS");
-    expect(powerText(null, "ac")).toBe("on power");
-    expect(powerText(null, "battery")).toBe("on battery");
+    expect(powerText(true, "ac")).toBe("Charging");
+    expect(powerText(false, "battery")).toBe("On battery");
+    expect(powerText(false, "ups")).toBe("On UPS");
+    expect(powerText(null, "ac")).toBe("On power");
+    expect(powerText(null, "battery")).toBe("On battery");
     expect(batteryTone(5, false, "ups")).toBeUndefined();
     expect(batteryTone(5, false, "battery")).toBe("bad");
     expect(batteryTone(15, false, "battery")).toBe("warn");

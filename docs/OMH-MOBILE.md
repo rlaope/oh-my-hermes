@@ -100,6 +100,7 @@ message open in the phone's browser. The app shows no notifications while it is
 closed.
 
 The app's Settings tab leads to the computer's status and to the setup screen.
+Both follow the language and theme you pick there.
 There, "Forget this computer" deletes the address, the pinned key, the app's
 own key, the widgets' data and unsent drafts from the phone. The computer keeps
 the phone in its list until you run `omh mobile unpair`.

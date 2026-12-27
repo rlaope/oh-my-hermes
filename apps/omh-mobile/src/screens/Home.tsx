@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Backend } from "../backend";
 import { agoText, batteryTone, countText, DASH, loadRatio, loadText, osText, pctText, powerText, progressText, ratio, show, uptimeText, usageText } from "../format";
+import { t } from "../texts";
 import { asLinkError, type ConfigView, type LinkError, type MobileStatus } from "../types";
 import { Cells, ErrorNotice, Metric, needsSetup, Rule, Spinner, type Tone } from "../ui";
 
@@ -123,7 +124,7 @@ export function Home({ be, config, onSetup, onOpen }: Props) {
   const omh = status?.omh;
   const todo = omh?.todo;
 
-  const freshText = error ? (at ? `last update ${agoText(at, now)}` : "not connected") : status ? `updated ${agoText(at, now)}` : "connecting…";
+  const freshText = error ? (at ? t("home.last", { ago: agoText(at, now) }) : t("home.notConnected")) : status ? t("home.updated", { ago: agoText(at, now) }) : t("home.connecting");
   // the label the user gave this computer, as the widget shows it; the computer's own name
   // goes in the line under it, and stands in as the title only when there is no label
   const label = link?.label.trim() || null;
@@ -142,19 +143,19 @@ export function Home({ be, config, onSetup, onOpen }: Props) {
   return (
     <div className="screen">
       <header className="topbar">
-        <span className="wordmark">omh</span>
-        <button className="text-btn" aria-label="Computer and key" onClick={onSetup}>
-          setup
+        <h1>{t("home.title")}</h1>
+        <button className="text-btn" onClick={onSetup}>
+          {t("home.setup")}
         </button>
       </header>
 
       <main className="scroll">
-        <section className="hero" aria-label="Computer">
+        <section className="hero" aria-label={t("setup.computer")}>
           <div className="host-name">{title}</div>
           {status && (
             <div className="host-meta">
               {label && host?.name ? `${host.name} · ` : ""}
-              {osText(host?.os, host?.os_version, host?.arch)} · up {uptimeText(host?.uptime_seconds)}
+              {osText(host?.os, host?.os_version, host?.arch)} · <span>{t("home.up", { time: uptimeText(host?.uptime_seconds) })}</span>
             </div>
           )}
           <div className="fresh" aria-live="polite">
@@ -169,11 +170,11 @@ export function Home({ be, config, onSetup, onOpen }: Props) {
             <div className="btn-row">
               {needsSetup(error) ? (
                 <button className="btn small" onClick={onSetup}>
-                  Check on the setup screen
+                  {t("check")}
                 </button>
               ) : (
                 <button className="btn small" onClick={() => void poll()} disabled={busy}>
-                  {busy ? "Retrying…" : "Retry"}
+                  {t(busy ? "retrying" : "retry")}
                 </button>
               )}
             </div>
@@ -182,24 +183,24 @@ export function Home({ be, config, onSetup, onOpen }: Props) {
 
         {status && (
           <>
-            <section aria-label="System">
-              <Rule>system</Rule>
+            <section aria-label={t("home.system")}>
+              <Rule>{t("home.system")}</Rule>
               <Metric
-                name="cpu"
+                name={t("cpu")}
                 tone={cpuTone}
                 value={loadText(cpu?.load_1m)}
-                detail={cpuKnown ? `${countText(cpu?.cores)} cores · 5m ${loadText(cpu?.load_5m)} · 15m ${loadText(cpu?.load_15m)}` : undefined}
+                detail={cpuKnown ? [t("cores", { n: countText(cpu?.cores) }), t("load", { m: 5, v: loadText(cpu?.load_5m) }), t("load", { m: 15, v: loadText(cpu?.load_15m) })].join(" · ") : undefined}
               >
-                <Cells label="CPU load per core" ratio={loadRatio(cpu?.load_1m, cpu?.cores)} count={CELLS} tone={cpuTone} />
+                <Cells label={t("cpu")} ratio={loadRatio(cpu?.load_1m, cpu?.cores)} count={CELLS} tone={cpuTone} />
               </Metric>
-              <Metric name="mem" tone={toneAt(memR, 0.9)} value={pctText(memR)} detail={usageDetail(mem?.used_bytes, mem?.total_bytes)}>
-                <Cells label="Memory used" ratio={memR} count={CELLS} tone={toneAt(memR, 0.9)} />
+              <Metric name={t("mem")} tone={toneAt(memR, 0.9)} value={pctText(memR)} detail={usageDetail(mem?.used_bytes, mem?.total_bytes)}>
+                <Cells label={t("mem")} ratio={memR} count={CELLS} tone={toneAt(memR, 0.9)} />
               </Metric>
-              <Metric name="disk" tone={toneAt(diskR, 0.9, 0.97)} value={pctText(diskR)} detail={disk ? `${usageDetail(disk.used_bytes, disk.total_bytes) ?? DASH}${disk.path ? ` · ${disk.path}` : ""}` : undefined}>
-                <Cells label={disk?.path ? `Disk ${disk.path} used` : "Disk used"} ratio={diskR} count={CELLS} tone={toneAt(diskR, 0.9, 0.97)} />
+              <Metric name={t("disk")} tone={toneAt(diskR, 0.9, 0.97)} value={pctText(diskR)} detail={disk ? `${usageDetail(disk.used_bytes, disk.total_bytes) ?? DASH}${disk.path ? ` · ${disk.path}` : ""}` : undefined}>
+                <Cells label={t("disk")} ratio={diskR} count={CELLS} tone={toneAt(diskR, 0.9, 0.97)} />
               </Metric>
               {bat && (
-                <Metric name="bat" tone={batteryTone(bat.percent, bat.charging, bat.source)} value={bat.percent == null ? DASH : `${Math.round(bat.percent)}%`}>
+                <Metric name={t("battery")} tone={batteryTone(bat.percent, bat.charging, bat.source)} value={bat.percent == null ? DASH : `${Math.round(bat.percent)}%`}>
                   <span className="state">{powerText(bat.charging, bat.source)}</span>
                 </Metric>
               )}
@@ -219,14 +220,14 @@ export function Home({ be, config, onSetup, onOpen }: Props) {
               ) : (
                 <p className="hud empty">hud {DASH}</p>
               )}
-              <Metric name="todo" value={todo?.done == null && todo?.total == null ? DASH : progressText(todo?.done, todo?.total).replace(/ /g, "")} detail={todo?.title ?? undefined}>
-                <Cells label="Todo progress" ratio={todoR} count={todoCells} />
+              <Metric name={t("todo")} value={todo?.done == null && todo?.total == null ? DASH : progressText(todo?.done, todo?.total).replace(/ /g, "")} detail={todo?.title ?? undefined}>
+                <Cells label={t("todo")} ratio={todoR} count={todoCells} />
               </Metric>
               <Flags
                 items={[
-                  { text: `plugin ${show(omh?.plugin)}`, tone: omh?.plugin && omh.plugin !== "ready" ? "bad" : undefined },
-                  { text: omh?.live == null ? `live ${DASH}` : omh.live ? "live" : "idle" },
-                  { text: omh?.open_call_count == null ? `open calls ${DASH}` : `${omh.open_call_count} open calls` },
+                  { text: t("omh.plugin", { state: omh?.plugin === "ready" ? t("omh.ready") : show(omh?.plugin) }), tone: omh?.plugin && omh.plugin !== "ready" ? "bad" : undefined },
+                  { text: omh?.live == null ? `${t("omh.live")} ${DASH}` : t(omh.live ? "omh.live" : "omh.idle") },
+                  { text: t("omh.calls", { n: countText(omh?.open_call_count) }) },
                 ]}
               />
             </section>
@@ -236,7 +237,7 @@ export function Home({ be, config, onSetup, onOpen }: Props) {
 
       <footer className="dock">
         <button className="btn primary" onClick={onOpen} disabled={!!error && needsSetup(error)}>
-          Open the chat
+          {t("home.chat")}
         </button>
       </footer>
     </div>

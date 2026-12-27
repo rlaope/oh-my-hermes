@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Backend } from "../backend";
 import { pairCommand } from "../pair";
 import { asLinkError, type ConfigView, type LinkError, type Probe } from "../types";
-import { ErrorNotice, Icon, Rule } from "../ui";
+import { t } from "../texts";
+import { ErrorNotice, Icon, Rule, Words } from "../ui";
 
 interface Props {
   be: Backend;
@@ -56,7 +57,10 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
     setError(null);
     setProbe(null);
     try {
-      if (!Number.isInteger(candidate.port) || candidate.port < 1 || candidate.port > 65535) throw { kind: "invalid_link", message: "The port is a number from 1 to 65535." };
+      // as config.rs `validate` checks them
+      if (/[\s@/]/.test(host.trim())) throw { kind: "invalid_host", message: "" };
+      if (/\s/.test(user.trim())) throw { kind: "invalid_user", message: "" };
+      if (!(candidate.port >= 1 && candidate.port <= 65535)) throw { kind: "invalid_port", message: "" };
       setProbe(await be.connectProbe(candidate));
     } catch (e) {
       setError(asLinkError(e));
@@ -99,30 +103,26 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
     <div className="screen">
       <header className="topbar">
         {onCancel && (
-          <button className="icon-btn back" aria-label="Back" disabled={busy && !!probe} onClick={onCancel}>
+          <button className="icon-btn back" aria-label={t("back")} disabled={busy && !!probe} onClick={onCancel}>
             {Icon.back}
           </button>
         )}
-        <span className="wordmark">omh</span>
+        <h1>{t("setup.title")}</h1>
       </header>
 
       <main className="scroll">
-        <h1 className="page-title">Link this phone to one computer</h1>
-        <p className="lede">The phone signs in over SSH with its own key. It never asks for or keeps a password.</p>
+        <p className="lede">{t("setup.lede")}</p>
 
-        <section aria-label="This phone's key">
-          <Rule step={1}>this phone's key</Rule>
+        <section aria-label={t("setup.pair")}>
+          <Rule step={1}>{t("setup.pair")}</Rule>
           {keyError ? (
             <ErrorNotice error={keyError} />
           ) : (
             <>
-              <p className="step">
-                Pair only a phone you trust. It can chat with your bots and allow what they ask for, so through them it can
-                read files and run commands on the computer. It gets no terminal of its own.
-              </p>
+              <p className="step">{t("setup.trust")}</p>
               <div className="mono-box">{key ? pairCommand(key) : "…"}</div>
               <p className="step">
-                Run this in a terminal on your computer to add the phone's key to <code>~/.ssh/authorized_keys</code> and print the host, user and fingerprint.
+                <Words>{t("setup.run")}</Words>
               </p>
               <div className="btn-row">
                 <button
@@ -136,7 +136,7 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
                   }}
                 >
                   {copied === "command" ? Icon.check : Icon.copy}
-                  {copied === "command" ? "Copied" : "Copy command"}
+                  {t(copied === "command" ? "copied" : "setup.copyCommand")}
                 </button>
                 <button
                   className="btn small"
@@ -149,22 +149,22 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
                   }}
                 >
                   {copied === "key" ? Icon.check : Icon.copy}
-                  {copied === "key" ? "Copied" : "Copy key"}
+                  {t(copied === "key" ? "copied" : "setup.copyKey")}
                 </button>
               </div>
             </>
           )}
         </section>
 
-        <section aria-label="The computer">
-          <Rule step={2}>the computer</Rule>
+        <section aria-label={t("setup.computer")}>
+          <Rule step={2}>{t("setup.computer")}</Rule>
           <label className="field">
-            <span>name</span>
+            <span>{t("field.name")}</span>
             <input disabled={busy} value={label} placeholder="studio" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => (setLabel(e.target.value), edited())} />
           </label>
           <label className="field">
-            <span>host</span>
-            <input disabled={busy} value={host} placeholder="studio.local or 100.64.0.2" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => {
+            <span>{t("field.host")}</span>
+            <input disabled={busy} value={host} placeholder={t("field.hostHint")} inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => {
               if (host === l?.host && label === l.label) setLabel("");
               setHost(e.target.value);
               edited();
@@ -172,11 +172,11 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
           </label>
           <div className="fields-2">
             <label className="field">
-              <span>user</span>
-              <input disabled={busy} value={user} placeholder="your user name there" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => (setUser(e.target.value), edited())} />
+              <span>{t("field.user")}</span>
+              <input disabled={busy} value={user} placeholder={t("field.userHint")} autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => (setUser(e.target.value), edited())} />
             </label>
             <label className="field">
-              <span>port</span>
+              <span>{t("field.port")}</span>
               <input disabled={busy} value={port} inputMode="numeric" pattern="[0-9]*" onChange={(e) => (setPort(e.target.value.replace(/\D/g, "")), edited())} />
             </label>
           </div>
@@ -186,74 +186,70 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
         {error && <ErrorNotice error={error} />}
 
         {probe?.state === "new" && (
-          <section className="notice" aria-label="Host key">
-            <div className="title">Check the computer's fingerprint</div>
-            <div className="fp-label">this computer shows</div>
+          <section className="notice" aria-label={t("key.new")}>
+            <div className="title">{t("key.new")}</div>
+            <div className="fp-label">{t("key.shown")}</div>
             <div className="fp">{probe.fingerprint}</div>
-            <p className="hint">Compare it with the fingerprint <code>omh mobile pair</code> printed, or with what this prints on the computer. Pin it only if the two match: later connections must show this same key.</p>
+            <p className="hint"><Words>{t("key.compare")}</Words></p>
             <div className="cmd">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</div>
             <div className="btn-row">
               <button className="btn primary" disabled={busy} onClick={() => void pin(probe.fingerprint)}>
-                Pin and continue
+                {t("key.pin")}
               </button>
             </div>
           </section>
         )}
 
         {probe?.state === "pinned" && (
-          <section className="notice ok" aria-label="Host key">
-            <div className="title">Host key matches the pinned key</div>
+          <section className="notice ok" aria-label={t("key.same")}>
+            <div className="title">{t("key.same")}</div>
             <div className="fp">{probe.fingerprint}</div>
             <div className="btn-row">
               <button className="btn primary" disabled={busy} onClick={() => void pin(probe.fingerprint)}>
-                Continue
+                {t("continue")}
               </button>
             </div>
           </section>
         )}
 
         {probe?.state === "mismatch" && (
-          <section className="notice bad" role="alert" aria-label="Host key">
-            <div className="title">The computer's host key changed</div>
-            <div className="fp-label">pinned</div>
+          <section className="notice bad" role="alert" aria-label={t("key.changed")}>
+            <div className="title">{t("key.changed")}</div>
+            <div className="fp-label">{t("key.pinned")}</div>
             <div className="fp old">{probe.pinned_fingerprint}</div>
-            <div className="fp-label">the computer now shows</div>
+            <div className="fp-label">{t("key.now")}</div>
             <div className="fp new">{probe.fingerprint}</div>
-            <p className="hint">
-              The app will not connect to this key. If the computer was reinstalled or its SSH host keys were made again, check the new fingerprint on the computer and trust it. Otherwise something may be between the phone and the computer.
-            </p>
+            <p className="hint">{t("key.changedHelp")}</p>
             <div className="btn-row">
               <button className="btn danger" disabled={busy} onClick={() => void pin(probe.fingerprint)}>
-                Trust the new key
+                {t("key.trust")}
               </button>
             </div>
           </section>
         )}
 
         {l && !probe && (
-          <section aria-label="Forget this computer" style={{ marginTop: 32 }}>
-            <Rule>forget this computer</Rule>
+          <section aria-label={t("forget")} style={{ marginTop: 32 }}>
+            <Rule>{t("forget")}</Rule>
             {forgetting ? (
               <div className="notice bad">
-                <div className="title">Forget {l.label}?</div>
+                <div className="title">{t("forget.ask", { name: l.label })}</div>
                 <p className="hint">
-                  This deletes the computer's address, this phone's key, the widgets' data and your unsent drafts from the
-                  phone. Your bots and chats stay on the computer. There, <code>omh mobile pair --list</code> shows this
-                  phone until you remove it with <code>omh mobile unpair</code>.
+                  <Words>{t("forget.help")}</Words>
                 </p>
                 <div className="btn-row">
-                  <button className="btn danger" disabled={busy} onClick={() => void forget()}>
-                    Forget
+                  <button className="btn danger small" disabled={busy} onClick={() => void forget()}>
+                    {t("forget.yes")}
                   </button>
                   <button className="btn small" disabled={busy} onClick={() => setForgetting(false)}>
-                    Keep
+                    {t("forget.no")}
                   </button>
                 </div>
               </div>
             ) : (
               <div className="btn-row">
                 <button className="btn small" disabled={busy} onClick={() => setForgetting(true)}>
-                  Forget this computer
+                  {t("forget")}
                 </button>
               </div>
             )}
@@ -264,7 +260,7 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
       {!probe && (
         <footer className="dock">
           <button className="btn primary" disabled={busy || !host.trim() || !user.trim()} onClick={() => void check()}>
-            {busy ? "Checking the computer…" : "Check the computer"}
+            {t(busy ? "checking" : "check")}
           </button>
         </footer>
       )}
