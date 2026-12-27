@@ -13,6 +13,7 @@ import { changes, failed, looksLike, managerText, PROGRAM, siteOf, twin, unread 
 import "../../settings/accounts/accounts.css";
 import { holdLeave } from "../../state/leave";
 import { late, useLate } from "./late";
+import { RecentUse } from "./RecentUse";
 import "./vault.css";
 
 type Open = { on: "add" } | { on: "edit" | "remove"; id: string } | { on: "unlock"; id: string } | null;
@@ -695,6 +696,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
           </div>
         </>
       )}
+      {blocked !== "vl.phone" && <RecentUse key={bot} bot={bot} botName={botName} rows={data && !data.needs_browser ? data.rows : null} />}
     </div>
   );
 }

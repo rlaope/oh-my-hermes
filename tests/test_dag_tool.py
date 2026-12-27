@@ -38,7 +38,9 @@ from omh.coding.executors import EXTERNAL_CLI_PROFILES  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh import host_process  # noqa: E402
 from omh.plugin_bundle.omh import runtime_paths  # noqa: E402
-from omh.plugin_bundle.omh.delegation_ledger import dag_binding, ledger_path, observe_delegate_call, read_ledger  # noqa: E402
+from omh.plugin_bundle.omh.delegation_ledger import (  # noqa: E402
+    dag_binding, ledger_path, observe_delegate_call, observe_subagent_stop, read_ledger,
+)
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.routing import owner_preference  # noqa: E402
@@ -3000,7 +3002,7 @@ class AutoResumeTests(unittest.TestCase):
 
     def test_a_retry_of_an_older_omh_does_not_take_the_report_left_before_it(self) -> None:
         """Mutation: drop the date: a retry that was out during the update is accepted on the stopped attempt's file."""
-        moment = time.time()
+        moment = int(time.time()) + 0.7
         with homes() as home:
             self.out(home, moment - 100, probes=hermes_process(1000))
             path = dag_run.record_path(home.omh, PARENT, "feat")
@@ -3015,7 +3017,7 @@ class AutoResumeTests(unittest.TestCase):
                 report = handoff(home, "feat", "api", "half of it")
                 os.utime(report, (moment - 60, moment - 60))
                 left = call(action="settle", run="feat", node="api", outcome="accepted")
-                os.utime(report, (moment - 20, moment - 20))
+                os.utime(report, (int(moment - 40), int(moment - 40)))  # written since, by a file system of whole seconds
                 own = call(action="settle", run="feat", node="api", outcome="accepted")
         self.assertEqual((left.get("reason"), own["status"]), ("handoff_missing", "ok"), left)
 
@@ -3248,6 +3250,25 @@ class AutoResumeTests(unittest.TestCase):
                     held = call(action="status", run="feat")["nodes"][0]
                     reply = call(action="settle", run="feat", node="api", outcome="accepted")
                 self.assertEqual((reply.get("reason"), "lost_handoff" in held), (reason, reason is None), reply)
+
+    def test_a_restart_does_not_hide_that_the_check_never_ran(self) -> None:
+        """Mutation: let the helper a restart cut off answer for a check step whose other helper only read and wrote."""
+        moment = time.time()
+        for used, reason in (("write_file", "verify_never_ran"), ("terminal", None)):
+            with self.subTest(used=used), homes() as home:
+                slots_table(home)
+                with patch.object(dag_tool.time, "time", return_value=moment), patch_modules(hermes_process(1000)):
+                    call(action="define", run="feat", nodes=[node("api", role="verify")])
+                    child_started(home, "feat", "api", now=moment + 1)
+                    start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 2)
+                    observe_subagent_stop({
+                        "parent_session_id": PARENT, "parent_turn_id": "turn-3", "child_session_id": "child-b",
+                        "child_status": "completed", "duration_ms": 28_000,
+                        "tool_call_history": [{"tool": "read_file"}, {"tool": used}], **home.hooks()}, now=moment + 30)
+                    handoff(home, "feat", "api", "looks good")
+                with patch_modules(hermes_process(5000)), patch.object(dag_tool.time, "time", return_value=moment + 60):
+                    reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual(reply.get("reason"), reason, reply)
 
     def test_a_late_not_running_does_not_outrank_the_other_helpers_failure(self) -> None:
         """Mutation: take the time of that answer for the helper's end. One that began after the failure replaced it."""

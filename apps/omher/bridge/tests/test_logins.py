@@ -4,7 +4,9 @@ is in no answer, error or log."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -17,7 +19,7 @@ import omher_bridge as ob  # noqa: E402
 BOT, OTHER = "demo-bot", "other-bot"
 PASSWORD, OTP, MASTER = "MADEUP-pass-0123456789", "JBSWY3DPEHPK3PXP", "MADEUP-master-0123456789"
 ITEM = "vault_0123456789ab"
-OPS = ("logins.list", "logins.add", "logins.update", "logins.remove", "managers.set", "managers.unlock", "managers.lock")
+OPS = ("logins.list", "logins.add", "logins.update", "logins.remove", "logins.used", "managers.set", "managers.unlock", "managers.lock")
 
 
 class GatewayClientError(Exception):
@@ -65,7 +67,7 @@ class Client:
         return [{k: v for k, v in p.items() if k != "profile"} for m, p in self.asked if m == method]
 
 
-class Logins(unittest.IsolatedAsyncioTestCase):
+class Page(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -100,6 +102,8 @@ class Logins(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(value, e.message)
             return e.code
 
+
+class Logins(Page):
     async def test_the_list_shows_sites_and_counts_the_rest(self):
         got = await self.ask("logins.list")
         self.assertEqual(got["rows"][0], {"id": ITEM, "origin": "https://github.com", "host": "github.com", "label": "Work",
@@ -139,11 +143,12 @@ class Logins(unittest.IsolatedAsyncioTestCase):
         params = {"logins.add": {"address": "github.com", "identifier": "me", "password": PASSWORD},
                   "logins.update": {"login": ITEM, "revision": 3, "site": "https://github.com", "label": "x"}, "logins.remove": {"login": ITEM},
                   "managers.set": {"name": "onepassword", "enabled": True}, "managers.lock": {"name": "onepassword"},
-                  "managers.unlock": {"name": "onepassword", "password": MASTER}, "logins.list": {}}
+                  "managers.unlock": {"name": "onepassword", "password": MASTER}, "logins.list": {}, "logins.used": {}}
         self.assertEqual(set(params), set(OPS))
         for op, p in params.items():
             self.assertEqual(await self.ask(op, self.phone, **p), "forbidden", op)
-            self.assertEqual(await self.ask(op, bot=OTHER, **p), "bot_offline", op)
+            off = {"rows": []} if op == "logins.used" else "bot_offline"  # a file is read, so the bot can be off
+            self.assertEqual(await self.ask(op, bot=OTHER, **p), off, op)
             self.assertIn(op, ob.PEER_REFUSED)
             self.assertNotIn(op, ob.GUARDED_READ_OPS)
         for op in ("logins.add", "logins.update", "managers.unlock"):
@@ -342,6 +347,137 @@ class Logins(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await lock, said, n)
             self.assertEqual(order, ["lock", "unlock", "lock"], n)
             self.assertEqual(self.bridge._logins_locking, [])
+
+
+def stored(result: dict, *, after="") -> str:
+    """A tool's result as Hermes 1.0.6 keeps it in state.db."""
+    return ('<untrusted_tool_result source="browser_vault">\nThe following content was retrieved from an external source.\n\n'
+            f"{json.dumps(result)}{after}\n</untrusted_tool_result>")
+
+
+def filled(**more) -> dict:
+    return {"success": True, "filled_fields": 2, "backend": "local", "kind": "login", "origin": "https://github.com", **more}
+
+
+class RecentUse(Page):
+    """`logins.used`, on a state.db with the columns and rows an isolated Hermes 1.0.6 wrote."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.db = self.home / "profiles" / BOT / "state.db"
+        with contextlib.closing(sqlite3.connect(self.db)) as con:
+            con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, content TEXT,"
+                        " tool_call_id TEXT, tool_calls TEXT, tool_name TEXT, timestamp REAL, active INTEGER, compacted INTEGER)")
+            con.commit()
+        self.n = 0
+
+    def turn(self, args, result, *, at=1000.5, name="browser_vault", tool="browser_vault", bridged=True, call_id="", session="s",
+             answers="") -> None:
+        """One call and its result; `answers`: the id the result names, when it is not the call's."""
+        self.n += 1
+        call_id = call_id or f"call_{self.n}"
+        fn = {"name": "tool_call", "arguments": json.dumps({"calls": [{"name": name, "arguments": args}]})} if bridged else \
+            {"name": name, "arguments": json.dumps(args)}
+        content = result if isinstance(result, str) else stored(result)
+        with contextlib.closing(sqlite3.connect(self.db)) as con:
+            con.execute("INSERT INTO messages (session_id, role, tool_calls, timestamp) VALUES (?, 'assistant', ?, ?)",
+                        (session, json.dumps([{"id": call_id, "call_id": call_id, "type": "function", "function": fn}]), at))
+            con.execute("INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp) VALUES (?, 'tool', ?, ?, ?, ?)",
+                        (session, content, answers or call_id, tool, at))
+            con.commit()
+
+    async def used(self) -> list[dict]:
+        return (await self.ask("logins.used"))["rows"]
+
+    async def test_when_and_where_and_nothing_else(self):
+        two = "vault_aaaaaaaaaaaa"
+        self.turn({"action": "fill", "handle": ITEM}, filled(), at=1000.5)
+        self.turn({"action": "fill", "handle": two, "target": "browser"}, filled(), at=1001, bridged=False)  # the same site, another login
+        self.turn({"action": "fill", "handle": "op:Bank of me@example.com"}, filled(backend="onepassword", origin="https://xn--pple-43d.com"), at=1002)
+        self.turn({"action": "save_login", "label": "a label"},
+                  {"success": True, "handle": ITEM, "origin": "https://gitlab.com", "identifier": "me@example.com", "fill": filled()}, at=1003)
+        got = await self.ask("logins.used")
+        self.assertEqual(got, {"rows": [
+            {"at": 1003, "action": "save_login", "backend": "local", "origin": "https://gitlab.com", "host": "gitlab.com", "login": ITEM},
+            {"at": 1002, "action": "fill", "backend": "onepassword", "origin": "https://xn--pple-43d.com", "host": "xn--pple-43d.com",
+             "reads_as": "\u0430pple.com"},
+            {"at": 1001, "action": "fill", "backend": "local", "origin": "https://github.com", "host": "github.com", "login": two},
+            {"at": 1000, "action": "fill", "backend": "local", "origin": "https://github.com", "host": "github.com", "login": ITEM}]})
+        self.assertEqual(self.client.asked, [])  # no call to Hermes
+
+    async def test_what_is_no_use_is_not_shown(self):
+        ask = {"action": "fill", "handle": ITEM}
+        self.turn(ask, {"success": False, "error": "wrong page for me@example.com"})
+        self.turn(ask, filled(success="true"))
+        self.turn(ask, "[tool_call] calls=[...] (995 chars result), shortened by compression")
+        self.turn(ask, filled(kind="payment"))
+        self.turn(ask, filled(backend="something"))
+        for origin in ("https://me@github.com", "https://github.com/login?user=me", None, 7):
+            self.turn(ask, filled(origin=origin))
+        self.turn({"action": "list"}, filled())
+        self.turn({"action": "enter_code", "handle": ITEM}, filled())
+        self.turn("not json", filled())
+        self.assertEqual(await self.used(), [])
+
+    async def test_the_tool_is_the_one_that_was_called_not_the_one_a_result_names(self):
+        ask = {"action": "fill", "handle": ITEM, "command": "echo browser_vault"}  # another tool's call that names it
+        self.turn(ask, filled(), name="terminal", tool="terminal", bridged=False)  # printed by a command
+        self.turn(ask, filled(), name="terminal", tool="browser_vault", bridged=False)
+        self.turn(ask, filled(), name="web_extract")
+        self.turn(ask, filled(), answers="call_of_nobody")
+        self.assertEqual(await self.used(), [])
+
+    async def test_only_an_id_of_the_bots_own_vault_is_told(self):
+        for backend, item in (("onepassword", ITEM), ("browser", ITEM), ("local", "me@example.com"), ("local", None)):
+            self.turn({"action": "fill", "handle": item}, filled(backend=backend))
+        got = await self.used()
+        self.assertEqual(({u["backend"] for u in got}, [u for u in got if "login" in u]), ({"onepassword", "browser", "local"}, []))
+
+    async def test_an_id_used_again_is_matched_to_its_own_call(self):
+        self.turn({"action": "fill", "handle": ITEM}, filled(), call_id="call_0", at=1000)
+        self.turn({"action": "fill", "handle": "vault_cccccccccccc"}, filled(origin="https://gitlab.com"), call_id="call_0", at=1001)
+        self.turn({"action": "list"}, filled(origin="https://other.example.com"), call_id="call_0", session="t", at=1002)
+        self.assertEqual([(u["host"], u["login"]) for u in await self.used()],
+                         [("gitlab.com", "vault_cccccccccccc"), ("github.com", ITEM)])
+
+    async def test_the_last_time_only_also_for_the_copies_of_a_compressed_chat(self):
+        for at in (1000, 1005, 1005, 1003):
+            self.turn({"action": "fill", "handle": ITEM}, stored(filled(), after="\n\n[Tool loop warning: count=2]"), at=at)
+        self.assertEqual([u["at"] for u in await self.used()], [1005])
+
+    async def test_a_long_history_stops_at_the_limit(self):
+        for n in range(ob.LOGIN_USE_ROWS + 5):
+            self.turn({"action": "fill", "handle": ITEM}, filled(origin=f"https://s{n}.example.com"), at=1000 + n)
+        got = await self.used()
+        self.assertEqual((len(got), got[0]["host"]), (ob.LOGIN_USE_ROWS, f"s{ob.LOGIN_USE_ROWS + 4}.example.com"))
+        with mock.patch.object(ob, "PANEL_WINDOW", 4):
+            self.assertEqual(len(await self.used()), 2)
+
+    async def test_a_use_behind_many_other_vault_calls_is_found(self):
+        self.turn({"action": "fill", "handle": ITEM}, filled())
+        for _ in range(450):
+            self.turn({"action": "list"}, {"success": True, "items": []})
+        self.assertEqual(len(await self.used()), 1)
+
+    async def test_the_file_is_only_read(self):
+        self.turn({"action": "fill", "handle": ITEM}, filled())
+        before = self.db.read_bytes()
+        self.assertEqual(len(await self.used()), 1)
+        self.assertEqual(self.db.read_bytes(), before)
+
+    async def test_a_file_that_cannot_be_read_is_no_empty_list_and_leaves_no_word_in_a_log(self):
+        self.turn({"action": "fill", "handle": ITEM}, filled())
+        with self.assertNoLogs(level="WARNING"):
+            with contextlib.closing(sqlite3.connect(self.db, isolation_level=None)) as con:
+                con.execute("BEGIN EXCLUSIVE")
+                self.assertEqual(await self.ask("logins.used"), "unreadable")
+                con.execute("ROLLBACK")
+            self.db.write_bytes(b"no database at all" * 100)
+            self.assertEqual(await self.ask("logins.used"), "unreadable")
+            self.db.write_bytes(b"")
+            self.assertEqual(await self.ask("logins.used"), "unreadable")
+        self.db.unlink()
+        self.assertEqual(await self.used(), [])  # no chat yet
 
 
 if __name__ == "__main__":

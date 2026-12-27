@@ -795,6 +795,7 @@ const restartTimers = new Set();
 let asked;
 /** The next secure answers fail with this code, as the bridge says it. */
 let secureFail = null;
+let secureWay = null;
 let threadHistory = new Map(); // thread id -> its messages (as thread.open returns them)
 let herHistory = new Map(); // oh-my-her separate companion session id -> its KakaoTalk messages
 let prStates = new Map(); // "<owner>/<repo>#<n>" -> {state, checks, head?} (what `gh` would say; mock.prs)
@@ -1297,7 +1298,7 @@ let mockMemoryLineage = {};
 let mockNamedBoards = {};
 let mockDisplays = {};
 let cloudState = null;
-let vaults = {}; // logins.*, managers.*: bot -> {rows, others, managers, browser, off, fail: {op: code}, wait}
+let vaults = {}; // logins.*, managers.*: bot -> {rows, uses, others, managers, browser, off, fail: {op: code}, wait}
 let connections = null; // connections.status: bot -> source -> {why, rows, ago, hang}
 let mcpLiveState = null;
 let mockRooms = new Map();
@@ -1432,6 +1433,7 @@ function reset() {
   pending = new Map();
   asked = new Map();
   secureFail = null;
+  secureWay = null;
   noBotChat = new Set();
   manual = new Set();
   steerMode = new Map();
@@ -2366,7 +2368,10 @@ const OPS = {
     if (turns[b.name]) endTurn(b.name, "interrupted", { drop: true });
     return {};
   },
-  "secure.ready": () => ({}),
+  "secure.ready": () => {
+    if (secureWay) throw new OpError(`way_${secureWay}`, "What is typed here could be read on its way to the computer.");
+    return {};
+  },
   "secure.respond": (p) => {
     const b = needBot(p);
     const id = needStr(p, "request_id");
@@ -2379,6 +2384,11 @@ const OPS = {
     say(b.name, p.decline ? "Okay, I will leave it." : "Thanks, I have what I need.");
     endTurn(b.name, "done");
     return { status: p.decline ? "declined" : "taken" };
+  },
+  /** From now on a phone is told only that a bot waits, as the bridge does on a way others can read. */
+  "mock.secure_way": (p) => {
+    secureWay = p.way ?? null;
+    return {};
   },
   "mock.secure_fail": (p) => {
     secureFail = p.code ?? null;
@@ -2666,6 +2676,12 @@ const OPS = {
     const n = v.rows.length;
     v.rows = v.rows.filter((r) => r.id !== p.login);
     return { removed: v.rows.length < n };
+  },
+  "logins.used": async (p) => {
+    const v = vaultOf(needBotAny(p).name); // read from a file, so also while the bot is off
+    if (v.slowUse) await new Promise((r) => setTimeout(r, v.slowUse));
+    if (v.fail?.["logins.used"]) throw new OpError(v.fail["logins.used"], "It failed.");
+    return { rows: structuredClone(v.uses ?? []) };
   },
   "managers.set": (p) => {
     const m = vault(p, "managers.set").managers.find((x) => x.id === p.name);
@@ -5185,7 +5201,8 @@ function raiseSecure(bot, card, timeout) {
   const request_id = nextId("secure");
   const kind = card.kind ?? "vault.save_login";
   pending.set(request_id, { bot, kind: "secure", secure: kind, timer: expireLater(bot, request_id, timeout) });
-  ev(bot, "secure.request", { request_id, kind, ...SECURE[kind], ...card });
+  if (secureWay || card.waiting) ev(bot, "secure.waiting", { request_id, kind, left_s: card.left_s ?? SECURE[kind].left_s });
+  else ev(bot, "secure.request", { request_id, kind, ...SECURE[kind], ...card });
   return request_id;
 }
 

@@ -399,7 +399,7 @@ def bound_child_node(
             children = dag_run.bound_children(ledger["children"], run).get(node_id, [])
             if (not attempts or not bound_child or bound_child.get("stop") is not None
                     or attempts[-1].get("lane") == "parent"
-                    or dag_run.attempt_child(attempts[-1], children) is not bound_child):
+                    or dag_run.attempt_child(attempts[-1], children, dag_run.is_verification(node)) is not bound_child):
                 return None
         # Its report is its own attempt's: one given up must not write the report of the attempt after it.
         return record, {**node, "attempts": attempts[:binding.get("attempt")]}, owner, False

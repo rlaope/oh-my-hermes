@@ -528,9 +528,12 @@ def verify_observed_criteria(
         cid = str(item["id"])
         wanted_check = normalize_check_id(item["check"])
         path = receipt_path(omh_home, dispatch, run_id, node_id, cid)
-        if _receipt_absent(path):  # up to 7.0.0 the nodes of a run shared one file per criterion
-            path = path.with_name(f"{cid}.json")
-        receipt = read_observed_receipt(path)
+        shared = path.with_name(f"{cid}.json")  # up to 7.0.0 one file for all nodes of a run; such an OMH may still write it
+        receipt, old = read_observed_receipt(path), read_observed_receipt(shared)
+        if _receipt_absent(path):
+            path, receipt = shared, old
+        elif receipt and old:  # whoever wrote it last there may have written over a failure of this node
+            receipt = max(old, receipt, key=lambda item: (str(item.get("observed_at")), item["status"] != "passed"))
         if receipt is None:
             reused = record.get("kanban_dispatch") and _receipt_absent(path) and _matching_lifecycle_receipt(
                 omh_home,

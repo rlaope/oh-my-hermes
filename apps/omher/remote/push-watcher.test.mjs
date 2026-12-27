@@ -58,7 +58,7 @@ it("restores only active threads, including when there is no main chat, with no 
     { thread: "idle" }, { thread: "stream", running: true }, { thread: "waiting", needs: true },
     { thread: "waiting", running: true }, { thread: "", needs: true }, { thread: "bad", needs: "false" },
   ] });
-  expect(w.sockets[0].headers["X-Omher-Client"]).toBe("phone");
+  expect(w.sockets[0].headers).toEqual({ "X-Omher-Client": "phone", "X-Omher-Push": "1" });
   expect(w.calls.find(q => q.op === "chat.open")?.existing_only).toBe(true);
   expect(w.calls.find(q => q.op === "thread.list")?.watch_only).toBe(true);
   expect(w.opened()).toEqual(["waiting", "stream"]);

@@ -364,6 +364,25 @@ function directLoopback(req) {
   return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
 }
 
+/**
+ * The way a phone came in, for what may be typed on it (rule 121): `tailscale` and `local` end the encryption on this
+ * computer. Behind Cloudflare it ends at Cloudflare, which can read what passes. `unknown`: any other address or proxy.
+ * It goes by the server's own settings first; a phone can only make its own way look worse.
+ */
+export function wayIn(req, origin, access) {
+  if (Object.keys(req.headers).some((k) => k.startsWith("cf-") || k === "cdn-loop")) return "cloudflare";
+  const way = setUpWay(origin, access);
+  return way === "local" && !directLoopback(req) ? "unknown" : way;
+}
+
+/** The way by the server's settings alone: the best a phone that opens this address can have. */
+export function setUpWay(origin, access) {
+  if (access) return "cloudflare";
+  const at = new URL(origin);
+  if (at.protocol === "https:" && at.hostname.endsWith(".ts.net")) return "tailscale";
+  return ["127.0.0.1", "localhost", "[::1]"].includes(at.hostname) ? "local" : "unknown";
+}
+
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
@@ -404,9 +423,12 @@ export async function startServer({ port = 0, dist, origin, phoneToken, hostToke
   const relay = createRelay({ phoneToken, hostToken, origins: [origin], buildId, trustCfHeader: trustCf, log, limiter });
   const findBridge = bridgeOf ?? (() => relay.invokeAsServer("bridge_url"));
   const effectiveStateDir = stateDir || process.env.OMHER_STATE_DIR || path.join(os.homedir(), ".omher", "remote");
-  const push = createPushService({ stateDir: effectiveStateDir, log, ...(pushOpts || {}) });
+  const push = createPushService({
+    stateDir: effectiveStateDir, log, takesLogins: ["tailscale", "local"].includes(setUpWay(origin, access)), phoneHere: () => phonePages.size > 0, ...(pushOpts || {}),
+  });
   const pushWatcher = watchPush ? startPushWatcher({ push, findBridge, log }) : null;
   const sockets = new Set();
+  const phonePages = new Set(); // the sockets that carry a phone page to the bridge
   const MAX_PUSH_BODY_BYTES = 64 * 1024;
   const readJsonBody = (req) => new Promise((resolve, reject) => {
     const chunks = [];
@@ -702,6 +724,12 @@ export async function startServer({ port = 0, dist, origin, phoneToken, hostToke
     upstream.on("close", () => sock.destroy());
     upstream.on("connect", () => {
       if (!socketLive(sock)) { upstream.destroy(); return; }
+      phonePages.add(sock);
+      // a page that was killed ends its connection with no goodbye; Node keeps such a socket half open, and the bridge
+      // would count the phone as here until its next ping. `end`, not `destroy`: what the page sent last still arrives
+      const gone = () => { phonePages.delete(sock); upstream.end(); };
+      sock.on("end", gone);
+      sock.on("close", gone);
       const lines = [`GET ${target.pathname}${target.search} HTTP/1.1`, `Host: ${target.host}`];
       for (let i = 0; i < req.rawHeaders.length; i += 2) {
         const name = req.rawHeaders[i];
@@ -713,6 +741,7 @@ export async function startServer({ port = 0, dist, origin, phoneToken, hostToke
       }
       // Always tag bridge sockets proxied by the remote web server so the local bridge refuses phone-blocked ops.
       lines.push("X-Omher-Client: phone");
+      lines.push(`X-Omher-Way: ${wayIn(req, origin, access)}`);
       upstream.write(lines.join("\r\n") + "\r\n\r\n");
       // One-time local phone owner-scope metadata, when the page asks for it.
       const ownerScope = typeof connection?.draftScope === "string" ? connection.draftScope : null;

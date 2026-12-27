@@ -321,6 +321,30 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         self.assertEqual(call(action="settle", run="old", node="verify", outcome="accepted")["status"], "ok")
         self.assertIsNone(self._complete())
 
+    def test_the_later_of_two_releases_receipts_counts(self) -> None:
+        """Mutation: read the shared file only without the node's own: a failure an older OMH saw afterwards is accepted."""
+        (self.repo / "test_fixture.py").write_text(PASSING, encoding="utf-8")
+        self._define_observed(run="old", prose=False)
+        handoff(self.home, "old", "build")
+        call(action="settle", run="old", node="build", outcome="accepted")
+        self.assertTrue(self._run_evidence("python -m unittest test_fixture")["all_pass"])
+        own, = (self.home.omh / "runtime" / kanban_dag_evidence.EVIDENCE_STORE_DIR).glob("*/old/*.json")
+        receipt = json.loads(own.read_text(encoding="utf-8"))
+        handoff(self.home, "old", "verify", text=f"CRITERION suite #{self._token('old')}: met - ran it")
+        for changes, reason in (
+                ({"observed_at": "2999-01-01T00:00:00+00:00"}, "criteria_evidence_failed"),
+                ({}, "criteria_evidence_failed"),  # in the same second: nobody knows which came first
+                # Another node's later result, good or bad, took the place of whatever stood there for this one.
+                ({"observed_at": "2999-01-01T00:00:00+00:00", "node": "another"}, "criteria_evidence_stale"),
+                ({"observed_at": "2999-01-01T00:00:00+00:00", "node": "another", "status": "passed"}, "criteria_evidence_stale"),
+                ({"observed_at": "2000-01-01T00:00:00+00:00"}, None)):
+            with self.subTest(changes=changes):
+                own.with_name("suite.json").write_text(json.dumps({**receipt, "status": "failed", **changes}), encoding="utf-8")
+                record = dag_run.read_run(dag_run.record_path(self.home.omh, PARENT, "old"))
+                verdict = kanban_dag_evidence.verify_observed_criteria(
+                    record, next(item for item in record["nodes"] if item["id"] == "verify"), omh_home=self.home.omh, workspace=self.repo)
+                self.assertEqual(verdict[0], reason or "", verdict)
+
     def test_prose_only_criteria_remain_supported_for_subjective_work(self) -> None:
         res = call(
             action="define",
