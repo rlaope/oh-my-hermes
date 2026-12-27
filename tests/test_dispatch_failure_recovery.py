@@ -41,7 +41,7 @@ from omh.coding.dispatch_failure_recovery import (  # noqa: E402
     build_repair_card,
     classify_failure_kind,
     credential_hidden_by_fence,
-    clear_auth_failure_signal,
+    clear_owner_signals,
     last_auth_failure_signal,
     parse_on_failure,
     prompt_recovery_choice,
@@ -234,7 +234,7 @@ class AuthFailureSignalTests(unittest.TestCase):
             record_auth_failure_signal(
                 paths, "claude-code", run_ref="r", unit_id="u", pattern_label="b"
             )
-            clear_auth_failure_signal(paths, "codex")
+            clear_owner_signals(paths, "codex")
             self.assertEqual(last_auth_failure_signal(paths, "codex"), {})
             self.assertEqual(last_auth_failure_signal(paths, "claude-code")["pattern_label"], "b")
 
@@ -242,7 +242,7 @@ class AuthFailureSignalTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths = self._paths(tmp)
             self.assertEqual(last_auth_failure_signal(paths, "codex"), {})
-            clear_auth_failure_signal(paths, "codex")
+            clear_owner_signals(paths, "codex")
             self.assertFalse(paths.executor_auth_failure_signals_path.exists())
 
     def test_stale_signal_does_not_cool_down_and_fresh_one_does(self) -> None:

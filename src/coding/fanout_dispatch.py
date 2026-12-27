@@ -97,7 +97,7 @@ from .dispatch_failure_recovery import (
     credential_hidden_by_fence,
     build_repair_card,
     classify_failure_kind,
-    clear_auth_failure_signal,
+    clear_owner_signals,
     prompt_recovery_choice,
     record_auth_failure_signal,
     recovery_candidates,
@@ -6421,8 +6421,7 @@ def _dispatch_unit(
         # A successful dispatch to this executor is the freshest evidence the
         # provider is serving it again; a stale limit or auth signal must not
         # keep down-ranking (or vetoing) the executor forever.
-        _clear_limit_signal(paths, owner)
-        clear_auth_failure_signal(paths, owner)
+        clear_owner_signals(paths, owner)
     summary = f"unit {unit_id} exit {exit_code} after {duration_seconds}s"
     if failure_kind == FAILURE_KIND_AUTH_SHAPED:
         summary = f"auth-shaped failure ({auth_label}); {summary}"
@@ -7858,20 +7857,4 @@ def _record_limit_signal(
         # An advisory that cannot be written must never abort the dispatch —
         # losing the whole summary over a lock timeout would be worse than
         # missing one ranking hint.
-        pass
-
-
-def _clear_limit_signal(paths: OmhPaths, owner: str) -> None:
-    if not paths.executor_limit_signals_path.exists():
-        return
-
-    def _update(state: dict[str, Any]) -> dict[str, Any]:
-        profiles = state.get("profiles")
-        if isinstance(profiles, dict):
-            profiles.pop(owner, None)
-        return state
-
-    try:
-        locked_json_update(paths.executor_limit_signals_path, _update, private=True, hint=True)
-    except (OSError, TimeoutError):
         pass

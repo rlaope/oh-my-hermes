@@ -272,10 +272,8 @@ def record_auth_failure_signal(
         pass
 
 
-def clear_auth_failure_signal(paths: OmhPaths, owner: str) -> None:
-    """Drop one owner's auth-failure signal; a later exit-0 is fresher evidence."""
-    if not paths.executor_auth_failure_signals_path.exists():
-        return
+def clear_owner_signals(paths: OmhPaths, owner: str) -> None:
+    """Drop one owner's usage-limit and auth-failure signals; a later exit-0 is fresher evidence."""
 
     def _update(state: dict[str, Any]) -> dict[str, Any]:
         profiles = state.get("profiles")
@@ -283,10 +281,12 @@ def clear_auth_failure_signal(paths: OmhPaths, owner: str) -> None:
             profiles.pop(owner, None)
         return state
 
-    try:
-        locked_json_update(paths.executor_auth_failure_signals_path, _update, private=True, hint=True)
-    except (OSError, TimeoutError):
-        pass
+    for path in (paths.executor_limit_signals_path, paths.executor_auth_failure_signals_path):
+        try:
+            if path.exists():
+                locked_json_update(path, _update, private=True, hint=True)
+        except OSError:
+            pass
 
 
 def last_auth_failure_signal(paths: OmhPaths, owner: str) -> dict[str, Any]:

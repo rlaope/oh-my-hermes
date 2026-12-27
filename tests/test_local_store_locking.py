@@ -119,10 +119,9 @@ class LocalStoreLockingTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "signals.json"
             paths = SimpleNamespace(executor_auth_failure_signals_path=path, executor_limit_signals_path=path)
-            for record, clear in ((recovery.record_auth_failure_signal, recovery.clear_auth_failure_signal),
-                                  (dispatch._record_limit_signal, dispatch._clear_limit_signal)):
+            for record in (recovery.record_auth_failure_signal, dispatch._record_limit_signal):
                 path.write_text("{,}", encoding="utf-8")
-                clear(paths, "codex")
+                recovery.clear_owner_signals(paths, "codex")
                 path.write_text("{,}", encoding="utf-8")
                 record(paths, "codex", run_ref="r", unit_id="u", pattern_label="p")
                 self.assertEqual(list(read_json_object(path)["profiles"]), ["codex"])
