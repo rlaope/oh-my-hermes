@@ -115,10 +115,12 @@ def _way_in(names: str) -> re.Pattern[str]:
 
 
 # What lets in people whose ids OMH does not count: any list in config.yaml, a policy, a role. The second also knows groups, bots, peers and a
-# relay: they say nothing about a DM, but may file a card. The names are those Hermes reads; a list of channels or rooms only narrows there.
+# relay: they say nothing about a DM, but may file a card. The names are those Hermes reads; a list of channels or rooms only narrows there,
+# except on Discord while DISCORD_ALLOWED_USERS is empty (`_is_allowed_user`): then whoever writes in such a channel is let in.
 _DM_WAY_IN = _way_in(r"(?<!group)(?<!group_)(?:allow_?from|allow_all_users|allowed_users|allowed_roles|dm_policy)")
 _ANY_WAY_IN = _way_in(r"allow_?from|allow_all(?:_users)?|allow_bots|allowed_(?:users|roles|groups)|(?<!matrix_)allowed_rooms|group_allowed(?:_chats)?"
                       r"|(?:dm|group)_?policy|trusted_(?:peers|signers)|relay_url")
+_CHANNEL_WAY_IN = _way_in("(?<!slack_)(?<!mattermost_)allowed_channels")
 _QUOTED = re.compile(r"""(["'])((?:\\.|(?!\1).)*)\1\s*(?:#.*)?""")
 
 
@@ -346,13 +348,17 @@ class HermesAuthorization:
         if dotenv is None or None in ways:
             return False
         platforms = {*ALLOWLIST_ENV, ""}  # "" holds what the global list says of no platform OMH knows
-        for name, value in (*(os.environ if self._environ is None else self._environ).items(), *dotenv.items()):
+        settings = (*(os.environ if self._environ is None else self._environ).items(), *dotenv.items())
+        listed = [_split(value) for name, value in settings if name == ALLOWLIST_ENV["discord"]]
+        for name, value in settings:
             if name.endswith("_ALLOWED_USERS") and not name.endswith("_GROUP_ALLOWED_USERS"):
                 platforms.add(name.removesuffix("_ALLOWED_USERS").lower())
             else:
                 ways.append(f"{name}: {json.dumps(value.strip())}")
         for folder in (self._home / "platforms" / "pairing", self._home / "pairing"):
             platforms.update(path.name.removesuffix("-approved.json") for path in folder.glob("*-approved.json"))
+        if (not listed or [] in listed) and _CHANNEL_WAY_IN.search("\n".join(ways)):
+            return False
         return not _ANY_WAY_IN.search("\n".join(ways)) and all(
             found.state == AUTH_CLOSED and len(found.people) <= 1 for found in map(self.authorized, platforms - {"gateway"}))
 

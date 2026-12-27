@@ -469,6 +469,14 @@ class AuthorizedSetTests(_Messenger):
                 self.assertFalse(self.alone(owner, f"model: x\n{config}\n"))
         self.assertFalse(self.alone(owner, '{"platforms": {"telegram": {"allow_from": ["7"]}}}', name="gateway.json"))
 
+    def test_a_list_of_channels_lets_people_in_where_discord_lists_nobody(self) -> None:
+        for name, env, config in (("nobody", {}, ""), ("an empty list", {"DISCORD_ALLOWED_USERS": ""}, ""), ("only for every platform", {"GATEWAY_ALLOWED_USERS": DISCORD_OWNER}, "")):
+            with self.subTest(name=name):
+                self.assertFalse(self.alone({**env, "DISCORD_ALLOWED_CHANNELS": "1"}, config))
+                self.assertFalse(self.alone(env, "discord:\n  allowed_channels: [1]\n"))
+                self.assertTrue(self.alone({**env, "DISCORD_ALLOWED_CHANNELS": "", "SLACK_ALLOWED_CHANNELS": "C1", "MATTERMOST_ALLOWED_CHANNELS": "c"}, "discord:\n  allowed_channels: ''\n"))
+        self.assertFalse(self.alone({"DISCORD_ALLOWED_CHANNELS": "1"}, pairing={"discord": DISCORD_OWNER}), "Hermes asks for the list, not for a pairing")
+
     def test_a_way_in_that_is_shut_or_only_narrows_leaves_the_worker_the_owners_memory(self) -> None:
         env = {"DISCORD_ALLOWED_USERS": DISCORD_OWNER, "DISCORD_ALLOWED_CHANNELS": "1", "MATRIX_ALLOWED_ROOMS": "!r:example.org", "TELEGRAM_ALLOWED_CHATS": "-1", "WHATSAPP_DM_POLICY": "pairing",
                "WHATSAPP_GROUP_POLICY": "disabled", "SLACK_ALLOW_BOTS": "none", "TELEGRAM_ALLOW_ALL_USERS": "false", "DISCORD_ALLOWED_ROLES": "[]"}
