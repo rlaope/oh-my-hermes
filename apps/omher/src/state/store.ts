@@ -952,6 +952,10 @@ export interface AppState {
   /** The bot list has come back from the bridge at least once (`bots.list`); until then an empty `bots` says nothing. */
   botsRead: boolean;
   selectedBot: string | null;
+  /** The removed computer whose bot's chat was open: Home (a phone's list) says why it closed. null = none. */
+  computerGone: string | null;
+  /** The open chat came up without the person asking for it, maybe while they typed in another: its box takes no focus. */
+  uninvited: boolean;
   chats: Record<string, Chat>;
   unread: Record<string, number>;
   elsewhere: Record<string, Away[]>;
@@ -1292,6 +1296,8 @@ export function initialState(): AppState {
     bots: [],
     botsRead: false,
     selectedBot: null,
+    computerGone: null,
+    uninvited: false,
     chats: {},
     unread: {},
     elsewhere: {},
@@ -2108,7 +2114,7 @@ export type Action =
   | { type: "ui.tasks" }
   | { type: "ui.threads" }
   | { type: "ui.space"; id: string }
-  | { type: "ui.home" }
+  | { type: "ui.home"; computerGone?: string }
   | { type: "ui.workspace" }
   | { type: "ui.rooms"; roomId?: string | null; create?: boolean; fromKanban?: boolean }
   | { type: "ui.lang"; lang: Lang }
@@ -2155,7 +2161,7 @@ export type Action =
   /** A thread was archived: its row, its chat and the asks in it go. */
   | { type: "thread.gone"; bot: string; thread: string }
   /** Show a thread of `bot` in the main column (null: the bot's main chat). */
-  | { type: "ui.thread"; bot: string; thread: string | null }
+  | { type: "ui.thread"; bot: string; thread: string | null; uninvited?: boolean }
   /** A link line or a route card under the main-chat answer `message` of `bot` (once per id). */
   | { type: "thread.note"; bot: string; message: string; item: ThreadLinkItem | ThreadRouteItem }
   /** A thread the bot opened: its task's turn is on its way (`pendingTurn` = `id`), so a message typed there waits. */
@@ -3073,20 +3079,25 @@ function reduceAction(state: AppState, a: Action): AppState {
       return {
         ...state,
         selectedBot: a.bot,
+        computerGone: a.keepView ? state.computerGone : null,
+        uninvited: false,
         unread: shown ? { ...state.unread, [a.bot]: 0 } : state.unread,
         ui: { ...state.ui, view, thread: null, kanbanBoard },
       };
     }
     case "her.session":
       return state.herSession[a.bot] === a.session ? state : { ...state, herSession: { ...state.herSession, [a.bot]: a.session } };
-    case "ui.thread":
+    case "ui.thread": {
+      const kanbanBoard = !!a.uninvited && state.ui.kanbanBoard; // a board the person has open stays over it
       return {
         ...state,
         selectedBot: a.bot,
+        uninvited: !!a.uninvited,
         // the chat opened is read: the thread's own key (`fold:<bot>:<thread>`, in the Dock count), or the main chat
-        unread: { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
-        ui: { ...state.ui, view: "chat", thread: a.thread, kanbanBoard: false },
+        unread: kanbanBoard ? state.unread : { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
+        ui: { ...state.ui, view: "chat", thread: a.thread, kanbanBoard },
       };
+    }
     case "threads": {
       const had = new Map((state.threads[a.bot] ?? []).map((r) => [r.thread, r]));
       let chats = state.chats;
@@ -3568,7 +3579,7 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "ui.workspace":
       return backInChat({ ...state, ui: { ...state.ui, view: "chat" } });
     case "ui.home":
-      return { ...state, ui: { ...state.ui, view: "home", panelOpen: false, panelMax: false } };
+      return { ...state, computerGone: a.computerGone ?? null, ui: { ...state.ui, view: "home", panelOpen: false, panelMax: false } };
     case "ui.settings":
       return { ...state, ui: { ...state.ui, view: "settings", back: backOf(state.ui), settingsPage: a.page ?? state.ui.settingsPage } };
     case "ui.closeSettings":
@@ -4459,7 +4470,8 @@ export interface Actions {
   folderApprove(bot: string, session: string, requestId: string, choice: ApprovalChoice, include?: number[]): Promise<void>;
   folderClarify(bot: string, session: string, requestId: string, answer: string | ClarifyAnswers): Promise<void>;
   /** Re-read bots.list (names, status, picture revisions). */
-  reloadBots(): Promise<void>;
+  /** Reads the bot list again. `removed`: a computer that was taken out of omher (its peer id). */
+  reloadBots(removed?: string): Promise<void>;
   renameBot(bot: string, name: string): Promise<void>;
   setAvatar(bot: string, data: string | null): Promise<void>;
   botInfo(bot: string): Promise<BotInfo>;
@@ -5624,7 +5636,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // the open chat always has its row: a bot opened from Needs you, an @mention or Settings joins the list
     if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
     dispatch({ type: "select", bot, keepView, restoring });
-    markWatchSeen(bot);
+    if (!keepView) markWatchSeen(bot); // behind another page nobody has seen it: its unread stays
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
     if (threadJob) jobs.push(threadJob);
     else if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
@@ -5632,21 +5644,29 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     await Promise.all(jobs);
   };
 
-  const reloadBots = async () => {
+  /** `bots` and the open bot when it lives on a computer the bridge does not know yet (it restarted, omher attaches the
+   *  computer again): offline, as with a dropped link, so its chat and the words being typed stay where they are. With
+   *  another bot of that computer in the list it is known, and the open one was deleted. */
+  const withOpen = (bots: Bot[], removed?: string): Bot[] => {
+    const open = state.bots.find((b) => b.name === state.selectedBot);
+    return open?.host && open.host.peer !== removed && !bots.some((b) => b.host?.peer === open.host!.peer)
+      ? [...bots, { ...open, status: "offline", running: false }] : bots;
+  };
+
+  const reloadBots = async (removed?: string) => {
     try {
       const before = new Set(state.bots.map((b) => b.name));
       const was = new Map(state.bots.map((b) => [b.name, b.status]));
       const r = await bridge.request("bots.list", {});
+      const from = state.bots.find((b) => b.name === state.selectedBot)?.host;
       const firstBots = !state.botsRead;
-      dispatch({ type: "bots", bots: r.bots });
+      dispatch({ type: "bots", bots: withOpen(r.bots, removed) });
       const saved = firstBots && !opts.startAtHome ? opts.resume?.() : null;
       const back = saved ? forBots(saved, r.bots.map((b) => b.name)) : null;
       ensureRoster(back?.bot ?? null);
-      // the open bot is gone (its computer was removed), or none was picked yet (first bots.list failed or was empty):
-      // the first listed bot takes its place. A chat or thread moves to the new bot's chat; any other view stays.
-      const picked = selectMissingBot(firstBots, back?.bot ?? null);
+      const picked = selectMissingBot(firstBots, back?.bot ?? null, from && from.peer === removed ? from.label : undefined);
       // a reconnect whose bots.list failed left chats unread (stale): read them now, so their held rows go out
-      const names = new Set(state.bots.map((b) => b.name));
+      const names = new Set(r.bots.map((b) => b.name));
       // a computer attached since, or whose link just went down (rule 45): its bots' platforms now, not at the next
       // minute's poll
       if (state.bots.some((b) => b.host && (!before.has(b.name) || (b.status === "offline" && was.get(b.name) !== "offline"))))
@@ -5681,7 +5701,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
   };
 
-  function selectMissingBot(firstBots: boolean, resumeBot: string | null = null): { bot: string; job: Promise<void> } | null {
+  /** No bot is selected yet (the first bots.list failed or was empty), or the open one is gone: the first listed bot takes
+   *  its place. An open chat of a gone bot closes to Home, never to that bot's chat, which would take the words being
+   *  typed; any other view, and an open board, stays. `removed` is the computer it was on, when that was removed. */
+  function selectMissingBot(firstBots: boolean, resumeBot: string | null = null, removed?: string): { bot: string; job: Promise<void> } | null {
     const cur = state.selectedBot;
     if (cur && state.bots.some((b) => b.name === cur)) return null;
     if (!cur && opts.startAtHome) return null;
@@ -5691,7 +5714,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       listed[0] ??
       state.bots.find((b) => b.is_default)?.name ??
       state.bots[0]?.name;
-    if (!next) return null;
+    if (!next) return null; // an empty list is a read that failed for a moment, not a bot that is gone
+    if (cur && state.ui.view === "chat" && !state.ui.kanbanBoard) dispatch({ type: "ui.home", computerGone: removed });
+    if (cur && phonePage()) return null; // a phone's list has no bot selected behind it
     return {
       bot: next,
       job: selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard),
@@ -5707,10 +5732,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       : null;
     let firstBots = false;
     let back: ReturnType<typeof forBots> | null = null;
+    let names: Set<string>; // not a bot kept by `withOpen`: the bridge cannot read its chat yet
     try {
       const r = await bridge.request("bots.list", {});
       firstBots = !state.botsRead;
-      dispatch({ type: "bots", bots: r.bots });
+      names = new Set(r.bots.map((b) => b.name));
+      dispatch({ type: "bots", bots: withOpen(r.bots) });
       const saved = firstBots && !opts.startAtHome ? opts.resume?.() : null;
       back = saved ? forBots(saved, r.bots.map((b) => b.name)) : null;
       ensureRoster(back?.bot ?? null);
@@ -5718,7 +5745,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return fail(e);
     }
     const picked = selectMissingBot(firstBots, back?.bot ?? null);
-    const names = new Set(state.bots.map((b) => b.name));
     const loaded = Object.entries(state.chats).filter(([n, c]) => c.loaded && names.has(n)).map(([n]) => n);
     const firstSidebarOpens = firstBots
       ? selectSidebarBots(state)
@@ -5727,7 +5753,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       : [];
     const threaded = new Set(Object.keys(state.threads).filter((n) => names.has(n)));
     for (const b of selectSidebarBots(state)) {
-      if (online(b) || b.name === state.selectedBot) threaded.add(b.name);
+      if (online(b)) threaded.add(b.name);
     }
     if (state.selectedBot && names.has(state.selectedBot)) threaded.add(state.selectedBot);
     if (picked && threadsInFlight.has(picked.bot) && !loadedThreads(picked.bot).length) threaded.delete(picked.bot);
@@ -5976,7 +6002,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // still on screen. A busy thread shares the open above; a removed one returns to main.
       if (selected && !state.chats[threadKey(bot, selected)]?.loaded) {
         if (liveThreads.has(threadKey(bot, selected))) await openOnce(bot, selected);
-        else dispatch({ type: "ui.thread", bot, thread: null });
+        else openThreadLost(bot, selected);
       }
     } catch {
       /* an offline bot, or a bridge without threads: the rows held stay (none when there were none) */
@@ -6016,6 +6042,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
     const temp = `pending-${key}`;
     const from = { bot: state.selectedBot, view: state.ui.view, thread: state.ui.thread };
+    // what the person typed on the pending chat goes on in `to`, after anything already typed there
+    const moveTyped = (to: string) => {
+      const typed = getDraft(threadKey(bot, temp));
+      if (!typed) return;
+      setDraft(to, [getDraft(to), typed].filter(Boolean).join("\n"));
+      setDraft(threadKey(bot, temp), "");
+    };
     if (pending) {
       const at = now() / 1000;
       const row: ThreadRow = { thread: temp, title: title ?? "", cwd: cwd ?? "", started_at: at, running: false, needs: false, message_count: 0, pending: true, last: at };
@@ -6035,8 +6068,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         : await threadReq("thread.project", { bot, key, project_id: projectId, ...(title === undefined ? {} : { title }) });
       const { model, provider, reasoning, reasoning_wire, reasoning_levels, ...row } = r;
       const real = { ...row, cwd: row.cwd || cwd || "", ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 };
-      if (pending) dispatch({ type: "thread.swap", bot, from: temp, row: real });
-      else dispatch({ type: "thread.upsert", bot, row: real });
+      if (pending) {
+        moveTyped(threadKey(bot, row.thread)); // before the swap: the chat's box starts with its draft
+        dispatch({ type: "thread.swap", bot, from: temp, row: real });
+      } else dispatch({ type: "thread.upsert", bot, row: real });
       if (cwd || projectId !== undefined) void loadProjects(bot);
       const ck = threadRoute(bot, row.thread);
       dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
@@ -6046,8 +6081,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       fail(e);
       if (pending) {
         // back where the press came from (the chat the note lands in), then the pending row goes
-        if (state.selectedBot === bot && state.ui.thread === temp)
-          dispatch({ type: "ui.thread", bot, thread: from.bot === bot && from.view === "chat" ? from.thread : null });
+        const back = from.bot === bot && from.view === "chat" ? from.thread : null;
+        moveTyped(back ? threadKey(bot, back) : bot);
+        if (state.selectedBot === bot && state.ui.thread === temp) dispatch({ type: "ui.thread", bot, thread: back, uninvited: true });
         dispatch({ type: "thread.gone", bot, thread: temp });
       }
       threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation);
@@ -6060,6 +6096,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const newThreads = new Map<string, Promise<string | null>>();
   // A thread action that failed says so where the person acted: the open chat of that bot (its main chat or the open
   // thread); from anywhere else the bot's chat opens with the line, since the sidebar + gives no room for one.
+  /** The open thread is gone and the person did not do it: the main chat takes its place without the focus, says why, and
+   *  has what they typed. */
+  const openThreadLost = (bot: string, thread: string) => {
+    const typed = getDraft(threadKey(bot, thread));
+    if (typed) setDraft(bot, [getDraft(bot), typed].filter(Boolean).join("\n"));
+    dispatch({ type: "ui.thread", bot, thread: null, uninvited: true });
+    threadNote(bot, tr("thread.goneElsewhere"));
+  };
+
   const threadNote = (bot: string, text: string, mayNavigate = true) => {
     const here = state.selectedBot === bot && state.ui.view === "chat";
     const key = here && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
@@ -6239,7 +6284,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (ev.event === "message" && ev.watch && !ev.session && ev.bot === state.selectedBot) markWatchSeen(ev.bot);
         if (ev.event === "routine.ran" || ev.event === "routines.update" || ev.event === "routine.added" || ev.event === "brief.ready")
           void loadAutomations();
-        if (ev.event === "bots.update") void reloadBots();
+        if (ev.event === "bots.update") void reloadBots(ev.removed);
         if (ev.event === "platforms.update" && !phonePage()) void loadPlatforms();
         if (ev.event === "rooms.changed" && (!ev.room_ids || ev.room_ids.length === 0)) void actions.loadRooms(ev.bot, { quiet: true });
         const tev = threadEvent(ev);
@@ -6247,6 +6292,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (tev.event === "thread.removed") {
             // removed elsewhere (another window, the bot): its held rows go with it, as for the x here
             const key = threadKey(tev.bot, tev.thread);
+            const open = state.ui.view === "chat" && state.selectedBot === tev.bot && state.ui.thread === tev.thread;
+            if (open && !goneThreads.has(key)) openThreadLost(tev.bot, tev.thread); // not this window's own x
             goneThreads.add(key);
             for (const [id, p] of held) if (p.bot === key) held.delete(id);
             dispatch({ type: "thread.gone", bot: tev.bot, thread: tev.thread });

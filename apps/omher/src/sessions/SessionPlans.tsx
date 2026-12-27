@@ -35,7 +35,7 @@ import { PanelBlobs } from "../runs/PanelBlobs";
 import { isLive, LIVE_POLL_MS } from "../runs/live";
 import { SubagentLine, waitingSubs } from "../chat/activity/Subagents";
 import { getSessions, useSessions } from "./sessions";
-import { phonePage, useServerMode } from "../app/remote";
+import { useServerMode } from "../app/remote";
 import type { SessionRec } from "./agents";
 import { termDraftKey } from "./termConv";
 import { folderName, splitPaneName, termMarkAgent } from "./agents";
@@ -687,7 +687,7 @@ export function SessionPanel({ onClose }: { onClose: () => void }) {
   // on a server (rule 47) a session of this computer has no Plans: the server cannot read its agent's records here
   const remote = useServerMode().mode === "remote";
   const rec = ss.list.find((r) => r.id === s.ui.session) ?? null;
-  if (!rec || (remote && !phonePage())) return null;
+  if (!rec || remote) return null;
   const key = getSessions().chatKey(rec.id);
   return <SessionPlans key={rec.id} rec={rec} chat={key ? s.chats[key] : undefined} onClose={onClose} />;
 }

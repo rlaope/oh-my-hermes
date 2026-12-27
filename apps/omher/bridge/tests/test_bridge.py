@@ -1690,6 +1690,27 @@ class NeedsYou(BridgeCase):
                 await asyncio.sleep(0.7)
             self.assertEqual([(e["reason"], e.get("answers")) for e in s.events if e["event"] == "prompt.expired"], [("timeout", None)])
 
+    async def test_a_timer_that_wakes_before_its_time_still_ends_the_wait(self):
+        """asyncio may wake a timer up to one clock step early (16 ms on Windows). Here the clock stands still, so it
+        never says that the time is up."""
+        for expired in (True, False):
+            with self.subTest(expired=expired):
+                async with Env() as env:
+                    env.bridge.clock = lambda: 1000.0
+                    with mock.patch.object(ob, "INTERVIEW_LEAD", 0.6):
+                        s, c = await self.interview(env, "clarify:\n  timeout: 1\n", questions=self.QUESTIONS[2:])
+                        if expired:  # the pick was there, and Hermes takes it no longer
+                            c.answers["clarify.lock"] = {"status": "expired"}
+                            await self.save(s, request_id="srq-abc123", question_id="q3", answer="the beta")
+                            self.assertEqual(self.locks(c), [])
+                        await asyncio.sleep(0.7)
+                        if not expired:  # a pick made after the hand-over: no timer is left to take it along
+                            self.assertEqual(self.locks(c), [])
+                            await self.save(s, request_id="srq-abc123", question_id="q3", answer="the beta")
+                    self.assertEqual(self.locks(c), [("q3", "the beta")])
+                    self.assertEqual([(e["reason"], e.get("answers")) for e in s.events if e["event"] == "prompt.expired"],
+                                     [("timeout", None)] if expired else [("resolved", {"q3": "the beta"})])
+
     def replay(self, c, answers, questions=None):
         """The next read of the main chat hands the ask over again, as Hermes does."""
         c.answers["session.resume"] = lambda p: {"session_id": MAIN_RUNTIME, "messages": [], "open_requests": [
@@ -7059,8 +7080,11 @@ class Peers(BridgeCase):
                 r = await s.req("peers.attach", **bad)
                 self.assertEqual(r["error"]["code"], "bad_request", bad)
             await self._attach(s, url)
+            self.assertFalse([e for e in s.events if e["event"] == "bots.update" and "removed" in e])
             r = await s.req("peers.detach", peer="mac")
             self.assertTrue(r["ok"])
+            # pages keep the open chat of a computer that is only not attached, and close a removed one's
+            await s.until(lambda ev: any(e["event"] == "bots.update" and e.get("removed") == "mac" for e in ev))
             names = [b["name"] for b in (await s.req("bots.list"))["result"]["bots"]]
             self.assertEqual([n for n in names if ":" in n], [])
             self.assertIn("kami", names)

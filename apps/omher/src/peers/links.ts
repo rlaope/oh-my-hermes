@@ -11,12 +11,25 @@ type Listener = () => void;
 let peers: PeerStatus[] = [];
 const listeners = new Set<Listener>();
 const attached = new Map<string, string>(); // peer id -> the url attached to the bridge
-const fresh = new Set<string>(); // peers the person just pressed Connect for: their bots join the sidebar list once
+/** Peers the person just pressed Connect for: their bots join the sidebar list once, and the first one's chat opens if
+ *  the person waited for it (they stayed `at` the same place and typed nothing since). */
+const fresh = new Map<string, Press>();
+type Press = { at: string; typed: boolean };
+/** Taken at the press on Connect, for `markFresh`. */
+export function pressedConnect(): Press {
+  const press = { at: place(), typed: false };
+  window.addEventListener("keydown", () => (press.typed = true), { capture: true, once: true });
+  return press;
+}
+const place = () => {
+  const { ui, selectedBot } = getStore().getState();
+  return JSON.stringify([ui.view, selectedBot, ui.thread, ui.roomId, ui.session, ui.spaceId]);
+};
 
 /** The confirm card's Connect added `id`: when its bots arrive they join the sidebar (a reattach on a later start
  *  leaves the list as the person keeps it). */
-export function markFresh(id: string): void {
-  fresh.add(id);
+export function markFresh(id: string, press: Press): void {
+  fresh.set(id, press);
   // the link may have come up before Connect returned: list its bots now
   const st = peers.find((p) => p.id === id);
   if (st?.state === "connected" && attached.has(id)) {
@@ -47,10 +60,12 @@ async function sync(st: PeerStatus) {
     attached.set(st.id, st.url);
     try {
       const r = await withBridge((b) => b.request("peers.attach", { peer: st.id, label: st.label, host: st.host, url: st.url! }));
-      if (fresh.delete(st.id)) {
+      const press = fresh.get(st.id);
+      if (press) {
+        fresh.delete(st.id);
         await getStore().actions.reloadBots();
         for (const b of r.bots) getStore().actions.listBot(b.name, true);
-        if (r.bots[0]) void getStore().actions.selectBot(r.bots[0].name);
+        if (r.bots[0] && !press.typed && press.at === place()) void getStore().actions.selectBot(r.bots[0].name);
         return;
       }
     } catch {
@@ -62,7 +77,7 @@ async function sync(st: PeerStatus) {
     attached.delete(st.id);
     await withBridge((b) => b.request("peers.detach", { peer: st.id })).catch(() => undefined);
   }
-  void getStore().actions.reloadBots();
+  void getStore().actions.reloadBots(st.state === "removed" ? st.id : undefined);
 }
 
 const removedListeners = new Set<(id: string) => void>();

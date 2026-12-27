@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "apricot-dawn",
+  "name": "Apricot Dawn",
+  "author": "omher",
+  "license": "MIT",
+  "kind": "light",
+  "colors": {
+    "foreground": "#3a2c2a",
+    "background": "#fcf4ea",
+    "cursor": "#b0402a",
+    "cursorAccent": "#fcf4ea",
+    "selectionBackground": "#ecbd9d",
+    "selectionForeground": "#2a1e1c",
+    "black": "#3a2c2a",
+    "red": "#a62c22",
+    "green": "#3a6630",
+    "yellow": "#7c5000",
+    "blue": "#2b5590",
+    "magenta": "#85396f",
+    "cyan": "#1a636a",
+    "white": "#e6d8ca",
+    "brightBlack": "#6e5c57",
+    "brightRed": "#8c1f16",
+    "brightGreen": "#2b5322",
+    "brightYellow": "#664100",
+    "brightBlue": "#1e457a",
+    "brightMagenta": "#6f2b5b",
+    "brightCyan": "#0f5158",
+    "brightWhite": "#f3e7da"
+  },
+  "background": {
+    "type": "gradient",
+    "from": "#fdf3e7",
+    "to": "#f3b99b",
+    "angle": 170,
+    "veil": 0.3
+  }
+}

@@ -119,6 +119,12 @@ def cmd_mobile_pair(args: argparse.Namespace) -> int:
 
 def cmd_mobile_unpair(args: argparse.Namespace) -> int:
     payload, code = mobile_pair.unpair(args.key, home=Path.home(), remove_all=args.all, dry_run=args.dry_run)
+    # Also when no phone is left in the file, so that a second run ends what an interrupted first one left open.
+    if code == 0 and (payload["removed"] or payload["paired"] == 0):
+        payload["connections"] = mobile_pair.end_phone_connections(
+            run=run_probe, kill=os.kill, uid=os.getuid() if hasattr(os, "getuid") else -1, own_pid=os.getpid(),
+            dry_run=args.dry_run,
+        )
     _print_payload(args, payload, format_unpair)
     return code
 
@@ -371,11 +377,39 @@ def format_unpair(payload: dict[str, Any]) -> str:
         return f"omh mobile unpair: {payload['error']['message']}"
     removed = payload["removed"]
     if not removed:
-        return f"No matching phone key is paired in {payload['authorized_keys']}; nothing changed."
-    verb = "Would remove" if payload["dry_run"] else "Removed"
-    lines = [f"{verb} {len(removed)} phone key line(s) from {payload['authorized_keys']}:"]
-    lines += [f"  line {row['line_number']}: {row['fingerprint']}" for row in removed]
+        lines = [f"No matching phone key is paired in {payload['authorized_keys']}; the file is unchanged."]
+    else:
+        verb = "Would remove" if payload["dry_run"] else "Removed"
+        lines = [f"{verb} {len(removed)} phone key line(s) from {payload['authorized_keys']}:"]
+        lines += [f"  line {row['line_number']}: {row['fingerprint']}" for row in removed]
+    connections = payload["connections"]
+    if connections is not None:
+        lines += _connection_lines(connections, dry_run=payload["dry_run"], paired=payload["paired"])
     return "\n".join(lines)
+
+
+def _connection_lines(connections: dict[str, Any], *, dry_run: bool, paired: int) -> list[str]:
+    if not connections["checked"]:
+        return ["Could not list the open SSH connections. The phone may still be connected: end its connection "
+                "yourself, or restart the computer."]
+    lines = []
+    ended = connections["ended"]
+    if ended:
+        lines.append(f"{'Would end' if dry_run else 'Ended'} {len(ended)} open phone connection(s).")
+        if paired:
+            lines.append("  SSH does not say which phone opened a connection, so this covers every phone. "
+                         "A phone that is still paired can connect again.")
+    for row in connections["still_open"]:
+        why = ("this command runs inside it; it ends when you leave" if row["reason"] == "runs_this_command"
+               else "it could not be ended")
+        lines.append(f"Still open: phone connection, process {row['pid']}, open for {row['open_for']} ({why}).")
+    if connections["others"]:
+        lines.append("These SSH connections of your account run no phone command now, so omh left them open. "
+                     "If you do not know one, end it with `kill <process>`:")
+        lines += [f"  process {row['pid']}, open for {row['open_for']}" for row in connections["others"]]
+    if not ended and not connections["still_open"]:
+        lines.append("No open phone connection was found.")
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -437,7 +471,7 @@ def _add_mobile_commands(sub) -> None:
 
     unpair = mobile_sub.add_parser(
         "unpair",
-        help="Remove a paired phone key (only lines tagged omh-mobile) from ~/.ssh/authorized_keys.",
+        help="Remove a paired phone key (only lines tagged omh-mobile) from ~/.ssh/authorized_keys and end open phone connections.",
     )
     unpair.add_argument("key", nargs="?", help="The phone's public key line or its SHA256: fingerprint.")
     unpair.add_argument("--all", action="store_true", help="Remove every line tagged omh-mobile.")

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "moonlit-ridge",
+  "name": "Moonlit Ridge",
+  "author": "omher",
+  "license": "MIT",
+  "kind": "dark",
+  "colors": {
+    "foreground": "#d9e2ec",
+    "background": "#0c1522",
+    "cursor": "#e9d9a6",
+    "cursorAccent": "#0c1522",
+    "selectionBackground": "#2c4562",
+    "selectionForeground": "#f3f7fb",
+    "black": "#1c2b3d",
+    "red": "#ee8f8a",
+    "green": "#8fcaa3",
+    "yellow": "#e2c480",
+    "blue": "#86b4ea",
+    "magenta": "#c6a2e2",
+    "cyan": "#7cc8d4",
+    "white": "#c6d1dd",
+    "brightBlack": "#8c9db2",
+    "brightRed": "#ffb0aa",
+    "brightGreen": "#b0e0bf",
+    "brightYellow": "#f3dba4",
+    "brightBlue": "#aecdf7",
+    "brightMagenta": "#dcc1f0",
+    "brightCyan": "#a6e0e8",
+    "brightWhite": "#f1f5fa"
+  },
+  "background": {
+    "type": "image",
+    "file": "scene.jpg",
+    "fit": "cover",
+    "soften": "none",
+    "veil": 0.35
+  }
+}
