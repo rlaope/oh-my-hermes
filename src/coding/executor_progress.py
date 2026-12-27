@@ -574,7 +574,6 @@ def build_safe_progress_signal(
         "progress_event_count": progress.get("event_count", 0),
         "latest_progress_event_type": progress.get("latest_progress_event_type", ""),
         "observable_activity": progress.get("observable_activity", []),
-        "test_result": progress.get("test_result", ""),
         "assistant_visible_summary": progress.get("assistant_visible_summary", ""),
         "progress_snapshot_hash": progress.get("summary_hash", ""),
         "codex_artifact_sha256": progress.get("artifact_sha256", "") if profile == "codex" else "",
@@ -898,11 +897,12 @@ def infer_progress_event_type(signal: dict[str, Any]) -> str:
     # own verdict beside it. Both are blanked only when they would end something
     # on the caller's say-so; a non-terminal word is never withheld, because
     # nothing about it needs corroborating.
-    # While the process runs, its log may report tests or a blocker, never an end. Of Codex' tests only the newest command counts.
+    # While the process runs, its log may report a blocker or that tests run, never an end. OMH reads Codex' log by
+    # words, and no word there proves how tests went: that waits for the end.
     live = process_status in _LIVE_PROCESS_STATUSES
     narrated = "" if self_reported_end_state or (live and normalized_latest in _ENDING_EVENT_TYPES) else normalized_latest
-    if live and signal.get("test_result") and narrated != "executor_blocked":
-        narrated = "" if signal["test_result"] == "none" else f"tests_{signal['test_result']}"
+    if live and signal.get("executor_profile") == "codex" and narrated in ("tests_passed", "tests_failed"):
+        narrated = "tests_started"
     verdict = "" if (self_reported_end_state or live) and progress_status in _END_STATE_PROGRESS_STATUSES else progress_status
     # Ahead of blocked and failed, because an observed cancellation explains
     # both of the shapes they would otherwise claim. A group-terminated child
@@ -1021,9 +1021,9 @@ def progress_event_normalization(event: dict[str, Any]) -> dict[str, object]:
 
 def summary_for_signal(signal: dict[str, Any], event_type: str) -> str:
     said = str(signal.get("explicit_summary", "")).strip()
-    # While the process runs, its last sentence may be older than its newest test command.
-    live = str(signal.get("process_status", "")).casefold() in _LIVE_PROCESS_STATUSES
-    if not said and not (live and event_type == f"tests_{signal.get('test_result')}") and event_type in {
+    # Beside running tests, "all tests passed" would be about an earlier run.
+    unproven = event_type == "tests_started" and signal.get("executor_profile") == "codex"
+    if not said and not unproven and event_type in {
         "repo_exploration", "diff_started", "tests_started", "tests_failed", "tests_passed",
         "executor_completed", "executor_blocked", "executor_failed",
     }:
@@ -1682,7 +1682,6 @@ _SAFE_SIGNAL_KEYS = (
     "progress_event_count",
     "latest_progress_event_type",
     "observable_activity",
-    "test_result",
     "assistant_visible_summary",
     "progress_snapshot_hash",
     "codex_artifact_sha256",
@@ -1799,8 +1798,6 @@ def _safe_progress_summary(summary: dict[str, Any] | None, *, codex_profile: boo
         "artifact_sha256": artifact_sha256,
         "artifact_byte_count": _safe_int(raw_artifact.get("byte_count"), 0),
     }
-    if codex_profile and summary.get("test_result") in ("none", "started", "passed", "failed"):
-        normalized["test_result"] = summary["test_result"]
     normalized["summary_hash"] = hashlib.sha256(json.dumps(normalized, sort_keys=True).encode("utf-8")).hexdigest()
     return {
         **normalized,

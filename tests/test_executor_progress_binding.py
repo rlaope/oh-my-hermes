@@ -276,15 +276,6 @@ class ExecutorProgressBindingTests(unittest.TestCase):
             self.assertEqual(latest["instance_id"], rebound["instance_id"])
 
 
-def _codex_ran(command: str, code: int | None, output: str = "") -> dict[str, object]:
-    return {"type": "command_execution", "command": command, "exit_code": code, "aggregated_output": output,
-            "status": "in_progress" if code is None else "completed" if code == 0 else "failed"}
-
-
-def _codex_items(*items: dict[str, object]) -> dict[str, object]:
-    return summarize_codex_jsonl_text("\n".join(json.dumps({"type": "item.completed", "item": item}) for item in items))
-
-
 def _codex_log(*messages: str) -> dict[str, object]:
     return summarize_codex_jsonl_text("\n".join(json.dumps({"type": "message", "message": text}) for text in messages))
 
@@ -371,17 +362,16 @@ class EndedBindingTests(unittest.TestCase):
                 self.assertEqual(self.active(), 1)
 
     def test_a_clean_tree_contradicts_only_a_process_that_stopped(self) -> None:
-        log = _codex_items({"type": "agent_message", "text": "apply_patch modified a.py"}, _codex_ran("pytest -q", 0, "4 passed in 0.1s"))
+        log = _codex_log("apply_patch modified a.py", "running tests now: pytest", "targeted tests passed")
         clean = {"codex_progress_summary": log, "git_status_short": "", "git_diff_stat": ""}
-        self.assertEqual(self.look(process_status="running", **clean)["event"]["event_type"], "tests_passed")
+        self.assertEqual(self.look(process_status="running", **clean)["event"]["event_type"], "tests_started")
         self.assertEqual(self.active(), 1)
         ended = self.look(process_status="completed", **clean)
         self.assertEqual(ended["event"]["event_type"], "reported_change_not_observed")
 
     def test_a_running_process_still_reports_its_tests_and_its_blocker(self) -> None:
         for index, (log, status) in enumerate((
-            (_codex_items(_codex_ran("pytest -q", 0, "4 passed in 0.1s")), "passed"),
-            (_codex_items(_codex_ran("pytest -q", 1, "1 failed in 0.1s")), "failed"),
+            (_codex_log("running tests now: pytest"), "running"),
             (_codex_log("survey complete", "blocked: I need an API key"), "blocked"),
         )):
             with self.subTest(status=status):
@@ -390,47 +380,21 @@ class EndedBindingTests(unittest.TestCase):
                 self.assertTrue(seen["reported"])
                 self.assertEqual(seen["event"]["status"], status)
 
-    def test_a_command_shows_passed_tests_only_when_it_ran_them(self) -> None:
-        """Mutation: read a file name, a status word or the output's text instead of the command and its exit code."""
-        ran = _codex_ran
-        said = {"type": "agent_message", "text": "all tests passed"}
-        wrong = {"type": "agent_message", "text": "3 failed"}
-        listing = ran("git ls-files --modified tests/", 0)
-        green, red = ran("/bin/zsh -lc 'pytest -q'", 0, "4 passed in 0.1s"), ran("pytest -q", 1, "4 passed, 1 error in 0.1s")
-        for index, (items, result) in enumerate((
-            ((listing,), "none"),
-            ((said,), "none"),
-            ((wrong,), "none"),
-            ((ran("grep -rn 'tests passed' tests", 0, "tests passed"),), "none"),
-            ((listing, red), "failed"),
-            ((red, said), "failed"),
-            ((green, said, red), "failed"),
-            ((red, listing), "failed"),
-            ((red, green), "passed"),
-            ((green,), "passed"),
-            ((green, ran("pytest -q", None)), "started"),
-            ((green, ran("cd app && pytest -q", 1, "1 failed in 0.1s")), "failed"),
-            ((ran("pytest -q | tail -3", 0, "1 failed, 4 passed in 0.1s"),), "failed"),
-            ((ran("pytest -q || true", 0, "4 passed in 0.1s"),), "started"),
-            ((ran("pytest --version", 0, "pytest 8.4"),), "started"),
-            ((green, ran("CI=1 pytest -q", 1, "1 failed in 0.1s"), ran("rg FAILED pytest.log", None)), "failed"),
-            ((green, ran("""/bin/zsh -lc 'A="x y" .venv/bin/python -B -m pytest -q'""", 1)), "failed"),
-            ((red, ran("env -i HOME=/tmp/x .venv/bin/python -B -m pytest -q", 0, "4 passed in 0.1s")), "passed"),
-            ((green, ran("make test", 2)), "failed"),
-            ((green, ran("$PY -m unittest", 1)), "failed"),
-            ((green, ran("git add tests && git commit -m 'pytest passes'", 1)), "passed"),
+    def test_a_running_codex_shows_no_test_result(self) -> None:
+        """Its log is read by words: a file name, an older pass or a runner OMH does not know must not decide."""
+        for index, messages in enumerate((
+            ("Running pytest", "3 failed"),
+            ("Running pytest", "tests: 5 passed, 1 failed"),
+            ("Running pytest", "All tests passed.", "node --test exited 1"),
+            ("git ls-files tests/ completed", "All tests passed."),
         )):
-            with self.subTest(items=items):
-                self.bind(f"command-{index}")
-                log = _codex_items(*items)
-                self.assertEqual(log["test_result"], result)
-                event = self.look(process_status="running", codex_progress_summary=log)["event"]
-                seen = event["event_type"]
-                if result != "none":
-                    self.assertNotIn("all tests passed", event["summary"].casefold())
-                    self.assertEqual(seen, f"tests_{result}")
-                else:
-                    self.assertNotIn(seen, ("tests_passed", "tests_failed", "executor_failed", "executor_completed"))
+            with self.subTest(messages=messages):
+                self.bind(f"running-{index}")
+                event = self.look(process_status="running", codex_progress_summary=_codex_log(*messages))["event"]
+                self.assertEqual((event["event_type"], event["status"]), ("tests_started", "running"))
+                self.assertNotIn("passed", event["summary"].casefold())
+        ended = self.look(process_status="completed", codex_progress_summary=_codex_log("Running pytest", "All tests passed."))
+        self.assertEqual(ended["event"]["event_type"], "tests_passed")
 
     def test_a_new_dispatch_opens_a_closed_binding(self) -> None:
         # Whatever the restart is seen doing, the row is back.
