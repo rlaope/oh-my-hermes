@@ -939,7 +939,7 @@ export interface AppState {
   bots: Bot[];
   /** The bot list has come back from the bridge at least once (`bots.list`); until then an empty `bots` says nothing. */
   botsRead: boolean;
-  /** Why this phone page may send no login or code (rule 121), in the bridge's words; null when it may. */
+  /** Why this phone page may send no login or code (rule 121), in the bridge's words; null when it may, or when that is not known (an older bridge, a lost link). */
   secureWay: SecureWay | null;
   selectedBot: string | null;
   /** The removed computer whose bot's chat was open: Home (a phone's list) says why it closed. null = none. */
@@ -6193,7 +6193,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (globalThis.isSecureContext)
             void bridge.request("secure.ready", {}).then(
               () => dispatch({ type: "secure.way", way: null }),
-              (e: { code?: unknown } | null) => dispatch({ type: "secure.way", way: e?.code === "way_cloudflare" ? "cloudflare" : "unknown" }),
+              (e: { code?: unknown } | null) =>
+                dispatch({ type: "secure.way", way: e?.code === "way_cloudflare" ? "cloudflare" : e?.code === "way_unknown" ? "unknown" : null }),
             );
           else dispatch({ type: "secure.way", way: "insecure" });
           if (opened) void resync().then(() => opts.onSettled?.());

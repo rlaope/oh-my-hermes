@@ -2544,6 +2544,7 @@ export const ja: Record<Key, string> = {
   "secure.secretAny": "キーを入力",
   "secure.wayCloudflare": "コンピューターで答えるか、Tailscale 経由で omher を開いてください。このページは Cloudflare を通っているため、入力した内容を Cloudflare が読める状態です。",
   "secure.wayUnknown": "コンピューターで答えるか、Tailscale 経由で omher を開いてください。この接続では、入力した内容を第三者が読める可能性があります。",
+  "secure.notNow": "コンピューターで答えてください。今このスマートフォンでは入力できません。",
   "secure.errNotSent": "Hermes に届きませんでした。入力欄を消したので、もう一度入力してください。",
   "secure.errRefused": "使えない値です。入力欄を消したので、もう一度入力してください。",
   "secure.errLate": "リクエストはすでに終わっていたため、Hermes は使いませんでした。",

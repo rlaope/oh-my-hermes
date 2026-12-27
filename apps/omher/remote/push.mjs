@@ -597,6 +597,9 @@ export function createPushService({
   transport = null,
   // whether a phone that opens this server's address may enter a login or a code (rule 121); if not, none waits for it
   takesLogins = false,
+  // whether any phone page is connected now. A page that was killed says nothing, and its last word on what it shows
+  // counts for 90 s; but the bridge starts to count a waiting login down when that page's connection ends.
+  phoneHere = () => true,
   log = () => {},
 } = {}) {
   let vapid = null;
@@ -1134,9 +1137,10 @@ export function createPushService({
     const fire = async () => {
       pendingTimers.delete(tag);
       if (!enabledFor(note) || (note.promptKey && livePrompts.get(note.promptKey)?.tag !== note.tag)) return;
-      if (isTargetFocused(note.bot, note.session)) {
+      const secure = SECURE_NOTES.includes(note.kind);
+      if (isTargetFocused(note.bot, note.session) && (!secure || phoneHere())) {
         // the person has the chat open and may leave it to look up the code: from then on only a notice keeps the bot waiting
-        if (SECURE_NOTES.includes(note.kind)) return scheduleNotification(note, FOCUS_RECHECK_MS);
+        if (secure) return scheduleNotification(note, FOCUS_RECHECK_MS);
         if ((note.kind === "permission" || note.kind === "question") && note.promptKey && unansweredFallbackMs > 0) {
           const prevSent = sentNotifications.get(tag);
           if (prevSent?.fallbackTimer) clearTimeout(prevSent.fallbackTimer);

@@ -2544,6 +2544,7 @@ export const ko: Record<Key, string> = {
   "secure.secretAny": "키 입력",
   "secure.wayCloudflare": "컴퓨터에서 답하거나 Tailscale로 omher를 여세요. 이 페이지는 Cloudflare를 거쳐 와서, 입력한 내용을 Cloudflare가 읽을 수 있어요.",
   "secure.wayUnknown": "컴퓨터에서 답하거나 Tailscale로 omher를 여세요. 지금 연결에서는 입력한 내용을 다른 곳에서 읽을 수 있어요.",
+  "secure.notNow": "컴퓨터에서 답하세요. 지금은 이 휴대폰에서 입력할 수 없어요.",
   "secure.errNotSent": "Hermes에 전달되지 않았어요. 입력을 지웠으니 다시 입력하세요.",
   "secure.errRefused": "쓸 수 없는 값이에요. 입력을 지웠으니 다시 입력하세요.",
   "secure.errLate": "요청이 이미 끝나서 Hermes가 쓰지 않았어요.",

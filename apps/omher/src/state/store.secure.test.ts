@@ -160,8 +160,8 @@ describe("a secure prompt", () => {
 
   it("knows why the bridge takes no login or code from this phone", async () => {
     vi.stubGlobal("isSecureContext", true);
-    for (const [code, way] of [["way_cloudflare", "cloudflare"], ["way_unknown", "unknown"], ["unknown_op", "unknown"], [undefined, "unknown"]])
-      expect((await open(undefined, () => Promise.reject({ code }))).store.getState().secureWay, code).toBe(way);
+    for (const [code, way] of [["way_cloudflare", "cloudflare"], ["way_unknown", "unknown"], ["unknown_op", null], ["forbidden", null], ["disconnected", null], [undefined, null]])
+      expect((await open(undefined, () => Promise.reject({ code }))).store.getState().secureWay, String(code)).toBe(way);
   });
 
   it("on a phone that may not answer: says that a bot waits and for which kind, and takes nothing", async () => {

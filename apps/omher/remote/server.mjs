@@ -424,10 +424,11 @@ export async function startServer({ port = 0, dist, origin, phoneToken, hostToke
   const findBridge = bridgeOf ?? (() => relay.invokeAsServer("bridge_url"));
   const effectiveStateDir = stateDir || process.env.OMHER_STATE_DIR || path.join(os.homedir(), ".omher", "remote");
   const push = createPushService({
-    stateDir: effectiveStateDir, log, takesLogins: ["tailscale", "local"].includes(setUpWay(origin, access)), ...(pushOpts || {}),
+    stateDir: effectiveStateDir, log, takesLogins: ["tailscale", "local"].includes(setUpWay(origin, access)), phoneHere: () => phonePages.size > 0, ...(pushOpts || {}),
   });
   const pushWatcher = watchPush ? startPushWatcher({ push, findBridge, log }) : null;
   const sockets = new Set();
+  const phonePages = new Set(); // the sockets that carry a phone page to the bridge
   const MAX_PUSH_BODY_BYTES = 64 * 1024;
   const readJsonBody = (req) => new Promise((resolve, reject) => {
     const chunks = [];
@@ -723,6 +724,12 @@ export async function startServer({ port = 0, dist, origin, phoneToken, hostToke
     upstream.on("close", () => sock.destroy());
     upstream.on("connect", () => {
       if (!socketLive(sock)) { upstream.destroy(); return; }
+      phonePages.add(sock);
+      // a page that was killed ends its connection with no goodbye; Node keeps such a socket half open, and the bridge
+      // would count the phone as here until its next ping. `end`, not `destroy`: what the page sent last still arrives
+      const gone = () => { phonePages.delete(sock); upstream.end(); };
+      sock.on("end", gone);
+      sock.on("close", gone);
       const lines = [`GET ${target.pathname}${target.search} HTTP/1.1`, `Host: ${target.host}`];
       for (let i = 0; i < req.rawHeaders.length; i += 2) {
         const name = req.rawHeaders[i];

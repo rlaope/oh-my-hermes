@@ -73,7 +73,10 @@ export function PhoneApp() {
     void s.init();
     onNotificationBot(openChat);
     // a notice about a terminal, from an omher before this one: the bot list is where it lands
-    onNotificationSession(() => s.showHome());
+    onNotificationSession(() => {
+      move();
+      s.showHome();
+    });
     // run once: init is idempotent in the store
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

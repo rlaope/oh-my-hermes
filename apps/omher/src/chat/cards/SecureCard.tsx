@@ -58,8 +58,8 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
   const busy = !!item.sending;
   const left = useLeft(item.until, open);
   const phoneOnly = item.waiting || (ask.computer_only && phonePage());
-  const way = item.waiting && (ask.kind === "vault.save_login" || ask.kind === "vault.code") ? s.secureWay : null;
-  const elsewhere = way ? WAY[way] : phoneOnly ? "secure.phone" : globalThis.isSecureContext ? null : "secure.insecure";
+  const phoneKind = ask.kind === "vault.save_login" || ask.kind === "vault.code";
+  const elsewhere = item.waiting && phoneKind ? (s.secureWay ? WAY[s.secureWay] : "secure.notNow") : phoneOnly ? "secure.phone" : globalThis.isSecureContext ? null : "secure.insecure";
   const [filled, setFilled] = useState(false);
   const [err, setErr] = useState<Key | null>(() => (cleared.has(item.id) ? "secure.cleared" : null));
   const [shown, setShown] = useState(false);

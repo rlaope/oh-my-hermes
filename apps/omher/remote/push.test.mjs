@@ -815,6 +815,15 @@ describe("push privacy and durability", () => {
       await w.tick(1100);
       expect(w.shown()).toHaveLength(1);
       expect(w.calls).toEqual([held(true)]);
+      let here = true; // a page that was killed: its last word was that the chat is open
+      const w2 = waiting({ phoneHere: () => here });
+      w2.svc.updateFocus({ focused: true, bot: "kami", session: "" });
+      w2.svc.handleBridgeEvent(ASK);
+      await w2.tick(3000);
+      expect(w2.calls).toEqual([]);
+      here = false;
+      await w2.tick(1100);
+      expect(w2.calls).toEqual([held(true)]);
       const gone = { ...ASK, request_id: "srq-3" };
       w.svc.updateFocus({ focused: true, bot: "kami", session: "" });
       w.svc.handleBridgeEvent(gone);

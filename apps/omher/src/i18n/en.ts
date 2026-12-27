@@ -2547,6 +2547,7 @@ export const en = {
   "secure.secretAny": "Enter a key",
   "secure.wayCloudflare": "Answer on your computer, or open omher over Tailscale. This page came through Cloudflare, which could read what you type.",
   "secure.wayUnknown": "Answer on your computer, or open omher over Tailscale. On this connection someone else could read what you type.",
+  "secure.notNow": "Answer on your computer. This phone cannot take it right now.",
   "secure.errNotSent": "It did not reach Hermes. The field was cleared; type it again.",
   "secure.errRefused": "That could not be used. The field was cleared; type it again.",
   "secure.errLate": "The request had already ended, so Hermes did not use it.",

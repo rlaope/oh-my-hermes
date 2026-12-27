@@ -20,11 +20,14 @@ const set = (next: Partial<Nav>) => {
 
 let moves = 0;
 /** The person went somewhere. A chat that is still on its way opens only while its own move is the last one. */
-export const move = (): number => ++moves;
+export const move = (): number => {
+  set({ ask: null }); // a sheet left over another bot's chat would take a password meant for that one
+  return ++moves;
+};
 export const lastMove = (n: number): boolean => n === moves;
 export const showTab = (tab: Tab) => {
   move();
-  set({ tab, threads: false, ask: null });
+  set({ tab, threads: false });
 };
 export const openThreads = () => set({ threads: true });
 export const closeThreads = () => set({ threads: false });

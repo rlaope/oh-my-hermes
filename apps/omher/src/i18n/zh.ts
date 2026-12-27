@@ -2544,6 +2544,7 @@ export const zh: Record<Key, string> = {
   "secure.secretAny": "输入密钥",
   "secure.wayCloudflare": "请在电脑上回答，或通过 Tailscale 打开 omher。此页面经过 Cloudflare，它可以读取你输入的内容。",
   "secure.wayUnknown": "请在电脑上回答，或通过 Tailscale 打开 omher。在当前连接上，你输入的内容可能被他人读取。",
+  "secure.notNow": "请在电脑上回答。这部手机现在无法输入。",
   "secure.errNotSent": "没有送达 Hermes。输入已清空，请重新输入。",
   "secure.errRefused": "这个值无法使用。输入已清空，请重新输入。",
   "secure.errLate": "请求已经结束，Hermes 没有使用它。",

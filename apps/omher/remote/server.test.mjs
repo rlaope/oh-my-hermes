@@ -441,6 +441,47 @@ describe("server hardening regressions", () => {
     }
   });
 
+  it("sends the notice when the phone's page is gone, although its last word was that the chat is open", async () => {
+    const ecdh = crypto.createECDH("prime256v1");
+    const p256dh = ecdh.generateKeys().toString("base64url"), auth = crypto.randomBytes(16).toString("base64url");
+    const bridge = await fakeBridge();
+    const s = await serve({ origin: "https://mac.tail1234.ts.net", bridgeOf: async () => bridge.url, pushOpts: { askDelayMs: 0, transport: async () => ({ status: 201 }) } });
+    const page = net.connect(s.port, "127.0.0.1"); // a plain socket: a killed page says no goodbye
+    page.write(`GET /bridge?token=${PHONE} HTTP/1.1\r\nHost: x\r\nOrigin: https://mac.tail1234.ts.net\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${crypto.randomBytes(16).toString("base64")}\r\n\r\n`);
+    await vi.waitFor(() => expect(bridge.seen).toHaveLength(1));
+    const calls = [];
+    s.push.subscribe({ endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh, auth } });
+    s.push.setBridgeCaller(async (op, params) => calls.push([op, params.accepted]));
+    s.push.updateFocus({ focused: true, bot: "kami", session: "" });
+    s.push.handleBridgeEvent({ event: "secure.waiting", bot: "kami", request_id: "r", kind: "vault.code", left_s: 60 });
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(calls).toEqual([]);
+    page.destroy();
+    await vi.waitFor(() => expect(calls).toEqual([["secure.hold", true]]), 3000);
+  });
+
+  it("passes a killed page's end on to the bridge, after what the page sent last", async () => {
+    let got = Buffer.alloc(0), ended = false;
+    const upstream = net.createServer((c) => {
+      c.on("error", () => {});
+      c.once("data", (head) => {
+        const key = /sec-websocket-key: (\S+)/i.exec(String(head))[1];
+        c.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${crypto.createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64")}\r\n\r\n`);
+        c.on("data", (d) => { got = Buffer.concat([got, d]); });
+        c.on("end", () => { ended = true; });
+      });
+    });
+    await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
+    cleanup.push(() => upstream.close());
+    const s = await serve({ bridgeOf: async () => `ws://127.0.0.1:${upstream.address().port}/?token=${BRIDGE_TOKEN}` });
+    const page = net.connect(s.port, "127.0.0.1");
+    page.write(`GET /bridge?token=${PHONE} HTTP/1.1\r\nHost: x\r\nOrigin: ${ORIGIN}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${crypto.randomBytes(16).toString("base64")}\r\n\r\n`);
+    await new Promise((r) => page.once("data", r));
+    page.end(Buffer.concat([Buffer.from([0x81, 0x80 | HI.length, 0, 0, 0, 0]), Buffer.from(HI)])); // a mask of zeros leaves the text as it is
+    await vi.waitFor(() => expect(ended).toBe(true));
+    expect(String(got)).toContain(HI);
+  });
+
   it("tells the bridge it is a phone once, whatever mark a changed page sends or leaves out", async () => {
     // The bridge refuses a vault password, a key and sudo by this mark alone, so no request may be without it.
     const heads = [];

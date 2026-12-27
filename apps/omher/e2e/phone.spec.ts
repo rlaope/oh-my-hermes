@@ -268,6 +268,36 @@ test("an open sheet goes with a line when the login is answered elsewhere or run
   await page.context().close();
 });
 
+test("a notice tapped over an open sheet closes it: nothing typed goes to the first bot's request", async ({ browser }) => {
+  const page = await open(browser);
+  await expect(page.getByTestId("phone-bot-friren")).toBeVisible();
+  await page.getByTestId("phone-bot-kami").tap();
+  await expect(page.getByTestId("composer")).toBeVisible();
+  await mock("mock.ask", { bot: "kami", kind: "secure" });
+  const tap = (data: object) => page.evaluate((d) => {
+    navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "omher:notification-click", ...d } }));
+  }, data);
+  const sheet = page.getByTestId("phone-ask-sheet");
+  for (const data of [{ bot: "friren" }, { session: "an-old-terminal-notice" }]) {
+    if (!(await page.getByTestId("secure-open").isVisible())) {
+      await page.getByTestId("phone-back").tap();
+      await page.getByTestId("phone-bot-kami").tap();
+    }
+    await page.getByTestId("secure-open").tap();
+    await sheet.locator("input").first().tap();
+    await page.keyboard.type("kim");
+    await tap(data);
+    await expect(sheet).toHaveCount(0);
+    await page.keyboard.type("private");
+    if ("bot" in data) await expect(page.getByTestId("header")).toContainText("Friren");
+  }
+  await page.getByTestId("phone-bot-kami").tap();
+  await page.getByTestId("secure-open").tap();
+  for (const field of await sheet.locator("input").all()) await expect(field).toHaveValue("");
+  expect(page.sent.filter((f) => f.op === "secure.respond")).toEqual([]);
+  await page.context().close();
+});
+
 test("an open sheet stays through a lost link and takes the code when the bridge raises it again", async ({ browser }) => {
   let drop = () => {};
   const page = await open(browser, { route: (p) => p.routeWebSocket(new RegExp(`:${MOCK}/`), (ws) => {
@@ -294,8 +324,9 @@ test("an open sheet stays through a lost link and takes the code when the bridge
 for (const [way, says] of [
   ["cloudflare", "Answer on your computer, or open omher over Tailscale. This page came through Cloudflare, which could read what you type."],
   ["unknown", "Answer on your computer, or open omher over Tailscale. On this connection someone else could read what you type."],
+  ["other", "Answer on your computer. This phone cannot take it right now."], // refused for a reason this page does not know
 ] as const)
-  test(`a phone on a way others can read takes no login and says why (${way})`, async ({ browser }) => {
+  test(`a phone the bridge takes no login from says why (${way})`, async ({ browser }) => {
     await mock("mock.secure_way", { way });
     const page = await open(browser);
     await page.getByTestId("phone-bot-kami").tap();
