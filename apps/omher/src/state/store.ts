@@ -2132,7 +2132,8 @@ export type Action =
   | { type: "ui.look"; look: Partial<Look> }
   | { type: "ui.settings"; page?: string }
   | { type: "ui.closeSettings" }
-  | { type: "system.note"; bot: string; text: string; now: number }
+  /** `unread`: the row gets a mark, unless that chat is on screen. */
+  | { type: "system.note"; bot: string; text: string; now: number; unread?: boolean }
   | { type: "ui.pin"; bot: string; on: boolean }
   | { type: "ui.threadMode"; bot: string; on: boolean }
   | { type: "ui.roster"; roster: string[] }
@@ -3090,13 +3091,14 @@ function reduceAction(state: AppState, a: Action): AppState {
       return state.herSession[a.bot] === a.session ? state : { ...state, herSession: { ...state.herSession, [a.bot]: a.session } };
     case "ui.thread": {
       const kanbanBoard = !!a.uninvited && state.ui.kanbanBoard; // a board the person has open stays over it
+      const view = a.uninvited ? state.ui.view : "chat"; // and so does Settings or any other page
       return {
         ...state,
         selectedBot: a.bot,
-        uninvited: !!a.uninvited,
+        uninvited: !!a.uninvited && view === "chat",
         // the chat opened is read: the thread's own key (`fold:<bot>:<thread>`, in the Dock count), or the main chat
-        unread: kanbanBoard ? state.unread : { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
-        ui: { ...state.ui, view: "chat", thread: a.thread, kanbanBoard },
+        unread: kanbanBoard || view !== "chat" ? state.unread : { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
+        ui: { ...state.ui, view, thread: a.thread, kanbanBoard },
       };
     }
     case "threads": {
@@ -3593,10 +3595,12 @@ function reduceAction(state: AppState, a: Action): AppState {
           back: "chat",
         },
       });
-    case "system.note":
-      return touchChat(state, a.bot, (c) =>
+    case "system.note": {
+      const next = touchChat(state, a.bot, (c) =>
         withItems(c, [...c.items, { kind: "system", id: `system-${a.now}-${c.items.length}`, ts: a.now / 1000, text: a.text }]),
       );
+      return a.unread ? bumpUnread(next, a.bot) : next;
+    }
     case "ui.restore": {
       const { session, runsFull, ...rest } = a.ui;
       // the snapshot's `runsFull` carries the maximised panel
@@ -6086,14 +6090,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return row.thread;
     } catch (e) {
       fail(e);
+      // where the press came from: the main chat, or a thread that is still there. Not one that is itself still
+      // starting: its chat goes when the real row takes its place, and the line would go with it
+      const was = from.bot === bot && from.view === "chat" ? from.thread : null;
+      const wasRow = (state.threads[bot] ?? []).find((r) => r.thread === was);
+      const back = was && !wasRow?.pending && (wasRow || state.chats[threadKey(bot, was)]) ? was : null;
+      const lands = back ? threadKey(bot, back) : bot;
       if (pending) {
-        // back where the press came from (the chat the note lands in), then the pending row goes
-        const back = from.bot === bot && from.view === "chat" ? from.thread : null;
-        moveTyped(back ? threadKey(bot, back) : bot);
+        // back there, under whatever page is open by now, with what was typed; then the pending row goes
+        moveTyped(lands);
         if (state.selectedBot === bot && state.ui.thread === temp) dispatch({ type: "ui.thread", bot, thread: back, uninvited: true });
         dispatch({ type: "thread.gone", bot, thread: temp });
       }
-      threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation);
+      threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation, lands);
       return null;
     }
   };
@@ -6112,10 +6121,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     threadNote(bot, tr("thread.goneElsewhere"));
   };
 
-  const threadNote = (bot: string, text: string, mayNavigate = true) => {
+  // `mayNavigate` is false once the person went elsewhere: the line then waits in the chat `lands`, which is
+  // marked unread unless it is on screen.
+  const threadNote = (bot: string, text: string, mayNavigate = true, lands = bot) => {
     const here = state.selectedBot === bot && state.ui.view === "chat";
-    const key = here && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
-    const note = () => dispatch({ type: "system.note", bot: key, text, now: now() });
+    const key = !mayNavigate ? lands : here && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
+    const note = () => dispatch({ type: "system.note", bot: key, text, now: now(), unread: !mayNavigate });
     if (here || !mayNavigate) note();
     else void selectBot(bot).then(note, note); // the chat's own read must not wipe the line
   };
@@ -7345,11 +7356,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       else dispatch({ type: "chat.lost", bot: folderKey(bot, session), lost: [] });
     },
     async threadInterrupt(bot, thread) {
+      const at = navigation;
       try {
         await bridge.request("chat.interrupt", { bot, session: thread });
       } catch (e) {
         fail(e);
-        threadNote(bot, tr("thread.stopFailed", { error: errText(e) }));
+        threadNote(bot, tr("thread.stopFailed", { error: errText(e) }), at === navigation, threadKey(bot, thread));
       }
     },
     async removeThread(bot, thread) {
@@ -7435,10 +7447,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     rollbackList: (bot, session) => bridge.request("rollback.list", session ? { bot, session } : { bot }),
     rollbackDiff: (bot, hash, session) => bridge.request("rollback.diff", session ? { bot, hash, session } : { bot, hash }),
     rollbackRestore: async (bot, hash, opts) => {
+      const at = navigation;
       const res = await bridge.request("rollback.restore", { bot, hash, ...(opts ?? {}) });
       if (res.success && res.history_removed > 0) {
-        if (opts?.session) void actions.openThread(bot, opts.session);
-        else void readChat(bot).catch(() => {});
+        if (opts?.session) {
+          if (at === navigation) void actions.openThread(bot, opts.session); // not over a view opened meanwhile
+        } else void readChat(bot).catch(() => {});
       }
       return res;
     },
