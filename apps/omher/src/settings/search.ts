@@ -65,6 +65,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "me
     { title: "set.mainChat", alias: "set.mainChatAlias" },
     { title: "set.routines", alias: "set.routinesAlias" },
     { title: "set.askBefore", alias: "set.askBeforeAlias" },
+    { title: "wait.title", alias: "wait.alias" },
     { title: "set.useComputer", alias: "set.useComputerAlias" },
   ],
   general: [

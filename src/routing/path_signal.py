@@ -40,13 +40,26 @@ def matching_path_glob(normalized_query: str, globs: tuple[str, ...]) -> str:
 
     A glob matches the path or any tail of it that starts after a `/`, so
     `charts/**` matches `deploy/charts/api/values.yaml` the way a gitignore
-    pattern would. `*` crosses `/` here, which makes `**` and `*` the same.
+    pattern would. `*` crosses `/` here, which makes `**` and `*` the same,
+    and it is the only wildcard.
     """
 
     for mention in path_mentions(normalized_query):
-        parts = mention.split("/")
-        tails = ["/".join(parts[index:]) for index in range(len(parts))]
         for glob in globs:
-            if any(fnmatchcase(tail, glob) for tail in tails):
+            if _matches_a_tail(mention, glob):
                 return glob
     return ""
+
+
+def _matches_a_tail(path: str, glob: str) -> bool:
+    """One tail decides, so a word of thousands of slashes is read once and not once for each slash.
+
+    With a `*` that is the longest tail that begins as the glob does: whatever a shorter one matches, `*` takes the rest.
+    Without one the glob is the tail itself.
+    """
+
+    head, star, _ = glob.partition("*")
+    if not star:
+        return f"/{path}".endswith(f"/{glob}")
+    start = f"/{path}".find(f"/{head}")
+    return start >= 0 and fnmatchcase(path[start:], glob)

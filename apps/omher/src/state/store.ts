@@ -88,6 +88,8 @@ import type {
   ComputerToggle,
   BackupChain,
   BackupSet,
+  ClarifyLimit,
+  ClarifyLimitSet,
   VoiceChatMode,
   VoiceInfo,
   VoiceLiveHistoryMessage,
@@ -444,6 +446,8 @@ export interface ClarifyDraft {
   done: string[];
   /** The question whose text field the person is in: what stands there is not an answer yet, and is not saved. */
   typing?: string;
+  /** On a phone: the question on the screen, by its place; past the last one, the answers. Never leaves this page. */
+  at?: number;
 }
 export type RoutineItem = {
   kind: "routine";
@@ -4392,6 +4396,9 @@ export interface Actions {
   fallbackGet(bot: string): Promise<BackupChain>;
   /** `base`: the list read before (the bridge refuses with `changed` when the config now holds another one). */
   fallbackSet(bot: string, chain: { provider: string; model: string }[], base: { provider: string; model: string }[]): Promise<BackupSet>;
+  /** How long a bot's question waits for an answer (BOUNDARY rule 123): read from its config, set by Hermes. */
+  clarifyLimit(bot: string): Promise<ClarifyLimit>;
+  clarifyLimitSet(bot: string, seconds: 90 | 300 | 900 | 0): Promise<ClarifyLimitSet>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
   setLanguage(lang: Lang): void;
   loadModels(bot?: string, opts?: { maxAgeMs?: number }): Promise<void>;
@@ -6846,6 +6853,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     voiceTtsStop: (bot, stream_id) => bridge.request("voice.tts.stop", { bot, stream_id }),
     fallbackGet: (bot) => bridge.request("fallback.get", { bot }),
     fallbackSet: (bot, chain, base) => bridge.request("fallback.set", { bot, chain, base }),
+    clarifyLimit: (bot) => bridge.request("clarify.limit", { bot }),
+    clarifyLimitSet: (bot, seconds) => bridge.request("clarify.limit_set", { bot, seconds }),
     setLanguage(lang) {
       try {
         if (typeof localStorage !== "undefined") localStorage.setItem(LANG_KEY, lang);

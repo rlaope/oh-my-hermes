@@ -593,7 +593,7 @@ RULES = (
     " commands of rules 29 (`hermes -p <profile> gateway restart --detach`), 41 (`hermes -p <bot> mcp"
     " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52 (`hermes"
     " computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config set fallback_providers"
-    " <list>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default"
+    " <list>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default"
     " profile delete -y <name>`), 78 (`hermes -p default config get gateway.profile_routes --json` and `hermes -p"
     " default config set gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
     " default machines list --json` and `hermes -p default machines add|allow|deny`), and the read-only `omh` of rules"
@@ -936,7 +936,7 @@ RULES = (
     "The provider id is checked against `^[a-z0-9][a-z0-9_-]{0,40}$` and passed as one argument;",
     "Hermes asks for the key in that terminal and stores it itself: omher never sees the key.",
     "never runs this in its own pseudo-terminal, so no keystroke passes through omher.",
-    "There are eight exceptions. The first two are a bot's automations and plugins, which omher changes only by asking"
+    "There are nine exceptions. The first two are a bot's automations and plugins, which omher changes only by asking"
     " that bot's own gateway (rules 24 and 25); omher writes no file of either itself, with one exception of its own:",
     "never signals a process (the exceptions are its own runs past their time, stopped through `_stop_run`, which only"
     " three functions call: `_run_hermes_argv`, for rule 41's `hermes mcp` run, rule 44's `hermes profile create` run,"
@@ -1210,6 +1210,9 @@ RULES = (
     "The eighth is where a bot replies (rule 78): on the person's confirmed press, Hermes' own `hermes -p default config"
     " set gateway.profile_routes <list>` writes the default profile's `config.yaml` `gateway.profile_routes` with exactly"
     " one route added, removed or replaced; omher itself writes none of it.",
+    # rule 123: how long a bot's question waits, one number set through one `config set`
+    "The ninth is how long a bot's question waits (rule 123): on the person's press, Hermes' own `hermes -p <bot> config set"
+    " agent.clarify_timeout <seconds>` writes that profile's `config.yaml` `agent.clarify_timeout`; omher itself writes none of it.",
     # rule 76: deleting a bot, only on the person's typed confirmation, only through Hermes' own delete
     "The seventh is deleting a bot (rule 76): on the person's typed confirmation, Hermes' own `hermes -p default profile"
     " delete -y <name>` removes that profile with its folder and files; omher itself removes none of them.",
@@ -5200,7 +5203,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
     def test_the_bridge_refuses_this_computers_ops_and_probes_read_only(self) -> None:
         refused = self.bridge.split("PEER_REFUSED = {", 1)[1].split("\n}\n", 1)[0]
         # rule 52: a peer bot's computer use would act on that computer's screen; rule 54: voice is for a bot here only;
-        # rule 71: a bot's backup models are set on the computer it runs on; rule 73: its credential pool is read there;
+        # rule 71: a bot's backup models are set on the computer it runs on, rule 123: and its waiting time; rule 73: its credential pool is read there;
         # rule 74: its Kanban items; rule 76: a bot is deleted there too; rule 75: its routes are read there; rule 78: and
         # changed there; rule 121: a login, code, key or password is entered on that computer; rule 124: and saved there
         self.assertEqual(re.findall(r'^    "([a-z._]+)":', refused, re.M),
@@ -5209,7 +5212,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
                           "voice.live_status", "voice.live_session", "voice.lease", "voice.set_mode",
                           "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel",
                           "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
-                          "fallback.get", "fallback.set", "accounts.pool",
+                          "fallback.get", "fallback.set", "clarify.limit", "clarify.limit_set", "accounts.pool",
                           "kanban.list", "kanban.show", "kanban.comment", "kanban.unblock", "bots.delete", "bots.routes",
                           "bots.routes_set", "secure.respond", "logins.list", "logins.add", "logins.update", "logins.remove",
                           "managers.set", "managers.unlock", "managers.lock"])
@@ -6139,11 +6142,11 @@ class BackupModelThroughHermesOwnConfigSet(unittest.TestCase):
         body = self._body("fallback_argv")
         self.assertIn("PROFILE_ID.fullmatch(bot)", body)
         self.assertIn("return [hermes, '-p', bot, 'config', 'set', FALLBACK_KEY, fallback_literal(fallback_check(chain))]", body)
-        # the only lists naming `config` are fallback_argv's and rule 78's two route argv; only run_hermes_fallback
+        # the only lists naming `config` are fallback_argv's, rule 123's and rule 78's two route argv; only run_hermes_fallback
         # builds the first, for op_fallback_set
         lists = {n for n, f in self.fns.items() for lst in ast.walk(f) if isinstance(lst, ast.List)
                  and any(isinstance(c, ast.Constant) and c.value == "config" for c in lst.elts)}
-        self.assertEqual(lists, {"fallback_argv", "routes_get_argv", "routes_set_argv"})
+        self.assertEqual(lists, {"clarify_limit_argv", "fallback_argv", "routes_get_argv", "routes_set_argv"})
         self.assertEqual(self._callers("fallback_argv"), ["run_hermes_fallback"])
         self.assertEqual(self._body("run_hermes_fallback"), "return _run_hermes_argv(fallback_argv(hermes, bot, chain), home, timeout)")
         self.assertEqual(self._callers("run_hermes_fallback"), ["op_fallback_set"])
@@ -6816,7 +6819,7 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
         # the runner rule 44's profile create, rule 52's computer-use commands, rule 71's config set, rule 73's auth list
         # and rule 76's profile delete share: it takes only an argv one of the six checked builders made
         self.assertEqual(self._callers("_run_hermes_argv"),
-                         ["run_hermes_computer", "run_hermes_fallback", "run_hermes_machines", "run_hermes_mcp",
+                         ["run_hermes_clarify_limit", "run_hermes_computer", "run_hermes_fallback", "run_hermes_machines", "run_hermes_mcp",
                           "run_hermes_pool_list", "run_hermes_profile_create", "run_hermes_profile_delete",
                           "run_hermes_routes_get", "run_hermes_routes_set"])  # run_hermes_machines: rule 105
         body = self._body("_run_hermes_argv")
@@ -8052,7 +8055,8 @@ class DeleteBotThroughHermesOwnDelete(unittest.TestCase):
                          "rules 29 (`hermes -p <profile> gateway restart --detach`), 41 (`hermes -p <bot> mcp"
                          " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52"
                          " (`hermes computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config"
-                         " set fallback_providers <list>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban"
+                         " set fallback_providers <list>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73"
+                         " (`hermes -p <bot> auth list`), 74 (`hermes kanban"
                          " list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default profile delete -y <name>`), 78 (`hermes -p"
                          " default config get gateway.profile_routes --json` and `hermes -p default config set"
                          " gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
@@ -8208,7 +8212,7 @@ class RouteAssignThroughHermesOwnConfig(unittest.TestCase):
                     "`hermes -p <bot> auth list`", "`hermes -p default profile delete -y <name>`"):
             self.assertIn(cmd, rule10)
         # every builder that `_run_hermes_argv` runs is named by a rule in that list
-        runners = {"run_hermes_computer": "52", "run_hermes_fallback": "71", "run_hermes_mcp": "41",
+        runners = {"run_hermes_clarify_limit": "123", "run_hermes_computer": "52", "run_hermes_fallback": "71", "run_hermes_mcp": "41",
                    "run_hermes_pool_list": "73", "run_hermes_profile_create": "44", "run_hermes_profile_delete": "76",
                    "run_hermes_routes_get": "78", "run_hermes_routes_set": "78", "run_hermes_machines": "105"}
         self.assertEqual(sorted(n for n, f in self.fns.items() if n != "_run_hermes_argv"
@@ -11052,7 +11056,9 @@ class SavedAnswersAreRule123(unittest.TestCase):
                       "the bridge refuses to keep it (`asks_secret`, the page's own word list)",
                       "Picks leave the bridge's memory with their ask",
                       "an older one is refused and answered with the newer pick", "a page sends only what the person changes there",
-                      "Text counts once the person has left its field; a field that is only drawn again", "of at most 16,000 characters (`PHONE_PICK_MAX`)"):
+                      "Text counts once the person has left its field; a field that is only drawn again", "of at most 16,000 characters (`PHONE_PICK_MAX`)",
+                      "changes it only when the person presses one of four choices, 90 seconds, 5 minutes, 15 minutes or no limit",
+                      "The page sends only the bot and one of those four numbers", "omher never writes or removes that entry"):
             self.assertIn(words, text)
 
     def test_only_the_lock_helper_sends_a_pick_and_nothing_stores_one(self) -> None:
@@ -11066,7 +11072,34 @@ class SavedAnswersAreRule123(unittest.TestCase):
             for word in ("log.", "write", "open(", "print("):
                 self.assertNotIn(word, body)
         self.assertIn('log.info("last picks not handed over: %s", type(e).__name__)', last)
-        self.assertNotIn("write", ast.get_source_segment(self.src, self.fns["clarify_limit"]) or "")
+        for name in ("clarify_limit", "clarify_limit_read"):
+            self.assertNotIn("write", ast.get_source_segment(self.src, self.fns[name]) or "")
+
+    def test_the_waiting_time_is_one_fixed_command_on_a_press(self) -> None:
+        def callers(name: str) -> list[str]:
+            return sorted(n for n, f in self.fns.items() if n != name
+                          and any(isinstance(c, ast.Name) and c.id == name for c in ast.walk(f)))
+
+        argv, op, write = (ast.get_source_segment(self.src, self.fns[n]) or ""
+                           for n in ("clarify_limit_argv", "op_clarify_limit_set", "_clarify_limit_write"))
+        self.assertIn('return [hermes, "-p", bot, "config", "set", CLARIFY_LIMIT_KEY, str(seconds)]', argv)
+        self.assertIn('CLARIFY_LIMIT_KEY = "agent.clarify_timeout"\n', self.src)
+        self.assertIn("CLARIFY_LIMITS = (90, 300, 900, 0)", self.src)
+        self.assertEqual(callers("clarify_limit_argv"), ["run_hermes_clarify_limit"])
+        self.assertEqual(callers("run_hermes_clarify_limit"), ["_clarify_limit_write"])
+        self.assertEqual(sorted(n for n, f in self.fns.items() if "self._clarify_limit_write(" in (ast.get_source_segment(self.src, f) or "")),
+                         ["op_clarify_limit_set"])
+        self.assertLess(op.index("seconds not in CLARIFY_LIMITS"), op.index("self._limit_busy[name] = "))
+        self.assertLess(write.index('["old"]'), write.index("run_hermes_clarify_limit"))
+        self.assertEqual(set(re.findall(r'p\.get\("(\w+)"\)', op)), {"seconds"})
+        ops = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        page = (UI_SRC / "settings" / "WaitTime.tsx").read_text(encoding="utf-8")
+        allow = (UI_SRC.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8")
+        for name in ("clarify.limit", "clarify.limit_set"):
+            self.assertIn(f'"{name}": {{ send: "never", key: WAIT,', ops)
+            self.assertNotIn(f'"{name}"', allow)
+        self.assertEqual(page.count("s.clarifyLimitSet("), 1)
+        self.assertIn("onChange={(v) => void save(", page)
 
 
 class SecurePromptsAreRule121(unittest.TestCase):

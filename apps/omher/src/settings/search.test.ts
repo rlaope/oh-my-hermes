@@ -161,7 +161,7 @@ const between = (text: string, from: string, to?: string) => {
 /** Each page's source, as the page is drawn: its own component and the parts it renders. */
 const PAGE_SOURCE: Record<keyof typeof SETTING_ROWS, string[]> = {
   accounts: [read("settings/accounts/AccountsPage.tsx"), read("settings/accounts/GithubAccounts.tsx")],
-  bot: [read("settings/BotSections.tsx"), between(slot, "function BotPage(", "function BotsPage(")],
+  bot: [read("settings/BotSections.tsx"), read("settings/WaitTime.tsx"), between(slot, "function BotPage(", "function BotsPage(")],
   general: [between(slot, "function GeneralPage("), read("settings/Appearance.tsx"), read("peers/RemoteMachines.tsx"), read("peers/UserDeviceSection.tsx")],
   usage: [read("settings/UsagePage.tsx")],
   memory: [read("settings/memory/MemoryPage.tsx")],
