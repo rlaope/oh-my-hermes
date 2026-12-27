@@ -579,15 +579,15 @@ def prepare_wrapper_session_handoff(
                 mutation_id=mutation_id,
             )
             session = dict(selected["session"])
+            if guard_revision is not None:
+                # This call authorized the selection write, so the handoff write
+                # that follows must compare against the revision that write
+                # produced, not the one the wrapper originally rendered.
+                guard_revision = record_revision_of(session)
         except WrapperSessionError:
             session = _existing_session(paths, session_id)
             if not _is_prepared_for(paths, session, executor_target, follow_up_sha):
                 raise
-        if guard_revision is not None:
-            # This call authorized the selection write, so the handoff write
-            # that follows must compare against the revision that write
-            # produced, not the one the wrapper originally rendered.
-            guard_revision = record_revision_of(session)
     if not (
         follow_up
         or retarget_from
@@ -971,11 +971,10 @@ def _prepare_session_handoff(
     written = False
 
     def mutate(current: dict[str, Any]) -> dict[str, Any] | None:
-        nonlocal written
         if _prepared_since(paths, session, executor_target, message_sha256):
             return None
         record_attached_recall_usage(paths, payload)
-        record = build_wrapper_session_record(
+        return build_wrapper_session_record(
             {
                 **current,
                 "status": status_name,
@@ -988,16 +987,11 @@ def _prepare_session_handoff(
                 "updated_at": utc_now(),
             }
         )
-        event_data: dict[str, object] = {
-            "selected_executor_profile": executor_target,
-            "dispatchable": False,
-            "message_sha256": message_sha256,
-            "message_length": len(message),
-        }
-        if is_runtime:
-            event_data["team_swarm_guidance"] = True
-            event_data["worktree_guidance"] = True
+
+    def log_valid(record: dict[str, Any]) -> None:
         # Under the lock: the log is the only place that says which message this handoff is for.
+        nonlocal written
+        _validated_session_record(record)
         append_wrapper_session_event(
             _session_dir(paths, session_id),
             {
@@ -1007,11 +1001,16 @@ def _prepare_session_handoff(
                     if is_runtime
                     else "wrapper session prepared prompt-only coding handoff"
                 ),
-                "data": event_data,
+                "data": {
+                    "selected_executor_profile": executor_target,
+                    "dispatchable": False,
+                    "message_sha256": message_sha256,
+                    "message_length": len(message),
+                    **({"team_swarm_guidance": True, "worktree_guidance": True} if is_runtime else {}),
+                },
             },
         )
         written = True
-        return record
 
     stored, replayed = _guarded_session_update(
         paths,
@@ -1021,6 +1020,7 @@ def _prepare_session_handoff(
         expected_revision=expected_revision,
         mutation_id=mutation_id,
         mutation_digest=_mutation_digest(operation, message_sha256, executor_target, metadata),
+        validate=log_valid,
     )
     envelope = (
         _runtime_session_handoff_envelope(handoff)
@@ -1245,6 +1245,7 @@ def _guarded_session_update(
     mutation_id: str | None = None,
     mutation_digest: str | None = None,
     default: dict[str, Any] | None = None,
+    validate=_validated_session_record,
 ) -> tuple[dict[str, Any], bool]:
     """Run one locked read-check-write transaction on session.json.
 
@@ -1262,7 +1263,7 @@ def _guarded_session_update(
         mutation_id=mutation_id,
         mutation_digest=mutation_digest,
         lock_name="session.json",
-        validate=_validated_session_record,
+        validate=validate,
         default=default,
     )
     if isinstance(result, DuplicateMutationReplay):
