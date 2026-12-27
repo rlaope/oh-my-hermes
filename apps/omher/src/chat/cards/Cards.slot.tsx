@@ -747,7 +747,7 @@ function TimedOut({ bot, item, detail }: { bot: string; item: ClarifyItem; detai
                   pick={draft.picks[q.qid] ?? EMPTY}
                   disabled={false}
                   onChange={(p, typing) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, [q.qid]: p }, typing: typing ? q.qid : undefined }, bot)}
-              onLeave={() => s.leaveClarify(item.request_id, q.qid, bot)}
+                  onLeave={() => s.leaveClarify(item.request_id, q.qid, bot)}
                 />
               </li>
             ))}
