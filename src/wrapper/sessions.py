@@ -570,20 +570,30 @@ def prepare_wrapper_session_handoff(
                 "it to another executor, or start a new session to replan"
             )
     elif executor_target and not retarget_from:
-        selected = select_wrapper_session_executor(
-            paths,
-            session_id,
-            executor_target,
-            expected_revision=guard_revision,
-            mutation_id=mutation_id,
-        )
-        session = dict(selected["session"])
+        try:
+            selected = select_wrapper_session_executor(
+                paths,
+                session_id,
+                executor_target,
+                expected_revision=guard_revision,
+                mutation_id=mutation_id,
+            )
+            session = dict(selected["session"])
+        except WrapperSessionError:
+            session = _existing_session(paths, session_id)
+            if not _is_prepared_for(paths, session, executor_target, follow_up_sha):
+                raise
         if guard_revision is not None:
             # This call authorized the selection write, so the handoff write
             # that follows must compare against the revision that write
             # produced, not the one the wrapper originally rendered.
             guard_revision = record_revision_of(session)
-    if not follow_up and not retarget_from and session["status"] not in {"plan_accepted", "executor_selected"}:
+    if not (
+        follow_up
+        or retarget_from
+        or session["status"] in {"plan_accepted", "executor_selected"}
+        or _is_prepared_for(paths, session, executor_target or "", follow_up_sha)
+    ):
         raise WrapperSessionError("wrapper session plan must be accepted before preparing a handoff")
     if retarget_from:
         # The accepted plan is already bound to this session; only the owner
@@ -615,44 +625,36 @@ def prepare_wrapper_session_handoff(
         work_owner_mode = str(session.get("work_owner_mode") or "")
         retarget_record = None
     if work_owner_mode == "runtime_handoff" and selected_executor:
-        return _with_owner_retarget(
-            _prepare_runtime_session_handoff(
-                paths,
-                session,
-                event_or_message,
-                limit=limit,
-                include_message=include_message,
-                source_metadata=source_metadata,
-                executor_target=selected_executor,
-                context_pack=context_pack,
-                follow_up=follow_up,
-                expected_revision=guard_revision,
-                mutation_id=mutation_id,
-                hermes_session_id=hermes_session_id,
-            ),
-            retarget_record,
+        return _prepare_runtime_session_handoff(
             paths,
-            session_id,
+            session,
+            event_or_message,
+            limit=limit,
+            include_message=include_message,
+            source_metadata=source_metadata,
+            executor_target=selected_executor,
+            context_pack=context_pack,
+            follow_up=follow_up,
+            retarget_record=retarget_record,
+            expected_revision=guard_revision,
+            mutation_id=mutation_id,
+            hermes_session_id=hermes_session_id,
         )
     if selected_executor and selected_executor != "codex":
-        return _with_owner_retarget(
-            _prepare_prompt_only_session_handoff(
-                paths,
-                session,
-                event_or_message,
-                limit=limit,
-                include_message=include_message,
-                source_metadata=source_metadata,
-                executor_target=selected_executor,
-                context_pack=context_pack,
-                follow_up=follow_up,
-                expected_revision=guard_revision,
-                mutation_id=mutation_id,
-                hermes_session_id=hermes_session_id,
-            ),
-            retarget_record,
+        return _prepare_prompt_only_session_handoff(
             paths,
-            session_id,
+            session,
+            event_or_message,
+            limit=limit,
+            include_message=include_message,
+            source_metadata=source_metadata,
+            executor_target=selected_executor,
+            context_pack=context_pack,
+            follow_up=follow_up,
+            retarget_record=retarget_record,
+            expected_revision=guard_revision,
+            mutation_id=mutation_id,
+            hermes_session_id=hermes_session_id,
         )
     message = extract_message_text(event_or_message)
     metadata = _source_metadata(event_or_message)
@@ -671,10 +673,8 @@ def prepare_wrapper_session_handoff(
         # AC1). A run another caller linked for this message since is served
         # as it is; a second one would leave the first without a session.
         nonlocal recovered
-        run_id = str(current.get("current_run_id", ""))
-        if run_id and _prepared_run_message_sha(paths, run_id) == message_sha256:
+        if _prepared_since(paths, session, "codex", message_sha256):
             return None
-        _require_undecided_since(paths, session)
         run_id = _find_recoverable_prepared_handoff_run(paths, current, message_sha256, metadata)
         recovered = bool(run_id)
         if not run_id:
@@ -729,8 +729,8 @@ def prepare_wrapper_session_handoff(
         mutation_digest=_mutation_digest("link_prepared_handoff_run", message_sha256, "codex", metadata),
     )
     run_id = str(linked.get("current_run_id", ""))
-    if recovered is not None:
-        _ensure_handoff_prepared_event(paths, linked, run_id, recovered=recovered)
+    if run_id:  # also when another caller linked it: that one may have died before it logged the link
+        _ensure_handoff_prepared_event(paths, linked, run_id, recovered=recovered is not False)
     result: dict[str, object] = {
         "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
         "session": linked,
@@ -738,17 +738,40 @@ def prepare_wrapper_session_handoff(
         "handoff": {**lifecycle, **_existing_lifecycle_payload(paths, run_id)} if run_id else {},
         "replayed": replayed,
     }
-    return _with_owner_retarget(result, retarget_record, paths, session_id)
+    return _with_owner_retarget(result, None if recovered is None else retarget_record, paths, session_id)
 
 
-def _require_undecided_since(paths: OmhPaths, session: dict[str, Any]) -> None:
-    """Called under the session lock: refuse a handoff when a person has cancelled, sent back or moved the plan since."""
+def _prepared_since(paths: OmhPaths, session: dict[str, Any], owner: str, message_sha256: str) -> bool:
+    """Called under the session lock, before a handoff replaces what is stored: has another caller prepared this one since?
+
+    Refused when anything else was decided or prepared since ``session`` was read.
+    """
     current = _existing_session(paths, str(session["session_id"]))
+    if _is_prepared_for(paths, current, owner, message_sha256):
+        return True
     action = "prepare a handoff for this wrapper session"
     require_not_terminal(current, "status", ("cancelled",), action, error_type=WrapperSessionError)
-    owner, owner_read = (str(record.get("selected_executor_profile") or "codex") for record in (current, session))
-    if owner != owner_read or current["status"] not in {"plan_accepted", "executor_selected", *PREPARED_HANDOFF_STATUSES}:
+    owner_now, owner_read = (str(record.get("selected_executor_profile") or "codex") for record in (current, session))
+    # Choosing the same owner again moves the revision of an accepted plan and changes nothing.
+    unchanged = current["status"] in {"plan_accepted", "executor_selected"} or (
+        current["status"] in PREPARED_HANDOFF_STATUSES and record_revision_of(current) == record_revision_of(session)
+    )
+    if owner_now != owner_read or not unchanged:
         raise WrapperSessionError(f"cannot {action}: it changed while the handoff was prepared; read its status and ask again")
+    if current.get("current_run_id"):
+        _ensure_handoff_prepared_event(paths, current, str(current["current_run_id"]), recovered=True)
+    return False
+
+
+def _is_prepared_for(paths: OmhPaths, session: dict[str, Any], owner: str, message_sha256: str) -> bool:
+    if session["status"] not in PREPARED_HANDOFF_STATUSES or session.get("selected_executor_profile") != owner:
+        return False
+    run_id = str(session.get("current_run_id", ""))
+    return message_sha256 == (
+        _prepared_run_message_sha(paths, run_id)
+        if run_id
+        else _latest_prepared_message_sha(_session_dir(paths, str(session["session_id"])), session["status"])
+    )
 
 
 def _retarget_source_owner(session: dict[str, Any], executor_target: str, *, retarget: bool) -> str:
@@ -900,6 +923,7 @@ def _prepare_session_handoff(
     executor_target: str,
     context_pack: dict[str, object] | None,
     follow_up: bool = False,
+    retarget_record: dict[str, object] | None = None,
     expected_revision: int | None = None,
     mutation_id: str | None = None,
     hermes_session_id: str = "",
@@ -943,11 +967,15 @@ def _prepare_session_handoff(
             else "selected executor produced no prompt handoff"
         )
     session_id = str(session["session_id"])
+    message_sha256 = hashlib.sha256(message.encode("utf-8")).hexdigest()
+    written = False
 
-    def mutate(current: dict[str, Any]) -> dict[str, Any]:
-        _require_undecided_since(paths, session)
+    def mutate(current: dict[str, Any]) -> dict[str, Any] | None:
+        nonlocal written
+        if _prepared_since(paths, session, executor_target, message_sha256):
+            return None
         record_attached_recall_usage(paths, payload)
-        return build_wrapper_session_record(
+        record = build_wrapper_session_record(
             {
                 **current,
                 "status": status_name,
@@ -960,18 +988,6 @@ def _prepare_session_handoff(
                 "updated_at": utc_now(),
             }
         )
-
-    message_sha256 = hashlib.sha256(message.encode("utf-8")).hexdigest()
-    session, replayed = _guarded_session_update(
-        paths,
-        session_id,
-        mutate,
-        operation=operation,
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=_mutation_digest(operation, message_sha256, executor_target, metadata),
-    )
-    if not replayed:
         event_data: dict[str, object] = {
             "selected_executor_profile": executor_target,
             "dispatchable": False,
@@ -981,6 +997,7 @@ def _prepare_session_handoff(
         if is_runtime:
             event_data["team_swarm_guidance"] = True
             event_data["worktree_guidance"] = True
+        # Under the lock: the log is the only place that says which message this handoff is for.
         append_wrapper_session_event(
             _session_dir(paths, session_id),
             {
@@ -993,6 +1010,18 @@ def _prepare_session_handoff(
                 "data": event_data,
             },
         )
+        written = True
+        return record
+
+    stored, replayed = _guarded_session_update(
+        paths,
+        session_id,
+        mutate,
+        operation=operation,
+        expected_revision=expected_revision,
+        mutation_id=mutation_id,
+        mutation_digest=_mutation_digest(operation, message_sha256, executor_target, metadata),
+    )
     envelope = (
         _runtime_session_handoff_envelope(handoff)
         if is_runtime
@@ -1004,7 +1033,7 @@ def _prepare_session_handoff(
     )
     result: dict[str, object] = {
         "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
-        "session": session,
+        "session": stored,
         "status": build_wrapper_session_status(paths, session_id),
         "handoff": envelope,
         "replayed": replayed,
@@ -1012,7 +1041,7 @@ def _prepare_session_handoff(
     prompt_key = "runtime_handoff_prompt" if is_runtime else "prompt_handoff_prompt"
     if include_message and prompt_key in payload:
         result[prompt_key] = payload[prompt_key]
-    return result
+    return _with_owner_retarget(result, retarget_record if written else None, paths, session_id)
 
 
 def _prepare_prompt_only_session_handoff(

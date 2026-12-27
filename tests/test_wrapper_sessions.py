@@ -17,6 +17,7 @@ from _platform_support import requires_domain_intelligence_store, requires_enfor
 load_local_package()
 from omh.coding_lifecycle import record_codex_dispatch, record_codex_result, record_codex_verification, start_codex_delegation_lifecycle
 from omh.codex_progress import summarize_codex_jsonl_text
+from omh.coding.executor_progress import read_progress_binding
 from omh.coding.executor_local_workflow import build_executor_local_workflow
 from omh.coding.executor_capability_snapshots import (
     build_executor_capability_snapshot,
@@ -2632,6 +2633,124 @@ class TwoCallersOneSessionTests(unittest.TestCase):
             record_executor_session_result(self.paths, session_id, result="failed", evidence_refs=["log:2"])
         stored = self._stored(session_id, "executor_session.json")
         self.assertEqual((stored["result"], stored["evidence_refs"]), ("completed", ["log:1"]))
+
+    def _prepare(self, session_id: str, message: str = "", **kwargs) -> dict:
+        return prepare_wrapper_session_handoff(self.paths, session_id, message or self.message, **kwargs)
+
+    def test_a_late_prepare_leaves_a_newer_handoff_alone(self) -> None:
+        for executor in ("codex", "claude-code", "omx-runtime"):
+            for late_message, before in (("", []), ("write docs too", [""])):
+                with self.subTest(executor=executor, late=late_message or "the first message"):
+                    self.message = f"risky refactor {executor} {len(before)}"
+                    session_id = self._accepted(executor)
+                    for message in before:
+                        self._prepare(session_id, message)
+                    newest: list[dict] = []
+
+                    def go_on() -> None:
+                        self._prepare(session_id)
+                        newest.append(self._prepare(session_id, "add tests too")["session"])
+                        if executor == "codex":
+                            record_codex_dispatch(self.paths, newest[0]["current_run_id"])
+
+                    runs = self.paths.runtime_runs_dir
+                    runs_before = len(list(runs.iterdir())) if runs.exists() else 0
+                    with self._just_before_the_lock(sessions, go_on):
+                        with self.assertRaisesRegex(WrapperSessionError, "changed while"):
+                            self._prepare(session_id, late_message)
+                    self.assertEqual(self._stored(session_id, "session.json"), newest[0])
+                    if executor == "codex":
+                        self.assertEqual(len(list(runs.iterdir())) - runs_before, 2 - len(before))
+
+    def test_a_late_retry_of_a_half_done_prepare_leaves_a_newer_handoff_alone(self) -> None:
+        session_id = self._accepted("codex")
+        named = {"executor_target": "codex", "mutation_id": "retry-1"}
+        select_wrapper_session_executor(self.paths, session_id, **named)
+        newest: list[dict] = []
+        with self._just_before_the_lock(sessions, lambda: newest.append(self._prepare(session_id, "add tests too")["session"])):
+            with self.assertRaises(WrapperSessionError):
+                self._prepare(session_id, **named)
+        self.assertEqual(self._stored(session_id, "session.json"), newest[0])
+
+    def test_one_message_prepared_at_once_is_answered_and_logged_once(self) -> None:
+        for executor, log in (
+            ("codex", "handoff_prepared"),
+            ("claude-code", "prompt_handoff_prepared"),
+            ("omx-runtime", "runtime_handoff_prepared"),
+        ):
+            for named in (None, executor):
+                with self.subTest(executor=executor, named=named):
+                    self.message = f"risky refactor {executor} {named}"
+                    session_id = self._accepted(executor)
+                    with self._just_before_the_lock(sessions, lambda: self._prepare(session_id)):
+                        late = self._prepare(session_id, executor_target=named)
+                    self.assertEqual(late["session"], self._stored(session_id, "session.json"))
+                    self.assertEqual(self._events(session_id).count(log), 1)
+                    self.assertTrue(validate_runtime(self.paths)["ok"])
+
+    def _prepare_and_die(self, session_id: str) -> None:
+        with patch.object(sessions, "_ensure_handoff_prepared_event", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self._prepare(session_id)
+
+    def test_a_run_whose_caller_died_after_the_link_is_logged_by_the_next_one(self) -> None:
+        session_id = self._accepted("codex")
+        with self._just_before_the_lock(sessions, lambda: self._prepare_and_die(session_id)):
+            late = self._prepare(session_id)
+        self.assertEqual(len(list(self.paths.runtime_runs_dir.iterdir())), 1)
+        self.assertEqual(self._events(session_id).count("handoff_prepared"), 1)
+        self.assertEqual(late["status"], build_wrapper_session_status(self.paths, session_id))
+        self.assertTrue(validate_runtime(self.paths)["ok"])
+
+    def test_a_replaced_run_is_logged_even_when_its_caller_died(self) -> None:
+        session_id = self._accepted("codex")
+        self._prepare_and_die(session_id)
+        first = self._stored(session_id, "session.json")["current_run_id"]
+        self._prepare(session_id, "add tests too")
+        self.assertNotEqual(self._prepare(session_id)["session"]["current_run_id"], first)
+        self.assertEqual(self._events(session_id).count("handoff_prepared"), 3)
+
+    def test_only_the_call_that_moved_the_owner_logs_the_move(self) -> None:
+        for owner, new_owner in (("claude-code", "codex"), ("codex", "claude-code"), ("codex", "omx-runtime")):
+            with self.subTest(owner=owner, new_owner=new_owner):
+                self.message = f"risky refactor {owner} {new_owner}"
+                session_id = self._accepted(owner)
+                self._prepare(session_id)
+                moved: list[dict] = []
+
+                def move() -> None:
+                    moved.append(self._prepare(session_id, executor_target=new_owner, retarget=True))
+
+                with self._just_before_the_lock(sessions, move):
+                    late = self._prepare(session_id, executor_target=new_owner, retarget=True)
+                self.assertEqual(self._events(session_id).count("coding_owner_retargeted"), 1)
+                self.assertEqual(late["session"], moved[0]["session"])
+                self.assertIn("coding_owner_retarget", moved[0])
+                self.assertNotIn("coding_owner_retarget", late)
+
+    @requires_enforced_file_lock
+    def test_a_result_recorded_during_an_attach_ends_the_progress(self) -> None:
+        session_id = self._accepted("claude-code")
+        self._prepare(session_id)
+        result = threading.Thread(
+            target=record_executor_session_result,
+            args=(self.paths, session_id),
+            kwargs={"result": "completed", "evidence_refs": ["log:2"]},
+        )
+        attach_executor_session(self.paths, session_id, external_session_ref="tab-1")
+        observe = executor_sessions._record_session_progress
+
+        def held(*args, **kwargs):
+            if kwargs["event_type"] == "executor_dispatched":
+                result.start()
+                result.join(1)  # it ends here only when the attach holds no lock
+            return observe(*args, **kwargs)
+
+        with patch.object(executor_sessions, "_record_session_progress", held):
+            attach_executor_session(self.paths, session_id, external_session_ref="tab-1", evidence_refs=["log:3"])
+            result.join()
+
+        self.assertEqual(read_progress_binding(self.paths, "wrapper_session", session_id)["state"], "closed")
 
     @requires_enforced_file_lock
     def test_a_result_recorded_during_an_attach_stays(self) -> None:
