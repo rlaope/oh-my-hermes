@@ -2132,7 +2132,8 @@ export type Action =
   | { type: "ui.look"; look: Partial<Look> }
   | { type: "ui.settings"; page?: string }
   | { type: "ui.closeSettings" }
-  | { type: "system.note"; bot: string; text: string; now: number }
+  /** `unread`: the row gets a mark, unless that chat is on screen. */
+  | { type: "system.note"; bot: string; text: string; now: number; unread?: boolean }
   | { type: "ui.pin"; bot: string; on: boolean }
   | { type: "ui.threadMode"; bot: string; on: boolean }
   | { type: "ui.roster"; roster: string[] }
@@ -3082,20 +3083,22 @@ function reduceAction(state: AppState, a: Action): AppState {
         computerGone: a.keepView ? state.computerGone : null,
         uninvited: false,
         unread: shown ? { ...state.unread, [a.bot]: 0 } : state.unread,
-        ui: { ...state.ui, view, thread: null, kanbanBoard },
+        // a view kept for the same bot keeps the thread open in it (one opened while the app was still starting)
+        ui: { ...state.ui, view, thread: a.keepView && a.bot === state.selectedBot ? state.ui.thread : null, kanbanBoard },
       };
     }
     case "her.session":
       return state.herSession[a.bot] === a.session ? state : { ...state, herSession: { ...state.herSession, [a.bot]: a.session } };
     case "ui.thread": {
       const kanbanBoard = !!a.uninvited && state.ui.kanbanBoard; // a board the person has open stays over it
+      const view = a.uninvited ? state.ui.view : "chat"; // and so does Settings or any other page
       return {
         ...state,
         selectedBot: a.bot,
-        uninvited: !!a.uninvited,
+        uninvited: !!a.uninvited && view === "chat",
         // the chat opened is read: the thread's own key (`fold:<bot>:<thread>`, in the Dock count), or the main chat
-        unread: kanbanBoard ? state.unread : { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
-        ui: { ...state.ui, view: "chat", thread: a.thread, kanbanBoard },
+        unread: kanbanBoard || view !== "chat" ? state.unread : { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
+        ui: { ...state.ui, view, thread: a.thread, kanbanBoard },
       };
     }
     case "threads": {
@@ -3592,10 +3595,12 @@ function reduceAction(state: AppState, a: Action): AppState {
           back: "chat",
         },
       });
-    case "system.note":
-      return touchChat(state, a.bot, (c) =>
+    case "system.note": {
+      const next = touchChat(state, a.bot, (c) =>
         withItems(c, [...c.items, { kind: "system", id: `system-${a.now}-${c.items.length}`, ts: a.now / 1000, text: a.text }]),
       );
+      return a.unread ? bumpUnread(next, a.bot) : next;
+    }
     case "ui.restore": {
       const { session, runsFull, ...rest } = a.ui;
       // the snapshot's `runsFull` carries the maximised panel
@@ -5701,6 +5706,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
   };
 
+  /** The bot `selectMissingBot` picked last, and `navigation` right after: while both hold, nobody picked one since.
+   *  `home`: it also closed such a pick's chat to Home, so the person did not open that Home either. */
+  let autoPick: { bot: string; nav: number; home: boolean } | null = null;
+
   /** No bot is selected yet (the first bots.list failed or was empty), or the open one is gone: the first listed bot takes
    *  its place. An open chat of a gone bot closes to Home, never to that bot's chat, which would take the words being
    *  typed; any other view, and an open board, stays. `removed` is the computer it was on, when that was removed. */
@@ -5715,12 +5724,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       state.bots.find((b) => b.is_default)?.name ??
       state.bots[0]?.name;
     if (!next) return null; // an empty list is a read that failed for a moment, not a bot that is gone
-    if (cur && state.ui.view === "chat" && !state.ui.kanbanBoard) dispatch({ type: "ui.home", computerGone: removed });
+    const own = !!cur && autoPick?.bot === cur && autoPick.nav === navigation;
+    const close = !!cur && state.ui.view === "chat" && !state.ui.kanbanBoard;
+    if (close) dispatch({ type: "ui.home", computerGone: removed });
     if (cur && phonePage()) return null; // a phone's list has no bot selected behind it
-    return {
-      bot: next,
-      job: selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard),
-    };
+    const job = selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard);
+    // after the select, which counts as a navigation itself
+    autoPick = { bot: next, nav: navigation, home: own && (close || !!autoPick?.home) };
+    return { bot: next, job };
   }
 
   /** After a reconnect: events were missed, so re-read the lists and every loaded chat, and ask the bots outside
@@ -6079,14 +6090,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return row.thread;
     } catch (e) {
       fail(e);
+      // where the press came from: the main chat, or a thread that is still there. Not one that is itself still
+      // starting: its chat goes when the real row takes its place, and the line would go with it
+      const was = from.bot === bot && from.view === "chat" ? from.thread : null;
+      const wasRow = (state.threads[bot] ?? []).find((r) => r.thread === was);
+      const back = was && !wasRow?.pending && (wasRow || state.chats[threadKey(bot, was)]) ? was : null;
+      const lands = back ? threadKey(bot, back) : bot;
       if (pending) {
-        // back where the press came from (the chat the note lands in), then the pending row goes
-        const back = from.bot === bot && from.view === "chat" ? from.thread : null;
-        moveTyped(back ? threadKey(bot, back) : bot);
+        // back there, under whatever page is open by now, with what was typed; then the pending row goes
+        moveTyped(lands);
         if (state.selectedBot === bot && state.ui.thread === temp) dispatch({ type: "ui.thread", bot, thread: back, uninvited: true });
         dispatch({ type: "thread.gone", bot, thread: temp });
       }
-      threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation);
+      threadNote(bot, tr("thread.newFailed", { error: errText(e) }), intent === navigation, lands);
       return null;
     }
   };
@@ -6105,10 +6121,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     threadNote(bot, tr("thread.goneElsewhere"));
   };
 
-  const threadNote = (bot: string, text: string, mayNavigate = true) => {
+  // `mayNavigate` is false once the person went elsewhere: the line then waits in the chat `lands`, which is
+  // marked unread unless it is on screen.
+  const threadNote = (bot: string, text: string, mayNavigate = true, lands = bot) => {
     const here = state.selectedBot === bot && state.ui.view === "chat";
-    const key = here && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
-    const note = () => dispatch({ type: "system.note", bot: key, text, now: now() });
+    const key = !mayNavigate ? lands : here && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
+    const note = () => dispatch({ type: "system.note", bot: key, text, now: now(), unread: !mayNavigate });
     if (here || !mayNavigate) note();
     else void selectBot(bot).then(note, note); // the chat's own read must not wipe the line
   };
@@ -6447,18 +6465,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
         const threadJob = first && !threadsListed.has(first) && !threadsInFlight.has(first) ? loadThreads(first) : undefined;
-        const loading = first ? selectBot(first, false, true, threadJob) : Promise.resolve();
+        // the person already went somewhere while the bots were not known (Settings, a page, a bot, a session link):
+        // the last bot and its panel come back behind that view, which stays. A bot the store picked by itself (a
+        // bots.update or a reconnect answered before this) is not the person's choice.
+        const own = !!first && autoPick?.bot === first && autoPick.nav === navigation;
+        const picked = !!first && first === state.selectedBot && !own;
+        // Home that closed over such a pick gives way to the last bot or session, not to the chat of another bot
+        const closed = own && !!autoPick?.home && (back?.bot === first || !!back?.session);
+        const moved = (state.ui.view !== (opts.startAtHome ? "home" : "chat") && !closed) || picked;
+        const loading = first ? selectBot(first, moved, true, threadJob) : Promise.resolve();
         // Restore a cached selection now. Its first listing opens it if it is still selected.
-        const thread = !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
+        const thread = !moved && !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
         const has = () => !!thread && !!first && (state.threads[first] ?? []).some((r) => r.thread === thread);
         const cachedSelection = has();
         if (thread && first && cachedSelection) dispatch({ type: "ui.thread", bot: first, thread });
         if (back?.bot && back.bot === first) {
           const { panelOpen, panelTab, runsFull, runId } = back;
           // a TERMINALS session comes back open (sessions/entry.ts)
-          const session = SESSIONS_ENTRY ? back.session : null;
+          const session = SESSIONS_ENTRY && !moved ? back.session : null;
           dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } });
-        } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session });
+        } else if (back?.session && SESSIONS_ENTRY && !moved) dispatch({ type: "ui.session", id: back.session });
         if (!cachedSelection && thread && first) pendingThreadRestore = { bot: first, thread, nav: navigation };
         // Saved store state (bots, roster, selected bot, cached threads, panel, session, pending held queues,
         // and any pending uncached thread) is back now: let resume saving and startup consumers proceed without
@@ -7330,11 +7356,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       else dispatch({ type: "chat.lost", bot: folderKey(bot, session), lost: [] });
     },
     async threadInterrupt(bot, thread) {
+      const at = navigation;
       try {
         await bridge.request("chat.interrupt", { bot, session: thread });
       } catch (e) {
         fail(e);
-        threadNote(bot, tr("thread.stopFailed", { error: errText(e) }));
+        threadNote(bot, tr("thread.stopFailed", { error: errText(e) }), at === navigation, threadKey(bot, thread));
       }
     },
     async removeThread(bot, thread) {
@@ -7420,10 +7447,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     rollbackList: (bot, session) => bridge.request("rollback.list", session ? { bot, session } : { bot }),
     rollbackDiff: (bot, hash, session) => bridge.request("rollback.diff", session ? { bot, hash, session } : { bot, hash }),
     rollbackRestore: async (bot, hash, opts) => {
+      const at = navigation;
       const res = await bridge.request("rollback.restore", { bot, hash, ...(opts ?? {}) });
       if (res.success && res.history_removed > 0) {
-        if (opts?.session) void actions.openThread(bot, opts.session);
-        else void readChat(bot).catch(() => {});
+        if (opts?.session) {
+          if (at === navigation) void actions.openThread(bot, opts.session); // not over a view opened meanwhile
+        } else void readChat(bot).catch(() => {});
       }
       return res;
     },
