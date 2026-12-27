@@ -64,6 +64,7 @@ from ..workflows.skill_draft import (
     show_skill_draft,
     skill_draft_is_active,
     skill_draft_ref,
+    skill_draft_summary,
     write_skill_draft,
 )
 from ..local_store import utc_now
@@ -612,7 +613,7 @@ def cmd_learning_skill_draft_new(args: argparse.Namespace) -> int:
         if not args.dry_run:
             draft = write_skill_draft(paths, draft)
         checks = check_skill_draft_generated_output(draft)
-        step = "review {} --decision approve" if draft["provenance"]["review"]["decision"] == "pending" else "show {}"
+        step = "review {} --decision approve" if skill_draft_summary(draft)["review_decision"] == "pending" else "show {}"
     except (OSError, ValueError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
     _print_json(
