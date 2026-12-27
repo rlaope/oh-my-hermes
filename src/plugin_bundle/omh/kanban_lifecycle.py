@@ -161,6 +161,15 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _file_identity(path: Path) -> tuple[int, int] | None:
+    """Which writing of a file this is: two records of one second can hold the same bytes."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info.st_ino, info.st_mtime_ns
+
+
 def _render_json(payload: Mapping[str, Any]) -> str:
     return json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
 
@@ -1279,7 +1288,7 @@ def evaluate_completion_gate(
         return False, "workspace_unavailable", f"task {clean_tid} has no readable git workspace"
     as_it_is = _as_it_is(ws, contract)
     refused = _receipt_path(omh_home, board_name, clean_tid, hermes_home).with_suffix(".refused")
-    settled = _read_json(refused)
+    settled = _file_identity(refused)
     current_head, clean_now, clean_err = _commit_state(ws, as_it_is)
     if not current_head and not as_it_is:
         return False, "git_head_unreadable", f"could not resolve HEAD in workspace for {clean_tid}; {_COMMIT_FIRST}"
@@ -1356,7 +1365,7 @@ def evaluate_completion_gate(
                 ref = None
             if ws.is_symlink() or ref != check["artifact_refs"][0]:
                 return False, "deliverable_changed", f"a declared output for {clean_tid} is missing or changed"
-    if settled and _read_json(refused) == settled:  # what that look refused is in order now; a newer refusal stands
+    if settled and _file_identity(refused) == settled:  # what that look refused is in order now; a newer refusal stands
         refused.unlink(missing_ok=True)
     return True, "", ""
 

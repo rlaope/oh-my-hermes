@@ -914,7 +914,9 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
                 self.assertFalse(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
 
     def test_the_gate_drops_only_the_refusal_it_saw(self) -> None:
-        """Mutation: drop whatever refusal is there at the end: the one that came meanwhile is lost."""
+        """Mutation: drop whatever refusal is there at the end, or one that reads like the first: the one that came
+        meanwhile is lost. Both come in one second here, so their text is the same."""
+        self.enterContext(mock.patch.object(kanban_lifecycle, "_utc_now", return_value="2026-12-28T00:00:00Z"))
         tid = "t_7777aaaa"
         wt = self._compiled_task_without_create_hook(tid)
         task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
@@ -927,9 +929,18 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
             self.assertFalse(verify_kanban_task(**task)["ok"])
             return valid(*_args, **_kwargs)
 
-        with mock.patch.object(kanban_lifecycle, "_receipt_is_structurally_valid", refuse):
-            self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
-        self.assertTrue(refused.exists())
+        for before in (False, True):
+            if before:
+                (wt / "stray.txt").touch()
+                self.assertFalse(verify_kanban_task(**task)["ok"])
+                (wt / "stray.txt").unlink()
+            with self.subTest(before=before), mock.patch.object(kanban_lifecycle, "_receipt_is_structurally_valid", refuse):
+                self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+                self.assertTrue(refused.exists())
+            (wt / "stray.txt").unlink()
+            refused.unlink()
+        (wt / "stray.txt").touch()
+        self.assertFalse(verify_kanban_task(**task)["ok"])
         (wt / "stray.txt").unlink()
         self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
         self.assertFalse(refused.exists())
