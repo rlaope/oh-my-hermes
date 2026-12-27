@@ -251,7 +251,8 @@ class ReviewLineTest(_Card):
                 ("terminal", '{"output": "fatal: not a repository", "exit_code": 128, "error": null}'),
                 ("terminal", '{"output": "", "exit_code": 0, "error": null}'), ("search_files", '{"total_count": 0}'),
                 ("terminal", '{"output": "Background process started", "session_id": "proc_1", "pid": 7, "exit_code": 0, "error": null}'),
-                ("terminal", '{"output": "commit 1", "exit_code": null, "error": null, "status": "yielded_to_background", "session_id": "proc_1", "pid": 7}')):
+                ("terminal", '{"output": "commit 1", "exit_code": null, "error": null, "status": "yielded_to_background", "session_id": "proc_1", "pid": 7}'),
+                ("terminal", '{"output": "commit 1", "exit_code": null, "error": null}')):
             with self.subTest(tool=tool, result=result):
                 self.called("review", tool, result=result)
                 self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · no clean review · not independent")
@@ -266,7 +267,10 @@ class ReviewLineTest(_Card):
         for result in (missing + note, missing + note + hint, note, WRAPPED.format(missing + note) + "\n\n[A plugin went live]",
                        PREVIEW.format('{\n "error": "timed out",\n "exit_code": 124,\n "text_field": "output"\n}', "line one\nline two") + note,
                        LARGE + '{"output": "line one\\nline two' + "\n...\n</persisted-output>",
-                       "[read_file] read app.py from line 1 (40 chars)", "[Duplicate tool output — same content as a more recent call]"):
+                       '{"output": "line one\\nline two\n\n[Truncated: tool response was 90,000 chars. Full output could not be saved to sandbox.]',
+                       '{"output": "+ x = 1 [... truncated ...]', PREVIEW.format('{\n "text_field": "error"\n}', "no such file\nno such folder"),
+                       PREVIEW.format('{\n "error": null,\n "exit_code": 0,\n "text_fi', ""), LARGE + '{"error": "timed out", "exit_code": 124}\n</persisted-output>',
+                       "read app.py", "[read_file] read app.py from line 1 (40 chars)", "[Duplicate tool output — same content as a more recent call]"):
             with self.subTest(result=result):
                 self.called("review", "read_file", result=result)
                 self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · no clean review · not independent")
@@ -275,7 +279,10 @@ class ReviewLineTest(_Card):
         shown = '{"content": "1|x = 1", "total_lines": 1}'
         for result in (shown + "\n\n[Tool loop warning: idempotent_no_progress; count=2; read_file]", WRAPPED.format(shown),
                        PREVIEW.format('{\n "error": null,\n "exit_code": 0,\n "text_field": "output"\n}', "+ x = 1\n+ y = 2"),
-                       '{"output": "+ x = 1 [... truncated ...]', '<untrusted_tool_result>\n{"output": "+ x"}\n</untrusted_tool_result>',
+                       PREVIEW.format('{\n "error": null,\n "exit_code": 0,\n "text_field": "output"\n}', "+ x = 1").removeprefix(LARGE),
+                       PREVIEW.format('{\n "text_field": "content",\n "total_lines": 9000\n}', "1|x = 1\n2|y = 2"),
+                       PREVIEW.format('{\n "total_count": 900\n}', '{"total_count": 900, "matches": [{"path": "a'), LARGE + shown + "\n</persisted-output>",
+                       '\0json:[{"type": "text", "text": "Image loaded"}]', '<untrusted_tool_result>\n{"output": "+ x"}\n</untrusted_tool_result>',
                        '{"matches": [{"path": "app.py", "line": 1, "content": "x"}]}'):
             with self.subTest(result=result):
                 self.child("review", GPT, goal=REVIEW, tools=())

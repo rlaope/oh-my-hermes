@@ -83,29 +83,28 @@ def _ran(name: str, arguments: object, own_reports: set[str]) -> set[str]:
 
 
 def _showed(result: object) -> bool:
-    """Whether a tool's result has something to read in it: a failed, refused or empty call has not. One Hermes cut short is no JSON.
+    """Whether a tool's result has something to read in it: a failed, refused or empty call has not, nor one whose exit code is not known.
     Of `_LOOKS` only the terminal answers before the work is done, and then always with the `session_id` of the process it left running."""
     if isinstance(result, dict):
-        failed = result.get("error") or result.get("exit_code") or result.get("success") is False or result.get("session_id")
+        failed = result.get("error") or result.get("exit_code", 0) != 0 or result.get("success") is False or result.get("session_id")
         return not failed and any(_showed(result.get(key)) for key in ("output", "content", "matches", "matches_text", "files", "results", "analysis", "text"))
     return any(map(_showed, result)) if isinstance(result, list) else bool(str(result or "").strip())
 
 
 def _parsed(content: object) -> object:
-    """A stored result as its tool gave it. All that Hermes adds (loop warnings, folder hints, notices) stands behind it, and only the
-    untrusted wrapper's one paragraph before it, so the value at the start decides. A result too large to keep starts with its short fields;
-    one without them tells nobody whether it failed. These tools answer in JSON: text in brackets is Hermes' own, for a call it skipped or
-    a result it cleared away."""
-    text, decode = str(content or ""), json.JSONDecoder().raw_decode
+    """A stored result as its tool gave it, or None when it is not whole. These tools answer in JSON. What Hermes adds stands behind it, and
+    only the untrusted wrapper's one paragraph before it. Of a result too large to keep, Hermes puts the short fields first, with the name
+    of the long one, or the number of rows a search found; one cut without them tells nobody whether it failed."""
+    text, decode = str(content or "").removeprefix("\x00json:"), json.JSONDecoder().raw_decode
     if text.startswith("<untrusted"):
         text = text.partition("\n\n")[2] or text.partition("\n")[2]
     with suppress(ValueError, RecursionError):
-        if text.startswith("<"):
-            return {"output": text, **decode(text, text.index("{"))[0]}
-        if text.startswith("{"):
+        if text.startswith(("{", "[")):
             return decode(text)[0]
-    text = text.partition("\n\n")[0]
-    return "" if text.startswith(("Error", "[", "<")) else text
+        if text.startswith("<"):
+            kept = decode(text, text.index("{"))[0]
+            return {kept.get("text_field") or ("matches" if kept.get("total_count") else ""): text, **kept}
+    return None
 
 
 def same_code(closed: str, read: str) -> bool | None:

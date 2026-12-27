@@ -3621,7 +3621,8 @@ wins for an id both name, it is the only source of `subscription_clis`, and
 `omh model-chains provider exclude <id>` writes a linked row to
 `excluded_providers`, so it stops counting — the one way short of unlinking it
 from Hermes. With `delegation.backend: omh` a review or a dag node that would inherit it from
-its chat is refused; other helpers run where the chat does. Beyond
+its chat is refused, and one that runs on its chat's model gets no fallback but those under
+`delegation.fallback_providers`; other helpers run where the chat does. Beyond
 that neither side removes the other's providers. `omh model-chains show`,
 the CLI picker, and `/omh-model` list the providers counted, each with where
 it was found (`login`, `config`, `plugin`, `env`, or `recorded`).
@@ -5163,7 +5164,7 @@ could not give the file back, nothing changes and the command says why.
 | `kanban.default_assignee` | the profile itself | who works the cards. Hermes runs a card in a session of its own, so no second profile is needed. Name another profile here and the chat gives its work to that one, once `omh handover on --profile <name>` ran for it |
 | `kanban.auto_decompose` | `false` | a worker's second question waits for you. With Hermes' default, `true`, Hermes plans such a task anew and runs it without your answer |
 | `delegation.oneshot_max_children` | `3` | a worker may start three helpers; Hermes' default is two |
-| `delegation.backend` | `omh` | the helper that reads a worker's change runs on another maker's model, where one is set up. Not written when `delegation.model` or `delegation.provider` names a model for your helpers |
+| `delegation.backend` | `omh` | the helper that reads a worker's change runs on another maker's model, where one is set up. Not written when you set anything of your helpers' route under `delegation`, such as `model`, `provider`, `base_url`, `request_overrides`, `reasoning_effort` or `fallback_providers` |
 | `display.platforms.<chat>.tool_progress` and `.interim_assistant_messages` | `false`, for the chats where Hermes posts them: Discord, WhatsApp and Matrix both, Mattermost the first, Telegram and Slack the second | a chat gets the acknowledgement and the result, no tool lines. The terminal reads other settings and shows everything. Not written where OMH cannot edit your `display`, such as `display: {…}` on one line, nor when you set `display.tool_progress` or `display.interim_assistant_messages` yourself, nor `tool_progress` for a chat you name in `display.tool_progress_overrides` or when `HERMES_TOOL_PROGRESS_MODE` is set in the environment or the profile's `.env` |
 
 Worth setting yourself:

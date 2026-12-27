@@ -249,7 +249,13 @@ class SwitchTests(HandOverCase):
     def test_who_named_a_model_for_the_helpers_keeps_it(self) -> None:
         with mock.patch.dict(os.environ, {"HERMES_HOME": str(self.root)}):
             self.assertTrue(route_tool_needed())
-            for own, backend in (("model: haiku", "default"), ("provider: local", "default"), ("backend: model_map", "model_map"), ("model: ''", "omh")):
+            for own, backend in (("model: haiku", "default"), ("provider: local", "default"), ("backend: model_map", "model_map"), ("model: ''", "omh"),
+                                 ("base_url: http://localhost:8001/v1", "default"), ("api_key: k", "default"), ("api_mode: codex_responses", "default"),
+                                 ("reasoning_effort: low  # mine", "default"), ("service_tier: fast", "default"), ("fallback_providers: []", "default"),
+                                 ("fallback_providers:\n  - provider: x\n    model: y", "default"), ("fallback_providers:\n\n    # one\n    - {provider: x, model: y}", "default"),
+                                 ("request_overrides:\n    extra_body: {a: 1}", "default"), ("request_overrides: {extra_body: {a: 1}}", "default"),
+                                 ("<<: *mine", "default"), ("request_overrides: {}", "omh"), ("fallback_providers: null\n  base_url: ''  # none", "omh"),
+                                 ("model: # none\n  max_iterations: 3", "omh")):
                 with self.subTest(own=own):
                     self.write(f"{FRESH}delegation:\n  {own}\n")
                     hand_over.switch(self.paths, True)

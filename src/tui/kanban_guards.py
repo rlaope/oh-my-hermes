@@ -498,86 +498,34 @@ class GuardedHermesClient:
         pin: PreconditionPin,
     ) -> tuple[Mapping[str, Any] | None, TypedReceipt | None]:
         """Re-read SQLite right before submitting to catch stale UI snapshots."""
+        before_snap: Mapping[str, Any] | None = None
+
+        def refused(code: str, message: str, outcome: str = "conflict") -> tuple[Mapping[str, Any] | None, TypedReceipt]:
+            return before_snap, TypedReceipt(ok=False, outcome=outcome, action=action, board=board, task_id=task_id, conflict_code=code,
+                                             message=message, before=before_snap, db_committed=False, comment_written=False)
+
         before_doc = self.show_snapshot(board, task_id)
         if before_doc is None:
-            return None, TypedReceipt(
-                ok=False,
-                outcome="not_found",
-                action=action,
-                board=board,
-                task_id=task_id,
-                conflict_code="task_not_found",
-                message=f"Ticket {task_id} was not found on board {board!r}.",
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("task_not_found", f"Ticket {task_id} was not found on board {board!r}.", "not_found")
         before_snap = before_doc.get("snapshot")
         if not isinstance(before_snap, Mapping):
             before_snap = before_doc
         current_pin = PreconditionPin.from_snapshot(before_snap)
 
         if pin.expected_status is not None and current_pin.expected_status != pin.expected_status:
-            return before_snap, TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action=action,
-                board=board,
-                task_id=task_id,
-                conflict_code="status_mismatch",
-                message=(
-                    f"Ticket status changed ({pin.expected_status!r} -> {current_pin.expected_status!r}); "
-                    "refresh before retrying."
-                ),
-                before=before_snap,
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("status_mismatch", f"Ticket status changed ({pin.expected_status!r} -> {current_pin.expected_status!r}); "
+                                              "refresh before retrying.")
         if (
             pin.expected_claim is not None
             and current_pin.expected_claim is not None
             and not _claim_matches(pin.expected_claim, current_pin.expected_claim)
         ):
-            return before_snap, TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action=action,
-                board=board,
-                task_id=task_id,
-                conflict_code="claim_mismatch",
-                message=(
-                    f"Ticket claim changed ({pin.expected_claim!r} -> {current_pin.expected_claim!r}); "
-                    "refresh before retrying."
-                ),
-                before=before_snap,
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("claim_mismatch", f"Ticket claim changed ({pin.expected_claim!r} -> {current_pin.expected_claim!r}); "
+                                             "refresh before retrying.")
         if pin.expected_parents and tuple(sorted(current_pin.expected_parents)) != tuple(sorted(pin.expected_parents)):
-            return before_snap, TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action=action,
-                board=board,
-                task_id=task_id,
-                conflict_code="parents_mismatch",
-                message="Ticket parent links changed; refresh before retrying.",
-                before=before_snap,
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("parents_mismatch", "Ticket parent links changed; refresh before retrying.")
         if pin.expected_revision is not None and current_pin.expected_revision != pin.expected_revision:
-            return before_snap, TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action=action,
-                board=board,
-                task_id=task_id,
-                conflict_code="revision_mismatch",
-                message="Ticket changed since it was loaded; refresh before retrying.",
-                before=before_snap,
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("revision_mismatch", "Ticket changed since it was loaded; refresh before retrying.")
         return before_snap, None
 
     def _owns_attachment(self, board: str, task_id: str, args: Sequence[str]) -> bool:

@@ -47,6 +47,8 @@ _DEFAULT_ROUTE_KEYS = frozenset({
     "fallback_providers",
     "profile",
     "label",
+    "instructions",
+    "toolsets",
 })
 
 _DEFAULT_ROLE_TIERS: dict[str, str] = {
@@ -164,10 +166,10 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
     if not others and review and not own:
         others = reachable((pair for pairs in chains.values() for pair in pairs), authors)
     route: dict[str, Any] = {"label": f"omh:{category}"}
-    if review:  # an empty list too: without one Hermes takes the profile's fallbacks
-        route["fallback_providers"] = [{"provider": item[2], "model": item[3]} for item in others[1:]]
     if not (left or others):
-        return {**route, "label": f"{route['label']} (caller's model: none of its own is left)"}
+        return {"label": f"{route['label']} (caller's model: none of its own is left)"}
+    if review:  # an empty list too: without one the child takes the person's, which may be the writer's maker
+        route["fallback_providers"] = [{"provider": item[2], "model": item[3]} for item in others[1:]]
     if not others:
         route["label"] += " (no other maker left)"
     alias, effort, provider, model = (others or left)[0]
@@ -230,13 +232,6 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
     def summary(self) -> str:
         return "OMH picks each subagent's model: a dag node's by its category, a review's from another maker."
 
-    @property
-    def route_keys(self) -> tuple[str, ...]:
-        return ()
-
-    def is_available(self) -> bool:
-        return True
-
     def _configured(self, config: Mapping[str, Any]) -> dict[str, list[str]]:
         """The tiers and the roles the person gave a route; a section without one is left out."""
         own = self.settings(config)
@@ -297,6 +292,11 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
             # OMH chooses for a review and a dag node only; any other child runs where its chat does, whatever is excluded.
             if "provider" not in picked and (picked or unread or asks_for_review(None, goal)):
                 _refuse_excluded_caller()
+                # Without a usable list here Hermes takes the caller's own fallbacks, an excluded provider among them.
+                theirs = config.get("fallback_providers")
+                picked = {**picked, "fallback_providers": [
+                    item for item in (theirs if isinstance(theirs, list) else [theirs])
+                    if isinstance(item, Mapping) and all(str(item.get(key) or "").strip() for key in ("provider", "model"))]}
             if picked:
                 return picked
         merged: dict[str, Any] = {}

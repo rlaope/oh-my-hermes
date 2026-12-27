@@ -8,6 +8,7 @@ after that `subagent_start` for every child. No task here names a model, role or
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import contextvars
 import json
 import os
@@ -76,10 +77,10 @@ class _Routes(cards._Card):
             **{model: {"provider": "other", "model": model} for model in models}}}), encoding="utf-8")
 
     def routes(self, *tasks: dict, session: str = PARENT, settings: dict | None = None, tools: tuple | None = None,
-               between: object = lambda: None) -> list[dict]:
+               between: object = lambda: None, **delegation: object) -> list[dict]:
         """Each task's route. With ``tools`` a child runs for each task, on that model and with those tools."""
         call = {"tool_name": "delegate_task", "args": {"tasks": list(tasks)}, "session_id": session}
-        config = {"backend": "omh", "backends": {"omh": settings or {}}}
+        config = {"backend": "omh", "backends": {"omh": settings or {}}, **delegation}
 
         def spawn(args: dict) -> list[dict]:
             found = [self.plugin.provider.route_task({**task, "index": index}, config) for index, task in enumerate(args["tasks"])]
@@ -164,7 +165,7 @@ class PickedRouteTest(_Routes):
         self.define(dag_tests.node("a", category="quick", scope=("a.py",)))
         self.serve()
         (route,) = self.routes({"goal": "Node a [dag:feat/a]"})
-        self.assertEqual(route, {"label": "omh:quick (caller's model: none of its own is left)"})
+        self.assertEqual(route, {"label": "omh:quick (caller's model: none of its own is left)", "fallback_providers": []})
 
     def test_work_without_a_record_runs_on_the_callers_model(self) -> None:
         self.assertEqual(self.routes({"goal": "Count the lines"}, {"goal": "Node a [dag:feat/a]"}), [{}, {}])
@@ -195,7 +196,7 @@ class PickedRouteTest(_Routes):
                 Path(self.home.hermes, "config.yaml").write_text(CONFIG.replace("backend: omh", f"backend: {backend}"), encoding="utf-8")
                 self.routes({"goal": "Review the zebra crossing"})
                 self.assertNotIn("zebra", repr(vars(delegation_ledger)))
-        self.assertEqual(self.plugin.provider.route_task({"goal": cards.REVIEW, "index": 0}, {"backend": "omh"}), {})
+        self.assertEqual(self.plugin.provider.route_task({"goal": cards.REVIEW, "index": 0}, {"backend": "omh"}), {"fallback_providers": []})
 
     def test_a_tier_the_person_configured_comes_first(self) -> None:
         settings = {"tiers": {"balanced": {"provider": "house", "model": "claude-sonnet-5-6"}}}
@@ -216,7 +217,7 @@ class PickedRouteTest(_Routes):
     def test_a_record_that_cannot_be_read_is_logged_and_the_child_still_starts(self) -> None:
         self.home.execute("DROP TABLE session_model_usage")
         with self.assertLogs("omh.delegation_provider", "WARNING"):
-            self.assertEqual(self.routes({"goal": cards.REVIEW}), [{}])
+            self.assertEqual(self.routes({"goal": cards.REVIEW}), [{"fallback_providers": []}])
 
 
 class ReviewerTest(_Routes):
@@ -297,6 +298,20 @@ class ReviewerTest(_Routes):
                 (route,) = self.routes({"goal": cards.REVIEW})
                 self.assertEqual((route["provider"], route["model"], route["fallback_providers"]), ("other", GPT, []))
                 self.assertIn("no other maker left", route["label"])
+
+    def test_what_omh_has_no_model_for_takes_the_persons_fallbacks_and_never_the_callers(self) -> None:
+        """Hermes gives a child on its caller's model the caller's whole chain where a route holds no usable list."""
+        self.define(dag_tests.node("a", category="quick", scope=("a.py",)))
+        self.exclude("other", "house")
+        node, review, plain = {"goal": "Node a [dag:feat/a]"}, {"goal": cards.REVIEW}, {"goal": "Count the lines"}
+        self.runs_on("openrouter")
+        theirs = {"provider": "other", "model": GPT, "api_key": "k"}
+        for own, expected in ((None, []), ([], []), ([theirs], [theirs]), (theirs, [theirs]), (["other"], []), ([{"provider": " ", "model": GPT}, theirs], [theirs])):
+            for unread in (False, True):
+                broken = mock.patch.object(delegation_provider, "bound_node", side_effect=OSError) if unread else contextlib.nullcontext()
+                with self.subTest(own=own, unread=unread), broken:
+                    self.assertEqual([route.get("fallback_providers") for route in self.routes(node, review, fallback_providers=own)], [expected] * 2)
+                    self.assertEqual(self.routes(plain, fallback_providers=own), [{}], "Hermes' own rule holds")
 
     def test_with_only_an_excluded_provider_left_omh_says_so_and_starts_nothing(self) -> None:
         self.runs_on("house")

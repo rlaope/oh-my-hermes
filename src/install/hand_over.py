@@ -18,6 +18,7 @@ from typing import Any
 from ..paths import OmhPaths
 from ..plugin_bundle.omh import card_contract
 from ..plugin_bundle.omh.buzz_diagnostics import _dotenv_keys
+from ..plugin_bundle.omh.delegation_provider import ROUTE_KEYS
 from ..plugin_bundle.omh.kanban_board_reader import hermes_root
 from ..plugin_bundle.omh.runtime_paths import config_scalar_text, plugin_setting_text
 from ..runtime.state_store import read_state_result, update_state
@@ -202,8 +203,8 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
     leaves |= {"kanban.default_assignee": profile, "kanban.auto_decompose": "false"}
     if card_contract.worker(home, text) == profile:
         leaves["delegation.oneshot_max_children"] = "3"
-        if not any((at := _line(own, f"delegation.{key}")) is not None and _value(own[at]) not in ("", "null", "~") for key in ("model", "provider")):
-            leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who named one for the helpers keeps it
+        if not any(_given(own, "delegation", key) for key in ROUTE_KEYS):
+            leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who set anything of the helpers' route keeps it
     leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
     by_environment = os.environ.get(_PROGRESS) or _PROGRESS in _dotenv_keys(home / ".env")
     leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items()
@@ -317,6 +318,16 @@ def _line(lines: list[str], path: str) -> int | None:
 def _unset(lines: list[str], *path: str) -> bool:
     """Whether the person left this key out for sure: OMH could write it there."""
     return adapter._insert_block_leaf(lines, path, "x") is not None
+
+
+def _given(lines: list[str], section: str, key: str) -> bool:
+    """Whether this key holds something, or may; what Hermes itself writes for "not set" is nothing."""
+    at = _line(lines, f"{section}.{key}")
+    if at is None:
+        return not _unset(lines, section, key)
+    below = next((line for line in lines[at + 1 :] if adapter._yaml_code(line).strip()), "")
+    depth, own = (len(line) - len(line.lstrip()) for line in (below, lines[at]))
+    return _value(lines[at]) not in ("", "null", "~", "{}") or depth > own or (depth == own and below.lstrip().startswith("- "))
 
 
 def _setting(text: str, key: str) -> str | None:
