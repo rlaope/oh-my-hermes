@@ -539,12 +539,12 @@ webhooks: {routes: {a: {skills: [x]}}}
 
     def test_a_flow_mapping_below_its_key_is_not_written_beside(self) -> None:
         # A key added there leaves a file Hermes cannot read at all.
-        for own in ("  {a: 1}", "  # mine\n  {a: 1,\n   b: 2}", "  a:\n    {b: 1}", "  a: # mine\n\n    {b: 1}"):
+        for own in ("  {a: 1}", "  # mine\n  {a: 1,\n   b: 2}", "  a:\n    {b: 1}", "  a: # mine\n\n    {b: 1}", "  [a, b]", "  a:\n    [b,\n     c]"):
             with self.subTest(own=own):
                 text = f"kanban:\n{own}\nmodel: x\n"
                 self.assertIn("flow kanban configuration", section_edit_guard(text.splitlines(), "kanban"))
                 self.assertEqual(section_edit_guard(text.splitlines(), "memory"), "", "another section's is no concern")
-        for own in ("  a: {b: 1}", "  a:\n    - {b: 1}", "  a: |\n    {b: 1}"):
+        for own in ("  a: {b: 1}", "  a:\n    - {b: 1}", "  a: |\n    {b: 1}", "  a: [b]", "  a:\n    - [b]"):
             with self.subTest(own=own):
                 self.assertEqual(section_edit_guard(f"kanban:\n{own}\n".splitlines(), "kanban"), "")
 

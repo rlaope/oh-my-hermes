@@ -649,22 +649,19 @@ def _configured_providers(hermes_home: Any, omh_home: Any) -> frozenset[str]:
     (minus the same exclusions), and the session's own provider.
     """
     recorded, _ = load_provider_entitlements(omh_home)
-    excluded = {str(item).casefold() for item in (recorded or {}).get("excluded_providers", [])}
+    excluded = {str(item).casefold().removeprefix("custom:") for item in (recorded or {}).get("excluded_providers", [])}
     entitlements, _status, _rows = effective_provider_entitlements(omh_home, hermes_home)
     configured = {str(item).casefold() for item in ((entitlements or {}).get("providers") or {})}
     text, _signature, error = read_config_snapshot(Path(hermes_home).expanduser() / "config.yaml")
     if not error:
-        config_ids = {item.casefold() for item in configured_provider_ids(text)} - excluded
+        configured |= {item.casefold() for item in configured_provider_ids(text)}
         custom_names = {
             item.casefold() for item in config_provider_base_url_hosts(text) if not item.startswith("custom:")
         }
-        custom_names |= _legacy_custom_provider_names(text)
-        configured |= config_ids | {f"custom:{name}" for name in custom_names - excluded}
-    configured |= {item.casefold() for item in route_only_provider_ids(Path(hermes_home).expanduser())} - excluded
-    session = read_session_provider(hermes_home).casefold()
-    if session:
-        configured.add(session)
-    return frozenset(configured)
+        configured |= {f"custom:{name}" for name in custom_names | _legacy_custom_provider_names(text)}
+    configured |= {item.casefold() for item in route_only_provider_ids(Path(hermes_home).expanduser())}
+    allowed = {item for item in configured if item.removeprefix("custom:") not in excluded}
+    return frozenset(allowed | {read_session_provider(hermes_home).casefold()} - {""})
 
 
 def _unconfigured_provider_error(

@@ -5089,7 +5089,8 @@ chats, but not Hermes' own terminal chat (`hermes`).
   final commit ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)).
 - A worker that changed code is asked once per run, after its check passed, to have
   the change read by a helper. With two makers' models set up the helper runs on the
-  other one. The finished card says who wrote it and who reviewed it, or that nobody
+  other one. A `review-deep` or `review-wide` chain you wrote yourself is used as it is,
+  also when it names only the writer's maker. The finished card says who wrote it and who reviewed it, or that nobody
   did. What a worker commits after the review is checked, not reviewed again.
   `plugins.entries.omh.settings.card_review` set to `off` leaves that line out, and
   `on` puts it on every finished card, also without the hand-over.

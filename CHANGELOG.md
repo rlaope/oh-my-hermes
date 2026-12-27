@@ -156,7 +156,10 @@ All notable changes will be documented here.
   installed. `omh doctor` and the impact check after an edit look there too.
   `lsp_tools: false` still keeps the tools off.
 
-- **`omh handover on` no longer breaks a config with `{…}` on the line below its key.**
+- **A provider excluded as `custom:<name>` is left out of OMH's routes.** Only the bare
+  name was compared, so a helper could still be sent there.
+
+- **`omh handover on` no longer breaks a config with `{…}` or `[…]` on the line below its key.**
   With `kanban:` and `{max_spawn: 2}` on two lines, OMH wrote its setting beside the
   braces and Hermes could not read the file any more. OMH now leaves such a section
   alone and says so.
@@ -173,7 +176,8 @@ All notable changes will be documented here.
   reader.** Discord, WhatsApp, Matrix, Mattermost, Telegram and Slack show the
   acknowledgement and the result, without a line for every tool call; the terminal
   shows its progress as before. A worker that changed code is asked to have it read by
-  a helper before its card closes, on another maker's model when two are set up, and
+  a helper before its card closes, on another maker's model when two are set up (a review
+  chain of your own is used as it is), and
   the card then says who wrote it and who reviewed it, or that nobody did. A helper
   that never looked at the change counts as no review. On a bot that only you write to,
   a worker knows what you told the bot in the channel or direct message the task came

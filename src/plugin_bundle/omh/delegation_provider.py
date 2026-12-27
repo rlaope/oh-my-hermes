@@ -159,8 +159,10 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
     category = canonical_mixture_category(node["category"]) if node else "review-deep"
     chains = effective_mixture_category_chains(omh_home, hermes_home)
     chain, authors = chains.get(category, ()), {""}
+    # A review chain the person wrote is the one to read by; OMH's own come only where there is none.
+    own = [name for name in ("review-deep", "review-wide") if name in map(canonical_mixture_category, load_mixture_chain_overrides(omh_home)[0])]
     if review:
-        chain = (*chain, *chains["review-deep"], *chains["review-wide"])
+        chain = tuple(pair for name in own or (category, "review-deep", "review-wide") for pair in chains.get(name, ()))
         authors |= card_review.author_makers(hermes_home / "state.db", root_session(call["session"], hermes_home), omh_home)
     tried = {attempt.get("model") for attempt in node["attempts"]} if node else set()
 
@@ -169,7 +171,7 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
 
     left, others = reachable(chain, ()), reachable(chain, authors if review else ())
     # OMH's own review chains name few makers; with none of another there, any chain's model of one is the better reader.
-    if not others and review and not any("review" in name for name in load_mixture_chain_overrides(omh_home)[0]):
+    if not others and review and not own:
         others = reachable((pair for pairs in chains.values() for pair in pairs), authors)
     route: dict[str, Any] = {"label": f"omh:{category}"}
     if review:  # an empty list too: without one Hermes takes the profile's fallbacks

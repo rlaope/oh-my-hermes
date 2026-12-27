@@ -30,7 +30,7 @@ from test_local_session_status import _Host  # noqa: E402
 
 from omh.plugin_bundle.omh import dag_run, delegation_ledger, register  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import read_ledger  # noqa: E402
-from omh.plugin_bundle.omh.hermes_delegation import MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION  # noqa: E402
+from omh.plugin_bundle.omh.hermes_delegation import MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, PROVIDER_ENTITLEMENTS_SCHEMA_VERSION  # noqa: E402
 
 GPT, LUNA = "gpt-6.2-sol", "gpt-6-luna"
 CONFIG = """\
@@ -253,14 +253,23 @@ class ReviewerTest(_Routes):
         config.write_text(CONFIG.replace(OPUS, "deepseek-flash"), encoding="utf-8")
         routing = Path(self.home.omh, "routing")
         (routing / "model-providers.json").write_text(json.dumps({"schema_version": "model_provider_routes/v1", "models": {
-            GPT: {"provider": "other", "model": GPT}, "deepseek-flash": {"provider": "house", "model": "deepseek-flash"}}}), encoding="utf-8")
-        for name in ("review-deep", "review"):
-            with self.subTest(name=name):
+            GPT: {"provider": "other", "model": GPT}, GEMINI: {"provider": "other", "model": GEMINI}, "deepseek-flash": {"provider": "house", "model": "deepseek-flash"}}}), encoding="utf-8")
+        for chains, reader in (({"review-deep": GPT}, GPT), ({"review": GPT}, GPT), ({"review-wide": GPT}, GPT), ({"review-deep": GPT, "review-wide": "deepseek-flash"}, "deepseek-flash"),
+                               ({"quick": GPT}, GEMINI)):
+            with self.subTest(chains=chains):
                 (routing / "model-chains.json").write_text(json.dumps({
-                    "schema_version": MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, "categories": {name: [{"model": GPT}]}}), encoding="utf-8")
+                    "schema_version": MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, "categories": {name: [{"model": model}] for name, model in chains.items()}}), encoding="utf-8")
                 (route,) = self.routes({"goal": cards.REVIEW})
-                self.assertEqual(route["model"], GPT)
-                self.assertIn("no other maker left", route["label"])
+                self.assertEqual((route["model"], route["fallback_providers"]), (reader, []))
+                self.assertEqual("no other maker left" in route["label"], reader == GPT)
+
+    def test_an_excluded_provider_reads_nothing_however_its_name_is_written(self) -> None:
+        self.assertEqual(self.model(cards.REVIEW), GPT)
+        for name in ("other", "custom:other", "Custom:Other"):
+            with self.subTest(name=name):
+                Path(self.home.omh, "routing", "providers.json").write_text(json.dumps({
+                    "schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, "excluded_providers": [name]}), encoding="utf-8")
+                self.assertEqual(self.model(cards.REVIEW), OPUS)
 
     def test_without_another_maker_the_route_and_the_card_both_say_so(self) -> None:
         self.serve()
