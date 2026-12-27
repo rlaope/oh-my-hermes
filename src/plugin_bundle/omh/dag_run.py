@@ -1754,7 +1754,7 @@ def _runs(child: Mapping[str, Any]) -> bool:
 
 def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
     """The child that speaks for this attempt: one that still runs before one that ended, one nobody asked to stop
-    before one asked, and of those the newest."""
+    before one asked, one Hermes still means to resume before others asked, and of those the newest."""
     out = _number(attempt.get("handed_out_at")) or 0.0
     # A short park can end within the normal binding slack: its old child must not take the fresh attempt.
     slack = 0.0 if attempt.get("resume_handle") else BIND_SLACK_SECONDS
@@ -1764,7 +1764,8 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
     matched = [child for child in children if (_number(child.get("started_at")) or 0.0) >= out - slack
                and child.get("subagent_id") not in barred
                and (child.get("dag") or {}).get("attempt") in (None, attempt.get("n"))]
-    return max(reversed(matched), key=lambda child: _runs(child) and 2 - bool(child.get("stop_asked_at")), default=None)
+    return max(reversed(matched), key=lambda child: _runs(child) and (
+        1 + ("waiting_resume" in child) if child.get("stop_asked_at") else 3), default=None)
 
 
 def stop_targets(attempt: Mapping[str, Any]) -> list[str]:
@@ -3402,7 +3403,9 @@ def settle(
     child = info["child"]
     waiting = info.get("waiting_resume")
     # A child asked to stop can be given up whatever Hermes answered: one that never reports must not hold the run.
-    if info["state"] == "running" and not (outcome in ("failed", "blocked") and child.get("stop_asked_at")):
+    # A provider error offers the node again, which must not run beside a child Hermes still means to resume.
+    if info["state"] == "running" and not (
+            outcome in ("failed", "blocked") and child.get("stop_asked_at") and not (waiting and provider_error)):
         sid = child.get("subagent_id")
         when = ("has not reported its end" if not waiting else
                 f"is resumed by Hermes after its limit resets ({_clock(waiting['at'])})"
@@ -3411,7 +3414,8 @@ def settle(
             "child_resume_pending" if waiting else "child_running",
             f"Node {node_id}'s child {sid} {when}, and its result settles the node then. Wait for it. If it already "
             f"came back, or to give it up, call delegate_task(action='stop', subagent_id='{sid}') first: when that "
-            "says the child is not running, settle the node as you meant to; else settle it failed or blocked.",
+            "says the child is not running, settle the node as you meant to; else settle it failed or blocked, without "
+            "provider_error.",
         )
     if outcome == "escalated":
         result = _escalate(nodes[node_id], reason, now)

@@ -909,17 +909,17 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
             stops.extend(ledger["unjoined_stops"])
     state_db = Path(hermes_home) / "state.db" if hermes_home is not None else None
     children = current_children(state_db, children)
-    if stops:
-        children = [with_unjoined_stop(child, stops) for child in children]
+    later: dict[int, list[str]] = {}
     alive: dict[tuple[int, int | None, str], bool | None] = {}
     gone: list[int] = []
     for index, child in enumerate(children):
+        if stops:
+            # Every session of the child first: the stop of an earlier one alone could hide how it ended.
+            if hermes_home is not None and "dag" in child and not has_own_stop(child):
+                later[index] = sorted(_kanban_board_reader.conversation_session_ids(hermes_home, child["child_session_id"]))
+            children[index] = child = with_unjoined_stop(child, stops, later.get(index, ()))
         if has_own_stop(child) or "dag" not in child:
             continue
-        if stops and hermes_home is not None:
-            session = child["child_session_id"]
-            later = sorted(_kanban_board_reader.conversation_session_ids(hermes_home, session) - {session})
-            children[index] = child = with_unjoined_stop(child, stops, later)
         host = child.get("host")
         if "stop" in child or host is None:
             continue
@@ -944,7 +944,7 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
         children[index] = child
     for index in gone:
         if "waiting_resume" not in children[index]:
-            children[index] = child = with_unjoined_stop({**children[index], "lost": True}, stops)
+            children[index] = child = with_unjoined_stop({**children[index], "lost": True}, stops, later.get(index, ()))
             if "stop" in child:  # it had ended before the restart
                 del child["lost"]
     return current_children(state_db, children)  # again: a stop joined above may have an exit to read

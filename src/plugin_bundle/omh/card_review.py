@@ -89,27 +89,23 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
         asked = {session} if asked_run else set()
         stops = {(session, outcome)}
         reports: dict[str, set[str]] = {}
-        unjoined: set[tuple[str, str]] = set()
-        continued: set[str] = set()  # their unjoined stop may be of an earlier run
-        for ledger in filter(None, (read_ledger(omh_home, segment) for segment in conversations[0][0])):
-            children = {child["child_session_id"]: child for child in current_children(state_db, ledger["children"])}
-            for name, child in children.items():
-                if child["review"]:
-                    asked.add(name)
-                    if node := child.get("dag"):
-                        # One file per attempt, up to the child's own.
-                        files = [report_name({"id": node["node"]}, {"report": n})
-                                 for n in range(1, node.get("attempt", 1) + 1)]
-                        reports[name] = {str(session_dir(omh_home, segment) / node["run"] / file)
-                                         for segment in conversations[0][0] for file in files}
-                if has_own_stop(child):
-                    stops.add((name, child["stop"]["status"]))
-                if was_continued(child):
-                    continued.add(name)
-            unjoined |= {(stop["child_session_id"], stop["status"]) for stop in ledger["unjoined_stops"]}
-            if children.keys() - seen:  # a child whose session is gone
-                judged.append(({_UNKNOWN}, False, False))
-        stops |= {stop for stop in unjoined if stop[0] not in continued}
+        ledgers = [ledger for segment in conversations[0][0] if (ledger := read_ledger(omh_home, segment))]
+        started = [child for ledger in ledgers for child in ledger["children"]]
+        for child in started:
+            if child["review"]:
+                asked.add(name := child["child_session_id"])
+                if node := child.get("dag"):
+                    # One file per attempt, up to the child's own.
+                    files = [report_name({"id": node["node"]}, {"report": n})
+                             for n in range(1, node.get("attempt", 1) + 1)]
+                    reports[name] = {str(session_dir(omh_home, segment) / node["run"] / file)
+                                     for segment in conversations[0][0] for file in files}
+        children = current_children(state_db, started)
+        stops |= {(child["child_session_id"], child["stop"]["status"]) for child in children if has_own_stop(child)}
+        unjoined = {(stop["child_session_id"], stop["status"]) for ledger in ledgers for stop in ledger["unjoined_stops"]}
+        continued = {child["child_session_id"] for child in children if was_continued(child)}
+        if {child["child_session_id"] for child in started} - seen:  # a child whose session is gone
+            judged.append(({_UNKNOWN}, False, False))
         for segments, delegated in conversations:
             usage = _rows(db, "SELECT session_id, model FROM session_model_usage "
                               "WHERE COALESCE(task, '') = '' AND session_id IN ({})", segments)
@@ -123,8 +119,10 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
                     "FROM messages, json_each(messages.tool_calls) WHERE role = 'assistant' AND session_id IN ({})", segments)
                 for tool in _ran(name, arguments, own)}
             reading = bool(asked & segments) and not delegated and tools <= _READS
+            # An unjoined stop of a continued review may be of an earlier run.
+            ends = stops if continued & segments else stops | unjoined
             clean = (reading and bool(tools) and all(map(maker, models))
-                     and {status for name, status in stops if name in segments} == {"completed"})
+                     and {status for name, status in ends if name in segments} == {"completed"})
             judged.append((models, reading, clean))
     return judged
 

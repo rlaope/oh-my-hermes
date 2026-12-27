@@ -2947,10 +2947,30 @@ class AutoResumeTests(unittest.TestCase):
                         before = call(action="settle", run="feat", node="api", outcome=outcome, reason="limit")
                         ask_stop(home, "sa-api", answer, now=moment + 50)
                         refused = call(action="settle", run="feat", node="api", outcome="accepted")
+                        # A provider error offers the node again at once, beside the helper Hermes is about to resume.
+                        again = call(action="settle", run="feat", node="api", outcome="failed", provider_error=True, reason="limit")
                         given_up = call(action="settle", run="feat", node="api", outcome=outcome, reason="limit")
-                    for reply in (before, refused):
+                    for reply in (before, refused, again):
                         self.assertEqual((reply["status"], reply.get("reason")), ("refused", "child_resume_pending"), reply)
                     self.assertEqual(given_up["status"], "ok", given_up)
+
+    def test_a_resume_that_waits_is_seen_behind_a_newer_helper_of_the_same_step(self) -> None:
+        """Mutation: let the newest of the helpers asked to stop speak: the step goes out beside the resumed one."""
+        moment = time.time()
+        with homes() as home:
+            self.out(home, moment, probes=hermes_process(1000))
+            with patch_modules(hermes_process(1000)):
+                start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 2)
+                stop(home, "child-b", "error", now=moment + 30)
+                resumable_table(home, [("sa-b", "resumable", promised())])
+                start(home, "child-api", "sa-api", "Node api [dag:feat/api]", turn="turn-9", now=moment + 40)
+                for helper in ("sa-b", "sa-api"):
+                    ask_stop(home, helper, NOT_CONFIRMED, now=moment + 50)
+                with patch.object(dag_tool.time, "time", return_value=moment + 60):
+                    again = call(action="settle", run="feat", node="api", outcome="failed", provider_error=True, reason="limit")
+                    given_up = call(action="settle", run="feat", node="api", outcome="failed", reason="limit")
+        self.assertEqual((again["status"], again.get("reason")), ("refused", "child_resume_pending"), again)
+        self.assertEqual(given_up["status"], "ok", given_up)
 
     def test_a_restart_ended_child_hermes_will_resume_is_not_lost_or_offered_again(self) -> None:
         moment = time.time()

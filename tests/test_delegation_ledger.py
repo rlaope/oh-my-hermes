@@ -269,6 +269,21 @@ class StopAnswerTests(unittest.TestCase):
                 self.assertEqual((record["children"][0]["stop"]["status"], record["unjoined_stops"]), ("error", []))
 
 
+class StoredResultTests(unittest.TestCase):
+    def test_a_result_is_read_however_many_helpers_have_none(self) -> None:
+        """Mutation: read a fixed number of them: a helper that ran out of its budget reads as done."""
+        with homes() as home:
+            home.execute("CREATE TABLE IF NOT EXISTS async_delegations (delegation_id TEXT, parent_session_id TEXT, state TEXT)")
+            home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+            result = json.dumps({"results": [{"task_index": 0, "status": "completed", "exit_reason": "max_iterations"}]})
+            home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, result_json) VALUES (?, ?, ?, ?)",
+                         ("deleg-99", PARENT, "completed", result))
+            children = [{"subagent_id": f"sa-{n}", "child_session_id": f"child-{n}", "delegation_id": f"deleg-{n:02}", "started_at": NOW + n,
+                         "dag": {"run": "feat", "node": "api"}, "stop": {"status": "completed", "observed_at": NOW + n}} for n in range(60, 100)]
+            read = delegation_ledger.current_children(home.hermes / "state.db", children)
+        self.assertEqual(read[-1]["exit"]["exit_reason"], "max_iterations")
+
+
 class ReviewEndTests(_Card):
     def test_a_review_that_came_back_is_clean_though_a_stop_was_asked_first(self) -> None:
         """Mutation: count the inferred end beside the review's own: `card_review` reads two ends, not one clean one."""
@@ -291,6 +306,21 @@ class ReviewEndTests(_Card):
         self.assertNotIndependent()
         self.home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state) VALUES (?, ?, ?)",
                           ("deleg-9", PARENT, "completed"))
+        self.assertIndependent()
+
+    def test_a_review_continued_after_a_compaction_is_not_clean_while_it_runs(self) -> None:
+        """Mutation: take each parent session's children alone: the end of the first run speaks for the second."""
+        later = "20261020_160000_later"
+        self.child("review", GPT, goal=REVIEW)
+        self.assertIndependent()
+        self.home.rotate(PARENT, later, at=time.time())
+        self.home.usage(later, OPUS, last_seen=2.0)
+        moment = time.time() + 1  # `child` starts the first run a moment ahead
+        start(self.home, "review", "sa-review", REVIEW, parent=later, turn="turn-9", now=moment)
+        dispatched(self.home, ["sa-review"], delegation_id="deleg-9", session=later, turn="turn-9", now=moment)
+        self.assertNotIndependent()
+        self.home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state) VALUES (?, ?, ?)",
+                          ("deleg-9", later, "completed"))
         self.assertIndependent()
 
 

@@ -1026,7 +1026,7 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
     current = sorted(({**child} for child in newest.values()), key=lambda child: child["started_at"])
     unread = [child for child in current if child.get("delegation_id") and "waiting_resume" not in child and (
         "dag" in child and "stop" in child and "exit" not in child or was_continued(child) and not has_own_stop(child))]
-    ids = sorted({child["delegation_id"] for child in unread})[:32]
+    ids = sorted({child["delegation_id"] for child in unread})
     if state_db is None or not ids or not state_db.is_file():
         return current
     try:
@@ -1037,7 +1037,7 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
                       if "result_json" in columns else "NULL")
             rows = {row[0]: row[1:] for row in connection.execute(
                 f"SELECT delegation_id, state, {'completed_at' if 'completed_at' in columns else 'NULL'}, {result} "
-                f"FROM async_delegations WHERE delegation_id IN ({', '.join('?' for _ in ids)})", ids)}
+                "FROM async_delegations WHERE delegation_id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))}
         finally:
             connection.close()
     except sqlite3.Error:
