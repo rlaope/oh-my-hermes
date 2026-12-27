@@ -20,9 +20,8 @@ Auto mode's `_run_auto_update` spawns `omh update --no-interactive` as a real
 subprocess (so its own command-package-update re-entry sees a normal `omh
 update` `sys.argv`, not the bare-launch argv this process actually started
 with -- see the docstring on `_run_auto_update`). Tests here fake that
-subprocess by patching `omh.commands.bare_launch.subprocess.run` directly, the same
-pattern `tests/test_cli.py` already uses for the command-package self-update
-re-entry, rather than letting a real child process spawn.
+subprocess for that module only (`_launch_runs`), rather than letting a real
+child process spawn.
 """
 
 from __future__ import annotations
@@ -36,7 +35,8 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from _cli_harness import run_cli
 
@@ -52,6 +52,11 @@ from omh.maintenance.update_check import (
 from omh.paths import OmhPaths
 
 _RUN_CURL_TARGET = "omh.maintenance.update_check_probe._run_curl"
+
+
+def _launch_runs(run: Mock):
+    """Not the global `subprocess.run`: a module first imported meanwhile would keep the fake as a default argument."""
+    return patch.object(bare_launch_module, "subprocess", SimpleNamespace(**{**vars(subprocess), "run": run}))
 
 
 def _base(root: Path) -> list[str]:
@@ -305,7 +310,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
 
             with (
                 patch(_RUN_CURL_TARGET, _fake_curl("b" * 40)),
-                patch.object(bare_launch_module.subprocess, "run", side_effect=fake_run) as run,
+                _launch_runs(run := Mock(side_effect=fake_run)),
                 contextlib.redirect_stdout(buffer),
             ):
                 main_module._run_startup_update_check(args)
@@ -352,7 +357,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
 
             with (
                 patch(_RUN_CURL_TARGET, _fake_curl("b" * 40)),
-                patch.object(bare_launch_module.subprocess, "run", side_effect=failing_run),
+                _launch_runs(Mock(side_effect=failing_run)),
                 contextlib.redirect_stdout(out_buffer),
                 contextlib.redirect_stderr(err_buffer),
             ):
@@ -415,7 +420,7 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
             buffer = io.StringIO()
             with (
                 patch(_RUN_CURL_TARGET, _fake_curl_rewritten("b" * 40)),
-                patch.object(bare_launch_module.subprocess, "run") as run,
+                _launch_runs(run := Mock()),
                 contextlib.redirect_stdout(buffer),
             ):
                 main_module._run_startup_update_check(args)
