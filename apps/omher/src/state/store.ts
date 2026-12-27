@@ -24,6 +24,7 @@ import { asksSecret } from "../chat/cards/asksSecret";
 import { plainChoice } from "../chat/cards/choices";
 import { modeIsKnown, modeKnown, phonePage, remoteOnly, serverMode } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
+import { heldBack } from "./leave";
 import { moveInSidebar } from "./order";
 import { createViewUpdates } from "./viewUpdates";
 import { setPagePalette } from "../theme/pagePalette";
@@ -4863,6 +4864,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const next = reduce(state, a);
     if (next === state) return;
     const was = state;
+    // a form with typed text on the Settings page asks first; the action comes again after a yes
+    if (was.ui.view === "settings" && (next.ui.view !== "settings" || next.ui.settingsPage !== was.ui.settingsPage) && heldBack(() => dispatch(a))) return;
     if (a.type === "select" || a.type === "ui.thread" || a.type === "ui.session" || a.type === "ui.rooms" || was.ui.view !== next.ui.view) navigation++;
     state = next;
     // the rows a reload draws first: each bot's list saved when it changes (the store batches the write)

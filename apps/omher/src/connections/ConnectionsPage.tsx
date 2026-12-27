@@ -14,6 +14,7 @@ import { useAccounts } from "../settings/accounts/useAccounts";
 import { activeLogin, found, groups, KIND_WORD, services, SOURCES, stateText, readKey, type Reads, type Service } from "./list";
 import { decide, type Verdict } from "./status";
 import { readConnections, useConnections } from "./useConnections";
+import { late, useLate } from "./vault/late";
 import { VaultView } from "./vault/VaultView";
 import { matchesSearch } from "../lib/textMatch";
 import "./connections.css";
@@ -226,6 +227,12 @@ export function ConnectionsPage() {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [vault, setVault] = useState<string | null>(null); // the bot whose site logins are open
+  const { show } = useLate();
+  useEffect(() => {
+    if (!show) return;
+    setVault(show);
+    late.show(null);
+  }, [show]);
   const field = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const back = useRef<string | null>(null);

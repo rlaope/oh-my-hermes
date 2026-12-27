@@ -11,6 +11,8 @@ import { KEEP_OUT } from "../../chat/cards/SecureCard";
 import { rereadManagers } from "../useConnections";
 import { changes, failed, looksLike, managerText, PROGRAM, siteOf, twin, unread } from "./vault";
 import "../../settings/accounts/accounts.css";
+import { holdLeave } from "../../state/leave";
+import { late, useLate } from "./late";
 import "./vault.css";
 
 type Open = { on: "add" } | { on: "edit" | "remove"; id: string } | { on: "unlock"; id: string } | null;
@@ -21,9 +23,10 @@ type Typed = { address?: string; identifier?: string; password?: string; otp?: s
 type Place = "add" | `row:${string}` | `m:${string}` | `gone:${number}`;
 type Said = { at: Place; text: string; bad: boolean } | null;
 
-/** `cleared`: what was emptied. `refused`: better words for a refusal. `after`: what a success
+/** `cleared`: what was emptied. `refused`: better words for a refusal. `reread`: also after
+ *  a refusal, for a change Hermes can do half of. `after`: what a success
  *  comes to, said only once the list was read again, or could not be. */
-type More = { cleared?: string; refused?: string; manager?: boolean; after?: (got: LoginsAnswer | null) => { text: string; bad: boolean } };
+type More = { cleared?: string; refused?: string; manager?: boolean; reread?: boolean; after?: (got: LoginsAnswer | null) => { text: string; bad: boolean } };
 
 /** Off for now, without dropping the focus as `disabled` does. */
 const off = (busy: boolean) => ({ "aria-disabled": busy || undefined });
@@ -211,6 +214,7 @@ function UnlockForm({ bot, m, busy, end, filled, onUnlock, onClose }: FormProps 
   );
 }
 
+const NO_LATE = { text: "", cleared: "" };
 export function VaultView({ bot, botName, onBack }: { bot: string; botName: string; onBack: () => void }) {
   const s = useStore();
   const server = useServerMode();
@@ -230,12 +234,18 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
   const blocked: Key | null = phonePage() ? "vl.phone" : globalThis.isSecureContext ? null : "secure.insecure";
   const rows = data?.rows ?? [];
 
+  const gone = useRef(false); // the person left, maybe with a change on its way
+  const waiting = useLate();
+  const seen = useRef(0); // the last late result this view took
+  const mine = waiting.items.find((x) => x.bot === bot && x.n > seen.current);
+  const lateText = useRef(NO_LATE); // said again beside what the next list shows: the change may be that very save
   /** The list as Hermes has it now. One that could not be read leaves the last one, and an open form, as they are. */
   const read = async (): Promise<LoginsAnswer | null> => {
     const n = ++latest.current;
     setReading(true);
     try {
       const got = await s.vault("logins.list", { bot, ...(yes.current ? { browser_ok: true } : {}) });
+      if (gone.current) return got;
       if (n !== latest.current) return null;
       setData(got);
       setFail(null);
@@ -248,26 +258,34 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     }
   };
   useEffect(() => {
+    gone.current = false;
     if (blocked !== "vl.phone") void read();
-    return () => void latest.current++;
+    return () => {
+      gone.current = true;
+      latest.current++;
+    };
   }, [bot]);
 
   const close = () => {
     filled.current = "";
+    lateText.current = NO_LATE;
     setOpen(null);
     setDraft({});
     setAsking(null);
   };
+  /** Typed text holds the person only while its form, where the question is asked, is on the screen. */
+  const holds = () => !!open && !!filled.current && !!root.current?.querySelector("form");
   /** Do `then` now, or after the person agreed to drop what the open form holds. */
   const leave = (then: () => void) => {
     if (busy) return;
-    if (open && filled.current) setAsking(() => then);
+    if (holds()) setAsking(() => then);
     else then();
   };
   const show = (next: Open) => {
     const at = document.activeElement as HTMLElement | null;
     leave(() => {
       from.current = at;
+      lateText.current = NO_LATE; // it is about the form that was open before
       setSaid(null);
       setDraft({});
       setAsking(null);
@@ -294,13 +312,59 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     const row = was.find((r) => r.id === open.id);
     const now = data.rows.find((r) => r.id === open.id);
     const tell = (at: Place, text: string) => !busy && told.current !== data && setSaid({ at, bad: true, text: filled.current === "secret" ? `${text} ${t("vl.e.cleared")}` : text });
+    const own = lateText.current;
+    lateText.current = NO_LATE;
     if (now) {
-      if (open.on === "edit" && row && (row.origin !== now.origin || row.identifier !== now.identifier)) tell(`row:${now.id}`, t("vl.now.moved", { site: now.origin, user: now.identifier }));
+      if (open.on === "edit" && row && (row.origin !== now.origin || row.identifier !== now.identifier)) {
+        const shown = { site: now.origin, user: now.identifier };
+        tell(`row:${now.id}`, own.text ? [own.text, t("vl.now.other", shown), own.cleared].filter(Boolean).join(" ") : t("vl.now.moved", shown));
+      }
     } else if (open.on === "edit" && filled.current && row) {
       tell("add", t("vl.now.gone"));
       orphan(row);
     } else close();
   }, [data]);
+
+  // a result that came after this view had been left: its form again, with what was typed, and what came of it.
+  // Where no form is drawn yet it waits, and its notice stays
+  useEffect(() => {
+    if (!mine || open || busy || !data || data.needs_browser || blocked) return;
+    seen.current = mine.n;
+    const { form } = mine;
+    if (form) {
+      late.drop(mine); // said in the form from here on; without one the notice stays
+      const row = form.row;
+      const words = (...x: string[]) => [mine.text, ...x, form.cleared].filter(Boolean).join(" ");
+      filled.current = "text";
+      setDraft({ address: form.address, who: form.who });
+      if (row && data.rows.some((r) => r.id === row.id)) {
+        lateText.current = { text: mine.text, cleared: form.cleared };
+        last.current = [row, ...last.current.filter((r) => r.id !== row.id)];
+        setOpen({ on: "edit", id: row.id });
+        setSaid({ at: `row:${row.id}`, text: words(), bad: mine.bad });
+      } else {
+        if (row) orphan(row);
+        else setOpen({ on: "add" });
+        setSaid({ at: "add", text: words(row ? t("vl.now.gone") : ""), bad: mine.bad });
+      }
+    }
+    void read();
+  }, [mine, open, busy, data]);
+
+  // a form that cannot be opened before the person agrees to the read: the page says so, beside the button
+  const kept = !!mine?.form && !open && !!data?.needs_browser;
+  useEffect(() => {
+    if (kept) root.current?.querySelector<HTMLElement>("[data-testid=vl-browser-yes]")?.focus();
+  }, [kept]);
+
+  // every way out of the page: not while a change runs, as its result finds the person anyway
+  useEffect(() =>
+    holdLeave((go) => {
+      if (busy || !holds()) return false;
+      setAsking(() => go);
+      return true;
+    }),
+  );
 
   useEffect(() => {
     if (busy) return;
@@ -330,27 +394,43 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     work: () => Promise<R>,
     done: (r: R) => { at?: Place; text: string },
     now: (got: LoginsAnswer, kind: "changed" | "unknown") => { at?: Place; text: string },
-    { cleared = "", refused, manager = false, after }: More = {},
+    { cleared = "", refused, manager = false, reread = false, after }: More = {},
   ): Promise<void> => {
     if (busy) return;
     const say = (where: Place, bad: boolean, ...text: string[]) => setSaid({ at: where, bad, text: text.filter(Boolean).join(" ") });
+    // what a person who left is told: the result itself, not words about a line or field that is not there
+    // True once told: as soon as it is known, and not when the list is read, which can take long
+    const tell = (text: string, bad: boolean) => {
+      if (!gone.current) return false;
+      const row = open?.on === "edit" ? rows.find((r) => r.id === open.id) : undefined;
+      late.add({ bot, name: botName, text, bad, ...(bad && (row || open?.on === "add") ? { form: { row, ...draft, cleared } } : {}) });
+      return true;
+    };
     setBusy(true);
     setSaid(null);
     try {
       const ok = done(await work());
       close();
       if (!after) say(ok.at ?? at, false, ok.text);
+      const knew = !after && tell(ok.text, false);
       const got = (told.current = await read());
-      if (after) say(ok.at ?? at, after(got).bad, after(got).text);
+      const end = after ? after(got) : { bad: false, text: ok.text };
+      if (!knew) tell(end.text, end.bad);
+      if (after) say(ok.at ?? at, end.bad, end.text);
       else if (!got) say(ok.at ?? at, false, ok.text, t("vl.now.unread"));
     } catch (e) {
       const code = e instanceof VaultFail ? e.code : "failed";
       const { kind, text } = failed(code);
       const first = code === "refused" && refused ? refused : t(text, { bot: botName });
       say(at, true, first, cleared);
-      if (kind !== "nothing") {
+      const again = kind !== "nothing" || (reread && code === "refused");
+      if (!again) tell(first, true);
+      else {
+        const knew = !manager && tell(first, true);
         const got = (told.current = await read());
-        const then = got && now(got, kind);
+        const then = got && now(got, kind === "changed" ? "changed" : "unknown");
+        // of a form, the list is there to look at when it is opened again
+        if (!knew) tell([first, manager && then ? then.text : ""].filter(Boolean).join(" "), true);
         say(then?.at ?? at, true, first, then ? then.text : t("vl.now.unread"), cleared);
       }
     } finally {
@@ -400,7 +480,10 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
       },
     );
   const manager = (m: LoginManager, work: () => Promise<unknown>, done: Key, more: More = {}) =>
-    void act(`m:${m.id}`, work, () => ({ text: t(done, { name: m.name, bot: botName }) }), () => ({ text: t("vl.now.row") }), { ...more, manager: true });
+    void act(`m:${m.id}`, work, () => ({ text: t(done, { name: m.name, bot: botName }) }), (got) => {
+      const x = got.managers.find((i) => i.id === m.id);
+      return { text: t(!x?.enabled ? "vl.now.off" : x.unlocked ? "vl.now.open" : "vl.now.locked", { name: m.name, bot: botName }) };
+    }, { ...more, manager: true });
 
   const say = (at: Place): ReactNode =>
     said?.at === at && (
@@ -424,6 +507,10 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
       ref={root}
       className="vl"
       data-testid="vault-view"
+      onKeyDownCapture={(e) => {
+        // Enter still held from the button that brought the focus here is no answer to what has the focus now
+        if (e.key === "Enter" && e.repeat) e.preventDefault();
+      }}
       onKeyDown={(e) => {
         if (e.key !== "Escape" || composing(e)) return;
         e.preventDefault();
@@ -465,7 +552,10 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
           <h3 className="st-gh">{t("vl.logins")}</h3>
           {data.needs_browser ? (
             <div className="st-grp svc-none" data-testid="vl-browser">
-              <p>{t("vl.browser", { bot: botName })}</p>
+              <p>
+                {t("vl.browser", { bot: botName })}
+                {kept && <span className="vl-kept" role="status" data-testid="vl-kept">{t("vl.kept")}</span>}
+              </p>
               <button
                 type="button"
                 className="st-btn"
@@ -576,7 +666,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
                         aria-label={t("vl.m.use", { bot: botName, name: m.name })}
                         className="acc-switch"
                         {...off(busy)}
-                        onClick={() => leave(() => manager(m, () => s.vault("managers.set", { bot, name: m.id, enabled: !m.enabled }), m.enabled ? "vl.m.didOff" : "vl.m.didOn"))}
+                        onClick={() => leave(() => manager(m, () => s.vault("managers.set", { bot, name: m.id, enabled: !m.enabled }), m.enabled ? "vl.m.didOff" : "vl.m.didOn", { reread: true, refused: t("vl.e.set") }))}
                         data-testid="vl-manager-on"
                       >
                         <span />

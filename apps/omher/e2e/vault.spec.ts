@@ -1,6 +1,7 @@
 // Settings › Connections › site logins (src/connections/vault, BOUNDARY rule 124), against the mock bridge: a login is
 // added, moved and removed, a password manager unlocked and locked, and what was typed stays nowhere in the page.
 import { expect, test, type Page } from "@playwright/test";
+import { closeFromSidebar } from "./split-drag-helpers";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const PASSWORD = "MADEUP-pass-0123456789";
@@ -31,6 +32,7 @@ async function open(page: Page, set: object = {}, lang = "en"): Promise<string> 
   await mock("mock.vault", { bot, set });
   await page.addInitScript((l) => localStorage.setItem("omher.lang", l), lang);
   await page.goto("/");
+  await expect(page.getByTestId("bubble-user").first()).toBeVisible(); // the first chat, once open, takes the view
   await page.getByTestId("nav-settings").click();
   await page.getByTestId("settings-nav-connections").click();
   expect(await asked("logins.list")).toEqual([]); // the list of services alone reads no vault
@@ -224,7 +226,7 @@ test("a Lock from another page during an unlock is not told as a wrong password"
   await expect.poll(async () => (await asked("managers.unlock")).length).toBe(1);
   await mock("managers.lock", { bot, name: "onepassword" });
   // it claims no state of its own: the Lock can still fail, and the line above comes from the fresh list
-  await expect(page.getByTestId("vl-said")).toHaveText("Lock was pressed while this was being unlocked, maybe on another page. That says nothing about the password you typed. The line above shows how it is now. The field was emptied.");
+  await expect(page.getByTestId("vl-said")).toHaveText("Lock was pressed while this was being unlocked, maybe on another page. That says nothing about the password you typed. 1Password is locked now, and still turned on for Kami. The field was emptied.");
   await expect(page.getByTestId("vl-said")).not.toContainText("Check the master password");
   await expect(page.getByTestId("vl-master")).toBeFocused();
   await page.keyboard.type("made-up-master");
@@ -420,3 +422,286 @@ for (const lang of ["en", "ko", "ja", "zh"])
       [...el.querySelectorAll<HTMLElement>("*")].filter((n) => n.getBoundingClientRect().right > el.getBoundingClientRect().right + 0.5).map((n) => n.className || n.tagName))).toEqual([]);
     await shot("320");
   });
+
+test("every way out of the page asks before a filled form is dropped", async ({ page }) => {
+  const bot = await open(page, { rows: [ROW] });
+  const other = ((await mock("bots.list")).bots as { name: string }[]).map((b) => b.name).find((n) => n !== bot && !n.includes(":"))!;
+  const view = page.getByTestId("vault-view");
+  await page.getByTestId("vl-edit").click();
+  await page.getByTestId("vl-user").fill("typed");
+  const ways = [
+    () => page.getByTestId("settings-nav-general").click(),
+    () => page.getByTestId("page-back").click(),
+    () => page.getByTestId("nav-settings").click(),
+    () => page.getByTestId(`bot-${other}`).first().click(),
+    () => page.getByText("Tasks", { exact: true }).first().click(),
+  ];
+  for (const go of ways) {
+    await go();
+    await expect(page.getByTestId("vl-drop")).toBeInViewport();
+    await expect(page.getByTestId("vl-keep")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("vl-user")).toHaveValue("typed");
+  }
+  await page.getByTestId("settings-nav-general").click();
+  await page.getByTestId("vl-drop-yes").click();
+  await expect(view).toHaveCount(0);
+  await expect(page.getByTestId("settings-nav-general")).toHaveAttribute("aria-current", "page");
+  // an untouched form asks nothing
+  await page.getByTestId("settings-nav-connections").click();
+  await page.locator(`[data-service="logins:${bot}"]`).click();
+  await page.getByTestId("vl-edit").click();
+  await page.getByTestId("settings-nav-general").click();
+  await expect(view).toHaveCount(0);
+});
+
+test("a save whose page was left says its result anyway, and one that failed keeps the address and username", async ({ page }) => {
+  const bot = await open(page, { rows: [ROW], slow: 600 });
+  const leave = async () => {
+    await page.getByTestId("vl-save").click();
+    await expect(page.getByTestId("vl-save")).toHaveText("Saving…");
+    await page.getByTestId("settings-nav-general").click();
+    await expect(page.getByTestId("vault-view")).toHaveCount(0);
+  };
+  const late = page.getByTestId("vl-late");
+  const add = async (user: string) => {
+    await page.getByTestId("vl-add").click();
+    await page.getByTestId("vl-address").fill("gitlab.com");
+    await page.getByTestId("vl-user").fill(user);
+    await page.getByTestId("vl-password").fill(PASSWORD);
+  };
+  await add("me");
+  await leave();
+  await expect(late).toContainText("Site logins of Kami");
+  await expect(late).toContainText("Saved for Kami.");
+  await expect(late).toBeInViewport({ ratio: 1 });
+  await page.getByTestId("vl-late-close").click();
+  await expect(late).toHaveCount(0);
+
+  await page.getByTestId("settings-nav-connections").click();
+  await page.locator(`[data-service="logins:${bot}"]`).click();
+  await mock("mock.vault", { bot, set: { fail: { "logins.add": "refused" } } });
+  await add("again");
+  await leave();
+  await expect(late).toContainText("It was not accepted. Nothing changed.");
+  expect(await kept(page)).not.toContain(PASSWORD);
+  await page.getByTestId("vl-late-show").click();
+  await expect(page.getByTestId("vl-address")).toHaveValue("gitlab.com");
+  await expect(page.getByTestId("vl-user")).toHaveValue("again");
+  await expect(page.getByTestId("vl-password")).toHaveValue("");
+  await expect(page.getByTestId("vl-said")).toContainText("It was not accepted.");
+  await expect(late).toHaveCount(0);
+  await page.getByTestId("vl-cancel").click();
+
+  // a change that was done, though no answer said so: not told as somebody else's
+  await mock("mock.vault", { bot, set: { fail: {}, after: { "logins.update": "timeout" } } });
+  await page.getByTestId("vl-edit").first().click();
+  await page.getByTestId("vl-user").fill("moved");
+  await page.getByTestId("vl-password").fill(PASSWORD);
+  await leave();
+  await expect(late).toHaveText(/No answer came, so it is not known whether it worked\./);
+  await page.getByTestId("vl-late-show").click();
+  await expect(page.getByTestId("vl-said")).toContainText("No answer came, so it is not known whether it worked. The list, read again just now, shows it changed: https://github.com with moved.");
+  await expect(page.getByTestId("vl-said")).not.toContainText("somewhere else");
+});
+
+/** Fill the open form, save, go to General while it runs, and wait for the notice. */
+async function saveAndLeave(page: Page, fill: Record<string, string>) {
+  for (const [id, value] of Object.entries(fill)) await page.getByTestId(id).fill(value);
+  await page.getByTestId("vl-save").click();
+  await expect(page.getByTestId("vl-save")).toHaveText("Saving…");
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("vault-view")).toHaveCount(0);
+}
+
+test("a late failure never holds the person where its form is not drawn: a bot that asks for Chrome first", async ({ page }) => {
+  await open(page, { browser: true, slow: 600, fail: { "logins.add": "refused" } });
+  await page.getByTestId("vl-browser-yes").click();
+  await page.getByTestId("vl-add").click();
+  await saveAndLeave(page, { "vl-address": "gitlab.com", "vl-user": "me", "vl-password": PASSWORD });
+  const late = page.getByTestId("vl-late");
+  await expect(late).toContainText("It was not accepted.");
+  await page.getByTestId("vl-late-show").click();
+  await expect(page.getByTestId("vl-browser")).toBeVisible();
+  await expect(late).toHaveCount(1); // not dropped before its form is there
+  await expect(page.getByTestId("vl-kept")).toHaveText("What you typed is kept. Read the list to open it again.");
+  await expect(page.getByTestId("vl-browser-yes")).toBeFocused();
+  await page.getByTestId("vl-back").focus();
+  await page.getByTestId("vl-late-show").click(); // the view is there already
+  await expect(page.getByTestId("vl-browser-yes")).toBeFocused();
+  const hidden = () => page.getByTestId("vault-view").evaluate((view) =>
+    [...view.querySelectorAll<HTMLElement>("button")].filter((b) => {
+      b.scrollIntoView({ block: "center" });
+      const r = b.getBoundingClientRect();
+      return !b.contains(document.elementFromPoint(r.right - 4, r.top + r.height / 2)) || !b.contains(document.elementFromPoint(r.left + 4, r.top + r.height / 2));
+    }).map((b) => b.textContent || b.getAttribute("aria-label")));
+  const before = page.viewportSize()!;
+  for (const [width, height] of [[1024, 700], [1280, 720], [1440, 900], [1728, 1117]]) {
+    await page.setViewportSize({ width, height });
+    await expect(late).toBeInViewport({ ratio: 1 });
+    expect(await hidden(), `${width}x${height}`).toEqual([]); // the notice lies over no button
+  }
+  await page.setViewportSize(before);
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("vault-view")).toHaveCount(0);
+  await page.getByTestId("vl-late-show").click();
+  await page.getByTestId("vl-browser-yes").click();
+  await expect(page.getByTestId("vl-address")).toHaveValue("gitlab.com");
+  await expect(page.getByTestId("vl-said")).toContainText("It was not accepted. Nothing changed. The password and 2FA key fields were emptied");
+  await expect(late).toHaveCount(0);
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("vl-drop")).toBeVisible(); // now there is a form to ask in
+});
+
+test("the notice covers nothing in Settings: every page scrolls clear of it, and a closed terminal's Undo is above it", async ({ page }) => {
+  const bot = await open(page, { browser: true, slow: 600, fail: { "logins.add": "refused" } });
+  type W = { __omherCloseGraceMs: number; __omherSessions: { startTerminal(a: string, cwd: string): string } };
+  const term = await page.evaluate(() => {
+    const w = window as unknown as W;
+    w.__omherCloseGraceMs = 60_000;
+    return w.__omherSessions.startTerminal("shell", "/home/you/code/web-app");
+  });
+  await expect(page.locator(`[data-testid="terminal"][data-session="${term}"] .xterm-rows`)).toContainText("login shell in");
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-connections").click();
+  await page.locator(`[data-service="logins:${bot}"]`).click();
+  await page.getByTestId("vl-browser-yes").click();
+  await page.getByTestId("vl-add").click();
+  await saveAndLeave(page, { "vl-address": "gitlab.com", "vl-user": "me", "vl-password": PASSWORD });
+  const late = page.getByTestId("vl-late");
+  await expect(late).toContainText("It was not accepted.");
+  const before = page.viewportSize()!;
+  const under: string[] = [];
+  for (const [width, height] of [[1024, 700], [1280, 720]]) {
+    await page.setViewportSize({ width, height });
+    const navs = await page.locator('[data-testid^="settings-nav-"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid!));
+    expect(navs.length).toBeGreaterThan(8);
+    for (const nav of navs) {
+      await page.getByTestId(nav).click();
+      await page.waitForTimeout(150);
+      under.push(
+        ...(await page.locator(".st-body").evaluate((body, at) => {
+          body.scrollTop = body.scrollHeight;
+          const n = document.querySelector("[data-testid=vl-late]")!.getBoundingClientRect();
+          return [...body.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href]")]
+            .filter((b) => {
+              const r = b.getBoundingClientRect();
+              return r.width > 0 && r.right > n.left && r.left < n.right && r.bottom > n.top;
+            })
+            .map((b) => `${at}: ${b.dataset.testid || b.textContent}`);
+        }, `${nav} ${width}x${height}`)),
+      );
+    }
+  }
+  expect(under).toEqual([]);
+  await page.setViewportSize(before);
+  await closeFromSidebar(page, term);
+  const undo = page.getByTestId("close-toast-undo");
+  await expect(undo).toBeVisible();
+  const [n, u] = [(await late.boundingBox())!, (await page.getByTestId(`close-toast-${term}`).boundingBox())!];
+  expect(u.y + u.height).toBeLessThanOrEqual(n.y);
+  await undo.click({ timeout: 2000 });
+  await expect(page.getByTestId(`session-${term}`)).toBeVisible();
+  await page.getByTestId("vl-late-close").click({ timeout: 2000 });
+  await expect(late).toHaveCount(0);
+});
+
+test("Enter held down on Show does not go on to say yes to Chrome", async ({ page }) => {
+  await open(page, { browser: true, slow: 600, fail: { "logins.add": "refused" } });
+  await page.getByTestId("vl-browser-yes").click();
+  await page.getByTestId("vl-add").click();
+  await saveAndLeave(page, { "vl-address": "gitlab.com", "vl-user": "me", "vl-password": PASSWORD });
+  await page.getByTestId("vl-late-show").focus();
+  await page.keyboard.down("Enter");
+  await expect(page.getByTestId("vl-browser-yes")).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.down("Enter"); // the key repeats
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId("vl-browser")).toBeVisible();
+  await expect(page.getByTestId("vl-browser-yes")).toBeFocused();
+  await page.keyboard.up("Enter");
+  await page.keyboard.press("Enter"); // a press of its own
+  await expect(page.getByTestId("vl-address")).toHaveValue("gitlab.com");
+});
+
+test("a late failure for a login that is gone meanwhile opens as a new one, also when the list cannot be read again", async ({ page }) => {
+  const bot = await open(page, { rows: [ROW], slow: 600, fail: { "logins.update": "refused" } });
+  await page.getByTestId("vl-edit").click();
+  await saveAndLeave(page, { "vl-user": "moved", "vl-password": PASSWORD });
+  await expect(page.getByTestId("vl-late")).toContainText("It was not accepted.");
+  await mock("mock.vault", { bot, set: { rows: [], slowList: 800 } });
+  await page.getByTestId("vl-late-show").click();
+  await expect(page.getByTestId("vl-form")).toBeVisible();
+  await mock("mock.vault", { bot, set: { fail: { "logins.list": "timeout" } } }); // the read after it fails
+  await expect(page.getByTestId("vl-address")).toHaveValue("https://github.com");
+  await expect(page.getByTestId("vl-user")).toHaveValue("moved");
+  await expect(page.getByTestId("vl-said")).toContainText("The login is no longer in the list.");
+  await expect(page.getByTestId("vl-fail")).toBeVisible();
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("vl-drop")).toBeVisible();
+  await page.getByTestId("vl-drop-yes").click();
+  await expect(page.getByTestId("vault-view")).toHaveCount(0);
+});
+
+test("a late result does not wait for a slow list, and a form opened again says that its password was emptied", async ({ page }) => {
+  const bot = await open(page, { rows: [ROW], slow: 500 });
+  await mock("mock.vault", { bot, set: { slowList: 5000 } });
+  await page.getByTestId("vl-add").click();
+  await saveAndLeave(page, { "vl-address": "gitlab.com", "vl-user": "me", "vl-password": PASSWORD });
+  await expect(page.getByTestId("vl-late")).toContainText("Saved for Kami.", { timeout: 2000 });
+  await page.getByTestId("vl-late-close").click();
+  await mock("mock.vault", { bot, set: { slowList: 0, fail: { "logins.update": "changed" } } });
+  await page.getByTestId("settings-nav-connections").click();
+  await page.locator(`[data-service="logins:${bot}"]`).click();
+  await page.getByTestId("vl-edit").first().click();
+  await mock("mock.vault", { bot, set: { slowList: 5000 } });
+  await saveAndLeave(page, { "vl-password": PASSWORD });
+  await expect(page.getByTestId("vl-late")).toContainText("changed somewhere else", { timeout: 2000 });
+  await expect(page.getByTestId("vl-late")).toHaveCount(1);
+  await mock("mock.vault", { bot, set: { slowList: 0 } });
+  await page.getByTestId("vl-late-show").click();
+  await expect(page.getByTestId("vl-said")).toContainText("so type them again");
+  expect(await kept(page)).not.toContain(PASSWORD);
+});
+
+for (const way of ["dropped", "put back as it was"])
+  test(`the words of a late failure are not said about another login, its form ${way}`, async ({ page }) => {
+    const B = { ...ROW, id: "vault_mock2", origin: "https://b.example.com", host: "b.example.com", identifier: "bee" };
+    const bot = await open(page, { rows: [ROW, B], slow: 600, fail: { "logins.update": "refused" } });
+    await page.getByTestId("vl-edit").first().click();
+    await saveAndLeave(page, { "vl-user": "moved", "vl-password": PASSWORD });
+    await expect(page.getByTestId("vl-late")).toContainText("It was not accepted.");
+    await mock("mock.vault", { bot, set: { slowList: 2500 } });
+    await page.getByTestId("vl-late-show").click();
+    await expect(page.getByTestId("vl-user")).toHaveValue("moved"); // and the list is being read again
+    const change = () => mock("mock.vault", { bot, set: { slowList: 0, rows: [ROW, { ...B, identifier: "bee2", revision: 3 }] } });
+    const edit = async () => {
+      await page.getByTestId("vl-edit").nth(1).click();
+      await expect(page.getByTestId("vl-user")).toHaveValue("bee");
+      await page.getByTestId("vl-password").fill(PASSWORD);
+    };
+    if (way === "dropped") {
+      await page.keyboard.press("Escape");
+      await page.getByTestId("vl-drop-yes").click();
+      await expect(page.getByTestId("vl-again")).toHaveText("Check again"); // the list came with no form open
+      await edit();
+      await change();
+      await page.getByTestId("vl-again").click();
+    } else {
+      await page.getByTestId("vl-user").fill(ROW.identifier);
+      await edit();
+      await change(); // the list still on its way shows it
+    }
+    await expect(page.getByTestId("vl-said")).toContainText("This login was changed somewhere else meanwhile: it is now https://b.example.com with bee2.");
+    await expect(page.getByTestId("vl-said")).not.toContainText("not accepted");
+  });
+
+test("a manager setting that failed says what the manager is now, not that nothing changed", async ({ page }) => {
+  const bot = await open(page, { managers: [{ id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: true, count: 1 }], fail: { "managers.set": "refused" } });
+  await mock("mock.vault", { bot, set: { managers: [{ id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: false, count: 1 }] } }); // Hermes locked it first
+  await page.getByTestId("vl-manager-on").click();
+  await expect(page.getByTestId("vl-said")).toHaveText("The setting could not be saved. 1Password is locked now, and still turned on for Kami.");
+  await mock("mock.vault", { bot, set: { slow: 500 } });
+  await page.getByTestId("vl-manager-on").click();
+  await page.getByTestId("page-back").click();
+  await expect(page.getByTestId("vl-late")).toContainText("The setting could not be saved. 1Password is locked now");
+});
