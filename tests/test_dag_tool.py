@@ -3035,6 +3035,21 @@ class AutoResumeTests(unittest.TestCase):
                 reply = call(action="settle", run="feat", node="api", outcome="accepted")
         self.assertEqual(reply.get("reason"), "child_reported_failure", reply)
 
+    def test_a_helper_a_restart_cut_off_does_not_hide_the_other_ones_failure(self) -> None:
+        """Mutation: let the one cut off answer whatever the other did. Over a good end it does: half a report is there."""
+        moment = time.time()
+        for ended, reason in (("error", "child_reported_failure"), ("completed", None)):
+            with self.subTest(ended=ended), homes() as home:
+                self.out(home, moment, probes=hermes_process(1000))
+                with patch_modules(hermes_process(1000)):
+                    start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 2)
+                    stop(home, "child-b", ended, now=moment + 30)
+                    handoff(home, "feat", "api", "half of it")
+                with patch_modules(hermes_process(5000)), patch.object(dag_tool.time, "time", return_value=moment + 60):
+                    held = call(action="status", run="feat")["nodes"][0]
+                    reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual((reply.get("reason"), "lost_handoff" in held), (reason, reason is None), reply)
+
     def test_a_late_not_running_does_not_outrank_the_other_helpers_failure(self) -> None:
         """Mutation: take the time of that answer for the helper's end. One that began after the failure replaced it."""
         moment = time.time()
