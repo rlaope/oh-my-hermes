@@ -32,14 +32,17 @@ describe("a phone's saved state from an older omher", () => {
 
 describe("unsent text with the page open in two tabs", () => {
   let kept: Map<string, string>;
+  /** Runs before each read and write of the storage. */
+  let step: () => void;
   beforeEach(() => {
     vi.useFakeTimers();
     kept = new Map();
+    step = () => undefined;
     vi.stubGlobal("localStorage", {
       get length() { return kept.size; },
       key: (i: number) => [...kept.keys()][i] ?? null,
-      getItem: (k: string) => kept.get(k) ?? null,
-      setItem: (k: string, v: string) => void kept.set(k, v),
+      getItem: (k: string) => (step(), kept.get(k) ?? null),
+      setItem: (k: string, v: string) => (step(), void kept.set(k, v)),
       removeItem: (k: string) => void kept.delete(k),
     });
   });
@@ -48,30 +51,33 @@ describe("unsent text with the page open in two tabs", () => {
     vi.unstubAllGlobals();
   });
   /** One tab: its own copy of the page's modules on the storage they share. `bots` is what its list shows. */
-  const open = async (bots = ["kami", "build"]) => {
+  const open = async (bots = ["kami", "build"]) => (await load(bots))();
+  const load = async (bots = ["kami", "build"]) => {
     vi.resetModules();
     const { keepDrafts, openSaved } = await import("./saved");
     const { getDraft, setDraft } = await import("../app/drafts");
-    openSaved();
-    const events = { addEventListener: () => undefined, removeEventListener: () => undefined };
-    vi.stubGlobal("window", events);
-    vi.stubGlobal("document", events);
-    const stop = keepDrafts(() => ({ selected: "kami", names: bots }));
-    vi.stubGlobal("window", undefined);
-    vi.stubGlobal("document", undefined);
-    return {
-      text: getDraft,
-      type: (key: string, text: string) => {
-        setDraft(key, text);
-        vi.advanceTimersByTime(500);
-      },
-      close: () => {
-        vi.stubGlobal("window", events);
-        vi.stubGlobal("document", events);
-        stop();
-        vi.stubGlobal("window", undefined);
-        vi.stubGlobal("document", undefined);
-      },
+    return () => {
+      openSaved();
+      const events = { addEventListener: () => undefined, removeEventListener: () => undefined };
+      vi.stubGlobal("window", events);
+      vi.stubGlobal("document", events);
+      const stop = keepDrafts(() => ({ selected: "kami", names: bots }));
+      vi.stubGlobal("window", undefined);
+      vi.stubGlobal("document", undefined);
+      return {
+        text: getDraft,
+        type: (key: string, text: string) => {
+          setDraft(key, text);
+          vi.advanceTimersByTime(500);
+        },
+        close: () => {
+          vi.stubGlobal("window", events);
+          vi.stubGlobal("document", events);
+          stop();
+          vi.stubGlobal("window", undefined);
+          vi.stubGlobal("document", undefined);
+        },
+      };
     };
   };
   const today = (drafts: Record<string, string>) =>
@@ -152,6 +158,54 @@ describe("unsent text with the page open in two tabs", () => {
     a.close();
     expect(["kami", "build", "room/r1"].map((await open()).text)).toEqual(["", "typed in A", "more in A"]);
     today({ kami: "v3", build: "old too", "room/r1": "old room" });
+    expect((await open()).text("kami")).toBe("v3");
+  });
+
+  for (const [snapshot, before] of [["first", null], ["next", { kami: "older", build: "old too" }]] as const)
+    it(`two tabs that take the ${snapshot} snapshot of the version before at once leave each other's text`, async () => {
+      for (const typed of ["typed in B", ""]) {
+        // B opens, types and closes between any two steps of A
+        for (let at = 0, reached = true; reached; at++) {
+          kept.clear();
+          if (before) {
+            today(before);
+            (await open()).close();
+          }
+          today({ kami: "old", build: "old too" });
+          const [a, b] = [await load(), await load()];
+          let steps = 0;
+          reached = false;
+          step = () => {
+            if (steps++ !== at) return;
+            reached = true;
+            const tab = b();
+            tab.type("kami", typed);
+            tab.close();
+          };
+          const tab = a();
+          step = () => undefined;
+          if (!reached) break;
+          tab.type("build", "typed in A");
+          tab.close();
+          const next = await open();
+          expect([at, next.text("kami"), next.text("build")]).toEqual([at, typed, "typed in A"]);
+        }
+      }
+    });
+
+  it("a record of the version before that cannot be read empties nothing, and that version's next text counts", async () => {
+    today({ kami: "old", build: "old too" });
+    const a = await open();
+    today({ kami: "v2", build: "old too" });
+    (await open()).close();
+    a.type("kami", "typed in A");
+    for (const broken of ["{", '{"kami":1}']) {
+      kept.set(RESUME_KEY + ".older", broken);
+      today({ kami: "v2", build: "old too" });
+      const next = await open();
+      expect([broken, next.text("kami"), next.text("build")]).toEqual([broken, "typed in A", "old too"]);
+    }
+    today({ kami: "v3", build: "old too" });
     expect((await open()).text("kami")).toBe("v3");
   });
 

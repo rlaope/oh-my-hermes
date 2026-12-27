@@ -17,7 +17,6 @@ import sys
 import tempfile
 import threading
 import unittest
-from functools import partial
 from pathlib import Path
 from unittest import mock
 
@@ -68,8 +67,8 @@ class _Home(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.keys = self.home / ".ssh" / "authorized_keys"
 
-    def pair(self, key: str, *, dry_run: bool = False, facts=None, invocation=INVOCATION):
-        return mobile_pair.pair(key, home=self.home, invocation=invocation, dry_run=dry_run,
+    def pair(self, key: str, *, dry_run: bool = False, facts=None, invocation=INVOCATION, home=None):
+        return mobile_pair.pair(key, home=home or self.home, invocation=invocation, dry_run=dry_run,
                                 facts=dict(facts or FACTS), platform="darwin", allow_interactive=True)
 
     def write_keys(self, data: bytes) -> None:
@@ -313,22 +312,38 @@ class SameInstantTests(_Home):
                     self.assertEqual(payload["error"]["code"], "write_failed")
                     self.assertEqual(self.keys.read_bytes(), before)
 
+    def at_once(self, first, second) -> None:
+        """`second` starts when `first` has read the file and is about to write it."""
+        write = mobile_pair.write_atomic
+        other = threading.Thread(target=second)
+
+        def held(path, data):
+            if other.ident is None:
+                other.start()
+                other.join(1)  # it ends here only when nothing holds the file
+            return write(path, data)
+
+        with mock.patch.object(mobile_pair, "write_atomic", held):
+            first()
+            other.join()
+
     @requires_enforced_file_lock
     @unittest.skipUnless(os.name == "posix", "symlinks and modes")
-    def test_two_links_to_one_file_take_one_lock(self) -> None:
+    def test_two_links_to_one_file_keep_both_keys(self) -> None:
+        """Mutation: lock beside the link instead of beside its target."""
         real = self.home / "dotfiles" / "authorized_keys"
         real.parent.mkdir()
         real.touch()
-        self.keys.parent.mkdir(mode=0o700)
-        self.keys.symlink_to(real)
-        with local_store.file_lock(real), mock.patch.object(mobile_pair, "file_lock", partial(local_store.file_lock, timeout_seconds=0)):
-            payload, code = self.pair(_app_line())
-        self.assertEqual((code, payload["status"], real.read_text()), (1, "error", ""))
+        homes = [self.home / "one", self.home / "two"]
+        for home in homes:
+            (home / ".ssh").mkdir(mode=0o700, parents=True)
+            (home / ".ssh" / "authorized_keys").symlink_to(real)
+        self.at_once(lambda: self.pair(_app_line(1), home=homes[0]), lambda: self.pair(_app_line(2), home=homes[1]))
+        self.assertEqual([_blob(seed) in real.read_text() for seed in (1, 2)], [True, True])
 
     @requires_enforced_file_lock
     def test_both_keep_their_effect(self) -> None:
         mine = f"ssh-ed25519 {_blob(9)} me@laptop\n"
-        write = mobile_pair.write_atomic
         for first, second, left in (
             (("pair", 3), ("pair", 4), {1, 2, 3, 4}),
             (("unpair", 1), ("unpair", 2), set()),
@@ -345,17 +360,7 @@ class SameInstantTests(_Home):
                 def run(what, seed):
                     answers.append((self.pair(_app_line(seed)) if what == "pair" else self.unpair(seed))[0]["status"])
 
-                other = threading.Thread(target=run, args=second)
-
-                def held(path, data):
-                    if other.ident is None:
-                        other.start()
-                        other.join(1)  # it ends here only when nothing holds the file
-                    return write(path, data)
-
-                with mock.patch.object(mobile_pair, "write_atomic", held):
-                    run(*first)
-                    other.join()
+                self.at_once(lambda: run(*first), lambda: run(*second))
                 text = self.keys.read_text()
                 self.assertEqual({seed for seed in range(1, 5) if _blob(seed) in text}, left)
                 self.assertTrue(text.startswith(mine))
