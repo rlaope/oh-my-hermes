@@ -123,7 +123,7 @@ class ResumeTests(unittest.TestCase):
         with homes() as home:
             self.assertTrue(start(home, "child-a", "sa-0-aaaa", goal, now=NOW))
             self.assertTrue(stop(home, "child-a", "error", now=NOW + 60))
-            self.assertTrue(start(home, "child-a", "sa-0-aaaa", goal, now=NOW + 3600))
+            self.assertTrue(start(home, "child-a", "sa-0-aaaa", goal, turn="", now=NOW + 3600))
             waiting = read_ledger(home.omh, PARENT)["children"]
             self.assertTrue(stop(home, "child-a", "completed", now=NOW + 3700))
             record = read_ledger(home.omh, PARENT)
@@ -145,7 +145,7 @@ class ResumeTests(unittest.TestCase):
                 start(home, "child-0", "sa-0", GOALS[0], turn=turn, now=NOW + 60)
                 if delegation:
                     dispatched(home, ["sa-0"], delegation_id=delegation, turn=turn, now=NOW + 60)
-                continued, sibling = read_ledger(home.omh, PARENT)["children"]
+                sibling, continued = read_ledger(home.omh, PARENT)["children"]
                 self.assertEqual([continued.get(key) for key in ("call_id", "delegation_id", "task_index", "started_at")],
                                  ["call-deleg-2", "deleg-2", 0, NOW + 60] if delegation else [None, None, None, NOW + 60])
                 self.assertEqual(continued["parent_turn_id"], turn)
@@ -279,6 +279,18 @@ class ReviewEndTests(_Card):
         ask_stop(self.home, "sa-review", NOT_LIVE, session=later)
         self.assertNotIndependent()
         self.stopped("review", parent=later)
+        self.assertIndependent()
+
+
+    def test_a_review_continued_in_the_background_is_clean_once_its_delegation_says_so(self) -> None:
+        """Mutation: read the ledger alone: the continued review never reads ended."""
+        self.child("review", GPT, goal=REVIEW)
+        start(self.home, "review", "sa-review", REVIEW, turn="turn-9", now=time.time())
+        dispatched(self.home, ["sa-review"], delegation_id="deleg-9", turn="turn-9", now=time.time())
+        self.stopped("review")
+        self.assertNotIndependent()
+        self.home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state) VALUES (?, ?, ?)",
+                          ("deleg-9", PARENT, "completed"))
         self.assertIndependent()
 
 

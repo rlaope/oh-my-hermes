@@ -31,7 +31,7 @@ from typing import Any, Final
 from . import runtime_paths
 from .dag_run import report_name, session_dir
 from .delegation_backend_mode import OMH_BACKEND, read_backend_mode
-from .delegation_ledger import has_own_stop, read_ledger
+from .delegation_ledger import current_children, has_own_stop, read_ledger
 from .hermes_delegation import _conversation_session_ids
 from .kanban_board_reader import _worker_state_db, hermes_root
 from .sqlite_readonly import connect_readonly
@@ -90,7 +90,7 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
         stops = {(session, outcome)}
         reports: dict[str, set[str]] = {}
         for ledger in filter(None, (read_ledger(omh_home, segment) for segment in conversations[0][0])):
-            children = {child["child_session_id"]: child for child in ledger["children"]}
+            children = {child["child_session_id"]: child for child in current_children(state_db, ledger["children"])}
             for name, child in children.items():
                 if child["review"]:
                     asked.add(name)

@@ -27,7 +27,9 @@ A second `subagent_start` naming a child already held, in the same
 conversation, is Hermes continuing that child (`delegation.auto_resume` after a
 usage limit or a restart, or the parent's `delegate_task(action='continue')`).
 The child belongs to that call from then on: it starts anew, with
-``resumed_at`` and ``resumes``, and the new call's result and stop count.
+``resumed_at`` and ``resumes``. A stop names no run and can come late, so only
+the result of the new call ends a child the parent continued; one Hermes
+resumed itself has no call, and its stop counts.
 
 Each top-level child (one whose parent is the session's own agent, not
 another child) is also counted in memory per conversation, whether or not its
@@ -114,8 +116,10 @@ POST_MOMENTS: Final = ("start", "count", "end")
 RUN_PHASES: Final = ("open", "closed")
 # The end of a child Hermes said it no longer runs when asked to stop it (`has_own_stop`).
 NOT_RUNNING: Final = "not_running"
-# How much earlier than its start hook a run may seem to begin: Hermes rounds the duration it reports.
-RUN_START_TOLERANCE_SECONDS: Final = 2.0
+# `async_delegations` states of a unit that reported no end: it runs, or its Hermes process went away.
+OPEN_DELEGATIONS: Final = ("running", "stalling", "finalizing", "unknown")
+# A background unit's stored result is read only up to this size (`delegation_graph.RESULT_JSON_BYTES`).
+RESULT_JSON_LIMIT: Final = 1_048_576
 
 # The markers OMH ends a delegated goal with (`dag_run.task_for`, `team._delegate_entry`), so Hermes' 40-character
 # previews show the task first. The last whole marker in a goal binds: a goal handed out before an update opens with
@@ -588,7 +592,6 @@ def parse_ledger(raw: object) -> dict[str, Any] | None:
                 "child_session_id": _text(item.get("child_session_id")),
                 "status": _text(item.get("status"), WORD_LIMIT),
                 "observed_at": _number(item.get("observed_at")),
-                "duration_ms": _duration(item.get("duration_ms")),
             }
             tools = tools_of(item.get("tools"))
             if tools:
@@ -807,21 +810,22 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
     if bound_category:
         _remember(_child_categories, child, bound_category, CATEGORY_CACHE_LIMIT)
 
+    others = _kanban_board_reader.conversation_session_ids(hermes_home, root) - {root}
+    moved = [item for other in sorted(others) for item in (read_ledger(omh_home, other) or {}).get("children", [])]
+
     def add(record: dict[str, Any]) -> bool:
-        for index, item in enumerate(record["children"]):
-            if item["subagent_id"] != subagent_id:
-                continue
+        held = [item for item in (*moved, *record["children"]) if item["subagent_id"] == subagent_id]
+        if held:
+            item = max(held, key=lambda child: child["started_at"])
             if child != item["child_session_id"] and child not in _kanban_board_reader.conversation_session_ids(
                     hermes_home, item["child_session_id"]):
                 return False
             # Hermes continued this child on its own conversation, in its newest segment (`delegation.auto_resume`, or
             # the parent's `delegate_task(action='continue')`). It belongs to that call now: only what it was asked for
             # and the route it runs on stay, no end, call, delegation, turn, start or process of its earlier run.
-            kept = {key: item[key] for key in ("route", "observed_route", "review", "dag") if key in item}
-            record["children"][index] = {**entry, **kept, "resumed_at": moment,
-                                         "resumes": min(int(item.get("resumes", 0)) + 1, RESUME_LIMIT)}
-            return True
-        record["children"].append(entry)
+            entry.update({key: item[key] for key in ("route", "observed_route", "review", "dag") if key in item},
+                         resumed_at=moment, resumes=min(int(item.get("resumes", 0)) + 1, RESUME_LIMIT))
+        record["children"] = [item for item in record["children"] if item["subagent_id"] != subagent_id] + [entry]
         return True
 
     added = _update(omh_home, root, add, now=moment)
@@ -916,32 +920,27 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
         )
         # Hermes builds a call's children one by one in task order, and each one's `subagent_start`
         # fires as it is built; only an exact count makes that order the task order.
+        named = {item["subagent_id"]: item for item in record["children"] if "call_id" not in item}
+        named = [named[name] for name in names if name in named]  # a current Hermes names them in its result
+        if len(named) == count:
+            started = named
         if len(started) == count:
             for index, child in enumerate(started):
                 child.update(call_id=call_id, task_index=index)
-                observed = reported.get(index)
-                if observed:
+                entry = entries.get(index, {})
+                if observed := valid_observed_route(entry.get("route")):
                     child["observed_route"] = observed
-                if exits.get(index):
-                    child["exit"] = exits[index]
+                if ended := exit_of(entry):
+                    child["exit"] = ended
+                if was_continued(child):
+                    child["stop"] = _call_end(entry, moment)
         else:
             ledger_declines["sync_children_unpaired"] += 1
         return True
 
     # Hermes 0.22.5+ reports, per task, where a backend-routed child ran, and how each one ended.
-    reported: dict[int, dict[str, Any]] = {}
-    exits: dict[int, dict[str, Any]] = {}
-    for position, entry in enumerate(results):
-        if not isinstance(entry, dict):
-            continue
-        index = entry.get("task_index")
-        index = index if isinstance(index, int) and not isinstance(index, bool) else position
-        observed = valid_observed_route(entry.get("route"))
-        if observed:
-            reported[index] = observed
-        ended = exit_of(entry)
-        if ended:
-            exits[index] = ended
+    entries = result_entries(payload)
+    names = [_text(entries[index].get("subagent_id")) for index in sorted(entries)]
 
     return _update(omh_home, root, bind_sync, now=moment)
 
@@ -969,14 +968,13 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
 
     def close(record: dict[str, Any]) -> bool:
         for entry in record["children"]:
-            if entry["child_session_id"] == child and _of_earlier_run(entry, stop):
-                return False
+            if entry["child_session_id"] == child and was_continued(entry):
+                return False  # it names no run, and a batch reports late: the call that continued the child ends it
             if entry["child_session_id"] == child and not has_own_stop(entry):
                 entry["stop"] = stop
                 return True
         # A stop naming a session no start named: the child's id moved (compaction) or its start was lost.
-        unjoined: dict[str, Any] = {"child_session_id": child, "status": stop["status"], "observed_at": moment,
-                                    "duration_ms": stop["duration_ms"]}
+        unjoined: dict[str, Any] = {"child_session_id": child, "status": stop["status"], "observed_at": moment}
         if tools:
             unjoined["tools"] = tools
         record["unjoined_stops"].append(unjoined)
@@ -990,13 +988,70 @@ def has_own_stop(child: dict[str, Any]) -> bool:
     return child.get("stop", {}).get("status", NOT_RUNNING) != NOT_RUNNING
 
 
-def _of_earlier_run(child: dict[str, Any], stop: dict[str, Any]) -> bool:
-    """Whether ``stop`` ended a run that began before ``child`` was resumed: a batch reports its children's ends
-    together, so one can come after the continue. Hermes times each run to its own end, not to this report, so an
-    earlier run shorter than the time since the resume is not told apart."""
-    resumed = _number(child.get("resumed_at"))
-    began = (_number(stop.get("observed_at")) or 0.0) - (_duration(stop.get("duration_ms")) or 0) / 1000
-    return resumed is not None and began < resumed - RUN_START_TOLERANCE_SECONDS
+def was_continued(child: Mapping[str, Any]) -> bool:
+    """Whether a call started this child's present run. A resume by Hermes itself has no turn and no call."""
+    return "resumed_at" in child and bool(child.get("parent_turn_id") or child.get("call_id"))
+
+
+def result_entries(stored: object) -> dict[int, dict[str, Any]]:
+    """The entries of a delegation's result by task index; a single task's own result is task 0."""
+    try:
+        stored = json.loads(stored) if isinstance(stored, str) else stored
+    except (ValueError, RecursionError):
+        return {}
+    listed = stored.get("results") if isinstance(stored, dict) else None
+    entries: dict[int, dict[str, Any]] = {}
+    for position, entry in enumerate(listed if isinstance(listed, list) else [stored]):
+        if isinstance(entry, dict):
+            index = entry.get("task_index")
+            entries[index if isinstance(index, int) and not isinstance(index, bool) else position] = entry
+    return entries
+
+
+def _call_end(entry: Mapping[str, Any], moment: float) -> dict[str, Any]:
+    """The stop of a continued child, as the result of the call that continued it says it."""
+    stop: dict[str, Any] = {"status": _text(entry.get("status"), WORD_LIMIT), "observed_at": moment,
+                            "duration_ms": int((_number(entry.get("duration_seconds")) or 0.0) * 1000)}
+    if tools := tools_of(entry.get("tool_trace")):
+        stop["tools"] = tools
+    return stop
+
+
+def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The children of a conversation's ledgers, each once as its newest start has it, with what Hermes' stored result
+    of a background call (`state.db` ``async_delegations``) says of them: how a dag child that stopped ended, and that
+    a child this call continued is over (`observe_subagent_stop` leaves it open). Read-only and bounded; a store this
+    cannot read, or a row Hermes pruned, adds nothing."""
+    newest = {child["subagent_id"]: child for child in sorted(children, key=lambda child: child["started_at"])}
+    current = sorted(({**child} for child in newest.values()), key=lambda child: child["started_at"])
+    unread = [child for child in current if child.get("delegation_id") and "waiting_resume" not in child and (
+        "dag" in child and "stop" in child and "exit" not in child or was_continued(child) and not has_own_stop(child))]
+    ids = sorted({child["delegation_id"] for child in unread})[:32]
+    if state_db is None or not ids or not state_db.is_file():
+        return current
+    try:
+        connection = connect_readonly(state_db, timeout=0.25)
+        try:
+            columns = {str(row[1]) for row in connection.execute('PRAGMA table_info("async_delegations")')}
+            result = (f"CASE WHEN length(result_json) <= {RESULT_JSON_LIMIT} THEN result_json END"
+                      if "result_json" in columns else "NULL")
+            rows = {row[0]: row[1:] for row in connection.execute(
+                f"SELECT delegation_id, state, {'completed_at' if 'completed_at' in columns else 'NULL'}, {result} "
+                f"FROM async_delegations WHERE delegation_id IN ({', '.join('?' for _ in ids)})", ids)}
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return current
+    for child in unread:
+        state, completed, stored = rows.get(child["delegation_id"], ("unknown", None, None))
+        # A finished unit may keep no entry: then its state is all it says.
+        entry = result_entries(stored).get(child.get("task_index", 0)) or {"status": state}
+        if ended := exit_of(entry):
+            child["exit"] = ended
+        if was_continued(child) and not has_own_stop(child) and entry.get("status") not in OPEN_DELEGATIONS:
+            seconds = _number(entry.get("duration_seconds")) or 0.0
+            child["stop"] = _call_end(entry, _number(completed) or child["resumed_at"] + seconds)
+    return current
 
 
 def with_unjoined_stop(
@@ -1010,14 +1065,15 @@ def with_unjoined_stop(
     since then is named by its continuation. ``stops`` are the
     ``unjoined_stops`` of every segment of the conversation; the delegation
     graph and `omh_dag` read a child's stop through this one rule. A child
-    takes only a stop observed since it started, or since Hermes resumed it.
+    takes only a stop observed since it started, or since Hermes resumed it;
+    one a call continued takes none (`current_children`).
     """
-    if has_own_stop(child):
+    if has_own_stop(child) or was_continued(child):
         return child
     names = {child["child_session_id"], *later}
     # A resumed child is answered only by a stop of the run that resumed it, not one an earlier run left behind.
     since = _number(child.get("resumed_at") or child.get("started_at"))
-    found = [stop for stop in stops if stop["child_session_id"] in names and not _of_earlier_run(child, stop)
+    found = [stop for stop in stops if stop["child_session_id"] in names
              and (since is None or (_number(stop.get("observed_at")) or 0.0) >= since)]
     if not found:
         return child

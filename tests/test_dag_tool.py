@@ -2972,7 +2972,7 @@ class AutoResumeTests(unittest.TestCase):
             stop(home, "child-api", "error", now=moment + 30)
             resumable_table(home, [("sa-api", "resumable", promised())])
             with patch_modules(hermes_process(1000)):
-                start(home, "child-api", "sa-api", "Node api [dag:feat/api]", now=moment + 3600)
+                start(home, "child-api", "sa-api", "Node api [dag:feat/api]", turn="", now=moment + 3600)
             resumable_table(home, [("sa-api", "running", {"auto_promised": False})])
             stop(home, "child-api", "completed", now=moment + 3700)
             handoff(home, "feat", "api")

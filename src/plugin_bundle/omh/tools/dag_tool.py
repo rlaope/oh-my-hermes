@@ -74,7 +74,7 @@ from typing import Any
 from .. import dag_run, dag_workspace, omh_identities as _omh_identities, runtime_paths
 from ..capability_off import default_build_owner
 from ..delegation_graph import closing_usage, run_usage_text
-from ..delegation_ledger import exit_of, has_own_stop, oneshot_children_spawned, read_ledger, with_unjoined_stop
+from ..delegation_ledger import current_children, has_own_stop, oneshot_children_spawned, read_ledger, with_unjoined_stop
 from ..delegation_snapshot import dag_added_clause, shown_lanes
 from ..desktop_events import send_dag_changed
 from ..delegation_backend_mode import (
@@ -907,6 +907,8 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
                     child = {**child, "exit_observed_at": returned[child["call_id"]]}
                 children.append(child)
             stops.extend(ledger["unjoined_stops"])
+    state_db = Path(hermes_home) / "state.db" if hermes_home is not None else None
+    children = current_children(state_db, children)
     if stops:
         children = [with_unjoined_stop(child, stops) for child in children]
     alive: dict[tuple[int, int | None, str], bool | None] = {}
@@ -943,68 +945,7 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
     for index in gone:
         if "waiting_resume" not in children[index]:
             children[index]["lost"] = True
-    return _with_background_exits(hermes_home, children)
-
-
-# A background unit's stored result is read only up to this size (`delegation_graph.RESULT_JSON_BYTES`).
-EXIT_RESULT_JSON_BYTES = 1_048_576
-
-
-def _with_background_exits(hermes_home: Path | None, children: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """``children`` with how each returned background dag child ended, read from Hermes' own stored result.
-
-    A synchronous call's result names it at once (`delegation_ledger.observe_delegate_call`); a background one's
-    arrives later, kept per unit in `state.db` ``async_delegations.result_json`` with each task's ``exit_reason``,
-    ``truncated`` and ``schema_valid``. Read-only and bounded; a Hermes without the column, a store this cannot read,
-    or no ``hermes_home`` adds nothing, which leaves settle reading the stop status alone (#3309).
-    """
-    wanted = [child for child in children if "dag" in child and isinstance(child.get("stop"), dict)
-              and "exit" not in child and child.get("delegation_id") and isinstance(child.get("task_index"), int)]
-    if hermes_home is None or not wanted:
-        return children
-    state_db = Path(hermes_home) / "state.db"
-    if not state_db.is_file():
-        return children
-    ids = sorted({str(child["delegation_id"]) for child in wanted})[:32]
-    try:
-        connection = connect_readonly(state_db, timeout=0.25)
-        try:
-            columns = {str(row[1]) for row in connection.execute('PRAGMA table_info("async_delegations")')}
-            if "result_json" not in columns:
-                return children
-            rows = connection.execute(
-                f"SELECT delegation_id, CASE WHEN length(result_json) <= {EXIT_RESULT_JSON_BYTES} THEN result_json END "
-                f"FROM async_delegations WHERE delegation_id IN ({', '.join('?' for _ in ids)})", ids,
-            ).fetchall()
-        finally:
-            connection.close()
-    except sqlite3.Error:
-        return children
-    exits: dict[tuple[str, int], dict[str, Any]] = {}
-    for delegation_id, raw in rows:
-        try:
-            result = json.loads(raw) if isinstance(raw, str) else None
-        except (ValueError, RecursionError):
-            continue
-        if not isinstance(result, dict):
-            continue
-        listed = result.get("results")
-        entries = listed if isinstance(listed, list) else [result]
-        for position, entry in enumerate(entries[:64]):
-            if not isinstance(entry, dict):
-                continue
-            index = entry.get("task_index")
-            index = index if isinstance(index, int) and not isinstance(index, bool) else position
-            ended = exit_of(entry)
-            if ended:
-                exits[(str(delegation_id), index)] = ended
-    if not exits:
-        return children
-    out: list[dict[str, Any]] = []
-    for child in children:
-        ended = exits.get((str(child.get("delegation_id")), child.get("task_index"))) if child in wanted else None
-        out.append({**child, "exit": ended} if ended else child)
-    return out
+    return current_children(state_db, children)  # again: a stop joined above may have an exit to read
 
 
 def _resume_promises(hermes_home: Path | None, subagent_ids: list[str]) -> dict[str, dict[str, Any]]:

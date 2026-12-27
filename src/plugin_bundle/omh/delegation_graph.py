@@ -102,6 +102,8 @@ from .delegation_ledger import (
     read_ledger,
     title_from_goal,
     valid_observed_route,
+    current_children,
+    result_entries,
     with_unjoined_stop,
 )
 from .live_session import conversation_root, conversation_segments
@@ -807,25 +809,9 @@ def _child_state(
 
 
 def _result_routes(raw: object) -> dict[int, dict[str, Any]]:
-    """Per-task ``route`` from a background unit's stored result (a single task's own result is task 0)."""
-    try:
-        result = json.loads(raw) if isinstance(raw, str) else None
-    except (ValueError, RecursionError):
-        return {}
-    if not isinstance(result, dict):
-        return {}
-    listed = result.get("results")
-    entries: list[Any] = listed if isinstance(listed, list) else [result]
-    routes: dict[int, dict[str, Any]] = {}
-    for position, entry in enumerate(entries[:64]):
-        if not isinstance(entry, dict):
-            continue
-        index = entry.get("task_index")
-        index = index if isinstance(index, int) and not isinstance(index, bool) else position
-        route = valid_observed_route(entry.get("route"))
-        if route:
-            routes[index] = route
-    return routes
+    """Per-task ``route`` from a background unit's stored result."""
+    return {index: route for index, entry in result_entries(raw).items()
+            if (route := valid_observed_route(entry.get("route")))}
 
 
 def _observed_model(session: str, facts: Mapping[str, Any]) -> str:
@@ -929,12 +915,13 @@ def _build(
         ledgers = {segment: read_ledger(Path(omh_home), segment) for segment in segments}
     teams = [found for found in (_team_record(Path(omh_home), segment) for segment in segments) if found is not None]
     team = max(teams, key=lambda found: found[1]) if teams else None
-    children = [child for ledger in ledgers.values() if ledger for child in ledger["children"]]
+    state_db = Path(hermes_home) / "state.db"
+    children = current_children(state_db, [child for ledger in ledgers.values() if ledger for child in ledger["children"]])
     dag = dict(dag_exact) if dag_exact is not None else _dag_run(Path(omh_home), session_id, ledgers, dag_pick)
     if dag is not None and dag["picked"]:
         # A run the pane named is drawn alone: no team, no lanes of the run's or outside it; only its own
         # children feed its nodes' facts.
-        children, team, linger = list(dag["children"]), None, None
+        children, team, linger = current_children(state_db, dag["children"]), None, None
     if not children and team is None and dag is None:
         return inactive_graph("no_delegation", scope=scope)
     sessions = [session_id] + [child["child_session_id"] for child in children]
@@ -955,8 +942,10 @@ def _build(
         children = [with_unjoined_stop(child, stops, later.get(child["child_session_id"], ())) for child in children]
     ledger_pruned = False
     if dag is not None:
-        dag_children = ([with_unjoined_stop(child, stops, later.get(child["child_session_id"], ()))
-                         for child in dag["children"]] if stops else dag["children"])
+        dag_children = current_children(state_db, dag["children"])
+        if stops:
+            dag_children = [with_unjoined_stop(child, stops, later.get(child["child_session_id"], ()))
+                            for child in dag_children]
         derived = derive(dag["record"], dag_children, now)
         owner = str(dag.get("owner_session_id") or dag["record"].get("session_id") or "")
         ledger_pruned = bool(dag.get("ledger_pruned")) or (

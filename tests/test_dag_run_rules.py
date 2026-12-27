@@ -16,17 +16,19 @@ from pathlib import Path
 from unittest.mock import patch
 
 from _local_package import load_local_package
+from _module_patch import patch_modules
 
 load_local_package()
 
 from _delegation_state import PARENT, dispatched, homes, start, stop  # noqa: E402
 from omh.plugin_bundle.omh import dag_run, desktop_runs  # noqa: E402
+from omh.plugin_bundle.omh.delegation_graph import closing_usage  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import ledger_key, observe_delegate_call, read_ledger  # noqa: E402
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.tui.dag_evidence import read_step_evidence  # noqa: E402
 from test_dag_tool import (  # noqa: E402
-    NOT_LIVE, PROMPT, STOPPING, ask_stop, call, child_ended, child_started, handoff, node, slots_table,
+    NOT_LIVE, PROMPT, STOPPING, ask_stop, call, child_ended, child_started, handoff, hermes_process, node, slots_table,
 )
 
 
@@ -958,7 +960,7 @@ class ContinuedHelperTests(unittest.TestCase):
             home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, result_json) "
                          "VALUES (?, ?, 'completed', ?)", (f"deleg-{number}", PARENT, result))
             dispatched(home, ["sa-a"], delegation_id=f"deleg-{number}", turn=turn, now=moment)
-        stop(home, "child-a", duration_ms=0, now=moment)
+        stop(home, "child-a", now=moment)
         if mode == "sync":
             observe_delegate_call({"tool_name": "delegate_task", "session_id": PARENT, "tool_call_id": f"call-{number}",
                                    "turn_id": turn, "result": result, **home.hooks()}, now=moment)
@@ -979,33 +981,146 @@ class ContinuedHelperTests(unittest.TestCase):
                     self.assertEqual((settled["status"], settled.get("reason")),
                                      ("refused", "child_budget_exhausted") if second == spent else ("ok", None), settled)
 
+    LATER = "20261020_160000_later"
 
-    def test_a_late_stop_of_the_first_run_does_not_end_the_continued_helper(self) -> None:
-        """A batch reports its helpers' ends together, so one can come after the continue. Mutation: match a stop by
-        session alone, or keep it unjoined without its duration: `ui` goes out on half a report."""
-        later, moment = "20261020_160000_later", time.time()
-        for reports_to in (PARENT, later):  # `later`: the parent was compacted after the continue
-            with self.subTest(reports_to=reports_to), homes() as home:
-                slots_table(home)
-                home.session(PARENT, "claude-opus-5-5")
-                call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("ui", depends_on=("api",))])
-                for turn in ("turn-1", "turn-2"):
-                    start(home, "child-a", "sa-a", "Node api [dag:feat/api]", turn=turn, now=moment + 100 * (turn == "turn-2"))
-                handoff(home, "feat", "api", "half of it")
-                if reports_to == later:
-                    home.rotate(PARENT, later, at=moment + 110)
+    def _continued(self, home, mode: str, moment: float, rotated: str = "") -> str:
+        """`api` ran and was continued 100 seconds later, by a call that still runs. Returns the parent's session."""
+        slots_table(home)
+        for column in ("result_json TEXT", "completed_at REAL"):
+            home.execute(f"ALTER TABLE async_delegations ADD COLUMN {column}")
+        home.session(PARENT, "claude-opus-5-5")
+        call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("ui", depends_on=("api",))])
+        handoff(home, "feat", "api", "half of it")
+        start(home, "child-a", "sa-a", "Node api [dag:feat/api]", now=moment)
+        dispatched(home, ["sa-a", "sa-sibling"], now=moment)
+        parent = PARENT
+        if rotated == "before":
+            parent = self.LATER
+            home.rotate(PARENT, parent, at=moment + 50)
+        start(home, "child-a", "sa-a", "Node api [dag:feat/api]", parent=parent, turn="turn-9", now=moment + 100)
+        if mode == "background":
+            home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state) VALUES (?, ?, 'running')",
+                         ("deleg-9", parent))
+            dispatched(home, ["sa-a"], delegation_id="deleg-9", session=parent, turn="turn-9", now=moment + 100)
+        if rotated == "after":
+            parent = self.LATER
+            home.rotate(PARENT, parent, at=moment + 110)
+        return parent
 
-                def settle(now: float) -> dict:
-                    with patch.object(dag_tool.time, "time", return_value=now):
-                        return json.loads(dag_tool.omh_dag_handler(
-                            {"action": "settle", "run": "feat", "node": "api", "outcome": "accepted"}, session_id=reports_to))
+    def _ends(self, home, mode: str, parent: str, *, now: float, seconds: float, **ended: object) -> None:
+        """The continued run ends as Hermes ends it: its row (a background run), its stop, its call's result."""
+        entry = {"task_index": 0, "status": "completed", "exit_reason": "completed", "truncated": False,
+                 "duration_seconds": seconds, "subagent_id": "sa-a", **ended}
+        if mode == "background":
+            home.execute("UPDATE async_delegations SET result_json = ? WHERE delegation_id = 'deleg-9'",
+                         (json.dumps({"partial": True, "results": [entry]}),))
+        stop(home, "child-a", str(entry["status"]), parent=parent, duration_ms=int(seconds * 1000), now=now)
+        if mode == "sync":
+            observe_delegate_call({"tool_name": "delegate_task", "session_id": parent, "tool_call_id": "call-9",
+                                   "turn_id": "turn-9", "result": json.dumps({"results": [entry]}), **home.hooks()}, now=now)
 
-                stop(home, "child-a", parent=reports_to, duration_ms=90_000, now=moment + 120)
-                refused = settle(moment + 121)
-                stop(home, "child-a", parent=reports_to, duration_ms=100_500, now=moment + 200)  # its own, rounded up
-                accepted = settle(moment + 201)
-                self.assertEqual((refused["status"], refused.get("reason")), ("refused", "child_running"), refused)
+    def _settle(self, parent: str, now: float, outcome: str = "accepted") -> dict:
+        with patch.object(dag_tool.time, "time", return_value=now):
+            return json.loads(dag_tool.omh_dag_handler(
+                {"action": "settle", "run": "feat", "node": "api", "outcome": outcome}, session_id=parent))
+
+    def test_a_late_stop_of_the_first_run_never_ends_the_continued_helper(self) -> None:
+        """A batch reports its helpers' ends together, so one can come after the continue, and it names no run.
+        Mutation: let that stop close the helper, in its own ledger or unjoined: `ui` goes out on half a report."""
+        moment = time.time()
+        for mode, rotated in (("sync", ""), ("sync", "before"), ("background", ""), ("background", "before"),
+                              ("background", "after")):
+            for first_run in (0, 5_000, 21_000, 90_000):
+                with self.subTest(mode=mode, rotated=rotated, first_run=first_run), homes() as home:
+                    parent = self._continued(home, mode, moment, rotated)
+                    stop(home, "child-a", parent=parent, duration_ms=first_run, now=moment + 120)
+                    refused = self._settle(parent, moment + 121)
+                    self.assertEqual((refused["status"], refused.get("reason")), ("refused", "child_running"), refused)
+                    self._ends(home, mode, parent, now=moment + 200, seconds=99.5)
+                    accepted = self._settle(parent, moment + 201)
+                    self.assertEqual(accepted["status"], "ok", accepted)
+
+    def test_the_end_of_a_continued_helper_counts_when_the_clock_was_set_back(self) -> None:
+        """Mutation: work out from the duration when the run began: 15 seconds before 111 is before the continue."""
+        moment = time.time()
+        for mode in ("sync", "background"):
+            with self.subTest(mode=mode), homes() as home:
+                parent = self._continued(home, mode, moment)
+                self._ends(home, mode, parent, now=moment + 111, seconds=15.0, tool_trace=[{"tool": "terminal"}])
+                child, = dag_tool._children(home.omh, [parent], home.hermes)
+                accepted = self._settle(parent, moment + 112)
                 self.assertEqual(accepted["status"], "ok", accepted)
+                self.assertEqual(child["stop"]["tools"], {"terminal": 1})  # what `verify_never_ran` reads
+
+    def test_a_continued_helper_ends_as_its_own_call_says(self) -> None:
+        """A late stop says `completed` of the first run. Mutation: take the status from the stop."""
+        moment = time.time()
+        for mode in ("sync", "background"):
+            for ended, reason in (({"status": "error", "exit_reason": "error"}, "child_reported_failure"),
+                                  ({"exit_reason": "max_iterations", "truncated": True}, "child_budget_exhausted")):
+                with self.subTest(mode=mode, reason=reason), homes() as home:
+                    parent = self._continued(home, mode, moment)
+                    self._ends(home, mode, parent, now=moment + 130, seconds=30.0, **ended)
+                    stop(home, "child-a", parent=parent, duration_ms=90_000, now=moment + 131)
+                    refused = self._settle(parent, moment + 132)
+                    self.assertEqual((refused["status"], refused.get("reason")), ("refused", reason), refused)
+
+    def test_a_continued_helper_whose_result_never_comes_can_be_settled_from_the_chat(self) -> None:
+        """Hermes pruned the row, could not write it, or the result was no JSON: a stop is the way out."""
+        moment = time.time()
+        for mode in ("sync", "background"):
+            for answer, outcome in ((NOT_LIVE, "accepted"), (STOPPING, "failed"), (STOPPING, "blocked")):
+                with self.subTest(mode=mode, outcome=outcome), homes() as home:
+                    parent = self._continued(home, mode, moment)
+                    home.execute("DELETE FROM async_delegations")
+                    stop(home, "child-a", parent=parent, duration_ms=30_000, now=moment + 130)
+                    refused = self._settle(parent, moment + 131, outcome)
+                    self.assertEqual((refused["status"], refused.get("reason")), ("refused", "child_running"), refused)
+                    self.assertIn("delegate_task(action='stop', subagent_id='sa-a')", refused["say"])
+                    ask_stop(home, "sa-a", answer, now=moment + 132)
+                    settled = self._settle(parent, moment + 133, outcome)
+                    self.assertEqual(settled["status"], "ok", settled)
+
+    def test_a_restart_that_ended_a_continued_helper_leaves_its_report_for_review(self) -> None:
+        """No stop comes, and Hermes marks the unit `unknown`. Mutation: read that as an end, or as still running."""
+        moment = time.time()
+        with homes() as home:
+            with patch_modules(hermes_process(1000)):
+                self._continued(home, "background", moment)
+            home.execute("UPDATE async_delegations SET state = 'unknown'")
+            with patch_modules(hermes_process(5000)), patch.object(dag_tool.time, "time", return_value=moment + 200):
+                ready = call(action="ready", run="feat")
+                settled = self._settle(PARENT, moment + 201)
+        self.assertIn("A Hermes restart left work to review.", ready["say"])
+        self.assertEqual((ready["calls"], settled["status"]), ([], "ok"), settled)
+
+    def test_a_unit_that_failed_without_an_entry_ends_its_helper_by_its_state(self) -> None:
+        """A crashed runner stores no entry; a unit whose process went away is `unknown`, which ends nothing."""
+        moment = time.time()
+        for state, reason in (("error", "child_reported_failure"), ("unknown", "child_running")):
+            with self.subTest(state=state), homes() as home:
+                parent = self._continued(home, "background", moment)
+                home.execute("UPDATE async_delegations SET state = ?, result_json = ?",
+                             (state, json.dumps({"results": [], "error": "crashed"})))
+                self.assertEqual(self._settle(parent, moment + 132)["reason"], reason)
+
+    def test_the_closing_usage_counts_a_helper_once_after_both_were_compacted(self) -> None:
+        """Mutation: count the entry of each ledger: 267 tokens and 3 children."""
+        moment = time.time() - 300
+        with homes() as home:
+            parent = self._continued(home, "background", moment, "before")
+            for name, output in (("child-a", 100), ("child-b", 7)):
+                home.session(name, "glm-5.3-flash", parent=PARENT)
+                home.tokens(name, output)
+            start(home, "child-b", "sa-b", "Node ui [dag:feat/ui]", parent=parent, now=moment + 101)
+            home.rotate("child-a", "child-a2", at=moment + 110)
+            home.tokens("child-a2", 30)
+            self._ends(home, "background", parent, now=moment + 130, seconds=30.0)
+            start(home, "child-a2", "sa-a", "Node api [dag:feat/api]", parent=parent, turn="turn-10", now=moment + 140)
+            record = record_of(home)
+            segments = [parent, PARENT]
+            usage = closing_usage(home.hermes, record, dag_tool._children(home.omh, segments, home.hermes))
+        self.assertEqual((usage["output"], usage["children"]), (137, 2))
 
     def test_a_helper_resumed_after_its_attempt_closed_never_answers_for_the_next_one(self) -> None:
         """Mutation: bind a resumed helper to the attempt that is out now."""
