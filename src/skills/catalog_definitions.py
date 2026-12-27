@@ -9470,7 +9470,7 @@ _DEFINITIONS = [
     ),
     SkillDefinition(
         "mobile-pair",
-        "Pairing the omh-mobile phone app: confirm interactive SSH access as this account, then report the host, port, user and fingerprint.",
+        "Pairing the omh-mobile phone app: confirm permission for bot chat, then report host, port, user and fingerprint.",
         (
             "mobile-pair",
             "omh mobile pair",
@@ -9483,14 +9483,14 @@ _DEFINITIONS = [
         ),
         (
             "Use when the person wants the omh-mobile phone app linked to this computer: they paste the "
-            "`omh mobile pair --allow-interactive '<key>'` line the app copies, or its `ssh-ed25519 ...` public key line, and ask to "
+            "`omh mobile pair '<key>'` line the app copies, or its `ssh-ed25519 ...` public key line, and ask to "
             "pair the phone."
         ),
         category="operator",
         phase="device-pairing",
         hermes_role="retained-operator",
         handoff_policy=(
-            "Only after explicit approval run `omh mobile pair --allow-interactive --json '<key>'`. Leave steps needing "
+            "Only after explicit approval run `omh mobile pair --json '<key>'`. Leave steps needing "
             "administrator rights or a settings window back to the person."
         ),
         required_inputs=("the public key line the app shows (`ssh-ed25519 ...`), pasted by the person",),
@@ -9501,7 +9501,7 @@ _DEFINITIONS = [
         ),
         artifact_expectations=("one tagged key line with the OMH SSH dispatcher in the account's SSH login keys",),
         safety_rules=(
-            "Explain that a paired phone can run commands as this account via the interactive terminal. Ask for explicit approval before writing, even with a pasted command.",
+            "Explain that a paired phone can chat with the bots and allow what they ask for, once or for a session, and that bots can run programs here. Ask for explicit approval before writing, even with a pasted command.",
             "Never write the account's SSH login keys or the SSH server's configuration by hand; `omh mobile pair` and `omh mobile unpair` are the only writers.",
             "Never run an administrator command or switch Remote Login on yourself; give the person the step `next_steps` names.",
             "Never ask for, read, or print the phone's secret key; the app keeps it, and only its public line is pasted.",
@@ -9513,7 +9513,7 @@ _DEFINITIONS = [
         ),
         opening_steps=(
             "Take the key from what the person pasted: the quoted `ssh-ed25519 ...` line, alone or inside "
-            "`omh mobile pair --allow-interactive '...'`. Without one, ask them to tap Copy command in the app's setup screen and paste "
+            "`omh mobile pair '...'`. Without one, ask them to tap Copy command in the app's setup screen and paste "
             "it; never generate a key.",
         ),
         do_not_use_when=(
@@ -9524,10 +9524,10 @@ _DEFINITIONS = [
         good_example=SkillExample(
             prompt="pair my phone: omh mobile pair 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAVq omh-mobile'",
             expected=(
-                "Confirm interactive access, then run `omh mobile pair --allow-interactive --json` with the public key. Report status, host, port, "
+                "Confirm that the phone may chat with the bots, then run `omh mobile pair --json` with the public key. Report status, host, port, "
                 "user and the ed25519 fingerprint, and hand Remote Login to the person if `remote_login_on` is not true."
             ),
-            why="The key identifies the phone. Only the person can authorize terminal access.",
+            why="The key identifies the phone. Only the person can let a phone in.",
         ),
         bad_example=SkillExample(
             prompt="pair my phone with the car over bluetooth",
@@ -9535,7 +9535,7 @@ _DEFINITIONS = [
             why="Bluetooth pairing is a phone setting, not an SSH key for the omh-mobile app.",
         ),
         final_checklist=(
-            "After consent, `omh mobile pair --allow-interactive --json '<key>'` was run with the pasted key and its `status` is quoted (`paired`, `updated` or `already_paired`; `interactive_consent_required`, `conflict`, `invalid_key` or `unsafe_path` reported as refused with its `error.message`).",
+            "After consent, `omh mobile pair --json '<key>'` was run with the pasted key and its `status` is quoted (`paired`, `updated` or `already_paired`; `old_key`, `conflict`, `invalid_key`, `invalid_name` or `unsafe_path` reported as refused with its `error.message`).",
             "The host (first of `host_candidates`), `port`, `user` and the ed25519 entry of `host_key_fingerprints` are given to the person, or the fingerprint is named as not yet readable.",
             "Every entry of `next_steps` is passed on, and any step with administrator rights or a settings window is left to the person.",
             "No secret key was asked for or printed, and nothing but `omh mobile pair` or `unpair` changed the SSH login keys.",
@@ -9543,7 +9543,8 @@ _DEFINITIONS = [
         recovery_notes=(
             "If `omh` is not on PATH, run it by the absolute path the install reported and pair again; the forced command records the interpreter that ran `pair`.",
             "If the status is `conflict`, the same key is on a line the person wrote; tell them its line number and let them remove it.",
-            "To undo, run `omh mobile unpair '<key or SHA256:fingerprint>'` or `--all`; both remove only the lines pairing tagged for the app.",
+            "If the status is `old_key`, the phone still has the old app: the person installs the new one, which makes a new key, and pairs that.",
+            "To undo, run `omh mobile unpair '<key or SHA256:fingerprint>'` or `--all`; both remove only the lines pairing tagged for the app and end the phone's open connections.",
             "Use `--dry-run` first when the person asks what would change.",
         ),
         situations=(

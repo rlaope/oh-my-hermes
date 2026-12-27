@@ -2,7 +2,7 @@
 
 One payload with the host, its CPU, memory, disk and battery, a projection of
 the HUD payload, a projection of the menu bar status payload, the state of
-the one tmux session `omh mobile session` opens, and the newest DAG runs
+the tmux session an app from before the chat left behind, and the newest DAG runs
 (`docs/OMH-MOBILE.md`).
 
 Everything is read on this computer: files under `/proc` and `/sys`, the
@@ -29,8 +29,6 @@ from ..paths import OmhPaths
 
 MOBILE_STATUS_SCHEMA_VERSION = "omh_mobile_status/v1"
 MOBILE_SESSION_NAME = "omh-mobile"
-# The tmux session `omh mobile session --hermes` opens: the Hermes Agent TUI, beside the omh one.
-HERMES_MOBILE_SESSION_NAME = "hermes-mobile"
 _PROBE_TIMEOUT_SECONDS = 2.0
 
 # (returncode, stdout, stderr), or None when the command could not start or timed out.

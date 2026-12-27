@@ -83,6 +83,7 @@ import type {
   AppRun,
   ComputerDriverRun,
   ComputerStatus,
+  PhoneAppState,
   ComputerToggle,
   BackupChain,
   BackupSet,
@@ -4356,6 +4357,8 @@ export interface Actions {
   /** Computer use (BOUNDARY rule 52): "This computer" through Hermes' own read-only status command, and each bot's
    *  switch from its gateway; a press runs one of Hermes' fixed computer-use commands. Only a bot name and on/off go out. */
   computerStatus(): Promise<ComputerStatus>;
+  phoneApp(): Promise<PhoneAppState>;
+  setPhoneApp(on: boolean): Promise<PhoneAppState>;
   computerBot(bot: string): Promise<OpMap["computer.bot"]["result"]>;
   computerToggle(bot: string, on: boolean): Promise<ComputerToggle>;
   computerDriver(verb: "install" | "grant"): Promise<ComputerDriverRun>;
@@ -6800,6 +6803,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     acpRegistry: (refresh) => bridge.request("acp.registry", refresh ? { refresh: true } : {}),
     acpIcon: (id) => bridge.request("acp.icon", { agent: id }),
     computerStatus: () => bridge.request("computer.status", {}),
+    phoneApp: () => bridge.request("phone_app.get", {}),
+    setPhoneApp: (on) => bridge.request("phone_app.set", { on }),
     computerBot: (bot) => bridge.request("computer.bot", { bot }),
     computerToggle: (bot, on) => bridge.request("computer.toggle", { bot, on }),
     computerDriver: (verb) => (verb === "install" ? bridge.request("computer.install", {}) : bridge.request("computer.grant", {})),

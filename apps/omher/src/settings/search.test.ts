@@ -162,7 +162,7 @@ const between = (text: string, from: string, to?: string) => {
 const PAGE_SOURCE: Record<keyof typeof SETTING_ROWS, string[]> = {
   accounts: [read("settings/accounts/AccountsPage.tsx"), read("settings/accounts/GithubAccounts.tsx")],
   bot: [read("settings/BotSections.tsx"), read("settings/WaitTime.tsx"), between(slot, "function BotPage(", "function BotsPage(")],
-  general: [between(slot, "function GeneralPage("), read("settings/Appearance.tsx"), read("peers/RemoteMachines.tsx"), read("peers/UserDeviceSection.tsx")],
+  general: [between(slot, "function GeneralPage("), read("settings/Appearance.tsx"), read("settings/PhoneApp.tsx"), read("peers/RemoteMachines.tsx"), read("peers/UserDeviceSection.tsx")],
   usage: [read("settings/UsagePage.tsx")],
   memory: [read("settings/memory/MemoryPage.tsx")],
   terminal: [read("settings/terminal/TerminalPage.tsx")],
@@ -234,6 +234,7 @@ function guard(f: Found): When | undefined {
   // the Computer page returns early in remote-only mode: what follows that branch's own return is shown off it only
   const remoteBranch = f.text.indexOf("if (remote) {\n    return (");
   if (remoteBranch >= 0 && f.at > f.text.indexOf("return (", f.text.indexOf("return (", remoteBranch) + 1)) return "local";
+  if (f.text.includes("export function PhoneAppRow(")) return "local"; // General shows it behind `!remote`
   if (f.text.startsWith("function GeneralPage(") && f.at > f.text.indexOf("function ServerBlock(")) return "remote";
   return undefined;
 }

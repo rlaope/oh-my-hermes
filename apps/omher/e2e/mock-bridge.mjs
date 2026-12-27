@@ -1931,6 +1931,9 @@ function nodeSessionOp(p) {
   return pick(`hermes:${node}`);
 }
 
+const PHONE_APP = { supported: true, on: false, open: false, phones: [], fail: "" };
+let phoneApp = { ...PHONE_APP };
+
 const OPS = {
   "updates.component": ({ component, mode }) => ({
     installed: component === "omh" ? "5.0.0" : "0.20.0",
@@ -2875,6 +2878,16 @@ const OPS = {
       members,
       room_members: structuredClone(r.members),
     };
+  },
+  "phone_app.get": () => structuredClone(phoneApp),
+  "phone_app.set": (p) => {
+    if (phoneApp.fail) throw new OpError("phone_socket", phoneApp.fail);
+    phoneApp = { ...phoneApp, on: p.on === true, open: p.on === true, phones: p.on === true ? phoneApp.phones : [] };
+    return structuredClone(phoneApp);
+  },
+  "mock.phone_app": (p) => {
+    phoneApp = { ...phoneApp, ...p.state };
+    return {};
   },
   "computer.status": () => {
     if (computerBusy > 0) {
@@ -4227,6 +4240,7 @@ const OPS = {
   },
   "mock.reset": () => {
     unmove();
+    phoneApp = { ...PHONE_APP };
     reset();
     registryMock = { mode: "ok", noIcon: [] };
     return {};

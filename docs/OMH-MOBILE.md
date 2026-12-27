@@ -1,12 +1,15 @@
 # omh-mobile
 
 omh-mobile is an Android app for checking the status of a Mac or Linux
-computer and opening its OMH or Hermes Agent terminal from your phone.
+computer and chatting with its Hermes bots through the omher that runs there.
 The app lives under `apps/omh-mobile/` and uses Tauri 2, React and a Rust SSH
 client. These dependencies stay outside the Python package. The app makes
 no model or API calls. The computer reads local state for status checks,
-registers the phone's key when you approve pairing, and runs interactive
-sessions as your account. SSH commands use a POSIX login shell.
+registers the phone's key when you pair it, and lets the phone join omher's
+bot chat. SSH commands use a POSIX login shell.
+
+The phone gets no terminal. Until the app itself is changed to the chat, its
+terminal screen only shows that the terminal was removed.
 
 ## Install and set up
 
@@ -20,8 +23,8 @@ is the contract behind them.
   are not built.
 - A macOS or Linux computer with OMH installed
   ([Installation](INSTALLATION.md)), an SSH server (OpenSSH 7.2 or later;
-  Remote Login on macOS) and tmux 3.0 or later. The app does not reach Windows
-  computers yet.
+  Remote Login on macOS) and omher, running, with Settings > General > Phone
+  app turned on. The app does not reach Windows computers yet.
 - A route from the phone to the computer: the same network, or one you bring
   yourself, such as Tailscale. The app opens no port and runs no relay.
 - To build the app: Node 22+, pnpm, Rust (stable) with the
@@ -45,26 +48,26 @@ the phone and open it there.
 
 **A debug build does not protect the phone's key.** Anyone who holds the
 unlocked phone and can connect it over USB with USB debugging on can copy the
-key out of the app. The copied key opens a terminal on your computer from any
-machine that can reach it, until you unpair the phone. A computer the phone
+key out of the app. The copied key can chat with your bots from any machine
+that can reach the computer, until you unpair the phone. A computer the phone
 already trusts for USB debugging can do the same. Turn USB debugging off after
 the install, and if the phone is lost or was out of your hands, run
 `omh mobile unpair --all` on the computer.
 
 ### 2. Pair the phone with the computer
 
-**Only pair a phone you trust with your computer account.** Anyone with
-access to the phone's key can use an interactive terminal as that account.
-The SSH command filter checks how the session starts. Inside the session,
-tmux can launch other programs with your account's permissions.
+**Only pair a phone you trust.** Anyone with the phone's key can read your bot
+chats, write to your bots, and allow what a bot asks for, once or for a
+session. Bots can run programs on the computer. The phone gets no terminal,
+cannot choose "always allow", and is never shown a password, key or `sudo`
+card.
 
-1. Open the app and tap "Copy command". The command includes the phone's
-   public key and your approval flag, `omh mobile pair --allow-interactive '<key>'`.
-2. Run it on the computer if you approve this access. To preview the change,
-   replace `--allow-interactive` with `--dry-run`. Pairing adds a line to
+1. In the app, tap "Copy command" to get the phone's public key.
+2. On the computer, run `omh mobile pair --name "My phone" '<key>'`. To preview
+   the change, add `--dry-run`. Pairing adds a line to
    `~/.ssh/authorized_keys` and prints the SSH server status, host names,
    port, user and fingerprints. You can also ask a coding agent on that
-   computer to pair the phone after you approve interactive access.
+   computer to do it.
 3. Enter a name, a printed host, the port and the user on the phone.
    Tap "Check the computer". A failed check or a cancelled setup leaves the
    previously saved computer in place.
@@ -76,19 +79,19 @@ tmux can launch other programs with your account's permissions.
 `omh mobile unpair --all` removes all tagged phone keys from
 `authorized_keys`, which prevents new logins with those entries, and ends the
 phone connections that are open. It lists what it could not end or could not
-recognize, so read its output. Programs started in the phone's terminal keep
-running in tmux: `tmux kill-session -t omh-mobile` ends them (and
-`-t hermes-mobile` for the Hermes one).
+recognize, so read its output.
 
-### 3. Open a session
+A phone paired before the chat existed keeps the status and loses the
+terminal when you run `omh update`. It gets no chat with that key: install the
+new app and pair again. Three things the update does not end: a connection
+that was already open, a tmux session it left behind
+(`tmux kill-session -t omh-mobile`, `-t hermes-mobile`), and a key pasted into
+`authorized_keys` by hand without the `omh-mobile` tag, which omh cannot find.
 
-The Home screen shows the computer's state and OMH's state, read every 10
-seconds while it is open. The terminal opens `omh mobile session`: the tmux
-session `omh-mobile` running the OMH TUI. Leaving the app or losing the
-connection detaches; the session keeps running on the computer, and the next
-open attaches to it. The gold Hermes widgets open `omh mobile session
---hermes` instead: the tmux session `hermes-mobile` running the Hermes Agent
-TUI. Without tmux, the session still opens but ends when the connection drops.
+### 3. Chat
+
+Turn on Settings > General > Phone app in omher. omher must be running; its
+window may be closed. If the connection drops, a bot's turn goes on.
 
 ### 4. Add widgets
 
@@ -109,9 +112,7 @@ refresh them (Widgets, below).
   setup screen.
 - **"omh is not on the computer"**: the paired key runs the Python of the
   `omh` that ran `omh mobile pair`. After moving or reinstalling OMH, run the
-  pair command again; it replaces the line in place. For **"hermes is not on
-  the computer"**, `hermes` must be on the login PATH:
-  `$SHELL -lc 'command -v hermes'` should print it.
+  pair command again; it replaces the line in place.
 - **"The computer refused this phone's key"**: run the pair command again. If
   it printed a `chmod` step, run that too: sshd ignores a key file that other
   users can write.
@@ -124,9 +125,8 @@ refresh them (Widgets, below).
 | Piece | Where | What it does |
 | --- | --- | --- |
 | `omh mobile status --json` | the computer | Prints one `omh_mobile_status/v1` payload: the host, its CPU, memory, disk and battery, OMH's HUD summary, the menu bar status summary, the mobile session's state and the newest DAG runs. Reads local state only; no network call. |
-| `omh mobile session` | the computer | Attaches to the one mobile session, or creates it: a tmux session named `omh-mobile` running `omh`. |
-| `omh mobile session --hermes` | the computer | The same for the Hermes Agent TUI: a tmux session named `hermes-mobile` running `hermes --tui` (Hermes session, below). |
-| `omh mobile pair --allow-interactive '<key line>'` | the computer, run by the person or their coding agent | Adds the phone key to `~/.ssh/authorized_keys` for interactive access as this account, and prints what to type into the app. `omh mobile unpair` takes it back out. |
+| `omh mobile chat` | the computer | Joins the bot chat of the running omher (Chat, below). It is a request the paired key may make, not a command to type. |
+| `omh mobile pair '<key line>'` | the computer, run by the person or their coding agent | Adds the phone's key to `~/.ssh/authorized_keys` for the status and the chat, and prints what to type into the app. `omh mobile unpair` takes it back out. |
 | SSH client, terminal, splash | the phone | Connects over SSH with the app's own key, runs the commands above through the login shell, and draws the session in xterm.js. |
 | Home-screen widget | the phone | Android AppWidget (iOS WidgetKit is planned). It draws the last status snapshot the app saved and opens the app on the session when tapped. |
 
@@ -135,7 +135,7 @@ refresh them (Widgets, below).
 - One computer per app install: a label, a host, a port and a user.
 - The app makes an ed25519 key on first run and keeps it in its own data
   folder. Its "Copy command" button copies one command line,
-  `omh mobile pair --allow-interactive 'ssh-ed25519 AAAA… omh-mobile'`, for the person to paste
+  `omh mobile pair 'ssh-ed25519 AAAA… omh-mobile'`, for the person to paste
   into a terminal on the computer or hand to their coding agent (Pairing,
   below). The app never asks for or stores a password.
 - Checking a computer shows the SHA256 fingerprint of the host key.
@@ -150,9 +150,7 @@ refresh them (Widgets, below).
 
 ## Pairing
 
-`omh mobile pair --allow-interactive '<public key>'` handles the computer's
-side of the link. Omitting the approval flag refuses pairing before any key
-file change. You can still use `--list` and `--dry-run` without approval.
+`omh mobile pair '<public key>'` handles the computer's side of the link.
 
 1. It accepts exactly one `ssh-ed25519` public key on one line (the app's
    key type). Options before the key, a second line, or another key type are
@@ -163,31 +161,34 @@ file change. You can still use `--list` and `--dry-run` without approval.
    (a linked file stays a link and its target is written):
 
    ```text
-   command="exec $SHELL -lc '<python> -P -m omh.cli [homes] mobile ssh-command'",restrict,pty ssh-ed25519 AAAA… omh-mobile
+   command="exec $SHELL -lc '<python> -P -m omh.cli [homes] mobile ssh-command --phone SHA256:…'",restrict ssh-ed25519 AAAA… omh-mobile My phone
    ```
 
-   - `<python>` is the absolute interpreter of the `omh` that ran `pair`, as
-     `omh mobile session` uses; `[homes]` are the `--omh-home`,
+   - `<python>` is the absolute interpreter of the `omh` that ran `pair`; `[homes]` are the `--omh-home`,
      `--hermes-home` and `--scope` given to `pair`. After moving the install,
      pair again: the line is replaced in place.
    - sshd runs that command whatever the client asked for. The login shell
-     gives the app's commands the login PATH (tmux, Hermes), as before.
-     `omh mobile ssh-command` reads `SSH_ORIGINAL_COMMAND` and runs `omh mobile
-     status --json`, `omh mobile status`, `omh mobile session` or `omh mobile
-     session --hermes` only when it is exactly one of them, bare or in the app's `$SHELL -lc '<command>'` form;
-     anything else (another command, an extra argument, a `;`, no command, an
-     sftp request) is refused with exit code 2.
-   - `restrict` turns off port, agent and X11 forwarding and `~/.ssh/rc` (and
-     whatever a later OpenSSH adds to it); `pty` turns the terminal back on,
-     because the session is a TUI. These options require OpenSSH 7.2 or
-     later. They do not sandbox the interactive session or programs started
-     in tmux.
+     gives omh the login PATH. `omh mobile ssh-command` reads
+     `SSH_ORIGINAL_COMMAND` and runs `omh mobile status --json`, `omh mobile
+     status` or `omh mobile chat` only when it is exactly one of them, bare or
+     in the app's `$SHELL -lc '<command>'` form; anything else (another
+     command, an extra argument, a `;`, no command, an sftp request) is
+     refused with exit code 2.
+   - `--phone` is the key's fingerprint. sshd does not tell the command which
+     key was used, and nothing the phone sends is trusted for it. Before each
+     command omh checks that this key is still paired, so a removed phone can
+     start nothing on a connection it still has.
+   - `restrict` turns off the terminal, port, agent and X11 forwarding and
+     `~/.ssh/rc` (and whatever a later OpenSSH adds to it). It needs OpenSSH
+     7.2 or later.
    - The comment `omh-mobile` is the tag: `unpair` removes only tagged lines.
-3. Pairing the same key again changes nothing (`already_paired`). A tagged
-   line for the key (an earlier pair, or the raw key pasted by hand) is
-   replaced in place by the dispatcher line (`updated`). The same key on a line
-   without the tag is the person's: nothing changes and the command exits 1
-   (`conflict`).
+     The words after it are the name given with `--name`.
+3. Pairing the same key again changes nothing (`already_paired`); after a move
+   of the install or with a new name, the line is replaced in place
+   (`updated`). A tagged line from before the chat, without `--phone`, is
+   refused (`old_key`): a debug build of the old app may have leaked that key,
+   and the new app makes its own. The same key on a line without the tag is
+   the person's: nothing changes and the command exits 1 (`conflict`).
 4. It reads, without sudo and without opening any connection, whether the SSH
    server is on (macOS: `launchctl print-disabled system`; Linux: `systemctl
    is-active`), and when it is off or unknown says how to turn it on: on macOS
@@ -221,14 +222,14 @@ line, `omh_mobile_pair/v1`, for a coding agent to read:
 ```json
 {
   "schema_version": "omh_mobile_pair/v1",
-  "access_notice": "Pairing grants interactive terminal access as this account. The phone can run programs through tmux. Pair only a phone you trust.",
+  "access_notice": "A paired phone can chat with your bots and allow what they ask for, once or for a session. Bots can run programs on this computer. The phone gets no terminal. Pair only a phone you trust.",
   "status": "paired",
   "dry_run": false,
   "changed": true,
   "authorized_keys": "/Users/me/.ssh/authorized_keys",
   "line_numbers": [3],
   "key_fingerprint": "SHA256:/dLK1V+o9em4xtL2K+M+ixUoxKfOoHD/MOUeluB7PuM",
-  "line": "command=\"exec $SHELL -lc '/Users/me/.local/share/uv/tools/oh-my-hermes/bin/python -P -m omh.cli mobile ssh-command'\",restrict,pty ssh-ed25519 AAAA… omh-mobile",
+  "line": "command=\"exec $SHELL -lc '/Users/me/.local/share/uv/tools/oh-my-hermes/bin/python -P -m omh.cli mobile ssh-command --phone SHA256:/dLK1V+o9em4xtL2K+M+ixUoxKfOoHD/MOUeluB7PuM'\",restrict ssh-ed25519 AAAA… omh-mobile",
   "host_candidates": [{"host": "studio.local", "kind": "local_name"}, {"host": "192.168.1.20", "kind": "lan"}, {"host": "studio.tail1234.ts.net", "kind": "tailscale_name"}, {"host": "100.83.1.2", "kind": "tailscale_range"}],
   "port": 22,
   "user": "me",
@@ -241,7 +242,7 @@ line, `omh_mobile_pair/v1`, for a coding agent to read:
 ```
 
 - `status` is `paired`, `updated` or `already_paired` (exit 0), `conflict`,
-  `interactive_consent_required`, `unsafe_path` or `error` (exit 1), or
+  `old_key`, `invalid_name`, `unsafe_path` or `error` (exit 1), or
   `invalid_key` (exit 2). On a refusal
   `error` is `{code, message}` and nothing was written.
 - `remote_login_on` is `null` when it cannot be read without sudo.
@@ -253,19 +254,20 @@ line, `omh_mobile_pair/v1`, for a coding agent to read:
   would ignore the key), and the fingerprint check.
 
 `omh mobile pair --list` lists tagged entries in `omh_mobile_pairs/v1`.
-Each entry has a line number, key type, fingerprint and `matches_dispatcher`.
+Each entry has a line number, key type, fingerprint, name and `matches_dispatcher`.
 This field is true only when the SSH options exactly match the forced command
 and options produced by this interpreter and the supplied home and scope
-flags. A match says nothing about which programs can run inside the terminal.
+flags.
 `omh mobile unpair '<key line or SHA256:fingerprint>'` or `omh mobile unpair --all`
 removes tagged lines only (`omh_mobile_unpair/v1`), with the same `--dry-run`
 and `--json` options. It then reads the process list once (`ps`) and ends this
 account's SSH connections that run the forced command, and reports them under
 `connections`:
 
-- `ended`: connections it ended (with `--dry-run`, would end). SSH does not
-  say which key opened a connection, so this covers every phone; one that is
-  still paired can connect again.
+- `ended`: connections it ended (with `--dry-run`, would end): the named
+  phone's, and those of phones paired before their line had `--phone`, since
+  SSH does not say which of them opened a connection. One that is still
+  paired can connect again.
 - `still_open`: phone connections it could not end (`could_not_end`), or the
   one this command itself runs in (`runs_this_command`).
 - `others`: this account's other SSH connections. A phone connection that runs
@@ -276,57 +278,31 @@ account's SSH connections that run the forced command, and reports them under
 `connections` is null when the named key was not paired and another phone still
 is: nothing was looked at. `paired` is the number of phone keys left.
 
-A coding agent following the `omh-mobile-pair` skill explains the account's
-interactive access and waits for the person's explicit approval for the
-specific phone key before running `omh mobile pair --allow-interactive --json '<key>'`.
-It can preview with `omh mobile pair --dry-run --json '<key>'`. It reports
-the host, port, user and fingerprint, leaving any steps requiring sudo or a
-settings window to the person.
+A coding agent following the `omh-mobile-pair` skill says what a paired phone
+can do and waits for the person's approval for the specific phone key before
+running `omh mobile pair --json '<key>'`. It can preview with `omh mobile pair
+--dry-run --json '<key>'`. It reports the host, port, user and fingerprint,
+leaving any steps requiring sudo or a settings window to the person.
 
-## One session
+## Chat
 
-`omh mobile session` runs `tmux new-session -A -s omh-mobile <python> -P -m
-omh.cli` in the foreground of the SSH terminal, where `<python>` is the
-interpreter of the `omh` that was run, so a tmux server started with another
-PATH still opens this OMH. It is a child process, not an `exec`: core `omh`
-starts processes only through `subprocess` (INVARIANT 1 in
-`tests/test_handoff_safety_contract_enforcement.py`). The child holds the
-terminal while it runs, and its exit code is the command's. `omh mobile session
---print-command` prints that argv as a JSON array and exits 0. The same call
-ends with `\; set-option -t omh-mobile status off` (a `;` argument starts a
-second tmux command), so tmux's status line is hidden in this session only,
-whether it was made or attached; the person's tmux config and other sessions
-keep theirs. It assumes tmux
-3.0 or later, which runs a command given as several arguments without a shell.
+`omh mobile chat` joins the omher that is running on the computer. It copies
+bytes between the SSH connection and `~/.omher/phone/chat.sock`, one JSON
+frame per line, and opens no network connection (`src/surfaces/mobile_chat.py`).
 
-- There is exactly one mobile session per computer (and one Hermes session,
-  below). Opening it again from the
-  phone attaches to the same session, so work keeps running on the computer
-  while the phone is away and the phone comes back to the same screen.
-- When the person quits `omh` in it, the session ends; the next open starts a
-  new one.
-- Without tmux on the computer, the command runs the same OMH TUI launch
-  without tmux and says on stderr, in one line, that the session will not
-  survive a dropped connection. The status
-  payload reports `session.tmux_available: false`.
-
-### Hermes session
-
-`omh mobile session --hermes` opens the Hermes Agent TUI instead, for the
-app's gold Hermes widgets: `tmux new-session -A -s hermes-mobile [-e
-HERMES_HOME=<home>] <hermes> --tui \; set-option -t hermes-mobile status off`,
-where `<hermes>` is the absolute path `hermes` has on the login PATH when the
-command runs. It is its own tmux session beside `omh-mobile`, attached and
-ended the same way; the phone has one terminal, so opening one detaches the
-other, which keeps running. `<home>` is `--hermes-home` when it is given, else
-`HERMES_HOME` from the command's environment: a new tmux session takes the tmux
-server's environment, not the SSH client's, so the home is passed with `-e`.
-With neither, Hermes picks its own home. Without tmux it runs `<hermes> --tui`
-alone (with that `HERMES_HOME`) after the same one-line note. Without `hermes`
-on the login PATH it says so on stderr and exits 127. `--print-command` prints
-the argv here too.
-- Windows computers have no tmux; there the command runs the OMH TUI directly
-  as above (the app does not reach Windows computers yet).
+- omher opens that socket (folder 0700, socket 0600) only while its "Phone
+  app" setting is on, and takes only connections of its own account.
+- The first line comes from omh and names the phone by its key's fingerprint.
+  omher then answers `{"omher_chat": 1, "version": "…"}`: the protocol number
+  and omher's version. The app ignores everything before that line, because a
+  login shell may print something first.
+- When omher is closed or the setting is off, the one line is
+  `{"omher_chat":0,"error":"omher_closed"}` and the exit code is 3.
+- Every connection there is a phone, whatever it sends. omher applies the
+  same list to it as to its phone page: `docs/OMHER-BOUNDARY.md`, rules 113
+  and 124.
+- This limits phones, not bots. A bot, or any program of your account, can
+  open the socket too, and can already do more on its own.
 
 ## `omh_mobile_status/v1`
 

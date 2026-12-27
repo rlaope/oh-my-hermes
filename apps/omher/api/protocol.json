@@ -3565,6 +3565,19 @@
       },
       "result": "PeerProbe"
     },
+    "phone_app.get": {
+      "params": {},
+      "result": "PhoneAppState"
+    },
+    "phone_app.set": {
+      "params": {
+        "on": {
+          "optional": false,
+          "type": "boolean"
+        }
+      },
+      "result": "PhoneAppState"
+    },
     "plugins.audit": {
       "params": {
         "bot": {

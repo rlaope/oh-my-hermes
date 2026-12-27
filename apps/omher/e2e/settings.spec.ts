@@ -309,3 +309,30 @@ test("screenshots: settings in dark and light", async ({ page }) => {
   await page.waitForTimeout(400); // let colour transitions settle
   await page.screenshot({ path: join(SHOTS, "settings-light.png") });
 });
+
+test("Phone app: off by default, on and off from one switch, the phones on it named, a refusal said, absent where it cannot work", async ({ page }) => {
+  await open(page);
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-general").click();
+  const row = page.getByTestId("phone-app-row");
+  const state = page.getByTestId("phone-app-state");
+  const toggle = page.getByTestId("phone-app-toggle");
+  await row.scrollIntoViewIfNeeded();
+  await expect(state).toHaveText("Off. No phone can connect.");
+  await toggle.click();
+  await expect(state).toHaveText("On. No phone is connected.");
+  await mock("mock.phone_app", { state: { phones: [{ id: "SHA256:a", name: "Pixel 9", since: 1 }] } });
+  await expect(state).toHaveText("Connected: Pixel 9", { timeout: 10_000 });
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await row.screenshot({ path: join(SHOTS, `phone-app-${colorScheme}.png`) });
+  }
+  await toggle.click();
+  await expect(state).toHaveText("Off. No phone can connect.");
+  await mock("mock.phone_app", { state: { fail: "Could not open the socket" } });
+  await toggle.click();
+  await expect(row.getByRole("alert")).toContainText("Could not open the socket");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await mock("mock.phone_app", { state: { supported: false, fail: "" } });
+  await expect(row).toHaveCount(0, { timeout: 10_000 });
+});

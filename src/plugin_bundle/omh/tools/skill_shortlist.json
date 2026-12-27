@@ -1204,8 +1204,8 @@
 "name":"mobile-pair",
 "situation":"Pairing the omh-mobile phone app",
 "terms":{
-"1":"access account allow ask confirm copy ed25519 fingerprint host line person port public report user want",
-"2":"connect gave hook interactiv laptop mac reach set ssh",
+"1":"ask bot chat confirm copy ed25519 fingerprint host line permission person port public report ssh user want",
+"2":"connect gave hook laptop mac reach set",
 "3":"computer key past",
 "5":"link",
 "6":"app phon",

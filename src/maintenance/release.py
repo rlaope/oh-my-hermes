@@ -1205,7 +1205,8 @@ PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 41876
 # producer, only that row moved. No headroom.
 # 553391 -> 556611: one `terminal-theme` capability row plus its separator
 # (+3220), measured from the producer. No headroom.
-FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 556611
+# 556611 -> 556572: mobile-pair pairs a phone for the bot chat, no longer for a terminal (-39).
+FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT = 556572
 FULL_CAPABILITY_SKILL_ITEM_CHAR_LIMIT = 9000
 # 100000 -> 102070: the same three domain workflows each add one standalone
 # capability row, again measured on the merged tree; warranted growth for three

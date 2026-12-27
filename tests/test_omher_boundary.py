@@ -1849,7 +1849,8 @@ class DocPins(unittest.TestCase):
         # 121: Hermes' secure prompts on a card in the chat; the value goes only into the response frame, never stored.
         # 122: Settings › Connections, one read-only op that starts no gateway and unlocks nothing; refused to a phone.
         # 123: picked answers of a question card are saved one by one, never submitted, and reach the bot when time runs out.
-        self.assertTrue(6 <= len(rules) <= 123, len(rules))
+        # 124: Settings › General › Phone app, an owner-only Unix socket for paired phones; every connection is a phone.
+        self.assertTrue(6 <= len(rules) <= 124, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:

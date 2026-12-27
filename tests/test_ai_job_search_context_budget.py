@@ -258,8 +258,10 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
             # reproduces 56d13b5c...08ab at 550319.
             # 550319 -> 553539 and 147238 -> 148204: terminal-theme adds one row to each producer (+3220 and +966
             # with separators); dropping only that row reproduces 56d13b5c...08ab and f20107ab...c211.
-            (skill_capabilities, 553539, FULL_ROW_DELTA_CAP,
-             'b2959137c318da4a8bb73571249b53c9e60d48bea57acd5efab8f733c636235f',
+            # 553539 -> 553500: mobile-pair pairs a phone for the bot chat, no longer for a terminal (-39); no other
+            # row moved, and main's producer gives the previous digest b2959137...235f.
+            (skill_capabilities, 553500, FULL_ROW_DELTA_CAP,
+             'f43265970854f35bb1eea67bf1973923a9c7b8c5357dd207761a9236fb4f0a80',
              release.FULL_CAPABILITY_SKILL_SECTION_CHAR_LIMIT),
             (standalone_skill_capability_items, 148204, STANDALONE_ROW_DELTA_CAP,
              'b81eff87325bf0f09d68ee39ef930efe0d18c510f91de7da509e65d7e438239b',
@@ -744,7 +746,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Rebased on main: restoring heretic's body reproduces main's bb9a0a50...6a21.
         # repeated bytes stay at main's 86490.
         # terminal-theme's body joins the legacy set; dropping only that body reproduces ea859a68...8354.
-        self.assertEqual(_digest(legacy_hashes), '15b4be32a43706bdec80a25f1f3051559c10d1ac797e9eb6661d907a40828792')
+        # mobile-pair pairs a phone for the bot chat: only its body moves from main's 15b4be32...8792.
+        self.assertEqual(_digest(legacy_hashes), 'a50fc449e45849ce9ab3186e5b6afbf4c4b8d1a9385bcdc2800477edce772435')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

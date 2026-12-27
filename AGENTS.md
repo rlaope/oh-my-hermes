@@ -207,12 +207,11 @@ and evidence obvious to a reviewer reading the PR without the chat history.
     UI tokens, themes, brand marks, or surfaces.
   - **omh-mobile** (`apps/omh-mobile/`): not core; over the person's own SSH
     it runs `omh mobile status` (local reads, fixed read-only host probes)
-    and `omh mobile session` (one foreground tmux session running the OMH
-    TUI, or with `--hermes` the Hermes Agent TUI). Only with the person's
-    explicit consent, `omh mobile pair --allow-interactive` can grant the phone
-    interactive account access by adding a tagged line to `~/.ssh/authorized_keys`.
-    `omh mobile unpair` removes tagged lines. The SSH command filter does
-    not isolate the interactive terminal. See the contract in
+    and `omh mobile chat` (copies bytes to the owner-only Unix socket of the
+    running omher; no terminal). `omh mobile pair`, which the person or their
+    agent runs, adds a tagged line to `~/.ssh/authorized_keys`.
+    `omh mobile unpair` removes tagged lines and ends open phone connections.
+    The chat limits phones, not bots. See the contract in
     [docs/OMH-MOBILE.md](docs/OMH-MOBILE.md).
 - No Hermes core patching.
 - Runtime artifacts are local, deterministic, schema-versioned, and

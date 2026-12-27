@@ -139,6 +139,8 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "mcp.test": ok("bot name and MCP server name the server listed"),
   "mcp.reload": ok("bot name only"),
   // rule 52: computer use acts on the screen of the computer Hermes runs on, the server's, so none of it is set up from here
+  "phone_app.get": { send: "never", key: HERE, why: "the way in for phones on this computer only" },
+  "phone_app.set": { send: "never", key: HERE, why: "opens or closes this computer to its paired phones" },
   "computer.status": { send: "never", key: SCREEN, why: "reads the server's screen driver and permissions" },
   "computer.bot": { send: "never", key: SCREEN, why: "a bot's computer use would act on the server's screen" },
   "computer.toggle": { send: "never", key: SCREEN, why: "turns on computer use on the server's screen" },

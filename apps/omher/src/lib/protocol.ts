@@ -1217,6 +1217,14 @@ export interface SecureAskFields {
   computer_only?: true;
 }
 
+/** `supported` is false on a bridge that is not this desktop's; `open` false while `on` means the socket could not open. */
+export interface PhoneAppState {
+  supported: boolean;
+  on: boolean;
+  open: boolean;
+  phones: { id: string; name: string; since: number }[];
+}
+
 /** op name -> { params, result }. `bot` is always the profile name. `session` (optional) names a folder chat
  *  the bridge created with `folder.open`; without it an op acts on the bot's main chat. `id` is the frame's
  *  own request id, so no op takes a param named `id` (accounts use `account`). */
@@ -1712,6 +1720,9 @@ export interface OpMap {
   "mcp.reload": { params: { bot: string; confirm?: boolean }; result: McpReloadResult };
   /** Computer use (BOUNDARY rule 52): the driver and OS permissions, read through Hermes' own
    *  `hermes -p default computer-use permissions status --json`. */
+  /** Whether a phone paired over SSH may join this omher's bot chat, and the phones on it now. Desktop only. */
+  "phone_app.get": { params: Record<string, never>; result: PhoneAppState };
+  "phone_app.set": { params: { on: boolean }; result: PhoneAppState };
   "computer.status": { params: Record<string, never>; result: ComputerStatus };
   /** A bot's `computer_use` switch as a new session gets it: its gateway's `profiles.describe` (a gateway omher is
    *  attached to only), off with why `disabled` when the profile's `agent.disabled_toolsets` names it. */

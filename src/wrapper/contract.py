@@ -4524,9 +4524,10 @@ _WORKFLOW_OPERATIONS_CHAT_CARDS.update(
             "kind": "mobile_pair",
             "headline": "I can pair the omh-mobile app on your phone with this computer.",
             "body": (
-                "Pairing lets this phone run commands in a terminal as your account. Only pair a phone you trust. "
-                "With your explicit approval I can run `omh mobile pair --allow-interactive --json` with its public "
-                "key and give you the host, port, user and fingerprint. You control Remote Login."
+                "Pairing lets this phone chat with your bots and allow what they ask for. Bots can run programs on "
+                "this computer. Only pair a phone you trust. With your explicit approval I can run `omh mobile pair "
+                "--json` with its public key and give you the host, port, user and fingerprint. You control Remote "
+                "Login."
             ),
             "phase": "mobile_pair_prepared",
             "next_action": "run_mobile_pair",

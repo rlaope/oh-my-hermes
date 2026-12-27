@@ -54,6 +54,7 @@ import { ComponentDetails, ComponentLinks, lastCheck } from "../sidebar/Componen
 import { searchSettings, settingsEntries, type SearchEntry } from "./search";
 import { closeReport, openReport, ReportDialog, useReportOpen } from "./ReportDialog";
 import { onTrace, setTrace, traceLines, traceState } from "../sessions/inputTrace";
+import { PhoneAppRow } from "./PhoneApp";
 import { PushSettingsRows } from "./PushSettings";
 
 export const slot = "settings";
@@ -859,6 +860,7 @@ function GeneralPage() {
           <CpuWarnToggle />
         </Row>
         <PushSettingsRows />
+        {!phonePage() && !remote && <PhoneAppRow />}
       </div>
       <div className="st-gh">{t("set.sidebar")}</div>
       <div className="st-grp">

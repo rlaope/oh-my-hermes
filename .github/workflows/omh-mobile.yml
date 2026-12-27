@@ -9,6 +9,9 @@ on:
   pull_request:
     paths:
       - "apps/omh-mobile/**"
+      - "apps/omher/bridge/tests/test_phone_app.py"
+      - "src/commands/mobile.py"
+      - "src/surfaces/mobile_*.py"
       - ".github/workflows/omh-mobile.yml"
   workflow_dispatch:
 
@@ -46,6 +49,14 @@ jobs:
       - name: Build the page
         working-directory: apps/omh-mobile
         run: pnpm build
+      - name: The phone's way to omher (with the throwaway sshd required)
+        working-directory: apps/omher/bridge
+        env:
+          OMHER_REQUIRE_SSHD: "1"
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bridge"
+          "$RUNNER_TEMP/bridge/bin/pip" install "websockets>=14" pyyaml "ruamel.yaml>=0.18"
+          "$RUNNER_TEMP/bridge/bin/python" -m unittest tests.test_phone_app -v
       - name: Rust tests (with the throwaway sshd required)
         working-directory: apps/omh-mobile/src-tauri
         env:

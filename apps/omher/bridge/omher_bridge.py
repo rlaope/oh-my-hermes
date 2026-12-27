@@ -47,7 +47,9 @@ import os
 import re
 import shutil
 import signal
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -648,6 +650,140 @@ def _default_hermes_root() -> Path:
 DEFAULT_HERMES_ROOT = _default_hermes_root()
 
 log = logging.getLogger("omher.bridge")
+
+
+# ---------------------------------------------------------------------------
+# The phone app (omh-mobile) over SSH: `omh mobile ssh-command` joins this socket and passes the phone's lines on.
+# Every connection on it is a phone, whatever it sends. It limits phones, not other programs of this account.
+
+PHONE_PROTOCOL = 1
+PHONE_LINKS_MAX = 8
+PHONE_FIRST_LINE_S = 10
+PHONE_SEND_S = 20
+_PHONE_ID = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
+
+
+def peer_uid(sock) -> int | None:
+    """The account at the other end of a Unix socket, or None when the system does not say."""
+    try:
+        if hasattr(socket, "SO_PEERCRED"):
+            return struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+        if sys.platform == "darwin":  # LOCAL_PEERCRED at SOL_LOCAL: struct xucred, its version and then the uid
+            return struct.unpack("2I", sock.getsockopt(0, 1, 76)[:8])[1]
+    except (OSError, struct.error):
+        pass
+    return None
+
+
+class PhoneLink:
+    """One phone on the socket, used by `Bridge._handler` like a WebSocket: a frame is one line of JSON."""
+
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, phone: str, name: str) -> None:
+        self.reader, self.writer, self.phone, self.name = reader, writer, phone, name
+        self.since = time.time()
+
+    async def send(self, text: str) -> None:
+        self.writer.write(text.encode("utf-8") + b"\n")
+        try:
+            await asyncio.wait_for(self.writer.drain(), PHONE_SEND_S)
+        except (OSError, TimeoutError, asyncio.TimeoutError):
+            self.writer.transport.abort()  # a phone that is gone must not hold up the other pages
+
+    async def close(self) -> None:
+        self.writer.close()
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self) -> str:
+        try:
+            line = await self.reader.readline()
+        except (OSError, ValueError):  # ValueError: a line over UI_FRAME_MAX
+            line = b""
+        if not line.endswith(b"\n"):
+            raise StopAsyncIteration
+        return line.decode("utf-8", "replace")
+
+
+class PhoneDoor:
+    """The socket at `~/.omher/phone/chat.sock` (folder 0700, socket 0600), open only while "Phone app" is on."""
+
+    def __init__(self, omher_home: Path, handler) -> None:
+        self.folder = omher_home / "phone"
+        self.path = self.folder / "chat.sock"
+        self.handler = handler
+        self.server: asyncio.AbstractServer | None = None
+        self.links: set[PhoneLink] = set()
+        self._inode: tuple[int, int] | None = None
+
+    @staticmethod
+    def supported() -> bool:
+        return os.name == "posix"
+
+    def wanted(self) -> bool:
+        try:
+            return json.loads((self.folder / "app.json").read_text(encoding="utf-8")).get("on") is True
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def _own_folder(self) -> None:
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = os.lstat(self.folder)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise BridgeError("phone_folder", f"{self.folder} is not this account's own folder")
+        os.chmod(self.folder, 0o700)
+
+    def want(self, on: bool) -> None:
+        self._own_folder()
+        _write_json(self.folder, "app.json", {"on": on})
+
+    async def open(self) -> None:
+        if self.server is not None:
+            return
+        self._own_folder()
+        with contextlib.suppress(FileNotFoundError):
+            if not stat.S_ISSOCK(os.lstat(self.path).st_mode):
+                raise BridgeError("phone_socket", f"{self.path} is not a socket; move it away and try again")
+            os.unlink(self.path)  # left by a crash
+        try:
+            self.server = await asyncio.start_unix_server(self._connected, str(self.path), limit=UI_FRAME_MAX)
+            os.chmod(self.path, 0o600)
+        except OSError as exc:
+            await self.close()
+            raise BridgeError("phone_socket", f"Could not open {self.path}: {exc.strerror or exc}") from exc
+        info = os.lstat(self.path)
+        self._inode = (info.st_dev, info.st_ino)
+
+    async def close(self) -> None:
+        server, self.server = self.server, None
+        if server is not None:
+            server.close()
+        for link in list(self.links):
+            await link.close()
+        with contextlib.suppress(OSError):  # another omher may have opened its own there since
+            info = os.lstat(self.path)
+            if (info.st_dev, info.st_ino) == self._inode:
+                os.unlink(self.path)
+
+    async def _connected(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        link = None
+        try:
+            if len(self.links) >= PHONE_LINKS_MAX or peer_uid(writer.get_extra_info("socket")) != os.getuid():
+                return
+            # Written by omh from the phone's key line, before anything the phone sends.
+            first = json.loads(await asyncio.wait_for(reader.readline(), PHONE_FIRST_LINE_S))
+            phone, name = first.get("phone"), first.get("name")
+            if not isinstance(phone, str) or not _PHONE_ID.fullmatch(phone):
+                return
+            link = PhoneLink(reader, writer, phone, name[:40] if isinstance(name, str) else "")
+            self.links.add(link)
+            await link.send(json.dumps({"omher_chat": PHONE_PROTOCOL, "version": VERSION}))
+            await self.handler(link)
+        except (OSError, ValueError, AttributeError, TimeoutError, asyncio.TimeoutError):
+            pass
+        finally:
+            self.links.discard(link)
+            writer.close()
 
 
 class BridgeError(Exception):
@@ -20470,8 +20606,10 @@ class Bridge:
         self._own_plugins: set[tuple[str, str]] = set()
         self._node_subs: dict[tuple[object, str], dict] = {}
         self._agents_catalog_cache: tuple[float, dict] | None = None
+        self.phone_door = PhoneDoor(self.omher_home, self._handler)
         self.ops = {
             "updates.component": self.op_component_update,
+            "phone_app.get": self.op_phone_app_get, "phone_app.set": self.op_phone_app_set,
             "hello": self.op_hello, "bots.list": self.op_bots_list, "chat.open": self.op_chat_open,
             "chat.persistent": self.op_chat_persistent,
             "chat.send": self.op_chat_send, "chat.interrupt": self.op_chat_interrupt,
@@ -20627,6 +20765,11 @@ class Bridge:
         self.server = await serve(self._handler, host, port, process_request=self._process_request,
                                   max_size=UI_FRAME_MAX)
         self.port = self.server.sockets[0].getsockname()[1]
+        if self._has_phone_door() and self.phone_door.wanted():
+            try:
+                await self.phone_door.open()
+            except (BridgeError, OSError) as exc:  # omher itself must still start; Settings shows it is not open
+                log.warning("phone app: %s", exc)
         if watch:
             self._spawn(self._watch())
         if self.eager and not self.read_only:  # rule 97: eager connects would start every profile's gateway
@@ -20647,6 +20790,7 @@ class Bridge:
             with contextlib.suppress(Exception):
                 await cm.__aexit__(None, None, None)
         await self._close_voice_streams()
+        await self.phone_door.close()
         if self.server is not None:
             self.server.close()
             for ws in list(self.clients):
@@ -20794,6 +20938,8 @@ class Bridge:
             self._phone_refs |= named | ({out["session"]["ref"]} if out["session"].get("ref") else set())
 
     def _is_phone_ws(self, ws) -> bool:
+        if isinstance(ws, PhoneLink):
+            return True
         req = getattr(ws, "request", None)
         headers = getattr(req, "headers", None) if req is not None else getattr(ws, "request_headers", None)
         if headers is None:
@@ -26026,6 +26172,29 @@ class Bridge:
                 or set(p) - {"id", "op", "component", "mode"}):
             raise BridgeError("bad_request", "Choose a local component and check mode.")
         return await asyncio.to_thread(component_update, self.home, component, mode)
+
+    def _has_phone_door(self) -> bool:
+        return self.local_desktop and not self.read_only and self.phone_door.supported()
+
+    async def op_phone_app_get(self, p) -> dict:
+        door = self.phone_door
+        return {"supported": self._has_phone_door(), "on": self._has_phone_door() and door.wanted(),
+                "open": door.server is not None,
+                "phones": [{"id": link.phone, "name": link.name, "since": link.since}
+                           for link in sorted(door.links, key=lambda link: link.since)]}
+
+    async def op_phone_app_set(self, p) -> dict:
+        if not isinstance(p.get("on"), bool):
+            raise BridgeError("bad_request", "on must be true or false")
+        if not self._has_phone_door():
+            raise BridgeError("unsupported", "The phone app cannot connect to this omher")
+        if p["on"]:
+            await self.phone_door.open()
+            self.phone_door.want(True)
+        else:
+            self.phone_door.want(False)
+            await self.phone_door.close()
+        return await self.op_phone_app_get({})
 
     async def op_hello(self, p) -> dict:
         hermes = {"home": str(self.home)}

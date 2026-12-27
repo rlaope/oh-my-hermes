@@ -8,13 +8,17 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
+import io
 import json
 import os
 import shlex
 import signal
+import socket
 import struct
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -25,7 +29,7 @@ from _local_package import load_local_package
 load_local_package()
 
 from omh.commands import mobile as mobile_command  # noqa: E402
-from omh.surfaces import mobile_pair  # noqa: E402
+from omh.surfaces import mobile_chat, mobile_pair  # noqa: E402
 
 # A key OpenSSH itself fingerprinted (sshd's "Accepted publickey ... ED25519 SHA256:..." line).
 KNOWN_BLOB = "AAAAC3NzaC1lZDI1NTE5AAAAIAVqbpokFvlDPWfMi2jlYPm/PJRObbPhii7XSYJBbCx4"
@@ -64,12 +68,13 @@ class _Home(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.keys = self.home / ".ssh" / "authorized_keys"
 
-    def pair(self, key: str, *, dry_run: bool = False, facts=None, invocation=INVOCATION):
+    def pair(self, key: str, *, dry_run: bool = False, facts=None, invocation=INVOCATION,
+             name: str = ""):
         return mobile_pair.pair(key, home=self.home, invocation=invocation, dry_run=dry_run,
-                                facts=dict(facts or FACTS), platform="darwin", allow_interactive=True)
+                                facts=dict(facts or FACTS), platform="darwin", name=name)
 
     def write_keys(self, data: bytes) -> None:
-        self.keys.parent.mkdir(mode=0o700)
+        self.keys.parent.mkdir(mode=0o700, exist_ok=True)
         self.keys.write_bytes(data)
 
 
@@ -106,19 +111,20 @@ class KeyValidationTests(unittest.TestCase):
 class LineFormatTests(unittest.TestCase):
     def test_forced_command_line(self) -> None:
         key = mobile_pair.parse_public_key(_app_line())
-        line = mobile_pair.authorized_keys_line(key, mobile_pair.forced_command(INVOCATION))
+        line = mobile_pair.authorized_keys_line(key, mobile_pair.forced_command(INVOCATION, key.fingerprint), "Pixel 9")
         self.assertEqual(
             line,
-            "command=\"exec $SHELL -lc '/opt/omh/bin/python -P -m omh.cli mobile ssh-command'\",restrict,pty "
-            f"ssh-ed25519 {_blob(1)} omh-mobile",
+            "command=\"exec $SHELL -lc '/opt/omh/bin/python -P -m omh.cli mobile ssh-command "
+            f"--phone {key.fingerprint}'\",restrict ssh-ed25519 {_blob(1)} omh-mobile Pixel 9",
         )
         parsed = mobile_pair.parse_key_line(line)
         self.assertTrue(parsed.tagged)
+        self.assertEqual(parsed.name, "Pixel 9")
         self.assertEqual((parsed.key_type, parsed.blob_b64), ("ssh-ed25519", _blob(1)))
 
     def test_a_path_with_spaces_and_quotes_survives_both_quoting_layers(self) -> None:
         invocation = ["/Users/demo/it's omh/bin/python", "-P", "-m", "omh.cli", "--omh-home", "/tmp/a b"]
-        command = mobile_pair.forced_command(invocation)
+        command = mobile_pair.forced_command(invocation, "SHA256:x")
         line = mobile_pair.authorized_keys_line(mobile_pair.parse_public_key(_app_line()), command)
         options = mobile_pair.parse_key_line(line).options
         # sshd's reading of command="...": only \" is an escape
@@ -127,12 +133,12 @@ class LineFormatTests(unittest.TestCase):
         # the outer shell's words, then the login shell's -c string, give back the exact argv
         outer = shlex.split(command)
         self.assertEqual(outer[:3], ["exec", "$SHELL", "-lc"])
-        self.assertEqual(shlex.split(outer[3]), [*invocation, "mobile", "ssh-command"])
+        self.assertEqual(shlex.split(outer[3]), [*invocation, "mobile", "ssh-command", "--phone", "SHA256:x"])
 
     def test_a_path_with_a_backslash_or_newline_is_refused(self) -> None:
         for path in ("/opt/a\\b/python", "/opt/a\nb/python"):
             with self.assertRaises(mobile_pair.PairError) as raised:
-                mobile_pair.forced_command([path, "-P", "-m", "omh.cli"])
+                mobile_pair.forced_command([path, "-P", "-m", "omh.cli"], "SHA256:x")
             self.assertEqual(raised.exception.code, "unsafe_path")
 
     def test_parse_key_line_reads_options_with_quoted_spaces(self) -> None:
@@ -147,58 +153,66 @@ class LineFormatTests(unittest.TestCase):
 class AppCommandTests(unittest.TestCase):
     def test_only_the_app_commands_run(self) -> None:
         self.assertEqual(mobile_pair.app_command("$SHELL -lc 'omh mobile status --json'"), "status_json")
-        self.assertEqual(mobile_pair.app_command("$SHELL -lc 'omh mobile session'"), "session")
-        self.assertEqual(mobile_pair.app_command("omh mobile session"), "session")
         self.assertEqual(mobile_pair.app_command("omh mobile status"), "status_text")
-        self.assertEqual(mobile_pair.app_command("$SHELL -lc 'omh mobile session --hermes'"), "session_hermes")
-        self.assertEqual(mobile_pair.app_command("omh mobile session --hermes"), "session_hermes")
-        for asked in (None, "", "sh", "omh mobile session; id", "$SHELL -lc 'omh mobile session' && id",
-                      "$SHELL -lc 'omh mobile pair x'", "omh mobile status --json > /tmp/x", "internal-sftp",
-                      "$SHELL -lc 'omh doctor'",
-                      # near misses of the Hermes session: nothing rides along with it
-                      "omh mobile session --hermes; id", "$SHELL -lc 'omh mobile session --hermes; id'",
-                      "omh mobile session --hermes --print-command", "omh mobile session --print-command --hermes",
-                      "omh mobile session  --hermes", "omh mobile session --Hermes", "omh mobile session --hermes=1",
-                      "omh mobile session --hermes-home /tmp", "omh mobile session --hermes && id",
-                      "$SHELL -lc 'omh mobile session --hermes' && id", "hermes --tui"):
+        self.assertEqual(mobile_pair.app_command("$SHELL -lc 'omh mobile chat'"), "chat")
+        self.assertEqual(mobile_pair.app_command("omh mobile chat"), "chat")
+        self.assertEqual(mobile_pair.app_command("$SHELL -lc 'omh mobile session'"), "old_session")
+        self.assertEqual(mobile_pair.app_command("omh mobile session --hermes"), "old_session")
+        for asked in (None, "", "sh", "omh mobile chat; id", "$SHELL -lc 'omh mobile chat' && id",
+                      "$SHELL -lc 'omh mobile chat; id'", "omh mobile chat --phone SHA256:x", "omh mobile  chat",
+                      "omh mobile Chat", "$SHELL -lc 'omh mobile pair x'", "omh mobile status --json > /tmp/x",
+                      "internal-sftp", "$SHELL -lc 'omh doctor'", "omh mobile session --print-command", "hermes --tui"):
             with self.subTest(asked=asked):
                 self.assertIsNone(mobile_pair.app_command(asked))
 
-    def test_ssh_command_runs_status_and_session_and_refuses_the_rest(self) -> None:
-        args = argparse.Namespace(omh_home=None, hermes_home=None, scope=None)
-        with mock.patch.object(mobile_command, "cmd_mobile_status", return_value=0) as status, \
-                mock.patch.object(mobile_command, "cmd_mobile_session", return_value=5) as session, \
-                mock.patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "$SHELL -lc 'omh mobile status --json'"}):
-            self.assertEqual(mobile_command.cmd_mobile_ssh_command(args), 0)
-            self.assertTrue(status.call_args.args[0].json)
-            os.environ["SSH_ORIGINAL_COMMAND"] = "$SHELL -lc 'omh mobile session'"
-            self.assertEqual(mobile_command.cmd_mobile_ssh_command(args), 5)
-            self.assertFalse(session.call_args.args[0].print_command)
-            self.assertFalse(session.call_args.args[0].hermes)
-            os.environ["SSH_ORIGINAL_COMMAND"] = "$SHELL -lc 'omh mobile session --hermes'"
-            self.assertEqual(mobile_command.cmd_mobile_ssh_command(args), 5)
-            self.assertFalse(session.call_args.args[0].print_command)
-            self.assertTrue(session.call_args.args[0].hermes)
-            os.environ["SSH_ORIGINAL_COMMAND"] = "omh mobile session --print-command; id"
-            with mock.patch("sys.stderr") as stderr:
-                self.assertEqual(mobile_command.cmd_mobile_ssh_command(args), 2)
-            self.assertIn("SSH accepts only", "".join(call.args[0] for call in stderr.write.call_args_list))
-            os.environ["SSH_ORIGINAL_COMMAND"] = "omh mobile session --hermes --print-command"
-            with mock.patch("sys.stderr"):
-                self.assertEqual(mobile_command.cmd_mobile_ssh_command(args), 2)
-            self.assertEqual((status.call_count, session.call_count), (1, 2))
+    def ask(self, command: str, phone: str | None, home: Path) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        args = argparse.Namespace(omh_home=None, hermes_home=None, scope=None, phone=phone)
+        with mock.patch.object(mobile_command, "cmd_mobile_status", return_value=0), \
+                mock.patch.object(mobile_command.Path, "home", return_value=home), \
+                mock.patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": command}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            return mobile_command.cmd_mobile_ssh_command(args), out.getvalue(), err.getvalue()
+
+    def test_what_each_phone_gets(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            key = mobile_pair.parse_public_key(_app_line())
+            (home / ".ssh").mkdir()
+            line = mobile_pair.authorized_keys_line(key, mobile_pair.forced_command(INVOCATION, key.fingerprint), "Pixel")
+            (home / ".ssh" / "authorized_keys").write_text(line + "\n")
+            with mock.patch.object(mobile_command.mobile_chat, "join_omher", return_value=True) as join:
+                self.assertEqual(self.ask("omh mobile chat", key.fingerprint, home)[0], 0)
+                self.assertEqual((join.call_args.kwargs["phone"], join.call_args.kwargs["name"]),
+                                 (key.fingerprint, "Pixel"))
+                self.assertEqual(self.ask("omh mobile status --json", key.fingerprint, home)[0], 0)
+                # a phone paired before the chat: status, and nothing else
+                self.assertEqual(self.ask("omh mobile status --json", None, home)[0], 0)
+                for command, phone in (("omh mobile chat", None), ("omh mobile session", None),
+                                       ("omh mobile session --hermes", key.fingerprint)):
+                    code, _, err = self.ask(command, phone, home)
+                    self.assertEqual(code, 2)
+                    self.assertIn("Install the new app and pair again", err)
+                # removed: the connection it still has may start nothing
+                (home / ".ssh" / "authorized_keys").write_text("")
+                for command in ("omh mobile chat", "omh mobile status --json"):
+                    code, _, err = self.ask(command, key.fingerprint, home)
+                    self.assertEqual(code, 2)
+                    self.assertIn("was removed", err)
+                self.assertEqual(join.call_count, 1)
+
+    def test_omher_closed_is_one_fixed_line_for_the_app(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            key = mobile_pair.parse_public_key(_app_line())
+            (home / ".ssh").mkdir()
+            (home / ".ssh" / "authorized_keys").write_text(
+                mobile_pair.authorized_keys_line(key, mobile_pair.forced_command(INVOCATION, key.fingerprint)) + "\n")
+            code, out, _ = self.ask("omh mobile chat", key.fingerprint, home)
+            self.assertEqual((code, json.loads(out)), (3, {"omher_chat": 0, "error": "omher_closed"}))
 
 
 class PairFileTests(_Home):
-    def test_replacing_a_tagged_line_also_requires_interactive_consent(self) -> None:
-        original = (_app_line() + "\n").encode()
-        self.write_keys(original)
-        payload, code = mobile_pair.pair(
-            _app_line(), home=self.home, invocation=INVOCATION, dry_run=False, facts=FACTS, platform="darwin",
-        )
-        self.assertEqual((code, payload["changed"], payload["status"]), (1, False, "interactive_consent_required"))
-        self.assertEqual(self.keys.read_bytes(), original)
-
     def test_new_home_gets_ssh_dir_and_file_with_safe_modes(self) -> None:
         payload, code = self.pair(_app_line())
         self.assertEqual((code, payload["status"], payload["changed"]), (0, "paired", True))
@@ -230,15 +244,32 @@ class PairFileTests(_Home):
         self.assertEqual((code, payload["status"], payload["changed"]), (0, "already_paired", False))
         self.assertEqual(self.keys.read_bytes(), before)
 
-    def test_a_raw_tagged_line_or_an_old_command_is_replaced_in_place(self) -> None:
-        self.write_keys(f"ssh-ed25519 {_blob(9)} me\n{_app_line()}\n# end\n{_app_line()}\n".encode())
-        payload, code = self.pair(_app_line())
-        self.assertEqual((code, payload["status"], payload["line_numbers"]), (0, "updated", [2]))
-        self.assertEqual(self.keys.read_text(), f"ssh-ed25519 {_blob(9)} me\n{payload['line']}\n# end\n")
-        moved, _ = self.pair(_app_line(), invocation=["/new/python", "-P", "-m", "omh.cli"])
-        self.assertEqual(moved["status"], "updated")
-        self.assertIn("/new/python", self.keys.read_text())
-        self.assertNotIn("/opt/omh", self.keys.read_text())
+    def test_a_key_paired_before_the_chat_is_refused_and_stays_as_it_is(self) -> None:
+        old = f"command=\"exec $SHELL -lc '/opt/omh/bin/python -P -m omh.cli mobile ssh-command'\",restrict,pty {_app_line()}"
+        for line in (old, _app_line()):
+            with self.subTest(line=line):
+                self.write_keys(f"{line}\n".encode())
+                payload, code = self.pair(_app_line())
+                self.assertEqual((code, payload["status"], payload["changed"]), (1, "old_key", False))
+                self.assertIn("omh mobile unpair SHA256:", payload["error"]["message"])
+                self.assertEqual(self.keys.read_text(), f"{line}\n")
+
+    def test_a_moved_install_or_a_new_name_updates_the_line_in_place(self) -> None:
+        self.write_keys(f"ssh-ed25519 {_blob(9)} me\n".encode())
+        first, _ = self.pair(_app_line())
+        self.assertEqual(first["status"], "paired")
+        moved, code = self.pair(_app_line(), invocation=["/new/python", "-P", "-m", "omh.cli"], name=" Pixel   9 ")
+        self.assertEqual((code, moved["status"], moved["line_numbers"]), (0, "updated", [2]))
+        self.assertEqual(self.keys.read_text(), f"ssh-ed25519 {_blob(9)} me\n{moved['line']}\n")
+        self.assertTrue(moved["line"].endswith("omh-mobile Pixel 9"))
+        self.assertIn("/new/python", moved["line"])
+
+    def test_a_name_that_would_not_stay_in_the_comment_is_refused(self) -> None:
+        for name in ("x" * 41, "a\x07b", "a\u2028b" + "\x00"):
+            with self.subTest(name=name):
+                payload, code = self.pair(_app_line(), name=name)
+                self.assertEqual((code, payload["status"]), (1, "invalid_name"))
+                self.assertFalse(self.keys.exists())
 
     def test_the_same_key_on_an_untagged_line_is_a_conflict_and_nothing_changes(self) -> None:
         original = f"ssh-ed25519 {_blob(1)} me@phone\n".encode()
@@ -282,12 +313,13 @@ class UnpairAndListTests(_Home):
     def test_list_matches_only_the_exact_command_and_options_for_this_install(self) -> None:
         invocation = [*INVOCATION, "--omh-home", "/my files", "--hermes-home", "/h", "--scope", "personal"]
         key = mobile_pair.parse_public_key(_app_line())
-        expected = mobile_pair.authorized_keys_line(key, mobile_pair.forced_command(invocation))
+        expected = mobile_pair.authorized_keys_line(key, mobile_pair.forced_command(invocation, key.fingerprint))
         lines = [
             expected,
             mobile_pair.authorized_keys_line(key, "echo other"),
-            expected.replace("restrict,pty", "restrict,pty,port-forwarding"),
-            expected.replace("restrict,pty", "restrict"),
+            expected.replace("restrict", "restrict,port-forwarding"),
+            expected.replace("restrict", "restrict,pty"),
+            expected.replace(f" --phone {key.fingerprint}", ""),
             expected.replace("/opt/omh", "/other/omh"),
             expected.replace("/my files", "/elsewhere"),
             expected.replace("personal", "team"),
@@ -297,7 +329,7 @@ class UnpairAndListTests(_Home):
         self.write_keys(original)
         listed, code = mobile_pair.list_pairs(home=self.home, invocation=invocation)
         self.assertEqual(code, 0)
-        self.assertEqual([row["matches_dispatcher"] for row in listed["pairs"]], [True] + [False] * 7)
+        self.assertEqual([row["matches_dispatcher"] for row in listed["pairs"]], [True] + [False] * 8)
         self.assertIn("different SSH options or command", mobile_command.format_pairs(listed))
         self.assertEqual(self.keys.read_bytes(), original)
 
@@ -499,21 +531,6 @@ class PairCliTests(_Home):
                 mock.patch.object(mobile_command, "read_probe_file", return_value=None):
             return run_cli(["mobile", *argv], output_json=False)
 
-    def test_pair_without_consent_refuses_the_write_but_allows_a_preview(self) -> None:
-        code, stdout, _ = self.cli("pair", "--json", _app_line())
-        payload = json.loads(stdout)
-        self.assertEqual((code, payload["changed"], payload["status"]), (1, False, "interactive_consent_required"))
-        self.assertIn("--allow-interactive", payload["error"]["message"])
-        self.assertIn("interactive terminal access as this account", payload["access_notice"])
-        self.assertFalse(self.keys.parent.exists())
-        code, _, stderr = self.cli("pair", _app_line())
-        self.assertEqual(code, 1)
-        self.assertIn("interactive terminal access", stderr)
-        code, stdout, _ = self.cli("pair", "--dry-run", _app_line())
-        self.assertEqual(code, 0)
-        self.assertIn("interactive terminal access", stdout)
-        self.assertFalse(self.keys.parent.exists())
-
     def test_consent_flag_cannot_be_abbreviated(self) -> None:
         with self.assertRaises(SystemExit) as raised:
             self.cli("pair", "--allow", _app_line())
@@ -521,7 +538,7 @@ class PairCliTests(_Home):
         self.assertFalse(self.keys.parent.exists())
 
     def test_json_shape_is_stable_and_one_line(self) -> None:
-        code, stdout, stderr = self.cli("pair", "--allow-interactive", "--json", _app_line())
+        code, stdout, stderr = self.cli("pair", "--json", _app_line())
         self.assertEqual(code, 0, stderr)
         self.assertEqual(len(stdout.splitlines()), 1)
         payload = json.loads(stdout)
@@ -529,17 +546,17 @@ class PairCliTests(_Home):
         self.assertEqual(payload["schema_version"], "omh_mobile_pair/v1")
         self.assertEqual(payload["status"], "paired")
         self.assertEqual(payload["authorized_keys"], str(self.keys))
-        self.assertIn(f"'{sys.executable} -P -m omh.cli mobile ssh-command'", payload["line"])
+        self.assertIn(f"'{sys.executable} -P -m omh.cli mobile ssh-command --phone ", payload["line"])
         self.assertIsInstance(payload["host_candidates"], list)
         self.assertIsNone(payload["remote_login_on"])
         self.assertIsNone(payload["tailscale_running"])
         self.assertTrue(payload["next_steps"])
 
     def test_text_output_and_errors(self) -> None:
-        code, stdout, _ = self.cli("pair", "--allow-interactive", _app_line())
+        code, stdout, _ = self.cli("pair", _app_line())
         self.assertEqual(code, 0)
         self.assertIn("Paired:", stdout)
-        self.assertIn("interactive terminal access as this account", stdout)
+        self.assertIn("The phone gets no terminal", stdout)
         self.assertIn("Type these into the app:", stdout)
         self.assertIn("  port  22", stdout)
         code, _, stderr = self.cli("pair", "ssh-rsa AAAA x")
@@ -555,7 +572,7 @@ class PairCliTests(_Home):
                 mock.patch.object(mobile_command, "run_probe", return_value=None), \
                 mock.patch.object(mobile_command, "read_probe_file", return_value=None):
             pair = ["--omh-home", omh_home, "mobile", "pair", "--json"]
-            code, stdout, stderr = run_cli([*pair, "--allow-interactive", _app_line()], output_json=False)
+            code, stdout, stderr = run_cli([*pair, _app_line()], output_json=False)
             self.assertEqual(code, 0, stderr)
             code, listed, stderr = run_cli([*pair, "--list"], output_json=False)
             self.assertEqual(code, 0, stderr)
@@ -566,10 +583,17 @@ class PairCliTests(_Home):
         _, listed, _ = self.cli("pair", "--list", "--json")
         self.assertFalse(json.loads(listed)["pairs"][0]["matches_dispatcher"])
         self.assertEqual(inner, [sys.executable, "-P", "-m", "omh.cli", "--omh-home", omh_home,
-                                 "mobile", "ssh-command"])
+                                 "mobile", "ssh-command", "--phone", mobile_pair.key_fingerprint(_blob(1))])
+
+    def test_the_command_an_older_app_copies_pairs_nothing(self) -> None:
+        code, stdout, stderr = self.cli("pair", "--allow-interactive", _app_line())
+        self.assertEqual((code, stdout), (2, ""))
+        self.assertIn("Install the new app", stderr)
+        _, stdout, _ = self.cli("pair", "--list")
+        self.assertIn("No phone is paired", stdout)
 
     def test_list_and_unpair_from_the_cli(self) -> None:
-        self.cli("pair", "--allow-interactive", _app_line())
+        self.cli("pair", _app_line())
         code, stdout, _ = self.cli("pair", "--list", "--json")
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(stdout)["schema_version"], "omh_mobile_pairs/v1")
@@ -582,18 +606,62 @@ class PairCliTests(_Home):
         self.assertIn("No phone is paired", stdout)
 
     def test_unpair_says_when_it_could_not_look_for_open_connections(self) -> None:
-        self.cli("pair", "--allow-interactive", _app_line())
+        self.cli("pair", _app_line())
         code, stdout, _ = self.cli("unpair", "--all")
         self.assertEqual(code, 0)
         self.assertIn("The phone may still be connected", stdout)
 
     def test_unpair_looks_again_only_when_no_phone_is_left(self) -> None:
-        self.cli("pair", "--allow-interactive", _app_line(1))
+        self.cli("pair", _app_line(1))
         _, stdout, _ = self.cli("unpair", "--json", mobile_pair.key_fingerprint(_blob(2)))
         self.assertIsNone(json.loads(stdout)["connections"])
         self.cli("unpair", "--all")
         _, stdout, _ = self.cli("unpair", "--all", "--json")
         self.assertFalse(json.loads(stdout)["connections"]["checked"])
+
+
+@unittest.skipUnless(hasattr(socket, "AF_UNIX"), "needs Unix sockets")
+class JoinOmherTests(unittest.TestCase):
+    """`mobile_chat.join_omher` against a stand-in for omher's socket."""
+
+    def test_the_first_line_is_omhs_and_the_rest_is_copied_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:  # a socket path has about 100 bytes
+            home = Path(folder)
+            path = mobile_chat.chat_socket(home)
+            path.parent.mkdir(parents=True)
+            seen = []
+            big = b"x" * 300_000 + b"\n"
+
+            def omher(server: socket.socket) -> None:
+                link, _ = server.accept()
+                with link, link.makefile("rb") as lines:
+                    seen.extend([lines.readline(), lines.readline()])
+                    link.sendall(big)
+                    seen.append(lines.read())  # ends when the phone is gone
+
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+                server.bind(str(path))
+                server.listen(1)
+                thread = threading.Thread(target=omher, args=(server,), daemon=True)
+                thread.start()
+                phone_in, to_omh = os.pipe()
+                from_omh, phone_out = os.pipe()
+                joined = []
+                run = threading.Thread(daemon=True, target=lambda: joined.append(mobile_chat.join_omher(
+                    home=home, phone="SHA256:a", name="Pixel", stdin=phone_in, stdout=phone_out)))
+                run.start()
+                os.write(to_omh, b'{"phone":"SHA256:other"}\n')
+                got = b""
+                while len(got) < len(big):
+                    got += os.read(from_omh, 65536)
+                os.close(to_omh)
+                run.join(5)
+                thread.join(5)
+                for descriptor in (phone_in, from_omh, phone_out):
+                    os.close(descriptor)
+            self.assertEqual((joined, got), ([True], big))
+            self.assertEqual(json.loads(seen[0]), {"phone": "SHA256:a", "name": "Pixel"})
+            self.assertEqual(seen[1:], [b'{"phone":"SHA256:other"}\n', b""])
 
 
 class OpenConnectionsTests(unittest.TestCase):
@@ -609,13 +677,16 @@ class OpenConnectionsTests(unittest.TestCase):
         "  301   100   501    02:00 sshd: me@pts/3",
         "  302   301   501    02:00 -zsh",
         "  303   302   501    02:00 grep -r -m omh.cli mobile ssh-command",
+        "  601   100   501    03:00 sshd-session: me@notty",
+        f"  602   601   501    03:00 {PHONE} --phone SHA256:Two+/2",
         "  401   100   502    01:00 sshd-session: other@notty",
         f"  402   401   502    01:00 {PHONE}",
         "  500     1   501    00:10 -zsh",
         "  501   500   501    00:01 omh mobile unpair --all",
     ])
 
-    def end(self, *, table: str | None = TABLE, own_pid: int = 501, dry_run: bool = False, refuse: bool = False):
+    def end(self, *, table: str | None = TABLE, own_pid: int = 501, dry_run: bool = False, refuse: bool = False,
+            fingerprint: str | None = None):
         gone: set[int] = set()
         self.signals: list[tuple[int, int]] = []
 
@@ -630,23 +701,30 @@ class OpenConnectionsTests(unittest.TestCase):
 
         return mobile_pair.end_phone_connections(
             run=lambda argv: None if table is None else (0, table, ""), kill=kill, uid=501, own_pid=own_pid,
-            dry_run=dry_run,
+            dry_run=dry_run, fingerprint=fingerprint,
         )
 
     def test_only_this_accounts_phone_connection_ends(self) -> None:
         report = self.end()
-        self.assertEqual(self.signals, [(201, signal.SIGTERM)])
-        self.assertEqual(report["ended"], [{"pid": 201, "open_for": "05:00"}])
+        self.assertEqual(self.signals, [(201, signal.SIGTERM), (601, signal.SIGTERM)])
+        self.assertEqual(report["ended"], [{"pid": 201, "open_for": "05:00"}, {"pid": 601, "open_for": "03:00"}])
         self.assertEqual(report["others"], [{"pid": 301, "open_for": "02:00"}])
         self.assertEqual(report["still_open"], [])
 
+    def test_removing_one_phone_leaves_another_named_one_connected(self) -> None:
+        report = self.end(fingerprint="SHA256:Two+/2")  # and the one whose key line has no name for it
+        self.assertEqual([row["pid"] for row in report["ended"]], [201, 601])
+        report = self.end(fingerprint="SHA256:Three")
+        self.assertEqual([row["pid"] for row in report["ended"]], [201])
+        self.assertEqual([row["pid"] for row in report["others"]], [301])  # 601 is a phone, so it is not listed here
+
     def test_a_dry_run_ends_nothing(self) -> None:
         report = self.end(dry_run=True)
-        self.assertEqual((self.signals, [row["pid"] for row in report["ended"]]), ([], [201]))
+        self.assertEqual((self.signals, [row["pid"] for row in report["ended"]]), ([], [201, 601]))
 
     def test_the_connection_it_runs_in_and_a_refused_one_are_named(self) -> None:
         report = self.end(own_pid=202)
-        self.assertEqual(self.signals, [])
+        self.assertEqual(self.signals, [(601, signal.SIGTERM)])
         self.assertEqual(report["still_open"], [{"pid": 201, "open_for": "05:00", "reason": "runs_this_command"}])
         report = self.end(refuse=True)
         self.assertEqual((report["ended"], report["still_open"][0]["reason"]), ([], "could_not_end"))
@@ -663,9 +741,9 @@ class OpenConnectionsTests(unittest.TestCase):
         self.assertFalse(self.end(table=None)["checked"])
 
     def test_the_forced_command_is_what_is_looked_for(self) -> None:
-        command = mobile_pair.forced_command(mobile_pair.omh_invocation("/opt/omh python/bin/python", []))
+        command = mobile_pair.forced_command(mobile_pair.omh_invocation("/opt/omh python/bin/python", []), "SHA256:a+/9")
         shell_line = shlex.split(command.replace("$SHELL", "/bin/zsh"))[1:]
-        self.assertTrue(mobile_pair.Process(1, 1, 1, "0", " ".join(shell_line)).is_phone_command)
+        self.assertEqual(mobile_pair.Process(1, 1, 1, "0", " ".join(shell_line)).phone, "SHA256:a+/9")
 
 
 if __name__ == "__main__":

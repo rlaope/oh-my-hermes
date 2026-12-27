@@ -4,6 +4,10 @@ The phone app for oh-my-hermes: a Tauri 2 app (React UI, Rust SSH client) for An
 computer over SSH, shows that computer's state and OMH's state, and opens the one mobile OMH session on that
 computer in a terminal on the phone. The product contract is [`docs/OMH-MOBILE.md`](../../docs/OMH-MOBILE.md).
 
+The computer's side has no terminal any more: `omh mobile session` was replaced by `omh mobile chat`, and pairing
+refuses the command this app copies. The app itself still has the terminal described below until its chat replaces it,
+so the two are released together.
+
 Like omher, it is an app, not part of the `omh` Python package. It makes no model or API call. On the computer it
 requests these initial commands through the login shell.
 

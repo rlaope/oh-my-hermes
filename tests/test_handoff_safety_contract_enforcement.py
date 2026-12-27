@@ -575,18 +575,6 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "ssh.service sshd.service ssh.socket`, `scutil --get LocalHostName`, `ifconfig`, `ip -o -4 addr show`) and the one `ps` of explicit "
         "`omh mobile unpair`. Stated in docs/IMPLEMENTATION-BOUNDARIES.md (omh-mobile)."
     ),
-    "src/commands/mobile.py": (
-        "explicit `omh mobile session`, which the omh-mobile phone app runs over SSH on a terminal: one "
-        "foreground `tmux new-session -A -s omh-mobile <python> -P -m omh.cli [homes] ; set-option -t omh-mobile "
-        "status off` (that session's status line only), or without tmux "
-        "that same OMH TUI launch alone, the same launch as typing `omh` there; explicit `omh mobile session "
-        "--hermes`: one foreground `tmux new-session -A -s hermes-mobile [-e HERMES_HOME=<home>] <hermes> --tui ; "
-        "set-option -t hermes-mobile status off`, or without tmux `<hermes> --tui` alone (Hermes Agent's own "
-        "TUI, nothing patched); `omh mobile ssh-command`, the "
-        "forced command of a key `omh mobile pair` wrote, reaches those sessions (or `status`) and nothing "
-        "else. Never reached from a "
-        "prepared-handoff path. Stated in docs/IMPLEMENTATION-BOUNDARIES.md (omh-mobile)."
-    ),
     "src/quality/evidence_records.py": (
         "compatibility `current_git_tree_hash()` retains one bounded local `git rev-parse --short "
         "HEAD^{tree}` read for legacy callers; live goal and quality-evidence freshness now enter "
@@ -1734,6 +1722,8 @@ class NoNetworkClientInSource(unittest.TestCase):
                     continue
                 if relative_path == "src/tui/proofread.py" and module in {"http.client", "socket"}:
                     continue  # explicit local-proofreader grant; pinned below, never core transport
+                if relative_path == "src/surfaces/mobile_chat.py" and module == "socket":
+                    continue  # the phone's way to the running omher, a Unix socket only; pinned below
                 if relative_path in HERMES_INTERPRETER_SCRIPTS:
                     continue  # runs on Hermes' interpreter only; `_hermes_script_violations` holds it to its names
                 self.fail(
@@ -1745,6 +1735,18 @@ class NoNetworkClientInSource(unittest.TestCase):
                     f"NETWORK_CLIENT_MODULES' documented exceptions in {THIS_TEST} and say why it "
                     f"cannot open a connection.",
                 )
+
+    def test_the_phone_chat_opens_a_unix_socket_and_nothing_else(self) -> None:
+        modules = dict(_source_modules())
+        path = "src/surfaces/mobile_chat.py"
+        imports = {module for module, _names, _lineno in _imported_modules(modules[path])
+                   if module and module.split(".")[0] in NETWORK_CLIENT_MODULES}
+        self.assertEqual(imports, {"socket"})
+        used = {node.attr for node in ast.walk(modules[path])
+                if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "socket"}
+        self.assertEqual(used, {"socket", "AF_UNIX", "SOCK_STREAM", "SHUT_RDWR"})  # no AF_INET, no create_connection
+        self.assertEqual({p for p, tree in modules.items()
+                          if p != path and _imports_module_named(tree, _module_stem(path))}, {"src/commands/mobile.py"})
 
     def test_local_proofreader_import_surface_and_owner(self) -> None:
         modules = dict(_source_modules())

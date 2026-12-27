@@ -2108,8 +2108,8 @@ _SKILL_POLICIES.update(
                 "evidence that the SSH server is on, that the phone connected, or that its host key was pinned."
             ),
             wrapper_guidance=(
-                "Explain interactive terminal access as this account and obtain explicit consent before running "
-                "`omh mobile pair --allow-interactive --json '<key>'`. Report status, host, port, "
+                "Explain that a paired phone can chat with the bots and allow what they ask for, and obtain "
+                "explicit consent before running `omh mobile pair --json '<key>'`. Report status, host, port, "
                 "user and the ed25519 fingerprint, and hand every administrator or settings-window step back to the "
                 "person. Never ask for the phone's secret key."
             ),

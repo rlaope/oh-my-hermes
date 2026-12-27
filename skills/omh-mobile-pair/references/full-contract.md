@@ -17,8 +17,8 @@ sibling routing boundaries, and expanded input/output/artifact lists.
 Good example:
 
 - Prompt: pair my phone: omh mobile pair 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAVq omh-mobile'
-- Expected behavior: Confirm interactive access, then run `omh mobile pair --allow-interactive --json` with the public key. Report status, host, port, user and the ed25519 fingerprint, and hand Remote Login to the person if `remote_login_on` is not true.
-- Why: The key identifies the phone. Only the person can authorize terminal access.
+- Expected behavior: Confirm that the phone may chat with the bots, then run `omh mobile pair --json` with the public key. Report status, host, port, user and the ed25519 fingerprint, and hand Remote Login to the person if `remote_login_on` is not true.
+- Why: The key identifies the phone. Only the person can let a phone in.
 
 Bad example:
 

@@ -490,13 +490,13 @@ The Android app in `apps/omh-mobile/` (Tauri 2 mobile, React
 UI, a Rust SSH client), with home-screen widgets. An iOS app is planned. It links to one macOS or Linux computer the person owns (Windows
 computers are planned: the app sends every command through a POSIX login
 shell) over SSH with its own key, shows that computer's state and OMH's
-state from `omh mobile status` (`omh_mobile_status/v1`), and opens the OMH TUI
-in the one tmux session named `omh-mobile` through `omh mobile session`. It
+state from `omh mobile status` (`omh_mobile_status/v1`), and joins the bot chat
+of the running omher through `omh mobile chat`. It gets no terminal. It
 makes no model or API call and is not part of the `omh` Python package; the
 `omh mobile` commands are the app-facing control plane on the computer. Contract:
 `docs/OMH-MOBILE.md`.
 _Avoid_: "omher mobile" or "OMH mobile" for the app, counting it as an OMH
-execution surface, a relay or port of its own, a mobile session per connection
+execution surface, a relay or port of its own, a terminal on the phone
 
 ### Hermes terminal surfaces
 

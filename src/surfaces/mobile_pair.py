@@ -1,17 +1,19 @@
-"""`omh mobile pair`: put the omh-mobile app's key in `~/.ssh/authorized_keys`, for interactive access.
+"""`omh mobile pair`: put the omh-mobile app's key in `~/.ssh/authorized_keys`, for the bot chat.
 
-The person (or their coding agent) pastes the line the app copies, `omh mobile pair --allow-interactive '<key>'`.
-This module validates that one ed25519 public key, writes one tagged dispatcher line for it, and reads what the
-person then types into the app: host candidates, port, user and the host key fingerprints to compare when the app
-asks to pin (`docs/OMH-MOBILE.md`, The link).
+The person (or their coding agent) pastes the line the app copies, `omh mobile pair '<key>'`. This module validates
+that one ed25519 public key, writes one tagged line for it, and reads what the person then types into the app: host
+candidates, port, user and the host key fingerprints to compare when the app asks to pin (`docs/OMH-MOBILE.md`, The
+link).
 
 The line is
 
-    command="exec $SHELL -lc '<python> -P -m omh.cli [homes] mobile ssh-command'",restrict,pty ssh-ed25519 <key> omh-mobile
+    command="exec $SHELL -lc '<python> -P -m omh.cli [homes] mobile ssh-command --phone <fingerprint>'",restrict
+    ssh-ed25519 <key> omh-mobile [name]
 
-so sshd sends initial requests to `omh mobile ssh-command` for filtering by `app_command()`. The terminal allows
-interactive access as this account, including programs launched through tmux. Every other line of the file is kept
-byte for byte; only lines tagged `omh-mobile` are ever replaced or removed.
+(one line in the file), so sshd runs `omh mobile ssh-command` for whatever the phone asks, and `app_command()` allows
+only `status` and `chat`, by exact match. There is no terminal. A key paired before the chat existed has no `--phone`:
+it keeps `status` and gets nothing else. Every other line of the file is kept byte for byte; only lines tagged
+`omh-mobile` are ever replaced or removed.
 
 Host facts come from local reads and fixed read-only commands only (`launchctl print-disabled system`, `systemctl
 is-active`, `scutil --get LocalHostName`, `ifconfig`, `ip -o -4 addr show`, `tailscale status --json`), run through
@@ -53,22 +55,27 @@ UNPAIR_SCHEMA_VERSION = "omh_mobile_unpair/v1"
 # a line as the app's: `unpair` removes only lines whose comment starts with it.
 KEY_TAG = "omh-mobile"
 KEY_TYPE = "ssh-ed25519"
-# `restrict` turns off port, agent and X11 forwarding, ~/.ssh/rc and any restriction a later OpenSSH adds; `pty`
-# turns the terminal back on, because the session is a TUI in tmux.
-RESTRICTIONS = "restrict,pty"
+# `restrict` turns off the terminal, port, agent and X11 forwarding, ~/.ssh/rc and anything a later OpenSSH adds.
+RESTRICTIONS = "restrict"
 SSH_COMMAND = ("mobile", "ssh-command")
 ACCESS_NOTICE = (
-    "Pairing grants interactive terminal access as this account. The phone can run programs through tmux. "
-    "Pair only a phone you trust."
+    "A paired phone can chat with your bots and allow what they ask for, once or for a session. Bots can run "
+    "programs on this computer. The phone gets no terminal. Pair only a phone you trust."
 )
+OLD_KEY_MESSAGE = (
+    "This phone was paired by an older omh-mobile app. The terminal was removed. Install the new app and pair again."
+)
+MAX_NAME = 40
 
 # What the app sends (`$SHELL -lc '<command>'`, apps/omh-mobile/src-tauri/src/ssh.rs) and the bare commands, mapped
 # to what `omh mobile ssh-command` runs. This filters the SSH request only.
 _APP_COMMANDS = {
     "omh mobile status --json": "status_json",
     "omh mobile status": "status_text",
-    "omh mobile session": "session",
-    "omh mobile session --hermes": "session_hermes",
+    "omh mobile chat": "chat",
+    # what the app before the chat asks for; refused with OLD_KEY_MESSAGE
+    "omh mobile session": "old_session",
+    "omh mobile session --hermes": "old_session",
 }
 
 _KEY_TYPE_PREFIXES = ("ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-sha2-")
@@ -159,13 +166,13 @@ def omh_invocation(executable: str, home_options: list[str]) -> list[str]:
     return [executable, "-P", "-m", "omh.cli", *home_options]
 
 
-def forced_command(invocation: list[str]) -> str:
+def forced_command(invocation: list[str], fingerprint: str) -> str:
     """The shell line sshd runs for a paired key (through the account's shell, as `$SHELL -c <line>`).
 
-    It starts the login shell, as the app's own commands do, so the login PATH (tmux, Hermes) applies, and runs this
-    install's `omh mobile ssh-command` there.
+    It starts the login shell, so the login PATH applies, and runs this install's `omh mobile ssh-command` there.
+    `--phone` says which key it is: sshd does not tell the command, and the phone's own data is not trusted for it.
     """
-    inner = shlex.join([*invocation, *SSH_COMMAND])
+    inner = shlex.join([*invocation, *SSH_COMMAND, "--phone", fingerprint])
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in inner) or "\\" in inner:
         raise PairError(
             "unsafe_path",
@@ -181,8 +188,25 @@ def _dispatcher_options(command: str) -> str:
     return f'command="{quoted}",{RESTRICTIONS}'
 
 
-def authorized_keys_line(key: PublicKey, command: str) -> str:
-    return f'{_dispatcher_options(command)} {key.key_type} {key.blob_b64} {KEY_TAG}'
+def authorized_keys_line(key: PublicKey, command: str, name: str = "") -> str:
+    return f"{_dispatcher_options(command)} {key.key_type} {key.blob_b64} {f'{KEY_TAG} {name}'.rstrip()}"
+
+
+def phone_name(text: str) -> str:
+    """The name the person gives a phone, as it may stand in the key line's comment."""
+    name = " ".join(text.split())
+    if len(name) > MAX_NAME or not name.isprintable():
+        raise PairError("invalid_name", f"A phone's name is at most {MAX_NAME} letters, on one line.")
+    return name
+
+
+def paired_phone(home: Path, fingerprint: str) -> KeyLine | None:
+    """The tagged line of this phone, or None: it was removed, and a connection it still has may start nothing."""
+    try:
+        rows = paired_lines(_read_lines(authorized_keys_path(home)))
+    except OSError:
+        return None
+    return next((line for _number, line in rows if _fingerprint_of(line) == fingerprint), None)
 
 
 @dataclass(frozen=True)
@@ -197,6 +221,10 @@ class KeyLine:
     @property
     def tagged(self) -> bool:
         return self.comment.split(" ", 1)[0] == KEY_TAG if self.comment else False
+
+    @property
+    def name(self) -> str:
+        return self.comment.partition(" ")[2].strip() if self.tagged else ""
 
 
 def parse_key_line(line: str) -> KeyLine | None:
@@ -273,6 +301,8 @@ def plan_pair(lines: list[str], key: PublicKey, line: str) -> Plan:
     - It is there as exactly this line: `already_paired`, nothing changes.
     - It is there only on lines tagged `omh-mobile` (an earlier pair, or the raw line pasted by hand): the first is
       replaced in place by this line and any other tagged copy is dropped (`updated`).
+    - It is there on a tagged line from before the chat (no `--phone`): `old_key`. A debug build of the old app may
+      have leaked that key, so it does not get the chat; the new app makes its own.
     - It is there on a line without the tag: `conflict`. That line belongs to the person; nothing changes.
     """
     matches = []
@@ -288,6 +318,9 @@ def plan_pair(lines: list[str], key: PublicKey, line: str) -> Plan:
         return Plan("paired", [*prefix, line + "\n"], [len(prefix) + 1])
     if any(not parsed.tagged for _index, _raw, parsed in matches):
         return Plan("conflict", list(lines), [n for n, (_i, _r, p) in zip(numbers, matches) if not p.tagged])
+    phone = f"--phone {key.fingerprint}"
+    if any(phone not in parsed.options for _index, _raw, parsed in matches):
+        return Plan("old_key", list(lines), numbers)
     if len(matches) == 1 and matches[0][1].rstrip("\r\n") == line:
         return Plan("already_paired", list(lines), numbers)
     first = matches[0][0]
@@ -600,7 +633,7 @@ def next_steps(*, platform: str, facts: dict[str, Any], status: str, warnings: l
 
 
 def pair(key_text: str, *, home: Path, invocation: list[str], dry_run: bool, facts: dict[str, Any],
-         platform: str, allow_interactive: bool = False) -> tuple[dict[str, Any], int]:
+         platform: str, name: str = "") -> tuple[dict[str, Any], int]:
     """Pair the key: the `omh_mobile_pair/v1` payload and the exit code (0 paired, 1 refused or failed, 2 bad key)."""
     path = authorized_keys_path(home)
     payload: dict[str, Any] = {
@@ -620,12 +653,7 @@ def pair(key_text: str, *, home: Path, invocation: list[str], dry_run: bool, fac
     try:
         key = parse_public_key(key_text)
         payload["key_fingerprint"] = key.fingerprint
-        if not dry_run and not allow_interactive:
-            raise PairError(
-                "interactive_consent_required",
-                f"{ACCESS_NOTICE} Pass --allow-interactive to approve or --dry-run to preview without changes.",
-            )
-        line = authorized_keys_line(key, forced_command(invocation))
+        line = authorized_keys_line(key, forced_command(invocation, key.fingerprint), phone_name(name))
         payload["line"] = line
         plan = plan_pair(_read_lines(path), key, line)
     except PairError as error:
@@ -643,6 +671,13 @@ def pair(key_text: str, *, home: Path, invocation: list[str], dry_run: bool, fac
             "code": "conflict",
             "message": f"This key is already in {path} (line {numbers}) without the {KEY_TAG} tag. That line is "
                        "yours, so it is left as it is: remove it, then pair again.",
+        }
+        return payload, 1
+    if plan.status == "old_key":
+        payload["error"] = {
+            "code": "old_key",
+            "message": f"{OLD_KEY_MESSAGE} The new app makes a new key. To remove this one: "
+                       f"`omh mobile unpair {key.fingerprint}`.",
         }
         return payload, 1
     if plan.changes and not dry_run:
@@ -669,7 +704,7 @@ def list_pairs(*, home: Path, invocation: list[str]) -> tuple[dict[str, Any], in
         "error": None,
     }
     try:
-        expected = _dispatcher_options(forced_command(invocation))
+        forced_command(invocation, "")  # refuses an install path that no key line can carry
         rows = paired_lines(_read_lines(path))
     except PairError as error:
         payload["error"] = {"code": error.code, "message": error.message}
@@ -677,11 +712,13 @@ def list_pairs(*, home: Path, invocation: list[str]) -> tuple[dict[str, Any], in
     except OSError as error:
         payload["error"] = {"code": "read_failed", "message": f"Could not read {path}: {error}"}
         return payload, 1
-    payload["pairs"] = [
-        {"line_number": number, "key_type": line.key_type, "fingerprint": _fingerprint_of(line),
-         "matches_dispatcher": line.options == expected}
-        for number, line in rows
-    ]
+    for number, line in rows:
+        fingerprint = _fingerprint_of(line)
+        payload["pairs"].append({
+            "line_number": number, "key_type": line.key_type, "fingerprint": fingerprint, "name": line.name,
+            "matches_dispatcher": fingerprint is not None
+            and line.options == _dispatcher_options(forced_command(invocation, fingerprint)),
+        })
     return payload, 0
 
 
@@ -736,6 +773,7 @@ def unpair(target: str | None, *, home: Path, remove_all: bool, dry_run: bool) -
 
 PS_COMMAND = ["ps", "-axww", "-o", "pid=,ppid=,uid=,etime=,command="]
 _CONNECTION_END_SECONDS = 2.0
+_PHONE_COMMAND = re.compile(rf" -m omh\.cli .*(?<= ){' '.join(SSH_COMMAND)}(?: --phone (?P<phone>SHA256:[A-Za-z0-9+/]+))?$")
 
 
 @dataclass(frozen=True)
@@ -752,9 +790,11 @@ class Process:
         return self.command.startswith(("sshd: ", "sshd-session: ")) and "[" not in self.command
 
     @property
-    def is_phone_command(self) -> bool:
-        """The forced command of a paired key (or the shell that starts it), as `forced_command()` writes it."""
-        return " -m omh.cli " in self.command and self.command.endswith(f" {' '.join(SSH_COMMAND)}")
+    def phone(self) -> str | None:
+        """The fingerprint in the forced command of a paired key (or in the shell that starts it), as
+        `forced_command()` writes it; "" for a key paired before that; None for any other process."""
+        found = _PHONE_COMMAND.search(self.command)
+        return (found["phone"] or "") if found else None
 
 
 def parse_processes(text: str) -> dict[int, Process]:
@@ -768,12 +808,13 @@ def parse_processes(text: str) -> dict[int, Process]:
 
 
 def end_phone_connections(*, run: Runner, kill: Callable[[int, int], None], uid: int, own_pid: int,
-                          dry_run: bool) -> dict[str, Any]:
-    """End this account's SSH connections that run the phone's command, and name every one that stays open.
+                          dry_run: bool, fingerprint: str | None = None) -> dict[str, Any]:
+    """End this account's SSH connections that run a phone's command, and name every one that stays open.
 
-    sshd does not tell which key opened a connection, so the connections of every phone end; one that is still paired
-    connects again. A connection that runs nothing at the moment looks like any other SSH connection of the account: it
-    is listed under `others`, never ended.
+    With `fingerprint` only that phone's, and those of keys paired before the line named the phone: sshd does not tell
+    which key opened a connection, so all of these end, and one that is still paired connects again. A connection that
+    runs nothing at the moment looks like any other SSH connection of the account: it is listed under `others`, never
+    ended. It can start nothing any more, because `ssh-command` first looks the phone up in the file.
     """
     report: dict[str, Any] = {"checked": False, "ended": [], "still_open": [], "others": []}
     result = run(PS_COMMAND)
@@ -782,7 +823,9 @@ def end_phone_connections(*, run: Runner, kill: Callable[[int, int], None], uid:
     processes = parse_processes(result[1])
     report["checked"] = True
     connections = {pid for pid, process in processes.items() if process.uid == uid and process.is_connection}
-    phones = {process.ppid for process in processes.values() if process.is_phone_command} & connections
+    running = {process.ppid: process.phone for process in processes.values() if process.phone is not None}
+    every_phone = connections & running.keys()
+    phones = {pid for pid in every_phone if fingerprint is None or running[pid] in {"", fingerprint}}
     own: set[int] = set()
     pid = own_pid
     while pid in processes and pid not in own:
@@ -792,7 +835,7 @@ def end_phone_connections(*, run: Runner, kill: Callable[[int, int], None], uid:
     def row(number: int, **extra: str) -> dict[str, Any]:
         return {"pid": number, "open_for": processes[number].elapsed, **extra}
 
-    report["others"] = [row(number) for number in sorted(connections - phones - own)]
+    report["others"] = [row(number) for number in sorted(connections - every_phone - own)]
     waiting = []
     for number in sorted(phones):
         if number in own:

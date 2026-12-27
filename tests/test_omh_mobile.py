@@ -7,7 +7,6 @@ on macOS, Linux and Windows CI.
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
 import tempfile
@@ -477,13 +476,9 @@ class MobileCliTests(_Homes):
             code, stdout, stderr = run_cli(
                 [*self.homes(), "--pretty", "mobile", "status", "--json"], output_json=False
             )
-            print_code, print_stdout, _ = run_cli(
-                [*self.homes(), "--pretty", "mobile", "session", "--print-command"], output_json=False
-            )
-        self.assertEqual((code, print_code), (0, 0), stderr)
-        for output in (stdout, print_stdout):
-            self.assertEqual(len(output.splitlines()), 1, output[:200])
-            json.loads(output)
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(len(stdout.splitlines()), 1, stdout[:200])
+        json.loads(stdout)
 
     def test_status_text_is_a_short_summary(self) -> None:
         run, read, which = self._quiet_host()
@@ -498,138 +493,6 @@ class MobileCliTests(_Homes):
         with self.assertRaises(json.JSONDecodeError):
             json.loads(stdout)
 
-    def test_print_command_without_tmux_is_the_tui_alone(self) -> None:
-        with mock.patch("shutil.which", return_value=None):
-            code, stdout, stderr = run_cli([*self.homes(), "mobile", "session", "--print-command"], output_json=False)
-        self.assertEqual(code, 0, stderr)
-        self.assertEqual(stderr, "")
-        self.assertEqual(
-            json.loads(stdout),
-            [sys.executable, "-P", "-m", "omh.cli", "--omh-home", self.omh_home, "--hermes-home", self.hermes_home],
-        )
-
-    def test_session_argv_with_tmux(self) -> None:
-        args = argparse.Namespace(omh_home=None, hermes_home=None, scope="project")
-        argv, in_tmux = mobile_command.mobile_session_argv(args, platform="linux", which=_tmux)
-        self.assertTrue(in_tmux)
-        self.assertEqual(
-            argv,
-            ["/usr/bin/tmux", "new-session", "-A", "-s", "omh-mobile",
-             sys.executable, "-P", "-m", "omh.cli", "--scope", "project",
-             ";", "set-option", "-t", "omh-mobile", "status", "off"],
-        )
-
-    def test_print_command_with_tmux_hides_the_status_line_of_this_session_only(self) -> None:
-        # The tmux this computer would use (tmux_path is None on Windows, so stand it in there too).
-        with mock.patch.object(mobile_command, "tmux_path", return_value="/usr/bin/tmux"):
-            code, stdout, stderr = run_cli([*self.homes(), "mobile", "session", "--print-command"], output_json=False)
-        self.assertEqual(code, 0, stderr)
-        argv = json.loads(stdout)
-        self.assertEqual(argv[:5], ["/usr/bin/tmux", "new-session", "-A", "-s", "omh-mobile"])
-        # The second tmux command targets the mobile session by name: never `-g`, never the server's other sessions.
-        self.assertEqual(argv[argv.index(";"):], [";", "set-option", "-t", "omh-mobile", "status", "off"])
-        self.assertNotIn("-g", argv)
-        self.assertEqual(argv.count(";"), 1)
-
-    def test_hermes_session_argv_with_tmux_passes_the_home_into_the_new_session(self) -> None:
-        which = {"tmux": "/usr/bin/tmux", "hermes": "/opt/hermes/bin/hermes"}.get
-        args = argparse.Namespace(omh_home=None, hermes_home="/h/profiles/en", scope=None)
-        argv, in_tmux, home = mobile_command.hermes_session_argv(args, platform="linux", which=which, environ={})
-        self.assertTrue(in_tmux)
-        self.assertEqual(home, "/h/profiles/en")
-        self.assertEqual(
-            argv,
-            ["/usr/bin/tmux", "new-session", "-A", "-s", "hermes-mobile", "-e", "HERMES_HOME=/h/profiles/en",
-             "/opt/hermes/bin/hermes", "--tui",
-             ";", "set-option", "-t", "hermes-mobile", "status", "off"],
-        )
-        # without --hermes-home, the HERMES_HOME of the command's environment; with neither, no -e at all
-        args.hermes_home = None
-        argv, _, home = mobile_command.hermes_session_argv(
-            args, platform="linux", which=which, environ={"HERMES_HOME": "/h/env"})
-        self.assertEqual((home, argv[5:7]), ("/h/env", ["-e", "HERMES_HOME=/h/env"]))
-        argv, _, home = mobile_command.hermes_session_argv(args, platform="linux", which=which, environ={})
-        self.assertIsNone(home)
-        self.assertNotIn("-e", argv)
-        self.assertEqual(argv[5:7], ["/opt/hermes/bin/hermes", "--tui"])
-
-    def test_hermes_session_argv_without_tmux_or_hermes(self) -> None:
-        args = argparse.Namespace(omh_home=None, hermes_home=None, scope=None)
-        hermes_only = {"hermes": "/opt/hermes/bin/hermes"}.get
-        self.assertEqual(
-            mobile_command.hermes_session_argv(args, platform="linux", which=hermes_only, environ={}),
-            (["/opt/hermes/bin/hermes", "--tui"], False, None),
-        )
-        self.assertIsNone(mobile_command.hermes_session_argv(args, platform="linux", which=_tmux, environ={}))
-
-    def test_hermes_session_without_hermes_says_so_and_exits_127(self) -> None:
-        with mock.patch("shutil.which", side_effect=_tmux), \
-                mock.patch.object(mobile_command.subprocess, "Popen") as popen:
-            code, stdout, stderr = run_cli([*self.homes(), "mobile", "session", "--hermes"], output_json=False)
-        self.assertEqual(code, 127)
-        self.assertEqual(stdout, "")
-        self.assertEqual(stderr.strip().splitlines(), [mobile_command.NO_HERMES_NOTE])
-        popen.assert_not_called()
-
-    def test_hermes_session_print_command_and_run(self) -> None:
-        # the tmux this computer would use (tmux_path is None on Windows, so stand it in there too)
-        with mock.patch.object(mobile_command, "tmux_path", return_value="/usr/bin/tmux"), \
-                mock.patch("shutil.which", side_effect={"hermes": "/opt/hermes/bin/hermes"}.get):
-            code, stdout, stderr = run_cli(
-                [*self.homes(), "mobile", "session", "--hermes", "--print-command"], output_json=False)
-        self.assertEqual(code, 0, stderr)
-        argv = json.loads(stdout)
-        self.assertEqual(argv[:7], ["/usr/bin/tmux", "new-session", "-A", "-s", "hermes-mobile", "-e",
-                                    f"HERMES_HOME={self.hermes_home}"])
-        self.assertEqual(argv[argv.index(";"):], [";", "set-option", "-t", "hermes-mobile", "status", "off"])
-        # without tmux: Hermes alone, the home in its environment, after the one-line note
-        child = mock.Mock()
-        child.wait.return_value = 4
-        with mock.patch("shutil.which", side_effect={"hermes": "/opt/hermes/bin/hermes"}.get), \
-                mock.patch.object(mobile_command.subprocess, "Popen", return_value=child) as popen:
-            code, _stdout, stderr = run_cli([*self.homes(), "mobile", "session", "--hermes"], output_json=False)
-        self.assertEqual(code, 4)
-        self.assertEqual(stderr.strip().splitlines(), [mobile_command.NO_TMUX_NOTE])
-        self.assertEqual(popen.call_args.args[0], ["/opt/hermes/bin/hermes", "--tui"])
-        self.assertEqual(popen.call_args.kwargs["env"]["HERMES_HOME"], self.hermes_home)
-
-    def test_session_argv_on_windows_skips_tmux(self) -> None:
-        args = argparse.Namespace(omh_home=None, hermes_home=None, scope=None)
-        argv, in_tmux = mobile_command.mobile_session_argv(args, platform="win32", which=_tmux)
-        self.assertFalse(in_tmux)
-        self.assertEqual(argv, [sys.executable, "-P", "-m", "omh.cli"])
-
-    def test_session_without_tmux_warns_once_and_runs_the_tui(self) -> None:
-        child = mock.Mock()
-        child.wait.return_value = 0
-        with mock.patch("shutil.which", return_value=None), \
-                mock.patch.object(mobile_command.subprocess, "Popen", return_value=child) as popen:
-            code, stdout, stderr = run_cli([*self.homes(), "mobile", "session"], output_json=False)
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr.strip().splitlines(), [mobile_command.NO_TMUX_NOTE])
-        popen.assert_called_once_with(
-            [sys.executable, "-P", "-m", "omh.cli", "--omh-home", self.omh_home, "--hermes-home", self.hermes_home]
-        )
-
-    def test_session_with_tmux_runs_tmux_and_returns_its_code(self) -> None:
-        child = mock.Mock()
-        child.wait.side_effect = [KeyboardInterrupt(), 3]
-        args = argparse.Namespace(omh_home=None, hermes_home=None, scope=None, print_command=False)
-        with mock.patch.object(mobile_command.sys, "platform", "linux"), \
-                mock.patch("shutil.which", side_effect=_tmux), \
-                mock.patch.object(mobile_command.subprocess, "Popen", return_value=child) as popen, \
-                mock.patch("sys.stderr") as stderr:
-            code = mobile_command.cmd_mobile_session(args)
-        self.assertEqual(code, 3)
-        self.assertEqual(popen.call_args.args[0][:5], ["/usr/bin/tmux", "new-session", "-A", "-s", "omh-mobile"])
-        stderr.write.assert_not_called()
-
-    def test_session_that_cannot_start_reports_and_fails(self) -> None:
-        with mock.patch("shutil.which", return_value=None), \
-                mock.patch.object(mobile_command.subprocess, "Popen", side_effect=OSError("no such file")):
-            code, _stdout, stderr = run_cli([*self.homes(), "mobile", "session"], output_json=False)
-        self.assertEqual(code, 1)
-        self.assertIn("could not start", stderr)
 
 
 class FastDispatchRegistrationTests(unittest.TestCase):

@@ -91,6 +91,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "usage" | "me
     { title: "sounds.title", alias: "sounds.titleAlias" },
     { title: "disk.setting", alias: "disk.settingAlias" },
     { title: "cpu.setting", alias: "cpu.settingAlias" },
+    { title: "phoneApp.title", alias: "phoneApp.alias", when: "local" },
     { title: "set.sidebar", alias: "set.sidebarAlias" },
     { title: "tasks.barSetting", alias: "tasks.barSettingAlias" },
     { title: "set.hoverCards", alias: "set.hoverCardsAlias" },
