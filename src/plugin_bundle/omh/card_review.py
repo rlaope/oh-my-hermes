@@ -95,8 +95,8 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
             if child["review"]:
                 asked.add(name := child["child_session_id"])
                 if node := child.get("dag"):
-                    # One file per attempt, up to the child's own.
-                    files = [report_name({"id": node["node"]}, {"report": n})
+                    # One file per attempt, up to the child's own; the first wrote to the one without a number.
+                    files = [report_name({"id": node["node"]}, {"report": n if n > 1 else None})
                              for n in range(1, node.get("attempt", 1) + 1)]
                     reports[name] = {str(session_dir(omh_home, segment) / node["run"] / file)
                                      for segment in conversations[0][0] for file in files}

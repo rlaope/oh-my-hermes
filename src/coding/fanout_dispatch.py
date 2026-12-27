@@ -62,7 +62,7 @@ from .fanout_capacity import (
     capacity_summary, codex_admission_source, read_capacity_fields,
 )
 from .fanout_artifacts import fanout_contract_digest
-from ..workflows.observation_journal import project_run_executor_session, read_observation_events
+from ..workflows.observation_journal import canonical_observation_event, project_run_executor_session, read_observation_events
 from .fanout_failure_diagnostics import build_failure_diagnostic
 from ..workflows.observation_journal import project_run_failure_diagnostic
 from ..system.paths import OmhPaths, find_project_root
@@ -3139,7 +3139,12 @@ def dispatch_fanout(
                 results[unit_id] = {
                     'unit_id': unit_id, 'run_ref': run_ref, 'owner': owner,
                     'status': 'dispatcher_failed', **_dispatch_status_ladder(), **projection}
-                if (worktree := _worktree_path(repo_root, unit_id)).is_dir():
+                # A folder can be the attempt's before; this one began in it only when the journal says so after that one.
+                before = prior_rows.get(unit_id, {}).get('attempt_id')
+                since = max((at for at, event in enumerate(events, 1) if before and event.get('attempt_id') == before), default=0)
+                began = {canonical_observation_event(str(event.get('event', ''))) for event in events[since:]}
+                if began & {'worktree_creation_observed', 'executor_dispatch_observed'} and (
+                        worktree := _worktree_path(repo_root, unit_id)).is_dir():
                     results[unit_id]['worktree_path'] = str(worktree)
         pending.clear()
     finally:
@@ -5156,14 +5161,14 @@ def _dispatch_unit(
     if executor_entries is None:  # A standalone repair invocation, not a batch worker.
         executor_entries = _dispatch_executor_entries(paths, [unit])
     executor_spec = executor_entries.get(owner)
+
+    def refused(status: str) -> dict[str, Any]:
+        return {"unit_id": unit_id, "run_ref": run_ref, "owner": owner, "status": status, **_dispatch_status_ladder()}
+
     binding_refusal = _user_executor_binding_refusal(unit, executor_spec)
     if binding_refusal:
         return {
-            "unit_id": unit_id,
-            "run_ref": run_ref,
-            "owner": owner,
-            "status": "user_executor_binding_refused",
-            **_dispatch_status_ladder(),
+            **refused("user_executor_binding_refused"),
             "reason": binding_refusal,
             "failure_kind": FAILURE_KIND_CAPABILITY_GATE,
         }
@@ -5198,11 +5203,7 @@ def _dispatch_unit(
         # instead. Recovery: re-prepare the unit with an explicit `model`
         # (or a role that resolves), then re-run dispatch for this unit.
         return {
-            "unit_id": unit_id,
-            "run_ref": run_ref,
-            "owner": owner,
-            "status": "model_choice_required",
-            **_dispatch_status_ladder(),
+            **refused("model_choice_required"),
             "reason": (
                 "the frozen route requires an explicit model choice; re-prepare the unit with a "
                 "declared model or resolvable role, then re-dispatch"
@@ -5210,11 +5211,7 @@ def _dispatch_unit(
         }
     if DISPATCH_COMMAND_TEMPLATES.get(owner) is None and executor_spec is None:
         return {
-            "unit_id": unit_id,
-            "run_ref": run_ref,
-            "owner": owner,
-            "status": "unsupported_for_local_dispatch",
-            **_dispatch_status_ladder(),
+            **refused("unsupported_for_local_dispatch"),
             "fallback": "use the unit handoff as a prepared prompt for this owner",
         }
     # The one place an observed signal vetoes a spawn instead of ranking one.
@@ -5228,12 +5225,8 @@ def _dispatch_unit(
         cooldown = spawn_cooldown(paths, owner)
         if cooldown is not None:
             return {
-                "unit_id": unit_id,
-                "run_ref": run_ref,
-                "owner": owner,
-                "status": str(cooldown["status"]),
+                **refused(str(cooldown["status"])),
                 "failure_kind": str(cooldown["failure_kind"]),
-                **_dispatch_status_ladder(),
                 "reason": str(cooldown["reason"]),
                 "cooldown": {
                     key: value
@@ -5278,13 +5271,9 @@ def _dispatch_unit(
             # result names the prerequisite that moved and the command that
             # confirms it, instead of only reporting that the owner was not ready.
             not_ready: dict[str, Any] = {
-                "unit_id": unit_id,
-                "run_ref": run_ref,
-                "owner": owner,
-                "status": "executor_not_ready",
+                **refused("executor_not_ready"),
                 "readiness_status": str(probe.get("status", "unknown")),
                 **readiness_observation,
-                **_dispatch_status_ladder(),
             }
             # The unit never spawned, so a live dispatch carries the failure
             # signal the exit mapper reads (#2029); a dry run keeps its exit code.
@@ -5455,13 +5444,9 @@ def _dispatch_unit(
     )
     if not child_environment.ready or (run_verification and not verification_environment.ready):
         return {
-            "unit_id": unit_id,
-            "run_ref": run_ref,
-            "owner": owner,
-            "status": "environment_not_ready",
+            **refused("environment_not_ready"),
             "child_environment_policy": child_environment.receipt,
             "verification_environment_policy": verification_environment.receipt,
-            **_dispatch_status_ladder(),
             "reason": "required child environment capabilities are missing or denied",
             # Refused before the spawn like a workspace blocker, so it carries
             # the same failure signal the exit mapper reads (#2029). A dry run
@@ -5539,15 +5524,11 @@ def _dispatch_unit(
         # is checked before any budget is claimed: building a fresh worktree
         # from base would discard the commits being repaired.
         return {
-            "unit_id": unit_id,
-            "run_ref": run_ref,
-            "owner": owner,
-            "status": "worktree_failed",
+            **refused("worktree_failed"),
             "attempt_id": attempt_id,
             "reason_code": REPAIR_WORKTREE_MISSING,
             "failure_kind": FAILURE_KIND_WORKSPACE_BLOCKED,
             "reason": f"the unit worktree no longer exists, so repair attempt {repair['attempt']} cannot continue it",
-            **_dispatch_status_ladder(),
         }
     # Claimed here, after the dry-run return and BEFORE either durable review
     # accounting or worktree creation. A ceiling refusal therefore leaves both
@@ -5556,11 +5537,7 @@ def _dispatch_unit(
     spawn_claimed = spawn_ledger is not None and spawn_ledger.claim()
     if spawn_ledger is not None and not spawn_claimed:
         return {
-            "unit_id": unit_id,
-            "run_ref": run_ref,
-            "owner": owner,
-            "status": SPAWN_CEILING_STATUS,
-            **_dispatch_status_ladder(),
+            **refused(SPAWN_CEILING_STATUS),
             "reason": (
                 f"run spawn ceiling of {spawn_ledger.ceiling} reached before this unit started; "
                 "re-dispatch the remaining units, or raise `run_spawn_ceiling` in the setup "
@@ -5588,14 +5565,10 @@ def _dispatch_unit(
                     f"{review_budget.path} cannot be used. Move it away and dispatch this unit again"),
             }[reservation.status]
             return {
-                "unit_id": unit_id,
-                "run_ref": run_ref,
-                "owner": owner,
-                "status": "review_dispatch_budget_exhausted",
+                **refused("review_dispatch_budget_exhausted"),
                 "reason_code": reason_code,
                 "reason": reason,
                 "review_dispatch_budget": reservation.as_dict(),
-                **_dispatch_status_ladder(),
             }
     child_env = child_environment.environment
     from .worktree_creator import ensure_fanout_unit_worktree
@@ -5694,17 +5667,13 @@ def _dispatch_unit(
     ))
     if not worktree_record.get("created") and not worktree_record.get('reused'):
         return {
-            "unit_id": unit_id,
-            "run_ref": run_ref,
-            "owner": owner,
-            "status": "worktree_failed",
+            **refused("worktree_failed"),
             "attempt_id": attempt_id,
             **({"failure_diagnostic": worktree_record["failure_diagnostic"]}
                if "failure_diagnostic" in worktree_record else {}),
             "refusal": str(worktree_record.get("refusal", "")),
             "reason": str(worktree_record.get("reason", "")),
             "failure_kind": FAILURE_KIND_WORKSPACE_BLOCKED,
-            **_dispatch_status_ladder(),
         }
     # From here to the end of the spawn, every path out -- a refusal or an
     # exception -- passes the `finally` below, which clears this unit's
@@ -5731,11 +5700,7 @@ def _dispatch_unit(
             scratch = _prepare_executor_scratch(worktree, attempt_id, prompt)
             if scratch is None:
                 return {
-                    "unit_id": unit_id,
-                    "run_ref": run_ref,
-                    "owner": owner,
-                    "status": "executor_file_transport_unavailable",
-                    **_dispatch_status_ladder(),
+                    **refused("executor_file_transport_unavailable"),
                     "reason": "this platform cannot give the executor prompt file a private, no-follow path",
                 }
             executor_scratch = scratch
@@ -5746,11 +5711,7 @@ def _dispatch_unit(
             argv = dispatch_argv()
         if executor_refusal:
             return {
-                "unit_id": unit_id,
-                "run_ref": run_ref,
-                "owner": owner,
-                "status": "executor_declaration_refused",
-                **_dispatch_status_ladder(),
+                **refused("executor_declaration_refused"),
                 "reason": executor_refusal.get("reason", ""),
                 "failure_kind": FAILURE_KIND_CAPABILITY_GATE,
             }
