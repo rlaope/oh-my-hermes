@@ -170,6 +170,27 @@ class SwitchTests(HandOverCase):
                 hand_over.switch(self.paths, False)
                 self.assertEqual(self.text(), FRESH)
 
+    def test_a_choice_saved_anywhere_hermes_reads_one_stays(self) -> None:
+        """The gateway exports a scalar at the root of config.yaml at its start; an administrator's folder lies over both files."""
+        name, managed = "HERMES_TOOL_PROGRESS_MODE", self.root / "managed"
+        managed.mkdir()
+        for own, files, kept in ((f"{name}: verbose\n", {}, ["tool_progress"]), (f"'{name}': new\n", {}, None), ("OTHER: verbose\n", {}, []),
+                                 (f"note: |\n  {name}: verbose\n", {}, []), ("", {self.root / ".op.env": f"{name}=verbose\n"}, ["tool_progress"]),
+                                 ("", {managed / ".env": f"{name}=verbose\n"}, ["tool_progress"]), ("", {managed / "config.yaml": f"{name}: all\n"}, ["tool_progress"]),
+                                 ("", {managed / "config.yaml": "display:\n  tool_progress: all\n"}, ["tool_progress"]),
+                                 ("", {managed / "config.yaml": "display: {interim_assistant_messages: true}\n"}, ["interim_assistant_messages", "tool_progress"])):
+            with self.subTest(own=own, files=files), mock.patch.dict(os.environ, {"HERMES_MANAGED_DIR": str(managed)}):
+                self.write(FRESH + own)
+                for path, text in files.items():
+                    path.write_text(text, encoding="utf-8")
+                hand_over.switch(self.paths, True)
+                said = sorted(key for key in hand_over._POSTED if config_scalar_text(self.text(), ("display", "platforms", "discord", key)) != "false")
+                self.assertEqual(said, sorted(hand_over._POSTED) if kept is None else kept)
+                hand_over.switch(self.paths, False)
+                self.assertEqual(self.text(), FRESH + own)
+                for path in files:
+                    path.unlink()
+
     def test_the_dotenv_reader_agrees_with_hermes_own(self) -> None:
         try:
             from dotenv.main import DotEnv

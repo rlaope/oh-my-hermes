@@ -20,6 +20,7 @@ from ..plugin_bundle.omh import card_contract
 from ..plugin_bundle.omh.buzz_diagnostics import _dotenv_keys
 from ..plugin_bundle.omh.delegation_provider import ROUTE_KEYS
 from ..plugin_bundle.omh.kanban_board_reader import hermes_root
+from ..plugin_bundle.omh.route_endpoint_guard import managed_config_layer
 from ..plugin_bundle.omh.runtime_paths import config_scalar_text, plugin_setting_text
 from ..runtime.state_store import read_state_result, update_state
 from . import config_adapter as adapter
@@ -206,10 +207,8 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
         if not any(_given(own, "delegation", key) for key in ROUTE_KEYS):
             leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who set anything of the helpers' route keeps it
     leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
-    by_environment = os.environ.get(_PROGRESS) or _PROGRESS in _dotenv_keys(home / ".env")
-    leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items()
-               if "display" in sections and _unset(own, "display", key) and not (key == "tool_progress" and by_environment)
-               for chat in chats if key != "tool_progress" or _unset(own, "display", "tool_progress_overrides", chat)}
+    leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items() for chat in chats
+               if "display" in sections and not _chosen(own, home, key, chat)}
 
     def edit(body: str) -> ConfigChange:
         lines = body.splitlines()
@@ -318,6 +317,18 @@ def _line(lines: list[str], path: str) -> int | None:
 def _unset(lines: list[str], *path: str) -> bool:
     """Whether the person left this key out for sure: OMH could write it there."""
     return adapter._insert_block_leaf(lines, path, "x") is not None
+
+
+def _chosen(own: list[str], home: Path, key: str, chat: str) -> bool:
+    """Whether a choice of `key` for `chat` is saved anywhere Hermes reads one: this config and the administrator's, and for `tool_progress`
+    its older list by chat and its variable, which the environment, an env file and a line at the root of either config can set."""
+    place, text, _ = managed_config_layer()
+    configs, places = [own, (text or "").splitlines()], [("display", key)]
+    if key == "tool_progress":
+        if os.environ.get(_PROGRESS) or any(_PROGRESS in _dotenv_keys(path) for path in (home / ".env", home / ".op.env", Path(place or home / "config.yaml").with_name(".env"))):
+            return True
+        places += [("display", "tool_progress_overrides", chat), (_PROGRESS,)]
+    return any(not _unset(lines, *path) for lines in configs for path in places)
 
 
 def _given(lines: list[str], section: str, key: str) -> bool:
