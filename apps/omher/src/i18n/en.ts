@@ -100,6 +100,7 @@ export const en = {
   "chat.noBotsHint": "Hermes has no bot yet. Connect one from the + menu at the top left.",
   "chat.pick": "Pick a bot",
   "chat.connecting": "Connecting to Hermes…",
+  "chat.stopFailed": "Could not stop: {error}",
 
   // sidebar (the Needs-you list above BOTS)
   "needs.more": "+{n} more",
