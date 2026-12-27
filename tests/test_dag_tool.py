@@ -2972,6 +2972,38 @@ class AutoResumeTests(unittest.TestCase):
         self.assertEqual((again["status"], again.get("reason")), ("refused", "child_resume_pending"), again)
         self.assertEqual(given_up["status"], "ok", given_up)
 
+    def test_the_helper_that_ended_last_answers_for_a_shared_report(self) -> None:
+        """Mutation: let the helper that started last answer: a continued one hides that the other cut the report short."""
+        moment = time.time()
+        for last, reason in (("error", "child_reported_failure"), ("completed", None)):
+            with self.subTest(last=last), homes() as home:
+                self.out(home, moment, probes=hermes_process(1000))
+                with patch_modules(hermes_process(1000)):
+                    start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 2)
+                    stop(home, "child-api", "error" if last == "completed" else "completed", now=moment + 10)
+                    start(home, "child-api", "sa-api", "Node api [dag:feat/api]", turn="", now=moment + 20)
+                    stop(home, "child-api", "error" if last == "completed" else "completed", now=moment + 30)
+                    stop(home, "child-b", last, now=moment + 40)
+                    handoff(home, "feat", "api", "half of it")
+                    with patch.object(dag_tool.time, "time", return_value=moment + 60):
+                        reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual(reply.get("reason"), reason, reply)
+
+    def test_a_clock_set_back_does_not_hide_a_continued_helper(self) -> None:
+        """Mutation: bind a numbered helper by its start: the step is accepted while it runs, or after it failed."""
+        moment = time.time()
+        with homes() as home:
+            self.out(home, moment, probes=hermes_process(1000))
+            with patch_modules(hermes_process(1000)):
+                stop(home, "child-api", now=moment + 10)
+                start(home, "child-api", "sa-api", "Node api [dag:feat/api]", turn="", now=moment - 60)
+                handoff(home, "feat", "api", "half of it")
+                with patch.object(dag_tool.time, "time", return_value=moment + 60):
+                    running = call(action="settle", run="feat", node="api", outcome="accepted")
+                    stop(home, "child-api", "error", now=moment - 30)
+                    failed = call(action="settle", run="feat", node="api", outcome="accepted")
+        self.assertEqual((running.get("reason"), failed.get("reason")), ("child_running", "child_reported_failure"))
+
     def test_a_restart_ended_child_hermes_will_resume_is_not_lost_or_offered_again(self) -> None:
         moment = time.time()
         with homes() as home:

@@ -1754,18 +1754,27 @@ def _runs(child: Mapping[str, Any]) -> bool:
 
 def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
     """The child that speaks for this attempt: one that still runs before one that ended, one nobody asked to stop
-    before one asked, one Hermes still means to resume before others asked, and of those the newest."""
+    before one asked, one Hermes still means to resume before others asked, and of those the newest. Of the ended
+    ones the last to end, for it left the report; a restart ended a lost one, unless a later process replaced it."""
     out = _number(attempt.get("handed_out_at")) or 0.0
     # A short park can end within the normal binding slack: its old child must not take the fresh attempt.
     slack = 0.0 if attempt.get("resume_handle") else BIND_SLACK_SECONDS
     # Nor must a child of an attempt the person stopped, however soon the resume came (`resume`).
     barred = attempt.get("not_children")
     barred = barred if isinstance(barred, list) else []
-    matched = [child for child in children if (_number(child.get("started_at")) or 0.0) >= out - slack
-               and child.get("subagent_id") not in barred
-               and (child.get("dag") or {}).get("attempt") in (None, attempt.get("n"))]
-    return max(reversed(matched), key=lambda child: _runs(child) and (
-        1 + ("waiting_resume" in child) if child.get("stop_asked_at") else 3), default=None)
+    # The number decides, not the clock, which can be set back. An attempt offered again after a restart keeps its number.
+    matched = [child for child in children if child.get("subagent_id") not in barred
+               and (number := (child.get("dag") or {}).get("attempt")) in (None, attempt.get("n"))
+               and (number and not child.get("lost") or (_number(child.get("started_at")) or 0.0) >= out - slack)]
+
+    def standing(child: Mapping[str, Any]) -> tuple[int, float]:
+        if _runs(child):
+            return (1 + ("waiting_resume" in child) if child.get("stop_asked_at") else 3), 0.0
+        if child.get("lost") and all(other.get("host") == child.get("host") for other in matched[matched.index(child):]):
+            return 0, float("inf")
+        return 0, _number((child.get("stop") or {}).get("observed_at")) or 0.0
+
+    return max(reversed(matched), key=standing, default=None)
 
 
 def stop_targets(attempt: Mapping[str, Any]) -> list[str]:
