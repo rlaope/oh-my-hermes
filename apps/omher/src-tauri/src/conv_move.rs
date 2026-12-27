@@ -1014,6 +1014,7 @@ cd -- '/srv/a'\"'\"'b c' || exit 1; claude --resume 0c649483-6cfb-4dc5-8299-a8c1
     /// scripts above really run, file and all; host `*@down` fails as `ssh` does instead.
     #[cfg(unix)]
     const FAKE: &str = r#"#!/bin/sh
+[ "$1" = --first-run ] && exit 0
 host=""; prev=""; for a in "$@"; do [ "$prev" = "--" ] && host="$a"; prev="$a"; done
 dir=$(dirname "$0")
 if [ "$1" = "-G" ]; then
@@ -1088,6 +1089,9 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec "$login" -c "$last"
         let root = dir.join("claude-here");
         let cwd = work.to_string_lossy().into_owned();
         put(&root, &crate::past_chats::claude_slug(&cwd), ID, &transcript(&cwd, "2.1.332", 50));
+        // macOS checks a program the first time it runs, which takes seconds while many wait for it. The app gives
+        // `ssh -G` five, and the person's own ssh was checked long ago: so is this one, before anything times it.
+        assert!(Command::new(&prog).arg("--first-run").status().unwrap().success());
         Rig { dir, prog, home, there, root }
     }
 

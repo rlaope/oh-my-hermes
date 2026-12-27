@@ -178,6 +178,13 @@ mod tests {
     /// A page that turned history on long after any clear a test makes (the clear time is process-wide).
     const ON: f64 = f64::MAX;
 
+    /// Held by a test that clears, and by one whose writes a clear in between would rightly refuse (one clear time for
+    /// the whole process, whatever the home).
+    fn one_clear() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        ONE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn home(tag: &str) -> PathBuf {
         let h = std::env::temp_dir().join(format!("omher-term-history-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&h);
@@ -242,6 +249,7 @@ mod tests {
 
     #[test]
     fn close_prune_and_clear_remove_only_terminal_files() {
+        let _one = one_clear();
         let h = home("prune");
         for k in ["s1", "s2", "panel-1", "panel-2"] {
             save(&h, k, "x", ON).unwrap();
@@ -260,6 +268,7 @@ mod tests {
 
     #[test]
     fn a_write_sent_before_history_was_turned_off_never_makes_the_file_again() {
+        let _one = one_clear();
         let h = home("off");
         let before = now_ms();
         save(&h, "s7", "kept", before).unwrap();
