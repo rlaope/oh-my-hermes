@@ -52,7 +52,7 @@ an unreadable prior run as "nothing happened" and re-dispatch everything.
 A plan decides eligibility, not outcome, and it deliberately does not reach
 into the repository: a unit whose earlier attempt left its worktree in place
 is still selected here, and still meets the dispatcher's existing
-`worktree_path_already_exists` refusal, which already names its own remedy.
+`worktree_path_already_exists` refusal, which sends the person to the work in it.
 Nothing in this module removes a worktree -- deleting an operator's directory
 is a much larger claim than deciding what is eligible to run.
 """
@@ -528,7 +528,9 @@ def _unit_resume_decision(
             action = "hold_input_stale"
         return _decision(unit_id, prior_state=prior_state, action=action,
             reason="parent decision " + state + "; original workspace must remain unchanged", row=row)
-    if not bool(row.get("replay_safe")) or row.get("status") == "cancelled_outcome_unknown":  # up to 1.0.12 it read safe
+    if row.get("status") == "cancelled_outcome_unknown":  # Up to 1.0.12 it was stored as safe.
+        row = {**row, **replay_safety(None)}
+    if not bool(row.get("replay_safe")):
         return _decision(
             unit_id,
             prior_state=prior_state,
@@ -736,9 +738,13 @@ def _failure_classification(entry: Mapping[str, Any], *, state: str = "") -> dic
 
 
 def never_started(entry: Mapping[str, Any]) -> bool:
-    """Whether a row says no process ran. Every row without an exit code comes from a path that returned before the
-    spawn, except the one the interrupt writes for a unit that was in flight and did not come back."""
-    return "exit_code" not in entry and entry.get("status") != "cancelled_outcome_unknown"
+    """Whether a row says no process ran: it has no exit code, and is not one that lost it.
+
+    Those are a unit still in flight when the batch stopped, and an attempt the dispatcher broke off in its worktree.
+    """
+    status = entry.get("status")
+    return "exit_code" not in entry and status != "cancelled_outcome_unknown" and not (
+        status in ("failed", "dispatcher_failed") and "worktree_path" in entry)
 
 
 def _entry_replay_safety(entry: Mapping[str, Any], *, succeeded: bool) -> dict[str, Any]:
