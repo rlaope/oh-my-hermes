@@ -1033,7 +1033,7 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
     newest = {child["subagent_id"]: child for child in sorted(children, key=lambda child: child["started_at"])}
     current = sorted(({**child} for child in newest.values()), key=lambda child: child["started_at"])
     unread = [child for child in current if child.get("delegation_id") and "waiting_resume" not in child and (
-        "dag" in child and "exit" not in child or was_continued(child) and not has_own_stop(child))]
+        not has_own_stop(child) or "dag" in child and "exit" not in child)]
     ids = sorted({child["delegation_id"] for child in unread})
     columns = {str(row[1]) for row in ids and read_rows(state_db, 'PRAGMA table_info("async_delegations")') or ()}
     result = f"CASE WHEN length(result_json) <= {RESULT_JSON_LIMIT} THEN result_json END" if "result_json" in columns else "NULL"
@@ -1053,8 +1053,9 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
         if has_own_stop(child):
             continue
         if (told or was_continued(child)) and entry.get("status") not in OPEN_DELEGATIONS:
-            seconds = _number(entry.get("duration_seconds")) or 0.0
-            child["stop"] = _call_end(entry, _number(completed) or (child.get("resumed_at") or child["started_at"]) + seconds)
+            seconds = _number(entry.get("duration_seconds"))
+            began = child.get("resumed_at") or child["started_at"]
+            child["stop"] = _call_end(entry, _number(completed) or (began + seconds if seconds else time.time()))
         elif state in OPEN_DELEGATIONS and state != "unknown":  # "not running" was said of one that waits for its turn
             child.pop("stop", None)
     return current

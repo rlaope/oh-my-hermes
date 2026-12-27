@@ -2236,6 +2236,30 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                         (lane,) = (node for node in graph["nodes"] if node["kind"] != "root")
                         self.assertEqual(lane["state"], state)
 
+    def test_each_helper_of_a_batch_shows_its_own_stored_end(self):
+        """Mutation: take the state of the batch for each of them: the one that finished shows as failed."""
+        from _delegation_state import PARENT, dispatched, homes, start
+
+        with homes() as home:
+            for column in ("input_tokens", "output_tokens", "cache_read_tokens", "actual_cost_usd", "estimated_cost_usd"):
+                home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")
+            for column in ("cost_status", "cost_source"):
+                home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column}")
+            home.session(PARENT, "main-model", started=NOW - 90)
+            for number in (0, 1):
+                home.session(f"child-{number}", "m1", parent=PARENT, started=NOW - 80)
+                start(home, f"child-{number}", f"sa-{number}", "Run the suite", now=NOW - 80)
+                home.usage(f"child-{number}", "m1", last_seen=NOW - 40)
+            dispatched(home, ["sa-0", "sa-1"], now=NOW - 79)
+            home.delegation("deleg-1", ["Run the suite", "Run the suite"])
+            home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+            results = [{"task_index": 0, "status": "completed", "exit_reason": "completed", "duration_seconds": 30.0},
+                       {"task_index": 1, "status": "stalled", "error": "no progress"}]
+            home.execute("UPDATE async_delegations SET state = 'stalled', dispatched_at = ?, result_json = ?",
+                         (NOW - 79, json.dumps({"results": results})))
+            payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=PARENT)
+        self.assertEqual({row["task_id"]: row["state"] for row in payload["rows"]}, {"child-0": "done", "child-1": "failed"})
+
     def test_a_child_that_waits_for_its_turn_is_not_done_because_no_live_one_was_found(self):
         """Mutation: take the moment somebody asked to stop it for its end."""
         from _delegation_state import PARENT, dispatched, homes, start
