@@ -1863,6 +1863,7 @@ export const zh: Record<Key, string> = {
   "card.submit": "提交",
   "card.atEnd": "时间到时，已选择或已输入完的回答会发送给机器人。",
   "card.notSaved": "有些回答尚未保存，只有按提交后才会发送给机器人。",
+  "card.savedSoFar": "已保存的回答：{answer}",
   "card.botGot": "机器人收到了 {n} 个回答中的 {given} 个",
   "card.lateOnly": "只会发送机器人没有收到或你更改过的回答。",
   "card.gotUnknown": "无法得知机器人已收到哪些回答。",

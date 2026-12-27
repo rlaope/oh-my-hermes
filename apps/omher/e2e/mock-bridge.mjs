@@ -3911,6 +3911,8 @@ const OPS = {
     return {};
   },
   "mock.calls": () => ({ calls: calls.map((c) => ({ ...c })) }),
+  // the open asks as the bridge would show them again, saved picks and revisions included
+  "mock.asked": (p) => ({ asks: [...asked.values()].filter((e) => e.bot === p.bot && pending.has(e.request_id)).map((e) => ({ ...e })) }),
   "mock.submits": () => ({ submits: submits.map((x) => ({ ...x })) }),
   "mock.emit": (p) => {
     if (!Array.isArray(p.events)) throw new OpError("bad_request", "events must be an array");

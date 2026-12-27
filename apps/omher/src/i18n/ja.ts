@@ -1863,6 +1863,7 @@ export const ja: Record<Key, string> = {
   "card.submit": "送信",
   "card.atEnd": "時間切れになると、選んだ回答と入力し終えた回答がボットに送られます。",
   "card.notSaved": "保存されていない回答があります。送信を押すとボットに送られます。",
+  "card.savedSoFar": "保存済みの回答: {answer}",
   "card.botGot": "ボットが受け取った回答: {n}件中{given}件",
   "card.lateOnly": "ボットが受け取っていない回答と、変更した回答だけが送られます。",
   "card.gotUnknown": "ボットがどの回答を受け取ったかは分かりません。",

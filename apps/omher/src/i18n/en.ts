@@ -1866,6 +1866,7 @@ export const en = {
   "card.submit": "Submit",
   "card.atEnd": "Answers you picked or finished typing go to the bot when time runs out.",
   "card.notSaved": "Some answers here are not saved. They go to the bot only when you press Submit.",
+  "card.savedSoFar": "Saved so far: {answer}",
   "card.botGot": "the bot got {given} of {n} answers",
   "card.lateOnly": "Only answers the bot did not get, or that you change, are sent.",
   "card.gotUnknown": "It is not known which answers the bot already got.",

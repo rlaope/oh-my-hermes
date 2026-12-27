@@ -287,19 +287,17 @@ export interface QuestionKeys {
 }
 
 /** The text field of an answer. Its text counts once the person leaves the field, not when another window comes to the
- *  front; a field that goes away with the text just typed (another chat, the phone's Back) was left too. */
-export function AnswerInput({ onText, onLeave, onBlur, ...rest }: Omit<ComponentProps<"input">, "onChange"> & { onText: (text: string) => void; onLeave: () => void }) {
+ *  front. `onGone` hears when it goes away (another chat, the phone's Back, a card drawn again) and when it is drawn. */
+export function AnswerInput({ onText, onLeave, onGone, onBlur, ...rest }: Omit<ComponentProps<"input">, "onChange"> & { onText: (text: string) => void; onLeave: () => void; onGone: (gone: boolean) => void }) {
   const typed = useRef(false);
-  const leave = () => {
-    if (!typed.current) return;
-    typed.current = false;
-    onLeave();
-  };
-  const last = useRef(leave);
+  const last = useRef(onGone);
   useEffect(() => {
-    last.current = leave;
+    last.current = onGone;
   });
-  useEffect(() => () => last.current(), []);
+  useEffect(() => {
+    last.current(false);
+    return () => last.current(true);
+  }, []);
   return (
     <input
       {...rest}
@@ -308,7 +306,10 @@ export function AnswerInput({ onText, onLeave, onBlur, ...rest }: Omit<Component
         onText(e.target.value);
       }}
       onBlur={(e) => {
-        if (document.activeElement !== e.currentTarget) leave();
+        if (typed.current && document.activeElement !== e.currentTarget) {
+          typed.current = false;
+          onLeave();
+        }
         onBlur?.(e);
       }}
     />
@@ -326,6 +327,7 @@ export function QuestionInput({
   disabled,
   onChange,
   onLeave = () => undefined,
+  onGone = () => undefined,
   index,
   onPickOne,
   onSubmitOther,
@@ -340,6 +342,7 @@ export function QuestionInput({
   onChange: (p: Pick, typing?: boolean) => void;
   /** The person left the text field, or it went away with text just typed. */
   onLeave?: () => void;
+  onGone?: (gone: boolean) => void;
   index: number;
   onPickOne?: (c: string) => void;
   onSubmitOther?: () => void;
@@ -381,6 +384,7 @@ export function QuestionInput({
         aria-label={t("card.answerN", { n: index + 1 })}
         onText={(other) => onChange({ chosen: [], other }, true)}
         onLeave={onLeave}
+        onGone={onGone}
       />
     );
   }
@@ -452,6 +456,7 @@ export function QuestionInput({
           aria-label={t("card.otherN", { n: index + 1 })}
           onText={(other) => onChange({ chosen: multi ? pick.chosen : [], other }, true)}
           onLeave={onLeave}
+        onGone={onGone}
           onBlur={() => {
             if (!pick.other.trim()) setOtherOpen(false);
           }}
@@ -529,6 +534,7 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
               disabled={busy}
               onChange={(p, typing) => s.draftClarify(item.request_id, { ...draft, picks: { ...picks, [q.qid]: p }, typing: typing ? q.qid : undefined }, bot)}
               onLeave={() => s.leaveClarify(item.request_id, q.qid, bot)}
+              onGone={(gone) => s.clarifyFieldGone(item.request_id, q.qid, bot, gone)}
             />
           </li>
         ))}
@@ -574,6 +580,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   const pick = draft.picks.q ?? EMPTY;
   const setPick = (p: Pick, typing?: boolean) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, q: p }, typing: typing ? "q" : undefined }, bot);
   const leavePick = () => s.leaveClarify(item.request_id, "q", bot);
+  const pickGone = (gone: boolean) => s.clarifyFieldGone(item.request_id, "q", bot, gone);
   const keys = useRef<QuestionKeys>(null);
   const ref = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -624,6 +631,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
           disabled={busy}
           onChange={setPick}
           onLeave={leavePick}
+          onGone={pickGone}
           onPickOne={(c) => void answer(c)}
           onSubmitOther={() => void answer(multi ? given ?? "" : pick.other)}
           flat
@@ -654,6 +662,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
               aria-label={t("card.yourAnswer")}
               onText={(other) => setPick({ chosen: [], other }, true)}
               onLeave={leavePick}
+          onGone={pickGone}
             />
             <button type="submit" className="card-btn soft" disabled={busy || !pick.other.trim()}>
               {t("card.answer")}
@@ -748,6 +757,7 @@ function TimedOut({ bot, item, detail }: { bot: string; item: ClarifyItem; detai
                   disabled={false}
                   onChange={(p, typing) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, [q.qid]: p }, typing: typing ? q.qid : undefined }, bot)}
                   onLeave={() => s.leaveClarify(item.request_id, q.qid, bot)}
+                  onGone={(gone) => s.clarifyFieldGone(item.request_id, q.qid, bot, gone)}
                 />
               </li>
             ))}
@@ -850,7 +860,12 @@ export function AtEnd({ item }: { item: ClarifyItem }) {
   const kept = item.saves === "timeout" && (item.questions ?? [item]).some((q) => !asksSecret(q.question));
   // what goes by itself is only what the bridge has: a pick that did not reach it is not promised
   const lost = !!item.unsaved?.length;
-  if (left === undefined && !kept) return null;
+  const q = (item.questions?.length ?? 0) > 1 ? item.questions! : [{ qid: "q", question: item.question, choices: item.choices, multi_select: item.multi }];
+  const other = q.flatMap((x) => {
+    const has = item.unsaved?.includes(x.qid) ? item.kept?.[x.qid]?.answer : null;
+    return has ? [{ qid: x.qid, text: `${x.question} → ${pickText(pickOf(has, choicesOf(x), multiPick(x)))}` }] : [];
+  });
+  if (left === undefined && !kept && !lost) return null;
   return (
     <div className="ask-end" data-testid="ask-end">
       {left !== undefined && (
@@ -858,8 +873,13 @@ export function AtEnd({ item }: { item: ClarifyItem }) {
           {t("secure.left", { time: clock(left) })}
         </span>
       )}
-      {left !== undefined && kept && " · "}
-      {kept && t(lost ? "card.notSaved" : "card.atEnd")}
+      {left !== undefined && (kept || lost) && " · "}
+      {(kept || lost) && t(lost ? "card.notSaved" : "card.atEnd")}
+      {other.map((o) => (
+        <div key={o.qid} data-testid="ask-saved">
+          {t("card.savedSoFar", { answer: o.text })}
+        </div>
+      ))}
     </div>
   );
 }

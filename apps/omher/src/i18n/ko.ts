@@ -1863,6 +1863,7 @@ export const ko: Record<Key, string> = {
   "card.submit": "보내기",
   "card.atEnd": "시간이 다 되면 고른 답과 다 쓴 답이 봇에게 전달돼요.",
   "card.notSaved": "저장되지 않은 답이 있어요. 보내기를 눌러야 봇에게 전달돼요.",
+  "card.savedSoFar": "지금 저장된 답: {answer}",
   "card.botGot": "봇이 받은 답: {n}개 중 {given}개",
   "card.lateOnly": "봇이 받지 못한 답이나 바꾼 답만 보내져요.",
   "card.gotUnknown": "봇이 어떤 답을 이미 받았는지는 알 수 없어요.",

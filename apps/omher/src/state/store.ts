@@ -398,6 +398,9 @@ export type ClarifyItem = {
   until?: number;
   /** Per question (draft key): the pick the bridge has, and its revision. The bridge's is the one that counts. */
   kept?: Record<string, { answer: string | null; rev: number }>;
+  /** Per question with a change made here that is still to be saved: the revision the person saw when they began it. A
+   *  newer answer of another page then always wins. */
+  from?: Record<string, number>;
   /** Questions whose pick on this page did not reach the bridge. It is not sent again by itself. */
   unsaved?: string[];
   /** Time ran out: the picks the bot got, by question id. Absent when that is not known. */
@@ -2064,7 +2067,7 @@ export type Action =
   | { type: "secure.settled"; bot: string; request_id: string; outcome: NonNullable<SecureItem["outcome"]> }
   | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers }
   | { type: "clarify.late"; bot: string; request_id: string }
-  | { type: "clarify.kept"; bot: string; request_id: string; key: string; answer: string | null; rev: number; refused?: boolean }
+  | { type: "clarify.kept"; bot: string; request_id: string; key: string; answer: string | null; rev: number; mine?: { sent: string | null; saved: boolean } }
   | { type: "clarify.unsaved"; bot: string; request_id: string; key: string }
   | { type: "clarify.sending"; bot: string; request_id: string; on: boolean }
   | { type: "clarify.draft"; bot: string; request_id: string; draft: ClarifyDraft }
@@ -2247,29 +2250,37 @@ const askQuestions = (it: Pick<ClarifyItem, "question" | "choices" | "multi" | "
 type AskQ = ReturnType<typeof askQuestions>[number];
 const answerIn = (d: ClarifyDraft | undefined, q: AskQ) => answerOf(d?.picks[q.key] ?? { chosen: [], other: "" }, q.multi);
 
+/** What was typed stays in its field when another page's answer counts; a pick gives way to it. */
+const typedIn = (d: ClarifyDraft | undefined, key: string) => (d?.picks[key]?.other ?? "") !== "";
+
 /** The bridge's picks (an ask shown again) laid over this page's. The bridge's count, also one taken back. This page's
  *  stays only where the person changed it here, it has not reached the bridge, and nobody changed it elsewhere since. */
-function keptPicks(ev: Extract<BridgeEvent, { event: "clarify.request" }>, was: ClarifyItem | undefined): Pick<ClarifyItem, "draft" | "kept" | "unsaved"> {
+function keptPicks(ev: Extract<BridgeEvent, { event: "clarify.request" }>, was: ClarifyItem | undefined): Pick<ClarifyItem, "draft" | "kept" | "unsaved" | "from"> {
   const qs = (ev.questions?.length ?? 0) > 1 ? ev.questions : undefined;
   const mine = was?.draft;
   const picks = { ...mine?.picks };
   const kept: NonNullable<ClarifyItem["kept"]> = {};
   const unsaved: string[] = [];
+  const from: NonNullable<ClarifyItem["from"]> = {};
   for (const q of askQuestions({ question: ev.question, choices: ev.choices, multi: ev.multi_select, questions: qs, qid: ev.qid })) {
     if (q.id === undefined) continue;
     const answer = ev.answers?.[q.id] ?? null;
     const before = was?.kept?.[q.key]?.answer ?? null;
     kept[q.key] = { answer, rev: ev.revs?.[q.id] ?? 0 };
     const here = answerIn(mine, q);
-    if (mine?.typing === q.key || asksSecret(q.question)) continue;
+    if (asksSecret(q.question) || (here === answer && mine?.typing !== q.key)) continue;
     // a lower count: the bridge started again or forgot its picks, and nobody took this one back
-    const forgot = kept[q.key].rev < (was?.kept?.[q.key]?.rev ?? 0);
-    if (here !== null && here !== answer && forgot) unsaved.push(q.key);
-    else if (here !== before && here !== answer && answer === before) unsaved.push(q.key);
-    else if (here !== answer) picks[q.key] = pickOf(answer, q.choices, q.multi);
+    const known = was?.kept?.[q.key]?.rev ?? 0;
+    const same = kept[q.key].rev === known && answer === before;
+    const began = was?.from?.[q.key];
+    // counts start again with the bridge, so an older one could match by chance: -1 never does
+    if (began !== undefined && (same || mine?.typing === q.key)) from[q.key] = same ? began : -1;
+    else if (here !== null && kept[q.key].rev < known) unsaved.push(q.key);
+    else if (here !== before && (answer === before || typedIn(mine, q.key))) unsaved.push(q.key);
+    else picks[q.key] = pickOf(answer, q.choices, q.multi);
   }
   const draft = Object.keys(picks).length ? { ...mine, picks, done: mine?.done ?? Object.keys(picks) } : mine;
-  return { ...(draft ? { draft } : {}), kept, unsaved };
+  return { ...(draft ? { draft } : {}), kept, unsaved, from };
 }
 
 /** Hermes compares delivered interim text without regard to whitespace. */
@@ -3289,28 +3300,46 @@ function reduceAction(state: AppState, a: Action): AppState {
       return touchChat(state, a.bot, (c) =>
         withItems(
           c,
-          c.items.map((i) => (i.kind === "clarify" && i.request_id === a.request_id && i.answer === undefined ? { ...i, draft: a.draft } : i)),
+          c.items.map((i) => {
+            if (i.kind !== "clarify" || i.request_id !== a.request_id || i.answer !== undefined) return i;
+            const from = { ...i.from };
+            for (const { key, ...q } of askQuestions(i)) {
+              const began = answerIn(a.draft, { key, ...q }) !== answerIn(i.draft, { key, ...q }) || (a.draft.typing === key && i.draft?.typing !== key);
+              if (began) from[key] ??= i.kept?.[key]?.rev ?? 0;
+            }
+            return { ...i, draft: a.draft, from };
+          }),
         ),
       );
     case "clarify.kept":
       return touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => {
-        const was = i.kind === "clarify" && i.request_id === a.request_id ? i.kept?.[a.key] : undefined;
-        if (i.kind !== "clarify" || i.request_id !== a.request_id || a.rev < (was?.rev ?? 0)) return i;
+        if (i.kind !== "clarify" || i.request_id !== a.request_id) return i;
         const q = askQuestions(i).find((x) => x.key === a.key);
-        if (!q) return i;
+        const was = i.kept?.[a.key];
+        if (!q || (!a.mine && a.rev < (was?.rev ?? 0))) return i;
+        const now = was && a.rev < was.rev ? was : { answer: a.answer, rev: a.rev }; // another page was faster than this reply
         const here = answerIn(i.draft, q);
-        // a pick the person made here and that is on its way stays: its own save says how it went
-        const stays = i.draft?.typing === a.key || (here !== (was?.answer ?? null) && !a.refused && !i.unsaved?.includes(a.key));
+        const typing = i.draft?.typing === a.key;
+        const { [a.key]: began, ...from } = i.from ?? {};
+        // still to be saved: a change made here that this news is not about
+        const waits = a.mine ? typing || here !== a.mine.sent : began !== undefined;
+        const lost = !waits && here !== now.answer && typedIn(i.draft, a.key) && (a.mine ? !a.mine.saved : !!i.unsaved?.includes(a.key));
+        const others = i.unsaved?.filter((k) => k !== a.key) ?? [];
         return {
           ...i,
-          kept: { ...i.kept, [a.key]: { answer: a.answer, rev: a.rev } },
-          unsaved: i.unsaved?.filter((k) => k !== a.key),
-          ...(stays || here === a.answer ? {} : { draft: { ...i.draft, done: i.draft?.done ?? [], picks: { ...i.draft?.picks, [a.key]: pickOf(a.answer, q.choices, q.multi) } } }),
+          kept: { ...i.kept, [a.key]: now },
+          from: waits ? { ...from, [a.key]: a.mine?.saved ? a.rev : (began ?? now.rev) } : from,
+          unsaved: lost ? [...others, a.key] : others,
+          ...(waits || lost || here === now.answer ? {} : { draft: { ...i.draft, done: i.draft?.done ?? [], picks: { ...i.draft?.picks, [a.key]: pickOf(now.answer, q.choices, q.multi) } } }),
         };
       })));
     case "clarify.unsaved":
       return touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) =>
-        i.kind === "clarify" && i.request_id === a.request_id && !i.unsaved?.includes(a.key) ? { ...i, unsaved: [...(i.unsaved ?? []), a.key] } : i)));
+        {
+          if (i.kind !== "clarify" || i.request_id !== a.request_id || i.answer !== undefined) return i;
+          const { [a.key]: _, ...from } = i.from ?? {};
+          return { ...i, from, draft: i.draft && { ...i.draft, typing: i.draft.typing === a.key ? undefined : i.draft.typing }, unsaved: i.unsaved?.includes(a.key) ? i.unsaved : [...(i.unsaved ?? []), a.key] };
+        })));
     case "clarify.late":
       return touchChat(state, a.bot, (c) =>
         withItems(c, c.items.map((i) => (i.kind === "clarify" && i.request_id === a.request_id ? { ...i, late: true } : i))));
@@ -4212,6 +4241,9 @@ export interface Actions {
   draftClarify(requestId: string, draft: ClarifyDraft, bot: string): void;
   /** The person left the text field of question `key`, or it went away: what stands there now counts as an answer. */
   leaveClarify(requestId: string, key: string, bot: string): void;
+  /** The text field of question `key` went away (`true`) or was drawn (`false`). Drawn again at once, or gone with the
+   *  card (the link is down, the chat is read again): the person did not leave it, and its text is not sent. */
+  clarifyFieldGone(requestId: string, key: string, bot: string, gone: boolean): void;
   /** Sends the picks of a question whose time ran out as an ordinary message of its chat, once, on the person's press. */
   answerLate(requestId: string, bot: string): Promise<void>;
   loadElsewhere(bot?: string): Promise<void>;
@@ -5281,6 +5313,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const openAsk = (b: string, requestId: string) =>
     state.chats[b]?.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === requestId);
   const saveOut = new Set<string>();
+  const goneTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Hands one pick to the bridge with the revision this page knows. Another page's newer one comes back instead. */
   const putPick = async (b: string, requestId: string, id: string) => {
     const key = `${b}\u0000${requestId}\u0000${id}`;
@@ -5291,13 +5324,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       for (;;) {
         const it = openAsk(b, requestId);
         at = it && askQuestions(it).find((q) => q.id === id);
-        if (!it || !at || it.sending || it.answer !== undefined || it.expired || it.draft?.typing === at.key) return;
+        const rev = at && it?.from?.[at.key];
+        if (!it || !at || rev === undefined || it.sending || it.answer !== undefined || it.expired || it.draft?.typing === at.key) return;
         const answer = answerIn(it.draft, at);
         const known = it.kept?.[at.key];
-        if (answer === (known?.answer ?? null)) return;
-        const r = await bridge.request("clarify.save", { ...chatTarget(b, botNames(state)), request_id: requestId, question_id: id, answer, rev: known?.rev ?? 0 },
+        const told = { type: "clarify.kept", bot: b, request_id: requestId, key: at.key } as const;
+        if (answer === (known?.answer ?? null)) return void dispatch({ ...told, answer, rev: known?.rev ?? 0, mine: { sent: answer, saved: true } });
+        const r = await bridge.request("clarify.save", { ...chatTarget(b, botNames(state)), request_id: requestId, question_id: id, answer, rev },
           { immediate: true, timeoutMs: 15_000 });
-        dispatch({ type: "clarify.kept", bot: b, request_id: requestId, key: at.key, answer: r.saved ? answer : r.answer ?? null, rev: r.rev, refused: !r.saved });
+        dispatch({ ...told, answer: r.saved ? answer : r.answer ?? null, rev: r.rev, mine: { sent: answer, saved: r.saved } });
         if (!r.saved) return;
       }
     } catch {
@@ -6469,6 +6504,25 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (it?.draft?.typing !== key) return;
       dispatch({ type: "clarify.draft", bot, request_id: requestId, draft: { ...it.draft, typing: undefined } });
       savePicks(bot, requestId, it.draft);
+    },
+    clarifyFieldGone(requestId, key, bot, gone) {
+      const id = `${bot}\u0000${requestId}\u0000${key}`;
+      const it = openAsk(bot, requestId);
+      const again = goneTimers.has(id);
+      clearTimeout(goneTimers.get(id));
+      goneTimers.delete(id);
+      if (it?.draft?.typing !== key) return;
+      const isOpen = () => {
+        const now = openAsk(bot, requestId);
+        return !!now && state.conn === "open" && askOpen(state.chats[bot]?.items ?? [], now);
+      };
+      if (gone && isOpen())
+        goneTimers.set(id, setTimeout(() => {
+          goneTimers.delete(id);
+          if (isOpen()) actions.leaveClarify(requestId, key, bot);
+          else dispatch({ type: "clarify.unsaved", bot, request_id: requestId, key });
+        }, SAVE_PICK_MS / 2));
+      else if (gone || again) dispatch({ type: "clarify.unsaved", bot, request_id: requestId, key });
     },
     loadElsewhere,    loadRoutines,
     loadAutomations,

@@ -10974,7 +10974,7 @@ class SavedAnswersAreRule123(unittest.TestCase):
                       "the bridge refuses to keep it (`asks_secret`, the page's own word list)",
                       "Picks leave the bridge's memory with their ask",
                       "an older one is refused and answered with the newer pick", "a page sends only what the person changes there",
-                      "Text counts once the person has left its field", "of at most 16,000 characters (`PHONE_PICK_MAX`)"):
+                      "Text counts once the person has left its field; a field that is only drawn again", "of at most 16,000 characters (`PHONE_PICK_MAX`)"):
             self.assertIn(words, text)
 
     def test_only_the_lock_helper_sends_a_pick_and_nothing_stores_one(self) -> None:

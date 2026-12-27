@@ -256,13 +256,13 @@ function NeedCard({ ask, bot, now, onError }: { ask: NeedAsk; bot: Bot; now: num
             }
             return (
               <li key={q.qid} className="nd-open" data-testid="needs-open">
-                <Line q={q} index={i} pick={draft.picks[q.qid] ?? EMPTY} busy={busy} keys={keys} onPick={(p, typing) => save({ ...draft, picks: { ...draft.picks, [q.qid]: p } }, typing ? q.qid : undefined)} onLeave={() => s.leaveClarify(item.request_id, q.qid, key)} onAnswer={(p) => answerStep(q, p)} />
+                <Line q={q} index={i} pick={draft.picks[q.qid] ?? EMPTY} busy={busy} keys={keys} onPick={(p, typing) => save({ ...draft, picks: { ...draft.picks, [q.qid]: p } }, typing ? q.qid : undefined)} onLeave={() => s.leaveClarify(item.request_id, q.qid, key)} onGone={(gone) => s.clarifyFieldGone(item.request_id, q.qid, key, gone)} onAnswer={(p) => answerStep(q, p)} />
               </li>
             );
           })}
         </ol>
       ) : (
-        <Line q={qs[0]} index={0} pick={draft.picks.q ?? EMPTY} busy={busy} keys={keys} onPick={(p, typing) => save({ ...draft, picks: { ...draft.picks, q: p } }, typing ? "q" : undefined)} onLeave={() => s.leaveClarify(item.request_id, "q", key)} onAnswer={answerOne} />
+        <Line q={qs[0]} index={0} pick={draft.picks.q ?? EMPTY} busy={busy} keys={keys} onPick={(p, typing) => save({ ...draft, picks: { ...draft.picks, q: p } }, typing ? "q" : undefined)} onLeave={() => s.leaveClarify(item.request_id, "q", key)} onGone={(gone) => s.clarifyFieldGone(item.request_id, "q", key, gone)} onAnswer={answerOne} />
       )}
       {(several || err) && (
         <div className="nd-acts">
@@ -294,6 +294,7 @@ function Line({
   keys,
   onPick,
   onLeave,
+  onGone,
   onAnswer,
 }: {
   q: ClarifyQuestion;
@@ -303,6 +304,7 @@ function Line({
   keys: React.RefObject<QuestionKeys | null>;
   onPick: (p: ClarifyPick, typing?: boolean) => void;
   onLeave: () => void;
+  onGone: (gone: boolean) => void;
   onAnswer: (p: ClarifyPick) => void;
 }) {
   const choices = q.choices?.filter((c) => c.trim()) ?? [];
@@ -324,6 +326,7 @@ function Line({
             disabled={busy}
             onChange={onPick}
             onLeave={onLeave}
+            onGone={onGone}
             onPickOne={(c) => onAnswer({ chosen: [c], other: "" })}
             onSubmitOther={() => given !== null && onAnswer(multi ? pick : { chosen: [], other: pick.other })}
             flat
@@ -358,6 +361,7 @@ function Line({
               onPick({ chosen: [], other }, true);
             }}
             onLeave={onLeave}
+            onGone={onGone}
           />
           <button type="submit" className="card-btn soft" disabled={busy || !text.trim()}>
             {t("card.answer")}

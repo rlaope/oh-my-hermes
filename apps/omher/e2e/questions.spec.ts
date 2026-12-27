@@ -161,6 +161,59 @@ test("the end passed while the link was down: Answer anyway is there, and it say
   await expect(timeline.getByTestId("card-late-form")).toContainText("It is not known which answers the bot already got.");
 });
 
+for (const how of ["the link drops", "the bot list and the chat are read again"])
+  test(`two pages: half-typed text never replaces the other page's newer answer when ${how}`, async ({ browser }) => {
+    const a = await browser.newPage(), b = await browser.newPage();
+    const link: { sent: any[]; close: (() => void)[] } = { sent: [], close: [] };
+    await a.routeWebSocket(`ws://127.0.0.1:${MOCK}/**`, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((m) => {
+        link.sent.push(JSON.parse(String(m)));
+        server.send(m);
+      });
+      link.close.push(() => void ws.close());
+    });
+    const saves = () => link.sent.filter((m) => m.op === "clarify.save").map((m) => [m.answer, m.rev]);
+    await a.goto("/");
+    await expect(a.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+    await mock("mock.ask", { bot: "kami", kind: "interview" });
+    const card = (p: Page) => p.getByTestId("timeline").getByTestId("card-interview");
+    const field = (p: Page) => card(p).locator("input.card-in").last();
+    await field(a).click();
+    await a.keyboard.type("old words from A");
+    await b.goto("/");
+    await field(b).fill("newer words from B");
+    await b.keyboard.press("Tab");
+    await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save").length).toBe(1);
+    const opened = link.sent.filter((m) => m.op === "chat.open").length;
+    if (how === "the link drops") link.close.forEach((f) => f());
+    else {
+      const ask = (await mock("mock.asked", { bot: "kami" })).asks.at(-1);
+      await mock("mock.emit", { events: [{ event: "bots.update", bots: (await mock("bots.list")).bots }, ask] });
+      await a.waitForTimeout(1500);
+      await field(a).evaluate((e: HTMLElement) => e.blur());
+    }
+    if (how === "the link drops") {
+      await expect.poll(() => link.sent.filter((m) => m.op === "chat.open").length, { timeout: 20_000 }).toBeGreaterThan(opened);
+      await expect(card(a)).toBeVisible();
+      await a.waitForTimeout(1500);
+      expect(saves()).toEqual([]); // the field was drawn again; the person did not leave it
+    }
+    await a.waitForTimeout(800);
+    await expect(field(b)).toHaveValue("newer words from B");
+    await expect(card(a)).toContainText("Some answers here are not saved.");
+    await expect(card(a).getByTestId("ask-saved")).toHaveText("Saved so far: Anything to leave out? → newer words from B");
+    await expect(field(a)).toHaveValue("old words from A");
+    if (process.env.QUESTION_SHOTS) await a.screenshot({ path: `${process.env.QUESTION_SHOTS}/two-pages-text.png` });
+    // changed again with the other answer in view: now it counts
+    await field(a).fill("last words from A");
+    await a.keyboard.press("Tab");
+    await expect(field(b)).toHaveValue("last words from A");
+    await expect(card(a)).not.toContainText("not saved");
+    await a.close();
+    await b.close();
+  });
+
 test("half-typed text is not sent when time runs out: the field opens again with it, and only new answers go", async ({ page }) => {
   const sent: any[] = [];
   page.on("websocket", (ws) => ws.on("framesent", (f) => {

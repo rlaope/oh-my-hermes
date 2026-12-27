@@ -287,6 +287,52 @@ describe("picks of an open question", () => {
     expect(calls.map((c) => c.params.answer)).toEqual(["the beta"]);
   });
 
+  it("typed on an older view never replace a newer answer: the text stays, not saved, until it is changed again", async () => {
+    const k = keeper();
+    const { store, emit, calls, card } = await open(k.answer);
+    emit({ ...ASK, ...saves } as BridgeEvent);
+    const type = (other: string) => store.actions.draftClarify("srq-1", { picks: { ...card().draft?.picks, q1: pick([], other) }, done: [], typing: "q1" }, "kami");
+    type("old words");
+    Object.assign(k.of("q1"), { answer: "newer words", rev: 1 });
+    emit({ event: "clarify.saved", ...to, question_id: "q1", answer: "newer words", rev: 1 });
+    type("old words, and more"); // begun before the other answer
+    store.actions.leaveClarify("srq-1", "q1", "kami");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls.map((c) => [c.params.answer, c.params.rev])).toEqual([["old words, and more", 0]]);
+    expect(k.of("q1").answer).toBe("newer words");
+    expect([card().draft!.picks.q1.other, card().unsaved, card().kept!.q1.answer]).toEqual(["old words, and more", ["q1"], "newer words"]);
+    type("my last word"); // begun with the other answer in view
+    store.actions.leaveClarify("srq-1", "q1", "kami");
+    await vi.advanceTimersByTimeAsync(500);
+    expect([k.of("q1").answer, card().unsaved]).toEqual(["my last word", []]);
+  });
+
+  it("just made give way to a newer one that comes before they are saved", async () => {
+    const k = keeper();
+    const { store, emit, card } = await open(k.answer);
+    emit({ ...ASK, ...saves } as BridgeEvent);
+    store.actions.draftClarify("srq-1", { picks: { q0: pick(["Users"]) }, done: [] }, "kami");
+    Object.assign(k.of("q0"), { answer: "Team", rev: 1 });
+    emit({ event: "clarify.saved", ...to, question_id: "q0", answer: "Team", rev: 1 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect([k.of("q0").answer, card().draft!.picks.q0]).toEqual(["Team", pick(["Team"])]);
+  });
+
+  it("of a field that is only drawn again are not sent; of one the person left they are", async () => {
+    const { store, emit, calls, card } = await open(keeper().answer);
+    emit({ ...ASK, ...saves } as BridgeEvent);
+    const type = (other: string) => store.actions.draftClarify("srq-1", { picks: { q1: pick([], other) }, done: [], typing: "q1" }, "kami");
+    type("the beta");
+    store.actions.clarifyFieldGone("srq-1", "q1", "kami", true);
+    store.actions.clarifyFieldGone("srq-1", "q1", "kami", false);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect([calls, card().unsaved, card().draft!.typing]).toEqual([[], ["q1"], undefined]);
+    type("the beta notes");
+    store.actions.clarifyFieldGone("srq-1", "q1", "kami", true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls.map((c) => c.params.answer)).toEqual(["the beta notes"]);
+  });
+
   it("typed text is saved only once the person left its field", async () => {
     const { store, emit, calls, card } = await open(keeper().answer);
     emit({ ...ASK, ...saves } as BridgeEvent);

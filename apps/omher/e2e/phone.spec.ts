@@ -279,6 +279,37 @@ test("the phone's Back leaves an answer's text field: its text is kept, and the 
   await page.context().close();
 });
 
+for (const how of ["the link drops", "the person goes Back"])
+  test(`half-typed text on a phone does not replace the computer's newer answer when ${how}`, async ({ browser }) => {
+    const links: (() => void)[] = [];
+    const page = await open(browser);
+    await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+      ws.connectToServer();
+      links.push(() => void ws.close());
+    });
+    await page.reload();
+    await mock("mock.ask", { bot: "kami", kind: "interview" });
+    await page.getByTestId("phone-bot-kami").tap();
+    const card = page.locator(".thread").getByTestId("card-interview");
+    const field = card.locator("input.card-in").last();
+    await field.tap();
+    await page.keyboard.type("old words");
+    const ask = (await mock("mock.asked", { bot: "kami" })).asks.at(-1);
+    expect(await mock("clarify.save", { bot: "kami", request_id: ask.request_id, question_id: "q3", answer: "newer words", rev: 0 })).toEqual({ saved: true, rev: 1 });
+    const opened = (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.open").length;
+    if (how === "the link drops") {
+      links.forEach((f) => f());
+      await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.open").length, { timeout: 20_000 }).toBeGreaterThan(opened);
+    } else await page.goBack();
+    await page.waitForTimeout(2000);
+    expect((await mock("mock.asked", { bot: "kami" })).asks.at(-1).answers).toEqual({ q3: "newer words" });
+    if (how !== "the link drops") await page.getByTestId("phone-bot-kami").tap();
+    await expect(card.getByTestId("ask-saved")).toHaveText("Saved so far: Anything to leave out? → newer words", { timeout: 20_000 });
+    await expect(field).toHaveValue("old words");
+    await shot(page, "question-two-pages-mock");
+    await page.context().close();
+  });
+
 test("a pick the bridge refuses from a phone is said to be not saved", async ({ browser }) => {
   const page = await open(browser, { slow: [], refuse: { "clarify.save": { ok: false, error: { code: "forbidden", message: "clarify.save is not available from a phone" } } } });
   page.late.letGo();
