@@ -5395,8 +5395,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       const before = new Set(state.bots.map((b) => b.name));
       const was = new Map(state.bots.map((b) => [b.name, b.status]));
-      const firstBots = !state.botsRead;
       const r = await bridge.request("bots.list", {});
+      const firstBots = !state.botsRead;
       dispatch({ type: "bots", bots: r.bots });
       const saved = firstBots && !opts.startAtHome ? opts.resume?.() : null;
       const back = saved ? forBots(saved, r.bots.map((b) => b.name)) : null;
@@ -5451,20 +5451,24 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       state.bots.find((b) => b.is_default)?.name ??
       state.bots[0]?.name;
     if (!next) return null;
-    return { bot: next, job: selectBot(next, state.ui.view !== "chat", firstBots) };
+    return {
+      bot: next,
+      job: selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard),
+    };
   }
 
   /** After a reconnect: events were missed, so re-read the lists and every loaded chat, and ask the bots outside
    *  the list again for the prompts that may have arrived meanwhile. */
   const resync = async () => {
     for (const k of Object.keys(modelsLoadedAt)) delete modelsLoadedAt[k];
-    const firstBots = !state.botsRead;
-    if (!state.hello) {
-      void bridge.request("hello", {}).then((hello) => dispatch({ type: "hello", hello }), () => {});
-    }
+    const helloJob = !state.hello
+      ? bridge.request("hello", {}).then((hello) => dispatch({ type: "hello", hello }), () => {})
+      : null;
+    let firstBots = false;
     let back: ReturnType<typeof forBots> | null = null;
     try {
       const r = await bridge.request("bots.list", {});
+      firstBots = !state.botsRead;
       dispatch({ type: "bots", bots: r.bots });
       const saved = firstBots && !opts.startAtHome ? opts.resume?.() : null;
       back = saved ? forBots(saved, r.bots.map((b) => b.name)) : null;
@@ -5475,19 +5479,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const picked = selectMissingBot(firstBots, back?.bot ?? null);
     const names = new Set(state.bots.map((b) => b.name));
     const loaded = Object.entries(state.chats).filter(([n, c]) => c.loaded && names.has(n)).map(([n]) => n);
+    const firstSidebarOpens = firstBots
+      ? selectSidebarBots(state)
+          .filter((b) => b.name !== picked?.bot && online(b) && !state.chats[b.name]?.loaded)
+          .map((b) => b.name)
+      : [];
     const threaded = new Set(Object.keys(state.threads).filter((n) => names.has(n)));
     for (const b of selectSidebarBots(state)) {
       if (online(b) || b.name === state.selectedBot) threaded.add(b.name);
     }
     if (state.selectedBot && names.has(state.selectedBot)) threaded.add(state.selectedBot);
-    if (picked && !state.threads[picked.bot]) threaded.delete(picked.bot);
+    if (picked && threadsInFlight.has(picked.bot) && !loadedThreads(picked.bot).length) threaded.delete(picked.bot);
     const herBots = Object.entries(state.herSession)
       .filter(([b, sid]) => names.has(b) && state.chats[folderKey(b, sid)]?.loaded)
       .map(([b]) => b);
     await Promise.allSettled([
+      ...(helloJob ? [helloJob] : []),
       ...(picked ? [picked.job] : []),
       // through readChat: a chat the quiet watch is already reading is not read twice
       ...loaded.map(readChat),
+      ...firstSidebarOpens.map(readChat),
       ...[...threaded].map(rereadThreads),
       ...herBots.map((b) => actions.openHer(b)),
       ...peekUnlisted(),
@@ -5780,7 +5791,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       };
       const r = projectId === undefined
         ? await threadReq("thread.create", reqParams)
-        : await threadReq("thread.project", { bot, key, project_id: projectId });
+        : await threadReq("thread.project", { bot, key, project_id: projectId, ...(title === undefined ? {} : { title }) });
       const { model, provider, reasoning, reasoning_wire, reasoning_levels, ...row } = r;
       const real = { ...row, cwd: row.cwd || cwd || "", ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 };
       if (pending) dispatch({ type: "thread.swap", bot, from: temp, row: real });

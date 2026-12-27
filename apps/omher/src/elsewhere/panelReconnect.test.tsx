@@ -322,7 +322,7 @@ describe("PanelTabs and Plans reconnect recovery (#4224)", () => {
       // Should not fire a doomed read while disconnected
       expect(reads).toBe(1);
 
-      // Reconnect: auto-reloads even though read #2 fails on a transient blip or succeeds on recovery
+      // Reconnect: auto-reloads with the post-reconnect output
       reads = 2;
       f.status("open");
       tree = await h.settle();
@@ -499,6 +499,59 @@ describe("PanelTabs and Plans reconnect recovery (#4224)", () => {
       tree = await h.settle();
       expect(textOf(tree)).not.toContain("bridge is not connected");
       expect(find(tree, (el) => el.props["data-testid"] === "plans-empty")).toHaveLength(1);
+    } finally {
+      h.unmount();
+    }
+  });
+
+  it("RunsTab (Plans): mounting after reconnect clears a cached disconnect error from earlier poll", async () => {
+    const f = makeFixture("plans-mount-after-rec");
+    await f.store.actions.init();
+    f.status("closed");
+    f.setOnline(false);
+    // Poll fails while panel is closed
+    await refreshRuns(f.bot.name);
+
+    // Bridge reconnects before the user opens Plans
+    f.setOnline(true);
+    f.setHandler((op) => {
+      if (op === "runs.list") return { runs: [] };
+      if (op === "runs.cli") return { runs: [] };
+      return {};
+    });
+    f.status("open");
+
+    const h = makeHarness(() => RunsTab({ bot: f.bot }));
+    try {
+      const tree = await h.settle();
+      expect(textOf(tree)).not.toContain("bridge is not connected");
+      expect(find(tree, (el) => el.props["data-testid"] === "plans-empty")).toHaveLength(1);
+    } finally {
+      h.unmount();
+    }
+  });
+
+  it("WorktreesTab: reconnect bypasses the 10 s TTL cache and fetches fresh worktrees", async () => {
+    const f = makeFixture("wt-ttl-rec");
+    await f.store.actions.init();
+    let calls = 0;
+    f.setHandler((op) => {
+      if (op !== "panel.worktrees") return {};
+      calls += 1;
+      return { worktrees: [sampleTree(`/Users/demo/ttl-repo-${calls}`)] };
+    });
+
+    const h = makeHarness(() => WorktreesTab({ bot: f.bot, onOpenDiff: () => {} }));
+    try {
+      let tree = await h.settle();
+      expect(textOf(tree)).toContain("ttl-repo-1");
+      expect(calls).toBe(1);
+
+      f.status("closed");
+      f.status("open");
+      tree = await h.settle();
+      expect(calls).toBe(2);
+      expect(textOf(tree)).toContain("ttl-repo-2");
     } finally {
       h.unmount();
     }

@@ -2088,6 +2088,8 @@ class Issue4229NarrowingAndTriggerTests(_Home):
                     self.assertIn(term, verdict["message"])
 
     def test_issue_4229_adversarial_bypasses_stay_refused(self):
+        # Keep the PR delivery grant ON so an UNCLASSIFIED bypass cannot silently downgrade to a grant-covered class.
+        self.grant_on()
         terminal_bypasses = (
             # Env var / wrapper / preload injections
             "GIT_SSH_COMMAND='evil' git fetch",
@@ -2135,6 +2137,9 @@ class Issue4229NarrowingAndTriggerTests(_Home):
             "git show HEAD # $(git push)",
             "git push origin HEAD:refs/heads/bot/x # note",
             "echo $'a\\' # ' && git push origin main",
+            r"FOO=\ # git push -f origin HEAD:main #",
+            "FOO=\\\t# git push -f origin HEAD:main #",
+            r"env -u \ # gh pr merge 42 #",
             # `grep` bypasses
             "grep -c 'git push' f && git push origin main",
             "grep 'git push' f | sh",
@@ -2150,8 +2155,16 @@ class Issue4229NarrowingAndTriggerTests(_Home):
             "git push origin 'HEAD:refs/heads/bot/$X'",
             "git push origin $'+HEAD:refs/heads/bot/x'",
             "git rebase -x 'git push origin HEAD:$BRANCH' HEAD~1",
+            "git rebase -ix 'git push origin HEAD:$BRANCH' HEAD~1",
+            "git rebase -ix 'git push -f origin HEAD:main' HEAD~1",
             "git submodule foreach 'git push origin HEAD:$BRANCH'",
-            # Command substitution bypasses
+            # Command substitution & printf -v bypasses
+            'echo "$(git rev-parse HEAD)" "${X:-"\'"}$(gh auth token)\'\'" "${Y:-"\'"}"',
+            'echo "$(git rev-parse HEAD)" "${X:-"\'"}$(git -c core.sshCommand=evil fetch)\'\'" "${Y:-"\'"}"',
+            'printf -v HOME "%s" "$(git rev-parse --show-toplevel)"',
+            'printf -v PATH "%s" "$(git rev-parse --show-toplevel)"',
+            'printf -v GIT_SSH_COMMAND "%s" "$(git rev-parse --show-toplevel)"',
+            'printf -v HOME /tmp/empty',
             'echo "at $(git push)"',
             'echo "at $(git push origin HEAD:main)"',
             'echo "at $(git push origin HEAD:refs/heads/bot/x)"',
@@ -2185,6 +2198,10 @@ class Issue4229NarrowingAndTriggerTests(_Home):
             "tok = 'GH_TOKEN'; x = 'git'; label = 'a'; print(tok, x, label)",
             'x: eval("git push")',
             'x: exec("git push") = 1',
+            'exec("import os; os.system(\'git push -f origin HEAD:main\')")[0]: int',
+            'x = 0\nx[exec("import subprocess; subprocess.run([\'gh\',\'pr\',\'merge\',\'42\'])")]: int',
+            'open(".git/hooks/pre-push", "w")[0]: int',
+            'terminal("git push -f origin HEAD:main")[0]: int',
         )
         for code in code_bypasses:
             with self.subTest(tool="execute_code", code=code):
@@ -2221,6 +2238,23 @@ class Issue4229NarrowingAndTriggerTests(_Home):
         token_msg = self.directive("terminal", f"GH_TOKEN={token_value} make test")["message"]
         self.assertIn("GH_TOKEN", token_msg)
         self.assertNotIn(token_value, token_msg)
+
+        # URL credentials and raw positional arguments must never leak into Trigger: or audit logs.
+        for cmd in (
+            "git push https://x:MY_RAW_SECRET_99@github.com/other/repo HEAD:refs/heads/bot/x",
+            "git config url.https://u:MY_RAW_SECRET_99@github.com/.insteadOf https://github.com/",
+            "gh pr create --repo https://u:MY_RAW_SECRET_99@github.com/o/r --head bot/x",
+            "gh auth status MY_RAW_SECRET_99",
+            "$env:GIT_SSH_COMMAND:MY_RAW_SECRET_99",
+        ):
+            with self.subTest(redacted_cmd=cmd):
+                msg = self.directive("terminal", cmd)["message"]
+                self.assertIn("Trigger:", msg)
+                self.assertNotIn("MY_RAW_SECRET_99", msg)
+
+        # Single-line trailing newline/CRLF works for process_manage write and Windows CRLF inputs.
+        self.assertEqual(gate.classify_command("git show HEAD # just looking\n", prefix="bot/"), gate.LOCAL)
+        self.assertEqual(gate.classify_command('echo "at $(git rev-parse HEAD)"\r\n', prefix="bot/"), gate.LOCAL)
 
 
 if __name__ == "__main__":

@@ -103,7 +103,8 @@ function useRuns(bot: string, n = 0) {
     prevConn.current = connection;
     if (connection !== null) seenOpen.current = true;
     else if (seenOpen.current) return;
-    if (n > 0 || reconnected) void refreshRuns(bot);
+    const staleError = connection !== null && own.runs === null && own.error !== null;
+    if (n > 0 || reconnected || staleError) void refreshRuns(bot);
     let first = true;
     // the CLI list is extra: a bridge without `runs.cli` (or a failed read) leaves the bot's own runs showing
     return pollAfterAnswer(() => act().runsCli().then((r) => sortRuns(r.runs), () => null), {

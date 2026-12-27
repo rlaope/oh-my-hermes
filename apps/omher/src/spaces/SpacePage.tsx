@@ -192,7 +192,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
             type="button"
             className="sp-new-btn"
             disabled={!activeBot}
-            title={folderAway ? t("space.folderAway") : undefined}
+            title={!activeBot && folderAway ? t("space.folderAway") : undefined}
             data-testid="space-page-new-thread"
             onClick={() => {
               if (!activeBot) return;

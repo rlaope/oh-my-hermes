@@ -410,9 +410,13 @@ class _Context:
         return forge_class
 
 
+_URL_USERINFO = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@]+@")
+
+
 def _safe_label(text: str, limit: int = 32) -> str:
     """Short, redacted, quote-free label safe to include in a refusal message."""
-    cleaned = pr_delivery.redact_command(str(text or ""))
+    cleaned = _URL_USERINFO.sub(r"\1[redacted]@", str(text or ""))
+    cleaned = pr_delivery.redact_command(cleaned)
     cleaned = "".join(ch if ch.isprintable() and ch not in "'\"`" else " " for ch in cleaned)
     cleaned = " ".join(cleaned.split())
     if not cleaned:
@@ -458,44 +462,79 @@ def _is_command_lookup(words: list[str]) -> bool:
     return lookup and len(words) - index == 1
 
 
+def _printf_v_target(words: list[str]) -> tuple[bool, str]:
+    """Return ``(uses_v, target_var)`` when ``printf`` uses Bash's ``-v <var>`` option."""
+    if not words or _basename(words[0]).lower() != "printf":
+        return False, ""
+    index = 1
+    while index < len(words):
+        token = words[index]
+        if token == "--":
+            return False, ""
+        if not token.startswith("-") or token == "-":
+            return False, ""
+        if "v" in token[1:]:
+            v_pos = token.index("v", 1)
+            attached = token[v_pos + 1:]
+            if attached:
+                return True, attached
+            target = words[index + 1] if index + 1 < len(words) else ""
+            return True, target
+        index += 1
+    return False, ""
+
+
 def _split_single_line_comment(command: str) -> str | None:
     """Return the command before a plain unquoted trailing `# comment`, else None."""
-    if "\n" in command or "\r" in command or "$'" in command:
+    command = command.rstrip("\r\n")
+    if not command or "\n" in command or "\r" in command or "$'" in command:
         return None
     in_single = False
     in_double = False
     escaped = False
+    at_word_start = True
     for index, ch in enumerate(command):
         if escaped:
             escaped = False
+            at_word_start = False
             continue
         if in_single:
             if ch == "'":
                 in_single = False
+            at_word_start = False
             continue
         if ch == "\\":
             escaped = True
+            at_word_start = False
             continue
         if in_double:
             if ch == '"':
                 in_double = False
+            at_word_start = False
             continue
         if ch == "'":
             in_single = True
+            at_word_start = False
         elif ch == '"':
             in_double = True
-        elif ch == "#" and (index == 0 or command[index - 1] in " \t"):
+            at_word_start = False
+        elif ch in " \t":
+            at_word_start = True
+        elif ch == "#" and at_word_start:
             prefix = command[:index].rstrip()
             tail = command[index + 1:]
             if not prefix or any(mark in tail for mark in _COMMENT_TAIL_UNSAFE):
                 return None
             return prefix
+        else:
+            at_word_start = False
     return None
 
 
 def _extract_safe_substitutions(command: str) -> tuple[str, list[str]] | None:
     """Replace simple single-line `$(...)` outside single quotes with a placeholder; None if unsafe."""
-    if "\n" in command or "\r" in command or "`" in command or "<(" in command or ">(" in command or "$'" in command:
+    command = command.rstrip("\r\n")
+    if not command or "\n" in command or "\r" in command or "`" in command or "<(" in command or ">(" in command or "$'" in command:
         return None
     out: list[str] = []
     inners: list[str] = []
@@ -537,7 +576,11 @@ def _extract_safe_substitutions(command: str) -> tuple[str, list[str]] | None:
             out.append(ch)
             index += 1
             continue
-        if ch == "$" and index + 1 < length and command[index + 1] == "(":
+        if ch == "$":
+            # Fail closed on any expandable `$` outside single quotes other than plain `$(...)`,
+            # including `${...}` (which can hold nested double quotes in Bash) and `$VAR`.
+            if index + 1 >= length or command[index + 1] != "(":
+                return None
             end = command.find(")", index + 2)
             if end < 0:
                 return None
@@ -550,9 +593,10 @@ def _extract_safe_substitutions(command: str) -> tuple[str, list[str]] | None:
             continue
         out.append(ch)
         index += 1
-    if in_single or in_double or escaped or not inners:
+    rewritten = "".join(out)
+    if in_single or in_double or escaped or not inners or "$(" in rewritten:
         return None
-    return "".join(out), inners
+    return rewritten, inners
 
 
 def _gh_hosts_path() -> Path:
@@ -762,6 +806,7 @@ def _classify(command: object, context: _Context, depth: int) -> str:
                         or not seg_words
                         or _SUBST_PLACEHOLDER in seg_words[0]
                         or _basename(seg_words[0]).lower() not in _SAFE_SUBST_OUTER_COMMANDS
+                        or _printf_v_target(seg_words)[0]
                     ):
                         outer_ok = False
                         break
@@ -1058,16 +1103,20 @@ def _classify_unwrapped_segment(
     )
     if bad_env:
         return context.note(UNCLASSIFIED, f"environment variable assignment ({_safe_label(bad_env)})")
-    ps_env = next((word for word in segment if _POWERSHELL_ENV.match(word)), "")
-    if ps_env:
-        ps_name = ps_env.split("=", 1)[0]
-        return context.note(UNCLASSIFIED, f"PowerShell environment assignment ({_safe_label(ps_name)})")
+    ps_match = next((m for word in segment if (m := _POWERSHELL_ENV.match(word)) is not None), None)
+    if ps_match is not None:
+        return context.note(UNCLASSIFIED, f"PowerShell environment assignment ({_safe_label(ps_match.group(0))})")
     if not words:
         return LOCAL
     head = words[0]
     name = _basename(head).lower()
     if name == "setx" and len(words) > 1 and _FORGE_ENV.match(words[1]):
         return context.note(UNCLASSIFIED, f"environment variable setx ({_safe_label(words[1])})")
+    if name == "printf":
+        uses_v, target_var = _printf_v_target(words)
+        if uses_v and (not target_var or _FORGE_ENV.match(target_var) or "$" in target_var):
+            label = _safe_label(target_var) if target_var and _FORGE_ENV.match(target_var) else "option"
+            return context.note(UNCLASSIFIED, f"environment variable printf -v ({label})")
     if name in _DECLARERS:
         declared = [_ASSIGNMENT.match(word) for word in words[1:]]
         bad_declared = next(
@@ -1233,22 +1282,39 @@ def _classify_git_config(rest: list[str], context: _Context) -> str:
     # A write to any other key can run a program or redirect a remote
     # (`core.sshCommand`, `core.hooksPath`, `url.*.pushInsteadOf`, `alias.*`).
     key = positionals[0] if positionals else "config"
-    return context.note(UNCLASSIFIED, f"git config write ({_safe_label(key)})")
+    key_label = "url.*" if key.lower().startswith("url.") else _safe_label(key)
+    return context.note(UNCLASSIFIED, f"git config write ({key_label})")
 
 
 def _classify_rebase(rest: list[str], context: _Context, depth: int) -> str:
     classes = [LOCAL]
-    for position, token in enumerate(rest):
+    index = 0
+    while index < len(rest):
+        token = rest[index]
+        if token == "--":
+            break
         if token in ("-x", "--exec"):
-            nested = rest[position + 1] if position + 1 < len(rest) else ""
+            nested = rest[index + 1] if index + 1 < len(rest) else ""
             if nested:
                 classes.append(_classify(nested, context, depth + 1))
-            else:
-                classes.append(context.note(UNCLASSIFIED, "git rebase --exec (missing command)"))
+                index += 2
+                continue
+            classes.append(context.note(UNCLASSIFIED, "git rebase --exec (missing command)"))
         elif token.startswith("--exec="):
             classes.append(_classify(token.split("=", 1)[1], context, depth + 1))
-        elif token.startswith("-x") and len(token) > 2:
-            classes.append(_classify(token[2:], context, depth + 1))
+        elif token.startswith("-") and not token.startswith("--") and "x" in token[1:]:
+            x_pos = token.index("x", 1)
+            attached = token[x_pos + 1:]
+            if attached:
+                classes.append(_classify(attached, context, depth + 1))
+            else:
+                nested = rest[index + 1] if index + 1 < len(rest) else ""
+                if nested:
+                    classes.append(_classify(nested, context, depth + 1))
+                    index += 2
+                    continue
+                classes.append(context.note(UNCLASSIFIED, "git rebase -x (missing command)"))
+        index += 1
     return _worst(classes)
 
 
@@ -1313,7 +1379,12 @@ def _classify_push(args: list[str], context: _Context) -> str:
         return context.note(UNQUALIFIED, "git push without explicit remote and refspec")
     refspecs = [_classify_refspec(spec, context) for spec in positionals]
     if repository != _PUSH_REMOTE:
-        refspecs.append(context.note(PUSH_OUTSIDE, f"git push remote ({_safe_label(repository)})"))
+        remote_trigger = (
+            "git push non-origin remote URL"
+            if ("://" in repository or "@" in repository)
+            else f"git push remote ({_safe_label(repository)})"
+        )
+        refspecs.append(context.note(PUSH_OUTSIDE, remote_trigger))
     return _worst(refspecs)
 
 
@@ -1403,11 +1474,13 @@ def _classify_gh(args: list[str], context: _Context) -> str:
             if not host_ok:
                 return context.note(UNCLASSIFIED, "gh auth status --hostname")
             if positionals:
-                return context.note(UNCLASSIFIED, f"gh auth status argument ({_safe_label(positionals[0])})")
+                return context.note(UNCLASSIFIED, "gh auth status unexpected argument")
             bad_flag = next(
                 (tok.partition("=")[0] for tok in rest[1:]
-                 if tok.startswith("-") and tok.partition("=")[0] not in _GH_AUTH_STATUS_VALUE
-                 and tok.partition("=")[0] not in _GH_AUTH_STATUS_BOOL),
+                 if tok.startswith("-") and (
+                     (tok.partition("=")[0] not in _GH_AUTH_STATUS_VALUE and tok.partition("=")[0] not in _GH_AUTH_STATUS_BOOL)
+                     or ("=" in tok and tok.partition("=")[0] in _GH_AUTH_STATUS_BOOL)
+                 )),
                 "option",
             )
             return context.note(UNCLASSIFIED, f"gh auth status option ({_safe_label(bad_flag)})")
@@ -1478,11 +1551,11 @@ def _classify_gh_pr(verb: str, args: list[str], context: _Context) -> str:
                 # the login was read for: any other repository or host is not this grant's.
                 target = pr_delivery.normalize_upstream(options["--repo"])
                 if not target or target not in context.upstreams:
-                    return context.note(OTHER_PR_OR_REPO, f"gh pr create --repo ({_safe_label(options['--repo'])})")
+                    return context.note(OTHER_PR_OR_REPO, "gh pr create --repo (unlisted repository)")
         else:
             if "--repo" in options:
                 # Without `<bot-login>:` on `--head`, `--repo` targets a branch in another repository.
-                return context.note(OTHER_PR_OR_REPO, f"gh pr create --repo ({_safe_label(options['--repo'])})")
+                return context.note(OTHER_PR_OR_REPO, "gh pr create --repo (missing bot login prefix)")
             if not _under_prefix(head, context.prefix):
                 return context.note(PUSH_OUTSIDE, f"gh pr create --head outside {context.prefix} ({_safe_label(head)})")
         if context.relocated:
@@ -1679,7 +1752,8 @@ def _classify_gh_api(args: list[str], context: _Context) -> str:
         return LOCAL
     if _MERGE_ENDPOINT.search(endpoint):
         return context.note(FORGE_MERGE, f"gh api {_safe_label(method)} merge endpoint")
-    return context.note(OTHER_PR_OR_REPO, f"gh api {_safe_label(method)} {_safe_label(endpoint)}")
+    endpoint_label = "endpoint URL" if ("://" in endpoint or "@" in endpoint) else _safe_label(endpoint)
+    return context.note(OTHER_PR_OR_REPO, f"gh api {_safe_label(method)} {endpoint_label}")
 
 
 # Directives -------------------------------------------------------------------
@@ -2366,9 +2440,17 @@ def _is_safe_pure_python_code(code: str) -> bool:
             elif isinstance(stmt, ast.AnnAssign):
                 if not check_expr(stmt.annotation, defined):
                     return False
-                if stmt.value is not None:
-                    if not check_expr(stmt.value, defined) or not check_target(stmt.target, defined):
+                if stmt.value is None:
+                    if isinstance(stmt.target, ast.Name):
+                        if stmt.target.id.startswith("__") or stmt.target.id in _SAFE_PURE_PYTHON_BUILTINS:
+                            return False
+                    elif isinstance(stmt.target, ast.Subscript):
+                        if not (check_expr(stmt.target.value, defined) and check_expr(stmt.target.slice, defined)):
+                            return False
+                    else:
                         return False
+                elif not check_expr(stmt.value, defined) or not check_target(stmt.target, defined):
+                    return False
             elif isinstance(stmt, ast.If):
                 if not check_expr(stmt.test, defined):
                     return False
@@ -2457,7 +2539,7 @@ def _tool_class_with_trigger(
         targets = _edit_targets(tool, dict(tool_input) if isinstance(tool_input, Mapping) else {})
         for target in targets:
             if _configures_forge(target) or _configures_forge(_resolved(target, task_id)):
-                return UNCLASSIFIED, f"file write to git/gh config path ({_safe_label(target)})"
+                return UNCLASSIFIED, f"file write to git/gh config path ({_safe_label(_basename(target))})"
         return LOCAL, ""
     lowered = tool.lower()
     if (lowered.startswith("mcp") or "github" in lowered or "gitlab" in lowered) and _MCP_FORGE_WRITE.search(tool):

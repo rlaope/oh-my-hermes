@@ -183,10 +183,10 @@ matched closed-set keywords, never environment values or secrets):
   or git's `.git-credentials`, and an unknown `gh` group;
 - a comment (`#` word) beside git or gh unless it is a single-line unquoted
   trailing comment free of quotes and shell metacharacters on a purely local
-  command; and command or process substitution (`$(...)`, backquotes, `<(...)`)
-  in a command that names git or gh unless it is a single-line `echo` or
-  `printf` whose plain `$(...)` inner commands all classify as local with no
-  pipes, redirections or prefix assignments;
+  command; and command or process substitution (`$(...)`, backquotes, `<(...)`,
+  `>(...)`) in a command that names git or gh unless it is a single-line `echo`
+  or `printf` (without `-v`) whose plain `$(...)` inner commands all classify as
+  local with no pipes, redirections, other `$` expansions, or prefix assignments;
 - `command` wrapping git or gh unless it is a lookup-only `command -v` or
   `command -V` with a single operand (flags limited to `p`, `v`, `V` before
   `--` or the operand);

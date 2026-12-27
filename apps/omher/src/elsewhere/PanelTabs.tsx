@@ -341,17 +341,20 @@ export function onPanelRowDoubleClick(e: { target: EventTarget | null; currentTa
 }
 
 /** Load once per (bot, tab open); `reload` re-reads, and a bridge reconnect re-reads automatically. */
-function useLoad<T>(key: string, load: () => Promise<T>): { data: T | null; error: string | null; reload: () => void } {
+function useLoad<T>(key: string, load: (reconnected: boolean) => Promise<T>): { data: T | null; error: string | null; reload: () => void } {
   const connection = useBridgeConnection();
   const [state, setState] = useState<{ key: string; data: T | null; error: string | null }>({ key: "", data: null, error: null });
   const [n, setN] = useState(0);
   const seenOpen = useRef(false);
+  const prevConn = useRef(connection);
   useEffect(() => {
+    const reconnected = connection !== null && prevConn.current !== connection;
+    prevConn.current = connection;
     if (connection !== null) seenOpen.current = true;
     else if (seenOpen.current) return;
     let live = true;
     setState((s) => (s.key === key ? { key, data: s.data, error: null } : { key, data: null, error: null }));
-    load().then(
+    load(reconnected).then(
       (data) => live && setState({ key, data, error: null }),
       (e) => live && setState({ key, data: null, error: String(e?.message ?? e) }),
     );
@@ -583,8 +586,8 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
   const sessState = useSessions();
   const fresh = useRef(false); // Refresh reads again; opening the tab reuses the shared list
   const loadKey = !target ? "w:none" : target.kind === "session" ? `ws:${target.session.cwd}` : `w:${target.bot.name}`;
-  const { data, error, reload } = useLoad(loadKey, () => {
-    const f = fresh.current;
+  const { data, error, reload } = useLoad(loadKey, (reconnected) => {
+    const f = fresh.current || reconnected;
     fresh.current = false;
     if (!target) return Promise.resolve({ worktrees: [] as Worktree[] });
     return target.kind === "session" ? loadSessionTrees(target.session.cwd, f) : loadTrees(target.bot.name, f);
@@ -892,8 +895,8 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
   const treesFresh = useRef(false);
   const trees = useLoad(
     targetObj.kind === "session" ? `ws:${targetObj.session.cwd}` : `w:${targetObj.bot.name}`,
-    () => {
-      const f = treesFresh.current;
+    (reconnected) => {
+      const f = treesFresh.current || reconnected;
       treesFresh.current = false;
       return targetObj.kind === "session" ? loadSessionTrees(targetObj.session.cwd, f) : loadTrees(targetObj.bot.name, f);
     },
@@ -1282,8 +1285,8 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
 
 function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; onPick: (p: string) => void }) {
   const treesFresh = useRef(false);
-  const trees = useLoad(`w:${bot.name}`, () => {
-    const f = treesFresh.current;
+  const trees = useLoad(`w:${bot.name}`, (reconnected) => {
+    const f = treesFresh.current || reconnected;
     treesFresh.current = false;
     return loadTrees(bot.name, f);
   });
