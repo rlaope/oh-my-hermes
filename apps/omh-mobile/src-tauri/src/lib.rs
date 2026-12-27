@@ -216,12 +216,25 @@ impl AppState {
         let mut pending = self.last_probe.lock().await;
         *pending = None;
         self.close_chats();
-        *self.key.lock().map_err(LinkError::storage)? = None;
-        keys::forget_key(&self.dir)?;
+        {
+            // one hold of the slot: nobody reads the old key back between the two
+            let mut slot = self.key.lock().map_err(LinkError::storage)?;
+            keys::forget_key(&self.dir)?;
+            *slot = None;
+        }
         config::save(&self.dir, &AppConfig::default())?;
         files::remove(&self.dir.join(widget::SNAPSHOT_FILE)).map_err(LinkError::storage)?;
         self.forget_connection().await;
         Ok(self.view(&AppConfig::default()))
+    }
+
+    /// Not beside `forget_computer`: a status that was on its way then would come back as the forgotten computer's.
+    async fn save_snapshot(&self, status: serde_json::Value) -> Result<SnapshotSaved, LinkError> {
+        let _linked = self.last_probe.lock().await;
+        let payload = status::read_payload(status)?;
+        let link = config::load(&self.dir)?.link.ok_or(LinkError::NotConfigured)?;
+        let snap = widget::save(&self.dir, Some(&link), payload.raw, SystemTime::now())?;
+        Ok(SnapshotSaved { path: self.dir.join(widget::SNAPSHOT_FILE).display().to_string(), saved_at: snap.saved_at })
     }
 }
 
@@ -243,10 +256,7 @@ async fn status(state: State<'_, AppState>) -> Result<serde_json::Value, LinkErr
 
 #[tauri::command]
 async fn widget_snapshot_save(state: State<'_, AppState>, status: serde_json::Value) -> Result<SnapshotSaved, LinkError> {
-    let payload = status::read_payload(status)?;
-    let cfg = config::load(&state.dir)?;
-    let snap = widget::save(&state.dir, cfg.link.as_ref(), payload.raw, SystemTime::now())?;
-    Ok(SnapshotSaved { path: state.dir.join(widget::SNAPSHOT_FILE).display().to_string(), saved_at: snap.saved_at })
+    state.save_snapshot(status).await
 }
 
 /// Open a bot chat: `on_frame` gets every line omher sends, `on_close` one call when the channel ends. A page may hold
@@ -384,13 +394,17 @@ mod tests {
         let link = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };
         app.check_link(link.clone(), |_| async { Ok(host.clone()) }).await.unwrap();
         app.confirm_link(link.clone(), &config::fingerprint(&host)).await.unwrap();
-        std::fs::write(d.0.join(widget::SNAPSHOT_FILE), "{}").unwrap();
+        let status = serde_json::json!({ "schema_version": status::SCHEMA });
+        app.save_snapshot(status.clone()).await.unwrap();
+        assert!(d.0.join(widget::SNAPSHOT_FILE).exists());
         let opening = app.chat_round.load(Ordering::SeqCst);
 
         let view = app.forget_computer().await.unwrap();
         assert!(view.link.is_none() && view.pinned_fingerprint.is_none());
         assert_eq!(config::load(&d.0).unwrap(), AppConfig::default());
         assert!(!d.0.join(widget::SNAPSHOT_FILE).exists() && !d.0.join(keys::KEY_FILE).exists());
+        assert_eq!(app.save_snapshot(status).await.err().map(|e| e.kind()), Some("not_configured"), "a status that comes after it is not kept");
+        assert!(!d.0.join(widget::SNAPSHOT_FILE).exists());
         assert_ne!(app.chat_round.load(Ordering::SeqCst), opening, "a chat that was still opening is not kept");
         assert_ne!(old, public_line_of(&app), "the next computer gets another key");
         app.forget_computer().await.unwrap();
