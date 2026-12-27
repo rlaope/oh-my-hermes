@@ -27,6 +27,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 from _local_package import load_local_package
 
 load_local_package()
@@ -481,30 +482,6 @@ class ResumeVerdictCarryForwardTests(unittest.TestCase):
         self.assertEqual(_actions(again)["core"], RESUME_HOLD_REPLAY_UNSAFE)
 
 
-def _git(repo: Path, *argv: str) -> None:
-    subprocess.run(["git", *argv], cwd=str(repo), check=True, capture_output=True, text=True)
-
-
-def _make_repo(root: Path) -> tuple[Path, str]:
-    repo = root / "repo"
-    repo.mkdir()
-    _git(repo, "init", "-q")
-    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-    _git(repo, "add", "seed.txt")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
-    sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True
-    ).stdout.strip()
-    return repo, sha
-
-
-class _FakeCompleted:
-    def __init__(self, returncode: int, stdout: str = "") -> None:
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = ""
-
-
 def _runner(*, fail_units: set[str] | None = None, write_units: set[str] | None = None):
     """Fake agent CLI; `write_units` leave real files for the recovery probe."""
     spawned: list[str] = []
@@ -533,10 +510,6 @@ def _runner(*, fail_units: set[str] | None = None, write_units: set[str] | None 
 
     runner.spawned = spawned
     return runner
-
-
-def _ready(paths, profile, **kwargs):
-    return {"status": "ready", "profile": profile}
 
 
 def _clear_unit_worktree(repo: Path, unit_id: str) -> None:

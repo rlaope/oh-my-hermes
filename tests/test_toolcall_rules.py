@@ -55,16 +55,16 @@ BOX_LEAK_RULE = {
 }
 
 
-class LoadAndValidateTest(unittest.TestCase):
+class _RuleHomeTestCase(unittest.TestCase):
     def setUp(self):
         _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
+        # Register cleanup even if a subclass's setup fails (#1731).
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.home = Path(self._tmp.name)
 
+
+class LoadAndValidateTest(_RuleHomeTestCase):
     def test_missing_file_yields_no_rules(self):
         self.assertEqual(load_toolcall_rules(toolcall_rules_path(str(self.home))), ())
 
@@ -180,16 +180,7 @@ class LoadAndValidateTest(unittest.TestCase):
         self.assertEqual(len(load_toolcall_rules(path)), MAX_RULES)
 
 
-class DirectiveTest(unittest.TestCase):
-    def setUp(self):
-        _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
-
+class DirectiveTest(_RuleHomeTestCase):
     def test_matching_call_is_blocked_with_rule_text(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         directive = toolcall_rule_directive(
@@ -271,16 +262,7 @@ class DirectiveTest(unittest.TestCase):
         )
 
 
-class HookWiringTest(unittest.TestCase):
-    def setUp(self):
-        _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
-
+class HookWiringTest(_RuleHomeTestCase):
     def test_pre_tool_call_returns_block_directive_for_matching_rule(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         result = pre_tool_call(
@@ -316,7 +298,7 @@ class HookWiringTest(unittest.TestCase):
 ASK_RULE = {**BOX_LEAK_RULE, "name": "ask-box-leak", "effect": "ask"}
 
 
-class AskEffectTest(unittest.TestCase):
+class AskEffectTest(_RuleHomeTestCase):
     """An `"effect": "ask"` rule sends the call to the person, or blocks.
 
     Driven through the served `pre_tool_call`, the hook Hermes calls. The
@@ -325,10 +307,7 @@ class AskEffectTest(unittest.TestCase):
     """
 
     def setUp(self):
-        _reset_state()
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
+        super().setUp()
         session_attendance.reset_session_attendance()
         nudge_budget.reset_nudge_budget()
         self.addCleanup(session_attendance.reset_session_attendance)
@@ -479,16 +458,7 @@ class AskEffectTest(unittest.TestCase):
         self.assertTrue(all("effect must be one of block, ask" in error for error in errors))
 
 
-class ValidateCliTest(unittest.TestCase):
-    def setUp(self):
-        _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
-
+class ValidateCliTest(_RuleHomeTestCase):
     def _run(self, *argv):
         return subprocess.run(
             [sys.executable, "-m", "omh.cli", "ops", "toolcall-rules-validate", *argv],
@@ -547,16 +517,7 @@ class ValidateCliTest(unittest.TestCase):
         self.assertTrue(any("no rule is loaded" in error for error in payload["errors"]))
 
 
-class BurstLedgerOrderingTest(unittest.TestCase):
-    def setUp(self):
-        _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
-
+class BurstLedgerOrderingTest(_RuleHomeTestCase):
     def test_blocked_calls_do_not_tick_the_burst_ledger(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         pre_tool_call(
@@ -576,7 +537,7 @@ class BurstLedgerOrderingTest(unittest.TestCase):
         self.assertTrue((self.home / "runtime" / "tool-bursts.json").exists())
 
 
-class RuleGateFaultTest(unittest.TestCase):
+class RuleGateFaultTest(_RuleHomeTestCase):
     """An evaluation failure allows the call and is recorded, never silent.
 
     The host does not report a raising `pre_tool_call`: it appends nothing,
@@ -584,15 +545,6 @@ class RuleGateFaultTest(unittest.TestCase):
     can see. These pin the two halves of the decision separately -- that the
     call still proceeds, and that the failure lands where doctor reads it.
     """
-
-    def setUp(self):
-        _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name)
 
     def _raise_in_the_gate(self, error: Exception):
         return patch.object(tool_hooks, "toolcall_rule_directive", side_effect=error)
@@ -713,17 +665,12 @@ class RuleGateFaultTest(unittest.TestCase):
             )
 
 
-class DoctorRulesVisibilityTest(unittest.TestCase):
+class DoctorRulesVisibilityTest(_RuleHomeTestCase):
     """`omh doctor` sees the tool-call hot path it used to pass clean over."""
 
     def setUp(self):
-        _reset_state()
-        # addCleanup (not tearDown): registered immediately so a later
-        # exception in this same setUp still tears the directory down
-        # (issue #1731).
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        super().setUp()
+        self.root = self.home
         self.omh_home = self.root / ".omh"
         self.hermes_home = self.root / ".hermes"
 

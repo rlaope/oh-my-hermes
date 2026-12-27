@@ -34,14 +34,19 @@ def _subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentP
 
 
 def _shape(parser: argparse.ArgumentParser) -> list[object]:
-    """What a parser accepts: every option's strings, dest, nargs, choices, default and help, recursively."""
-    shape: list[object] = []
+    """Compare argument order, validation, exclusive groups and bound handlers recursively."""
+    # Some registrars create a fresh local handler for each parser.
+    defaults = {key: getattr(value, "__code__", value) for key, value in parser._defaults.items()}
+    shape: list[object] = [("defaults", defaults)]
+    for group in parser._mutually_exclusive_groups:
+        shape.append(("exclusive", group.required, tuple(a.dest for a in group._group_actions)))
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
-            shape.append(("sub", action.dest, {name: _shape(sub) for name, sub in action.choices.items()}))
+            shape.append(("sub", action.dest, action.required, tuple(action.choices),
+                          {name: _shape(sub) for name, sub in action.choices.items()}))
         else:
             shape.append((tuple(action.option_strings), action.dest, action.nargs, action.choices, repr(action.default),
-                          action.help, type(action).__name__))
+                          action.help, type(action).__name__, action.type, action.required, action.const, action.metavar))
     return shape
 
 

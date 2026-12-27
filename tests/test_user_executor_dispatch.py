@@ -32,6 +32,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _fanout_fixtures import _git, _make_repo
 from _local_package import load_local_package
 
 load_local_package()
@@ -118,23 +119,6 @@ subprocess.run(
 )
 print("done")
 '''
-
-
-def _git(repo: Path, *argv: str) -> str:
-    completed = subprocess.run(
-        ["git", *argv], cwd=str(repo), check=True, capture_output=True, text=True
-    )
-    return completed.stdout.strip()
-
-
-def _make_repo(root: Path) -> tuple[Path, str]:
-    repo = root / "repo"
-    repo.mkdir()
-    _git(repo, "init", "-q")
-    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-    _git(repo, "add", "seed.txt")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
-    return repo, _git(repo, "rev-parse", "HEAD")
 
 
 def _bin_dir(root: Path, name: str, mode: str, template: str = _FAKE_CLI) -> Path:

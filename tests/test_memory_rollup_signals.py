@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
 from _local_package import load_local_package
@@ -19,7 +17,7 @@ from omh.memory import (
     capture_project_memory_candidate,
     validate_project_memory_recall_pack,
 )
-from project_identity_fixture import memory_paths as resolve_paths
+from project_identity_fixture import temporary_memory_paths
 from omh.profiles.setup import write_setup_profile
 from omh.runtime.records import _compact_memory_recall_pack
 
@@ -44,8 +42,7 @@ def _rewrite_record(paths, record_id, **fields):
 
 class EpisodeRollupTests(unittest.TestCase):
     def test_rollup_requires_a_selector_and_two_members(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             with self.assertRaisesRegex(ValueError, "requires"):
                 build_memory_rollup(paths)
 
@@ -56,8 +53,7 @@ class EpisodeRollupTests(unittest.TestCase):
             self.assertFalse(report["applied"])
 
     def test_rollup_report_is_additive_and_apply_stages_a_reviewable_episode(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             first = _approve_capture(paths, "Deploy failed on stale cache", tags=["deploy"])
             second = _approve_capture(paths, "Deploy fixed by cache purge", tags=["deploy"])
             _approve_capture(paths, "Unrelated routing fact", tags=["routing"])
@@ -83,8 +79,7 @@ class EpisodeRollupTests(unittest.TestCase):
                 self.assertTrue((paths.memory_dir / "records" / f"{member_id}.json").exists(), "rollup is additive")
 
     def test_rollup_skips_expired_and_episode_records_and_caps_members(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             for index in range(10):
                 _approve_capture(paths, f"deploy fact number {index}", tags=["deploy"])
             expired = _approve_capture(paths, "expired deploy fact", tags=["deploy"], retention_class="volatile", ttl_days=1)
@@ -111,14 +106,12 @@ class EpisodeRollupTests(unittest.TestCase):
 
 class RollupConfinementTests(unittest.TestCase):
     def test_partial_scope_selector_is_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             with self.assertRaisesRegex(ValueError, "both"):
                 build_memory_rollup(paths, tag="deploy", scope_kind="target")
 
     def test_mixed_perspectives_refuse_and_shared_perspective_is_inherited(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "codex deploy lesson one", tags=["deploy"], observed="codex")
             _approve_capture(paths, "unscoped deploy fact", tags=["deploy"])
 
@@ -142,8 +135,7 @@ class RollupConfinementTests(unittest.TestCase):
             )
 
     def test_mixed_scopes_refuse_and_shared_scope_is_inherited(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "alpha host fact", tags=["net"], scope_kind="target", scope_ref="alpha")
             _approve_capture(paths, "beta host fact", tags=["net"], scope_kind="target", scope_ref="beta")
 
@@ -158,8 +150,7 @@ class RollupConfinementTests(unittest.TestCase):
             self.assertEqual(candidate["scope"], {"kind": "target", "ref": "alpha"}, "the episode stays in the members' scope")
 
     def test_rollup_never_auto_approves_and_reruns_report_already_staged(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             write_setup_profile(paths, memory_mode="auto-safe")
             first = capture_project_memory_candidate(paths, "deploy fact one", tags=["deploy"])
             second = capture_project_memory_candidate(paths, "deploy fact two", tags=["deploy"])
@@ -177,8 +168,7 @@ class RollupConfinementTests(unittest.TestCase):
             self.assertFalse(rerun["applied"])
 
     def test_volatile_member_makes_the_episode_volatile_with_smallest_ttl(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "standard deploy fact", tags=["deploy"])
             _approve_capture(paths, "volatile deploy note", tags=["deploy"], retention_class="volatile", ttl_days=2)
 
@@ -190,8 +180,7 @@ class RollupConfinementTests(unittest.TestCase):
             self.assertEqual(episode["retention"]["ttl_days"], 2, "volatile content must not outlive its strictest member TTL class")
 
     def test_selection_is_oldest_first_by_identity_and_summary_budget_names_every_member(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             records = []
             base = datetime(2026, 7, 1, tzinfo=timezone.utc)
             for index in range(4):
@@ -214,8 +203,7 @@ class RollupConfinementTests(unittest.TestCase):
 
 class RecallSignalTests(unittest.TestCase):
     def test_manual_review_outweighs_auto_safe_at_equal_relevance(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             manual = _approve_capture(paths, "manually reviewed decision")
             write_setup_profile(paths, memory_mode="auto-safe")
             auto = capture_project_memory_candidate(paths, "auto approved decision", tags=["ok"])
@@ -233,8 +221,7 @@ class RecallSignalTests(unittest.TestCase):
             self.assertEqual([item["record_id"] for item in pack["included_records"]][0], manual["record_id"])
 
     def test_temporal_queries_double_the_recency_weight(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             older = _approve_capture(paths, "release process detail one", tags=["release"])
             newer = _approve_capture(paths, "release process detail two", tags=["release"])
             _rewrite_record(paths, older["record_id"], approved_at="2026-06-01T00:00:00Z")
@@ -255,8 +242,7 @@ class RecallSignalTests(unittest.TestCase):
             )
 
     def test_intent_never_changes_which_keyword_matches_win(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             strong = _approve_capture(paths, "release gate checklist and ruff", tags=["release", "ruff"])
             weak = _approve_capture(paths, "release notes location")
             _rewrite_record(paths, strong["record_id"], approved_at="2026-01-01T00:00:00Z")
@@ -290,8 +276,7 @@ class RecallSignalTests(unittest.TestCase):
         # the intent instead. Auto stays default for Korean on purpose.
         from omh.workflows.memory import memory_recall_pack_for_handoff
 
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "배포는 금요일에 하지 않는다")
             stated = memory_recall_pack_for_handoff(paths, "배포 결정", executor_target="codex", query_intent="temporal", surface_class=SURFACE_OPERATOR_CONSOLE)
             self.assertEqual(stated["query_intent"], "temporal")
@@ -299,8 +284,7 @@ class RecallSignalTests(unittest.TestCase):
             self.assertEqual(auto["query_intent"], "default")
 
     def test_validator_rejects_malformed_query_intent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "validator subject")
             pack = build_project_memory_recall_pack(paths, "")
             self.assertEqual(validate_project_memory_recall_pack(pack), [])
@@ -309,8 +293,7 @@ class RecallSignalTests(unittest.TestCase):
                 self.assertTrue(any("query_intent" in error for error in errors), bogus)
 
     def test_compacted_pack_keeps_intent_and_veracity_fields(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve_capture(paths, "compaction subject fact")
 
             pack = build_project_memory_recall_pack(paths, "recently changed compaction subject")

@@ -21,15 +21,13 @@ from ..release import (
     skill_content_smoke,
 )
 from ..release_install_smoke import install_script_smoke_plan, run_install_script_smoke
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _wants_json, add_command, add_flag, command_errors
 from .release_notes import add_release_notes_commands
 
 
 def cmd_release_checklist(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         payload = release_readiness_checklist(version=args.version or __version__, omh_command=args.omh_command)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json(payload)
     else:
@@ -89,7 +87,7 @@ def cmd_release_hermes_smoke(args: argparse.Namespace) -> int:
 
 def cmd_release_install_smoke(args: argparse.Namespace) -> int:
     setup_args = tuple(args.setup_args or (["--no-interactive"] if args.run_setup else []))
-    try:
+    with command_errors(ValueError):
         if args.live:
             payload = run_install_script_smoke(
                 repo_root=args.repo_root,
@@ -114,8 +112,6 @@ def cmd_release_install_smoke(args: argparse.Namespace) -> int:
                 run_doctor=not args.skip_doctor,
                 work_dir=args.work_dir,
             )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args) or args.live:
         _print_json(payload)
     else:
@@ -133,14 +129,12 @@ def cmd_release_skill_content_smoke(args: argparse.Namespace) -> int:
 
 
 def cmd_release_product_readiness(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         payload = product_readiness_report(
             version=args.version or __version__,
             omh_command=args.omh_command,
             paths=_paths(args),
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json(payload)
     else:
@@ -151,7 +145,7 @@ def cmd_release_product_readiness(args: argparse.Namespace) -> int:
 def cmd_release_evidence_bundle(args: argparse.Namespace) -> int:
     if args.verify is not None:
         return _cmd_release_evidence_bundle_verify(args)
-    try:
+    with command_errors(ValueError, OSError):
         payload = release_evidence_bundle(
             version=args.version or __version__,
             omh_command=args.omh_command,
@@ -163,8 +157,6 @@ def cmd_release_evidence_bundle(args: argparse.Namespace) -> int:
             artifact_digest=args.artifact_digest,
             notes_file=args.notes_file,
         )
-    except (ValueError, OSError) as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json(payload)
     else:
@@ -173,10 +165,8 @@ def cmd_release_evidence_bundle(args: argparse.Namespace) -> int:
 
 
 def _cmd_release_evidence_bundle_verify(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         release_version = _normalize_release_version(args.version or __version__)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     paths = _paths(args)
     bundle_path = _release_evidence_verify_path(args.verify, paths, release_version)
     bundle: object = None
@@ -234,27 +224,22 @@ def _add_release_commands(sub) -> None:
     release_sub = release.add_subparsers(dest="release_command", required=True)
     add_release_notes_commands(release_sub)
 
-    drift = release_sub.add_parser(
-        "drift",
-        help="Report every catalog-driven count, budget, and generated artifact that is out of sync, in one pass.",
+    drift = add_command(
+        release_sub, "drift", cmd_release_drift,
+        "Report every catalog-driven count, budget, and generated artifact that is out of sync, in one pass.",
     )
-    drift.add_argument("--json", action="store_true", help="Print the machine-readable drift report payload.")
-    drift.set_defaults(func=cmd_release_drift)
+    add_flag(drift, "--json", "Print the machine-readable drift report payload.")
 
-    checklist = release_sub.add_parser(
-        "checklist",
-        help="Print the deterministic release readiness checklist.",
-    )
+    checklist = add_command(release_sub, "checklist", cmd_release_checklist, "Print the deterministic release readiness checklist.")
     checklist.add_argument("--version", default="", help="Release version to prepare, such as 1.0.0 or v1.0.0.")
     checklist.add_argument("--omh-command", default="omh", help="Installed OMH executable name or path to show in smoke commands.")
-    checklist.add_argument("--json", action="store_true", help="Print the machine-readable release checklist payload.")
-    checklist.set_defaults(func=cmd_release_checklist)
+    add_flag(checklist, "--json", "Print the machine-readable release checklist payload.")
 
-    smoke = release_sub.add_parser(
-        "hermes-smoke",
-        help="Plan or run the release smoke for a real Hermes CLI skill install.",
+    smoke = add_command(
+        release_sub, "hermes-smoke", cmd_release_hermes_smoke,
+        "Plan or run the release smoke for a real Hermes CLI skill install.",
     )
-    smoke.add_argument("--live", action="store_true", help="Actually run the commands against the target Hermes profile.")
+    add_flag(smoke, "--live", "Actually run the commands against the target Hermes profile.")
     smoke.add_argument(
         "--target-confirmed",
         action="store_true",
@@ -275,64 +260,52 @@ def _add_release_commands(sub) -> None:
         help="Also execute installed `omh --help` and installed setup-path plan rendering without mutating Hermes.",
     )
     smoke.add_argument("--timeout", type=int, default=30, help="Per-command timeout in seconds for --live or --include-command-smoke.")
-    smoke.add_argument("--json", action="store_true", help="Print the machine-readable Hermes smoke payload.")
-    smoke.set_defaults(func=cmd_release_hermes_smoke)
+    add_flag(smoke, "--json", "Print the machine-readable Hermes smoke payload.")
 
-    install_smoke = release_sub.add_parser(
-        "install-smoke",
-        help="Plan or run install.sh in an isolated temp home like a first-time downloader.",
+    install_smoke = add_command(
+        release_sub, "install-smoke", cmd_release_install_smoke,
+        "Plan or run install.sh in an isolated temp home like a first-time downloader.",
     )
-    install_smoke.add_argument("--live", action="store_true", help="Actually run install.sh in an isolated temp HOME/venv/bin.")
+    add_flag(install_smoke, "--live", "Actually run install.sh in an isolated temp HOME/venv/bin.")
     install_smoke.add_argument("--repo-root", default=None, help="OMH source checkout to install from; defaults to the current checkout.")
     install_smoke.add_argument("--install-script", default=None, help="Path to install.sh; defaults to <repo-root>/install.sh.")
     install_smoke.add_argument("--package-url", default=None, help="Package URL/path passed to install.sh; defaults to the repo root.")
     install_smoke.add_argument("--python", default="", help="Python executable passed as OMH_PYTHON; defaults to this Python.")
-    install_smoke.add_argument(
-        "--run-setup",
-        action="store_true",
-        help="Set OMH_RUN_SETUP=1 for an advanced one-shot installer/setup compatibility smoke.",
-    )
+    add_flag(install_smoke, "--run-setup", "Set OMH_RUN_SETUP=1 for an advanced one-shot installer/setup compatibility smoke.")
     install_smoke.add_argument(
         "--setup-args",
         nargs="*",
         default=None,
         help="Extra OMH_SETUP_ARGS passed only when --run-setup is used.",
     )
-    install_smoke.add_argument(
-        "--skip-doctor",
-        action="store_true",
-        help="Set OMH_RUN_DOCTOR=0 when --run-setup is used.",
-    )
+    add_flag(install_smoke, "--skip-doctor", "Set OMH_RUN_DOCTOR=0 when --run-setup is used.")
     install_smoke.add_argument("--work-dir", default=None, help="Use this work directory instead of a temporary one.")
-    install_smoke.add_argument("--keep-work-dir", action="store_true", help="Keep the generated temporary work directory after --live.")
+    add_flag(install_smoke, "--keep-work-dir", "Keep the generated temporary work directory after --live.")
     install_smoke.add_argument("--timeout", type=int, default=120, help="Per-command timeout in seconds for --live.")
-    install_smoke.add_argument("--json", action="store_true", help="Print the machine-readable install smoke payload.")
-    install_smoke.set_defaults(func=cmd_release_install_smoke)
+    add_flag(install_smoke, "--json", "Print the machine-readable install smoke payload.")
 
-    skill_content = release_sub.add_parser(
-        "skill-content-smoke",
-        help="Verify generated OMH skill guidance in the current command package.",
+    skill_content = add_command(
+        release_sub, "skill-content-smoke", cmd_release_skill_content_smoke,
+        "Verify generated OMH skill guidance in the current command package.",
     )
-    skill_content.add_argument("--json", action="store_true", help="Print the machine-readable skill content smoke payload.")
-    skill_content.set_defaults(func=cmd_release_skill_content_smoke)
+    add_flag(skill_content, "--json", "Print the machine-readable skill content smoke payload.")
 
-    product_readiness = release_sub.add_parser(
-        "product-readiness",
-        help="Summarize deterministic OMH product readiness gates.",
+    product_readiness = add_command(
+        release_sub, "product-readiness", cmd_release_product_readiness,
+        "Summarize deterministic OMH product readiness gates.",
     )
     product_readiness.add_argument("--version", default="", help="Release version to summarize, such as 1.0.1 or v1.0.1.")
     product_readiness.add_argument("--omh-command", default="omh", help="Installed OMH executable name/path shown in release gate commands.")
-    product_readiness.add_argument("--json", action="store_true", help="Print the machine-readable product readiness payload.")
-    product_readiness.set_defaults(func=cmd_release_product_readiness)
+    add_flag(product_readiness, "--json", "Print the machine-readable product readiness payload.")
 
-    evidence_bundle = release_sub.add_parser(
-        "evidence-bundle",
-        help="Package local deterministic release evidence into one optional artifact.",
+    evidence_bundle = add_command(
+        release_sub, "evidence-bundle", cmd_release_evidence_bundle,
+        "Package local deterministic release evidence into one optional artifact.",
     )
     evidence_bundle.add_argument("--version", default="", help="Release version to bundle, such as 1.0.1 or v1.0.1.")
     evidence_bundle.add_argument("--omh-command", default="omh", help="Installed OMH executable name/path shown in release gate commands.")
     bundle_mode = evidence_bundle.add_mutually_exclusive_group()
-    bundle_mode.add_argument("--write", action="store_true", help="Write the bundle under .omh/runtime/release-evidence/.")
+    add_flag(bundle_mode, "--write", "Write the bundle under .omh/runtime/release-evidence/.")
     bundle_mode.add_argument(
         "--verify",
         nargs="?",
@@ -362,8 +335,7 @@ def _add_release_commands(sub) -> None:
         help="sha256:<hex> digest binding an installed package when no git checkout is available.",
     )
     evidence_bundle.add_argument('--notes-file', default=None, help='Canonical notes artifact bound to the stamped source version.')
-    evidence_bundle.add_argument("--json", action="store_true", help="Print the machine-readable release evidence bundle payload.")
-    evidence_bundle.set_defaults(func=cmd_release_evidence_bundle)
+    add_flag(evidence_bundle, "--json", "Print the machine-readable release evidence bundle payload.")
 
 
 def _print_release_checklist_summary(payload: dict[str, object]) -> None:

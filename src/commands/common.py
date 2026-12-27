@@ -5,6 +5,8 @@ import json
 import os
 import shutil
 import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from ..ingress import extract_message_text, extract_source_metadata
@@ -26,6 +28,51 @@ def _command_hermes_session_id() -> str:
     to whichever agent was built or compressed last.
     """
     return os.environ.get("HERMES_SESSION_ID", "").strip()
+
+
+def add_command(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+    name: str,
+    handler: Callable[[argparse.Namespace], int],
+    help: str | None = None,
+) -> argparse.ArgumentParser:
+    """Register a leaf command and bind its handler before adding its options."""
+    # Passing help=None would still add a row in the parent parser's help.
+    parser = sub.add_parser(name) if help is None else sub.add_parser(name, help=help)
+    parser.set_defaults(func=handler)
+    return parser
+
+
+def add_flag(parser: argparse._ActionsContainer, option: str, help: str | None = None) -> None:
+    parser.add_argument(option, action="store_true", help=help)
+
+
+def add_json_flag(parser: argparse.ArgumentParser) -> None:
+    add_flag(parser, "--json", "Emit the machine payload instead of plain text.")
+
+
+@contextmanager
+def command_errors(*errors: type[Exception]) -> Iterator[None]:
+    """Present only the named input or service exceptions as command errors."""
+    try:
+        yield
+    except errors as exc:
+        raise OmhError(str(exc)) from exc
+
+
+def add_event_input(parser: argparse.ArgumentParser, stdin_help: str) -> None:
+    add_flag(parser, "--stdin", stdin_help)
+    parser.add_argument("--event-json", help="Read a Slack/Discord/Hermes-like JSON event from this path, or '-' for stdin.")
+
+
+def add_event_metadata(parser: argparse.ArgumentParser, *, verb: str = "") -> None:
+    """Keep the event identifiers in their original CLI order, including help-free variants."""
+    for option, label in (
+        ("--source-event-id", "source message/event id"),
+        ("--channel-ref", "channel reference"),
+        ("--user-ref", "user reference"),
+    ):
+        parser.add_argument(option, default="", help=f"Optional {label} to {verb} as metadata." if verb else None)
 
 
 def add_revision_guard_arguments(parser: argparse.ArgumentParser) -> None:

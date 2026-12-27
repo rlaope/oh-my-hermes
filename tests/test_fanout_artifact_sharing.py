@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 from _local_package import load_local_package
 from _platform_support import requires_symlinks
 
@@ -32,26 +33,6 @@ from omh.coding.fanout_artifacts import write_fanout_contract  # noqa: E402
 from omh.coding.fanout_dispatch import dispatch_fanout  # noqa: E402
 from omh.runtime.artifacts import read_observation_events_result  # noqa: E402
 from omh.system.paths import OmhPaths  # noqa: E402
-
-
-def _git(repo: Path, *argv: str) -> None:
-    subprocess.run(["git", *argv], cwd=str(repo), check=True, capture_output=True, text=True)
-
-
-def _make_repo(root: Path, *, gitignore_lines: list[str] | None = None) -> tuple[Path, str]:
-    repo = root / "repo"
-    repo.mkdir()
-    _git(repo, "init", "-q")
-    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-    _git(repo, "add", "seed.txt")
-    if gitignore_lines:
-        (repo / ".gitignore").write_text("\n".join(gitignore_lines) + "\n", encoding="utf-8")
-        _git(repo, "add", ".gitignore")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
-    sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True
-    ).stdout.strip()
-    return repo, sha
 
 
 def _commit_all(repo: Path, message: str) -> str:
@@ -72,13 +53,6 @@ def _add_worktree(repo: Path, branch: str, base_sha: str, worktree_path: Path) -
     )
 
 
-class _FakeCompleted:
-    def __init__(self, returncode: int, stdout: str = "") -> None:
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = ""
-
-
 def _agent_runner(*, fail_units: set[str] | None = None):
     """Route git commands to the real subprocess; fake agent CLI spawns."""
 
@@ -92,10 +66,6 @@ def _agent_runner(*, fail_units: set[str] | None = None):
         return _FakeCompleted(0, "done")
 
     return runner
-
-
-def _ready(paths, profile, **kwargs):
-    return {"status": "ready", "profile": profile}
 
 
 class SharedArtifactAllowlistTests(unittest.TestCase):

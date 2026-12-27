@@ -32,7 +32,7 @@ from omh.memory import (
     validate_project_memory_record,
     validate_project_memory_recall_pack,
 )
-from project_identity_fixture import memory_paths as resolve_paths
+from project_identity_fixture import memory_paths as resolve_paths, temporary_memory_paths
 from omh.workflows import memory as memory_workflow
 from omh.workflows.memory_lifecycle import (
     apply_memory_correction,
@@ -88,8 +88,7 @@ class HandoffFreshnessWarningTests(unittest.TestCase):
     """AC1: warn before a stale or expired record influences a handoff."""
 
     def test_handoff_pack_names_the_stale_record_instead_of_dropping_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "Release notes ship from the changelog", record_type="decision")
             _mutate_record(
                 paths,
@@ -115,8 +114,7 @@ class HandoffFreshnessWarningTests(unittest.TestCase):
             self.assertEqual(validate_project_memory_recall_pack(pack), [])
 
     def test_expired_records_warn_too_and_stay_out_of_the_pack(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "Nightly job runs at 02:00 UTC", ttl_days=5)
             expires_at = datetime.fromisoformat(str(record["ttl"]["expires_at"]).replace("Z", "+00:00"))
 
@@ -129,8 +127,7 @@ class HandoffFreshnessWarningTests(unittest.TestCase):
             self.assertEqual(warning["reason_code"], "expired_standard")
 
     def test_fresh_records_produce_no_warning_noise(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approved(paths, "Docs gates are byte-exact comparisons")
             _approved(paths, "Unrelated note about branch naming")
 
@@ -144,8 +141,7 @@ class HandoffFreshnessWarningTests(unittest.TestCase):
             )
 
     def test_include_stale_delivers_the_record_and_still_warns(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "CI runner image is ubuntu-24.04")
             _mutate_record(
                 paths,
@@ -163,8 +159,7 @@ class HandoffFreshnessWarningTests(unittest.TestCase):
             self.assertEqual(warning["reason_code"], "stale_review_required")
 
     def test_the_warning_survives_delegation_and_its_brief(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "Coverage gate sits at 80 percent")
             _mutate_record(
                 paths,
@@ -186,8 +181,7 @@ class HandoffFreshnessWarningTests(unittest.TestCase):
                     self.assertEqual(summary["record_count"], 0)
 
     def test_a_pack_with_nothing_to_say_is_still_omitted_from_the_handoff(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "Branch names start with agent or claude")
             # Reference tier: a query that matches nothing re-admits only the
             # active tier, so an active record would give this pack something to say.
@@ -237,8 +231,7 @@ class SupersessionProvenanceTests(unittest.TestCase):
             )
 
     def test_a_live_record_marked_superseded_is_refused_and_warned_about(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "Config lives in pyproject.toml")
             _mutate_record(
                 paths,
@@ -411,8 +404,7 @@ class DeterministicFreshnessTests(unittest.TestCase):
                     )
 
     def test_review_due_at_names_the_date_stale_after_already_held(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
 
             record = _approved(paths, "Router triggers need a negative case", stale_after_days=90)
 
@@ -422,8 +414,7 @@ class DeterministicFreshnessTests(unittest.TestCase):
             self.assertEqual(verdict["review_due_at"], record["staleness"]["stale_after"])
 
     def test_editing_only_one_deadline_spelling_cannot_restore_freshness(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "Only one spelling was edited")
             future = "2099-01-01T00:00:00Z"
 
@@ -435,8 +426,7 @@ class DeterministicFreshnessTests(unittest.TestCase):
                     self.assertEqual(verdict["review_due_at"], PAST)
 
     def test_a_legacy_record_without_review_due_at_keeps_its_deadline(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "Older record written before the field was named")
             stored = _mutate_record(
                 paths,
@@ -465,8 +455,7 @@ class RetentionDayBoundsTests(unittest.TestCase):
         return capture_project_memory_candidate(paths, "retention bound probe", **kwargs)
 
     def test_zero_and_negative_day_counts_are_refused_at_the_workflow_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             for field, kwargs in (("ttl_days", {"ttl_days": 0}), ("ttl_days", {"ttl_days": -5}),
                                   ("stale_after_days", {"stale_after_days": 0}),
                                   ("stale_after_days", {"stale_after_days": -5})):
@@ -476,22 +465,19 @@ class RetentionDayBoundsTests(unittest.TestCase):
                     self.assertIn(field, str(caught.exception))
 
     def test_an_unbounded_day_count_is_a_value_error_not_an_overflow(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             for days in (memory_workflow.MAX_RETENTION_DAYS + 1, 10**9, 10**12):
                 with self.subTest(days):
                     with self.assertRaises(ValueError):
                         self._capture(paths, ttl_days=days)
 
     def test_the_longest_expressible_deadline_is_accepted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             captured = self._capture(paths, ttl_days=memory_workflow.MAX_RETENTION_DAYS)
             self.assertTrue(captured["candidate"]["ttl"]["expires_at"])
 
     def test_no_ttl_still_means_a_record_that_never_expires(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             candidate = self._capture(paths, record_type="fact")["candidate"]
             self.assertEqual(candidate["ttl"], {"ttl_days": None, "expires_at": ""})
             # An episode keeps its 30-day default rather than inheriting None.
@@ -503,8 +489,7 @@ class RetentionDayBoundsTests(unittest.TestCase):
         # `ttl_days=0` used to produce a candidate reading `expires_at: ""`
         # (never expires) and a record reading `expires_at == created_at`
         # (expired on arrival). A reviewer approved one and got the other.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             for kwargs in ({}, {"ttl_days": 7}, {"record_type": "episode"}, {"ttl_days": 1}):
                 with self.subTest(str(kwargs)):
                     captured = capture_project_memory_candidate(paths, f"parity probe {kwargs}", **kwargs)
@@ -516,8 +501,7 @@ class RetentionDayBoundsTests(unittest.TestCase):
     def test_approval_keeps_the_candidate_deadline_across_a_clock_boundary(self) -> None:
         captured_at = "2026-08-13T12:00:00Z"
         approved_at = "2026-08-13T12:00:01Z"
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             memory_workflow.read_project_memory_policy(paths)
             with patch.object(
                 memory_workflow, "utc_now", side_effect=(captured_at, captured_at, approved_at, approved_at)
@@ -551,8 +535,7 @@ class DurableRecordsAreActuallyPermanentTests(unittest.TestCase):
         return approve_project_memory_candidate(paths, str(captured["candidate"]["candidate_id"]))["record"]
 
     def test_a_durable_record_never_falls_due_for_review_on_its_own(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             for record_type in ("fact", "decision", "lesson", "procedure"):
                 with self.subTest(record_type):
                     record = self._record(paths, f"durable {record_type}", record_type=record_type, retention_class="durable")
@@ -563,8 +546,7 @@ class DurableRecordsAreActuallyPermanentTests(unittest.TestCase):
 
     def test_a_durable_record_still_honours_a_deadline_it_was_given(self) -> None:
         # The class says the deadline is optional, not forbidden.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = self._record(paths, "durable but worth rereading", retention_class="durable", stale_after_days=30)
             self.assertTrue(record["staleness"]["review_due_at"])
             state = memory_workflow._record_staleness(record, now=datetime.now(timezone.utc) + self.LATER)
@@ -572,8 +554,7 @@ class DurableRecordsAreActuallyPermanentTests(unittest.TestCase):
 
     def test_standard_and_volatile_records_keep_their_deadlines(self) -> None:
         # Overroute guard: the fix must not quietly make everything permanent.
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             for label, kwargs, expected in (
                 ("standard fact", {}, "review_due"),
                 ("standard decision", {"record_type": "decision"}, "review_due"),
@@ -606,8 +587,7 @@ class ReviewDueSoonWarningTests(unittest.TestCase):
     """A record announces its deadline while confirming still keeps recall intact."""
 
     def test_a_delivered_record_warns_inside_the_pre_deadline_window(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "staging runs postgres 15", tags=["staging"])
             probe = datetime.now(timezone.utc) + timedelta(days=80)  # 10 days before the 90-day deadline
             pack = build_project_memory_recall_pack(paths, "postgres staging", now=probe)
@@ -621,8 +601,7 @@ class ReviewDueSoonWarningTests(unittest.TestCase):
             self.assertIn("omh memory confirm", warnings[0]["next_action"])
 
     def test_outside_the_window_and_undelivered_records_stay_silent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approved(paths, "staging runs postgres 15", tags=["staging"])
             _approved(paths, "we lint with ruff", tags=["lint"])
             quiet = build_project_memory_recall_pack(
@@ -642,8 +621,7 @@ class ReviewDueSoonWarningTests(unittest.TestCase):
             self.assertTrue(windowed["freshness_warnings"][0]["delivered"])
 
     def test_the_window_boundaries_are_exact(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approved(paths, "staging runs postgres 15", tags=["staging"])
             base = datetime.now(timezone.utc)
             outside = build_project_memory_recall_pack(paths, "postgres staging", now=base + timedelta(days=75))
@@ -700,8 +678,7 @@ class AbsoluteDeadlineTests(unittest.TestCase):
     """Deadlines as dates, not day counts: 'the 18th', anchored once, exactly."""
 
     def test_an_absolute_review_date_lands_verbatim_and_reads_explicit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             future = (datetime.now(timezone.utc) + timedelta(days=23)).date().isoformat()
             captured = capture_project_memory_candidate(paths, "vendor contract renewal due", stale_after=future)
             self.assertEqual(captured["candidate"]["staleness"]["cadence_source"], "explicit")
@@ -712,8 +689,7 @@ class AbsoluteDeadlineTests(unittest.TestCase):
             self.assertIsNone(record["staleness"]["stale_after_days"])
 
     def test_an_absolute_expiry_survives_approval_and_gates_recall(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             future = (datetime.now(timezone.utc) + timedelta(days=23)).date().isoformat()
             captured = capture_project_memory_candidate(paths, "promo code FALL26 is valid", tags=["promo"], expires_at=future)
             record = approve_project_memory_candidate(paths, captured["candidate"]["candidate_id"])["record"]
@@ -727,8 +703,7 @@ class AbsoluteDeadlineTests(unittest.TestCase):
             self.assertEqual((before["record_count"], after["record_count"]), (1, 0))
 
     def test_an_absolute_review_date_survives_a_durable_reclass(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             future = (datetime.now(timezone.utc) + timedelta(days=15)).date().isoformat()
             captured = capture_project_memory_candidate(paths, "date-pinned but durable", stale_after=future)
             record = approve_project_memory_candidate(
@@ -741,8 +716,7 @@ class AbsoluteDeadlineTests(unittest.TestCase):
             self.assertEqual(record["revalidation"].get("deadline"), f"{future}T00:00:00Z")
 
     def test_workflow_class_gates_refuse_durable_ttl_and_volatile_cadence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             # The workflow is the plugin-bundle-facing API; these gates must
             # not live only in argparse. A durable candidate carrying a TTL
             # is exactly how a "never expires" record once learned to expire.
@@ -757,8 +731,7 @@ class AbsoluteDeadlineTests(unittest.TestCase):
             self.assertEqual(record["retention"]["expires_at"], captured["candidate"]["ttl"]["expires_at"])
 
     def test_an_absolute_expiry_scales_its_advance_notice_window_too(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             near = (datetime.now(timezone.utc) + timedelta(days=2)).date().isoformat()
             captured = capture_project_memory_candidate(paths, "two-day absolute note", expires_at=near)
             record = approve_project_memory_candidate(paths, captured["candidate"]["candidate_id"])["record"]
@@ -768,8 +741,7 @@ class AbsoluteDeadlineTests(unittest.TestCase):
             self.assertEqual(verdict["reason"], "")
 
     def test_confirm_accepts_an_absolute_date_and_names_a_cadence_reset(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             future = (datetime.now(timezone.utc) + timedelta(days=15)).date().isoformat()
             captured = capture_project_memory_candidate(paths, "contract-pinned record", stale_after=future)
             record = approve_project_memory_candidate(paths, captured["candidate"]["candidate_id"])["record"]
@@ -804,8 +776,7 @@ class AbsoluteDeadlineTests(unittest.TestCase):
             memory_workflow._absolute_deadline((now + timedelta(microseconds=400000)).isoformat(), field="x", now=now)
 
     def test_absolute_deadline_inputs_fail_closed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             future = (datetime.now(timezone.utc) + timedelta(days=23)).date().isoformat()
             refusals = (
                 (dict(stale_after="2020-01-01"), "must be in the future"),
@@ -832,8 +803,7 @@ class RelativeTimeProseTests(unittest.TestCase):
         )
 
     def test_relative_time_prose_forces_review_even_under_auto_safe(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             self._auto_safe(paths)
             control = capture_project_memory_candidate(paths, "the staging db is postgres 15")
             self.assertTrue(control["auto_approved"])
@@ -894,8 +864,7 @@ class RelativeTimeProseTests(unittest.TestCase):
                     self.assertIn("--stale-after", sensitivity["next_action"])
 
     def test_ordinary_prose_with_bare_relational_words_stays_untouched(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             self._auto_safe(paths)
             # "후/전/주" as ordinary grammar, compounds around deictic words,
             # and a number without a time unit must not trip the lint.
@@ -945,8 +914,7 @@ class RelativeTimeProseTests(unittest.TestCase):
                     self.assertNotIn("time_sensitivity", captured["candidate"])
 
     def test_the_review_card_carries_the_time_sensitivity_verdict(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             captured = capture_project_memory_candidate(paths, "계약 만료는 3주 2일 뒤")
             card = memory_workflow.build_project_memory_review_card(captured["candidate"])
             self.assertIn("relative-time phrase", card["time_sensitivity"]["detail"])
@@ -956,8 +924,7 @@ class ExpiresSoonWarningTests(unittest.TestCase):
     """The retention twin of review-due-soon: TTL expiry gets advance notice."""
 
     def test_an_expiring_episode_warns_while_still_delivered(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "incident: cache stampede after deploy", record_type="episode", tags=["incident"])
             probe = datetime.now(timezone.utc) + timedelta(days=20)  # 10 days before the 30-day TTL
             pack = build_project_memory_recall_pack(paths, "incident cache", now=probe)
@@ -974,8 +941,7 @@ class ExpiresSoonWarningTests(unittest.TestCase):
             self.assertEqual(quiet["freshness_warnings"], [])
 
     def test_the_window_scales_down_for_short_lived_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "a week-long volatile note", ttl_days=7)
             # 7-day TTL -> 3-day window: silent on approval day and mid-life,
             # warning near the end. A window wider than the record's life
@@ -988,8 +954,7 @@ class ExpiresSoonWarningTests(unittest.TestCase):
             self.assertEqual(day5["reason"], "expires_soon")
 
     def test_expiry_notice_outranks_the_review_notice_when_both_windows_overlap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "a fact that expires and comes due together", ttl_days=90)
             probe = datetime.now(timezone.utc) + timedelta(days=80)
             verdict = memory_workflow._record_staleness(record, now=probe)
@@ -1012,8 +977,7 @@ class CadencePolicyTests(unittest.TestCase):
         )
 
     def test_policy_cadence_overrides_reach_capture_and_the_warning_window(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             self._write_policy(paths, stale_after_days_default=30, episode_ttl_days=60, due_soon_days=3)
             fact = _approved(paths, "fact on a 30-day cadence", tags=["cadence"])
             self.assertEqual(fact["staleness"]["stale_after_days"], 30)
@@ -1030,8 +994,7 @@ class CadencePolicyTests(unittest.TestCase):
             self.assertEqual([w["reason_code"] for w in warned["freshness_warnings"]], ["review_due_soon"])
 
     def test_invalid_overrides_fall_back_to_named_defaults_and_are_disclosed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             self._write_policy(paths, stale_after_days_default=-5, episode_ttl_days="soon", due_soon_days=True)
             policy = memory_workflow.read_project_memory_policy(paths)
             self.assertEqual(policy["stale_after_days_default"], 90)
@@ -1039,8 +1002,7 @@ class CadencePolicyTests(unittest.TestCase):
             self.assertEqual(policy["due_soon_days"], 14)
 
     def test_capture_cadence_survives_approval_and_flagless_confirm(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "captured on a yearly cadence", stale_after_days=365)
             self.assertEqual(record["staleness"]["stale_after_days"], 365)
             result = memory_workflow.confirm_project_memory_record(paths, record["record_id"])
@@ -1052,8 +1014,7 @@ class DurablePromotionTests(unittest.TestCase):
     """`omh memory approve --retention-class durable` drops the default review clock."""
 
     def test_durable_override_removes_deadline_and_recalls_forever(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             captured = capture_project_memory_candidate(paths, "the license is Apache-2.0", tags=["license"])
             record = approve_project_memory_candidate(
                 paths, captured["candidate"]["candidate_id"], retention_class="durable"
@@ -1069,8 +1030,7 @@ class DurablePromotionTests(unittest.TestCase):
             self.assertEqual(far["freshness_warnings"], [])
 
     def test_an_explicit_capture_cadence_survives_the_durable_override(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             captured = capture_project_memory_candidate(paths, "durable but still reviewed", stale_after_days=30)
             record = approve_project_memory_candidate(
                 paths, captured["candidate"]["candidate_id"], retention_class="durable"
@@ -1083,8 +1043,7 @@ class DurablePromotionTests(unittest.TestCase):
             self.assertEqual(record["revalidation"].get("deadline"), record["staleness"]["review_due_at"])
 
     def test_policy_default_cadence_reaches_the_override_rederive(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             paths.setup_profile_path.parent.mkdir(parents=True, exist_ok=True)
             paths.setup_profile_path.write_text(
                 json.dumps(
@@ -1102,8 +1061,7 @@ class DurablePromotionTests(unittest.TestCase):
             self.assertEqual(record["staleness"]["stale_after_days"], 30)
 
     def test_supplying_the_same_class_is_a_validated_noop(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             captured = capture_project_memory_candidate(paths, "a plain standard fact")
             plain = approve_project_memory_candidate(
                 paths, captured["candidate"]["candidate_id"], retention_class="standard"
@@ -1114,8 +1072,7 @@ class DurablePromotionTests(unittest.TestCase):
                 approve_project_memory_candidate(paths, other["candidate"]["candidate_id"], retention_class="eternal")
 
     def test_unknown_override_class_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             captured = capture_project_memory_candidate(paths, "a fact")
             with self.assertRaises(ValueError):
                 approve_project_memory_candidate(
@@ -1127,8 +1084,7 @@ class MemoryConfirmationTests(unittest.TestCase):
     """`omh memory confirm` is the missing verb behind the freshness warning."""
 
     def test_confirm_returns_a_review_due_record_to_recall(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "staging runs postgres 15", tags=["staging"])
             _mutate_record(
                 paths,
@@ -1199,8 +1155,7 @@ class MemoryConfirmationTests(unittest.TestCase):
                 memory_workflow.confirm_project_memory_record(paths, "../escape")
 
     def test_confirm_heals_a_legacy_stale_after_only_record_to_full_parity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "written before review_due_at existed")
             _mutate_record(paths, record["record_id"], revalidation={}, staleness={"stale_after": PAST})
             result = memory_workflow.confirm_project_memory_record(paths, record["record_id"])
@@ -1212,8 +1167,7 @@ class MemoryConfirmationTests(unittest.TestCase):
             self.assertEqual(stored["staleness"]["stale_after"], result["review_due_at"])
 
     def test_confirm_bounds_the_actor_and_names_a_shortened_deadline(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "a slow-rotting claim", stale_after_days=365)
             result = memory_workflow.confirm_project_memory_record(
                 paths, record["record_id"], confirmed_by="ci-token-bot " + "A" * 5000
@@ -1236,8 +1190,7 @@ class MemoryConfirmationTests(unittest.TestCase):
             self.assertIn("earlier", shorter["next_action"])
 
     def test_confirm_persists_and_reuses_an_explicit_cadence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approved(paths, "reviewed on a slow cadence")
             first = memory_workflow.confirm_project_memory_record(
                 paths, record["record_id"], stale_after_days=180
@@ -1280,8 +1233,7 @@ class MemoryConfirmationTests(unittest.TestCase):
             self.assertEqual(untouched["staleness"]["review_due_at"], fresh["staleness"]["review_due_at"])
 
     def test_a_write_rejection_mid_batch_is_contained_and_reported(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             clean = _approved(paths, "a record that confirms cleanly", tags=["clean"])
             poisoned = _approved(paths, "a record whose write will be refused", tags=["poison"])
             for record_id in (clean["record_id"], poisoned["record_id"]):
@@ -1303,8 +1255,7 @@ class MemoryConfirmationTests(unittest.TestCase):
             self.assertIn("unsupported keys", batch["skipped"][0]["detail"])
 
     def test_batch_names_expired_records_it_will_not_touch(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             expired = _approved(paths, "an expired volatile note", ttl_days=1)
             _mutate_record(paths, expired["record_id"], ttl={"ttl_days": 1, "expires_at": PAST})
             batch = memory_workflow.confirm_due_project_memory_records(paths)
@@ -1313,8 +1264,7 @@ class MemoryConfirmationTests(unittest.TestCase):
             self.assertIn("omh memory retire", batch["next_action"])
 
     def test_batch_rejects_an_invalid_cadence_even_on_an_empty_store(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             with self.assertRaises(ValueError):
                 memory_workflow.confirm_due_project_memory_records(paths, stale_after_days=-5)
 

@@ -44,7 +44,7 @@ from omh.goal_loop import (
     validate_loop_constraint_assessment,
     validate_loop_cycle,
 )
-from omh.paths import resolve_paths
+from omh.paths import OmhPaths, resolve_paths
 from omh.record_revision import StaleRecordMutation
 from omh.skills.packaging import builtin_skill_templates
 from omh.workflows.goal_loop import (
@@ -114,6 +114,31 @@ def _goal_driver_observation(
         "summary": "Hermes accepted the prepared goal and continued two observed turns.",
         "privacy": "metadata_only",
     }
+
+
+def _dispatched_cycle(
+    paths: OmhPaths, *, goal_summary: str, goal_reframe: str, success_criteria: list[str]
+) -> tuple[dict, str, dict]:
+    """Record the first Codex dispatch for recovery and observation tests."""
+    cycle = create_loop_cycle(
+        paths,
+        goal_summary=goal_summary,
+        goal_reframe=goal_reframe,
+        success_criteria=success_criteria,
+        permission_profile="execute_with_gates",
+        allowed_executors=["codex"],
+    )
+    ticked = tick_loop_runtime(paths, cycle["loop_id"])
+    queue_id = ticked["runtime"]["queue"][0]["queue_id"]
+    first = dispatch_loop_queue_item(
+        paths,
+        cycle["loop_id"],
+        queue_id,
+        executor="codex",
+        session_ref="codex-session-1",
+        evidence_refs=["wrapper:dispatch:1"],
+    )
+    return cycle, queue_id, first
 
 
 class GoalLoopTests(unittest.TestCase):
@@ -935,23 +960,11 @@ class GoalLoopTests(unittest.TestCase):
     def test_loop_queue_dispatch_recovery_preserves_attempt_history(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
+            cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Recover failed executor dispatches",
                 goal_reframe="Create a new attempt without erasing the failed attempt.",
                 success_criteria=["Dispatch attempt history remains ordered"],
-                permission_profile="execute_with_gates",
-                allowed_executors=["codex"],
-            )
-            ticked = tick_loop_runtime(paths, cycle["loop_id"])
-            queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            first = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                evidence_refs=["wrapper:dispatch:1"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
             recovered = recover_loop_queue_item_dispatch(
@@ -980,23 +993,11 @@ class GoalLoopTests(unittest.TestCase):
     def test_loop_queue_dispatch_recovery_records_uncertain_prior_outcome(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
+            cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Recover an unacknowledged executor dispatch",
                 goal_reframe="Preserve the uncertain attempt before dispatching again.",
                 success_criteria=["Uncertain delivery remains distinguishable from failure"],
-                permission_profile="execute_with_gates",
-                allowed_executors=["codex"],
-            )
-            ticked = tick_loop_runtime(paths, cycle["loop_id"])
-            queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            first = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                evidence_refs=["wrapper:dispatch:1"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
             recovered = recover_loop_queue_item_dispatch(
@@ -1019,23 +1020,11 @@ class GoalLoopTests(unittest.TestCase):
     def test_loop_queue_observation_requires_attempt_binding_after_recovery(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
+            cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Bind executor observations to dispatch attempts",
                 goal_reframe="Identify which recovered dispatch produced observed progress.",
                 success_criteria=["Late observations cannot bind to the wrong dispatch attempt"],
-                permission_profile="execute_with_gates",
-                allowed_executors=["codex"],
-            )
-            ticked = tick_loop_runtime(paths, cycle["loop_id"])
-            queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            first = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                evidence_refs=["wrapper:dispatch:1"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
             recovered = recover_loop_queue_item_dispatch(
@@ -1081,23 +1070,11 @@ class GoalLoopTests(unittest.TestCase):
     def test_loop_cycle_validation_rejects_ambiguous_dispatch_attempt_state(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
+            cycle, queue_id, dispatched = _dispatched_cycle(
                 paths,
                 goal_summary="Validate executor dispatch identity",
                 goal_reframe="Reject persisted state that cannot identify its active dispatch.",
                 success_criteria=["Ambiguous dispatch state fails validation"],
-                permission_profile="execute_with_gates",
-                allowed_executors=["codex"],
-            )
-            ticked = tick_loop_runtime(paths, cycle["loop_id"])
-            queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            dispatched = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                evidence_refs=["wrapper:dispatch:1"],
             )
             observed = observe_codex_loop_queue_item(
                 paths,
@@ -1127,23 +1104,11 @@ class GoalLoopTests(unittest.TestCase):
     def test_loop_cycle_validation_keeps_legacy_single_dispatch_records_readable(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
+            cycle, queue_id, dispatched = _dispatched_cycle(
                 paths,
                 goal_summary="Read legacy executor dispatch state",
                 goal_reframe="Preserve compatibility with records written before attempt history.",
                 success_criteria=["Legacy records remain valid"],
-                permission_profile="execute_with_gates",
-                allowed_executors=["codex"],
-            )
-            ticked = tick_loop_runtime(paths, cycle["loop_id"])
-            queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            dispatched = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                evidence_refs=["wrapper:dispatch:1"],
             )
 
         legacy = copy.deepcopy(dispatched)
@@ -1155,23 +1120,11 @@ class GoalLoopTests(unittest.TestCase):
     def test_loop_queue_observation_cannot_confirm_a_failed_dispatch_attempt(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
+            cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Keep a recorded delivery failure final",
                 goal_reframe="Refuse to confirm an attempt the operator recorded as failed.",
                 success_criteria=["A recorded delivery failure is not reversible by a later observation"],
-                permission_profile="execute_with_gates",
-                allowed_executors=["codex"],
-            )
-            ticked = tick_loop_runtime(paths, cycle["loop_id"])
-            queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            first = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                evidence_refs=["wrapper:dispatch:1"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
             recover_loop_queue_item_dispatch(
@@ -1207,23 +1160,11 @@ class GoalLoopTests(unittest.TestCase):
     def test_loop_queue_observation_supersedes_rather_than_absorbs_prior_outcome_evidence(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
+            cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Keep delivery evidence attributable",
                 goal_reframe="An uncertainty claim must not read as confirmation evidence.",
                 success_criteria=["A superseded delivery claim keeps its own evidence"],
-                permission_profile="execute_with_gates",
-                allowed_executors=["codex"],
-            )
-            ticked = tick_loop_runtime(paths, cycle["loop_id"])
-            queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            first = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                evidence_refs=["wrapper:dispatch:1"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
             recover_loop_queue_item_dispatch(
@@ -1260,23 +1201,11 @@ class GoalLoopTests(unittest.TestCase):
     def test_loop_queue_dispatch_recovery_adopts_a_legacy_dispatch_record(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
+            cycle, queue_id, _ = _dispatched_cycle(
                 paths,
                 goal_summary="Recover a record written before attempt history",
                 goal_reframe="Adopt the legacy executor session as the attempt it always was.",
                 success_criteria=["A legacy in-flight dispatch is still recoverable"],
-                permission_profile="execute_with_gates",
-                allowed_executors=["codex"],
-            )
-            ticked = tick_loop_runtime(paths, cycle["loop_id"])
-            queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                evidence_refs=["wrapper:dispatch:1"],
             )
 
             # Downgrade the persisted record to the pre-attempt-history shape.
@@ -1312,23 +1241,11 @@ class GoalLoopTests(unittest.TestCase):
     def test_loop_queue_handoff_carries_the_dispatch_attempt_id_after_recovery(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
+            cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Hand the wrapper the identifier observe now needs",
                 goal_reframe="The surface that names an action carries what the action requires.",
                 success_criteria=["The queue handoff stays runnable after a recovery"],
-                permission_profile="execute_with_gates",
-                allowed_executors=["codex"],
-            )
-            ticked = tick_loop_runtime(paths, cycle["loop_id"])
-            queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            first = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                evidence_refs=["wrapper:dispatch:1"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
             recover_loop_queue_item_dispatch(
@@ -1362,23 +1279,11 @@ class GoalLoopTests(unittest.TestCase):
     def test_loop_queue_observation_moves_dispatch_status_like_the_codex_path(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
+            cycle, queue_id, _ = _dispatched_cycle(
                 paths,
                 goal_summary="Tell the operator what is actually next",
                 goal_reframe="A generic observation moves the executor session forward too.",
                 success_criteria=["The narration does not ask for an observation already made"],
-                permission_profile="execute_with_gates",
-                allowed_executors=["codex"],
-            )
-            ticked = tick_loop_runtime(paths, cycle["loop_id"])
-            queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                evidence_refs=["wrapper:dispatch:1"],
             )
             observed = observe_loop_queue_item(
                 paths,
@@ -1425,23 +1330,11 @@ class GoalLoopTests(unittest.TestCase):
     def test_loop_queue_surfaces_report_an_unaccounted_dispatch_attempt(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
-            cycle = create_loop_cycle(
+            cycle, queue_id, first = _dispatched_cycle(
                 paths,
                 goal_summary="Make a possible double execution readable",
                 goal_reframe="An item can close with a dispatch nobody resolved.",
                 success_criteria=["An unaccounted dispatch attempt is reported, not merely recorded"],
-                permission_profile="execute_with_gates",
-                allowed_executors=["codex"],
-            )
-            ticked = tick_loop_runtime(paths, cycle["loop_id"])
-            queue_id = ticked["runtime"]["queue"][0]["queue_id"]
-            first = dispatch_loop_queue_item(
-                paths,
-                cycle["loop_id"],
-                queue_id,
-                executor="codex",
-                session_ref="codex-session-1",
-                evidence_refs=["wrapper:dispatch:1"],
             )
             first_attempt_id = first["runtime"]["queue"][0]["executor_session"]["active_attempt_id"]
             recover_loop_queue_item_dispatch(

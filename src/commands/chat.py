@@ -4,6 +4,8 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from ..coding.executors import canonical_executor_profile
@@ -45,7 +47,6 @@ from ..targets import TARGET_METADATA_KEYS, build_target_change_notice, inspect_
 from ..wrapper.contract import INTERACTION_MODES, RENDER_PROFILES, build_chat_interaction_payload, build_chat_status_interaction
 from ..wrapper.executor_sessions import (
     EXECUTOR_SESSION_OBSERVED_RESULTS,
-    ExecutorSessionError,
     attach_executor_session,
     open_executor_session,
     record_executor_session_result,
@@ -75,6 +76,11 @@ from .common import (
     _print_json,
     _wants_json,
     add_revision_guard_arguments,
+    add_command,
+    add_event_input,
+    add_event_metadata,
+    add_flag,
+    command_errors,
 )
 from .runtime import _validate_runtime_names
 
@@ -83,7 +89,7 @@ def cmd_chat_route(args: argparse.Namespace) -> int:
     if bool(getattr(args, "summary", False)) and bool(getattr(args, "json", False)):
         raise OmhError("--summary and --json cannot be used together")
     event_or_message, _ = _chat_input_and_metadata(args)
-    try:
+    with command_errors(OSError, ValueError):
         policy = _chat_route_skill_policy(args)
         decision = route_chat_event(
             event_or_message,
@@ -93,8 +99,6 @@ def cmd_chat_route(args: argparse.Namespace) -> int:
             skill_policy=policy,
         )
         message = "GitHub tracker event" if "tracker_content" in decision else extract_message_text(event_or_message)
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     # The mode comes from the OMH config of this home, never from the route
     # or the caller. It shapes what the surface hands out; the record below
     # keeps the router's own decision and says what the mode did to it.
@@ -135,9 +139,7 @@ def cmd_chat_route(args: argparse.Namespace) -> int:
             ),
         )
         payload["runtime"] = {"run": run, "routing": routing}
-    if bool(getattr(args, "summary", False)):
-        _print_chat_route_summary(payload)
-    elif _wants_json(args):
+    if not getattr(args, "summary", False) and _wants_json(args):
         _print_json(payload)
     else:
         _print_chat_route_summary(payload)
@@ -161,7 +163,7 @@ def _chat_route_skill_policy(args: argparse.Namespace) -> dict[str, object] | No
 def cmd_chat_route_hint(args: argparse.Namespace) -> int:
     if bool(getattr(args, "summary", False)) and bool(getattr(args, "json", False)):
         raise OmhError("--summary and --json cannot be used together")
-    try:
+    with command_errors(OSError, ValueError):
         event_or_message, source_metadata = _chat_input_and_metadata(args)
         message = extract_message_text(event_or_message) if isinstance(event_or_message, dict) else str(event_or_message)
         payload = build_chat_route_hint_payload(
@@ -174,11 +176,7 @@ def cmd_chat_route_hint(args: argparse.Namespace) -> int:
             # them the payload still carries the question, with no ladder.
             paths=_paths(args),
         )
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
-    if bool(getattr(args, "summary", False)):
-        _print_chat_route_hint_summary(payload)
-    elif _wants_json(args):
+    if not getattr(args, "summary", False) and _wants_json(args):
         _print_json(payload)
     else:
         _print_chat_route_hint_summary(payload)
@@ -297,9 +295,7 @@ def cmd_chat_interact(args: argparse.Namespace) -> int:
         raise OmhError(f"runtime run not found: {args.run_id}") from exc
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    if bool(getattr(args, "summary", False)):
-        _print_chat_interaction_summary(payload)
-    elif _wants_json(args):
+    if not getattr(args, "summary", False) and _wants_json(args):
         _print_json(payload)
     else:
         _print_chat_interaction_summary(payload)
@@ -354,21 +350,26 @@ def _revision_guard(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
-def cmd_chat_session_decision(args: argparse.Namespace) -> int:
+@contextmanager
+def _session_errors(args: argparse.Namespace, *errors: type[Exception]) -> Iterator[None]:
+    # Translate missing sessions first, even for commands handling other OSErrors.
+    # Guarded writes also report stale revisions and conflicting replays as ValueErrors.
     try:
-        _print_json(record_plan_decision(_paths(args), args.session_id, args.decision, **_revision_guard(args)))
+        yield
     except FileNotFoundError as exc:
         raise OmhError(f"wrapper session not found: {args.session_id}") from exc
-    # StaleRecordMutation / MutationHistoryEvicted / ConflictingMutationReplay
-    # are ValueErrors raised by the guarded write, and reach the user as
-    # "omh: <message>" rather than a traceback.
-    except (ValueError, WrapperSessionError) as exc:
+    except errors as exc:
         raise OmhError(str(exc)) from exc
+
+
+def cmd_chat_session_decision(args: argparse.Namespace) -> int:
+    with _session_errors(args, ValueError):
+        _print_json(record_plan_decision(_paths(args), args.session_id, args.decision, **_revision_guard(args)))
     return 0
 
 
 def cmd_chat_session_prepare_handoff(args: argparse.Namespace) -> int:
-    try:
+    with _session_errors(args, OSError, ValueError):
         event_or_message, source_metadata = _chat_input_and_metadata(args)
         payload = prepare_wrapper_session_handoff(
             _paths(args),
@@ -383,10 +384,6 @@ def cmd_chat_session_prepare_handoff(args: argparse.Namespace) -> int:
             hermes_session_id=_command_hermes_session_id(),
             **_revision_guard(args),
         )
-    except FileNotFoundError as exc:
-        raise OmhError(f"wrapper session not found: {args.session_id}") from exc
-    except (OSError, json.JSONDecodeError, ValueError, WrapperSessionError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(payload)
     return 0
 
@@ -886,44 +883,34 @@ def _add_codex_observation_options(parser: argparse.ArgumentParser) -> None:
 
 
 def cmd_chat_session_select_executor(args: argparse.Namespace) -> int:
-    try:
+    with _session_errors(args, ValueError):
         _print_json(
             select_wrapper_session_executor(_paths(args), args.session_id, args.executor, **_revision_guard(args))
         )
-    except FileNotFoundError as exc:
-        raise OmhError(f"wrapper session not found: {args.session_id}") from exc
-    except (ValueError, WrapperSessionError) as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_chat_session_status(args: argparse.Namespace) -> int:
-    try:
+    with _session_errors(args):
         _print_json(build_wrapper_session_status(_paths(args), args.session_id))
-    except FileNotFoundError as exc:
-        raise OmhError(f"wrapper session not found: {args.session_id}") from exc
     return 0
 
 
 def cmd_chat_session_artifacts(args: argparse.Namespace) -> int:
-    try:
+    with _session_errors(args):
         status = build_wrapper_session_status(_paths(args), args.session_id)
-    except FileNotFoundError as exc:
-        raise OmhError(f"wrapper session not found: {args.session_id}") from exc
     _print_json(build_work_artifact_copy_action(status, artifact_id=args.artifact_id or ""))
     return 0
 
 
 def cmd_chat_session_mission_control(args: argparse.Namespace) -> int:
-    try:
+    with _session_errors(args):
         _print_json(build_mission_control(_paths(args), args.session_id))
-    except FileNotFoundError as exc:
-        raise OmhError(f"wrapper session not found: {args.session_id}") from exc
     return 0
 
 
 def cmd_chat_session_open_executor(args: argparse.Namespace) -> int:
-    try:
+    with _session_errors(args, OSError, ValueError):
         codex_progress = _codex_progress_from_args(args)
         _print_json(
             open_executor_session(
@@ -938,15 +925,11 @@ def cmd_chat_session_open_executor(args: argparse.Namespace) -> int:
                 codex_progress_summary=codex_progress,
             )
         )
-    except FileNotFoundError as exc:
-        raise OmhError(f"wrapper session not found: {args.session_id}") from exc
-    except (OSError, ExecutorSessionError, WrapperSessionError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_chat_session_attach_executor(args: argparse.Namespace) -> int:
-    try:
+    with _session_errors(args, OSError, ValueError):
         codex_progress = _codex_progress_from_args(args)
         _print_json(
             attach_executor_session(
@@ -960,15 +943,11 @@ def cmd_chat_session_attach_executor(args: argparse.Namespace) -> int:
                 codex_progress_summary=codex_progress,
             )
         )
-    except FileNotFoundError as exc:
-        raise OmhError(f"wrapper session not found: {args.session_id}") from exc
-    except (OSError, ExecutorSessionError, WrapperSessionError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_chat_session_record_executor(args: argparse.Namespace) -> int:
-    try:
+    with _session_errors(args, OSError, ValueError):
         codex_progress = _codex_progress_from_args(args)
         _print_json(
             record_executor_session_result(
@@ -980,15 +959,11 @@ def cmd_chat_session_record_executor(args: argparse.Namespace) -> int:
                 codex_progress_summary=codex_progress,
             )
         )
-    except FileNotFoundError as exc:
-        raise OmhError(f"wrapper session not found: {args.session_id}") from exc
-    except (OSError, ExecutorSessionError, WrapperSessionError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_chat_session_request_verification(args: argparse.Namespace) -> int:
-    try:
+    with _session_errors(args, ValueError):
         _print_json(
             request_executor_session_verification(
                 _paths(args),
@@ -997,18 +972,12 @@ def cmd_chat_session_request_verification(args: argparse.Namespace) -> int:
                 summary=args.summary or "",
             )
         )
-    except FileNotFoundError as exc:
-        raise OmhError(f"wrapper session not found: {args.session_id}") from exc
-    except (ExecutorSessionError, WrapperSessionError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_chat_session_show(args: argparse.Namespace) -> int:
-    try:
+    with _session_errors(args):
         _print_json(show_wrapper_session(_paths(args), args.session_id))
-    except FileNotFoundError as exc:
-        raise OmhError(f"wrapper session not found: {args.session_id}") from exc
     return 0
 
 
@@ -1018,22 +987,18 @@ def cmd_chat_session_list(args: argparse.Namespace) -> int:
 
 
 def cmd_chat_native_command(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         _print_json(build_native_command_surface(args.source))
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_chat_codex_progress(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError):
         if args.jsonl:
             progress = summarize_codex_jsonl_file(args.jsonl, evidence_refs=args.evidence_ref or [])
         else:
             text = sys.stdin.read() if args.stdin else ""
             progress = summarize_codex_jsonl_text(text, evidence_refs=args.evidence_ref or [], source="stdin")
-    except OSError as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(
         {
             "schema_version": "codex_progress_adapter/v1",
@@ -1051,7 +1016,7 @@ def cmd_chat_codex_progress(args: argparse.Namespace) -> int:
 
 
 def cmd_chat_codex_review(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         progress = _codex_progress_from_args(args)
         review = _codex_review_from_args(args, progress_summary=progress)
         if review is None:
@@ -1062,8 +1027,6 @@ def cmd_chat_codex_review(args: argparse.Namespace) -> int:
                 external_session_ref=args.external_session_ref or "",
                 evidence_refs=args.evidence_ref or [],
             )
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(
         {
             "schema_version": "codex_review_adapter/v1",
@@ -1079,7 +1042,7 @@ def cmd_chat_codex_followup(args: argparse.Namespace) -> int:
     message = _chat_message(args)
     if not message:
         raise OmhError("codex-followup requires a new prompt")
-    try:
+    with _session_errors(args, OSError, ValueError):
         progress = _codex_progress_from_args(args)
         session_ref = args.codex_session_ref or ""
         thread_ref = args.codex_thread_ref or ""
@@ -1124,10 +1087,6 @@ def cmd_chat_codex_followup(args: argparse.Namespace) -> int:
         )
         if wrapper_session:
             payload["wrapper_session"] = wrapper_session
-    except FileNotFoundError as exc:
-        raise OmhError(f"wrapper session not found: {args.session_id}") from exc
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(payload)
     return 0
 
@@ -1177,106 +1136,63 @@ def _add_codex_review_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--codex-reviewer", default="codex", help="Observed reviewer label for the Codex review summary.")
 
 
+def _add_chat_source(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--source", choices=CHAT_SOURCES, default="generic", help="Source surface that received the chat message.")
+
+
+def _add_skill_policy(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--skill-policy-json",
+        help="Agent-facing OMH-first skill governance policy JSON; native Hermes skills remain recommendations.",
+    )
+    parser.add_argument(
+        "--skill-policy-file",
+        help="Path to an agent-facing OMH-first skill governance policy JSON object.",
+    )
+
+
 def _add_chat_commands(sub) -> None:
     chat = sub.add_parser("chat", help="Turn wrapper chat events into OMH routing, handoff, and status envelopes.")
     chat_sub = chat.add_subparsers(dest="chat_command", required=True)
 
-    route = chat_sub.add_parser("route", help="Route a plain chat message to the most relevant OMH workflow.")
+    route = add_command(chat_sub, "route", cmd_chat_route, "Route a plain chat message to the most relevant OMH workflow.")
     route.add_argument("message", nargs="*", help="Chat message to route before dispatching to Hermes.")
-    route.add_argument(
-        "--source",
-        choices=CHAT_SOURCES,
-        default="generic",
-        help="Source surface that received the chat message.",
-    )
+    _add_chat_source(route)
     route.add_argument("--limit", type=int, default=3, help="Maximum catalog recommendations to include.")
-    route.add_argument(
-        "--skill-policy-json",
-        help="Agent-facing OMH-first skill governance policy JSON; native Hermes skills remain recommendations.",
-    )
-    route.add_argument(
-        "--skill-policy-file",
-        help="Path to an agent-facing OMH-first skill governance policy JSON object.",
-    )
+    _add_skill_policy(route)
     route.add_argument(
         "--min-confidence",
         choices=CONFIDENCE_LEVELS,
         default="high",
         help="Minimum confidence for automatic workflow dispatch.",
     )
-    route.add_argument("--stdin", action="store_true", help="Read the raw chat message from stdin.")
-    route.add_argument(
-        "--event-json",
-        default=None,
-        help="Read a Slack/Discord/Hermes-like JSON event from this path, or '-' for stdin.",
-    )
-    route.add_argument("--record", action="store_true", help="Record a metadata-only routing artifact under .omh/runtime.")
-    route.add_argument(
-        "--include-message",
-        action="store_true",
-        help="Include a complete routing_prompt with the raw message in stdout.",
-    )
-    route.add_argument("--source-event-id", default="", help="Optional source message/event id to store as metadata.")
-    route.add_argument("--channel-ref", default="", help="Optional channel reference to store as metadata.")
-    route.add_argument("--user-ref", default="", help="Optional user reference to store as metadata.")
-    route.add_argument(
-        "--summary",
-        action="store_true",
-        help="Print a compact human-readable route summary. This is the default.",
-    )
-    route.add_argument(
-        "--json",
-        action="store_true",
-        help="Print the full machine-readable JSON route payload.",
-    )
-    route.set_defaults(func=cmd_chat_route)
+    add_event_input(route, "Read the raw chat message from stdin.")
+    add_flag(route, "--record", "Record a metadata-only routing artifact under .omh/runtime.")
+    add_flag(route, "--include-message", "Include a complete routing_prompt with the raw message in stdout.")
+    add_event_metadata(route, verb="store")
+    add_flag(route, "--summary", "Print a compact human-readable route summary. This is the default.")
+    add_flag(route, "--json", "Print the full machine-readable JSON route payload.")
 
-    route_hint = chat_sub.add_parser(
-        "route-hint",
-        help="Print a lightweight OMH workflow hint card without recording routing or execution evidence.",
+    route_hint = add_command(
+        chat_sub, "route-hint", cmd_chat_route_hint,
+        "Print a lightweight OMH workflow hint card without recording routing or execution evidence.",
     )
     route_hint.add_argument("message", nargs="*", help="Chat message to preview before a workflow is selected.")
-    route_hint.add_argument(
-        "--source",
-        choices=CHAT_SOURCES,
-        default="generic",
-        help="Source surface that received the chat message.",
-    )
-    route_hint.add_argument("--stdin", action="store_true", help="Read the raw chat message from stdin.")
-    route_hint.add_argument(
-        "--event-json",
-        default=None,
-        help="Read a Slack/Discord/Hermes-like JSON event from this path, or '-' for stdin.",
-    )
-    route_hint.add_argument("--source-event-id", default="", help="Optional source message/event id to expose as metadata.")
-    route_hint.add_argument("--channel-ref", default="", help="Optional channel reference to expose as metadata.")
-    route_hint.add_argument("--user-ref", default="", help="Optional user reference to expose as metadata.")
+    _add_chat_source(route_hint)
+    add_event_input(route_hint, "Read the raw chat message from stdin.")
+    add_event_metadata(route_hint, verb="expose")
     route_hint.add_argument("--max-hints", type=int, default=2, help="Maximum route hints to include.")
     route_hint.add_argument(
         "--prompt-context",
         action="store_true",
         help="Also include the compact plugin-style prompt context string for wrappers that inject context manually.",
     )
-    route_hint.add_argument(
-        "--summary",
-        action="store_true",
-        help="Print a compact human-readable route-hint summary. This is the default.",
-    )
-    route_hint.add_argument(
-        "--json",
-        action="store_true",
-        help="Print the full machine-readable JSON route-hint payload.",
-    )
-    route_hint.set_defaults(func=cmd_chat_route_hint)
+    add_flag(route_hint, "--summary", "Print a compact human-readable route-hint summary. This is the default.")
+    add_flag(route_hint, "--json", "Print the full machine-readable JSON route-hint payload.")
 
-    interact = chat_sub.add_parser("interact", help="Build the wrapper/Hermes interaction card for a chat message.")
+    interact = add_command(chat_sub, "interact", cmd_chat_interact, "Build the wrapper/Hermes interaction card for a chat message.")
     interact.add_argument("message", nargs="*", help="Chat message to turn into a wrapper-native interaction envelope.")
-    interact.add_argument(
-        "--source",
-        choices=CHAT_SOURCES,
-        default="generic",
-        help="Source surface that received the chat message.",
-    )
+    _add_chat_source(interact)
     interact.add_argument("--mode", choices=INTERACTION_MODES, default="auto", help="Interaction mode to compose.")
     interact.add_argument("--limit", type=int, default=3, help="Maximum catalog recommendations to include.")
     interact.add_argument(
@@ -1285,14 +1201,7 @@ def _add_chat_commands(sub) -> None:
         default="high",
         help="Minimum confidence for automatic workflow dispatch.",
     )
-    interact.add_argument(
-        "--skill-policy-json",
-        help="Agent-facing OMH-first skill governance policy JSON; native Hermes skills remain recommendations.",
-    )
-    interact.add_argument(
-        "--skill-policy-file",
-        help="Path to an agent-facing OMH-first skill governance policy JSON object.",
-    )
+    _add_skill_policy(interact)
     interact.add_argument(
         "--executor",
         type=canonical_executor_profile,
@@ -1300,84 +1209,57 @@ def _add_chat_commands(sub) -> None:
         default=None,
         help="Executor target for delegate-mode handoff payloads. Defaults to setup profile or explicit choice required.",
     )
-    interact.add_argument("--stdin", action="store_true", help="Read the raw chat message from stdin.")
-    interact.add_argument(
-        "--event-json",
-        default=None,
-        help="Read a Slack/Discord/Hermes-like JSON event from this path, or '-' for stdin.",
-    )
-    interact.add_argument(
-        "--include-message",
-        action="store_true",
-        help="Include the raw message in stdout for wrappers that dispatch immediately.",
-    )
+    add_event_input(interact, "Read the raw chat message from stdin.")
+    add_flag(interact, "--include-message", "Include the raw message in stdout for wrappers that dispatch immediately.")
     interact.add_argument("--run", dest="run_id", default=None, help="Render a status interaction for an existing runtime run.")
-    interact.add_argument("--source-event-id", default="", help="Optional source message/event id to store as metadata.")
-    interact.add_argument("--channel-ref", default="", help="Optional channel reference to store as metadata.")
-    interact.add_argument("--user-ref", default="", help="Optional user reference to store as metadata.")
-    interact.add_argument(
-        "--summary",
-        action="store_true",
-        help="Print a compact human-readable operator summary. This is the default.",
-    )
-    interact.add_argument(
-        "--json",
-        action="store_true",
-        help="Print the full machine-readable JSON envelope.",
-    )
+    add_event_metadata(interact, verb="store")
+    add_flag(interact, "--summary", "Print a compact human-readable operator summary. This is the default.")
+    add_flag(interact, "--json", "Print the full machine-readable JSON envelope.")
     _add_render_profile_option(interact)
     _add_target_metadata_options(interact)
     _add_platform_context_options(interact)
-    interact.set_defaults(func=cmd_chat_interact)
 
-    native_command = chat_sub.add_parser("native-command", help="Print the platform-native OMH command registration contract.")
+    native_command = add_command(
+        chat_sub, "native-command", cmd_chat_native_command,
+        "Print the platform-native OMH command registration contract.",
+    )
     native_command.add_argument(
         "--source",
         choices=NATIVE_COMMAND_SOURCES,
         default="generic",
         help="Target messenger or Hermes surface for the command manifest.",
     )
-    native_command.set_defaults(func=cmd_chat_native_command)
 
-    codex_progress = chat_sub.add_parser(
-        "codex-progress",
-        help="Summarize raw Codex JSONL or process output into compact chat-safe progress text.",
+    codex_progress = add_command(
+        chat_sub, "codex-progress", cmd_chat_codex_progress,
+        "Summarize raw Codex JSONL or process output into compact chat-safe progress text.",
     )
     codex_progress.add_argument("--jsonl", default=None, help="Path to observed Codex JSONL or process output.")
-    codex_progress.add_argument("--stdin", action="store_true", help="Read observed Codex JSONL or process output from stdin.")
+    add_flag(codex_progress, "--stdin", "Read observed Codex JSONL or process output from stdin.")
     codex_progress.add_argument("--evidence-ref", action="append", help="Evidence reference for the observed log/source.")
-    codex_progress.set_defaults(func=cmd_chat_codex_progress)
 
-    codex_review = chat_sub.add_parser(
-        "codex-review",
-        help="Summarize observed Codex review context without raw logs or hidden reasoning.",
+    codex_review = add_command(
+        chat_sub, "codex-review", cmd_chat_codex_review,
+        "Summarize observed Codex review context without raw logs or hidden reasoning.",
     )
     codex_review.add_argument("--external-session-ref", default="", help="Observed Codex thread/session reference from the wrapper.")
-    codex_review.add_argument("--codex-session-ref", default="", help="Observed Codex session id suitable for resume contracts.")
-    codex_review.add_argument("--codex-thread-ref", default="", help="Observed Codex thread/conversation reference when distinct from the session id.")
-    codex_review.add_argument("--codex-log-jsonl", default=None, help="Observed Codex JSONL/process output to summarize; raw events are not echoed.")
-    codex_review.add_argument("--codex-log-ref", default="", help="Evidence reference for the observed Codex log source.")
+    _add_codex_observation_options(codex_review)
     codex_review.add_argument("--evidence-ref", action="append", help="Evidence reference for the observed review/session/log/source.")
     _add_codex_review_options(codex_review)
-    codex_review.set_defaults(func=cmd_chat_codex_review)
 
-    codex_followup = chat_sub.add_parser(
-        "codex-followup",
-        help="Summarize active Codex progress and recommend safe handling for a new prompt.",
+    codex_followup = add_command(
+        chat_sub, "codex-followup", cmd_chat_codex_followup,
+        "Summarize active Codex progress and recommend safe handling for a new prompt.",
     )
     codex_followup.add_argument("message", nargs="*", help="New user prompt to handle without echoing raw text in the result.")
-    codex_followup.add_argument("--stdin", action="store_true", help="Read the new user prompt from stdin.")
+    add_flag(codex_followup, "--stdin", "Read the new user prompt from stdin.")
     codex_followup.add_argument("--event-json", default=None, help="Read a Slack/Discord/Hermes-like JSON event for the new prompt.")
     codex_followup.add_argument("--session-id", default="", help="Existing wrapper session id that may already have observed Codex metadata.")
-    codex_followup.add_argument("--same-goal", action="store_true", help="Wrapper-observed assertion that the new prompt belongs to the same goal.")
+    add_flag(codex_followup, "--same-goal", "Wrapper-observed assertion that the new prompt belongs to the same goal.")
     codex_followup.add_argument("--external-session-ref", default="", help="Observed Codex thread/session reference from the wrapper.")
-    codex_followup.add_argument("--codex-session-ref", default="", help="Observed Codex session id suitable for resume contracts.")
-    codex_followup.add_argument("--codex-thread-ref", default="", help="Observed Codex thread/conversation reference when distinct from the session id.")
-    codex_followup.add_argument("--codex-log-jsonl", default=None, help="Observed Codex JSONL/process output to summarize; raw events are not echoed.")
-    codex_followup.add_argument("--codex-log-ref", default="", help="Evidence reference for the observed Codex log source.")
+    _add_codex_observation_options(codex_followup)
     codex_followup.add_argument("--evidence-ref", action="append", help="Evidence reference for the observed session/log/source.")
     _add_codex_review_options(codex_followup)
-    codex_followup.set_defaults(func=cmd_chat_codex_followup)
 
     route_questions = chat_sub.add_parser(
         "route-questions",
@@ -1385,9 +1267,9 @@ def _add_chat_commands(sub) -> None:
     )
     route_questions_sub = route_questions.add_subparsers(dest="route_questions_command", required=True)
 
-    route_questions_export = route_questions_sub.add_parser(
-        "export",
-        help="Write both shipped routing corpora as route_question/v1 items with their expected answers.",
+    route_questions_export = add_command(
+        route_questions_sub, "export", cmd_chat_route_questions_export,
+        "Write both shipped routing corpora as route_question/v1 items with their expected answers.",
     )
     route_questions_export.add_argument(
         "--source",
@@ -1409,16 +1291,11 @@ def _add_chat_commands(sub) -> None:
         ),
     )
     route_questions_export.add_argument("--output", default=None, help="Write the full corpus JSON to this path.")
-    route_questions_export.add_argument(
-        "--json",
-        action="store_true",
-        help="Print the full corpus to stdout instead of a summary.",
-    )
-    route_questions_export.set_defaults(func=cmd_chat_route_questions_export)
+    add_flag(route_questions_export, "--json", "Print the full corpus to stdout instead of a summary.")
 
-    route_questions_score = route_questions_sub.add_parser(
-        "score",
-        help="Score answer rows against an exported corpus; the deterministic arm is always included.",
+    route_questions_score = add_command(
+        route_questions_sub, "score", cmd_chat_route_questions_score,
+        "Score answer rows against an exported corpus; the deterministic arm is always included.",
     )
     route_questions_score.add_argument("--corpus", required=True, help="Path to an exported routing_question_corpus/v1 file.")
     route_questions_score.add_argument(
@@ -1439,15 +1316,10 @@ def _add_chat_commands(sub) -> None:
         help="Override the fit level at which an answer set counts as a clarification.",
     )
     route_questions_score.add_argument("--output", default=None, help="Write the full score report JSON to this path.")
-    route_questions_score.add_argument(
-        "--json",
-        action="store_true",
-        help="Print the full score report to stdout instead of a summary.",
-    )
-    route_questions_score.set_defaults(func=cmd_chat_route_questions_score)
+    add_flag(route_questions_score, "--json", "Print the full score report to stdout instead of a summary.")
 
-    route_questions_report = route_questions_sub.add_parser(
-        "report",
+    route_questions_report = add_command(
+        route_questions_sub, "report", cmd_chat_route_questions_report,
         help=(
             "Join recorded route answers to the routes `omh chat route --record` recorded, by message hash, "
             "and report decline, invalid-answer, and agreement rates plus a per-turn cost estimate."
@@ -1479,67 +1351,47 @@ def _add_chat_commands(sub) -> None:
         help="Price the declared turn shape at this model's list price; omitted, the cost is reported unpriced.",
     )
     route_questions_report.add_argument("--output", default=None, help="Write the full report JSON to this path.")
-    route_questions_report.add_argument(
-        "--json",
-        action="store_true",
-        help="Print the full report to stdout instead of a summary.",
-    )
-    route_questions_report.set_defaults(func=cmd_chat_route_questions_report)
+    add_flag(route_questions_report, "--json", "Print the full report to stdout instead of a summary.")
 
     session = chat_sub.add_parser("session")
     session_sub = session.add_subparsers(dest="session_command", required=True)
 
-    session_start = session_sub.add_parser("start")
+    session_start = add_command(session_sub, "start", cmd_chat_session_start)
     session_start.add_argument("message", nargs="*", help="Chat message to bind to a wrapper session.")
     session_start.add_argument("--source", choices=CHAT_SOURCES, default="generic")
     session_start.add_argument("--limit", type=int, default=3)
     session_start.add_argument("--min-confidence", choices=CONFIDENCE_LEVELS, default="high")
-    session_start.add_argument("--stdin", action="store_true")
+    add_flag(session_start, "--stdin")
     session_start.add_argument("--event-json", default=None)
-    session_start.add_argument("--source-event-id", default="")
-    session_start.add_argument("--channel-ref", default="")
-    session_start.add_argument("--user-ref", default="")
+    add_event_metadata(session_start)
     _add_render_profile_option(session_start)
     session_start.add_argument("--executor", type=canonical_executor_profile, choices=CODING_EXECUTOR_TARGETS, default=None)
     _add_target_metadata_options(session_start)
     _add_platform_context_options(session_start)
-    session_start.set_defaults(func=cmd_chat_session_start)
 
     # Every chat session subcommand below reaches a guarded session.json write,
     # so each carries the same two guard flags: the guarantee is "the wrapper
     # submits the revision it rendered", and it is unreachable from a surface
     # that cannot pass one.
-    session_accept = session_sub.add_parser("accept-plan")
-    session_accept.add_argument("session_id")
-    add_revision_guard_arguments(session_accept)
-    session_accept.set_defaults(func=cmd_chat_session_decision, decision="accept")
+    for name, decision in (("accept-plan", "accept"), ("revise-plan", "revise"), ("cancel", "cancel")):
+        action = session_sub.add_parser(name)
+        action.add_argument("session_id")
+        add_revision_guard_arguments(action)
+        action.set_defaults(func=cmd_chat_session_decision, decision=decision)
 
-    session_revise = session_sub.add_parser("revise-plan")
-    session_revise.add_argument("session_id")
-    add_revision_guard_arguments(session_revise)
-    session_revise.set_defaults(func=cmd_chat_session_decision, decision="revise")
-
-    session_cancel = session_sub.add_parser("cancel")
-    session_cancel.add_argument("session_id")
-    add_revision_guard_arguments(session_cancel)
-    session_cancel.set_defaults(func=cmd_chat_session_decision, decision="cancel")
-
-    session_select = session_sub.add_parser("select-executor")
+    session_select = add_command(session_sub, "select-executor", cmd_chat_session_select_executor)
     session_select.add_argument("session_id")
     session_select.add_argument("executor", type=canonical_executor_profile, choices=tuple(value for value in CODING_EXECUTOR_TARGETS if value != "choose"))
     add_revision_guard_arguments(session_select)
-    session_select.set_defaults(func=cmd_chat_session_select_executor)
 
-    session_prepare = session_sub.add_parser("prepare-handoff")
+    session_prepare = add_command(session_sub, "prepare-handoff", cmd_chat_session_prepare_handoff)
     session_prepare.add_argument("session_id")
     session_prepare.add_argument("message", nargs="*", help="Original or clarified task text for the prepared handoff.")
     session_prepare.add_argument("--limit", type=int, default=3)
-    session_prepare.add_argument("--stdin", action="store_true")
+    add_flag(session_prepare, "--stdin")
     session_prepare.add_argument("--event-json", default=None)
-    session_prepare.add_argument("--include-message", action="store_true")
-    session_prepare.add_argument("--source-event-id", default="")
-    session_prepare.add_argument("--channel-ref", default="")
-    session_prepare.add_argument("--user-ref", default="")
+    add_flag(session_prepare, "--include-message")
+    add_event_metadata(session_prepare)
     session_prepare.add_argument("--executor", type=canonical_executor_profile, choices=tuple(value for value in CODING_EXECUTOR_TARGETS if value != "choose"), default=None)
     session_prepare.add_argument(
         "--context-pack",
@@ -1555,14 +1407,12 @@ def _add_chat_commands(sub) -> None:
         ),
     )
     add_revision_guard_arguments(session_prepare)
-    session_prepare.set_defaults(func=cmd_chat_session_prepare_handoff)
 
-    session_status = session_sub.add_parser("status")
+    session_status = add_command(session_sub, "status", cmd_chat_session_status)
     session_status.add_argument("session_id")
-    session_status.set_defaults(func=cmd_chat_session_status)
 
-    session_artifacts = session_sub.add_parser(
-        "artifacts",
+    session_artifacts = add_command(
+        session_sub, "artifacts", cmd_chat_session_artifacts,
         help=(
             "List the copyable work artifacts for one session under stable ids, or print the exact text of "
             "one with --artifact-id. Prepared metadata only; copying is not dispatch or evidence."
@@ -1574,16 +1424,14 @@ def _add_chat_commands(sub) -> None:
         default="",
         help="Return the exact text of one listed artifact instead of the id listing.",
     )
-    session_artifacts.set_defaults(func=cmd_chat_session_artifacts)
 
-    mission_control = session_sub.add_parser(
-        "mission-control",
-        help="Show the executor-neutral task journey, recovery safety, and merge-evidence boundary for one session.",
+    mission_control = add_command(
+        session_sub, "mission-control", cmd_chat_session_mission_control,
+        "Show the executor-neutral task journey, recovery safety, and merge-evidence boundary for one session.",
     )
     mission_control.add_argument("session_id")
-    mission_control.set_defaults(func=cmd_chat_session_mission_control)
 
-    session_open_executor = session_sub.add_parser("open-executor")
+    session_open_executor = add_command(session_sub, "open-executor", cmd_chat_session_open_executor)
     session_open_executor.add_argument("session_id")
     session_open_executor.add_argument(
         "--observed",
@@ -1594,34 +1442,28 @@ def _add_chat_commands(sub) -> None:
     session_open_executor.add_argument("--evidence-ref", action="append")
     session_open_executor.add_argument("--summary", default="")
     _add_codex_observation_options(session_open_executor)
-    session_open_executor.set_defaults(func=cmd_chat_session_open_executor)
 
-    session_attach_executor = session_sub.add_parser("attach-executor")
+    session_attach_executor = add_command(session_sub, "attach-executor", cmd_chat_session_attach_executor)
     session_attach_executor.add_argument("session_id")
     session_attach_executor.add_argument("--external-session-ref", required=True)
     session_attach_executor.add_argument("--evidence-ref", action="append")
     session_attach_executor.add_argument("--summary", default="")
     _add_codex_observation_options(session_attach_executor)
-    session_attach_executor.set_defaults(func=cmd_chat_session_attach_executor)
 
-    session_record_executor = session_sub.add_parser("record-executor")
+    session_record_executor = add_command(session_sub, "record-executor", cmd_chat_session_record_executor)
     session_record_executor.add_argument("session_id")
     session_record_executor.add_argument("--result", choices=EXECUTOR_SESSION_OBSERVED_RESULTS, required=True)
     session_record_executor.add_argument("--evidence-ref", action="append")
     session_record_executor.add_argument("--summary", default="")
     session_record_executor.add_argument("--codex-log-jsonl", default=None, help="Observed Codex JSONL/process output to summarize; raw events are not echoed.")
     session_record_executor.add_argument("--codex-log-ref", default="", help="Evidence reference for the observed Codex log source.")
-    session_record_executor.set_defaults(func=cmd_chat_session_record_executor)
 
-    session_request_verification = session_sub.add_parser("request-verification")
+    session_request_verification = add_command(session_sub, "request-verification", cmd_chat_session_request_verification)
     session_request_verification.add_argument("session_id")
     session_request_verification.add_argument("--evidence-ref", action="append")
     session_request_verification.add_argument("--summary", default="")
-    session_request_verification.set_defaults(func=cmd_chat_session_request_verification)
 
-    session_show = session_sub.add_parser("show")
+    session_show = add_command(session_sub, "show", cmd_chat_session_show)
     session_show.add_argument("session_id")
-    session_show.set_defaults(func=cmd_chat_session_show)
 
-    session_list = session_sub.add_parser("list")
-    session_list.set_defaults(func=cmd_chat_session_list)
+    add_command(session_sub, "list", cmd_chat_session_list)

@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from _local_package import load_local_package
+from _watch_fixtures import _write_jobs
 
 load_local_package()
 
@@ -113,12 +114,6 @@ def _create_deliveries_db(path: Path) -> sqlite3.Connection:
     )
     conn.commit()
     return conn
-
-
-def _write_jobs(home: Path, jobs: list[dict[str, object]]) -> None:
-    cron_dir = home / "cron"
-    cron_dir.mkdir(parents=True, exist_ok=True)
-    (cron_dir / "jobs.json").write_text(json.dumps({"jobs": jobs}), encoding="utf-8")
 
 
 class CronProofTests(unittest.TestCase):

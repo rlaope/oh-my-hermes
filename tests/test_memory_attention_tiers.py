@@ -37,7 +37,7 @@ from omh.memory import (
     validate_project_memory_record,
     validate_project_memory_recall_pack,
 )
-from project_identity_fixture import memory_paths as resolve_paths
+from project_identity_fixture import memory_paths as resolve_paths, temporary_memory_paths
 from omh.plugin_bundle.omh.memory_governance import canonical_payload_digest
 
 _NOW = datetime(2026, 6, 1, tzinfo=timezone.utc)
@@ -83,8 +83,7 @@ class AttentionTierPreviewTests(unittest.TestCase):
     """AC1: preview and apply are separate steps, and preview mutates nothing."""
 
     def test_preview_reports_the_resulting_working_context_and_writes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             first = _approve(paths, "Deploys go through staging first", record_type="decision", tags=["deploy"])
             second = _approve(paths, "Deploys use canary batches", record_type="decision", tags=["deploy"])
             before_digest = _store_digest(paths)
@@ -104,8 +103,7 @@ class AttentionTierPreviewTests(unittest.TestCase):
             self.assertEqual(_store_digest(paths), before_digest, "a preview must not touch a single byte of the store")
 
     def test_apply_produces_exactly_the_previewed_working_context(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             first = _approve(paths, "Deploys go through staging first", record_type="decision", tags=["deploy"])
             _approve(paths, "Deploys use canary batches", record_type="decision", tags=["deploy"])
             preview = build_memory_attention_change(paths, first["record_id"], tier="archive", query="deploys", now=_NOW)
@@ -124,8 +122,7 @@ class AttentionTierPreviewTests(unittest.TestCase):
             )
 
     def test_apply_journals_the_prior_tier_so_the_change_is_reversible(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve(paths, "Deploys go through staging first")
 
             apply_memory_attention_change(paths, record["record_id"], tier="archive", reason="old policy", now=_NOW)
@@ -166,8 +163,7 @@ class AttentionTierOrderTests(unittest.TestCase):
     """AC2: identical records and tier metadata produce an identical order."""
 
     def test_repeated_builds_produce_the_same_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             for summary in ("Deploys stage first", "Deploys canary next", "Deploys roll back last"):
                 _approve(paths, summary, tags=["deploy"])
             apply_memory_attention_change(paths, _ids(paths)[0], tier="reference", now=_NOW)
@@ -193,8 +189,7 @@ class AttentionTierOrderTests(unittest.TestCase):
             self.assertEqual(_included_ids(build_project_memory_recall_pack(mirror, "deploys", now=_NOW)), expected)
 
     def test_reverting_a_tier_restores_the_original_order(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             for summary in ("Deploys stage first", "Deploys canary next", "Deploys roll back last"):
                 _approve(paths, summary, tags=["deploy"])
             original = _included_ids(build_project_memory_recall_pack(paths, "deploys", now=_NOW))
@@ -209,8 +204,7 @@ class AttentionTierOrderTests(unittest.TestCase):
             self.assertEqual(_included_ids(build_project_memory_recall_pack(paths, "deploys", now=_NOW)), original)
 
     def test_tier_outranks_keyword_relevance_inside_the_existing_ladder(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             strong = _approve(paths, "Deploys canary rollback staging checklist", tags=["deploy", "canary", "rollback"])
             weak = _approve(paths, "Deploys need review", tags=["deploy"])
             query = "deploys canary rollback staging checklist"
@@ -229,8 +223,7 @@ class AttentionTierOrderTests(unittest.TestCase):
             )
 
     def test_pack_discloses_when_reference_records_are_included(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             first = _approve(paths, "Deploys stage first", tags=["deploy"])
             _approve(paths, "Deploys canary next", tags=["deploy"])
             apply_memory_attention_change(paths, first["record_id"], tier="reference", now=_NOW)
@@ -244,8 +237,7 @@ class AttentionTierOrderTests(unittest.TestCase):
             self.assertEqual({item["attention_tier"] for item in pack["included_records"]}, {"active", "reference"})
 
     def test_a_malformed_attention_block_fails_pack_validation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve(paths, "Deploys stage first", tags=["deploy"])
             pack = build_project_memory_recall_pack(paths, "deploys", now=_NOW)
 
@@ -264,8 +256,7 @@ class ArchiveTierTests(unittest.TestCase):
     """AC3: archived records stay discoverable and are never silently deleted."""
 
     def test_archived_record_leaves_the_default_pack_named_not_silently(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve(paths, "Deploys go through staging first", tags=["deploy"])
             apply_memory_attention_change(paths, record["record_id"], tier="archive", now=_NOW)
 
@@ -281,8 +272,7 @@ class ArchiveTierTests(unittest.TestCase):
             self.assertEqual(validate_project_memory_recall_pack(pack), [])
 
     def test_archived_record_stays_readable_and_answers_an_explicit_query(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve(paths, "Deploys go through staging first", tags=["deploy"])
             apply_memory_attention_change(paths, record["record_id"], tier="archive", now=_NOW)
 
@@ -298,8 +288,7 @@ class ArchiveTierTests(unittest.TestCase):
 
     def test_a_handoff_pack_stops_carrying_an_archived_record(self) -> None:
         """The point of the tier: what an executor receives actually shrinks."""
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             stale_policy = _approve(paths, "Deploys go through a shared runner", tags=["deploy"])
             current = _approve(paths, "Deploys use canary batches", tags=["deploy"])
             before = memory_recall_pack_for_handoff(paths, "deploys", executor_target="codex", surface_class=SURFACE_OPERATOR_CONSOLE)
@@ -315,8 +304,7 @@ class ArchiveTierTests(unittest.TestCase):
             self.assertEqual(after["attention"]["archived_excluded"], 1)
 
     def test_archiving_a_record_never_removes_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve(paths, "Deploys go through staging first")
             record_path = paths.memory_dir / "records" / f"{record['record_id']}.json"
             payload_before = json.loads(record_path.read_text(encoding="utf-8"))
@@ -337,8 +325,7 @@ class ArchiveTierTests(unittest.TestCase):
             )
 
     def test_archive_the_tier_is_a_different_state_from_retirement(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             evergreen = _approve(paths, "Deploys go through staging first", record_type="decision")
             expiring = _approve(paths, "Deploys once used a shared runner", record_type="episode", ttl_days=1)
             both = _approve(paths, "Deploys once pinned an old image", record_type="episode", ttl_days=1)
@@ -369,8 +356,7 @@ class ArchiveTierTests(unittest.TestCase):
 
 class AttentionTierGuardTests(unittest.TestCase):
     def test_unknown_tier_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve(paths, "Deploys go through staging first")
 
             with self.assertRaises(ValueError) as raised:
@@ -381,8 +367,7 @@ class AttentionTierGuardTests(unittest.TestCase):
             self.assertEqual(record_attention_tier(_read_record(paths, record["record_id"])), "active")
 
     def test_tier_change_on_a_missing_record_is_refused_with_a_readable_reason(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             _approve(paths, "Deploys go through staging first")
             before_digest = _store_digest(paths)
 
@@ -397,8 +382,7 @@ class AttentionTierGuardTests(unittest.TestCase):
             self.assertEqual(_store_digest(paths), before_digest)
 
     def test_a_no_op_tier_change_is_refused_so_every_journal_line_is_a_real_move(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve(paths, "Deploys go through staging first")
 
             report = build_memory_attention_change(paths, record["record_id"], tier="active", now=_NOW)
@@ -411,8 +395,7 @@ class AttentionTierGuardTests(unittest.TestCase):
             self.assertEqual(read_memory_attention_journal(paths), [])
 
     def test_a_sensitive_reason_is_redacted_before_it_reaches_the_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             record = _approve(paths, "Deploys go through staging first")
 
             applied = apply_memory_attention_change(
@@ -424,8 +407,7 @@ class AttentionTierGuardTests(unittest.TestCase):
             self.assertEqual(read_memory_attention_journal(paths)[0]["reason"], "[redacted]")
 
     def test_unsafe_record_id_is_refused_before_any_store_read(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_memory_paths() as paths:
             with self.assertRaises(ValueError) as raised:
                 build_memory_attention_change(paths, "../escape", tier="archive", now=_NOW)
             self.assertIn("unsafe memory record id", str(raised.exception))

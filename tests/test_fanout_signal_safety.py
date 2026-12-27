@@ -22,6 +22,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _fanout_fixtures import _make_repo, _ready
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase
 from omh.coding.fanout import build_fanout_contract
 from omh.coding.fanout_artifacts import fanout_dispatch_summary_path, write_fanout_contract
@@ -58,27 +59,6 @@ _UNITS = [
 def _paths(tmp: str) -> OmhPaths:
     root = Path(tmp)
     return OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-
-
-def _make_repo(root: Path) -> tuple[Path, str]:
-    repo = root / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=str(repo), check=True)
-    (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-    subprocess.run(["git", "add", "seed.txt"], cwd=str(repo), check=True)
-    subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
-        cwd=str(repo),
-        check=True,
-    )
-    sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, text=True, check=True
-    ).stdout.strip()
-    return repo, sha
-
-
-def _ready(paths, profile, **kwargs):
-    return {"status": "ready", "profile": profile}
 
 
 class SignalSafeRunnerTests(InterruptFlagIsolatedTestCase):

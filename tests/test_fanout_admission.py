@@ -10,6 +10,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from _fanout_fixtures import _make_repo, _ready
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase
 from omh.coding.fanout import build_fanout_contract
 from omh.coding.fanout_artifacts import write_fanout_contract
@@ -80,32 +81,12 @@ class _ControlledRunner:
             self._condition.notify_all()
 
 
-def _ready(paths, profile, **kwargs):
-    return {"status": "ready", "profile": profile}
-
-
 class FanoutAdaptiveSchedulerTests(unittest.TestCase):
     def test_adaptive_scheduler_starts_at_two_then_grows_after_a_clean_completion(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-            repo = root / "repo"
-            repo.mkdir()
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-            subprocess.run(["git", "add", "seed.txt"], cwd=repo, check=True)
-            subprocess.run(
-                ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
-                cwd=repo,
-                check=True,
-            )
-            base_sha = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=repo,
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
+            repo, base_sha = _make_repo(root)
             units = [
                 {
                     "unit_id": f"unit-{index}",
@@ -372,23 +353,7 @@ class FanoutRecoveredPressureIntegrationTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-            repo = root / "repo"
-            repo.mkdir()
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-            subprocess.run(["git", "add", "seed.txt"], cwd=repo, check=True)
-            subprocess.run(
-                ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
-                cwd=repo,
-                check=True,
-            )
-            base_sha = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=repo,
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
+            repo, base_sha = _make_repo(root)
             unit_ids = ["a-clean", "b-pressure", "c-hold", "d-hold", "e-later", "f-later"]
             units = [
                 {
@@ -457,23 +422,7 @@ class FanoutInterruptedAdmissionTests(InterruptFlagIsolatedTestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-            repo = root / "repo"
-            repo.mkdir()
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-            subprocess.run(["git", "add", "seed.txt"], cwd=repo, check=True)
-            subprocess.run(
-                ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
-                cwd=repo,
-                check=True,
-            )
-            base_sha = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=repo,
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
+            repo, base_sha = _make_repo(root)
             contract = write_fanout_contract(
                 paths,
                 build_fanout_contract(
@@ -571,23 +520,7 @@ class AdaptiveAdmissionDryRunTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-            repo = root / "repo"
-            repo.mkdir()
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-            (repo / "seed.txt").write_text("seed\n", encoding="utf-8")
-            subprocess.run(["git", "add", "seed.txt"], cwd=repo, check=True)
-            subprocess.run(
-                ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
-                cwd=repo,
-                check=True,
-            )
-            base_sha = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=repo,
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
+            repo, base_sha = _make_repo(root)
             contract = write_fanout_contract(
                 paths,
                 build_fanout_contract(

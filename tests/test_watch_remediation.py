@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from _local_package import load_local_package
+from _watch_fixtures import _create_executions_db
 
 load_local_package()
 
@@ -35,43 +36,6 @@ from omh.workflows.watch_remediation import (  # noqa: E402
     prepare_watch_remediation,
     remediate_watch,
 )
-
-
-def _create_executions_db(path: Path) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
-    conn.execute(
-        """
-        CREATE TABLE executions (
-            id TEXT PRIMARY KEY,
-            job_id TEXT NOT NULL,
-            source TEXT NOT NULL DEFAULT 'cron',
-            status TEXT NOT NULL,
-            claimed_at TEXT NOT NULL,
-            started_at TEXT,
-            finished_at TEXT,
-            error TEXT,
-            delivery_outcome TEXT
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE cron_incidents (
-            id TEXT PRIMARY KEY,
-            job_id TEXT NOT NULL,
-            error_sig TEXT NOT NULL,
-            state TEXT NOT NULL,
-            failure_type TEXT NOT NULL DEFAULT 'unknown',
-            first_seen_at TEXT NOT NULL,
-            last_seen_at TEXT NOT NULL,
-            closed_at TEXT,
-            error TEXT NOT NULL
-        )
-        """
-    )
-    conn.commit()
-    return conn
 
 
 def _create_projects_db(path: Path, *, project_id: str, slug: str, primary_path: str, archived: int = 0) -> None:
