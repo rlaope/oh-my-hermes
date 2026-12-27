@@ -114,6 +114,8 @@ POST_MOMENTS: Final = ("start", "count", "end")
 RUN_PHASES: Final = ("open", "closed")
 # The end of a child Hermes said it no longer runs when asked to stop it (`has_own_stop`).
 NOT_RUNNING: Final = "not_running"
+# How much earlier than its start hook a run may seem to begin: Hermes rounds the duration it reports.
+RUN_START_TOLERANCE_SECONDS: Final = 2.0
 
 # The markers OMH ends a delegated goal with (`dag_run.task_for`, `team._delegate_entry`), so Hermes' 40-character
 # previews show the task first. The last whole marker in a goal binds: a goal handed out before an update opens with
@@ -586,6 +588,7 @@ def parse_ledger(raw: object) -> dict[str, Any] | None:
                 "child_session_id": _text(item.get("child_session_id")),
                 "status": _text(item.get("status"), WORD_LIMIT),
                 "observed_at": _number(item.get("observed_at")),
+                "duration_ms": _duration(item.get("duration_ms")),
             }
             tools = tools_of(item.get("tools"))
             if tools:
@@ -966,11 +969,14 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
 
     def close(record: dict[str, Any]) -> bool:
         for entry in record["children"]:
+            if entry["child_session_id"] == child and _of_earlier_run(entry, stop):
+                return False
             if entry["child_session_id"] == child and not has_own_stop(entry):
                 entry["stop"] = stop
                 return True
         # A stop naming a session no start named: the child's id moved (compaction) or its start was lost.
-        unjoined: dict[str, Any] = {"child_session_id": child, "status": stop["status"], "observed_at": moment}
+        unjoined: dict[str, Any] = {"child_session_id": child, "status": stop["status"], "observed_at": moment,
+                                    "duration_ms": stop["duration_ms"]}
         if tools:
             unjoined["tools"] = tools
         record["unjoined_stops"].append(unjoined)
@@ -982,6 +988,15 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
 def has_own_stop(child: dict[str, Any]) -> bool:
     """Whether Hermes reported this child's end; `NOT_RUNNING` is only inferred, and any report outranks it."""
     return child.get("stop", {}).get("status", NOT_RUNNING) != NOT_RUNNING
+
+
+def _of_earlier_run(child: dict[str, Any], stop: dict[str, Any]) -> bool:
+    """Whether ``stop`` ended a run that began before ``child`` was resumed: a batch reports its children's ends
+    together, so one can come after the continue. Hermes times each run to its own end, not to this report, so an
+    earlier run shorter than the time since the resume is not told apart."""
+    resumed = _number(child.get("resumed_at"))
+    began = (_number(stop.get("observed_at")) or 0.0) - (_duration(stop.get("duration_ms")) or 0) / 1000
+    return resumed is not None and began < resumed - RUN_START_TOLERANCE_SECONDS
 
 
 def with_unjoined_stop(
@@ -1002,7 +1017,7 @@ def with_unjoined_stop(
     names = {child["child_session_id"], *later}
     # A resumed child is answered only by a stop of the run that resumed it, not one an earlier run left behind.
     since = _number(child.get("resumed_at") or child.get("started_at"))
-    found = [stop for stop in stops if stop["child_session_id"] in names
+    found = [stop for stop in stops if stop["child_session_id"] in names and not _of_earlier_run(child, stop)
              and (since is None or (_number(stop.get("observed_at")) or 0.0) >= since)]
     if not found:
         return child

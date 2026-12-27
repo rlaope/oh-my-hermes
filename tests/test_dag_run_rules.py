@@ -958,7 +958,7 @@ class ContinuedHelperTests(unittest.TestCase):
             home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, result_json) "
                          "VALUES (?, ?, 'completed', ?)", (f"deleg-{number}", PARENT, result))
             dispatched(home, ["sa-a"], delegation_id=f"deleg-{number}", turn=turn, now=moment)
-        stop(home, "child-a", now=moment)
+        stop(home, "child-a", duration_ms=0, now=moment)
         if mode == "sync":
             observe_delegate_call({"tool_name": "delegate_task", "session_id": PARENT, "tool_call_id": f"call-{number}",
                                    "turn_id": turn, "result": result, **home.hooks()}, now=moment)
@@ -979,6 +979,33 @@ class ContinuedHelperTests(unittest.TestCase):
                     self.assertEqual((settled["status"], settled.get("reason")),
                                      ("refused", "child_budget_exhausted") if second == spent else ("ok", None), settled)
 
+
+    def test_a_late_stop_of_the_first_run_does_not_end_the_continued_helper(self) -> None:
+        """A batch reports its helpers' ends together, so one can come after the continue. Mutation: match a stop by
+        session alone, or keep it unjoined without its duration: `ui` goes out on half a report."""
+        later, moment = "20261020_160000_later", time.time()
+        for reports_to in (PARENT, later):  # `later`: the parent was compacted after the continue
+            with self.subTest(reports_to=reports_to), homes() as home:
+                slots_table(home)
+                home.session(PARENT, "claude-opus-5-5")
+                call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("ui", depends_on=("api",))])
+                for turn in ("turn-1", "turn-2"):
+                    start(home, "child-a", "sa-a", "Node api [dag:feat/api]", turn=turn, now=moment + 100 * (turn == "turn-2"))
+                handoff(home, "feat", "api", "half of it")
+                if reports_to == later:
+                    home.rotate(PARENT, later, at=moment + 110)
+
+                def settle(now: float) -> dict:
+                    with patch.object(dag_tool.time, "time", return_value=now):
+                        return json.loads(dag_tool.omh_dag_handler(
+                            {"action": "settle", "run": "feat", "node": "api", "outcome": "accepted"}, session_id=reports_to))
+
+                stop(home, "child-a", parent=reports_to, duration_ms=90_000, now=moment + 120)
+                refused = settle(moment + 121)
+                stop(home, "child-a", parent=reports_to, duration_ms=100_500, now=moment + 200)  # its own, rounded up
+                accepted = settle(moment + 201)
+                self.assertEqual((refused["status"], refused.get("reason")), ("refused", "child_running"), refused)
+                self.assertEqual(accepted["status"], "ok", accepted)
 
     def test_a_helper_resumed_after_its_attempt_closed_never_answers_for_the_next_one(self) -> None:
         """Mutation: bind a resumed helper to the attempt that is out now."""

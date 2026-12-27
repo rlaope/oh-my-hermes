@@ -533,6 +533,20 @@ class RotatingCompactionTests(unittest.TestCase):
         self.assertEqual((graph["name"], node(graph, "Refresh docs")["state"]), ("team hud-graph", "waiting"))
         self.assertEqual(second["name"], "team second")
 
+    def test_a_child_continued_after_its_compaction_keeps_the_tokens_of_every_segment(self) -> None:
+        """Mutation: read the segment it was continued in alone: 20 tokens."""
+        with homes() as home:
+            start(home, "child-0", "sa-0", "Polish HUD CLI", now=NOW)
+            home.session("child-0", "glm-5.3-flash", parent=PARENT)
+            home.tokens("child-0", 100)
+            home.rotate("child-0", "child-0b", at=NOW + 30)
+            home.tokens("child-0b", 20)
+            stop(home, "child-0b", now=NOW + 40)
+            start(home, "child-0b", "sa-0", "Polish HUD CLI", turn="turn-9", now=NOW + 60)
+            home.usage("child-0b", "glm-5.3-flash", last_seen=NOW + 65)
+            lane, = built(home, now=NOW + 70)["nodes"][1:]
+        self.assertEqual((lane["output_tokens"], lane["state"]), (120, "running"))
+
     def test_a_rotated_child_is_read_through_its_continuation(self) -> None:
         late = NOW + CHILD_STALE_SECONDS + 100  # the first segment's last call alone would read `no news` by now
         with homes() as home:

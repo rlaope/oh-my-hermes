@@ -247,15 +247,16 @@ def _segments(connection: sqlite3.Connection | None, session_id: str) -> list[st
 
 
 def _continuations(
-    connection: sqlite3.Connection | None, facts: Mapping[str, Any], sessions: Sequence[str]
+    connection: sqlite3.Connection | None, facts: Mapping[str, Any], sessions: Sequence[str], resumed: set[str]
 ) -> dict[str, list[str]]:
-    """Each of ``sessions`` whose row Hermes closed for compaction, with the later segments its conversation ran in.
+    """Each of ``sessions`` whose row Hermes closed for compaction, with the other segments its conversation ran in.
 
     Reads only when such a row exists, which Hermes' default in-place
-    compaction never writes.
+    compaction never writes, and for a ``resumed`` child, whose entry names
+    the segment it was resumed in.
     """
     compacted = [session for session in dict.fromkeys(sessions)
-                 if (facts["sessions"].get(session) or {}).get("end_reason") == COMPACTION_END_REASON]
+                 if session in resumed or (facts["sessions"].get(session) or {}).get("end_reason") == COMPACTION_END_REASON]
     if not compacted or connection is None:
         return {}
     try:
@@ -268,9 +269,9 @@ def _continuations(
 def _carry_on(
     hermes_home: Path, connection: sqlite3.Connection, facts: dict[str, Any], later: Mapping[str, Sequence[str]]
 ) -> None:
-    """Read each compacted session as the conversation it went on in: the facts of its tips, with its segments summed.
+    """Read each of these sessions as its whole conversation: the facts of its tips, with its segments summed.
 
-    A tip is a later segment Hermes did not close for compaction; the session
+    A tip is a segment Hermes did not close for compaction; the session
     is open while any tip is (a stale sibling beside the continuation is a
     tip too). Model calls, their last time and output tokens add up over the
     segments, the way Hermes' own per-agent count does. A session whose later
@@ -280,12 +281,12 @@ def _carry_on(
                         connection=connection)
     for session, segments in later.items():
         rows = [extra["sessions"][segment] for segment in segments if segment in extra["sessions"]]
-        tips = [row for row in rows if row["end_reason"] != COMPACTION_END_REASON]
-        if not tips:
+        row = facts["sessions"].get(session)
+        tips = [item for item in (row, *rows) if item and item["end_reason"] != COMPACTION_END_REASON]
+        if not row or not tips:
             continue
         live = [tip for tip in tips if tip["ended_at"] is None]
         last = (live or tips)[0]
-        row = facts["sessions"][session]
         written = [item["output_tokens"] for item in (row, *rows) if item["output_tokens"]]
         facts["sessions"][session] = {**row, "ended_at": last["ended_at"], "end_reason": last["end_reason"],
                                       "output_tokens": sum(written) if written else None,
@@ -945,7 +946,8 @@ def _build(
                     sessions.append(dispatch["child_session_id"])
     delegations = [child.get("delegation_id", "") for child in children]
     facts = state_facts(Path(hermes_home), sessions, delegations, connection=connection)
-    later = _continuations(connection, facts, sessions[1:])
+    later = _continuations(connection, facts, sessions[1:],
+                           {child["child_session_id"] for child in children if "resumed_at" in child})
     if later and connection is not None:
         _carry_on(Path(hermes_home), connection, facts, later)
     stops = [stop for ledger in ledgers.values() if ledger for stop in ledger["unjoined_stops"]]
