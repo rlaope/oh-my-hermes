@@ -1,4 +1,4 @@
-"""Saved logins and password managers (BOUNDARY rule 123): what the page may ask, what reaches Hermes, and that a value
+"""Saved logins and password managers (BOUNDARY rule 124): what the page may ask, what reaches Hermes, and that a value
 is in no answer, error or log."""
 
 from __future__ import annotations

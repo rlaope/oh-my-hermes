@@ -17950,7 +17950,7 @@ PEER_REFUSED = {
     "bots.routes_set": "Where a bot replies is set on the computer it runs on; {label}'s bots run on another one.",
     # rule 121: a login, code, key or password is taken only by the omher on the computer the bot runs on
     "secure.respond": "A login, code, key or password for {label}'s bots is entered in omher on {label} itself.",
-    # rule 123: saved logins and password managers are changed only on the computer the bot runs on
+    # rule 124: saved logins and password managers are changed only on the computer the bot runs on
     "logins.list": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
     "logins.add": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
     "logins.update": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
@@ -19690,7 +19690,7 @@ def secure_value(kind: str, p: dict) -> str | None:
     return fields[0]
 
 
-# ---------------------------------------------------------------- saved logins and password managers (rule 123)
+# ---------------------------------------------------------------- saved logins and password managers (rule 124)
 # Settings › Connections adds, changes and removes the site logins in a bot's own Hermes vault, and unlocks the password
 # managers Hermes reads. A value goes from the page's op into the one RPC that needs it and nowhere else: never an event,
 # a log line, an error text (every failure is a fixed code), a file, or a second try.
@@ -23816,7 +23816,7 @@ class Bridge:
             raise BridgeError("expired", "The request ended before the answer arrived.")
         return {"status": "unconfirmed" if reason == "lost" else "declined" if declined else "taken"}
 
-    # ------------------------------------------------------------ saved logins and password managers (rule 123)
+    # ------------------------------------------------------------ saved logins and password managers (rule 124)
 
     def _login_conn(self, p, ws, *, secret: bool) -> Conn:
         """The running gateway of the page's bot, for a page on this computer; ``secret``: one that may take a value."""

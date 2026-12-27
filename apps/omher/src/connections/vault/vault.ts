@@ -1,4 +1,4 @@
-// What the saved logins view (BOUNDARY rule 123) decides without drawing: the address a login is saved for, what an edit
+// What the saved logins view (BOUNDARY rule 124) decides without drawing: the address a login is saved for, what an edit
 // sends, and the words for a failure.
 import type { LoginManager, SavedLogin } from "../../lib/protocol";
 import type { Key } from "../../i18n";

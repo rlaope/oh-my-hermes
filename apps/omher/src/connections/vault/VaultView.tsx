@@ -1,4 +1,4 @@
-// Settings › Connections › a bot's site logins and password managers (BOUNDARY rule 123). A password, master password or
+// Settings › Connections › a bot's site logins and password managers (BOUNDARY rule 124). A password, master password or
 // 2FA key stays in its input until Save: it is read once, the input is emptied, and it goes to the bridge in that one
 // call. State here holds only whether the field has something. Nothing is sent again by itself.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";

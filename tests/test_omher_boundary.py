@@ -1845,8 +1845,8 @@ class DocPins(unittest.TestCase):
         # 120: terminal themes as checked data files a person and an agent edit; pictures from the shell's dialog, never a path.
         # 121: Hermes' secure prompts on a card in the chat; the value goes only into the response frame, never stored.
         # 122: Settings › Connections, one read-only op that starts no gateway and unlocks nothing; refused to a phone.
-        # 123: site logins and password managers, seven ops for this computer's own page; a value goes into one Hermes call.
-        self.assertTrue(6 <= len(rules) <= 123, len(rules))
+        # 124: site logins and password managers, seven ops for this computer's own page; a value goes into one Hermes call.
+        self.assertTrue(6 <= len(rules) <= 124, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -5200,7 +5200,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         # rule 52: a peer bot's computer use would act on that computer's screen; rule 54: voice is for a bot here only;
         # rule 71: a bot's backup models are set on the computer it runs on; rule 73: its credential pool is read there;
         # rule 74: its Kanban items; rule 76: a bot is deleted there too; rule 75: its routes are read there; rule 78: and
-        # changed there; rule 121: a login, code, key or password is entered on that computer; rule 123: and saved there
+        # changed there; rule 121: a login, code, key or password is entered on that computer; rule 124: and saved there
         self.assertEqual(re.findall(r'^    "([a-z._]+)":', refused, re.M),
                          ["folder.open", "folder.close", "folder.resume", "bots.restart", "computer.bot", "computer.toggle",
                           "voice.info", "voice.transcribe", "voice.speak",
@@ -10858,10 +10858,10 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         page = (ROOT / "apps" / "omher" / "src" / "settings" / "Settings.slot.tsx").read_text(encoding="utf-8")
         self.assertIn('phonePage() ? APP_PAGES.filter((p) => p.id !== "connections")', page)
 
-    def test_rule_123_site_logins(self) -> None:
+    def test_rule_124_site_logins(self) -> None:
         """Saved logins: seven ops, each with its own fixed RPCs, on a running bot, for a page on this computer."""
         doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
-        for pin in ("123. Settings › Connections › site logins adds, changes and removes the logins",
+        for pin in ("124. Settings › Connections › site logins adds, changes and removes the logins",
                     "none forwards a method or a parameter the page names", "never start a bot",
                     "never the key, a note or another field", "refuses a changed address or username without the password typed again",
                     "the person is asked each time the view is opened", "omher installs nothing",

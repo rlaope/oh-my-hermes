@@ -542,7 +542,7 @@ export interface PluginRow {
   needs_env: string[];
 }
 
-/** One login saved for a site in a bot's own Hermes vault (rule 123). Of a 2FA key only that there is one. */
+/** One login saved for a site in a bot's own Hermes vault (rule 124). Of a 2FA key only that there is one. */
 export interface SavedLogin {
   id: string;
   origin: string;
@@ -1425,7 +1425,7 @@ export interface OpMap {
     params: { bot: string; request_id: string; answer?: string; answers?: ClarifyAnswers; session?: string };
     result: Record<string, never>;
   };
-  /** Rule 123: the logins and password managers of a running bot. It never starts the bot, and no answer holds a secret. */
+  /** Rule 124: the logins and password managers of a running bot. It never starts the bot, and no answer holds a secret. */
   "logins.list": { params: { bot: string; browser_ok?: boolean }; result: LoginsAnswer };
   "logins.add": { params: { bot: string; address: string; identifier: string; password: string; otp?: string; label?: string }; result: Record<string, never> };
   /** Only what changes. A changed address or username needs `password` too and drops the 2FA key; `otp: ""` removes it. */
