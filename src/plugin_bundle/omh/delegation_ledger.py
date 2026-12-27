@@ -817,6 +817,7 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
             # `delegate_task(action='continue')`): the same subagent id and session start again. The earlier
             # stop (a usage limit, a restart) no longer describes it, and it now runs in this process.
             item.pop("stop", None)
+            item.pop("exit", None)
             item["resumed_at"] = moment
             item["resumes"] = min(int(item.get("resumes", 0)) + 1, RESUME_LIMIT)
             if "host" in entry:
@@ -833,6 +834,12 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
         _pruned_at[0] = wall
         prune_ledgers(omh_home, now=wall)
     return added
+
+
+def _indexed(results: Sequence[object]) -> list[tuple[int, dict[str, Any]]]:
+    """Each task's result with the index Hermes gave the task, else its position."""
+    return [(index if isinstance(index := entry.get("task_index"), int) and not isinstance(index, bool) else position, entry)
+            for position, entry in enumerate(results) if isinstance(entry, dict)]
 
 
 def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None) -> bool:
@@ -865,15 +872,19 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
                 for index in unit["task_indexes"]:
                     if isinstance(index, int) and not isinstance(index, bool):
                         by_index[index] = _text(unit.get("delegation_id"))
+        # `subagent_ids` leaves out what was refused before its start; the numbers of the tasks do not.
+        refused = {index for index, _ in _indexed(payload.get("refused") if isinstance(payload.get("refused"), list) else [])}
+        tasks = sorted(by_index) if len(by_index) == len(order) else [
+            index for index in range(len(order) + len(refused)) if index not in refused]
         call = {"call_id": call_id, "session_id": session, "turn_id": turn, "observed_at": moment,
                 "mode": "background", "task_count": len(order),
                 "delegation_ids": sorted({main_id, *by_index.values()} - {""})}
 
         def bind(record: dict[str, Any]) -> bool:
             record["calls"].append(call)
-            for index, subagent_id in enumerate(order):
+            for index, subagent_id in zip(tasks, order):
                 for child in record["children"]:
-                    if subagent_id and child["subagent_id"] == subagent_id and "call_id" not in child:
+                    if subagent_id and child["subagent_id"] == subagent_id:
                         child.update(call_id=call_id, task_index=index,
                                      delegation_id=by_index.get(index) or main_id)
             return True
@@ -896,35 +907,25 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
              and (not turn or child["parent_turn_id"] == turn) and since <= child["started_at"] <= moment),
             key=lambda child: child["started_at"],
         )
-        # Hermes builds a call's children one by one in task order, and each one's `subagent_start`
-        # fires as it is built; only an exact count makes that order the task order.
-        if len(started) == count:
-            for index, child in enumerate(started):
-                child.update(call_id=call_id, task_index=index)
-                observed = reported.get(index)
-                if observed:
-                    child["observed_route"] = observed
-                if exits.get(index):
-                    child["exit"] = exits[index]
+        # A result names its child by subagent id, also beside a task refused before its start. Without ids: Hermes builds a call's
+        # children one by one in task order, and each one's `subagent_start` fires as it is built; an exact count makes that the task order.
+        by_id = {_text(entry.get("subagent_id")): (index, entry) for index, entry in reported if _text(entry.get("subagent_id"))}
+        if by_id:
+            pairs = [(child, *by_id[child["subagent_id"]]) for child in record["children"] if child["subagent_id"] in by_id]
         else:
+            by_index = dict(reported)
+            pairs = [(child, index, by_index.get(index, {})) for index, child in enumerate(started)] if len(started) == count else []
+        for child, index, entry in pairs:
+            child.update(call_id=call_id, task_index=index)
+            if observed := valid_observed_route(entry.get("route")):  # Hermes 0.22.5+: where a backend-routed child ran
+                child["observed_route"] = observed
+            if ended := exit_of(entry):
+                child["exit"] = ended
+        if not pairs:
             ledger_declines["sync_children_unpaired"] += 1
         return True
 
-    # Hermes 0.22.5+ reports, per task, where a backend-routed child ran, and how each one ended.
-    reported: dict[int, dict[str, Any]] = {}
-    exits: dict[int, dict[str, Any]] = {}
-    for position, entry in enumerate(results):
-        if not isinstance(entry, dict):
-            continue
-        index = entry.get("task_index")
-        index = index if isinstance(index, int) and not isinstance(index, bool) else position
-        observed = valid_observed_route(entry.get("route"))
-        if observed:
-            reported[index] = observed
-        ended = exit_of(entry)
-        if ended:
-            exits[index] = ended
-
+    reported = _indexed(results)
     return _update(omh_home, root, bind_sync, now=moment)
 
 
@@ -1028,7 +1029,7 @@ def with_background_exits(hermes_home: Path | None, children: list[dict[str, Any
             connection.close()
     except sqlite3.Error:
         return children
-    exits: dict[tuple[str, int], dict[str, Any]] = {}
+    exits: dict[object, dict[str, Any]] = {}  # by subagent id, or by unit and task index where Hermes gives no id
     for delegation_id, raw in rows:
         try:
             result = json.loads(raw) if isinstance(raw, str) else None
@@ -1037,22 +1038,13 @@ def with_background_exits(hermes_home: Path | None, children: list[dict[str, Any
         if not isinstance(result, dict):
             continue
         listed = result.get("results")
-        entries = listed if isinstance(listed, list) else [result]
-        for position, entry in enumerate(entries[:64]):
-            if not isinstance(entry, dict):
-                continue
-            index = entry.get("task_index")
-            index = index if isinstance(index, int) and not isinstance(index, bool) else position
-            ended = exit_of(entry)
-            if ended:
-                exits[(str(delegation_id), index)] = ended
-    if not exits:
-        return children
-    out: list[dict[str, Any]] = []
-    for child in children:
-        ended = exits.get((str(child.get("delegation_id")), child.get("task_index"))) if child in wanted else None
-        out.append({**child, "exit": ended} if ended else child)
-    return out
+        reported = _indexed(listed[:64] if isinstance(listed, list) else [result])
+        named = any(_text(entry.get("subagent_id")) for _, entry in reported)
+        for index, entry in reported:
+            if ended := exit_of(entry):
+                exits[_text(entry.get("subagent_id")) if named else (str(delegation_id), index)] = ended
+    return [{**child, "exit": ended} if child in wanted and (ended := exits.get(child["subagent_id"]) or exits.get(
+        (str(child["delegation_id"]), child["task_index"]))) else child for child in children]
 
 
 def posted_fingerprint(omh_home: Path, session_id: str) -> str:

@@ -76,6 +76,17 @@ class BindingTests(unittest.TestCase):
             )
             self.assertNotIn("task_index", read_ledger(home.omh, PARENT)["children"][0])
 
+    def test_a_continued_child_ends_as_its_last_run_did(self) -> None:
+        """Hermes keeps its subagent id. Mutation: keep the first run's end, and one that ran out of steps later looks finished."""
+        with homes() as home:
+            for at, reason in ((0, "completed"), (100, "max_iterations")):
+                start(home, "child-0", "sa-0-x", "goal", now=NOW + at)
+                self.assertNotIn("exit", read_ledger(home.omh, PARENT)["children"][0])
+                result = {"results": [{"task_index": 0, "status": "completed", "exit_reason": reason, "subagent_id": "sa-0-x"}]}
+                observe_delegate_call({"tool_name": "delegate_task", "result": json.dumps(result), "session_id": PARENT, "tool_call_id": f"sync-{at}",
+                                       "turn_id": "turn-3", "duration_ms": 5_000, **home.hooks()}, now=NOW + at + 3)
+                self.assertEqual(read_ledger(home.omh, PARENT)["children"][0]["exit"]["exit_reason"], reason)
+
     def test_a_refused_or_unreadable_result_records_no_call(self) -> None:
         with homes() as home:
             start(home, "child-0", "sa-0-x", "goal", now=NOW)

@@ -215,6 +215,34 @@ class ReviewLineTest(_Card):
                     self.home.execute("DELETE FROM sessions WHERE id = ?", (name,))
                     delegation_ledger.ledger_path(self.home.omh, PARENT).unlink()
 
+    def test_a_task_refused_before_its_start_hides_nobodys_end(self) -> None:
+        """Hermes lists it beside the results of a call that was waited for, and leaves it out of a background call's children.
+        Mutation: match by position, and a reviewer that ran out of steps counts as a clean one."""
+        self.home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+        refused = {"task_index": 0, "status": "error", "error": "no route"}
+        for background in (False, True):
+            for ends in (("max_iterations", "completed"), ("completed", "max_iterations")):
+                with self.subTest(background=background, ends=ends):
+                    names = [f"{background}-{ends[0]}-{index}" for index in (1, 2)]
+                    for name in names:
+                        self.child(name, GPT, goal=REVIEW)
+                    results = [{"task_index": index, "status": "completed", "exit_reason": end, "truncated": end != "completed", "subagent_id": f"sa-{name}"}
+                               for index, (name, end) in enumerate(zip(names, ends), 1)]
+                    result = {"results": [refused, *results]}
+                    if background:  # each task is a unit of its own
+                        for name, entry in zip(names, results):
+                            self.home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, dispatched_at, result_json) "
+                                              "VALUES (?, ?, 'completed', 0, ?)", (name, PARENT, json.dumps({"results": [entry]})))
+                        result = {"status": "dispatched", "delegation_id": names[0], "subagent_ids": [f"sa-{name}" for name in names], "refused": [refused],
+                                  "units": [{"delegation_id": name, "task_indexes": [index]} for index, name in enumerate(names, 1)]}
+                    observe_delegate_call({"tool_name": "delegate_task", "session_id": PARENT, "turn_id": "turn-3", "tool_call_id": names[0],
+                                           "args": {"tasks": [{"goal": REVIEW}] * 3}, "result": json.dumps(result), **self.home.hooks()}, now=time.time() + 1)
+                    found = delegation_ledger.with_background_exits(self.home.hermes, delegation_ledger.read_ledger(self.home.omh, PARENT)["children"])
+                    self.assertEqual([(child["task_index"], child.get("exit", {}).get("exit_reason")) for child in found], [*enumerate(ends, 1)])
+                    for name in names:
+                        self.home.execute("DELETE FROM sessions WHERE id = ?", (name,))
+                    delegation_ledger.ledger_path(self.home.omh, PARENT).unlink()
+
     def test_a_dag_check_that_edited_counts_as_writing_whatever_its_role(self) -> None:
         dag_tests.slots_table(self.home)
         nodes = [dag_tests.node("review", category="review-deep", role="review", scope=("b.py",)),
