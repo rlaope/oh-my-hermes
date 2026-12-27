@@ -159,6 +159,12 @@ export function change(rows: OutboxItem[], seen: OutboxItem, phase: Phase | null
   return true;
 }
 
+/** Forgets the messages kept for terminals, and leaves those kept for bots. */
+export const dropTermOutbox = () =>
+  editOutbox(rows => {
+    for (let i = rows.length - 1; i >= 0; i -= 1) if (!forBot(rows[i], rows[i].target)) rows.splice(i, 1);
+  }, () => true);
+
 export interface OutboxSnapshot {
   rows: OutboxItem[];
   error: string | null;

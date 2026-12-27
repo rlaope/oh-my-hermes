@@ -147,6 +147,8 @@ describe("a secure prompt", () => {
     expect((await open()).calls.map((c) => c.op)).not.toContain("secure.ready");
     vi.stubGlobal("isSecureContext", true);
     expect((await open()).calls[0].op).toBe("secure.ready");
+    vi.stubGlobal("window", { __OMHER_RELAY__: 1 });
+    expect((await open()).calls.map((c) => c.op)).not.toContain("secure.ready"); // a phone (rule 113)
   });
 
   it("notifies without the site or the command", () => {
