@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -211,6 +212,11 @@ class TypedReceipt:
     @property
     def is_partial(self) -> bool:
         return self.outcome == "partial"
+
+def refusal_receipt(action: str, board: str, task_id: str, outcome: str, message: str, *, written: bool | None = False, **more: Any) -> TypedReceipt:
+    return TypedReceipt(ok=False, outcome=outcome, action=action, board=board, task_id=task_id, message=message,
+                        db_committed=written, comment_written=written, **more)
+
 
 def build_stock_capability_probe() -> CapabilityProbe:
     """Return capabilities supported directly by stock Hermes CLI."""
@@ -501,8 +507,7 @@ class GuardedHermesClient:
         before_snap: Mapping[str, Any] | None = None
 
         def refused(code: str, message: str, outcome: str = "conflict") -> tuple[Mapping[str, Any] | None, TypedReceipt]:
-            return before_snap, TypedReceipt(ok=False, outcome=outcome, action=action, board=board, task_id=task_id, conflict_code=code,
-                                             message=message, before=before_snap, db_committed=False, comment_written=False)
+            return before_snap, refusal_receipt(action, board, task_id, outcome, message, conflict_code=code, before=before_snap)
 
         before_doc = self.show_snapshot(board, task_id)
         if before_doc is None:
@@ -556,10 +561,7 @@ class GuardedHermesClient:
         task_id: str,
         pin: PreconditionPin,
     ) -> TypedReceipt:
-        def refused(outcome: str, message: str, *, written: bool | None = False, **more: Any) -> TypedReceipt:
-            return TypedReceipt(ok=False, outcome=outcome, action=action, board=board, task_id=task_id, message=message,
-                                db_committed=written, comment_written=written, **more)
-
+        refused = partial(refusal_receipt, action, board, task_id)
         probe = self.probe_capabilities()
         refusal = probe.refusal_reason(action)
         if refusal is not None:
@@ -588,9 +590,7 @@ class GuardedHermesClient:
 
         try:
             proc = self._run_raw("--board", board, action, *args)
-        except PermissionError as exc:
-            return refused("unsupported", str(exc), before=before_snap)
-        except FileNotFoundError as exc:
+        except (PermissionError, FileNotFoundError) as exc:
             return refused("unsupported", str(exc), before=before_snap)
         except subprocess.TimeoutExpired:
             return refused("unknown", "Hermes timed out; refresh state before retrying — the write may have landed.", before=before_snap, written=None)

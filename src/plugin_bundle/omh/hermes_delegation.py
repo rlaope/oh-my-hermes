@@ -42,6 +42,7 @@ import sqlite3
 import tempfile
 import time
 from collections.abc import Mapping
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -1157,6 +1158,34 @@ _PROVIDER_SOURCE_RANK: dict[str, int] = {
 }
 
 
+def excluded_among(providers: Iterable[str], omh_home: str | Path | None) -> set[str]:
+    """Which of these the person excluded, under whatever name. The one answer: every choice OMH makes asks here.
+
+    A provider is its own name and what Hermes runs that name on: the person's endpoint, by its place in the config, else what
+    an alias stands for. `custom` alone is no provider: every local server answers to it."""
+    excluded = (load_provider_entitlements(omh_home)[0] or {}).get("excluded_providers")
+    if not excluded:
+        return set()
+    config, aliases, endpoint = {}, {}, lambda name, config: None
+    with suppress(ImportError, OSError, RuntimeError, ValueError):  # outside Hermes
+        # Hermes host modules, not bundle siblings. The table, not `resolve_provider`: that refuses a name whose plugin a real run installs first.
+        from hermes_cli.auth import _plugin_aliases
+        from hermes_cli.config import load_config
+        from hermes_cli.runtime_provider_custom import named_custom_provider_config_path
+        config, aliases, endpoint = load_config(), _plugin_aliases(), named_custom_provider_config_path
+
+    def names(provider: str) -> set[Any]:
+        runs = endpoint(provider, config) or aliases.get(provider.strip().casefold(), "")
+        return {provider.strip().casefold().removeprefix("custom:"), *({runs} - {"", "custom"})}
+
+    out = set().union(*map(names, excluded))
+    return {provider for provider in providers if not names(provider).isdisjoint(out)}
+
+
+def is_excluded(provider: str, omh_home: str | Path | None) -> bool:
+    return bool(excluded_among((provider,), omh_home))
+
+
 def effective_provider_entitlements(
     omh_home: str | Path | None = None,
     hermes_home: str | Path | None = None,
@@ -1191,9 +1220,10 @@ def effective_provider_entitlements(
     document sends to it, and no kind is inferred for the rest.
     """
     recorded, status = load_provider_entitlements(omh_home)
-    excluded = set(recorded.get("excluded_providers", [])) if recorded is not None else set()
     recorded_providers: dict[str, str] = dict(recorded["providers"]) if recorded is not None else {}
     detected = detect_linked_providers(hermes_home)
+    relays, blocks = route_only_provider_ids(hermes_home), local_route_provider_ids(hermes_home)
+    excluded = excluded_among([*(row["id"] for row in detected), *relays, *blocks], omh_home)
     rows: dict[str, dict[str, str]] = {
         row["id"]: {"id": row["id"], "kind": row["kind"], "source": row["source"], "evidence": row["evidence"]}
         for row in detected
@@ -1216,12 +1246,7 @@ def effective_provider_entitlements(
     entitlements: dict[str, Any] = {"providers": {row["id"]: row["kind"] for row in ordered}, "subscription_clis": clis}
     if recorded is not None and "gemini_route" in recorded:
         entitlements["gemini_route"] = recorded["gemini_route"]
-    route_only_ids = route_only_provider_ids(hermes_home) - excluded
-    for block in local_route_provider_ids(hermes_home):
-        spellings = {block, f"custom:{block}"}
-        if not spellings.intersection(excluded):
-            route_only_ids.update(spellings)
-    route_only = sorted(route_only_ids)
+    route_only = sorted((relays - excluded).union(*({block, f"custom:{block}"} for block in blocks - excluded)))
     if route_only:
         entitlements["route_only_providers"] = route_only
     # The linked rows the record clears, with their kinds, so a surface can

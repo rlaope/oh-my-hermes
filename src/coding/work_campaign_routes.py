@@ -3,7 +3,7 @@ import re
 from typing import Any
 
 from ..plugin_bundle.omh.hermes_delegation import (
-    effective_mixture_category_chains, effective_provider_entitlements,
+    effective_mixture_category_chains, effective_provider_entitlements, is_excluded,
     load_model_provider_routes, provider_serves_alias, providers_serving_alias,
     resolve_provider_model,
 )
@@ -31,7 +31,7 @@ def resolve_campaign_routes(*, omh_home=None, hermes_home=None, owner_model="", 
             candidates = providers_serving_alias(alias, entitlements)
             if not chosen and candidates:
                 chosen = candidates[0]
-            if chosen and provider_serves_alias(alias, chosen, entitlements) is False:
+            if chosen and (chosen != provider and is_excluded(chosen, omh_home) or provider_serves_alias(alias, chosen, entitlements) is False):
                 continue
             route.update(alias=alias, wire_model=wire, provider=chosen,
                          reasoning_effort=effort or chain_effort,

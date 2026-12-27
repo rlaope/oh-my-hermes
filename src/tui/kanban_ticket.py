@@ -36,6 +36,7 @@ from .kanban_guards import (
     TypedReceipt,
     clean_cli_message,
     parse_json_stdout,
+    refusal_receipt,
 )
 from .kanban_query import BoardInfo, read_board_info
 from .kanban_view import ActionOption, KanbanView, SubpageHandler, default_action_options
@@ -1212,11 +1213,7 @@ class TicketMutator:
         self, board: str, action: str, args: Sequence[str], *, task_id: str, pin: PreconditionPin,
     ) -> TypedReceipt:
         if not pin.expected_revision or not pin.expected_status:
-            return TypedReceipt(
-                ok=False, outcome="unsupported", action=action, board=board, task_id=task_id,
-                message="Nothing was submitted: reopen the ticket to obtain a native guarded revision.",
-                db_committed=False, comment_written=False,
-            )
+            return refusal_receipt(action, board, task_id, "unsupported", "Nothing was submitted: reopen the ticket to obtain a native guarded revision.")
         return self.guarded.execute_guarded(board, action, args, task_id=task_id, pin=pin)
 
     def edit_ticket(
@@ -1230,16 +1227,7 @@ class TicketMutator:
         pin: PreconditionPin,
     ) -> TypedReceipt:
         if title is None and body is None and priority is None:
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action="edit",
-                board=board,
-                task_id=task_id,
-                message="Provide at least one field to edit (title, body, or priority).",
-                db_committed=False,
-                comment_written=False,
-            )
+            return refusal_receipt("edit", board, task_id, "invalid_argument", "Provide at least one field to edit (title, body, or priority).")
         args: list[str] = []
         if title is not None:
             args.append(f"--title={title}")
@@ -1259,16 +1247,7 @@ class TicketMutator:
         self, action: str, board: str, parent_id: str, child_id: str, *, pin: PreconditionPin
     ) -> TypedReceipt:
         if not TASK_ID.fullmatch(parent_id) or not TASK_ID.fullmatch(child_id):
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action=action,
-                board=board,
-                task_id=child_id,
-                message="Both parent and child must be valid Kanban task IDs.",
-                db_committed=False,
-                comment_written=False,
-            )
+            return refusal_receipt(action, board, child_id, "invalid_argument", "Both parent and child must be valid Kanban task IDs.")
         return self._execute_guarded(board, action, ["--", parent_id, child_id], task_id=child_id, pin=pin)
 
     def link_dependency(self, board: str, parent_id: str, child_id: str, *, pin: PreconditionPin) -> TypedReceipt:
@@ -1290,16 +1269,7 @@ class TicketMutator:
     ) -> TypedReceipt:
         src = Path(file_path).expanduser()
         if not src.is_file():
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action="attach",
-                board=board,
-                task_id=task_id,
-                message=f"Attachment file does not exist: {src}",
-                db_committed=False,
-                comment_written=False,
-            )
+            return refusal_receipt("attach", board, task_id, "invalid_argument", f"Attachment file does not exist: {src}")
         args: list[str] = []
         if name:
             args.append(f"--name={name}")
@@ -1314,8 +1284,7 @@ class TicketMutator:
         self, board: str, task_id: str, attachment_id: int, *, pin: PreconditionPin
     ) -> TypedReceipt:
         def refused(code: str, message: str) -> TypedReceipt:
-            return TypedReceipt(ok=False, outcome="conflict", action="attach-rm", board=board, task_id=task_id, message=message,
-                                conflict_code=code, db_committed=False, comment_written=False)
+            return refusal_receipt("attach-rm", board, task_id, "conflict", message, conflict_code=code)
 
         att_id = int(attachment_id)
         db_path = self._board_db_optional(board)
@@ -1352,24 +1321,8 @@ def ticket_action_options(
     options.append(ActionOption(action=DRILLDOWN_ACTION, enabled=True, category="inspect"))
 
     def _guarded_opt(action: Action, op_name: str, *, category: str = "shape", confirm: bool = True) -> ActionOption:
-        if probe is None:
-            return ActionOption(
-                action=action,
-                enabled=False,
-                disabled_reason="Hermes capability probe has not run; guarded writes are disabled.",
-                category=category,
-                confirm=confirm,
-            )
-        reason = probe.refusal_reason(op_name)
-        if reason is not None:
-            return ActionOption(
-                action=action,
-                enabled=False,
-                disabled_reason=reason,
-                category=category,
-                confirm=confirm,
-            )
-        return ActionOption(action=action, enabled=True, category=category, confirm=confirm)
+        reason = "Hermes capability probe has not run; guarded writes are disabled." if probe is None else probe.refusal_reason(op_name)
+        return ActionOption(action=action, enabled=reason is None, disabled_reason=reason or "", category=category, confirm=confirm)
 
     options.append(_guarded_opt(EDIT_ACTION, "edit"))
     options.append(_guarded_opt(LINK_ACTION, "link"))

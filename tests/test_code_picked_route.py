@@ -338,6 +338,44 @@ class ReviewerTest(_Routes):
                 self.assertRaisesRegex(delegation_provider.DelegationRouteError, "cannot read which provider"):
             self.routes(chosen[1])
 
+    def test_an_excluded_provider_is_excluded_under_every_name_hermes_runs_it_by(self) -> None:
+        """The stand-in answers as Hermes does: an endpoint of the person's own first, then the alias."""
+        own = {"google": ("providers", "google"), "lab": ("providers", "lab"), "custom:lab": ("providers", "lab"),
+               "the-lab": ("providers", "lab"), "paid": ("providers", "paid"), "custom:paid": ("providers", "paid")}
+
+        aliases = {"google": "gemini", "ollama": "custom", "vllm": "custom"}
+        def hermes(entries: dict) -> dict:
+            return {"hermes_cli": NS(), "hermes_cli.auth": NS(_plugin_aliases=lambda: aliases), "hermes_cli.config": NS(load_config=lambda: entries),
+                    "hermes_cli.runtime_provider_custom": NS(named_custom_provider_config_path=lambda name, config: config.get(name))}
+
+        for entries, excluded, provider, expected in (
+                ({}, "gemini", "google", True), ({}, "google", "gemini", True), ({}, "Gemini", "google", True), ({}, "gemini", "openrouter", False),
+                (own, "gemini", "google", False), (own, "google", "gemini", False), (own, "lab", "the-lab", True), (own, "lab", "paid", False),
+                (own, "paid", "custom:paid", True), ({}, "ollama", "vllm", False), ({}, "ollama", "custom", False), ({}, "gemini", "", False), ({}, "gemini", "auto", False)):
+            with self.subTest(excluded=excluded, provider=provider, own=bool(entries)), patch_modules(hermes(entries)):
+                self.exclude(excluded)
+                self.assertEqual(delegation_provider.is_excluded(provider, self.home.omh), expected)
+        config = Path(self.home.hermes, "config.yaml")
+        config.write_text(f"model:\n  provider: google\n  default: {GEMINI}\nproviders:\n  google:\n    models:\n      - {GEMINI}\n", encoding="utf-8")
+        Path(self.home.omh, "routing", "model-providers.json").unlink()
+        with patch_modules(hermes({})):
+            self.exclude("other")
+            self.assertEqual(self.routes({"goal": cards.REVIEW})[0].get("provider"), "google", "what is left without the exclusion")
+            self.exclude("gemini")
+            self.runs_on("house")
+            self.assertNotIn("provider", self.routes({"goal": cards.REVIEW})[0])
+            self.runs_on("google")
+            with self.assertRaisesRegex(delegation_provider.DelegationRouteError, "you excluded google"):
+                self.routes({"goal": cards.REVIEW})
+
+    def test_hermes_own_table_is_the_one_that_is_asked(self) -> None:
+        try:
+            import hermes_cli.auth  # noqa: F401
+        except ImportError:
+            self.skipTest("Hermes is not here")
+        self.exclude("gemini", "anthropic")
+        self.assertEqual([delegation_provider.is_excluded(name, self.home.omh) for name in ("google", "claude", "chatgpt")], [True, True, False])
+
     def test_a_caller_hermes_only_calls_custom_is_known_by_its_whole_endpoint(self) -> None:
         """Hermes says which entries it has, whatever key names their address; the stand-in here answers as it does."""
         self.serve()

@@ -23,9 +23,10 @@ from typing import Any
 
 from . import card_review, runtime_paths
 from .delegation_ledger import asks_for_review, bound_node, current_call, dag_binding, root_session
-from .hermes_delegation import canonical_mixture_category, effective_mixture_category_chains, load_mixture_chain_overrides, load_provider_entitlements
+from .hermes_delegation import (
+    canonical_mixture_category, effective_mixture_category_chains, is_excluded, load_mixture_chain_overrides, load_provider_entitlements)
 from .sqlite_readonly import connect_readonly
-from .tools.delegate_route_tool import is_excluded, reachable_positions
+from .tools.delegate_route_tool import reachable_positions
 
 _LOG = logging.getLogger("omh.delegation_provider")
 OMH_DELEGATION_BACKEND_NAME = "omh"

@@ -334,6 +334,34 @@ class CardGateTests(CardBoard):
         with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK}):
             return self.refusal("kanban_complete", {"task_id": TASK, "summary": "done"})
 
+    def test_a_close_no_check_stands_behind_is_not_called_checked(self) -> None:
+        """Every yes of the gate but one: the card may close, and nobody says that a check passed or asks for a reader on that ground."""
+        def gate() -> tuple:
+            return kanban_lifecycle.evaluate_completion_gate(
+                omh_home=self.omh, hermes_home=self.hermes, board="default", task_id=TASK, tool_name="kanban_complete")
+
+        self.claim()
+        self.worker_turn()
+        self.fix()
+        done = {"task_id": TASK, "summary": "done"}
+        on = (self.hermes / "config.yaml").read_text(encoding="utf-8")
+        for passed_before in (False, True):
+            if passed_before:
+                self.switch(on)
+                self.assertTrue(self.verify())
+                self.assertEqual(gate(), (True, kanban_lifecycle.CHECKED, ""))
+            self.switch("plugins:\n  enabled: [omh]\n")
+            with self.subTest(passed_before=passed_before), mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK}):
+                self.assertEqual(gate(), (True, "", ""))
+                self.assertEqual(self.refusal("kanban_complete", done), "")
+                with mock.patch.object(kanban_lifecycle, "_note_check") as noted, \
+                        mock.patch.object(kanban_lifecycle, "load_task_contract", side_effect=[{"card": True}, None]):  # switched off in between
+                    kanban_lifecycle.reopen_unverified_card(omh_home=self.omh, hermes_home=self.hermes, board="default", task_id=TASK, run_id=1)
+                noted.assert_not_called()
+        self.switch(on)
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK}):
+            self.assertIn(f"The check of {TASK} passed.", self.refusal("kanban_complete", done))
+
     def test_older_commits_the_card_brought_in_are_read_from_where_its_work_started(self) -> None:
         start, branch = _git(self.repo, "rev-parse", "HEAD"), _git(self.repo, "branch", "--show-current")
         _git(self.repo, "checkout", "-q", "-b", "theirs")

@@ -553,6 +553,19 @@ api.act(record['campaign_id'], 'start')
         self.start()
         self.assertEqual(self.host.calls[0]["route"]["provider"], "original")
 
+    def test_an_excluded_provider_is_no_campaign_route_unless_the_call_names_it(self):
+        from omh.plugin_bundle.omh.hermes_delegation import effective_mixture_category_chains
+        head = effective_mixture_category_chains(self.root, self.root / "hermes")["architect"][0][0]
+        (self.root / "routing").mkdir(exist_ok=True)
+        (self.root / "routing" / "model-providers.json").write_text(json.dumps(
+            {"schema_version": "model_provider_routes/v1", "models": {head: {"provider": "house", "model": head}}}), encoding="utf-8")
+        homes = {"omh_home": self.root, "hermes_home": self.root / "hermes"}
+        self.assertEqual(resolve_campaign_routes(**homes)["root"]["provider"], "house")
+        (self.root / "routing" / "providers.json").write_text(json.dumps(
+            {"schema_version": "provider_entitlements/v1", "excluded_providers": ["house"]}), encoding="utf-8")
+        self.assertNotEqual(resolve_campaign_routes(**homes)["root"]["provider"], "house")
+        self.assertEqual(resolve_campaign_routes(**homes, owner_model=head, owner_provider="house")["root"]["provider"], "house")
+
     def test_route_overrides_reject_secrets_and_non_tokens(self):
         with self.assertRaises(ValueError):
             resolve_campaign_routes(omh_home=self.root, hermes_home=self.root / "hermes", owner_model="model\nAuthorization: Bearer secret")

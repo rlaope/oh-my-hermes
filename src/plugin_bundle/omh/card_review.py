@@ -119,6 +119,9 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
     judged = []
     with closing(connect_readonly(state_db, timeout=2.0)) as db:
         seen: set[str] = set()
+        # Hermes' own number of a call. Its prune puts a result's old text behind later rows, so their order alone would mislead.
+        numbered = "tool_call_uid" in {row[1] for row in db.execute("PRAGMA table_info(messages)")}
+        uids_of, uid_of = ("tool_call_uids", "tool_call_uid") if numbered else ("NULL", "NULL")
         conversations = _conversations(db, session, seen)
         asked = {session} if asked_run else set()
         stops = {(session, outcome)}
@@ -146,15 +149,22 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
                 models.add(_UNKNOWN)
             # Hermes saves the calls before it runs them, so the batch that closes the card is on record too.
             own = set().union(*(reports.get(name, set()) for name in segments))
-            tools = {(tool, str(call).split("|")[0]) for call, name, arguments in _rows(
-                db, "SELECT json_extract(value, '$.id'), json_extract(value, '$.function.name'), json_extract(value, '$.function.arguments') "
-                    "FROM messages, json_each(messages.tool_calls) WHERE role = 'assistant' AND session_id IN ({})", segments)
-                for tool in _ran(name, arguments, own)}
-            reading = bool(asked & segments) and not delegated and {tool for tool, _ in tools} <= _READS
-            looks = {call for tool, call in tools if tool in _LOOKS}
+            tools: set[str] = set()
+            answers: dict[tuple[str, str], set[str]] = {}  # what a result may belong to: a model can give two calls one id
+            for at, uids, call, name, arguments in _rows(
+                    db, f"SELECT session_id, {uids_of}, COALESCE(NULLIF(json_extract(value, '$.call_id'), ''), json_extract(value, '$.id')), "
+                        "json_extract(value, '$.function.name'), json_extract(value, '$.function.arguments') "
+                        "FROM messages, json_each(messages.tool_calls) WHERE role = 'assistant' AND session_id IN ({})", segments):
+                ran, call = _ran(name, arguments, own), str(call).split("|")[0]
+                tools |= ran
+                given = json.loads(uids or "{}").get(call)
+                for key in ((at, call), *(("", item) for item in (given if isinstance(given, list) else [given]))):
+                    answers.setdefault(key, set()).update(ran or {name})
+            reading = bool(asked & segments) and not delegated and tools <= _READS
             clean = (reading and all(map(maker, models)) and {status for name, status in stops if name in segments} == {"completed"}
-                     and any(call in looks and _showed(_parsed(content)) for call, content in _rows(
-                         db, "SELECT tool_call_id, content FROM messages WHERE role = 'tool' AND session_id IN ({})", segments)))
+                     and any(answers.get(("", uid) if uid else (at, str(call).split("|")[0]), {""}) <= _LOOKS and _showed(_parsed(content))
+                             for at, call, uid, content in _rows(
+                                 db, f"SELECT session_id, tool_call_id, {uid_of}, content FROM messages WHERE role = 'tool' AND session_id IN ({{}})", segments)))
             judged.append((models, reading, clean, next((codes[name] for name in segments if name in codes), "")))
     return judged
 

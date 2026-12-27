@@ -505,6 +505,7 @@ def _finished(turn: _Turn, board: str, row: sqlite3.Row, name: str) -> str:
         omh_home=runtime_paths.plugin_home(), board=board, task_id=row["task"], hermes_home=turn.home) or {}
     asked, seen = card_contract.read(row["body"])[1], "OMH has no check of this result."
     if (asked and receipt.get("ok") is True and receipt["run_id"] == row["run_id"]
+            and kanban_lifecycle.load_task_contract(omh_home=runtime_paths.plugin_home(), board=board, task_id=row["task"], hermes_home=turn.home)
             and receipt["checks_digest"] == kanban_lifecycle.compute_checks_digest(asked)):
         checks = ", ".join(f"`{check['check_id']}`" for check in receipt["checks"])
         turn.below.append(f"✓ OMH: {name}{checks} ({receipt['commit_sha'][:10] or 'in the folder as it is, in no commit'})")

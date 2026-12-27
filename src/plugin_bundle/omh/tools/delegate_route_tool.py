@@ -39,7 +39,8 @@ from ..hermes_delegation import (
     chain_alias_for,
     load_mixture_chain_overrides,
     load_model_provider_routes,
-    load_provider_entitlements,
+    excluded_among,
+    is_excluded,
     effective_provider_entitlements,
     provider_serves_alias,
     settle_gemini_route,
@@ -517,6 +518,7 @@ def _inherited_provider_view(
     on_endpoint: bool,
     entitlements: Any,
     provider_rows: Any = (),
+    configured: frozenset[str] = frozenset(),
 ) -> tuple[bool | None, tuple[str, ...], tuple[str, ...], str]:
     """What a route with no provider would inherit, judged three ways.
 
@@ -576,7 +578,7 @@ def _inherited_provider_view(
         for item in providers_serving_alias(alias, entitlements)
         if _block_lists_alias(hermes_home, item, alias, wire_model) is not False
     )
-    configured = _configured_providers(hermes_home, omh_home)
+    configured = configured or _configured_providers(hermes_home, omh_home)
     pinnable = tuple(
         item for item in providers_known_to_serve_alias(alias, entitlements) if item.casefold() in configured
     )
@@ -601,7 +603,7 @@ def reachable_positions(
         if not provider:
             serves, _candidates, pinnable, _notice = _inherited_provider_view(
                 hermes_home, omh_home, alias, wire_model, serving=session, on_endpoint=False,
-                entitlements=entitlements, provider_rows=rows,
+                entitlements=entitlements, provider_rows=rows, configured=configured,
             )
             provider = session if serves else pinnable[0] if len(pinnable) == 1 else ""
         if provider.casefold() in configured and wire_model not in {item[3] for item in found} and not (
@@ -660,13 +662,7 @@ def _configured_providers(hermes_home: Any, omh_home: Any) -> frozenset[str]:
         configured |= {f"custom:{name}" for name in custom_names | _legacy_custom_provider_names(text)}
     configured |= {item.casefold() for item in route_only_provider_ids(Path(hermes_home).expanduser())}
     configured |= {read_session_provider(hermes_home).casefold()} - {""}
-    return frozenset(item for item in configured if not is_excluded(item, omh_home))
-
-
-def is_excluded(provider: str, omh_home: Any) -> bool:
-    recorded, _ = load_provider_entitlements(omh_home)
-    return provider.casefold().removeprefix("custom:") in {
-        str(item).casefold().removeprefix("custom:") for item in (recorded or {}).get("excluded_providers", [])}
+    return frozenset(configured - excluded_among(configured, omh_home))
 
 
 def _unconfigured_provider_error(

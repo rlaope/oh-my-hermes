@@ -88,6 +88,7 @@ _VALID_CHECK_STATUSES: Final = frozenset({"passed", "failed"})
 _VALID_LIFECYCLE_GATED_TOOLS: Final = frozenset({"kanban_complete", "kanban_request_review"})
 _CLI_GATED: Final = {"complete": "kanban_complete", "request-review": "kanban_request_review"}
 _CARD_UNREADABLE: Final = "the card cannot be read"
+CHECKED: Final = "checked"
 _COMMIT_FIRST: Final = "commit the work there (`git init` first in a new folder)"
 _GIT_READ_TIMEOUT_SECONDS: Final = 15
 _FIRST_LOOK_SECONDS: Final = 10  # a worker's first turn waits for it, and Hermes gives all plugin work of a turn 30
@@ -1238,8 +1239,8 @@ def evaluate_completion_gate(
 ) -> tuple[bool, str, str]:
     """Fail-closed gate for ``kanban_complete`` / ``kanban_request_review`` on contracted tasks.
 
-    Returns ``(allowed, refusal_code, detail)``. Tasks with no registered OMH
-    verification/lineage contract are unaffected and pass through.
+    Returns ``(allowed, code, detail)``. `CHECKED` is the code where the receipt of the contract in
+    force was accepted; every other yes has none: no contract, or one switched off, holds nothing back.
     """
     if tool_name not in _VALID_LIFECYCLE_GATED_TOOLS:
         return True, "", ""
@@ -1341,7 +1342,7 @@ def evaluate_completion_gate(
                 ref = None
             if ws.is_symlink() or ref != check["artifact_refs"][0]:
                 return False, "deliverable_changed", f"a declared output for {clean_tid} is missing or changed"
-    return True, "", ""
+    return True, CHECKED, ""
 
 
 def kanban_lifecycle_pre_tool_directive(
@@ -1381,7 +1382,7 @@ def kanban_lifecycle_pre_tool_directive(
         tool_name=name,
     )
     if allowed:
-        unread = _unread_change(omh_home, hermes_home, board_name, task_id) if name == "kanban_complete" else ""
+        unread = _unread_change(omh_home, hermes_home, board_name, task_id) if (name, code) == ("kanban_complete", CHECKED) else ""
         return {"action": "block", "message": unread} if unread else None
     if code == "no_card_contract":
         return {"action": "block", "message": f"OMH kept {task_id} open: {detail}."}
@@ -1580,13 +1581,15 @@ def reopen_unverified_card(*, omh_home: str | Path, hermes_home: str | Path, boa
         return ""
     allowed, code, detail = evaluate_completion_gate(
         omh_home=omh_home, hermes_home=hermes_home, board=board, task_id=task_id, tool_name="kanban_complete")
+    checked = code == CHECKED
     if code == "workspace_unavailable":  # Hermes removes a finished card's scratch workspace before this hook
         receipt = load_task_receipt(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
         worked = (_read_hermes_task_snapshot(hermes_home, board, task_id) or {}).get("work_run_id") or run_id
-        allowed = (receipt.get("ok") is True and isinstance(worked, int) and receipt.get("run_id", 0) >= worked
-                   and receipt.get("checks_digest") == contract.get("checks_digest"))
-    if allowed:
+        allowed = checked = (receipt.get("ok") is True and isinstance(worked, int) and receipt.get("run_id", 0) >= worked
+                             and receipt.get("checks_digest") == contract.get("checks_digest"))
+    if checked:
         _note_check(board, task_id, load_task_receipt(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {})
+    if allowed:
         return ""
     reason = f"OMH reopened {task_id}: it was closed without a passing check ({code}): {detail}"
     return reason if _block_card(board, task_id, reason, reopen=True) else ""

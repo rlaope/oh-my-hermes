@@ -259,6 +259,40 @@ class ReviewLineTest(_Card):
         self.called("review", "read_file", result='{"content": "1|x = 1", "total_lines": 1}')
         self.assertIndependent()  # one read that worked is enough, whatever failed before it
 
+    def test_a_result_belongs_to_the_call_it_answers(self) -> None:
+        """A model can give two calls one id. Hermes numbers each call; a prune puts a result's old text behind the later rows."""
+        failed, skill = '{"error": "File not found: /repo/app.py"}', '{"content": "# How to review"}'
+        read = '{"content": "1|x = 1"}'
+
+        def rows(name: str, uids: bool, *of: tuple[str, str, str, str]) -> None:
+            self.child(name, GPT, goal=REVIEW, tools=("kanban_show",))
+            for role, tool, uid, content in of:
+                calls = json.dumps([{"id": "call_0|fc_0", "function": {"name": tool, "arguments": "{}"}}]) if role == "assistant" else None
+                self.home.execute("INSERT INTO messages (session_id, role, tool_calls, tool_call_id, content) VALUES (?, ?, ?, ?, ?)",
+                                  (name, role, calls, "call_0" if role == "tool" else None, content))
+                if uids:
+                    self.home.execute("UPDATE messages SET tool_call_uids = ?, tool_call_uid = ? WHERE rowid = (SELECT MAX(rowid) FROM messages)",
+                                      (json.dumps({"call_0": uid}) if role == "assistant" else None, uid if role == "tool" else None))
+
+        nothing, seen = "no clean review", f"reviewed by {GPT}"
+        looked_up = (("assistant", "skill_view", "u1", ""), ("tool", "", "u1", skill))
+        with self.subTest("a store without Hermes' numbers"):
+            rows("old", False, *looked_up, ("assistant", "read_file", "u2", ""), ("tool", "", "u2", failed))
+            self.assertIn(nothing, self.line())
+        self.home.execute("ALTER TABLE messages ADD COLUMN tool_call_uids TEXT")
+        self.home.execute("ALTER TABLE messages ADD COLUMN tool_call_uid TEXT")
+        for name, uids, last, extra, said in (
+                ("borrowed", True, failed, (), nothing), ("twin", True, failed, (("tool", "", "u1", skill),), nothing),
+                ("unsure", False, read, (), nothing), ("gone", True, failed, (("tool", "", "u9", read),), nothing), ("sure", True, read, (), seen)):
+            with self.subTest(name):
+                rows(name, uids, *looked_up, ("assistant", "read_file", "u2", ""), ("tool", "", "u2", last), *extra)
+                self.assertIn(said, self.line())
+        with self.subTest("one call of several tools"):
+            self.child("batch", GEMINI, goal=REVIEW, tools=("kanban_show",))
+            both = [{"name": tool, "arguments": {}} for tool in ("skill_view", "read_file")]
+            self.called("batch", "tool_call", result=json.dumps({"results": [{"content": "# How"}, {"error": "File not found"}]}), calls=both)
+            self.assertNotIn(f"reviewed by {GEMINI}", self.line())
+
     def test_what_hermes_adds_to_a_result_does_not_make_a_failed_read_a_read(self) -> None:
         """The shapes of `agent/tool_executor.py`: a note behind, the untrusted wrapper around, a large result's preview, its stub."""
         missing, note = '{"error": "File not found: /repo/app.py"}', "\n\n[Tool loop warning: same_error; count=2; read_file has failed 2 times {this turn}.]"

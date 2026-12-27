@@ -170,8 +170,9 @@ All notable changes will be documented here.
   installed. `omh doctor` and the impact check after an edit look there too.
   `lsp_tools: false` still keeps the tools off.
 
-- **A provider excluded as `custom:<name>` is left out of OMH's routes.** Only the bare
-  name was compared, so a helper could still be sent there.
+- **An excluded provider is left out of OMH's routes under every name Hermes runs it by.**
+  Only the literal name was compared, so a helper could still be sent to `google` with
+  `gemini` excluded, or to `custom:<name>` with `<name>`.
 
 - **`omh handover on` no longer breaks a config with `{…}` or `[…]` on the line below its key.**
   With `kanban:` and `{max_spawn: 2}` on two lines, OMH wrote its setting beside the
