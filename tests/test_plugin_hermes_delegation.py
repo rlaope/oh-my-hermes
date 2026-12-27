@@ -2236,6 +2236,27 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                         (lane,) = (node for node in graph["nodes"] if node["kind"] != "root")
                         self.assertEqual(lane["state"], state)
 
+    def test_a_child_whose_call_returned_is_not_running_without_a_stop(self):
+        """Mutation: read the stop and the session's end alone: a finished child runs for ever."""
+        from _delegation_state import PARENT, homes, start
+        from omh.plugin_bundle.omh.delegation_ledger import observe_delegate_call
+
+        for reason, state in (("completed", "done"), ("max_iterations", "done"), ("error", "failed")):
+            with self.subTest(reason=reason), homes() as home:
+                for column in ("input_tokens", "output_tokens", "cache_read_tokens", "actual_cost_usd", "estimated_cost_usd"):
+                    home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")
+                home.session(PARENT, "main-model", started=NOW - 90)
+                home.session("first", "m1", parent=PARENT, started=NOW - 80)
+                start(home, "first", "sa-1", "Run the suite", now=NOW - 80)
+                observe_delegate_call({
+                    "tool_name": "delegate_task", "session_id": PARENT, "turn_id": "turn-3", "tool_call_id": "call-1",
+                    "duration_ms": 40_000, "result": json.dumps({"results": [
+                        {"task_index": 0, "exit_reason": reason, "subagent_id": "sa-1"}]}), **home.hooks()}, now=NOW - 40)
+                home.usage("first", "m1", last_seen=NOW - 45)
+                for scope in (PARENT, None):
+                    payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=scope)
+                    self.assertEqual({row["task_id"]: row["state"] for row in payload["rows"]}["first"], state, scope)
+
     def test_a_continued_child_reads_running_whoever_was_compacted_before(self):
         """Mutation: let the first delegation, its stop, or the ledger of the parent's first segment answer for it."""
         from _delegation_state import PARENT, dispatched, homes, start, stop

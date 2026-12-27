@@ -3777,9 +3777,12 @@ def read_hermes_native_subagents(
         # reads too, else its delegation. The session row knows only when.
         stop = ledger_entry.get("stop") or {}
         ended_at = child.get("ended_at") or stop.get("observed_at")
-        delegation_state = stop["status"] if _delegation_ledger.has_own_stop(ledger_entry) else state["delegation_states"].get(
-            ledger_entry.get("delegation_id", ""), delegation_state
-        )
+        if _delegation_ledger.has_own_stop(ledger_entry):
+            delegation_state = stop["status"]
+        elif ended := ledger_entry.get("exit"):  # the call that waited for it returned
+            delegation_state = ended.get("exit_reason") if ended.get("exit_reason") in _FAILED_ENDS else "completed"
+        else:
+            delegation_state = state["delegation_states"].get(ledger_entry.get("delegation_id", ""), delegation_state)
         last_activity = max(
             child["started_at"],
             usage.get("last_seen") or 0.0,

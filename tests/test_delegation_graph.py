@@ -511,7 +511,7 @@ class RotatingCompactionTests(unittest.TestCase):
                          [("Refresh HUD docs", "running"), ("Polish HUD CLI", "done"), ("Update HUD tests", "dispatched")])
         groups = {item["group"] for item in lanes}
         self.assertTrue(len(groups) == 1 and groups.pop().startswith("wave 1 · "), lanes)
-        self.assertAlmostEqual(node(graph, "Polish HUD CLI")["elapsed_seconds"], 61.0)
+        self.assertAlmostEqual(node(graph, "Polish HUD CLI")["elapsed_seconds"], 62.0, msg="as Hermes measured it")
         self.assertEqual(graph_fingerprint(earlier), graph_fingerprint(graph), "every segment reads one graph")
 
     def test_a_team_record_under_an_earlier_segment_is_read(self) -> None:
@@ -558,7 +558,7 @@ class RotatingCompactionTests(unittest.TestCase):
             home.usage("child-0b", "glm-5.3-flash", last_seen=late - 10)
             home.tokens("child-0b", 700)
             running = node(built(home, now=late), "Long lane")
-            stop(home, "child-0b", now=late - 5)
+            stop(home, "child-0b", duration_ms=int((late - 5 - NOW) * 1000), now=late - 5)
             done = node(built(home, now=late), "Long lane")
         self.assertEqual((running["state"], running["status"], running["output_tokens"]), ("running", "running", 1_900))
         self.assertEqual((done["state"], done["status"], done["output_tokens"], done["elapsed_seconds"]),
