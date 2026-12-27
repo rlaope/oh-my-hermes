@@ -29,7 +29,8 @@ usage limit or a restart, or the parent's `delegate_task(action='continue')`).
 The child belongs to that call from then on: it starts anew, with
 ``resumed_at`` and ``resumes``. A stop names no run and can come late, so only
 the result of the new call ends a child the parent continued; one Hermes
-resumed itself has no call, and its stop counts.
+resumed itself has no call, and its stop counts once Hermes' record of that
+run is closed.
 
 Each top-level child (one whose parent is the session's own agent, not
 another child) is also counted in memory per conversation, whether or not its
@@ -62,7 +63,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import sqlite3
 import time
 from typing import Any, Final
 
@@ -70,7 +70,7 @@ from . import runtime_paths
 from .awareness_delivery import FstatJsonCache, _awareness_delivery_lock
 from .hermes_delegation import load_delegation_route_provenance
 from .host_process import recorded_process, this_process
-from .sqlite_readonly import connect_readonly
+from .sqlite_readonly import read_rows
 
 # A module binding, not a name import: importing kanban_board_reader first runs
 # hermes_delegation, whose last line imports this module while the reader is
@@ -339,23 +339,11 @@ def _number(value: object) -> float | None:
 
 def _delegated_from(hermes_home: Path, session_id: str) -> str:
     """The parent a child row names in ``model_config._delegate_from``, or ""."""
-    state_db = hermes_home / "state.db"
-    if not state_db.is_file():
+    rows = read_rows(hermes_home / "state.db", "SELECT model_config FROM sessions WHERE id = ?", (session_id,))
+    if not rows or not isinstance(rows[0][0], str):
         return ""
     try:
-        connection = connect_readonly(state_db, timeout=0.25)
-    except sqlite3.Error:
-        return ""
-    try:
-        row = connection.execute("SELECT model_config FROM sessions WHERE id = ?", (session_id,)).fetchone()
-    except sqlite3.Error:
-        return ""
-    finally:
-        connection.close()
-    if not row or not isinstance(row[0], str):
-        return ""
-    try:
-        config = json.loads(row[0])
+        config = json.loads(rows[0][0])
     except ValueError:
         return ""
     return _text(config.get("_delegate_from")) if isinstance(config, dict) else ""
@@ -468,9 +456,10 @@ def _valid_child(value: object) -> dict[str, Any] | None:
         entry.update(resumed_at=resumed, resumes=resumes)
     if (asked := _number(value.get("stop_asked_at"))) is not None:
         entry["stop_asked_at"] = asked
-    index = value.get("task_index")
-    if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < 1024:
-        entry["task_index"] = index
+    for key in ("task_index", "place"):
+        index = value.get(key)
+        if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < 1024:
+            entry[key] = index
     ended = exit_of(value.get("exit")) if isinstance(value.get("exit"), dict) else {}
     if ended:
         entry["exit"] = ended
@@ -901,7 +890,8 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
             for index, subagent_id in zip(places, order):
                 for child in record["children"]:
                     if subagent_id and child["subagent_id"] == subagent_id and "call_id" not in child:
-                        child.update(call_id=call_id, task_index=index,
+                        # `place`: an older OMH counted a `task_index` without the refused tasks.
+                        child.update(call_id=call_id, task_index=index, place=index,
                                      delegation_id=by_index.get(index) or main_id)
             return True
 
@@ -937,7 +927,7 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
                     child["observed_route"] = observed
                 if ended := exit_of(entry):
                     child["exit"] = ended
-                if was_continued(child):
+                if was_continued(child) or entry.get("status") and not has_own_stop(child):
                     child["stop"] = _call_end(entry, moment)
         else:
             ledger_declines["sync_children_unpaired"] += 1
@@ -961,6 +951,8 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
     if homes is None:
         return False
     omh_home, hermes_home = homes
+    if _text(kwargs.get("child_status")) != "timeout" and _resumed_now(hermes_home, child):
+        return False
     root = root_session(parent, hermes_home)
     stop: dict[str, Any] = {
         "status": _text(kwargs.get("child_status"), WORD_LIMIT),
@@ -986,6 +978,17 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
         return True
 
     return _update(omh_home, root, close, now=moment)
+
+
+def _resumed_now(hermes_home: Path | None, child_session: str) -> bool:
+    """Whether Hermes' own record says it resumed this child by itself and that run is not over: a stop told now is of
+    the run before, whose batch reports late. (A run that timed out can keep its record open after its stop.)"""
+    return bool(hermes_home and read_rows(
+        Path(hermes_home) / "state.db",
+        "SELECT 1 FROM resumable_subagents WHERE json_valid(record_json) "
+        "AND json_extract(record_json, '$.session_id') = ? AND (state = 'running' "
+        "AND json_extract(record_json, '$.run_origin') = 'auto' OR state = 'claimed' "
+        "AND json_extract(record_json, '$.auto_claim'))", (child_session,)))
 
 
 def has_own_stop(child: dict[str, Any]) -> bool:
@@ -1014,9 +1017,9 @@ def result_entries(stored: object) -> dict[int, dict[str, Any]]:
 
 
 def _call_end(entry: Mapping[str, Any], moment: float) -> dict[str, Any]:
-    """The stop of a continued child, as the result of the call that continued it says it."""
+    """The stop of a child, as the result of its call says it."""
     stop: dict[str, Any] = {"status": _text(entry.get("status"), WORD_LIMIT), "observed_at": moment,
-                            "duration_ms": int((_number(entry.get("duration_seconds")) or 0.0) * 1000)}
+                            "duration_ms": None if (ran := _number(entry.get("duration_seconds"))) is None else int(ran * 1000)}
     if tools := tools_of(entry.get("tool_trace")):
         stop["tools"] = tools
     return stop
@@ -1032,25 +1035,18 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
     unread = [child for child in current if child.get("delegation_id") and "waiting_resume" not in child and (
         "dag" in child and "exit" not in child or was_continued(child) and not has_own_stop(child))]
     ids = sorted({child["delegation_id"] for child in unread})
-    if state_db is None or not ids or not state_db.is_file():
-        return current
-    try:
-        connection = connect_readonly(state_db, timeout=0.25)
-        try:
-            columns = {str(row[1]) for row in connection.execute('PRAGMA table_info("async_delegations")')}
-            result = (f"CASE WHEN length(result_json) <= {RESULT_JSON_LIMIT} THEN result_json END"
-                      if "result_json" in columns else "NULL")
-            rows = {row[0]: row[1:] for row in connection.execute(
-                f"SELECT delegation_id, state, {'completed_at' if 'completed_at' in columns else 'NULL'}, {result} "
-                "FROM async_delegations WHERE delegation_id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))}
-        finally:
-            connection.close()
-    except sqlite3.Error:
-        return current
+    columns = {str(row[1]) for row in ids and read_rows(state_db, 'PRAGMA table_info("async_delegations")') or ()}
+    result = f"CASE WHEN length(result_json) <= {RESULT_JSON_LIMIT} THEN result_json END" if "result_json" in columns else "NULL"
+    rows = {row[0]: row[1:] for row in columns and read_rows(
+        state_db, f"SELECT delegation_id, state, {'completed_at' if 'completed_at' in columns else 'NULL'}, {result} "
+        "FROM async_delegations WHERE delegation_id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)) or ()}
     for child in unread:
         state, completed, stored = rows.get(child["delegation_id"], ("unknown", None, None))
         # A finished unit may keep no entry: then its state is all it says.
-        told = result_entries(stored).get(child.get("task_index", 0))
+        entries = result_entries(stored)
+        # An older OMH's index can be another helper's: it says how an end came, never that there was one.
+        place = child.get("place", child.get("task_index") if has_own_stop(child) else None)
+        told = next((entry for entry in entries.values() if entry.get("subagent_id") == child["subagent_id"]), entries.get(place))
         entry = told or {"status": state}
         if ended := exit_of(entry):
             child["exit"] = ended
@@ -1184,15 +1180,12 @@ def annotate_refused_continue(args: object, result: object, hermes_home: object)
     if not sid or not isinstance(result, str) or "cannot continue on the same backend" not in result:
         return None
     try:
-        db = connect_readonly(runtime_paths.plugin_home(hermes_home, hermes=True) / "state.db", timeout=0.25)
-        try:
-            row = db.execute("SELECT model, billing_provider, model_config FROM sessions WHERE json_valid(model_config) "
-                             "AND json_extract(model_config, '$._subagent_id') = ? ORDER BY started_at DESC LIMIT 1",
-                             (sid,)).fetchone()
-        finally:
-            db.close()
+        row = next(iter(read_rows(
+            runtime_paths.plugin_home(hermes_home, hermes=True) / "state.db",
+            "SELECT model, billing_provider, model_config FROM sessions WHERE json_valid(model_config) "
+            "AND json_extract(model_config, '$._subagent_id') = ? ORDER BY started_at DESC LIMIT 1", (sid,)) or ()), None)
         effort = str((json.loads(row[2] or "{}").get("reasoning_config") or {}).get("effort") or "") if row else ""
-    except (runtime_paths.RuntimeBindingError, OSError, RuntimeError, sqlite3.Error, ValueError, AttributeError):
+    except (runtime_paths.RuntimeBindingError, OSError, RuntimeError, ValueError, AttributeError):
         return None
     if not row or not row[0]:
         return None

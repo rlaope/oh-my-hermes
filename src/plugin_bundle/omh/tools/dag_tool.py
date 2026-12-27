@@ -66,7 +66,6 @@ from pathlib import Path
 import posixpath
 import re
 import shlex
-import sqlite3
 import stat
 import time
 from typing import Any
@@ -97,7 +96,7 @@ from ..local_deliverable import open_workspace_file, workspace_file_stamp
 from ..named_owner_choice import turn_owners
 from .. import user_owner_ids
 from ..user_owner_ids import configured_owner_ids
-from ..sqlite_readonly import connect_readonly
+from ..sqlite_readonly import read_rows
 from . import evidence_tool
 from .lsp_nav_tool import _workspace_root
 
@@ -963,20 +962,9 @@ def _resume_promises(hermes_home: Path | None, subagent_ids: list[str]) -> dict[
     ids = sorted({str(sid) for sid in subagent_ids if sid})
     if hermes_home is None or not ids:
         return {}
-    state_db = Path(hermes_home) / "state.db"
-    if not state_db.is_file():
-        return {}
-    try:
-        connection = connect_readonly(state_db, timeout=0.25)
-        try:
-            rows = connection.execute(
-                "SELECT subagent_id, state, record_json, expires_at FROM resumable_subagents "
-                f"WHERE subagent_id IN ({', '.join('?' for _ in ids)})", ids,
-            ).fetchall()
-        finally:
-            connection.close()
-    except sqlite3.Error:
-        return {}
+    rows = read_rows(Path(hermes_home) / "state.db",
+                     "SELECT subagent_id, state, record_json, expires_at FROM resumable_subagents "
+                     f"WHERE subagent_id IN ({', '.join('?' for _ in ids)})", ids) or []
     now = time.time()
     found: dict[str, dict[str, Any]] = {}
     for sid, state, raw, expires in rows:
@@ -1006,24 +994,12 @@ def free_slots(hermes_home: Path, *, pid: int | None = None) -> dict[str, Any]:
     settings = read_delegation_settings(hermes_home, ("max_concurrent_children", "independent_completions"))
     cap = _cap(settings.get("max_concurrent_children"))
     owner = os.getpid() if pid is None else pid
-    used: set[str] = set()
-    state_db = Path(hermes_home) / "state.db"
-    basis = "state_db"
-    try:
-        if not state_db.is_file():
-            raise sqlite3.OperationalError("no state.db")
-        connection = connect_readonly(state_db, timeout=0.25)
-        try:
-            rows = connection.execute(
-                "SELECT delegation_id FROM async_delegations WHERE state IN (?, ?) AND owner_pid = ?",
-                (*ACTIVE_UNIT_STATES, owner),
-            ).fetchall()
-        finally:
-            connection.close()
-        # The units of one call share its pool slot; Hermes names them `<call id>-<n>`.
-        used = {_UNIT_SUFFIX.sub("", str(row[0])) for row in rows if row and row[0]}
-    except sqlite3.Error:
-        basis = "unread"
+    rows = read_rows(Path(hermes_home) / "state.db",
+                     "SELECT delegation_id FROM async_delegations WHERE state IN (?, ?) AND owner_pid = ?",
+                     (*ACTIVE_UNIT_STATES, owner))
+    basis = "unread" if rows is None else "state_db"
+    # The units of one call share its pool slot; Hermes names them `<call id>-<n>`.
+    used = {_UNIT_SUFFIX.sub("", str(row[0])) for row in rows or () if row[0]}
     free = max(0, cap - len(used)) if basis == "state_db" else min(UNREAD_SLOTS, cap)
     return {"cap": cap, "running_calls": len(used) if basis == "state_db" else None, "free": free, "basis": basis,
             "independent_completions": str(settings.get("independent_completions", "")).casefold() in ("true", "yes", "on")}
