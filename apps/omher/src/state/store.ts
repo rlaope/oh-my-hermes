@@ -3686,12 +3686,35 @@ export function queueReady(state: AppState, bot: string): string | null {
 
 /** The drafts to save before a reload or quit, with every chat's held messages (and unknown steers) put back in
  *  its box in queue order, above what was typed there: nothing typed is lost (files are not kept, only the text). */
-export function heldDrafts(state: AppState, drafts: Record<string, string>): Record<string, string> {
+export function heldDrafts(
+  state: AppState,
+  drafts: Record<string, string>,
+  pending: Record<string, readonly SavedHeldItem[]> = {},
+): Record<string, string> {
   const out = { ...drafts };
-  for (const [key, c] of Object.entries(state.chats)) {
-    const byId = new Map(c.items.flatMap((i) => (i.kind === "user" ? [[i.id, i] as const] : [])));
-    const waiting = [...new Set([...(c.queue ?? []), ...c.items.filter((i) => i.kind === "user" && (i.steerUnknown || i.steerPending || i.error)).map((i) => i.id)])];
-    const texts = waiting.map((id) => byId.get(id)?.text?.trim() ?? "").filter(Boolean);
+  const keys = new Set([...Object.keys(pending), ...Object.keys(state.chats)]);
+  for (const key of keys) {
+    // Non-file items still waiting in pendingRestoredQueues were stripped from drafts at boot
+    // by stripSavedHeldFromDrafts and have not yet moved into state.chats[key].queue.
+    // File-bearing items stay in drafts directly and must not be prepended again.
+    const pendingTexts = (pending[key] ?? [])
+      .filter((item) => !item.files?.length)
+      .map((item) => item.text.trim())
+      .filter(Boolean);
+    const c = state.chats[key];
+    const liveTexts = c
+      ? (() => {
+          const byId = new Map(c.items.flatMap((i) => (i.kind === "user" ? [[i.id, i] as const] : [])));
+          const waiting = [
+            ...new Set([
+              ...(c.queue ?? []),
+              ...c.items.filter((i) => i.kind === "user" && (i.steerUnknown || i.steerPending || i.error)).map((i) => i.id),
+            ]),
+          ];
+          return waiting.map((id) => byId.get(id)?.text?.trim() ?? "").filter(Boolean);
+        })()
+      : [];
+    const texts = [...pendingTexts, ...liveTexts];
     if (!texts.length) continue;
     const typed = out[key]?.trim();
     out[key] = [...texts, ...(typed ? [typed] : [])].join("\n");
@@ -4463,6 +4486,10 @@ export type BridgeLike = Pick<BridgeClient, "connect" | "request" | "onAny" | "o
 export interface Store {
   /** Settles once init has put back what was saved before a restart (or found nothing to put back). */
   resumed: Promise<void>;
+  /** Saved held-queue items still waiting for their chat/thread to open after a reload. */
+  pendingHeld(): Record<string, readonly SavedHeldItem[]>;
+  /** Saved open thread for the initially selected bot while its uncached thread.list is still pending. */
+  pendingThread(): string | null;
   getState(): AppState;
   /** State plus actions, one stable object per state version (for useSyncExternalStore). */
   getSnapshot(): AppState & Actions;
@@ -4611,6 +4638,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // Creating a thread requests navigation now, before the bridge answers. Explicit
   // selections (even a click back into the same chat) and later creates supersede it.
   let navigation = 0;
+  let pendingThreadRestore: { bot: string; thread: string; nav: number } | null = null;
   const approvalOf = (chat: string, requestId: string) =>
     state.chats[chat]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === requestId);
 
@@ -5351,13 +5379,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     setRoster([...(roster ?? []), ...seed.filter((n) => !roster?.includes(n))]);
   };
 
-  const selectBot = async (bot: string, keepView = false, restoring = false) => {
+  const selectBot = async (bot: string, keepView = false, restoring = false, threadJob?: Promise<void>) => {
     // the open chat always has its row: a bot opened from Needs you, an @mention or Settings joins the list
     if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
     dispatch({ type: "select", bot, keepView, restoring });
     markWatchSeen(bot);
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
-    if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
+    if (threadJob) jobs.push(threadJob);
+    else if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
     if (!state.chats[bot]?.loaded || state.chats[bot]?.openError) jobs.push(readChat(bot).catch(fail));
     await Promise.all(jobs);
   };
@@ -6091,7 +6120,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
-        const loading = first ? selectBot(first, false, true) : Promise.resolve();
+        const threadJob = first && !threadsListed.has(first) && !threadsInFlight.has(first) ? loadThreads(first) : undefined;
+        const loading = first ? selectBot(first, false, true, threadJob) : Promise.resolve();
         // Restore a cached selection now. Its first listing opens it if it is still selected.
         const thread = !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
         const has = () => !!thread && !!first && (state.threads[first] ?? []).some((r) => r.thread === thread);
@@ -6103,9 +6133,27 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           const session = SESSIONS_ENTRY ? back.session : null;
           dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } });
         } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session });
-        await loading;
-        if (!cachedSelection && thread && first && has() && state.selectedBot === first && state.ui.view === "chat" && !state.ui.thread)
-          await actions.openThread(first, thread);
+        if (!cachedSelection && thread && first) pendingThreadRestore = { bot: first, thread, nav: navigation };
+        // Saved store state (bots, roster, selected bot, cached threads, panel, session, pending held queues,
+        // and any pending uncached thread) is back now: let resume saving and startup consumers proceed without
+        // waiting on every bot's first gateway read.
+        markResumed();
+        const firstDone = Promise.allSettled([
+          loading,
+          (threadJob ?? Promise.resolve()).then(async () => {
+            const want = pendingThreadRestore;
+            if (!want) return;
+            if (navigation !== want.nav) {
+              pendingThreadRestore = null;
+              return;
+            }
+            if (threadsListed.has(want.bot)) {
+              if (has() && state.selectedBot === want.bot && state.ui.view === "chat" && !state.ui.thread)
+                await actions.openThread(want.bot, want.thread);
+              pendingThreadRestore = null;
+            }
+          }),
+        ]);
         // Load the other listed chats too, so the sidebar can show previews and unread counts. A profile outside
         // the list is not opened as a chat (that would make its Bot Chat, and list it): it is only asked for the
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
@@ -6118,6 +6166,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (b.name !== first && pendingRestoredQueues.has(b.name)) toOpen.add(b.name);
         }
         await Promise.allSettled([
+          firstDone,
           ...[...toOpen].map(readChat),
           // every listed sidebar bot, not only `online` ones: at cold boot (bridge without --eager) bots.list
           // reports offline until attached on demand; thread.list attaches and loads threads, and if a bot is
@@ -6129,6 +6178,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           ...selectUnlisted(state).map((b) => peekAsks(b.name)),
         ]);
       } catch (e) {
+        pendingThreadRestore = null;
         fail(e);
       }
       markResumed();
@@ -7077,6 +7127,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
 
   return {
     resumed,
+    pendingHeld() {
+      const out: Record<string, readonly SavedHeldItem[]> = {};
+      for (const [key, items] of pendingRestoredQueues) {
+        if (items.length && !threadGone(key)) out[key] = items;
+      }
+      return out;
+    },
+    pendingThread: () =>
+      pendingThreadRestore &&
+      navigation === pendingThreadRestore.nav &&
+      state.selectedBot === pendingThreadRestore.bot &&
+      state.ui.view === "chat" &&
+      !state.ui.thread
+        ? pendingThreadRestore.thread
+        : null,
     getState: () => state,
     getSnapshot: () => (snapshot ??= { ...state, ...actions }),
     subscribe(fn) {
