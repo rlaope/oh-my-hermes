@@ -6,6 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _local_package import load_local_package
+from _platform_support import requires_enforced_file_lock
+from test_runtime_artifacts import race
 
 load_local_package()
 from omh.coding_lifecycle import (
@@ -20,6 +22,8 @@ from omh.memory import capture_project_memory_candidate, memory_recall_pack_for_
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE
 from project_identity_fixture import memory_paths as resolve_paths
 from omh.profiles.setup import write_setup_profile
+from omh.runtime.artifacts import show_run
+from omh.wrapper import lifecycle
 from omh.coding.executor_capability_snapshots import (
     build_executor_capability_snapshot,
     executor_capability_snapshot_path,
@@ -307,6 +311,55 @@ class CodingLifecycleTests(unittest.TestCase):
 
             with self.assertRaises(CodingLifecycleError):
                 record_codex_verification(paths, run_id)
+
+    def test_a_later_gap_asks_for_verification_again(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            run_id = start_codex_delegation_lifecycle(paths, "diagnose installation health")["run"]["run_id"]
+            record_codex_dispatch(paths, run_id)
+            record_codex_result(paths, run_id, result="completed", evidence_refs=["codex-log"])
+            record_codex_verification(paths, run_id)
+
+            later = record_codex_verification(paths, run_id, gaps=["the upgrade path was not run"])
+
+            self.assertFalse(later["wrapper"]["verification_observed"])
+            self.assertEqual(later["status"]["next_action"], "record_verification_evidence")
+
+    @requires_enforced_file_lock
+    def test_one_of_two_results_is_kept_and_the_other_caller_is_told(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            run_id = start_codex_delegation_lifecycle(paths, "diagnose installation health")["run"]["run_id"]
+            record_codex_dispatch(paths, run_id)
+
+            outcomes = race(
+                lifecycle,
+                "write_delegation",
+                lambda: record_codex_result(paths, run_id, result="completed", evidence_refs=["log:1"]),
+                lambda: record_codex_result(paths, run_id, result="failed", evidence_refs=["log:2"]),
+            )
+
+            accepted = [outcome["delegation"] for outcome in outcomes if isinstance(outcome, dict)]
+            self.assertEqual(accepted, [show_run(paths, run_id)["delegation"]])
+            self.assertEqual([type(outcome) for outcome in outcomes if not isinstance(outcome, dict)], [CodingLifecycleError])
+
+    @requires_enforced_file_lock
+    def test_a_late_dispatch_does_not_take_a_verification_back(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            run_id = start_codex_delegation_lifecycle(paths, "diagnose installation health")["run"]["run_id"]
+            record_codex_dispatch(paths, run_id)
+
+            def finish() -> dict[str, object]:
+                record_codex_result(paths, run_id, result="completed", evidence_refs=["log:1"])
+                return record_codex_verification(paths, run_id)
+
+            race(lifecycle, "write_wrapper_contract", lambda: record_codex_dispatch(paths, run_id), finish)
+
+            self.assertTrue(show_run(paths, run_id)["wrapper"]["verification_observed"])
+            self.assertEqual(
+                report_codex_delegation_lifecycle(paths, run_id)["next_action"], "report_completion_with_evidence"
+            )
 
 
 if __name__ == "__main__":
