@@ -34,9 +34,9 @@ All notable changes will be documented here.
   - A login card shows the address of the site. A shown password hides again when you
     leave the field or the window.
   - A question card that seems to ask for a password or key tells you not to type it there.
-- **omher tells you what is new after an update.** The first start of a new version shows
-  its main changes once. Settings › General › What's new opens the list again. The list
-  comes with the app, so it needs no connection.
+- **omher tells you what is new after an update.** After an update from inside omher, the
+  first start shows the main changes once. Settings › General › What's new opens the list
+  again. The list comes with the app, so it needs no connection.
 - **omher asks before it changes your Discord bot.** It uploaded the Star Codex emoji and
   changed the bot's `config.yaml` on its own when the bot connected. Now it does so only
   when you press Sync now in Settings › Memory, and keeps the file's line endings.
@@ -49,6 +49,10 @@ All notable changes will be documented here.
   removed or not yet connected again, the first bot in the list took its place, and what
   you typed next could go to it. Now the chat stays, or closes and says why, and your
   words stay with their bot. You can also type in a new thread while it is being made.
+  - When a thread you have open is removed elsewhere, your words move to the bot's main
+    chat, which says that the thread was removed.
+  - A computer that finishes connecting no longer opens its bot's chat while you type
+    somewhere else.
 - **omher keeps your place through a lost connection or a slow bot.**
   - When Hermes drops part of a running answer, omher reads the chat again. Before, the
     bot could look busy for ever and later messages did not appear.
@@ -57,8 +61,9 @@ All notable changes will be documented here.
   - A Stop that failed now says so in the main chat.
   - One bot that does not answer no longer keeps omher from saving your drafts and open
     chats for the next start.
-  - The message box keeps the keyboard while Hermes is away, and takes text again when
-    the link is back.
+  - While the link is down you can go on typing. A line under the message box says that it
+    cannot be sent yet, and nothing is sent by itself. When a bot on this computer is off,
+    the box keeps the keyboard and takes text again when the bot is back.
 - **omher terminals wait for an external drive.** If the drive of a terminal's folder is
   not there at launch, omher keeps the folder and says so. Connect the drive and press
   Resume, or Enter in the bottom terminal. Before, the terminal opened in your home
