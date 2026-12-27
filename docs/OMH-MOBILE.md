@@ -25,7 +25,10 @@ is the contract behind them.
   Remote Login on macOS) and omher, running, with Settings > General > Phone
   app turned on. The app does not reach Windows computers yet.
 - A route from the phone to the computer: the same network, or one you bring
-  yourself, such as Tailscale. The app opens no port and runs no relay.
+  yourself, such as Tailscale. The app opens no port and runs no relay. On
+  Android 17 and later the app asks for Nearby devices when the computer may be
+  on your home network, and cannot reach it there without that. It does not ask
+  for a Tailscale address.
 - To build the app: Node 22+, pnpm, Rust (stable) with the
   `aarch64-linux-android` target, JDK 17, and the Android SDK and NDK
   (`ANDROID_HOME`, `NDK_HOME`).

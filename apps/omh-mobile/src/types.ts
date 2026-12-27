@@ -33,6 +33,7 @@ export type LinkErrorKind =
   | "command_failed"
   | "bad_payload"
   | "invalid_link"
+  | "no_network"
   | "invalid_host"
   | "invalid_user"
   | "invalid_port"

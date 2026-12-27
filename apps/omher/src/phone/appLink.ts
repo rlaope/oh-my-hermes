@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Key } from "../i18n";
+import { networkBlocked } from "./homeNetwork";
 
 /** Why there is no chat, as the app's Rust side names it (src-tauri/src/error.rs). */
 export interface AppProblem {
@@ -46,7 +47,16 @@ export const useAppProblem = (): AppProblem | null =>
     () => problem,
   );
 
+/** A computer that cannot be reached, told apart from a phone that does not let the app look for it. */
+async function whyNot(e: unknown): Promise<AppProblem> {
+  const p = asProblem(e);
+  if (p.kind !== "unreachable" && p.kind !== "timeout") return p;
+  const host = await invoke<{ link: { host: string } | null }>("config_get").then((c) => c.link?.host, () => undefined);
+  return host && networkBlocked(host) ? { ...p, kind: "no_network" } : p;
+}
+
 const HELP: Record<string, Key> = {
+  no_network: "phone.app.noNetwork",
   unreachable: "phone.app.unreachable",
   timeout: "phone.app.unreachable",
   not_configured: "phone.app.noComputer",
@@ -104,7 +114,8 @@ export class AppSocket {
     try {
       this.id = await invoke<number>("chat_open", { onFrame: frame, onClose: closed });
     } catch (e) {
-      if (this.readyState === 0) setProblem(asProblem(e));
+      const why = await whyNot(e);
+      if (this.readyState === 0) setProblem(why);
       return this.ended();
     }
     if (this.readyState !== 0) return this.drop(); // closed while it was opening

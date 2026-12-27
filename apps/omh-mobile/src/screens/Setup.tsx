@@ -3,7 +3,8 @@ import type { Backend } from "../backend";
 import { pairCommand } from "../pair";
 import { asLinkError, type ConfigView, type LinkError, type Probe } from "../types";
 import { t } from "../texts";
-import { ErrorNotice, Icon, Rule, Words } from "../ui";
+import { askNetwork, networkBlocked } from "../../../omher/src/phone/homeNetwork";
+import { ErrorNotice, Icon, PhoneSettings, Rule, whyNot, Words } from "../ui";
 
 interface Props {
   be: Backend;
@@ -61,9 +62,10 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
       if (/[\s@/]/.test(host.trim())) throw { kind: "invalid_host", message: "" };
       if (/\s/.test(user.trim())) throw { kind: "invalid_user", message: "" };
       if (!(candidate.port >= 1 && candidate.port <= 65535)) throw { kind: "invalid_port", message: "" };
+      await askNetwork(host);
       setProbe(await be.connectProbe(candidate));
     } catch (e) {
-      setError(asLinkError(e));
+      setError(whyNot(asLinkError(e), host));
     } finally {
       setBusy(false);
     }
@@ -182,8 +184,18 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
           </div>
         </section>
 
+        {!error && host.trim() !== "" && networkBlocked(host) && <p className="step">{t("setup.network")}</p>}
+
         <div ref={resultRef} style={{ scrollMarginTop: 12 }} />
-        {error && <ErrorNotice error={error} />}
+        {error && (
+          <ErrorNotice error={error}>
+            {error.kind === "no_network" && (
+              <div className="btn-row">
+                <PhoneSettings />
+              </div>
+            )}
+          </ErrorNotice>
+        )}
 
         {probe?.state === "new" && (
           <section className="notice" aria-label={t("key.new")}>

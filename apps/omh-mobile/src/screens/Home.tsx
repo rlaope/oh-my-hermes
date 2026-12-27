@@ -3,7 +3,7 @@ import type { Backend } from "../backend";
 import { agoText, batteryTone, countText, DASH, loadRatio, loadText, osText, pctText, powerText, progressText, ratio, show, uptimeText, usageText } from "../format";
 import { t } from "../texts";
 import { asLinkError, type ConfigView, type LinkError, type MobileStatus } from "../types";
-import { Cells, ErrorNotice, Metric, needsSetup, Rule, Spinner, type Tone } from "../ui";
+import { Cells, ErrorNotice, Metric, needsSetup, PhoneSettings, Rule, Spinner, type Tone, whyNot } from "../ui";
 
 export const POLL_MS = 10_000;
 
@@ -15,7 +15,7 @@ interface Props {
 }
 
 /** The status payload, polled every 10 s while the app is in front (paused while it is hidden). */
-function useStatus(be: Backend) {
+function useStatus(be: Backend, host: string | undefined) {
   const [status, setStatus] = useState<MobileStatus | null>(null);
   const [error, setError] = useState<LinkError | null>(null);
   const [at, setAt] = useState<number | null>(null);
@@ -37,12 +37,12 @@ function useStatus(be: Backend) {
       // the widget reads the last good payload; a failed save does not change what the screen shows
       be.widgetSnapshotSave(s).catch(() => undefined);
     } catch (e) {
-      setError(asLinkError(e));
+      setError(whyNot(asLinkError(e), host));
     } finally {
       inFlight.current = false;
       setBusy(false);
     }
-  }, [be]);
+  }, [be, host]);
 
   useEffect(() => {
     mounted.current = true;
@@ -112,9 +112,9 @@ function Flags({ items }: { items: { text: string; tone?: Tone }[] }) {
 }
 
 export function Home({ be, config, onSetup, onOpen }: Props) {
-  const { status, error, at, busy, poll } = useStatus(be);
-  const now = useNow(5000);
   const link = config.link;
+  const { status, error, at, busy, poll } = useStatus(be, link?.host);
+  const now = useNow(5000);
   const host = status?.host;
   const sys = status?.system;
   const cpu = sys?.cpu;
@@ -168,6 +168,7 @@ export function Home({ be, config, onSetup, onOpen }: Props) {
         {error && (
           <ErrorNotice error={error}>
             <div className="btn-row">
+              {error.kind === "no_network" && <PhoneSettings />}
               {needsSetup(error) ? (
                 <button className="btn small" onClick={onSetup}>
                   {t("check")}

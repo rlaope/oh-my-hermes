@@ -1,15 +1,20 @@
 package dev.ohmyhermes.omhmobile
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.FileObserver
+import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -21,6 +26,9 @@ class MainActivity : TauriActivity() {
   private val launchTarget = AtomicReference<String?>(null)
   private var webView: WebView? = null
   private var snapshotWatch: FileObserver? = null
+  private val networkQuestion = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+    webView?.evaluateJavascript("window.dispatchEvent(new Event('omh-network'))", null)
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // Bar icons for the phone's own light or dark theme until the page says otherwise (`setPageLook`).
@@ -98,6 +106,20 @@ class MainActivity : TauriActivity() {
       } catch (_: ActivityNotFoundException) {
         false
       }
+    }
+
+    /** Android 17 keeps an app from the home network until the person allows it; older ones have no such permission. */
+    @JavascriptInterface
+    fun mayReachNetwork(): Boolean =
+      Build.VERSION.SDK_INT < 37 || checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+
+    /** Android answers by itself, without a question, once the person has refused it for good. */
+    @JavascriptInterface
+    fun askNetwork() = runOnUiThread { networkQuestion.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }
+
+    @JavascriptInterface
+    fun openAppSettings() = runOnUiThread {
+      startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
     }
 
     /** The page's colour behind the system bars, with dark icons on a light page. */

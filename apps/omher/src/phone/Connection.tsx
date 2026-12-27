@@ -4,6 +4,7 @@ import { phoneApp, serverLabel, useServerMode } from "../app/remote";
 import { useStore } from "../state/store";
 import { t } from "../i18n";
 import { onComputerScreen, openAppScreen, problemHelp, tryAgain, useAppProblem, type AppProblem } from "./appLink";
+import { openAppSettings } from "./homeNetwork";
 
 /** What stands between this phone and its bots (home/PhoneStart.tsx `startState`), read again on every change. */
 export function useConnection(): { state: StartState; label: string; help: string; problem: AppProblem | null } {
@@ -39,7 +40,12 @@ export function ConnectionLine() {
     <div className="ph-conn" role="status" data-testid="phone-connection" data-state={state}>
       <strong>{label}</strong>
       {state !== "connecting" && <span>{help}</span>}
-      {problem && (
+      {problem?.kind === "no_network" && (
+        <button type="button" className="ph-b on" onClick={openAppSettings}>
+          {t("phone.app.phoneSettings")}
+        </button>
+      )}
+      {problem && problem.kind !== "no_network" && (
         <button type="button" className="ph-b on" onClick={() => (onComputerScreen(problem) ? openAppScreen("setup") : tryAgain())}>
           {t(onComputerScreen(problem) ? "phone.app.checkComputer" : "phone.app.tryAgain")}
         </button>

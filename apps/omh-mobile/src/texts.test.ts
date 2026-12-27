@@ -19,6 +19,7 @@ describe("the words of the app's own screens", () => {
     expect(TEXTS.check).toEqual(omher("phone.app.checkComputer"));
     expect(TEXTS["home.title"]).toEqual(omher("phone.app.status"));
     expect(TEXTS["home.notConnected"]).toEqual(omher("phone.app.notConnected"));
+    expect(TEXTS["home.phoneSettings"]).toEqual(omher("phone.app.phoneSettings"));
     expect(TEXTS.retry).toEqual(omher("phone.app.tryAgain"));
   });
 

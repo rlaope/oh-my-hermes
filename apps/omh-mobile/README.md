@@ -155,7 +155,8 @@ copy the SSH key out of it (`adb shell run-as`), and that key can chat with the 
 
 What the generated project adds, all under `app/src/main`:
 
-- `MainActivity.kt`: system bars in the page's colour, and the page kept clear of the status bar, navigation bar and soft keyboard
+- `MainActivity.kt`: Android 17's permission for the home network (when it is asked for:
+  `apps/omher/src/phone/homeNetwork.ts`), system bars in the page's colour, and the page kept clear of the status bar, navigation bar and soft keyboard
   (edge to edge, Android no longer shrinks the window for the keyboard). It reads the widget's launch request and
   hands it to the page as `window.omhAndroid.takeLaunchTarget()` (`"chat"` or `"home"` once, then null), with an
   `omh-launch` window event when the app was already open. `omhAndroid.openLink(url)` opens an http or https link in the

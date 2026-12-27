@@ -37,6 +37,12 @@ export const TEXTS = {
   "field.port": ["Port", "포트", "ポート", "端口"],
   "field.hostHint": ["studio.local or 100.64.0.2", "studio.local 또는 100.64.0.2", "studio.local または 100.64.0.2", "studio.local 或 100.64.0.2"],
   "field.userHint": ["Your user name there", "컴퓨터의 사용자 이름", "そこでのユーザー名", "电脑上的用户名"],
+  "setup.network": [
+    "When you check, Android asks about nearby devices. Allow it, so that the app can reach your computer on this Wi-Fi.",
+    "확인을 누르면 Android가 근처 기기 권한을 물어요. 허용해야 이 Wi-Fi에 있는 컴퓨터에 연결할 수 있어요.",
+    "確認を押すと、Android が付近のデバイスについて尋ねます。この Wi-Fi のコンピューターに接続するには許可してください。",
+    "点击检查时，Android 会询问附近的设备权限。请允许，这样应用才能连接此 Wi-Fi 中的电脑。",
+  ],
   check: ["Check the computer", "컴퓨터 확인하기", "コンピューターを確認", "检查电脑"],
   checking: ["Checking the computer…", "컴퓨터 확인 중…", "コンピューターを確認中…", "正在检查电脑…"],
   "key.new": ["Check the computer's fingerprint", "컴퓨터의 지문을 확인하세요", "フィンガープリントを確認", "核对电脑的指纹"],
@@ -98,6 +104,7 @@ export const TEXTS = {
   "omh.idle": ["Idle", "쉬는 중", "待機中", "空闲"],
   "omh.calls": ["Open calls: {n}", "진행 중인 호출: {n}", "実行中の呼び出し: {n}", "进行中的调用：{n}"],
   retry: ["Try again", "다시 시도", "再試行", "重试"],
+  "home.phoneSettings": ["Open phone settings", "폰 설정 열기", "スマホの設定を開く", "打开手机设置"],
   retrying: ["Trying…", "시도 중…", "再試行中…", "正在重试…"],
   "ago.now": ["just now", "방금", "たった今", "刚刚"],
   "ago.s": ["{n} s ago", "{n}초 전", "{n}秒前", "{n} 秒前"],
@@ -125,6 +132,12 @@ export const TEXTS = {
     "폰에서 컴퓨터에 연결할 수 없어요. 컴퓨터가 켜져 있고 SSH 로그인(원격 로그인)이 허용돼 있는지, 폰과 컴퓨터가 같은 Wi-Fi나 Tailscale에 있는지 확인하세요.",
     "スマホからコンピューターに接続できません。コンピューターの電源が入り、SSH ログイン（リモートログイン）が許可されていること、両方が同じ Wi-Fi か Tailscale にあることを確認してください。",
     "手机无法连接到电脑。请确认电脑已开机并允许 SSH 登录（远程登录），且两者在同一 Wi-Fi 或 Tailscale 中。",
+  ],
+  "help.noNetwork": [
+    "The phone doesn't let this app reach your computer on this Wi-Fi. In the app's permissions, allow Nearby devices.",
+    "폰이 이 앱을 Wi-Fi에 있는 컴퓨터에 연결하지 못하게 막고 있어요. 앱 권한에서 근처 기기를 허용하세요.",
+    "スマホの設定により、このアプリは同じ Wi-Fi のコンピューターに接続できません。アプリの権限で「付近のデバイス」を許可してください。",
+    "手机不允许此应用连接同一 Wi-Fi 中的电脑。请在应用权限中允许“附近的设备”。",
   ],
   "help.noComputer": ["No computer is set up yet.", "아직 연결할 컴퓨터를 정하지 않았어요.", "コンピューターがまだ設定されていません。", "还没有设置电脑。"],
   "help.keyChanged": [

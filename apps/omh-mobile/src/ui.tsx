@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { DASH } from "./format";
+import { networkBlocked, openAppSettings } from "../../omher/src/phone/homeNetwork";
 import { t, type TextKey } from "./texts";
 import type { LinkError } from "./types";
 
@@ -36,6 +37,7 @@ export function Words({ children }: { children: string }) {
 const HELP: Partial<Record<LinkError["kind"], TextKey>> = {
   unreachable: "help.unreachable",
   timeout: "help.unreachable",
+  no_network: "help.noNetwork",
   auth_rejected: "help.notPaired",
   host_key_mismatch: "help.keyChanged",
   not_pinned: "help.noComputer",
@@ -52,6 +54,19 @@ const HELP: Partial<Record<LinkError["kind"], TextKey>> = {
 /** Errors the setup screen settles (the host key, the link itself), as opposed to ones a retry may clear. */
 export function needsSetup(e: LinkError): boolean {
   return e.kind === "host_key_mismatch" || e.kind === "not_pinned" || e.kind === "not_configured" || e.kind === "invalid_link";
+}
+
+/** A computer that cannot be reached, told apart from a phone that does not let the app look for it. */
+export function whyNot(e: LinkError, host: string | undefined): LinkError {
+  return host && (e.kind === "unreachable" || e.kind === "timeout") && networkBlocked(host) ? { ...e, kind: "no_network" } : e;
+}
+
+export function PhoneSettings() {
+  return (
+    <button className="btn small" onClick={openAppSettings}>
+      {t("home.phoneSettings")}
+    </button>
+  );
 }
 
 export function ErrorNotice({ error, children }: { error: LinkError; children?: ReactNode }) {

@@ -41,6 +41,7 @@ async function open(page: Page, o: { fail?: string; lang?: string; theme?: strin
           chats.set(id, ws);
           return id;
         }
+        if (cmd === "config_get") return { link: { host: "studio.local" } };
         if (cmd === "chat_send") return chats.get(a.id)!.send(a.frame);
         if (cmd === "chat_close") return a.id === null ? null : chats.get(a.id)?.close();
         if (["status", "widget_snapshot_save", "reading_positions_load", "reading_positions_save"].includes(cmd)) return null;
@@ -113,6 +114,22 @@ for (const [fail, says, button] of [
       await expect(bar.getByRole("button", { name: button })).toBeVisible();
     }
   });
+
+test("a phone that keeps the app from the home network is told apart from a computer that is off", async ({ page }) => {
+  await open(page, { fail: "unreachable" });
+  const bar = page.locator(".ph-conn");
+  await expect(bar).toContainText("The phone can't reach your computer");
+  await page.evaluate(() => Object.assign((window as any).omhAndroid, { mayReachNetwork: () => (window as any).may === true, openAppSettings: () => (window as any).opened.push("settings") }));
+  await bar.getByRole("button", { name: "Try again" }).click();
+  await expect(bar).toContainText("allow Nearby devices");
+  await shot(page, "app-no-network");
+  await bar.getByRole("button", { name: "Open phone settings" }).click();
+  expect(await seen(page, "opened")).toEqual(["settings"]);
+  // back from the settings, with the permission
+  await page.evaluate(() => (Object.assign(window as any, { may: true, fail: null }), document.dispatchEvent(new Event("visibilitychange")), window.dispatchEvent(new Event("online"))));
+  await expect(page.getByTestId("phone-bot-kami")).toBeVisible();
+  await expect(bar).toHaveCount(0);
+});
 
 for (const lang of ["ko", "ja", "zh"])
   test(`the reason and Settings fit in ${lang}`, async ({ page }) => {
