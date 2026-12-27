@@ -747,7 +747,7 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # repeated bytes stay at main's 86490.
         # terminal-theme's body joins the legacy set; dropping only that body reproduces ea859a68...8354.
         # mobile-pair pairs a phone for the bot chat: only its body moves from main's 15b4be32...8792.
-        self.assertEqual(_digest(legacy_hashes), 'a50fc449e45849ce9ab3186e5b6afbf4c4b8d1a9385bcdc2800477edce772435')
+        self.assertEqual(_digest(legacy_hashes), '314cbf1dfb068ec4599825b28fe8d12a88797b698b34b240c5a05afa1074c1a5')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

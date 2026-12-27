@@ -53,6 +53,9 @@ def cmd_mobile_ssh_command(args: argparse.Namespace) -> int:
             return 2
         if action == "chat":
             return _chat(args.phone, line.name)
+    elif not mobile_pair.old_phone_paired(Path.home()):
+        print("omh mobile: this phone was removed on the computer. Pair it again.", file=sys.stderr)
+        return 2
     args.json = action == "status_json"
     return cmd_mobile_status(args)
 
@@ -268,9 +271,14 @@ def format_pairs(payload: dict[str, Any]) -> str:
     rows = payload["pairs"]
     if not rows:
         return f"No phone is paired in {payload['authorized_keys']}."
-    lines = [payload["access_notice"], f"Tagged phone keys in {payload['authorized_keys']}:"]
+    unlimited = any(row["opens_terminal"] for row in rows)
+    lines = [] if unlimited else [payload["access_notice"]]  # it says that a phone gets no terminal
+    lines.append(f"Tagged phone keys in {payload['authorized_keys']}:")
     for row in rows:
-        kind = "matches this OMH dispatcher" if row["matches_dispatcher"] else "different SSH options or command"
+        kind = ("OPENS A FULL TERMINAL as your account; remove it: "
+                + (f"omh mobile unpair {row['fingerprint']}" if row["fingerprint"] else "omh mobile unpair --all")
+                if row["opens_terminal"]
+                else "matches this OMH dispatcher" if row["matches_dispatcher"] else "different SSH options or command")
         name = f"  {row['name']}" if row["name"] else ""
         lines.append(f"  line {row['line_number']}: {row['fingerprint']}{name}  {kind}")
     return "\n".join(lines)

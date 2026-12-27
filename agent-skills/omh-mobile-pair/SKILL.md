@@ -55,7 +55,7 @@ Bad example:
 
 - If `omh` is not on PATH, run it by the absolute path the install reported and pair again; the forced command records the interpreter that ran `pair`.
 - If the status is `conflict`, the same key is on a line the person wrote; tell them its line number and let them remove it.
-- If the status is `old_key`, the phone still has the old app: the person installs the new one, which makes a new key, and pairs that.
+- If the status is `old_key`, the phone still has the old app: the person installs the new one, which makes a new key, and pairs that. If it is `unlimited_key`, say first that this key opens a full terminal until the printed `omh mobile unpair` command removes it.
 - To undo, run `omh mobile unpair '<key or SHA256:fingerprint>'` or `--all`; both remove only the lines pairing tagged for the app and end the phone's open connections.
 - Use `--dry-run` first when the person asks what would change.
 

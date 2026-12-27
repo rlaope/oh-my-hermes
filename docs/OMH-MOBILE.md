@@ -86,7 +86,10 @@ terminal when you run `omh update`. It gets no chat with that key: install the
 new app and pair again. Three things the update does not end: a connection
 that was already open, a tmux session it left behind
 (`tmux kill-session -t omh-mobile`, `-t hermes-mobile`), and a key pasted into
-`authorized_keys` by hand without the `omh-mobile` tag, which omh cannot find.
+`authorized_keys` by hand. A key pasted by hand has none of omh's limits: it
+opens a full terminal as your account. `omh mobile pair --list` marks such a
+line and prints the command that removes it, if the line still has the
+`omh-mobile` tag that "Copy key" adds. Without the tag omh cannot find it.
 
 ### 3. Chat
 
@@ -242,7 +245,7 @@ line, `omh_mobile_pair/v1`, for a coding agent to read:
 ```
 
 - `status` is `paired`, `updated` or `already_paired` (exit 0), `conflict`,
-  `old_key`, `invalid_name`, `unsafe_path` or `error` (exit 1), or
+  `old_key`, `unlimited_key`, `invalid_name`, `unsafe_path` or `error` (exit 1), or
   `invalid_key` (exit 2). On a refusal
   `error` is `{code, message}` and nothing was written.
 - `remote_login_on` is `null` when it cannot be read without sudo.
@@ -254,7 +257,8 @@ line, `omh_mobile_pair/v1`, for a coding agent to read:
   would ignore the key), and the fingerprint check.
 
 `omh mobile pair --list` lists tagged entries in `omh_mobile_pairs/v1`.
-Each entry has a line number, key type, fingerprint, name and `matches_dispatcher`.
+Each entry has a line number, key type, fingerprint, name, `matches_dispatcher` and
+`opens_terminal` (true for a line without omh's forced command).
 This field is true only when the SSH options exactly match the forced command
 and options produced by this interpreter and the supplied home and scope
 flags.
@@ -300,7 +304,7 @@ frame per line, and opens no network connection (`src/surfaces/mobile_chat.py`).
   `{"omher_chat":0,"error":"omher_closed"}` and the exit code is 3.
 - Every connection there is a phone, whatever it sends. omher applies the
   same list to it as to its phone page: `docs/OMHER-BOUNDARY.md`, rules 113
-  and 124.
+  and 125.
 - This limits phones, not bots. A bot, or any program of your account, can
   open the socket too, and can already do more on its own.
 

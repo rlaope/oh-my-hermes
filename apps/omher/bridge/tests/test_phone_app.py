@@ -122,6 +122,16 @@ class Door(PhoneAppCase):
                 reader, _ = await self.join(first)
                 self.assertEqual(await asyncio.wait_for(reader.read(), 10), b"")
 
+    async def test_one_that_says_who_it_is_after_the_switch_went_off_gets_nothing(self) -> None:
+        await self.on()
+        reader, writer = await asyncio.open_unix_connection(str(self.path))
+        self.addCleanup(writer.close)
+        await asyncio.sleep(0.1)
+        await self.bridge.op_phone_app_set({"on": False})
+        writer.write(json.dumps({"phone": PHONE, "name": "Pixel"}).encode() + b"\n")
+        self.assertEqual(await asyncio.wait_for(reader.read(), 10), b"")
+        self.assertEqual(self.bridge.phone_door.links, set())
+
     async def test_peer_uid_is_this_account(self) -> None:
         a, b = socket.socketpair(socket.AF_UNIX)
         with a, b:

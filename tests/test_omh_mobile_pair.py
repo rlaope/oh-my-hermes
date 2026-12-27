@@ -180,7 +180,8 @@ class AppCommandTests(unittest.TestCase):
             key = mobile_pair.parse_public_key(_app_line())
             (home / ".ssh").mkdir()
             line = mobile_pair.authorized_keys_line(key, mobile_pair.forced_command(INVOCATION, key.fingerprint), "Pixel")
-            (home / ".ssh" / "authorized_keys").write_text(line + "\n")
+            old = line.replace(f" --phone {key.fingerprint}", "").replace(_blob(1), _blob(2))
+            (home / ".ssh" / "authorized_keys").write_text(f"{line}\n{old}\n")
             with mock.patch.object(mobile_command.mobile_chat, "join_omher", return_value=True) as join:
                 self.assertEqual(self.ask("omh mobile chat", key.fingerprint, home)[0], 0)
                 self.assertEqual((join.call_args.kwargs["phone"], join.call_args.kwargs["name"]),
@@ -195,8 +196,9 @@ class AppCommandTests(unittest.TestCase):
                     self.assertIn("Install the new app and pair again", err)
                 # removed: the connection it still has may start nothing
                 (home / ".ssh" / "authorized_keys").write_text("")
-                for command in ("omh mobile chat", "omh mobile status --json"):
-                    code, _, err = self.ask(command, key.fingerprint, home)
+                for command, phone in (("omh mobile chat", key.fingerprint), ("omh mobile status --json", key.fingerprint),
+                                       ("omh mobile status --json", None)):
+                    code, _, err = self.ask(command, phone, home)
                     self.assertEqual(code, 2)
                     self.assertIn("was removed", err)
                 self.assertEqual(join.call_count, 1)
@@ -246,11 +248,13 @@ class PairFileTests(_Home):
 
     def test_a_key_paired_before_the_chat_is_refused_and_stays_as_it_is(self) -> None:
         old = f"command=\"exec $SHELL -lc '/opt/omh/bin/python -P -m omh.cli mobile ssh-command'\",restrict,pty {_app_line()}"
-        for line in (old, _app_line()):
+        elsewhere = f'command="/usr/bin/other",environment="X=mobile ssh-command" {_app_line()}'
+        for line, status in ((old, "old_key"), (_app_line(), "unlimited_key"), (elsewhere, "unlimited_key")):
             with self.subTest(line=line):
                 self.write_keys(f"{line}\n".encode())
                 payload, code = self.pair(_app_line())
-                self.assertEqual((code, payload["status"], payload["changed"]), (1, "old_key", False))
+                self.assertEqual((code, payload["status"], payload["changed"]), (1, status, False))
+                self.assertEqual("still opens a full terminal" in payload["error"]["message"], status == "unlimited_key")
                 self.assertIn("omh mobile unpair SHA256:", payload["error"]["message"])
                 self.assertEqual(self.keys.read_text(), f"{line}\n")
 
@@ -584,6 +588,29 @@ class PairCliTests(_Home):
         self.assertFalse(json.loads(listed)["pairs"][0]["matches_dispatcher"])
         self.assertEqual(inner, [sys.executable, "-P", "-m", "omh.cli", "--omh-home", omh_home,
                                  "mobile", "ssh-command", "--phone", mobile_pair.key_fingerprint(_blob(1))])
+
+    def test_a_hand_pasted_key_is_said_to_open_a_terminal(self) -> None:
+        self.cli("pair", _app_line())
+        self.assertIn("The phone gets no terminal", self.cli("pair", "--list")[1])
+        self.write_keys(self.keys.read_bytes() + f"{_app_line(2)}\n".encode())
+        stdout = self.cli("pair", "--list")[1]
+        self.assertIn(f"OPENS A FULL TERMINAL as your account; remove it: omh mobile unpair {mobile_pair.key_fingerprint(_blob(2))}",
+                      stdout)
+        self.assertNotIn("The phone gets no terminal", stdout)
+        rows = json.loads(self.cli("pair", "--list", "--json")[1])["pairs"]
+        self.assertEqual([row["opens_terminal"] for row in rows], [False, True])
+
+    @unittest.skipUnless(hasattr(os, "geteuid"), "accounts are POSIX")
+    def test_unpair_from_another_account_changes_nothing(self) -> None:
+        self.cli("pair", _app_line())
+        before = self.keys.read_bytes()
+        with mock.patch.object(mobile_pair.os, "geteuid", return_value=os.geteuid() + 1), \
+                mock.patch.object(mobile_pair, "end_phone_connections") as end:
+            code, stdout, stderr = self.cli("unpair", "--all")
+        self.assertEqual(code, 1)
+        self.assertIn("without sudo", stdout + stderr)
+        self.assertEqual(self.keys.read_bytes(), before)
+        end.assert_not_called()
 
     def test_the_command_an_older_app_copies_pairs_nothing(self) -> None:
         code, stdout, stderr = self.cli("pair", "--allow-interactive", _app_line())

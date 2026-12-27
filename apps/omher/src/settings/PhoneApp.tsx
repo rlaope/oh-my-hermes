@@ -1,5 +1,5 @@
 // Settings › General › Phone app: lets a phone paired with `omh mobile pair` chat with the bots over SSH. On opens an
-// owner-only socket that `omh mobile chat` joins (BOUNDARY rule 124); off closes it and every phone on it. It limits
+// owner-only socket that `omh mobile chat` joins (BOUNDARY rule 125); off closes it and every phone on it. It limits
 // phones, not bots: a bot of this account already reaches more on its own, and the hint says so.
 import { useEffect, useRef, useState } from "react";
 import type { PhoneAppState } from "../lib/protocol";

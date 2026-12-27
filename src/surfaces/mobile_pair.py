@@ -78,6 +78,7 @@ _APP_COMMANDS = {
     "omh mobile session --hermes": "old_session",
 }
 
+_COMMAND_OPTION = re.compile(r'(?:^|,)command="((?:[^"\\]|\\.)*)"', re.IGNORECASE)
 _KEY_TYPE_PREFIXES = ("ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-sha2-")
 _ED25519_KEY_BYTES = 32
 
@@ -209,6 +210,15 @@ def paired_phone(home: Path, fingerprint: str) -> KeyLine | None:
     return next((line for _number, line in rows if _fingerprint_of(line) == fingerprint), None)
 
 
+def old_phone_paired(home: Path) -> bool:
+    """Whether a key line from before the chat (no `--phone`) is left: such a key does not say which one it is."""
+    try:
+        lines = [parse_key_line(raw) for raw in _read_lines(authorized_keys_path(home))]
+    except OSError:
+        return False
+    return any(line is not None and line.limited and "--phone " not in line.options for line in lines)
+
+
 @dataclass(frozen=True)
 class KeyLine:
     """One key line of an authorized_keys file: its options (may be empty), key and comment."""
@@ -225,6 +235,12 @@ class KeyLine:
     @property
     def name(self) -> str:
         return self.comment.partition(" ")[2].strip() if self.tagged else ""
+
+    @property
+    def limited(self) -> bool:
+        """The line makes sshd run `omh mobile ssh-command`. Without it (a key pasted by hand) the key opens a shell."""
+        command = _COMMAND_OPTION.search(self.options)
+        return command is not None and " ".join(SSH_COMMAND) in command[1]
 
 
 def parse_key_line(line: str) -> KeyLine | None:
@@ -302,7 +318,8 @@ def plan_pair(lines: list[str], key: PublicKey, line: str) -> Plan:
     - It is there only on lines tagged `omh-mobile` (an earlier pair, or the raw line pasted by hand): the first is
       replaced in place by this line and any other tagged copy is dropped (`updated`).
     - It is there on a tagged line from before the chat (no `--phone`): `old_key`. A debug build of the old app may
-      have leaked that key, so it does not get the chat; the new app makes its own.
+      have leaked that key, so it does not get the chat; the new app makes its own. `unlimited_key` when that line
+      does not even run omh's command: the key opens a full terminal until the person removes it.
     - It is there on a line without the tag: `conflict`. That line belongs to the person; nothing changes.
     """
     matches = []
@@ -320,7 +337,8 @@ def plan_pair(lines: list[str], key: PublicKey, line: str) -> Plan:
         return Plan("conflict", list(lines), [n for n, (_i, _r, p) in zip(numbers, matches) if not p.tagged])
     phone = f"--phone {key.fingerprint}"
     if any(phone not in parsed.options for _index, _raw, parsed in matches):
-        return Plan("old_key", list(lines), numbers)
+        unlimited = any(not parsed.limited for _index, _raw, parsed in matches)
+        return Plan("unlimited_key" if unlimited else "old_key", list(lines), numbers)
     if len(matches) == 1 and matches[0][1].rstrip("\r\n") == line:
         return Plan("already_paired", list(lines), numbers)
     first = matches[0][0]
@@ -673,6 +691,14 @@ def pair(key_text: str, *, home: Path, invocation: list[str], dry_run: bool, fac
                        "yours, so it is left as it is: remove it, then pair again.",
         }
         return payload, 1
+    if plan.status == "unlimited_key":
+        payload["error"] = {
+            "code": "unlimited_key",
+            "message": f"This key still opens a full terminal as your account: its line in {path} was pasted by hand, "
+                       f"without omh's limit. Remove it now with `omh mobile unpair {key.fingerprint}`, then install "
+                       "the new app, which makes a new key, and pair again.",
+        }
+        return payload, 1
     if plan.status == "old_key":
         payload["error"] = {
             "code": "old_key",
@@ -716,6 +742,7 @@ def list_pairs(*, home: Path, invocation: list[str]) -> tuple[dict[str, Any], in
         fingerprint = _fingerprint_of(line)
         payload["pairs"].append({
             "line_number": number, "key_type": line.key_type, "fingerprint": fingerprint, "name": line.name,
+            "opens_terminal": not line.limited,
             "matches_dispatcher": fingerprint is not None
             and line.options == _dispatcher_options(forced_command(invocation, fingerprint)),
         })
@@ -736,6 +763,14 @@ def unpair(target: str | None, *, home: Path, remove_all: bool, dry_run: bool) -
         "connections": None,
         "error": None,
     }
+    # Connections are looked for by account, so under `sudo` the phone's would be missed and none reported open.
+    if hasattr(os, "geteuid") and home.exists() and home.stat().st_uid != os.geteuid():
+        payload["status"] = "other_account"
+        payload["error"] = {
+            "code": "other_account",
+            "message": f"{home} belongs to another account. Nothing changed. Run this as that account, without sudo.",
+        }
+        return payload, 1
     fingerprint: str | None = None
     try:
         if remove_all == bool(target):

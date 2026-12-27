@@ -773,8 +773,8 @@ class PhoneDoor:
             # Written by omh from the phone's key line, before anything the phone sends.
             first = json.loads(await asyncio.wait_for(reader.readline(), PHONE_FIRST_LINE_S))
             phone, name = first.get("phone"), first.get("name")
-            if not isinstance(phone, str) or not _PHONE_ID.fullmatch(phone):
-                return
+            if self.server is None or not isinstance(phone, str) or not _PHONE_ID.fullmatch(phone):
+                return  # server: the switch went off while this one had not said who it is
             link = PhoneLink(reader, writer, phone, name[:40] if isinstance(name, str) else "")
             self.links.add(link)
             await link.send(json.dumps({"omher_chat": PHONE_PROTOCOL, "version": VERSION}))
