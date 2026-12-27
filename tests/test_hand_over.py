@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 from _cli_harness import run_cli
+from _module_patch import patch_modules
 from omh.commands import setup as setup_command
 from omh.install import config_adapter as adapter, hand_over
 from omh.install.plugin_loader_observation import places_with_board
@@ -197,7 +198,7 @@ class SwitchTests(HandOverCase):
         except ImportError:
             self.skipTest("python-dotenv is not here")
         for text in ("A=1\n", "A='x\nB=2\n'\nC=3", 'export A="x"\r\nB= \r\nC=y # z\r\n', "A=\"x\" y\nB='it\\'s'\nC", "'A B'=1\nB=\n B = 2\nA#=1", "A='open\nB=1", "A= #x\nB=''#y"):
-            with self.subTest(text=text), mock.patch.dict(sys.modules, {"hermes_cli": None}):
+            with self.subTest(text=text), patch_modules({"hermes_cli": None}):
                 (self.root / ".env").write_text(text, encoding="utf-8", newline="")
                 said = DotEnv(None, stream=io.StringIO(text), interpolate=False).dict()
                 self.assertEqual(_dotenv_keys(self.root / ".env"), {key for key, value in said.items() if (value or "").strip()})

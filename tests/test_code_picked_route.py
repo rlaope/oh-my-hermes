@@ -31,9 +31,10 @@ from _delegation_state import PARENT, route, start  # noqa: E402
 from test_card_review import GEMINI, OPUS, run  # noqa: E402
 from test_local_session_status import _Host  # noqa: E402
 
+from omh.coding.work_campaign import resolve_campaign_routes  # noqa: E402
 from omh.plugin_bundle.omh import card_review, dag_run, delegation_ledger, delegation_provider, register  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import read_ledger  # noqa: E402
-from omh.plugin_bundle.omh.hermes_delegation import MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, is_excluded  # noqa: E402
+from omh.plugin_bundle.omh.hermes_delegation import MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, effective_provider_entitlements, is_excluded  # noqa: E402
 
 GPT, LUNA = "gpt-6.2-sol", "gpt-6-luna"
 
@@ -460,6 +461,18 @@ class ReviewerTest(_Routes):
                 self.exclude(excluded)
                 for found in self.routes(*tasks):
                     self.assertNotIn(named, [found.get("provider"), *(item["provider"] for item in found.get("fallback_providers", ()))])
+
+    def test_the_provider_list_and_a_campaign_leave_the_account_out_too(self) -> None:
+        """Also where the person once recorded it under its other name. Mutation: keep what is recorded."""
+        Path(self.home.omh, "routing", "model-providers.json").unlink()
+        record = Path(self.home.omh, "routing", "providers.json")
+        homes = {"omh_home": self.home.omh, "hermes_home": self.home.hermes}
+        for excluded in ([], ["openai"]):
+            record.write_text(json.dumps({"schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, "providers": {"openai-api": "openai"},
+                                          "excluded_providers": excluded}), encoding="utf-8")
+            with self.subTest(excluded=excluded), patch_modules(_hermes({}, _KEYS)):
+                self.assertEqual("openai-api" in (effective_provider_entitlements(**homes)[0] or {}).get("providers", {}), not excluded)
+                self.assertEqual("openai-api" in {route["provider"] for route in resolve_campaign_routes(**homes, owner_model=GPT).values()}, not excluded)
 
     def test_hermes_own_table_is_the_one_that_is_asked(self) -> None:
         try:
