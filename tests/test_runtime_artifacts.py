@@ -10,6 +10,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from _local_package import load_local_package
 from _platform_support import requires_posix_permissions
@@ -17,6 +18,7 @@ from _platform_support import requires_posix_permissions
 load_local_package()
 from omh.cli import main
 from omh.paths import resolve_paths
+from omh.workflows import observation_journal
 from omh.wrapper.lifecycle import (
     record_codex_dispatch,
     record_codex_result,
@@ -58,7 +60,7 @@ from omh.runtime_artifacts import (
     write_runtime_observation,
     write_wrapper_contract,
 )
-from omh.runtime import records as runtime_records
+from omh.runtime import artifacts, records as runtime_records
 from omh.runtime.records import (
     OPTIONAL_RUNTIME_STORE_VALIDATORS,
     RUNTIME_OBSERVATION_EVENTS,
@@ -2113,10 +2115,14 @@ class RunWriterTests(unittest.TestCase):
         record_codex_dispatch(self.paths, run_id)
         return run_id
 
-    def _verified(self) -> str:
-        run_id = self._start()
+    def _finish(self, run_id: str) -> None:
+        record_codex_dispatch(self.paths, run_id)
         record_codex_result(self.paths, run_id, result="completed", evidence_refs=["log:1"])
         record_codex_verification(self.paths, run_id)
+
+    def _verified(self) -> str:
+        run_id = self._start()
+        self._finish(run_id)
         return run_id
 
     def _runtime(self, run_id: str, *argv: str) -> int:
@@ -2213,29 +2219,121 @@ class RunWriterTests(unittest.TestCase):
                     self.assertEqual(self._merge(run_id), (0, 0))
                     self.assertFalse(show_run(self.paths, run_id)["lifecycle"]["failed"])
 
-    def test_a_failed_check_in_the_journal_outranks_an_older_pass_in_the_file(self) -> None:
-        run_id = self._verified()
-        self._observe(run_id, *self.DONE, "verification:failed")
-        self.assertEqual((self._next(run_id), self._merge(run_id)), ("record_verification_evidence", (2, 2)))
-        record_codex_verification(self.paths, run_id)
-        self.assertEqual(self._merge(run_id), (0, 0))
+    # What an attack on the first draft typed, and good runs beside it. `L` is the lifecycle's dispatch, completed result
+    # and check. `P` adds a passed review and CI. `J` is the same work as `runtime observe` lines. Last: may it be merged?
+    J = tuple(f"o {line}" for line in DONE)
+    P = ("L", "review passed", "ci passed")
+    MERGES = (
+        ("a retry that failed", (*P, "o worker_dispatch", "o worker_result:failed", "note"), False),
+        ("a check that failed after its pass", (*P, "check failed"), False),
+        ("the same after a line about the merge", (*P, "o merge:not_observed", "check failed"), False),
+        ("CI that failed after its pass in the file", (*P, *J, "o ci:failed"), False),
+        ("a review that failed after its pass in the file", (*P, *J, "o review:failed"), False),
+        ("CI that failed in the file", (*J, "ci failed"), False),
+        ("a review that failed in the file", (*J, "review failed"), False),
+        ("a failed result in the file", (*J, "result failed"), False),
+        ("a retry that owes review and CI", (*J, "o review", "o ci", "result blocked", "L"), False),
+        ("work in the journal alone", J, True),
+        ("work, review and CI in the files", P, True),
+        ("CI that failed in the journal and passed in the file", ("L", *J, "o ci", "o ci:failed", "ci passed"), True),
+        ("a retry that passed everything again", (*P, "result blocked", *P), True),
+        ("a failed result and a new attempt in the journal", (*J, "result failed", *J), True),
+    )
 
-    def test_the_journal_hears_of_a_stop_in_a_file_and_of_the_pass_after_it(self) -> None:
-        for name, stop, go_on in (
-            ("ci", ("ci", "--status", "failed", "--provider", "gh", "--check", "tests:failed", "--evidence-ref", "ci:1"), ("ci",)),
-            ("result", self.STOPPED, self.DONE),
-        ):
-            with self.subTest(stop=name):
+    def _type(self, run_id: str, steps: tuple[str, ...]) -> None:
+        for step in steps:
+            word, _, rest = step.partition(" ")
+            if step == "L":
+                self._finish(run_id)
+            elif word == "o":
+                self.assertEqual(self._observe(run_id, rest), 0, step)
+            elif rest == "passed":
+                self.assertEqual(self._pass(run_id, word), 0, step)
+            else:
+                argv = {
+                    "note": ("delegate", "--requested", "--not-observed"),
+                    "check": ("wrapper", "--prompt-dispatched", "--completion-status", rest),
+                    "result": ("delegate", "--requested", "--observed", "--result", rest),
+                    "review": ("review", "--status", rest, "--reviewer", "kim", "--evidence-ref", "pr:1"),
+                    "ci": ("ci", "--status", rest, "--provider", "gh", "--check", f"tests:{rest}", "--evidence-ref", "ci:1"),
+                }[word]
+                self.assertEqual(self._runtime(run_id, *argv), 0, step)
+
+    def _assert_merges(self, run_id: str, allowed: bool) -> None:
+        """All four merge commands agree, and none leaves a run that is merged and stopped."""
+        ways = {"files": lambda: self._merge(run_id), "journal": lambda: (self._observe(run_id, "merge_readiness"), self._observe(run_id, "merge"))}
+        for name, merge in ways.items():
+            with self.subTest(way=name):
+                self.assertEqual(merge(), (0, 0) if allowed else (2, 2))
+                status = summarize_delegated_coding_status(self.paths, run_id)
+                stopped = status["execution"]["status"] in ("blocked", "failed", "cancelled")
+                self.assertFalse(status["lifecycle"]["merge_observed"] and (stopped or status["lifecycle"]["failed"]))
+                self.assertEqual(status["lifecycle"]["merge_observed"], allowed)
+                self.assertEqual(validate_runtime(self.paths, run_id)["journal"]["errors"], [])
+
+    def test_every_merge_command_follows_the_newest_result(self) -> None:
+        for name, steps, allowed in self.MERGES:
+            with self.subTest(run=name):
                 run_id = self._start()
-                self._observe(run_id, *self.DONE)
-                self.assertEqual(self._runtime(run_id, *stop), 0)
-                self.assertEqual(self._observe(run_id, "merge_readiness"), 2)
-                self.assertEqual(self._observe(run_id, *go_on, "merge_readiness", "merge"), 0)
+                self._type(run_id, steps)
+                self._assert_merges(run_id, allowed)
 
-        passed_in_the_file = self._start()
-        self._observe(passed_in_the_file, *self.DONE, "ci", "ci:failed")
-        self.assertEqual(self._pass(passed_in_the_file, "ci"), 0)
-        self.assertEqual(self._observe(passed_in_the_file, "merge_readiness", "merge"), 0)
+    def _released(self, steps: tuple[str, ...]) -> str:
+        """A run typed into the released version, which told the journal nothing of what it wrote to the run's files."""
+        seconds = iter(range(1, 60))
+        clock = lambda: f"2026-12-01T00:00:{next(seconds):02d}Z"  # noqa: E731
+        with (
+            mock.patch.object(artifacts, "_tell_journal"),
+            mock.patch.object(runtime_records, "utc_now", clock),
+            mock.patch.object(observation_journal, "utc_now", clock),
+        ):
+            run_id = self._start()
+            self._type(run_id, steps)
+        return run_id
+
+    def test_a_run_of_the_released_version_is_judged_by_the_time_of_its_files(self) -> None:
+        for name, steps, allowed in (
+            ("CI that failed in the journal and passed later in the file", ("L", *self.J, "o ci", "o ci:failed", "ci passed"), True),
+            ("CI that passed in the file and failed later in the journal", (*self.P, *self.J, "o ci:failed"), False),
+            ("a result that failed later in the file", (*self.J, "result failed"), False),
+            ("CI that failed later in the file", (*self.J, "ci failed"), False),
+        ):
+            with self.subTest(run=name):
+                self._assert_merges(self._released(steps), allowed)
+
+    def test_a_stop_counts_when_the_journal_does_not_hold_the_steps_before_it(self) -> None:
+        for gate in ("ci", "review"):
+            with self.subTest(gate=gate):
+                run_id = self._released(self.P)
+                self._type(run_id, (f"{gate} failed",))
+                told = [event["event"] for event in show_run(self.paths, run_id)["journal_events"]]
+                self.assertEqual(told, ["prepared_handoff_created"])
+                self.assertEqual((self._next(run_id), self._merge(run_id)), (f"surface_{gate}_blocker", (2, 2)))
+
+                # The same work arrives in the journal afterwards. The failure still stands before a merge.
+                self._type(run_id, self.J)
+                self.assertEqual((self._observe(run_id, "merge_readiness"), self._observe(run_id, "merge")), (2, 2))
+
+    def test_a_run_with_only_files_reads_as_in_the_released_version(self) -> None:
+        passed = ["prepared_handoff", "prompt_dispatched", "execution_observed", "verification_observed", "review_observed", "ci_observed"]
+        for steps, flags, reads_as in (
+            (("L",), passed[:4], "verification_observed"),
+            (("L", "check failed"), [*passed[:3], "failed"], "execution_observed"),
+            ((*self.P, "result blocked"), [*passed, "blocked"], "ci_observed"),
+            ((*self.P, "result cancelled"), [*passed, "cancelled"], "ci_observed"),
+            ((*self.P, "ready"), [*passed, "merge_gate_observed"], "merge_observed"),
+            ((*self.P, "ready", "merged"), [*passed, "merge_gate_observed", "merge_observed"], "merge_observed"),
+        ):
+            with self.subTest(steps=steps):
+                run_id = self._start()
+                self._type(run_id, tuple(step for step in steps if step not in {"ready", "merged"}))
+                for step in ("ready", "merged"):
+                    if step in steps:
+                        self.assertEqual(self._runtime(run_id, "merge", f"--{step}", "--evidence-ref", "pr:1"), 0)
+                self.paths.runtime_journal_events_path.unlink()
+                shown = show_run(self.paths, run_id)["lifecycle"]
+                self.assertEqual(sorted(flag for flag, value in shown.items() if value is True), sorted(flags))
+                self.assertEqual((shown["observation_status"], shown["journal_event_count"]), (reads_as, 0))
 
     def test_a_late_line_after_a_merge_in_the_file_takes_nothing_back(self) -> None:
         run_id = self._start()

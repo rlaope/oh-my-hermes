@@ -459,14 +459,16 @@ def _validate_observation_event_prerequisites(
     if not run_id or str(event.get("target_type", "")) != "run":
         return []
     event_name = canonical_observation_event(str(event.get("event", "")))
-    if event_name not in _PREREQUISITES or str(event.get("status", "observed")) == "not_observed":
+    status = str(event.get("status", "observed"))
+    if event_name not in _PREREQUISITES or status == "not_observed":
         return []
     steps = lifecycle_steps(prior_events)
     required = list(_PREREQUISITES[event_name])
-    if event_name in {"ci_result_observed", "merge_gate_observed", "merge_observed"}:
+    # A stop is recorded whatever review or CI is owed: refusing the line would hide it.
+    if status == "observed" and event_name in {"ci_result_observed", "merge_gate_observed", "merge_observed"}:
         if "review_result_observed" in steps or _journal_review_required(paths, run_id):
             required.append("review_result_observed")
-    if event_name in {"merge_gate_observed", "merge_observed"}:
+    if status == "observed" and event_name in {"merge_gate_observed", "merge_observed"}:
         if "ci_result_observed" in steps or steps.get("review_result_observed") == "observed":
             required.append("ci_result_observed")
     if event_name == "merge_observed":
@@ -601,11 +603,6 @@ def project_run_lifecycle(
     projection["observation_status"] = (stops or rungs or ["unknown"])[-1]
     projection.update(project_run_failure_diagnostic(events, run_id=run_id))
     return projection
-
-
-def observation_status_from_projection(projection: dict[str, Any], fallback: str = "unknown") -> str:
-    status = str(projection.get("observation_status") or "")
-    return status if status and status != "unknown" else fallback
 
 
 def merge_lifecycle_projection(
