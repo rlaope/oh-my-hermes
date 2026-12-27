@@ -219,9 +219,8 @@ settle the operator's brief. The write journal still records Hermes memory
 writes from every writing context.
 
 A Kanban worker sees what the chat that filed its card saw when it filed it. Hermes'
-dispatcher starts it through the gateway with `platform="kanban"`
-(`hermes_cli/kanban_worker_client.py`); OMH recognises it by that platform, or by
-`HERMES_KANBAN_TASK` or `HERMES_SESSION_SOURCE=kanban` in its environment. It gets:
+dispatcher starts it through the gateway; OMH recognises it by `HERMES_KANBAN_TASK` or
+`HERMES_SESSION_SOURCE=kanban` in its environment, or by the platform `kanban`. It gets:
 
 - **the channel's records,** for a card filed in a channel OMH can verify, a Discord
   direct message or thread included, however many people write there;
@@ -233,7 +232,9 @@ dispatcher starts it through the gateway with `platform="kanban"`
 
 Desktop chats and the "Bot Chat" hand nothing personal to a worker. Peer bots, relays and
 cron jobs write into the Bot Chat, and a desktop session does not show who typed. OMH knows
-the Bot Chat by its title on any segment of the chat, or by the request that made it.
+the Bot Chat by its title on any segment of the chat, or by the request that made it. One
+that is renamed or archived while a bot's message is being answered can be missed when that
+request is gone too, as after a `/handoff`.
 
 OMH notes where that session stood itself, once, when `kanban_create`, `/persistent` or
 the terminal's board made the card. The note is a private file that holds the chat's ids,
