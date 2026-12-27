@@ -539,12 +539,15 @@ class WindowsAgentShimTests(unittest.TestCase):
             r"C:\Users\a!VAR!b\gemini.cmd",
             r'C:\Users\a"b\gemini.cmd',
             "C:\\Users\\a\nb\\gemini.bat",
+            r"C:\Users\VeryLongUsername\AppData\Local\Temp\tmpswmva28l\A & echo PWNED\gemini.cmd",
         ):
             with mock.patch.dict(ob.os.environ, base_env, clear=True), \
                     mock.patch.object(ob.subprocess, "Popen") as popen:
                 status, detail = ob._probe_agent_version("gemini", Path(unsafe), windows=True)
             self.assertEqual(status, "error", repr(unsafe))
             self.assertIn("unsafe path", detail)
+            self.assertNotIn("PWNED", detail)
+            self.assertNotIn("VeryLongUsername", detail)
             popen.assert_not_called()
 
         exe = r"C:\Users\A & B\opencode.exe"
@@ -556,11 +559,11 @@ class WindowsAgentShimTests(unittest.TestCase):
         self.assertIs(popen.call_args.kwargs["shell"], False)
 
         # Non-Windows invokes even a .cmd path directly without cmd.exe
-        posix_cmd = r"/tmp/npm/gemini.cmd"
+        posix_cmd = Path("/tmp/npm/gemini.cmd")
         with mock.patch.object(ob.subprocess, "Popen", return_value=_FakeProbeProc(b"0.74.1\n")) as popen:
-            status, detail = ob._probe_agent_version("gemini", Path(posix_cmd), windows=False)
+            status, detail = ob._probe_agent_version("gemini", posix_cmd, windows=False)
         self.assertEqual((status, detail), ("installed", "0.74.1"))
-        self.assertEqual(popen.call_args.args[0], [posix_cmd, "--version"])
+        self.assertEqual(popen.call_args.args[0], [str(posix_cmd), "--version"])
 
     @unittest.skipUnless(os.name == "nt", "Windows cmd.exe shim execution")
     def test_windows_live_catalog_and_cmd_shim_execution(self) -> None:
@@ -597,6 +600,7 @@ class WindowsAgentShimTests(unittest.TestCase):
         )
         status, detail = ob._probe_agent_version("gemini", unsafe_shim)
         self.assertEqual(status, "error")
+        self.assertIn("unsafe path", detail)
         self.assertNotIn("PWNED", detail)
 
 

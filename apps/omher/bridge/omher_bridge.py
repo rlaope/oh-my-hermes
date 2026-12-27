@@ -14941,7 +14941,7 @@ def _probe_agent_version(
         raise BridgeError("bad_request", f"unknown agent {agent_id}")
     argv = _agent_probe_argv(bin_path, windows=windows)
     if argv is None:
-        return "error", _one_line(f"cannot probe {bin_path} through cmd.exe: unsafe path characters", 120)
+        return "error", "cannot probe batch shim through cmd.exe: unsafe path characters"
     popen_kw: dict[str, Any] = {}
     if os.name == "nt":
         popen_kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
