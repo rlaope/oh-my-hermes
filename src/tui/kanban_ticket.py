@@ -747,52 +747,22 @@ class TicketMutator:
         board_info: BoardInfo | None = None,
     ) -> CaptureResult:
         """Capture a ticket into triage without dispatch, even if board has default_assignee."""
+        def refused(outcome: str, message: str, preview: QueueAdmissionPreview | None = None) -> CaptureResult:
+            return CaptureResult(ok=False, outcome=outcome, board=board, task_id=None, status="", assignee="", message=message, preview=preview)
+
         clean_title = title.strip()
         if not clean_title:
-            return CaptureResult(
-                ok=False,
-                outcome="invalid_argument",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Title is required.",
-            )
+            return refused("invalid_argument", "Title is required.")
         if not SLUG.fullmatch(board):
-            return CaptureResult(
-                ok=False,
-                outcome="invalid_argument",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=f"Invalid board slug: {board!r}",
-            )
+            return refused("invalid_argument", f"Invalid board slug: {board!r}")
         if _is_fenced_worker_env(self.environ):
-            return CaptureResult(
-                ok=False,
-                outcome="unsupported",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Inside a running Kanban worker; triage capture is disabled.",
-            )
+            return refused("unsupported", "Inside a running Kanban worker; triage capture is disabled.")
         preview = self.preview_queue_admission(
             board, title=clean_title, parents=parents, triage=True, board_info=board_info
         )
         probe = self.guarded.probe_capabilities()
         if not probe.supported:
-            return CaptureResult(
-                ok=False,
-                outcome="unsupported",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=probe.reason or "Host Hermes CLI does not support guarded triage capture.",
-                preview=preview,
-            )
+            return refused("unsupported", probe.reason or "Host Hermes CLI does not support guarded triage capture.", preview)
         idem = idempotency_key or f"omh-triage-{uuid.uuid4().hex[:12]}"
         args = [
             "--board", board, "create",
@@ -811,74 +781,20 @@ class TicketMutator:
         try:
             proc = self.guarded._run_raw(*args)
         except FileNotFoundError as exc:
-            return CaptureResult(
-                ok=False,
-                outcome="unsupported",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=str(exc),
-                preview=preview,
-            )
+            return refused("unsupported", str(exc), preview)
         except subprocess.TimeoutExpired:
-            return CaptureResult(
-                ok=False,
-                outcome="unknown",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Hermes timed out during triage capture; refresh before retrying.",
-                preview=preview,
-            )
+            return refused("unknown", "Hermes timed out during triage capture; refresh before retrying.", preview)
         except OSError as exc:
-            return CaptureResult(
-                ok=False,
-                outcome="unknown",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=f"Failed to invoke Hermes ({exc}).",
-                preview=preview,
-            )
+            return refused("unknown", f"Failed to invoke Hermes ({exc}).", preview)
         if proc.returncode != 0:
             msg = clean_cli_message(proc.stdout, proc.stderr, fallback=f"exit code {proc.returncode}")
-            return CaptureResult(
-                ok=False,
-                outcome="unknown",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=f"{msg} Refresh to check the result before retrying.",
-                preview=preview,
-            )
+            return refused("unknown", f"{msg} Refresh to check the result before retrying.", preview)
         try:
             payload = parse_json_stdout(proc.stdout)
         except json.JSONDecodeError:
-            return CaptureResult(
-                ok=False,
-                outcome="unknown",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Hermes returned invalid JSON for triage capture.",
-                preview=preview,
-            )
+            return refused("unknown", "Hermes returned invalid JSON for triage capture.", preview)
         if not isinstance(payload, Mapping):
-            return CaptureResult(
-                ok=False,
-                outcome="unknown",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Hermes returned malformed JSON for triage capture.",
-                preview=preview,
-            )
+            return refused("unknown", "Hermes returned malformed JSON for triage capture.", preview)
         tid = str(payload.get("id") or "")
         status = str(payload.get("status") or "")
         assignee = str(payload.get("assignee") or "")
