@@ -9,7 +9,7 @@ import json
 import unittest
 from unittest import mock
 
-from test_dag_tool import PARENT, call, child_started, choose, handoff, homes, node, slots_table
+from test_dag_tool import PARENT, call, child_ended, child_started, choose, handoff, homes, node, slots_table
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners
 from omh.plugin_bundle.omh import dag_run
 from omh.plugin_bundle.omh.tools import dag_tool
@@ -117,9 +117,11 @@ class ConfiguredOwnerTests(unittest.TestCase):
             call(action="define", run="feat", nodes=[node("api", scope=("api.py",)),
                                                       node("verify", role="verify", depends_on=("api",))])
             child_started(home, "feat", "api")
+            child_ended(home, "api")
             handoff(home, "feat", "api")
             call(action="settle", run="feat", node="api", outcome="accepted")
             child_started(home, "feat", "verify")
+            child_ended(home, "verify")
             call(action="settle", run="feat", node="verify", outcome="failed", reason="2 tests red")
             repaired = call(action="repair", run="feat", node="verify",
                             nodes=[owned("fix", "devin", scope=("a.py",), depends_on=("api",))])

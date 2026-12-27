@@ -91,9 +91,10 @@ def child_ended(home, node_id: str, *, now: float | None = None) -> None:
     stop(home, f"child-{node_id}", now=time.time() if now is None else now)
 
 
-# What Hermes answers a `delegate_task(action='stop')`: it interrupts the child, or it does not run it.
+# What Hermes answers a `delegate_task(action='stop')`: it interrupts the child, does not run it, or cannot tell.
 STOPPING = {"action": "stop", "status": "interrupt_requested"}
 NOT_LIVE = {"error": "No live subagent in this conversation's spawn tree. It may have already finished."}
+NOT_CONFIRMED = {"error": "Could not confirm Stop in the session store. The child may still run."}
 
 
 def ask_stop(home, subagent_id: str, answer: dict, *, session: str = PARENT, now: float | None = None) -> bool:
@@ -2929,6 +2930,27 @@ class AutoResumeTests(unittest.TestCase):
         self.assertIn("do not dispatch it again", ready["say"])
         self.assertEqual(refused["status"], "refused")
         self.assertEqual(refused["reason"], "child_resume_pending")
+
+    def test_a_child_hermes_will_resume_can_be_given_up_once_it_was_asked_to_stop(self) -> None:
+        """The promise can outlive the stop: Hermes had claimed the resume, or could not reach its store. Mutation:
+        keep no ask for a child that already has an end: every settle is refused, and asks for the same stop again."""
+        moment = time.time()
+        for answer in (NOT_LIVE, NOT_CONFIRMED):
+            for outcome in ("failed", "blocked"):
+                with self.subTest(answer=answer, outcome=outcome), homes() as home:
+                    self.out(home, moment, probes=hermes_process(1000))
+                    stop(home, "child-api", "error", now=moment + 30)
+                    resumable_table(home, [("sa-api", "claimed", promised(auto_attempts=1))])
+                    handoff(home, "feat", "api", "half of it")
+                    with patch.object(dag_tool.time, "time", return_value=moment + 60), \
+                            patch_modules(hermes_process(1000)):
+                        before = call(action="settle", run="feat", node="api", outcome=outcome, reason="limit")
+                        ask_stop(home, "sa-api", answer, now=moment + 50)
+                        refused = call(action="settle", run="feat", node="api", outcome="accepted")
+                        given_up = call(action="settle", run="feat", node="api", outcome=outcome, reason="limit")
+                    for reply in (before, refused):
+                        self.assertEqual((reply["status"], reply.get("reason")), ("refused", "child_resume_pending"), reply)
+                    self.assertEqual(given_up["status"], "ok", given_up)
 
     def test_a_restart_ended_child_hermes_will_resume_is_not_lost_or_offered_again(self) -> None:
         moment = time.time()

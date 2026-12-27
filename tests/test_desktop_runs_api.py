@@ -27,7 +27,7 @@ from omh.plugin_bundle.omh.delegation_ledger import ledger_key  # noqa: E402
 from omh.plugin_bundle.omh.handoff_text import HANDOFF_BYTES, inert_links  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.tui import dag_evidence  # noqa: E402
-from test_dag_tool import call, child_started, handoff, node, slots_table  # noqa: E402
+from test_dag_tool import call, child_ended, child_started, handoff, node, slots_table  # noqa: E402
 
 BUNDLE = bundle_dir()
 OTHER = "20261020_150000_other"
@@ -151,6 +151,7 @@ class RunDetailTests(unittest.TestCase):
                 node("v", depends_on=("b", "c"), role="verify")])
             route(home, "quick", "gpt-x", "high", written_at=now)
             child_started(home, "feat", "c", now=now)
+            child_ended(home, "c", now=now)
             handoff(home, "feat", "c", "Done. [the PR](https://github.com/acme/app/pull/43) and "
                                        "[docs](https://docs.example/page) \x1b[31mred\x1b[0m ‮evil")
             call(action="settle", run="feat", node="c", outcome="accepted",

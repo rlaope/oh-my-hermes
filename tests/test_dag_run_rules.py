@@ -769,6 +769,14 @@ class AttemptReportTests(unittest.TestCase):
         self.assertEqual(page["nodes"][0]["handoff"]["text"], "second words")
         self.assertEqual(pane.handoff, "second words")
 
+    def test_a_damaged_report_number_reads_as_the_first_ones_file(self) -> None:
+        for number in (None, False, True, 0, -2, 2.0, "2", [2]):
+            with self.subTest(number=number):
+                self.assertEqual(dag_run.report_name({"id": "api", "attempts": [{"report": number}]}), "api.md")
+        for attempts in (None, [], ["x"], {"report": 2}):
+            with self.subTest(attempts=attempts):
+                self.assertEqual(dag_run.report_name({"id": "api", "attempts": attempts}), "api.md")
+
     def test_a_stored_attempt_without_a_report_number_keeps_the_first_ones_file(self) -> None:
         """A run of the release before: its second attempt is out, and its child was told `<node>.md`."""
         with homes() as home:

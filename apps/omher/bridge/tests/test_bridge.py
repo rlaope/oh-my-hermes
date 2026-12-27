@@ -4226,9 +4226,10 @@ class Runs(unittest.TestCase):
             self.assertEqual("criteria" in run["nodes"][0]["attempts"][0], counts, (node_id, label, role))
 
     def test_a_node_shows_the_report_of_its_newest_attempt(self):
-        # an attempt stored before each had its own file has no `report` number and keeps `<node>.md`
-        for fields, name, text in (({"report": 2}, "verify.2.md", "second"), ({}, "verify.md", "first")):
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
+        # an attempt stored before each had its own file has no `report` number and keeps `<node>.md`, as a damaged one
+        for fields, name, text in (({"report": 2}, "verify.2.md", "second"), ({}, "verify.md", "first"),
+                                   *(({"report": bad}, "verify.md", "first") for bad in (False, True, "2", 0, 2.0))):
+            with self.subTest(**fields), tempfile.TemporaryDirectory() as d:
                 prof, dag = _runs_profile(Path(d), ["20261028_093610_1b12a114"])
                 path = dag / SMALL / "route-hint-dedup.json"
                 record = json.loads(path.read_text(encoding="utf-8"))

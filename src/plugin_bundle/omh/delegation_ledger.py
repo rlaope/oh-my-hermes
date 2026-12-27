@@ -20,7 +20,7 @@ writes what they say, metadata only, into one record per conversation
   run) lists results by task index only; its children are the ones that
   call started, in the order Hermes built them.
   A call that stops a child is kept as the ask, and as the child's end when
-  the process it ran in answers that it is not running.
+  its own parent is told, in the process it ran in, that it is not running.
 * `subagent_stop`: the child's own status and duration.
 
 A second `subagent_start` naming a child already held, with the same session,
@@ -854,9 +854,9 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
     omh_home, hermes_home = homes
     root = root_session(session, hermes_home)
     args = kwargs.get("args", kwargs.get("tool_input"))
-    # Hermes looks only among the caller's own children, so a helper's call says nothing about its siblings.
-    if isinstance(args, dict) and str(args.get("action")).strip().lower() == "stop" and session == root:
-        target, here = _text(args.get("subagent_id")), this_process() or {}
+    if isinstance(args, dict) and str(args.get("action")).strip().lower() == "stop":
+        segments = _kanban_board_reader.conversation_session_ids
+        target, here, asker = _text(args.get("subagent_id")), this_process() or {}, {session, *segments(hermes_home, session)}
         over = payload.get("status") == "dismissed" or "No live subagent" in str(payload.get("error"))
 
         def ask(record: dict[str, Any]) -> bool:
@@ -864,14 +864,16 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
             if child is None:
                 return False
             child["stop_asked_at"] = moment
-            # Only the process a child ran in can say it is over: another one never knew it.
+            # An end only for the child's own parent in the process it ran in: Hermes says the same of a working child
+            # to a sibling, and to another process.
             ran_in = child.get("host") or here
-            if over and "stop" not in child and all(ran_in.get(key) == here.get(key) for key in ("pid", "machine")):
+            if (over and "stop" not in child and child["parent_session_id"] in asker
+                    and all(ran_in.get(key) == here.get(key) for key in ("pid", "machine"))):
                 child["stop"] = {"status": NOT_RUNNING, "observed_at": moment, "duration_ms": None}
             return True
 
-        owners = {root, *_kanban_board_reader.conversation_session_ids(hermes_home, session)}
-        return any([_update(omh_home, owner, ask, now=moment) for owner in sorted(owners)])
+        return any([_update(omh_home, owner, ask, now=moment)
+                    for owner in sorted({root, *segments(hermes_home, root)})])
     call_id = _text(kwargs.get("tool_call_id"))
     turn = _text(kwargs.get("turn_id"))
     if payload.get("status") == "dispatched" and isinstance(payload.get("subagent_ids"), list):

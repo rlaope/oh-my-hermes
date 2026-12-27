@@ -374,6 +374,7 @@ class TogetherTest(_Routes):
         self.assertFalse([item for item in result["lint"] if item.startswith("joined_batch_split")])
         for name in "ab":
             start(self.home, f"child-{name}", f"sa-{name}", f"Node {name} [dag:feat/{name}]", now=time.time())
+            dag_tests.child_ended(self.home, name)
             dag_tests.handoff(self.home, "feat", name)
         self.assertEqual(dag_tests.call(action="settle", run="feat", node="a", outcome="accepted")["calls"], [])
         after = dag_tests.call(action="settle", run="feat", node="b", outcome="accepted")
@@ -395,6 +396,7 @@ class TogetherTest(_Routes):
         self.assertEqual(result["calls"][0]["route"]["tool"], "omh_delegate_route")
         route(self.home, "quick", LUNA, "low", written_at=time.time())
         dag_tests.child_started(self.home, "feat", "b")
+        dag_tests.child_ended(self.home, "b")
         dag_tests.call(action="settle", run="feat", node="b", outcome="failed", provider_error=True)
         self.assertEqual(self.recorded(), [LUNA])
         attempts = {node["id"]: node["attempts"] for node in dag_run.read_run(dag_run.record_path(self.home.omh, PARENT, "feat"))["nodes"]}

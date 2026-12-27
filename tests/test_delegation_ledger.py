@@ -31,7 +31,7 @@ from omh.plugin_bundle.omh.delegation_ledger import (  # noqa: E402
 )
 
 from test_card_review import GPT, OPUS, REVIEW, _Card  # noqa: E402
-from test_dag_tool import NOT_LIVE, STOPPING, ask_stop  # noqa: E402
+from test_dag_tool import NOT_CONFIRMED, NOT_LIVE, STOPPING, ask_stop  # noqa: E402
 
 NOW = 1_800_000_000.0
 GOALS = ("Refresh HUD docs for the graph flag", "Polish HUD CLI output", "TASK: Update HUD tests\nVERIFY: ...")
@@ -169,7 +169,7 @@ class StopAnswerTests(unittest.TestCase):
     def test_a_stop_answered_with_no_live_subagent_ends_the_child(self) -> None:
         for answer, over in ((NOT_LIVE, True), ({"action": "stop", "status": "dismissed"}, True), (STOPPING, False),
                              ({"action": "stop", "status": "stop_recorded"}, False),
-                             ({"error": "Could not confirm Stop in the session store. The child may still run."}, False)):
+                             (NOT_CONFIRMED, False)):
             with self.subTest(answer=answer), homes() as home:
                 start(home, "child-a", "sa-0-aaaa", "goal", now=NOW)
                 self.assertTrue(ask_stop(home, "sa-0-aaaa", answer, now=NOW + 5))
@@ -191,17 +191,20 @@ class StopAnswerTests(unittest.TestCase):
                 self.assertEqual((child["stop_asked_at"], child["host"]), (NOW + 5, there))
                 self.assertNotIn("stop", child)
 
-    def test_a_helpers_call_says_nothing_about_its_siblings(self) -> None:
-        """Hermes answers `No live subagent` for a child that is not the caller's own."""
-        with homes() as home:
-            home.session(PARENT, "claude-opus-5-5")
-            home.session("child-b", "glm-5.3-flash", parent=PARENT)
-            start(home, "child-a", "sa-0-aaaa", "goal", now=NOW)
-            start(home, "child-b", "sa-1-bbbb", "goal", now=NOW)
-            ask_stop(home, "sa-0-aaaa", NOT_LIVE, session="child-b", now=NOW + 5)
-            child = self._child(home)
-        self.assertNotIn("stop", child)
-        self.assertNotIn("stop_asked_at", child)
+    def test_only_the_childs_own_parent_is_told_its_end(self) -> None:
+        """Hermes says `No live subagent` to a sibling about a child that works. Mutation: take that as its end."""
+        later = "20261020_160000_later"
+        for asker, over in ((PARENT, True), (later, True), ("child-b", False)):
+            with self.subTest(asker=asker), homes() as home:
+                home.session(PARENT, "claude-opus-5-5")
+                home.session("child-b", "glm-5.3-flash", parent=PARENT)
+                start(home, "child-a", "sa-0-aaaa", "goal", now=NOW)
+                start(home, "child-b", "sa-1-bbbb", "goal", now=NOW)
+                if asker == later:
+                    home.rotate(PARENT, later, at=NOW + 1)
+                self.assertTrue(ask_stop(home, "sa-0-aaaa", NOT_LIVE, session=asker, now=NOW + 5))
+                child = self._child(home)
+                self.assertEqual((child["stop_asked_at"], "stop" in child), (NOW + 5, over))
 
     def test_a_resume_clears_the_ask_and_the_end(self) -> None:
         with homes() as home:
