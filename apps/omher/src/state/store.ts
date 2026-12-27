@@ -797,8 +797,9 @@ export interface Chat {
   pendingTurn?: string | null;
   /** The bridge dropped: the chat is re-read (chat.open) before anything held goes out. */
   stale?: boolean;
-  /** When a restored checkpoint took messages out of the history (ms), until a read started after it said which. */
-  restoredAt?: number;
+  /** A restored checkpoint took messages out of the history: when (ms), and the last row this chat showed then. Until a
+   *  read that started after it said which. */
+  restored?: { at: number; last: string };
   /** The held row being steered right now: nothing goes out until Hermes answers. */
   steering?: string | null;
   /** Rows steered into the running turn that it has not read yet (no tool step ended and no message came since):
@@ -1792,6 +1793,11 @@ function resumedAnswer(chat: Chat, turn: Turn | UnobservedEnd, messages: Msg[]):
   return crossed || id === turn.answerId ? updated : patchTurnById(updated, turn.id, (t) => ({ ...t, answerId: id }));
 }
 
+/** A message of the person's that Hermes does not have: held for later, or refused. */
+const neverSent = (i: ChatItem) => i.kind === "user" && !!(i.held || i.error);
+/** The id of the last row that Hermes may have, among the ones `of` says. */
+const lastRow = (items: ChatItem[], of: (i: ChatItem) => boolean = () => true) => items.filter((i) => !neverSent(i) && of(i)).slice(-1)[0]?.id;
+
 function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: string, since = Infinity, botChat = true): Chat {
   // rows that are no message (rule 59: a teammate card, its reply line, a teammate's message, a finished process)
   // take their place among the messages and nothing else below reads them
@@ -1848,14 +1854,19 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   const removed = new Set(chat.items.flatMap((i) => i.kind === "assistant" && i.workLog && !byId.has(i.id) ? [i.id] : []));
   const removedTurns = new Set(removed.size ? chat.items.flatMap((i) =>
     i.kind === "activity" && i.turn.outcome === "done" && i.turn.answerId && removed.has(i.turn.answerId) ? [i.id] : []) : []);
-  // the first read after a restored checkpoint: the history ends earlier than this chat, and what the app holds after
-  // its last row was taken out. Not what the person wrote and Hermes never had, or sent since.
+  // the first read after a restored checkpoint: between the history's last row and the last one shown at the restore, a
+  // message of the person and all after it were taken out. What stands before that message (a card under the answer that
+  // stays) stays, and so does what the person wrote and Hermes never had. By place, not time: the clocks may differ.
   const takenOut = new Set<string>();
-  if (chat.restoredAt !== undefined && since >= chat.restoredAt) {
-    for (let at = chat.items.length - 1; at >= 0; at--) {
+  const counts = !!chat.restored && since >= chat.restored.at;
+  if (counts) {
+    const after: string[] = [];
+    for (let at = chat.items.findIndex((i) => i.id === chat.restored?.last); at >= 0; at--) {
       const i = chat.items[at];
       if ((i.kind === "user" ? sends.get(i) : byId.get(i.id)) || streamed.has(i.id)) break;
-      if (i.ts * 1000 < chat.restoredAt && !(i.kind === "user" && (i.held || i.error))) takenOut.add(i.id);
+      if (neverSent(i)) continue;
+      after.push(i.id);
+      if (i.kind === "user") for (const id of after.splice(0)) takenOut.add(id);
     }
   }
   const keep = chat.items.filter((i) => {
@@ -1906,10 +1917,17 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   // A read started before the picker heard a decision may still report the previous route.
   const sameSession = !chat.sessionId || chat.sessionId === res.session_id;
   const staleRoute = sameSession && (chat.modelDecidedAt ?? -Infinity) >= since;
+  const items = foldQuietWakes(mergeByTs(serverAll, keep));
+  // a read that was out at the restore may give the rows shown then their saved ids: the last one is noted again
+  let restored = counts ? undefined : chat.restored;
+  if (restored) {
+    const shown = new Set([...chat.items.slice(0, chat.items.findIndex((i) => i.id === chat.restored?.last) + 1), ...serverAll].map((i) => i.id));
+    restored = { at: restored.at, last: lastRow(items, (i) => shown.has(i.id)) ?? restored.last };
+  }
   let next: Chat = {
-    ...withItems(chat, foldQuietWakes(mergeByTs(serverAll, keep))),
+    ...withItems(chat, items),
     unobservedEnd: chat.unobservedEnd && chat.unobservedEnd.at >= since ? chat.unobservedEnd : undefined,
-    restoredAt: since >= (chat.restoredAt ?? 0) ? undefined : chat.restoredAt,
+    restored,
     ...(chat.lastTurn && (removedTurns.has(chat.lastTurn.id) || takenOut.has(chat.lastTurn.id)) ? { lastTurn: null, lastDone: undefined } : {}),
     modelRestore: sameSession && (staleRoute || chat.modelDecision?.status === "deferred") ? chat.modelRestore : undefined,
     modelDecision: sameSession ? chat.modelDecision : undefined,
@@ -3197,7 +3215,10 @@ function reduceAction(state: AppState, a: Action): AppState {
         ? { ...state, unread: { ...state.unread, [a.bot]: (state.unread[a.bot] ?? 0) + a.count } }
         : state;
     case "chat.restored":
-      return touchChat(state, a.bot, (c) => ({ ...c, restoredAt: a.now }));
+      return touchChat(state, a.bot, (c) => {
+        const last = lastRow(c.items);
+        return last ? { ...c, restored: { at: a.now, last } } : c;
+      });
     case "chat.opened":
       return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot)), openError: null }));
     case "persistent.submit":

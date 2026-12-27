@@ -64,6 +64,9 @@ async function started() {
     reads,
     texts,
     emit: (ev: object) => emit(ev as BridgeEvent),
+    /** Puts a "moved to a thread" card under the answer `message`. */
+    card: (key: string, message: string, id: string) =>
+      store.dispatch({ type: "thread.note", bot: key, message, item: { kind: "threadLink", id, ts: Date.now() / 1000, bot: "kami", thread: "t-9", title: id } }),
     /** Holds the answer of the next read until the returned function is called. */
     holdRead: () => {
       let go!: () => void;
@@ -116,6 +119,55 @@ describe("a restored checkpoint", () => {
       expect(t.chat(key).items.some((i) => i.kind === "activity")).toBe(false);
       expect(t.chat(key).lastTurn).toBeNull();
     }
+  });
+
+  it("a card under the answer that stays is kept, one under the removed answer goes", async () => {
+    for (const [key, session] of [["kami", undefined], ["fold:kami:t-1", "t-1"]] as const) {
+      const t = await started();
+      if (session) await t.a.openThread("kami", session);
+      t.card(key, "2", "kept");
+      t.card(key, "4", "gone");
+      expect(t.chat(key).items.map((i) => i.id)).toEqual(["1", "2", "kept", "3", "4", "gone"]);
+      await t.a.rollbackRestore("kami", "abc", session ? { session } : undefined);
+      await tick();
+      expect(t.chat(key).items.map((i) => i.id)).toEqual(["1", "2", "kept"]);
+    }
+  });
+
+  it("a server whose clock is ahead: the removed question and its answer both go, a message sent since stays", async () => {
+    const t = await started();
+    const ahead = Date.now() / 1000 + 30;
+    t.history("main", [...TURNS.slice(0, 2), { ...TURNS[2], ts: ahead - 31 }, { ...TURNS[3], ts: ahead }]);
+    t.emit({ event: "bot.restarted", bot: "kami", ok: true }); // the chat is read again
+    await tick();
+    expect(t.texts("kami")).toHaveLength(4);
+    const go = t.holdRead();
+    await t.a.rollbackRestore("kami", "abc");
+    void t.a.send("try it another way");
+    await tick();
+    go();
+    await tick();
+    expect(t.texts("kami")).toEqual(["first ask", "first answer", "try it another way"]);
+  });
+
+  it("a read that was already out and turns a sent message into its saved row: that turn still goes", async () => {
+    const t = await started();
+    t.history("main", TURNS.slice(0, 2));
+    await t.a.send("third ask");
+    t.emit({ event: "turn.start", bot: "kami" });
+    t.emit({ event: "message", bot: "kami", id: "6", text: "third answer" });
+    t.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await tick();
+    const at = Date.now() / 1000;
+    t.history("main", [...TURNS.slice(0, 2), { id: "5", role: "user", text: "third ask", ts: at }, { id: "6b", role: "assistant", text: "third answer", ts: at }]);
+    const go = t.holdRead();
+    t.emit({ event: "bot.restarted", bot: "kami", ok: true });
+    await tick();
+    await t.a.rollbackRestore("kami", "abc");
+    go();
+    await tick();
+    await tick();
+    expect(t.texts("kami")).toEqual(["first ask", "first answer"]);
   });
 
   it("a read that was already out brings the old history: the chat is read once more", async () => {
