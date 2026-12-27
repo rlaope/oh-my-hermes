@@ -178,3 +178,17 @@ def route(homes: Homes, category: str, model: str, effort: str, *, written_at: f
          "provider": "anthropic", "reasoning_effort": effort, "from_alias": "", "session_id": session},
         homes.omh,
     )
+
+
+def continued_before_the_update(home, owner: str = PARENT, **first: object) -> None:
+    """The children a call continued, as the hooks up to 7.0.0 leave them: with what the call before said (``first``)."""
+    from omh.plugin_bundle.omh.delegation_ledger import ledger_path
+
+    path = ledger_path(home.omh, owner)
+    record = json.loads(path.read_text(encoding="utf-8"))
+    for child in record["children"]:
+        if "resumed_at" in child:
+            for key in ("place", "delegation_id", "task_index", "exit"):
+                child.pop(key, None)
+            child.update({"call_id": "call-1", "task_index": 0, **first})
+    path.write_text(json.dumps(record), encoding="utf-8")

@@ -21,7 +21,7 @@ from _local_package import load_local_package
 load_local_package()
 
 import test_dag_tool as dag_tests  # noqa: E402  (helpers only)
-from _delegation_state import PARENT, homes, start  # noqa: E402
+from _delegation_state import PARENT, continued_before_the_update, homes, start  # noqa: E402
 from _module_patch import patch_modules  # noqa: E402
 
 from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop  # noqa: E402
@@ -162,6 +162,19 @@ class ReviewLineTest(_Card):
     def test_a_failed_review_counts_as_writing(self) -> None:
         self.child("failed", GPT, goal=REVIEW, status="failed")
         self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · no clean review · not independent")
+
+    def test_a_review_continued_before_the_update_is_clean_only_when_no_run_of_it_failed(self) -> None:
+        """Up to 7.0.0 the late success of the run before was kept as its end. Mutation: ask that end alone."""
+        for last in ("completed", "error"):
+            with self.subTest(last=last):
+                self.child("review", GEMINI, goal=REVIEW, status="")
+                now = time.time()
+                start(self.home, "review", "sa-review", REVIEW, turn="turn-9", now=now)
+                self.stopped("review", last)
+                continued_before_the_update(self.home, delegation_id="deleg-1", stop={
+                    "status": "completed", "observed_at": now, "duration_ms": 10})
+                (self.assertIndependent if last == "completed" else self.assertNotIndependent)()
+                self.home.execute("DELETE FROM sessions WHERE id = 'review'")
 
     def test_a_review_that_ran_out_of_steps_is_no_clean_review(self) -> None:
         """Mutation: ask only for the word Hermes ended it with, which is "completed" for these too."""
