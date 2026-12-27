@@ -294,6 +294,26 @@ describe("the installed server (SWN-4, SWN-11)", () => {
     expect(await until(() => out.includes(`listening on 127.0.0.1:${port}`) || exited !== null, 10000), out).toBe(true);
     expect(exited, out).toBeNull();
     expect((await get(`http://127.0.0.1:${port}/`)).body).toContain("<title>omher</title>");
+    expect(out).toContain("Cloudflare Access check is OFF (OMHER_ACCESS=off): everyone who can open this address can use the bots");
+  }, 20000);
+
+  it("says nothing of an open address when Access is checked, and lets nobody in without it", async () => {
+    const remote = copyRemote(scratch("omher-access-"));
+    const port = await freePort();
+    const env = {
+      PATH: process.env.PATH, OMHER_ACCESS_TEAM: "team.cloudflareaccess.com", OMHER_ACCESS_AUD: "a".repeat(64), OMHER_WEB_PORT: String(port), OMHER_DIST: distDir(),
+      OMHER_STATE_DIR: scratch("omher-state-"), OMHER_WEB_ORIGIN: ORIGIN, OMHER_PHONE_TOKEN: PHONE, OMHER_HOST_TOKEN: HOST,
+    };
+    const child = spawn(process.execPath, [path.join(remote, "server.mjs")], { env, stdio: ["ignore", "pipe", "pipe"] });
+    cleanup.push(() => { child.kill(); });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    expect(await until(() => out.includes(`listening on 127.0.0.1:${port}`), 10000), out).toBe(true);
+    expect(out).not.toMatch(/everyone who can open|check is OFF/);
+    const page = await get(`http://127.0.0.1:${port}/`);
+    expect(page.status).toBe(403);
+    expect(page.body).not.toContain(PHONE);
   }, 20000);
 
   it("will not start with an origin a browser's Origin header can never equal", async () => {

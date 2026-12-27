@@ -133,6 +133,11 @@ omher includes an opt-in Remote Web Mode (`apps/omher/remote/server.mjs` and `re
 omher instance from a phone or tablet browser and install it as a standalone `omher` PWA (over a tunnel such as
 Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
 
+> **Without Cloudflare Access there is no sign-in.** With `OMHER_ACCESS=off`, which Tailscale needs today, the web server
+> gives the page and its token to everyone who can open the address. They can read the chats, talk to the bots and approve
+> what a bot asks to run on your computer. So use Tailscale Serve only in a Tailscale network that is yours alone, share
+> this computer with nobody there, and never turn on Tailscale Funnel, which puts the address on the public internet.
+
 - **Coexist or headless host**: launch the desktop app with `OMHER_REMOTE_RELAY` (and `OMHER_REMOTE_COEXIST=1` to keep
   the desktop window open alongside a hidden `"remote-host"` webview). Phone clients authenticate via a bearer token or
   Cloudflare Access JWT; per-request CSP nonces guard the injected bootstrap, and `window.__OMHER_PHONE_TOKEN__` is
