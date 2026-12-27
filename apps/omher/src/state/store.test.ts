@@ -1072,6 +1072,22 @@ describe("store", () => {
     setDraft("kami", "");
   });
 
+  it("reloadBots: an empty list for a moment leaves the open chat where it is", async () => {
+    const f = fakeBridge();
+    let empty = false;
+    const request = f.bridge.request.bind(f.bridge);
+    f.bridge.request = (async (op: string, p: never) => (op === "bots.list" && empty ? { bots: [] } : request(op as never, p))) as never;
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    await store.actions.selectBot("friren");
+    empty = true;
+    await store.actions.reloadBots();
+    expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
+    empty = false;
+    await store.actions.reloadBots();
+    expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
+  });
+
   it("roster: bots hidden before the roster never enter it", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0, hiddenBots: () => ["kami"] });
