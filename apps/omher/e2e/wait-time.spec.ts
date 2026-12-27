@@ -1,0 +1,100 @@
+// How long a bot's question waits (BOUNDARY rule 123): Settings › Bots › <bot> › Work shows the time Hermes uses and sets
+// one of four on a press (`clarify.limit_set`, Hermes' `config set`). An older `clarify.timeout` wins in Hermes: then the
+// row says so and offers no choice. Shots (mock data): OMHER_SHOTS=<dir>.
+import { expect, test, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const SHOTS = process.env.OMHER_SHOTS || "";
+
+async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
+  const reply = await request(op, params);
+  expect(reply.ok, JSON.stringify(reply)).toBe(true);
+  return reply.result;
+}
+/** One request to the mock bridge, answered or refused. */
+async function request(op: string, params: Record<string, unknown> = {}): Promise<any> {
+  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  const reply = await new Promise<any>((res) => {
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(String(m.data));
+      if (msg.id === "x1") res(msg);
+    };
+    ws.send(JSON.stringify({ id: "x1", op, ...params }));
+  });
+  ws.close();
+  return reply;
+}
+
+const sets = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.limit_set").map((c: any) => c.params);
+
+/** The bot's page in Settings, at the row. */
+async function row(page: Page, bot = "kami", look: { lang?: string; theme?: string } = {}) {
+  await page.addInitScript(([lang, theme]) => {
+    localStorage.setItem("omher.lang", lang);
+    localStorage.setItem("omher.theme", theme);
+  }, [look.lang ?? "en", look.theme ?? "dark"] as const);
+  await page.goto("/");
+  await page.getByTestId(`bot-${bot}`).click({ button: "right" });
+  await page.getByTestId("row-menu").getByRole("menuitem").filter({ hasText: /Edit bot|봇 편집|ボットを編集|编辑/ }).first().click();
+  const it = page.getByTestId("wait-time");
+  await it.scrollIntoViewIfNeeded();
+  return it;
+}
+
+test.beforeEach(async () => {
+  await mock("mock.reset");
+});
+
+test("the time Hermes uses is shown, and a press sets another one", async ({ page }) => {
+  const it = await row(page);
+  await expect(it.getByRole("radio")).toHaveText(["90 sec", "5 min", "15 min", "No limit"]);
+  await expect(it.getByRole("radio", { name: "90 sec" })).toBeChecked();
+  expect(await sets()).toEqual([]);
+  await it.getByRole("radio", { name: "15 min" }).click();
+  await expect(it.getByRole("radio", { name: "5 min", exact: true })).toBeDisabled(); // one change at a time
+  await expect(it.getByRole("radio", { name: "15 min" })).toBeChecked();
+  await it.getByRole("radio", { name: "No limit" }).click();
+  await expect(it.getByRole("radio", { name: "No limit" })).toBeChecked();
+  expect(await sets()).toEqual([{ bot: "kami", seconds: 900 }, { bot: "kami", seconds: 0 }]);
+});
+
+test("a time set in Hermes' config is named, and Hermes' refusal is shown with the time unchanged", async ({ page }) => {
+  await mock("mock.limit", { bot: "kami", seconds: 45, fail: "managed by your organization" });
+  const it = await row(page);
+  await expect(it).toContainText("Now: 45 sec, set in Hermes' config");
+  await expect(it.getByRole("radio", { checked: true })).toHaveCount(0);
+  await it.getByRole("radio", { name: "15 min" }).click();
+  await expect(it.getByTestId("wait-error")).toContainText("managed by your organization");
+  await expect(it.getByRole("radio", { checked: true })).toHaveCount(0);
+});
+
+test("an older clarify.timeout wins: the row says so and offers no choice, also when it was written meanwhile", async ({ page }) => {
+  const it = await row(page);
+  await mock("mock.limit", { bot: "kami", seconds: 120, old: true });
+  await it.getByRole("radio", { name: "15 min" }).click();
+  await expect(it.getByTestId("wait-old")).toContainText("clarify.timeout, is used instead: 2 min.");
+  await expect(it.getByTestId("wait-old")).toContainText("hermes -p kami config unset clarify.timeout");
+  await expect(it.getByRole("radio")).toHaveCount(0);
+  await expect(it.getByTestId("wait-error")).toHaveCount(0);
+});
+
+for (const lang of ["en", "ko", "ja", "zh"])
+  for (const theme of ["light", "dark"])
+    test(`the row fits, ${lang} ${theme}`, async ({ page }) => {
+      for (const old of [false, true]) {
+        await mock("mock.limit", { bot: "kami", seconds: old ? 120 : 300, old });
+        const it = await row(page, "kami", { lang, theme });
+        await expect(old ? it.getByTestId("wait-old") : it.getByRole("radio").first()).toBeVisible();
+        expect(await it.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+        if (SHOTS) {
+          mkdirSync(SHOTS, { recursive: true });
+          await it.screenshot({ path: join(SHOTS, `wait-${old ? "old-" : ""}${lang}-${theme}-mock.png`) });
+        }
+      }
+    });

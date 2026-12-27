@@ -43,6 +43,7 @@ const HERE: Key = "remote.notHere";
 const SCREEN: Key = "cu.offRemote";
 const VOICE: Key = "voice.offRemote";
 const BACKUP: Key = "backup.offRemote";
+const WAIT: Key = "wait.offRemote";
 const DELETE: Key = "del.offRemote";
 const ROUTES: Key = "wr.offRemote";
 
@@ -172,6 +173,9 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   // rule 71: a bot's backup model is in its own config, set on the computer it runs on
   "fallback.get": { send: "never", key: BACKUP, why: "a bot's backup model is set on the computer it runs on" },
   "fallback.set": { send: "never", key: BACKUP, why: "runs `hermes config set` on the computer the bot runs on" },
+  // rule 123: how long a bot's question waits is in its own config too
+  "clarify.limit": { send: "never", key: WAIT, why: "a bot's waiting time is set on the computer it runs on" },
+  "clarify.limit_set": { send: "never", key: WAIT, why: "runs `hermes config set` on the computer the bot runs on" },
   "models.options": ok("bot name only"),
   "bots.ready": ok("bot and provider ids"),
   "chat.set_model": ok("model, provider and level ids the server listed"),

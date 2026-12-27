@@ -2668,6 +2668,28 @@
       },
       "result": "{ status: \"queued\" | \"rejected\" | \"uncertain\" }"
     },
+    "clarify.limit": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "ClarifyLimit"
+    },
+    "clarify.limit_set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "seconds": {
+          "optional": false,
+          "type": "90 | 300 | 900 | 0"
+        }
+      },
+      "result": "ClarifyLimitSet"
+    },
     "clarify.respond": {
       "params": {
         "answer": {

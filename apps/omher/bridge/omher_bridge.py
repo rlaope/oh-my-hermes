@@ -586,7 +586,7 @@ GUARDED_READ_OPS = frozenset({
     "skills.detail", "links.places", "routines.list", "automations.list", "automations.proof", "runs.list",
     "runs.get", "runs.prs", "runs.cli", "runs.node_session", "tasks.linear", "thread.list", "thread.prs", "projects.list",
     "elsewhere.list", "inbox.list", "rooms.list", "rooms.state", "rooms.log", "panel.terminal", "panel.worktrees",
-    "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get",
+    "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get", "clarify.limit",
     "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
     "display.thumbnail", "memory.summary", "memory.list", "memory.lineage", "kanban.list", "kanban.show", "voice.info", "voice.live_status",
     "agents.catalog", "files.tree", "files.search", "files.read",
@@ -7689,9 +7689,9 @@ def run_hermes_profile_delete(hermes: str, name: str, home: Path, timeout: float
 def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int | None, str]:
     """Run one pinned Hermes argv and return (exit code, its output); the code is None for a run stopped at *timeout*
     (`_stop_run`), whose output so far is still returned. Only run_hermes_mcp, run_hermes_profile_create,
-    run_hermes_profile_delete, run_hermes_computer, run_hermes_machines, run_hermes_fallback, run_hermes_routes_get
-    and run_hermes_routes_set call it, each with its own checked argv (mcp_argv, profile_create_argv, profile_delete_argv, computer_argv,
-    machines_argv, fallback_argv, routes_get_argv, routes_set_argv). No shell, nothing on stdin (so Hermes asks nothing:
+    run_hermes_profile_delete, run_hermes_computer, run_hermes_machines, run_hermes_fallback, run_hermes_clarify_limit,
+    run_hermes_routes_get and run_hermes_routes_set call it, each with its own checked argv (mcp_argv, profile_create_argv, profile_delete_argv,
+    computer_argv, machines_argv, fallback_argv, clarify_limit_argv, routes_get_argv, routes_set_argv). No shell, nothing on stdin (so Hermes asks nothing:
     a value it needs is refused in its own words), the Hermes root as HERMES_HOME, none of the gateway's own markers
     and no TUI gateway address (so Hermes acts here, not through a gateway the address names), and UTF-8 output on
     every system. The output goes to a temporary file, not a pipe, so a helper Hermes left running (a browser it
@@ -18041,6 +18041,9 @@ PEER_REFUSED = {
     # rule 71: a bot's backup model is in its own config, set on the computer it runs on
     "fallback.get": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
     "fallback.set": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
+    # rule 123: how long a bot's question waits is in its own config too
+    "clarify.limit": "A bot's waiting time is set on the computer it runs on; {label}'s bots run on another one.",
+    "clarify.limit_set": "A bot's waiting time is set on the computer it runs on; {label}'s bots run on another one.",
     # rule 73: a bot's credential pool is read by that computer's Hermes
     "accounts.pool": "A bot's subscriptions are read on the computer it runs on; {label}'s bots run on another one.",
     # rule 74: a bot's Kanban board is read and written by the Hermes on the computer it runs on
@@ -19835,21 +19838,50 @@ def asks_secret(question: str) -> bool:
                 or re.search("|".join(SECRET_NAMES), question, re.ASCII))
 
 
+CLARIFY_LIMITS = (90, 300, 900, 0)  # the waiting times omher sets, in seconds; 0: no limit
+CLARIFY_LIMIT_KEY = "agent.clarify_timeout"
+CLARIFY_LIMIT_TIMEOUT = 60.0        # seconds `hermes config set` may take
+
+
+def clarify_limit_argv(hermes: str, bot: str, seconds: int) -> list[str]:
+    """`hermes -p <bot> config set agent.clarify_timeout <seconds>` as a fixed argv: the key is the bridge's own, the
+    number one of CLARIFY_LIMITS."""
+    if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
+        raise ValueError(f"not a profile id: {bot!r}")
+    if type(seconds) is not int or seconds not in CLARIFY_LIMITS:
+        raise ValueError("not a waiting time omher sets")
+    return [hermes, "-p", bot, "config", "set", CLARIFY_LIMIT_KEY, str(seconds)]
+
+
+def run_hermes_clarify_limit(hermes: str, bot: str, seconds: int, home: Path, timeout: float) -> tuple[int | None, str]:
+    """Rule 123: one `hermes -p <bot> config set agent.clarify_timeout <seconds>` (clarify_limit_argv) through `_run_hermes_argv`."""
+    return _run_hermes_argv(clarify_limit_argv(hermes, bot, seconds), home, timeout)
+
+
 def clarify_limit(profile_dir: Path) -> float | None:
-    """Seconds Hermes waits for an answer in this bot (its ``resolve_clarify_timeout``: a set ``clarify.timeout`` wins
-    over ``agent.clarify_timeout``, 90 by default). None: no limit, or a config that does not parse."""
+    """Seconds Hermes waits for an answer in this bot. None: no limit, or a config that does not parse."""
+    read = clarify_limit_read(profile_dir)
+    return float(read["seconds"]) if read and read["seconds"] else None
+
+
+def clarify_limit_read(profile_dir: Path) -> dict | None:
+    """`seconds` Hermes waits for an answer in this bot (its ``resolve_clarify_timeout``: a set ``clarify.timeout`` wins
+    over ``agent.clarify_timeout``, 90 by default), 0 for no limit, and `old`: whether that older key is the one that
+    counts. None: a config that does not parse."""
     cfg = _routes_config(profile_dir)
     if cfg is None:
         return None
     old, agent = cfg.get("clarify"), cfg.get("agent")
     raw = old.get("timeout") if isinstance(old, dict) else None
-    if raw is None:
+    wins = raw is not None
+    if not wins:
         raw = agent.get("clarify_timeout", 90) if isinstance(agent, dict) else 90
     try:
-        limit = float(int(raw))
+        limit = int(raw)
+        float(limit)
     except (TypeError, ValueError, OverflowError):
-        limit = 90.0
-    return limit if limit > 0 else None
+        limit = 90
+    return {"seconds": max(0, limit), "old": wins}
 
 
 class Interview:
@@ -20542,6 +20574,7 @@ class Bridge:
             "cloud.start": self.op_cloud_start, "cloud.connect": self.op_cloud_connect,
             "acp.registry": self.op_acp_registry, "acp.icon": self.op_acp_icon,
             "fallback.get": self.op_fallback_get, "fallback.set": self.op_fallback_set,
+            "clarify.limit": self.op_clarify_limit, "clarify.limit_set": self.op_clarify_limit_set,
             "kanban.list": self.op_kanban_list, "kanban.show": self.op_kanban_show,
             "kanban.comment": self.op_kanban_comment, "kanban.unblock": self.op_kanban_unblock,
             "bots.restart": self.op_bots_restart, "bots.restart_scope": self.op_bots_restart_scope,
@@ -20568,6 +20601,7 @@ class Bridge:
         self._connections_busy: dict[tuple[str, str], asyncio.Task] = {}
         self._connections_next: dict[tuple[str, str], asyncio.Task] = {}  # the read a `fresh` ask waits for meanwhile
         self._connections_slots = asyncio.Semaphore(CONNECTIONS_SLOTS)
+        self._limit_busy: set[str] = set()      # bots whose `hermes config set agent.clarify_timeout` (rule 123) runs now
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
         self._models_inflight: dict[str, asyncio.Future] = {}  # bot -> in-flight models.options future (coalesces concurrent picker opens)
@@ -28933,6 +28967,54 @@ class Bridge:
             line = f"Hermes did not finish in {int(FALLBACK_TIMEOUT)} seconds." + (f"\n{said}" if said else "")
         elif code == 0:
             line = f"Hermes finished, but {bot['display_name']}'s config.yaml reads another list."
+        else:
+            line = said or f"Hermes exited with code {code}."
+        return {"outcome": "failed", "line": line, **after}
+
+    # ------------------------------------------------------------ how long a question waits (BOUNDARY rule 123)
+
+    async def _clarify_limit_read(self, bot: dict) -> dict:
+        read = await asyncio.to_thread(clarify_limit_read, Path(bot["path"]))
+        if read is None:
+            raise BridgeError("unreadable", f"omher could not read {bot['display_name']}'s config.yaml, so it shows and "
+                                            "changes no waiting time")
+        return read
+
+    async def op_clarify_limit(self, p) -> dict:
+        return await self._clarify_limit_read(self._profile_bot(p))
+
+    async def op_clarify_limit_set(self, p) -> dict:
+        """Set how long a bot's question waits: `hermes -p <bot> config set agent.clarify_timeout <seconds>`, then the
+        time read back. The page sends the bot and one of CLARIFY_LIMITS. Nothing runs while the older
+        `clarify.timeout` counts, as the change would have no effect."""
+        bot = self._profile_bot(p)
+        name, seconds = bot["name"], p.get("seconds")
+        if type(seconds) is not int or seconds not in CLARIFY_LIMITS:
+            raise BridgeError("bad_request", "seconds is one of the waiting times omher offers")
+        if name in self._limit_busy:
+            raise BridgeError("busy", f"omher is still saving {bot['display_name']}'s waiting time")
+        self._limit_busy.add(name)
+        # shielded: when the page's request is dropped `hermes` runs on, and the bot stays taken until it ends
+        run = asyncio.ensure_future(self._clarify_limit_write(bot, seconds))
+        run.add_done_callback(lambda f: (self._limit_busy.discard(name), f.cancelled() or f.exception()))
+        return await asyncio.shield(run)
+
+    async def _clarify_limit_write(self, bot: dict, seconds: int) -> dict:
+        if (await self._clarify_limit_read(bot))["old"]:
+            raise BridgeError("older_key", f"clarify.timeout in {bot['display_name']}'s config.yaml wins over this setting")
+        hermes = hermes_path()
+        if not hermes:
+            raise BridgeError("no_hermes", "Hermes is not on this computer.")
+        code, output = await asyncio.to_thread(
+            run_hermes_clarify_limit, hermes, bot["name"], seconds, self.home, CLARIFY_LIMIT_TIMEOUT)
+        after = await self._clarify_limit_read(bot)
+        if code == 0 and after == {"seconds": seconds, "old": False}:
+            return {"outcome": "ok", **after}
+        said = hermes_said(output)
+        if code is None:
+            line = f"Hermes did not finish in {int(CLARIFY_LIMIT_TIMEOUT)} seconds." + (f"\n{said}" if said else "")
+        elif code == 0:
+            line = f"Hermes finished, but {bot['display_name']}'s config.yaml reads another time."
         else:
             line = said or f"Hermes exited with code {code}."
         return {"outcome": "failed", "line": line, **after}
