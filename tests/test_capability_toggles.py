@@ -36,6 +36,7 @@ from omh.capabilities.toggles import (
 )
 from omh.capabilities.families import capability_family_projection
 from omh.commands import capability_policy
+from omh.install.config_adapter import disabled_skills, read_config
 from omh.maintenance.auto_resume_state import read_auto_resume_mode, write_auto_resume_mode
 from omh.maintenance.update_check_state import read_update_check_policy, write_update_check_policy
 from omh.paths import resolve_paths
@@ -260,6 +261,28 @@ class SetupProfileWritersTests(_PathsMixin, unittest.TestCase):
                 status = capability_policy.cmd_capability_policy_disable(args)
             self.assertEqual(paths.hermes_config_path.read_text(encoding="utf-8"), "display:\n  skin: ares\n")
             self.assertEqual((status, said.getvalue()), (2, "held\n"))
+
+    def test_a_family_switched_both_ways_at_once_shows_what_the_profile_says(self) -> None:
+        """Mutation: decide that nothing changes before the profile is locked: the skills follow one command, the setting the other."""
+        switches = {
+            "disable": (capability_policy.cmd_capability_policy_disable, {"hide_in_hermes": True}),
+            "enable": (capability_policy.cmd_capability_policy_enable, {"unhide_in_hermes": True}),
+        }
+        for first, second in (("disable", "enable"), ("enable", "disable")):
+            with self.subTest(first=first), tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+                paths, ended = self._paths(Path(tmp)), []
+
+                def switch(name):
+                    command, sync = switches[name]
+                    ended.append(command(Namespace(omh_home=str(paths.omh_home), hermes_home=str(paths.hermes_home),
+                                                   family="retain_knowledge", **sync)))
+
+                switch(second)  # so the second command finds nothing to change
+                save_while_another_saves(lambda: switch(first), lambda: switch(second))
+                hidden = set(disabled_skills(read_config(paths.hermes_config_path)))
+                enabled = family_is_enabled(read_capability_policy(paths), "retain_knowledge")
+                self.assertEqual(ended, [0, 0, 0])
+                self.assertEqual("omh-wiki" in hidden, not enabled)
 
     def test_a_setup_rerun_keeps_a_memory_mode_chosen_meanwhile(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

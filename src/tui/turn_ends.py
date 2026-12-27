@@ -66,14 +66,19 @@ def _entries(record: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def read_turn_end(omh_home: Path, stored_id: str) -> str | None:
-    """How `stored_id`'s last turn ended (one of `TURN_ENDS`); None when no TUI of this home wrote it."""
+    """How `stored_id`'s last turn ended (one of `TURN_ENDS`); None when no TUI of this home wrote it.
+
+    A stop moves from its own file into the record, never back: looked for in that order, it is always found.
+    """
     if not stored_id:
         return None
-    record, error = read_json_object_result(turn_ends_path(omh_home))
     try:
-        if error is not None or _own_stops(omh_home, stored_id):
+        if _own_stops(omh_home, stored_id):
             return TURN_STOPPED
     except OSError:  # a folder that cannot be listed may hold one
+        return TURN_STOPPED
+    record, error = read_json_object_result(turn_ends_path(omh_home))
+    if error is not None:
         return TURN_STOPPED
     end = next((entry.get("end") for entry in reversed(_entries(record)) if entry["id"] == stored_id), None)
     return end if end in TURN_ENDS else None

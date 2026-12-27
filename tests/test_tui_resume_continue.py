@@ -32,6 +32,7 @@ from test_tui_modes import SID, RecordingClient, answer, make_app, notices, type
 from omh.plugin_bundle.omh.dag_open_run_nudge import RESUMABLE_REASONS, waiting_run
 from omh.system import local_store
 from omh.system.local_store import file_lock
+from omh.tui import turn_ends
 from omh.tui.app import (
     AUTO_CONTINUE_ESCAPED,
     AUTO_CONTINUE_HELD_NOTICE,
@@ -187,6 +188,29 @@ class LaunchResumeTests(Home):
             self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
         self.assertTrue(record_turn_end(self.home, STORED, TURN_OPEN, 3.0))
         self.assertEqual(read_turn_end(self.home, STORED), TURN_OPEN)
+
+    @requires_enforced_file_lock
+    def test_a_stop_that_moves_into_the_record_while_a_resume_looks_is_seen(self) -> None:
+        """Mutation: read the record before the stops beside it: the stop is in neither, and the session goes on."""
+        for place in ("read_json_object_result", "_own_stops"):
+            for moved in ("before", "after"):
+                with self.subTest(place=place, moved=moved), mock.patch.object(self, "home", self.home / place / moved):
+                    record_turn_end(self.home, STORED, TURN_OPEN, 1.0)
+                    with file_lock(turn_ends_path(self.home)):
+                        self.assertTrue(record_turn_end(self.home, STORED, TURN_STOPPED, 2.0))
+                    read, waiting = getattr(turn_ends, place), [True]
+
+                    def look(*args):
+                        found = read(*args) if moved == "after" else None
+                        if waiting:
+                            waiting.clear()
+                            self.assertTrue(record_turn_end(self.home, STORED, TURN_STOPPED, 3.0))  # Hermes says it stopped
+                        return found if moved == "after" else read(*args)
+
+                    with mock.patch.object(turn_ends, place, look):
+                        app, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
+                        wait_out(app, now)
+                    self.assertEqual(sent(client), [])
 
     def test_a_stop_in_the_record_outlives_an_end_of_the_same_tick(self) -> None:
         record_turn_end(self.home, STORED, TURN_STOPPED, 2.0)

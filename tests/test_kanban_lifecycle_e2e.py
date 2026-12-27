@@ -1008,6 +1008,58 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
             wt.rename(wt.with_name("gone"))
             self.assertIn("reopened", kanban_lifecycle.reopen_unverified_card(**task, run_id=passed["run_id"]))
 
+    def test_a_refusal_that_cannot_be_read_keeps_the_card_open(self) -> None:
+        """Mutation: skip a listed refusal that does not read: the card closes on the pass before it."""
+        tid = "t_7777eeee"
+        wt = self._compiled_task_without_create_hook(tid)
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        registered = kanban_lifecycle.load_task_contract(**task)
+        receipt = kanban_lifecycle._receipt_path(self.omh_home, "default", tid, self.hermes_home)
+        verify = kanban_lifecycle.verify_kanban_task
+
+        def broken_refusal() -> None:
+            (wt / "stray.txt").touch()
+            self.assertFalse(verify(**task)["ok"])
+            (wt / "stray.txt").unlink()
+            for refusal in kanban_lifecycle._refusals(receipt):
+                refusal.write_text("{", encoding="utf-8")
+
+        def passes_first(**look: object) -> dict:
+            own = verify(**look)
+            broken_refusal()
+            return own
+
+        for look, reads in ((TimeoutError, True), (passes_first, True), (verify, False)):
+            with self.subTest(look=look.__name__, reads=reads), \
+                    mock.patch.object(kanban_lifecycle, "load_task_contract", return_value={**registered, "reads": reads}), \
+                    mock.patch.object(kanban_lifecycle, "verify_kanban_task", side_effect=look):
+                self.assertTrue(verify(**task)["ok"])
+                broken_refusal()
+                allowed, code, _ = kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")
+                self.assertEqual((allowed, code), (False, "receipts_unreadable"))
+                self.assertTrue(verify(**task)["ok"])  # a new check that passes settles it
+                self.assertEqual(kanban_lifecycle._refusals(receipt), [])
+
+    def test_a_contract_that_cannot_be_read_keeps_the_card_open(self) -> None:
+        """Mutation: take a broken contract or binding for none: a task without a contract closes freely."""
+        tid = "t_7777ffff"
+        self._compiled_task_without_create_hook(tid)
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        self.assertTrue(verify_kanban_task(**task)["ok"])
+        self.assertIsNone(self._pre("kanban_complete", {"task_id": tid, "summary": "done"}))
+        (contract,) = kanban_lifecycle._receipt_path(self.omh_home, "default", tid, self.hermes_home).parents[1].glob("contracts/*.json")
+        for path in (contract, kanban_lifecycle._binding_path(self.omh_home, "default", tid, self.hermes_home)):
+            with self.subTest(broken=path.parent.name):
+                stored = path.read_bytes()
+                path.write_text("{", encoding="utf-8")
+                blocked = self._pre("kanban_complete", {"task_id": tid, "summary": "done"})
+                self.assertIn("contract_unreadable", (blocked or {}).get("message", ""))
+                with self.assertRaisesRegex(ValueError, "contract_unreadable"):
+                    verify_kanban_task(**task)
+                self.assertEqual(path.read_text(encoding="utf-8"), "{")
+                path.write_bytes(stored)
+        self.assertIsNone(self._pre("kanban_complete", {"task_id": tid, "summary": "done"}))
+
     def test_a_refused_look_is_still_known_when_the_scratch_folder_is_gone(self) -> None:
         tid = "t_77770000"
         wt = self._compiled_task_without_create_hook(tid)

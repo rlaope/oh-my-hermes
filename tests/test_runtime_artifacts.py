@@ -232,6 +232,52 @@ class RunGateTests(unittest.TestCase):
             self.assertEqual(self.runtime("delegate", run_id, "--observed", "--result", "failed"), 0)
             self.assertEqual(show_run(self.paths, run_id)["delegation"]["result"], "failed")
 
+    def test_a_verification_ends_with_the_result_it_was_made_for(self) -> None:
+        """Mutation: keep the wrapper's verification, or the exit-status receipt, when the result is taken back or work starts."""
+        contract = {"postconditions": [{"id": "tests", "command": "python -m unittest"}],
+                    "output_shape": {"format": "json", "required_fields": ["status"]}}
+        starts = {
+            "taken back": lambda run_id: None,
+            "started": lambda run_id: self.runtime("wrapper", run_id, "--completion-status", "started"),
+            "dispatched": lambda run_id: lifecycle.record_codex_dispatch(self.paths, run_id),
+        }
+        for declared in (None, contract):
+            for name, start in starts.items():
+                with self.subTest(start=name, contract=bool(declared)), redirect_stdout(io.StringIO()):
+                    run_id = lifecycle.start_codex_delegation_lifecycle(
+                        self.paths, "Fix the failing parser test in src/parser.py", handoff_contract=declared)["run"]["run_id"]
+                    lifecycle.record_codex_dispatch(self.paths, run_id)
+                    self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:1"), 0)
+                    lifecycle.record_codex_verification(
+                        self.paths, run_id, postcondition_exit_statuses={"tests": 0} if declared else None)
+                    self.assertTrue(summarize_delegated_coding_status(self.paths, run_id)["verification"]["observed"])
+
+                    self.assertEqual(self.runtime("delegate", run_id, "--not-observed"), 0)
+                    start(run_id)
+                    self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:2"), 0)
+                    self.assertEqual(self.next_action(run_id), "record_verification_evidence")
+                    self.assertFalse(self.wrapper(run_id)["verification_observed"])
+
+                    self.assertEqual(self.runtime("wrapper", run_id, "--verification-observed"), 0)
+                    now = summarize_delegated_coding_status(self.paths, run_id)["verification"]["observed"]
+                    self.assertEqual(now, not declared)  # a contract asks for the exit statuses of this result
+
+    def test_new_work_on_a_verified_run_is_not_verified(self) -> None:
+        with redirect_stdout(io.StringIO()):
+            run_id = self.verified_run()
+            self.assertEqual(self.runtime("wrapper", run_id, "--completion-status", "started"), 0)
+        self.assertEqual(self.next_action(run_id), "record_verification_evidence")
+
+    def test_a_result_taken_back_by_an_older_omh_left_a_verification_that_does_not_count(self) -> None:
+        with redirect_stdout(io.StringIO()):
+            run_id = self.verified_run()
+            wrapper = self.paths.runtime_runs_dir / run_id / "wrapper.json"
+            verified = wrapper.read_bytes()
+            self.assertEqual(self.runtime("delegate", run_id, "--not-observed"), 0)
+            wrapper.write_bytes(verified)
+            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:2"), 0)
+        self.assertEqual(self.next_action(run_id), "record_verification_evidence")
+
     def test_a_delegation_without_a_result_is_not_available(self) -> None:
         with redirect_stdout(io.StringIO()):
             run_id = create_run(self.paths, {"skill": "plan"})["run_id"]

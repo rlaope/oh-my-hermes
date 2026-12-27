@@ -249,7 +249,10 @@ def _append_record_event(run_dir: Path, event: str, message: str, record: dict[s
 
 
 def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any]:
-    """Change what ``delegation`` names. An observed result gives way to another one only after it was taken back."""
+    """Change what ``delegation`` names. An observed result gives way to another one only after it was taken back.
+
+    Its verification goes with it, first: a write that breaks off in between leaves a result nobody verified.
+    """
     stored = read_runtime_record(run_dir / DELEGATION_FILE) or {}
     record = build_delegation_record({**stored, **delegation})
     if {**record, "updated_at": stored.get("updated_at")} == stored:
@@ -257,6 +260,10 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
     result = ("result", "participants", "evidence_refs")
     if stored.get("observed") and record["observed"] and any(record[key] != stored.get(key, record[key]) for key in result):
         raise ValueError(f"the run already has the result {stored['result']}; record --not-observed before another one")
+    # Also when the next result comes: an older OMH took one back and left its verification.
+    results = (stored.get("result"), record["result"])
+    if "not_observed" in results and results[0] != results[1] and (run_dir / WRAPPER_FILE).exists():
+        write_wrapper_contract(run_dir, {"completion_status": "unknown"}, new_work=True)
     atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
     _append_record_event(
         run_dir, "delegation_recorded", f"delegation {record['result']}", record, "requested", "observed"
@@ -264,9 +271,18 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
     return record
 
 
-def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, Any]:
-    """Change what ``wrapper`` names and keep the rest, but not a stored failure under a later verification."""
+def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any], *, new_work: bool = False) -> dict[str, Any]:
+    """Change what ``wrapper`` names and keep the rest, but not a stored failure under a later verification.
+
+    New work, as every start is, keeps neither the verification of the work before it nor its exit-status receipt.
+    """
+    new_work = new_work or wrapper.get("completion_status") == "started"
+    if new_work:
+        (run_dir / HANDOFF_CONTRACT_RECEIPT_FILENAME).unlink(missing_ok=True)
+
     def merged(stored: dict[str, Any]) -> dict[str, Any]:
+        if new_work:
+            stored = {**stored, "verification_observed": False}
         if wrapper.get("verification_observed") and stored.get("completion_status") in {"blocked", "failed", "cancelled"}:
             stored = {**stored, "completion_status": "unknown"}
         return build_wrapper_record({**stored, **wrapper})

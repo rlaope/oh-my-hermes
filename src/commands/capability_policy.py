@@ -160,13 +160,11 @@ def _apply(args: argparse.Namespace, *, turn_on: bool) -> int:
         print(str(error))
         return 2
 
-    current = read_capability_policy(paths)
-    already = family_is_enabled(current, family_id) == turn_on
     dry_run = bool(getattr(args, "dry_run", False))
     sync_hermes = bool(getattr(args, "unhide_in_hermes" if turn_on else "hide_in_hermes", False))
     hermes_skill_names = _family_hermes_skill_names(family_id)
     hermes_sync_payload: dict[str, object] | None = None
-    preview = update = None
+    current = already = preview = update = None
 
     def _sync_hermes_disabled(config_text: str) -> object:
         if turn_on:
@@ -175,18 +173,20 @@ def _apply(args: argparse.Namespace, *, turn_on: bool) -> int:
             )
         return ensure_disabled_skills(config_text, hermes_skill_names)
 
-    def _switch(profile: dict[str, object]) -> dict[str, object]:
-        nonlocal preview, update
-        disabled = {*disabled_family_ids(read_capability_policy(paths))} - {family_id}
+    def _switch(profile: dict[str, object]) -> dict[str, object] | None:
+        nonlocal current, already, preview, update
+        current = read_capability_policy(paths)
+        already = family_is_enabled(current, family_id) == turn_on
+        disabled = {*disabled_family_ids(current)} - {family_id}
         preview = build_capability_policy(disabled if turn_on else {*disabled, family_id})
         if sync_hermes:
             update = update_config(paths.hermes_config_path, _sync_hermes_disabled, omh_home=paths.omh_home, dry_run=dry_run)
-        return {**profile, "capability_policy": preview}
+        return None if already else {**profile, "capability_policy": preview}
 
     try:
-        if dry_run or already:
+        if dry_run:
             _switch({})
-        else:  # the profile is locked first: a busy one leaves the Hermes config alone too
+        else:  # locked before anything is decided: another switch of this family is over, and a busy profile leaves the Hermes config alone
             locked_json_update(paths.setup_profile_path, _switch, private=True)
     except (ConfigWriteRefused, ValueError, OSError) as error:
         print(str(error))
