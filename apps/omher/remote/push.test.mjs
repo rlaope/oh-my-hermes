@@ -263,7 +263,8 @@ describe("Actionable banners, stale prompt refusal, dismissal & server endpoints
 
   it("exposes authenticated /api/push/* routes and fans out to external webhooks", async () => {
     const dist = tempDir("omher-dist-");
-    fs.writeFileSync(path.join(dist, "index.html"), "<!doctype html><html><head><title>omher</title></head><body></body></html>");
+    fs.mkdirSync(path.join(dist, "phone"));
+    fs.writeFileSync(path.join(dist, "phone", "phone.html"), "<!doctype html><html><head><title>omher</title></head><body></body></html>");
     const stateDir = tempDir("omher-state-");
     const hookHits = [];
     const hookSrv = http.createServer((req, res) => {
@@ -392,37 +393,6 @@ describe("Actionable banners, stale prompt refusal, dismissal & server endpoints
     expect(calls).toEqual([["approval.respond", { bot: "kami", request_id: "s1", choice: "deny" }]]);
   });
 
-  it("dispatches Web Push alerts for Wave 9 accounts.quota events (switched, reset_ready, limited)", async () => {
-    const dir = tempDir("omher-quota-push-");
-    const delivered = [];
-    const svc = createPushService({
-      stateDir: dir,
-      pushHosts: TEST_PUSH_HOSTS,
-      askDelayMs: 5,
-      doneDelayMs: 5,
-      transport: async (url, opts) => {
-        delivered.push({ url, len: opts.body.length });
-        return { status: 201, body: "" };
-      },
-    });
-    const keys = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-    const rawPub = Buffer.concat([
-      Buffer.from([0x04]),
-      Buffer.from(keys.publicKey.export({ format: "jwk" }).x, "base64url"),
-      Buffer.from(keys.publicKey.export({ format: "jwk" }).y, "base64url"),
-    ]);
-    svc.subscribe({
-      endpoint: "https://push.example/sub/quota",
-      keys: { p256dh: rawPub.toString("base64url"), auth: crypto.randomBytes(16).toString("base64url") },
-    });
-    svc.setPrefs({ kinds: { permission: true, question: true, done: true, error: true } });
-    svc.handleBridgeEvent({ event: "accounts.quota", kind: "switched", cli: "claude", to_label: "Work Pro" });
-    svc.handleBridgeEvent({ event: "accounts.quota", kind: "reset_ready", cli: "claude", label: "Personal" });
-    svc.handleBridgeEvent({ event: "accounts.quota", kind: "limited", cli: "codex", label: "Default" });
-    await new Promise((r) => setTimeout(r, 40));
-    expect(delivered.length).toBe(3);
-    svc.close();
-  });
 });
 
 describe("harden-remote: push answers and subscriptions", () => {
@@ -920,6 +890,24 @@ describe("push privacy and durability", () => {
     expect(() => svc.setPrefs({ webhooks: [{ id: "w", kind: "slack", url: "https://hooks.example/send" }] })).toThrow("webhooks_not_supported");
     expect(svc.getPrefs().webhooks).toEqual([]);
     expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing of a login card's site, words or command, even to a device that shows details", async () => {
+    const sent = [];
+    const { keys, privateKey, auth } = makeSubscriberKeys();
+    const svc = service({ askDelayMs: 0, transport: async (_url, opts) => {
+      sent.push(decryptWebPushPayload(opts.body, privateKey, auth).toString("utf8"));
+      return { status: 201 };
+    } });
+    const sub = { endpoint: "https://push.example.com/secure", keys };
+    expect(svc.subscribe(sub).ok).toBe(true);
+    expect(svc.setDeviceDetails({ ...sub, ...svc.deviceStatus(sub), details: true }).ok).toBe(true);
+    for (const kind of ["vault.save_login", "vault.code", "vault.unlock_prompt", "secret", "sudo"]) {
+      svc.handleBridgeEvent({ event: "secure.request", bot: "kami", request_id: kind, kind, site: "SITE.example", title: "WORDS", command: "COMMAND --now", choices: ["once", "deny"] });
+    }
+    svc.handleBridgeEvent({ event: "approval.request", bot: "kami", request_id: "after", command: "ls", choices: ["once", "deny"] });
+    await vi.waitFor(() => expect(sent.some((m) => m.includes('"ls"'))).toBe(true));
+    expect(sent.join()).not.toMatch(/SITE|WORDS|COMMAND/);
   });
 
   it("does not copy remote errors or command text to diagnostics on webpush delivery", async () => {

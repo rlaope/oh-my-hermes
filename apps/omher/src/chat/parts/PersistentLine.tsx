@@ -2,6 +2,7 @@
 // waiting turn and checks the session, gateway and current human decisions again when it is used.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getDraft } from "../../app/drafts";
+import { phonePage } from "../../app/remote";
 import { t } from "../../i18n";
 import { bridgeErrorText } from "../../lib/bridge";
 import type { OpMap } from "../../lib/protocol";
@@ -37,7 +38,7 @@ export function PersistentLine({ view, control, dismiss }: { view: View; control
       <div className="cn-t" role="status">{view.line}</div>
       <div className="cn-row">
         {live && <button className="cn-go" type="button" onClick={() => control("pause")}>{t("auto.pause")}</button>}
-        {paused && <button className="cn-go" type="button" onClick={() => control("resume")}>{t("auto.resume")}</button>}
+        {paused && !phonePage() && <button className="cn-go" type="button" onClick={() => control("resume")}>{t("auto.resume")}</button>}
         {live || paused
           ? <button className="cn-go" type="button" onClick={() => control("stop")}>{t("cmp.stop")}</button>
           : <button className="cn-go" type="button" onClick={dismiss}>{t("page.close")}</button>}
@@ -127,7 +128,9 @@ export function usePersistentChat(bot: string | null, chat: Chat | undefined, as
   }, [bot, session, view, run]);
 
   return {
-    input: bot && session ? (text: string) => persistentCandidate(text, view?.state, chat?.persistentNatural)
+    // a phone neither starts nor resumes it (rule 113): said here, before the bridge is asked
+    input: bot && session ? (text: string) => phonePage() && DIRECT_CONTROL.test(text.trim())
+      ? Promise.reject(new Error(t("phone.persistentOnComputer"))) : persistentCandidate(text, view?.state, chat?.persistentNatural)
       ? run("input", { text, busy }) : undefined : undefined,
     line: view && session && <PersistentLine view={view} control={(action) => void run(action, { busy })} dismiss={() => setView(null)} />,
   };

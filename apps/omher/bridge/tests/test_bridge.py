@@ -6759,6 +6759,24 @@ class Peers(BridgeCase):
             r = await s.req("peers.attach", peer="mac", label="Mac mini", host="mini", url=dead)
             self.assertEqual(r["error"]["code"], "peer_unreachable")
 
+    async def test_a_failed_attach_leaves_the_working_link(self):
+        from contextlib import AsyncExitStack
+        async with AsyncExitStack() as stack:
+            local, remote, url = await self._two(stack)
+            s = await self.open(local)
+            await self._attach(s, url)
+            link = local.bridge.peers["mac"]
+            for port in (1, local.port):  # a closed port, and one that answers but refuses the token
+                r = await s.req("peers.attach", peer="mac", label="Mac mini", host="mini",
+                                url=f"ws://127.0.0.1:{port}/?token=" + "c" * 32)
+                self.assertFalse(r["ok"], r)
+            self.assertIs(local.bridge.peers["mac"], link)
+            self.assertTrue((await s.req("chat.open", bot="mac:mini"))["ok"])
+            await self._attach(s, url)  # a good one replaces it
+            self.assertIsNot(local.bridge.peers["mac"], link)
+            self.assertFalse(link.connected)
+            self.assertTrue((await s.req("chat.open", bot="mac:mini"))["ok"])
+
     async def test_automations_of_a_peer_are_listed_under_its_namespace(self):
         from contextlib import AsyncExitStack
         async with AsyncExitStack() as stack:

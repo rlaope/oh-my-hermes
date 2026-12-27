@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher's remote address shows bots only.** Every browser there, on a phone or on a
+  computer, now gets a small page for bots and not the desktop page: chats and threads,
+  what needs your answer, Rooms to read and reply in, and settings.
+  - Terminals, coding agents, files, diffs, accounts and bot setup are in omher on the
+    computer. So are files a bot sent that are not a picture, video or sound, the `@`
+    file menu, making a room or changing its settings, and moving a thread to a project.
+  - Notifications no longer tell of account quotas or of a terminal that waits.
+  - The page can use only what one list in omher names. "Always allow", `/yolo`,
+    `/persistent` and a shell check in `/goal` are refused from there.
 - **omher shows every connection on one page.** Settings › Connections lists the
   messengers, apps, model providers, GitHub and GitLab accounts, password managers and
   plugin keys your bots use, with what needs you first. It only reads: it starts no bot
@@ -39,6 +48,12 @@ All notable changes will be documented here.
   works the same way: OMH looks at the number without a model, and a worker starts
   only when it is out of its range.
   See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
+- **A plain Hermes chat, and OMH only on the worker.** `omh update` no longer puts OMH
+  into your main profile when you set it up in a bot profile only. Your chat can file
+  cards in any language: a refused card now names the five English labels it needs.
+  A close OMH checked says so on the card ("✓ OMH checked the close of ...: ... passed"), so one
+  without a check can be told apart.
+  See [Hold a card to its own contract](docs/AGENT-BOARD.md#hold-a-card-to-its-own-contract).
 - **omher and current Hermes agree on files and folders again.**
   - A PDF can be attached. Hermes' own PDF call no longer knows the chats of its
     gateway, so omher sends a PDF like any other file.
