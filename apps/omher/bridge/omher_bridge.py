@@ -30076,6 +30076,20 @@ def _watch_stdin(loop, stop: asyncio.Event) -> None:
     threading.Thread(target=run, daemon=True, name="stdin-eof").start()
 
 
+def _token_from_stdin(limit: int = 256) -> str:
+    """The launch token: one line on stdin, "" when the pipe ends first. Read byte by byte from the descriptor, so
+    nothing after the line is taken from `_watch_stdin`."""
+    line = b""
+    while len(line) < limit:
+        byte = os.read(0, 1)
+        if not byte:
+            return ""
+        if byte == b"\n":
+            return line.decode("ascii", "replace").strip()
+        line += byte
+    return ""
+
+
 def _stop_on_signals(loop, stop: asyncio.Event) -> None:
     """Stop cleanly on SIGTERM/SIGINT. Windows' event loop has no signal handlers (NotImplementedError); there
     the app's stdin EOF (`--exit-on-stdin-eof`) and process kill are what stop the bridge."""
@@ -30114,6 +30128,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="omher local bridge")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--token", default=os.environ.get("OMHER_BRIDGE_TOKEN", ""))
+    # how the omher app hands the token over: `ps` shows a process's argv, and on macOS its environment (`ps eww`)
+    ap.add_argument("--token-stdin", action="store_true", help="read the token from the first line of stdin")
     ap.add_argument("--hermes-home", default="")
     ap.add_argument("--hermes-root", default="")
     ap.add_argument("--eager", action="store_true")
@@ -30127,6 +30143,10 @@ def main(argv=None) -> int:
     # the launch token is not handed down: git, gh, omh, hermes and a gateway this bridge starts (and the agents in it)
     # would otherwise inherit it from the environment and could drive this bridge
     os.environ.pop("OMHER_BRIDGE_TOKEN", None)
+    if args.token_stdin:
+        args.token = _token_from_stdin()
+        if not args.token:
+            ap.error("--token-stdin found no token on stdin")
     if not args.token:
         ap.error("--token is required")
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="omher-bridge %(levelname)s %(message)s")

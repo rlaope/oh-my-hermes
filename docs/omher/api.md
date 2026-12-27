@@ -16,11 +16,12 @@ connection token. Treat it as a local, same-user interface that may still change
 - Every connection must carry the token in the query string: `ws://127.0.0.1:<port>/?token=<token>`. A missing or
   different token is refused with HTTP 403 before the WebSocket opens (compared in constant time).
 - **Where the token comes from.** The desktop shell (`apps/omher/src-tauri/src/bridge.rs`) makes a new random
-  32-hex-character token on every launch, starts the bridge with `--app` and the token in its environment
-  (`OMHER_BRIDGE_TOKEN`, never on the command line), and hands the window the `ws://` URL. The token is not written
+  32-hex-character token on every launch, starts the bridge with `--app --token-stdin` and writes the
+  token as the first line on its stdin (never on the command line or in the environment), and hands the window the `ws://` URL. The token is not written
   to any file. A restarted bridge gets a new port and a new token.
 - **What that means for a third-party client.** There is no documented endpoint, file or command that gives the
-  running app's token to another program, and it is not on the bridge's command line. Do not build on reading
+  running app's token to another program, and it is not on the bridge's command line or in its
+  environment. That is hardening, not a boundary against other programs of the same user. Do not build on reading
   omher's process state. For development you can start your own bridge with a token you choose:
 
   ```sh

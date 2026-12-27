@@ -1814,7 +1814,7 @@ class DocPins(unittest.TestCase):
         # 96: rule 96 (the opt-in next-prompt suggestion: OMH's own `next_prompt` contract hides and strips the
         # `omh-next` block, `turn.end` offers it by the saved mode, the composer only fills itself with it).
         # 97: rule 97 (only the app changes the person's own Hermes: the app and its peer links start the bridge with
-        # `--app` and the token in OMHER_BRIDGE_TOKEN; any other bridge on the real home serves GUARDED_READ_OPS only).
+        # `--app` and the token on stdin; any other bridge on the real home serves GUARDED_READ_OPS only).
         # 98: rule 98 (omher's record of the rooms it made, ~/.omher/rooms/created.json: rooms.list marks origin
         # omher/elsewhere, none when unread; elsewhere rows of disbanded rooms' bot_room sessions are left out).
         # 99: rule 99 (realtime voice: four non-secret loopback HTTP routes, interactive-ticket loopback WS relays for
@@ -5095,16 +5095,17 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
             self.assertTrue(set(params) <= {"shell", "host", "port", "label", "check", "id", "mode", "bootstrap"}, (fn, params))
         # the remote script's only inputs are hex and numbers made here
         script = self.peers.split("pub fn remote_script(", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("sha12: &str, size: usize, remote_port: u16, token: &str", script)
-        self.assertIn("token.bytes().all(|c| c.is_ascii_hexdigit())", script)
+        self.assertIn("sha12: &str, size: usize, remote_port: u16)", script)
 
     def test_key_login_only_and_no_secret_is_kept(self) -> None:
         code = "\n".join(l for l in self.peers.splitlines() if not l.lstrip().startswith("//"))
         for banned in ("password", "passphrase", "SSH_ASKPASS", "sshpass", "IdentityFile", "-i ", "StrictHostKeyChecking=no"):
             self.assertNotIn(banned, code, banned)
-        # the token reaches the remote bridge through its environment, never its argv
-        self.assertIn("OMHER_BRIDGE_TOKEN={token} exec", self.peers)
-        self.assertNotIn("--token", self.peers.split("pub fn remote_script(", 1)[1].split("\n}\n", 1)[0])
+        # the token reaches the remote bridge over stdin: the script is an ssh argument, so it holds no token
+        script = self.peers.split("pub fn remote_script(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('echo OMHER_PEER_TOKEN\nexec "$py" "$f"', script)
+        for banned in ("{token}", "OMHER_BRIDGE_TOKEN", "--token "):
+            self.assertNotIn(banned, script)
         self.assertIn('os.environ.get("OMHER_BRIDGE_TOKEN", "")', self.bridge)
 
     def test_the_remote_writes_only_under_omher_peer(self) -> None:
@@ -10285,8 +10286,9 @@ class RealHomeGuardIsRule97(unittest.TestCase):
 
     RULE_97 = (
         "97. Only the omher app may change the person's own Hermes through the bridge.",
-        "The app starts its bridge with `--app` and hands it the launch token in `OMHER_BRIDGE_TOKEN`, never on the"
-        " command line (the bridge drops it from its environment at once, so nothing it starts inherits it),",
+        "The app starts its bridge with `--app` and hands it the launch token as the first line on its"
+        " stdin, never on the command line or in its environment, which other processes of the same user can read"
+        " (hardening, not a boundary; nothing the bridge starts inherits the token),",
         "opens no thread from a bot's `omher-thread` block and attaches only to a gateway that already runs (it never"
         " starts one),",
         "every op outside the bridge's `GUARDED_READ_OPS` list is refused with `real_home_guarded`,",
@@ -10307,11 +10309,11 @@ class RealHomeGuardIsRule97(unittest.TestCase):
     def test_the_app_and_peer_launches_pass_app_and_keep_the_token_off_the_argv(self) -> None:
         args = self.shell.split("pub fn bridge_args(", 1)[1].split("\n}\n", 1)[0]
         self.assertIn('"--app".into()', args)
-        self.assertNotIn("--token", args)
-        self.assertIn(".env(BRIDGE_TOKEN_ENV, &token)", self.shell)
-        self.assertIn('pub const BRIDGE_TOKEN_ENV: &str = "OMHER_BRIDGE_TOKEN";', self.shell)
+        self.assertIn('"--token-stdin".into()', args)
+        self.assertNotIn('"--token".into()', args)
+        self.assertNotIn("OMHER_BRIDGE_TOKEN", self.shell)
         script = self.peers.split("pub fn remote_script(", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn('--port {remote_port} --app --exit-on-stdin-eof', script)
+        self.assertIn('--port {remote_port} --app --token-stdin --exit-on-stdin-eof', script)
 
     def test_the_guard_sits_in_the_one_dispatch_and_reads_only_listed_ops(self) -> None:
         dispatch = self.bridge.split("    async def _handle_frame(self, ws, raw) -> None:", 1)[1].split("\n    async def ", 1)[0]
