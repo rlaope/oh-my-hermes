@@ -238,7 +238,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
   const waiting = useLate();
   const seen = useRef(0); // the last late result this view took
   const mine = waiting.items.find((x) => x.bot === bot && x.n > seen.current);
-  const lateText = useRef(""); // said again beside what the next list shows: the change may be that very save
+  const lateText = useRef({ text: "", cleared: "" }); // said again beside what the next list shows: the change may be that very save
   /** The list as Hermes has it now. One that could not be read leaves the last one, and an open form, as they are. */
   const read = async (): Promise<LoginsAnswer | null> => {
     const n = ++latest.current;
@@ -272,10 +272,12 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     setDraft({});
     setAsking(null);
   };
+  /** Typed text holds the person only while its form, where the question is asked, is on the screen. */
+  const holds = () => !!open && !!filled.current && !!root.current?.querySelector("form");
   /** Do `then` now, or after the person agreed to drop what the open form holds. */
   const leave = (then: () => void) => {
     if (busy) return;
-    if (open && filled.current) setAsking(() => then);
+    if (holds()) setAsking(() => then);
     else then();
   };
   const show = (next: Open) => {
@@ -309,11 +311,11 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     const now = data.rows.find((r) => r.id === open.id);
     const tell = (at: Place, text: string) => !busy && told.current !== data && setSaid({ at, bad: true, text: filled.current === "secret" ? `${text} ${t("vl.e.cleared")}` : text });
     const own = lateText.current;
-    lateText.current = "";
+    lateText.current = { text: "", cleared: "" };
     if (now) {
       if (open.on === "edit" && row && (row.origin !== now.origin || row.identifier !== now.identifier)) {
         const shown = { site: now.origin, user: now.identifier };
-        tell(`row:${now.id}`, own ? `${own} ${t("vl.now.other", shown)}` : t("vl.now.moved", shown));
+        tell(`row:${now.id}`, own.text ? [own.text, t("vl.now.other", shown), own.cleared].filter(Boolean).join(" ") : t("vl.now.moved", shown));
       }
     } else if (open.on === "edit" && filled.current && row) {
       tell("add", t("vl.now.gone"));
@@ -321,19 +323,28 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     } else close();
   }, [data]);
 
-  // a result that came after this view had been left: its form again, with what was typed, and what came of it
+  // a result that came after this view had been left: its form again, with what was typed, and what came of it.
+  // Where no form is drawn yet it waits, and its notice stays
   useEffect(() => {
-    if (!mine || open || busy || !data) return;
+    if (!mine || open || busy || !data || data.needs_browser || blocked) return;
     seen.current = mine.n;
     const { form } = mine;
     if (form) {
       late.drop(mine); // said in the form from here on; without one the notice stays
-      lateText.current = mine.text;
-      if (form.row) last.current = [form.row, ...last.current.filter((r) => r.id !== form.row!.id)];
+      const row = form.row;
+      const words = (...x: string[]) => [mine.text, ...x, form.cleared].filter(Boolean).join(" ");
       filled.current = "text";
       setDraft({ address: form.address, who: form.who });
-      setOpen(form.row ? { on: "edit", id: form.row.id } : { on: "add" });
-      setSaid({ at: form.row ? `row:${form.row.id}` : "add", text: mine.text, bad: mine.bad });
+      if (row && data.rows.some((r) => r.id === row.id)) {
+        lateText.current = { text: mine.text, cleared: form.cleared };
+        last.current = [row, ...last.current.filter((r) => r.id !== row.id)];
+        setOpen({ on: "edit", id: row.id });
+        setSaid({ at: `row:${row.id}`, text: words(), bad: mine.bad });
+      } else {
+        if (row) orphan(row);
+        else setOpen({ on: "add" });
+        setSaid({ at: "add", text: words(row ? t("vl.now.gone") : ""), bad: mine.bad });
+      }
     }
     void read();
   }, [mine, open, busy, data]);
@@ -341,7 +352,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
   // every way out of the page: not while a change runs, as its result finds the person anyway
   useEffect(() =>
     holdLeave((go) => {
-      if (busy || !open || !filled.current) return false;
+      if (busy || !holds()) return false;
       setAsking(() => go);
       return true;
     }),
@@ -380,10 +391,12 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     if (busy) return;
     const say = (where: Place, bad: boolean, ...text: string[]) => setSaid({ at: where, bad, text: text.filter(Boolean).join(" ") });
     // what a person who left is told: the result itself, not words about a line or field that is not there
+    // True once told: as soon as it is known, and not when the list is read, which can take long
     const tell = (text: string, bad: boolean) => {
-      if (!gone.current) return;
+      if (!gone.current) return false;
       const row = open?.on === "edit" ? rows.find((r) => r.id === open.id) : undefined;
-      late.add({ bot, name: botName, text, bad, ...(bad && (row || open?.on === "add") ? { form: { row, ...draft } } : {}) });
+      late.add({ bot, name: botName, text, bad, ...(bad && (row || open?.on === "add") ? { form: { row, ...draft, cleared } } : {}) });
+      return true;
     };
     setBusy(true);
     setSaid(null);
@@ -391,9 +404,10 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
       const ok = done(await work());
       close();
       if (!after) say(ok.at ?? at, false, ok.text);
+      const knew = !after && tell(ok.text, false);
       const got = (told.current = await read());
       const end = after ? after(got) : { bad: false, text: ok.text };
-      tell(end.text, end.bad);
+      if (!knew) tell(end.text, end.bad);
       if (after) say(ok.at ?? at, end.bad, end.text);
       else if (!got) say(ok.at ?? at, false, ok.text, t("vl.now.unread"));
     } catch (e) {
@@ -404,10 +418,11 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
       const again = kind !== "nothing" || (reread && code === "refused");
       if (!again) tell(first, true);
       else {
+        const knew = !manager && tell(first, true);
         const got = (told.current = await read());
         const then = got && now(got, kind === "changed" ? "changed" : "unknown");
         // of a form, the list is there to look at when it is opened again
-        tell([first, manager && then ? then.text : ""].filter(Boolean).join(" "), true);
+        if (!knew) tell([first, manager && then ? then.text : ""].filter(Boolean).join(" "), true);
         say(then?.at ?? at, true, first, then ? then.text : t("vl.now.unread"), cleared);
       }
     } finally {

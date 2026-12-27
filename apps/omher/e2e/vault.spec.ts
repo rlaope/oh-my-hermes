@@ -508,6 +508,76 @@ test("a save whose page was left says its result anyway, and one that failed kee
   await expect(page.getByTestId("vl-said")).not.toContainText("somewhere else");
 });
 
+/** Fill the open form, save, go to General while it runs, and wait for the notice. */
+async function saveAndLeave(page: Page, fill: Record<string, string>) {
+  for (const [id, value] of Object.entries(fill)) await page.getByTestId(id).fill(value);
+  await page.getByTestId("vl-save").click();
+  await expect(page.getByTestId("vl-save")).toHaveText("Saving…");
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("vault-view")).toHaveCount(0);
+}
+
+test("a late failure never holds the person where its form is not drawn: a bot that asks for Chrome first", async ({ page }) => {
+  await open(page, { browser: true, slow: 600, fail: { "logins.add": "refused" } });
+  await page.getByTestId("vl-browser-yes").click();
+  await page.getByTestId("vl-add").click();
+  await saveAndLeave(page, { "vl-address": "gitlab.com", "vl-user": "me", "vl-password": PASSWORD });
+  const late = page.getByTestId("vl-late");
+  await expect(late).toContainText("It was not accepted.");
+  await page.getByTestId("vl-late-show").click();
+  await expect(page.getByTestId("vl-browser")).toBeVisible();
+  await expect(late).toHaveCount(1); // not dropped before its form is there
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("vault-view")).toHaveCount(0);
+  await page.getByTestId("vl-late-show").click();
+  await page.getByTestId("vl-browser-yes").click();
+  await expect(page.getByTestId("vl-address")).toHaveValue("gitlab.com");
+  await expect(page.getByTestId("vl-said")).toContainText("It was not accepted. Nothing changed. The password and 2FA key fields were emptied");
+  await expect(late).toHaveCount(0);
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("vl-drop")).toBeVisible(); // now there is a form to ask in
+});
+
+test("a late failure for a login that is gone meanwhile opens as a new one, also when the list cannot be read again", async ({ page }) => {
+  const bot = await open(page, { rows: [ROW], slow: 600, fail: { "logins.update": "refused" } });
+  await page.getByTestId("vl-edit").click();
+  await saveAndLeave(page, { "vl-user": "moved", "vl-password": PASSWORD });
+  await expect(page.getByTestId("vl-late")).toContainText("It was not accepted.");
+  await mock("mock.vault", { bot, set: { rows: [], slowList: 800 } });
+  await page.getByTestId("vl-late-show").click();
+  await expect(page.getByTestId("vl-form")).toBeVisible();
+  await mock("mock.vault", { bot, set: { fail: { "logins.list": "timeout" } } }); // the read after it fails
+  await expect(page.getByTestId("vl-address")).toHaveValue("https://github.com");
+  await expect(page.getByTestId("vl-user")).toHaveValue("moved");
+  await expect(page.getByTestId("vl-said")).toContainText("The login is no longer in the list.");
+  await expect(page.getByTestId("vl-fail")).toBeVisible();
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("vl-drop")).toBeVisible();
+  await page.getByTestId("vl-drop-yes").click();
+  await expect(page.getByTestId("vault-view")).toHaveCount(0);
+});
+
+test("a late result does not wait for a slow list, and a form opened again says that its password was emptied", async ({ page }) => {
+  const bot = await open(page, { rows: [ROW], slow: 500 });
+  await mock("mock.vault", { bot, set: { slowList: 5000 } });
+  await page.getByTestId("vl-add").click();
+  await saveAndLeave(page, { "vl-address": "gitlab.com", "vl-user": "me", "vl-password": PASSWORD });
+  await expect(page.getByTestId("vl-late")).toContainText("Saved for Kami.", { timeout: 2000 });
+  await page.getByTestId("vl-late-close").click();
+  await mock("mock.vault", { bot, set: { slowList: 0, fail: { "logins.update": "changed" } } });
+  await page.getByTestId("settings-nav-connections").click();
+  await page.locator(`[data-service="logins:${bot}"]`).click();
+  await page.getByTestId("vl-edit").first().click();
+  await mock("mock.vault", { bot, set: { slowList: 5000 } });
+  await saveAndLeave(page, { "vl-password": PASSWORD });
+  await expect(page.getByTestId("vl-late")).toContainText("changed somewhere else", { timeout: 2000 });
+  await expect(page.getByTestId("vl-late")).toHaveCount(1);
+  await mock("mock.vault", { bot, set: { slowList: 0 } });
+  await page.getByTestId("vl-late-show").click();
+  await expect(page.getByTestId("vl-said")).toContainText("so type them again");
+  expect(await kept(page)).not.toContain(PASSWORD);
+});
+
 test("a manager setting that failed says what the manager is now, not that nothing changed", async ({ page }) => {
   const bot = await open(page, { managers: [{ id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: true, count: 1 }], fail: { "managers.set": "refused" } });
   await mock("mock.vault", { bot, set: { managers: [{ id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: false, count: 1 }] } }); // Hermes locked it first
