@@ -5214,7 +5214,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
                           "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
                           "fallback.get", "fallback.set", "clarify.limit", "clarify.limit_set", "accounts.pool",
                           "kanban.list", "kanban.show", "kanban.comment", "kanban.unblock", "bots.delete", "bots.routes",
-                          "bots.routes_set", "secure.respond", "logins.list", "logins.add", "logins.update", "logins.remove",
+                          "bots.routes_set", "secure.respond", "logins.list", "logins.add", "logins.update", "logins.remove", "logins.used",
                           "managers.set", "managers.unlock", "managers.lock"])
         forward = self.bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
         for op in ("folder.open", "folder.close", "folder.resume", "bots.restart", "accounts.list", "sessions.start", "usage.read"):
@@ -10903,10 +10903,12 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn(r"/\/src\/connections\/ConnectionsPage\.tsx$/i", build)
 
     def test_rule_124_site_logins(self) -> None:
-        """Saved logins: seven ops, each with its own fixed RPCs, on a running bot, for a page on this computer."""
+        """Saved logins: seven ops, each with its own fixed RPCs, on a running bot, and one that reads the chat history, for a
+        page on this computer."""
         doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
         for pin in ("124. Settings › Connections › site logins adds, changes and removes the logins",
-                    "none forwards a method or a parameter the page names", "never start a bot",
+                    "none forwards a method or a parameter the page names", "none starts a bot",
+                    "It is history and not proof", "never from the text of a result",
                     "never the key, a note or another field", "refuses a changed address or username without the password typed again",
                     "the person is asked each time the view is opened", "omher installs nothing",
                     "it lasts until Lock or until the bot stops",
@@ -10928,12 +10930,20 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             secret = ast.unparse(fn).count("secret=True")
             self.assertEqual(secret, int(op in ("logins.add", "logins.update", "managers.unlock")), op)
             self.assertIn("self._login_conn(p, ws, secret=", ast.unparse(fn))
+        fn = next(n for n in ast.walk(ast.parse(bridge)) if getattr(n, "name", "") == "op_logins_used")
+        used = ast.unparse(fn)
+        self.assertLess(used.index("_is_phone_ws"), used.index("read_login_use"))
+        names = {getattr(n, "attr", getattr(n, "id", "")) for n in ast.walk(fn)}  # what it uses, not what its words say
+        self.assertFalse(names & {"_conn", "_login_conn", "_login_rpc", "_call", "rpc", "log", "_attached"})
+        self.assertIn("read_login_use", names)
+        reader = next(ast.unparse(n) for n in ast.walk(ast.parse(bridge)) if getattr(n, "name", "") == "read_login_use")
+        self.assertIn("sqlite3.connect(ro_uri(db), uri=True", reader)
         gate = ast.unparse(fns["_login_conn"])
         self.assertLess(gate.index("_is_phone_ws"), gate.index("_attached"))
         self.assertIn("self.secure_pages.get(ws) is not False", gate)
         phone = next(n for n in ast.walk(ast.parse(bridge)) if isinstance(n, ast.Assign)
                      and getattr(n.targets[0], "id", "") == "PHONE_OPS")
-        self.assertFalse(ops & set(ast.literal_eval(phone.value.args[0])))
+        self.assertFalse((ops | {"logins.used"}) & set(ast.literal_eval(phone.value.args[0])))
 
     def test_rule_120_terminal_theme_files_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))

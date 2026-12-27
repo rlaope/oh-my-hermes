@@ -83,6 +83,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "logins.add": ok("the login the person typed for that server's bot (rule 124)"),
   "logins.update": ok("what the person typed over a login that server listed (rule 124)"),
   "logins.remove": ok("id the server listed"),
+  "logins.used": ok("bot name"),
   "managers.set": ok("a password manager's name and on or off"),
   "managers.unlock": ok("the master password the person typed for that server's manager (rule 124)"),
   "managers.lock": ok("a password manager's name"),

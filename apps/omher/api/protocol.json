@@ -3243,6 +3243,15 @@
       },
       "result": "Record<string, never>"
     },
+    "logins.used": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ rows: LoginUse[] }"
+    },
     "machines.list": {
       "params": {},
       "result": "HermesMachines"

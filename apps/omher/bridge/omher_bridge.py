@@ -18069,6 +18069,7 @@ PEER_REFUSED = {
     "logins.add": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
     "logins.update": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
     "logins.remove": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "logins.used": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
     "managers.set": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
     "managers.unlock": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
     "managers.lock": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
@@ -19825,6 +19826,7 @@ def secure_value(kind: str, p: dict) -> str | None:
 LOGIN_MANAGERS = ("onepassword", "bitwarden")
 LOGIN_ID = re.compile(r"vault_[A-Za-z0-9]{1,64}")
 LOGIN_LABEL_MAX = 80
+LOGIN_USE_ROWS = 20           # lines of recent use, which the page says
 LOGINS_TIMEOUT = 90.0         # `vault.list` may run `op` and `bw` (30 s each) and start Chrome (30 s)
 LOGIN_WRITE_TIMEOUT = 20.0
 MANAGER_UNLOCK_TIMEOUT = 45.0  # past the 30 s Hermes gives the manager's own program, so none is left running
@@ -19876,6 +19878,82 @@ def login_row(item: dict) -> dict:
             **({"reads_as": site["reads_as"]} if "reads_as" in site else {}),
             "label": secure_words(item.get("label"), LOGIN_LABEL_MAX), "identifier": secure_words(item.get("identifier"), 254),
             "has_otp": item.get("has_otp") is True, "revision": revision if type(revision) is int else 0}
+
+
+def _vault_call(call) -> dict | None:
+    """The arguments of one stored `browser_vault` call: made by its own name, or as the one entry of Hermes' `tool_call`,
+    which it is behind by default. None for any other tool."""
+    fn = call.get("function") if isinstance(call, dict) else None
+    if not isinstance(fn, dict):
+        return None
+    name, args = fn.get("name"), _json_obj(fn.get("arguments")) or {}
+    if name == "tool_call":
+        inner = args.get("calls")
+        if not isinstance(inner, list) or len(inner) != 1 or not isinstance(inner[0], dict):
+            return None
+        name, args = inner[0].get("name"), inner[0].get("arguments")
+        args = args if isinstance(args, dict) else _json_obj(args) or {}
+    return args if name == "browser_vault" else None
+
+
+def _vault_result(content) -> dict:
+    """The JSON Hermes answered a `browser_vault` call with. Its stored form has a notice before it and maybe a warning
+    after it (agent/tool_dispatch_helpers.py); a row that compression shortened has none, and counts as nothing."""
+    text = content if isinstance(content, str) else ""
+    if text.startswith("<untrusted_tool_result"):
+        text = text.partition("\n\n")[2]
+    try:
+        out = json.JSONDecoder().raw_decode(text)[0]
+    except ValueError:
+        return {}
+    return out if isinstance(out, dict) else {}
+
+
+def read_login_use(profile_dir: Path) -> list[dict]:
+    """When this bot's Hermes last filled in or saved a site login, newest first, from the bot's own state.db (read-only):
+    the action and the login from the call, matched to its result by id; that it worked, where, and by which manager from
+    the result. One row for each login, site and action, which also joins the copies compression makes. Only the newest
+    messages are read. Raises when the file cannot be read; a bot without one has had no chat."""
+    import sqlite3
+    db = profile_dir / "state.db"
+    if not db.exists():
+        return []
+    with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
+        lo = max(0, (con.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0) - PANEL_WINDOW)
+        results = con.execute(
+            "SELECT id, session_id, tool_call_id, content, timestamp FROM messages WHERE id > ? AND role = 'tool'"
+            " AND tool_name = 'browser_vault' ORDER BY id DESC", (lo,)).fetchall()
+        asked = con.execute(
+            "SELECT id, session_id, tool_calls FROM messages WHERE id > ? AND role = 'assistant'"
+            " AND tool_calls LIKE '%browser_vault%' ORDER BY id DESC", (lo,)).fetchall()
+    calls: dict[tuple[str, str], list[tuple[int, dict]]] = {}
+    for row_id, session, raw in asked:
+        try:
+            items = json.loads(raw)
+        except ValueError:
+            continue
+        for call in items if isinstance(items, list) else []:
+            args = _vault_call(call)
+            for key in {call.get("id"), call.get("call_id")} if args is not None else ():
+                calls.setdefault((session, str(key)), []).append((row_id, args))
+    uses: dict[tuple, dict] = {}
+    for row_id, session, call_id, content, at in results:
+        # tool ids can repeat in a resumed chat: the nearest call before the result is its own
+        args = next((a for n, a in calls.get((session, str(call_id)), ()) if n < row_id), {})
+        action, out = args.get("action"), _vault_result(content)
+        if action not in ("fill", "save_login") or out.get("success") is not True or not (isinstance(at, (int, float)) and 0 < at < 1e11):
+            continue
+        backend, item = ("local", out.get("handle")) if action == "save_login" else (out.get("backend"), args.get("handle"))
+        site = secure_site(out.get("origin"))
+        if site is None or backend not in ("local", "browser", *LOGIN_MANAGERS) or (action == "fill" and out.get("kind") != "login"):
+            continue  # a card or an address is no login
+        use = {"at": int(at), "action": action, "backend": backend, **site}
+        if backend == "local" and isinstance(item, str) and LOGIN_ID.fullmatch(item):
+            use["login"] = item  # no other backend's: theirs can hold a name
+        key = (action, backend, use["origin"], use.get("login"))
+        if key not in uses or uses[key]["at"] < use["at"]:
+            uses[key] = use
+    return sorted(uses.values(), key=lambda u: -u["at"])[:LOGIN_USE_ROWS]
 
 
 def may_start_browser(profile_dir: Path) -> bool:
@@ -20588,7 +20666,7 @@ class Bridge:
             "clarify.save": self.op_clarify_save,
             "secure.ready": self.op_secure_ready, "secure.respond": self.op_secure_respond,
             "logins.list": self.op_logins_list, "logins.add": self.op_logins_add, "logins.update": self.op_logins_update,
-            "logins.remove": self.op_logins_remove, "managers.set": self.op_managers_set,
+            "logins.remove": self.op_logins_remove, "logins.used": self.op_logins_used, "managers.set": self.op_managers_set,
             "managers.unlock": self.op_managers_unlock, "managers.lock": self.op_managers_lock,
             "device.declare": self.op_device_declare, "device.respond": self.op_device_respond,
             "elsewhere.list": self.op_elsewhere_list,
@@ -24480,6 +24558,17 @@ class Bridge:
             if label:
                 out["label"] = label
         return {**out, **({"secret": secret} if secret else {})}
+
+    async def op_logins_used(self, p, ws) -> dict:
+        """When the bot filled in or saved a login, from its own chat history: the page asks only when the person opens that
+        part. Needs no gateway. Whatever fails is one fixed word, so nothing of the history reaches an error or a log."""
+        if self._is_phone_ws(ws):
+            raise BridgeError("forbidden", "This is done on your computer.")
+        bot = self._profile_bot(p)
+        try:
+            return {"rows": await asyncio.to_thread(read_login_use, Path(bot["path"]))}
+        except Exception:
+            raise BridgeError("unreadable", "The chat history could not be read.") from None
 
     async def op_logins_add(self, p, ws) -> dict:
         conn = self._login_conn(p, ws, secret=True)

@@ -1297,7 +1297,7 @@ let mockMemoryLineage = {};
 let mockNamedBoards = {};
 let mockDisplays = {};
 let cloudState = null;
-let vaults = {}; // logins.*, managers.*: bot -> {rows, others, managers, browser, off, fail: {op: code}, wait}
+let vaults = {}; // logins.*, managers.*: bot -> {rows, uses, others, managers, browser, off, fail: {op: code}, wait}
 let connections = null; // connections.status: bot -> source -> {why, rows, ago, hang}
 let mcpLiveState = null;
 let mockRooms = new Map();
@@ -2666,6 +2666,12 @@ const OPS = {
     const n = v.rows.length;
     v.rows = v.rows.filter((r) => r.id !== p.login);
     return { removed: v.rows.length < n };
+  },
+  "logins.used": async (p) => {
+    const v = vaultOf(needBotAny(p).name); // read from a file, so also while the bot is off
+    if (v.slowUse) await new Promise((r) => setTimeout(r, v.slowUse));
+    if (v.fail?.["logins.used"]) throw new OpError(v.fail["logins.used"], "It failed.");
+    return { rows: structuredClone(v.uses ?? []) };
   },
   "managers.set": (p) => {
     const m = vault(p, "managers.set").managers.find((x) => x.id === p.name);

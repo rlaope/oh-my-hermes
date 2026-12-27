@@ -574,6 +574,20 @@ export interface LoginsAnswer {
   managers: LoginManager[];
 }
 
+/** The last time a bot's chat history shows a login filled in on a site, or saved for one. */
+export interface LoginUse {
+  /** Unix seconds. */
+  at: number;
+  action: "fill" | "save_login";
+  /** The bot's own vault, a password manager, or the person's own browser. */
+  backend: "local" | "onepassword" | "bitwarden" | "browser";
+  origin: string;
+  host: string;
+  reads_as?: string;
+  /** The id of a login of the bot's own vault, also of one removed since. */
+  login?: string;
+}
+
 /** One MCP app of a bot: a catalog entry, or a server only its config has (`apps.list`, BOUNDARY rule 41). `state` comes from the bot's
  *  `mcp_servers` and whether Hermes keeps a sign-in for it; `unknown` when the bot's config could not be read. */
 export type ConnectionSource = "messengers" | "apps" | "models" | "plugins" | "managers";
@@ -1443,6 +1457,8 @@ export interface OpMap {
     result: Record<string, never>;
   };
   "logins.remove": { params: { bot: string; login: string }; result: { removed: boolean } };
+  /** Read from the bot's own chat history, also while it is off. It is history, not proof. */
+  "logins.used": { params: { bot: string }; result: { rows: LoginUse[] } };
   "managers.set": { params: { bot: string; name: string; enabled: boolean }; result: Record<string, never> };
   "managers.unlock": { params: { bot: string; name: string; password: string }; result: Record<string, never> };
   "managers.lock": { params: { bot: string; name: string }; result: Record<string, never> };

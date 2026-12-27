@@ -12,6 +12,8 @@ All notable changes will be documented here.
   - Leaving a login form you typed in asks first, wherever you go. If you leave while it is
     saving, a notice says what came of it, and a save that failed keeps the site and
     username, never the password.
+  - Recent use, once you open it, says when a login was last filled in and on which site.
+    It comes from the bot's own chat history, so it is no proof and can be incomplete.
 - **A paired run no longer loses a cell to its own git calls.** The two arms added and
   removed their worktrees at the same moment, and now and then git refused one: the cell
   crashed, or its worktree stayed behind. These git calls now take turns.
