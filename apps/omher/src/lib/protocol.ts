@@ -949,6 +949,15 @@ export interface BackupChain {
 /** `fallback.set`: `ok`, or `failed` with Hermes' own words; either way the chain as read back from the file. */
 export type BackupSet = BackupChain & { outcome: "ok" | "failed"; line?: string };
 
+/** How long a bot's question waits for an answer (`clarify.limit`, BOUNDARY rule 123): `seconds`, 0 for no limit.
+ *  `old`: the older `clarify.timeout` in its config is the one that counts, so omher changes nothing. */
+export interface ClarifyLimit {
+  seconds: number;
+  old: boolean;
+}
+/** `clarify.limit_set`: `ok`, or `failed` with Hermes' own words; either way the time as read back from the file. */
+export type ClarifyLimitSet = ClarifyLimit & { outcome: "ok" | "failed"; line?: string };
+
 /** One check of the computer-use driver (Hermes' `cua-driver doctor`): its label, state and Hermes' own message. */
 export interface ComputerCheck {
   label: string;
@@ -1839,6 +1848,11 @@ export interface OpMap {
    *  `base`: the list the page read and built `chain` from; when the bot's config holds another one now (changed
    *  elsewhere) the bridge refuses with `changed` and runs nothing. */
   "fallback.set": { params: { bot: string; chain: { provider: string; model: string }[]; base: { provider: string; model: string }[] }; result: BackupSet };
+  /** How long a bot's question waits for an answer (BOUNDARY rule 123), read from its config.yaml. */
+  "clarify.limit": { params: { bot: string }; result: ClarifyLimit };
+  /** `hermes -p <bot> config set agent.clarify_timeout <seconds>`, then read back. 0: no limit. Refused (`older_key`)
+   *  while the older `clarify.timeout` counts. */
+  "clarify.limit_set": { params: { bot: string; seconds: 90 | 300 | 900 | 0 }; result: ClarifyLimitSet };
   "models.options": { params: { bot: string }; result: ModelOptions };
   /** Can the bot answer (read-only)? With `provider` (openai-codex, anthropic or nous) the strict check for it. */
   "bots.ready": { params: { bot: string; provider?: string }; result: BotReady };

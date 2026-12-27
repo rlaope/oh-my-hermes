@@ -1013,3 +1013,58 @@
 .window.narrow :is(.card-late-b, .iv-chip, .iv .card-btn, .iv .card-in) {
   min-height: 44px;
 }
+/* One question at a time, on a phone: "2/3" before the question, the rows as wide as the card, and Next under the thumb
+   at the same place on every question. */
+.iv-step:focus {
+  outline: none;
+}
+.iv-step .iv-n {
+  width: auto;
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+}
+.iv-step .iv-chips {
+  padding-left: 0;
+}
+.iv-step .iv-q > .card-in {
+  margin-left: 0;
+  width: 100%;
+}
+.iv-nav .iv-fwd {
+  flex: 1;
+}
+.iv-nav > :is(.iv-count, .card-err) {
+  flex: 1 0 100%;
+}
+.iv-sum {
+  margin: 5px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.iv-sum li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.iv-sum-t {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.iv-sum .card-btn {
+  flex: none;
+}
+/* the numbers are keys to press: not on a screen worked by fingers alone */
+@media (pointer: coarse) and (not (any-pointer: fine)) {
+  .iv-num {
+    display: none;
+  }
+}

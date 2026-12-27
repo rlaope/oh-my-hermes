@@ -1,0 +1,5 @@
+src-tauri/target/
+src-tauri/gen/
+node_modules/
+.DS_Store
+__pycache__/
