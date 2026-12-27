@@ -352,6 +352,13 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 shared.write_text(json.dumps({**receipt, **changes}), encoding="utf-8")
                 self.assertEqual((verdict(), checked()), (reason, ""))
+                if "node" not in changes:  # the same bytes once more, as two failures within a second write them
+                    shared.write_bytes(shared.read_bytes())
+                    self.assertEqual((verdict(), checked()), (reason, ""))
+        # A pass of the older OMH that came while this version wrote its failure.
+        own.write_text(json.dumps({**receipt, "status": "failed"}), encoding="utf-8")
+        shared.write_text(json.dumps(receipt), encoding="utf-8")
+        self.assertEqual((verdict(), checked()), ("criteria_evidence_failed", ""))
 
     def test_prose_only_criteria_remain_supported_for_subjective_work(self) -> None:
         res = call(

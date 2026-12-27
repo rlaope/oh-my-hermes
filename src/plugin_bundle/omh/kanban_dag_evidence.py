@@ -276,10 +276,11 @@ def read_observed_receipt(path: Path | None) -> dict[str, Any] | None:
 
 
 def _mark(path: Path) -> str:
-    """Which bytes are there; "" when none can be read."""
+    """Which write is there, for one second can hold two with the same bytes; "" when none can be read."""
     try:
         with path.open("rb") as handle:
-            return hashlib.sha256(handle.read(_MAX_RECEIPT_BYTES + 1)).hexdigest()
+            at = os.fstat(handle.fileno())
+            return f"{at.st_mtime_ns}-{at.st_ino}-{hashlib.sha256(handle.read(_MAX_RECEIPT_BYTES + 1)).hexdigest()}"
     except OSError:
         return ""
 
@@ -540,8 +541,10 @@ def verify_observed_criteria(
         path = receipt_path(omh_home, dispatch, run_id, node_id, cid)
         shared = path.with_name(f"{cid}.json")  # up to 7.0.0 one file for all nodes of a run; such an OMH may still write it
         receipt = read_observed_receipt(path)
-        # One written there since then is later, whatever the clocks say, and may stand where this node's failure stood.
-        if _receipt_absent(path) or receipt and not _receipt_absent(shared) and (_mark(shared) or None) != receipt.get("replaces"):
+        # Another one there now than the one this pass replaced may be later, whatever the clocks say, or stand where this
+        # node's failure stood, so both have to pass. Over a failure of its own only a new check of this version helps.
+        if _receipt_absent(path) or (receipt and receipt["status"] == "passed" and not _receipt_absent(shared)
+                                     and (_mark(shared) or None) != receipt.get("replaces")):
             path, receipt = shared, read_observed_receipt(shared)
         if receipt is None:
             reused = record.get("kanban_dispatch") and _receipt_absent(path) and _matching_lifecycle_receipt(
