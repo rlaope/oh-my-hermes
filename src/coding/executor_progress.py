@@ -574,6 +574,7 @@ def build_safe_progress_signal(
         "progress_event_count": progress.get("event_count", 0),
         "latest_progress_event_type": progress.get("latest_progress_event_type", ""),
         "observable_activity": progress.get("observable_activity", []),
+        "test_result": progress.get("test_result", ""),
         "assistant_visible_summary": progress.get("assistant_visible_summary", ""),
         "progress_snapshot_hash": progress.get("summary_hash", ""),
         "codex_artifact_sha256": progress.get("artifact_sha256", "") if profile == "codex" else "",
@@ -897,11 +898,12 @@ def infer_progress_event_type(signal: dict[str, Any]) -> str:
     # own verdict beside it. Both are blanked only when they would end something
     # on the caller's say-so; a non-terminal word is never withheld, because
     # nothing about it needs corroborating.
-    # While the process runs, its log may report tests or a blocker, never an end.
+    # While the process runs, its log may report tests or a blocker, never an end, and of tests only the newest result.
     live = process_status in _LIVE_PROCESS_STATUSES
     narrated = "" if self_reported_end_state or (live and normalized_latest in _ENDING_EVENT_TYPES) else normalized_latest
-    unsupported = self_reported_end_state or (live and not test_activity)
-    verdict = "" if unsupported and progress_status in _END_STATE_PROGRESS_STATUSES else progress_status
+    if live and signal.get("test_result") and narrated != "executor_blocked":
+        narrated = f"tests_{signal['test_result']}"
+    verdict = "" if (self_reported_end_state or live) and progress_status in _END_STATE_PROGRESS_STATUSES else progress_status
     # Ahead of blocked and failed, because an observed cancellation explains
     # both of the shapes they would otherwise claim. A group-terminated child
     # exits non-zero, so a lane reading only the exit code files an operator's
@@ -1687,6 +1689,7 @@ _SAFE_SIGNAL_KEYS = (
     "progress_event_count",
     "latest_progress_event_type",
     "observable_activity",
+    "test_result",
     "assistant_visible_summary",
     "progress_snapshot_hash",
     "codex_artifact_sha256",
@@ -1803,6 +1806,8 @@ def _safe_progress_summary(summary: dict[str, Any] | None, *, codex_profile: boo
         "artifact_sha256": artifact_sha256,
         "artifact_byte_count": _safe_int(raw_artifact.get("byte_count"), 0),
     }
+    if codex_profile and summary.get("test_result") in ("started", "passed", "failed"):
+        normalized["test_result"] = summary["test_result"]
     normalized["summary_hash"] = hashlib.sha256(json.dumps(normalized, sort_keys=True).encode("utf-8")).hexdigest()
     return {
         **normalized,
