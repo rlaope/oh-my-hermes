@@ -251,7 +251,8 @@ def _append_record_event(run_dir: Path, event: str, message: str, record: dict[s
 def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any]:
     """Change what ``delegation`` names. An observed result gives way to another one only after it was taken back.
 
-    Its verification goes with it, first: a write that breaks off in between leaves a result nobody verified.
+    A stored result that goes or comes ends the verification, first: a write that breaks off in between leaves a
+    result nobody verified.
     """
     stored = read_runtime_record(run_dir / DELEGATION_FILE) or {}
     record = build_delegation_record({**stored, **delegation})
@@ -260,11 +261,8 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
     result = ("result", "participants", "evidence_refs")
     if stored.get("observed") and record["observed"] and any(record[key] != stored.get(key, record[key]) for key in result):
         raise ValueError(f"the run already has the result {stored['result']}; record --not-observed before another one")
-    # Also when the next result comes: an older OMH took one back and left its verification.
-    results = (stored.get("result"), record["result"])
-    taken_back = stored.get("observed") and not record["observed"]
-    if (taken_back or "not_observed" in results and results[0] != results[1]) and (run_dir / WRAPPER_FILE).exists():
-        write_wrapper_contract(run_dir, {"completion_status": "unknown"}, new_work=True)
+    if stored and record["observed"] != bool(stored.get("observed")) and (run_dir / WRAPPER_FILE).exists():
+        write_wrapper_contract(run_dir, {"completion_status": "unknown"})
     atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
     _append_record_event(
         run_dir, "delegation_recorded", f"delegation {record['result']}", record, "requested", "observed"
@@ -272,18 +270,25 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
     return record
 
 
-def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any], *, new_work: bool = False) -> dict[str, Any]:
-    """Change what ``wrapper`` names and keep the rest, but not a stored failure under a later verification.
+def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, Any]:
+    """Change what ``wrapper`` names and keep the rest. The one place where a verification ends.
 
-    New work, as every start is, keeps neither the verification of the work before it nor its exit-status receipt.
+    A gap, every completion status but "completed" and every new word on the verification end the stored one, and
+    its exit-status receipt with it. A new one closes the gaps and the failure named before.
     """
     def merged(stored: dict[str, Any]) -> dict[str, Any]:
-        if new_work or wrapper.get("completion_status") == "started":
+        said, status = wrapper.get("verification_observed"), wrapper.get("completion_status", "completed")
+        failed = ("blocked", "failed", "cancelled")
+        refused = bool(wrapper.get("unobserved_gaps")) or status in failed
+        stands = stored.get("verification_observed") and not refused and status == "completed" and said is not False
+        if said and not refused:
+            stored = {**stored, "unobserved_gaps": []}
+            if stored.get("completion_status") in failed:
+                stored["completion_status"] = "unknown"
+        record = build_wrapper_record({**stored, **wrapper, "verification_observed": not refused and (said or stands)})
+        if not stands and (said is not None or refused or status != "completed"):
             (run_dir / HANDOFF_CONTRACT_RECEIPT_FILENAME).unlink(missing_ok=True)
-            stored = {**stored, "verification_observed": False}
-        if wrapper.get("verification_observed") and stored.get("completion_status") in {"blocked", "failed", "cancelled"}:
-            stored = {**stored, "completion_status": "unknown"}
-        return build_wrapper_record({**stored, **wrapper})
+        return record
 
     record = locked_json_update(run_dir / WRAPPER_FILE, merged, private=True)
     _append_record_event(

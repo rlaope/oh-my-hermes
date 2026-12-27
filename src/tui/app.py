@@ -8723,8 +8723,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.command_cut_in = False  # a stop asked again: the queue waits for the person, the cut-in command with it
         if self.sid:
             self.interrupting = True
-            self._request("session.interrupt", {"session_id": self.sid}, lambda result: None, self._on_interrupt_refused)
             self._note_turn(TURN_STOPPED)
+            self._request("session.interrupt", {"session_id": self.sid}, lambda result: None, self._on_interrupt_refused)
 
     def _stop_turn(self) -> None:
         """The person's stop key (Esc, Ctrl+C, the leader's `c`): `_interrupt`, and, the first time it asks Hermes,
@@ -10663,10 +10663,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             if held and self.shared_gateway:  # the stdio entry refuses a turn-back as busy instead
                 self.transcript.add_notice(COMPRESSION_HELD_NOTICE.format(name=invocation.name))
             echo = self.transcript.command
-            stopping = lowered == "stop" and self._busy()
-            if stopping:
+            if lowered == "stop" and self._busy():
                 self.stop_asked = True  # the turn it interrupts ends `interrupted`: the person's stop
                 self.command_cut_in = False  # the queue waits for the person, a cut-in command with it
+                self._note_turn(TURN_STOPPED)
             sid = self.sid
             session_gen = self._session_generation
             wire = f"{invocation.workflow} {invocation.arg}" if invocation.workflow else invocation.text
@@ -10679,8 +10679,6 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 seconds=COMPRESS_ANSWER_SECONDS if compressing else None,
                 compressing=compressing and not preview,
             )
-            if stopping:
-                self._note_turn(TURN_STOPPED)
 
     def _compression_left(self) -> float | None:
         """The seconds left on the latest `/compress` this TUI sent and still waits on; None when none is out.

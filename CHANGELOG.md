@@ -35,7 +35,8 @@ All notable changes will be documented here.
   - **Coding runs and sessions:** one request makes one run, a note no longer takes back a
     verification, and a red CI result does not disappear under an older green one.
   - **Watches, drafts and lessons:** a pause after three failures stays, recording a draft or
-    lesson again keeps its review, and an approval goes only to the version the command read.
+    lesson again keeps its review, and an approval or an outcome goes only to the version the
+    command read.
   - **Stop:** a stopped session stays stopped after a restart, also when another terminal
     was saving at that moment. If the stop cannot be saved, the terminal says so.
   - **Settings:** two choices saved at once are both kept, and a settings pack is applied

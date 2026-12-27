@@ -121,6 +121,18 @@ class RunGateTests(unittest.TestCase):
             self.assertEqual(self.gate(gate, run_id, "passed"), 0)
         return run_id
 
+    def contract_run(self) -> str:
+        """A run whose handoff declares a contract, verified by the exit status of its one check."""
+        contract = {"postconditions": [{"id": "tests", "command": "python -m unittest"}],
+                    "output_shape": {"format": "json", "required_fields": ["status"]}}
+        run_id = lifecycle.start_codex_delegation_lifecycle(
+            self.paths, "Fix the failing parser test in src/parser.py", handoff_contract=contract)["run"]["run_id"]
+        lifecycle.record_codex_dispatch(self.paths, run_id)
+        lifecycle.record_codex_result(self.paths, run_id, result="completed", evidence_refs=["log:1"])
+        lifecycle.record_codex_verification(self.paths, run_id, postcondition_exit_statuses={"tests": 0})
+        self.assertNotEqual(self.next_action(run_id), "record_verification_evidence")
+        return run_id
+
     def gate(self, gate: str, run_id: str, status: str) -> int:
         return self.runtime(gate, run_id, "--status", status, *(("--check", f"unit:{status}") if gate == "ci" else ()))
 
@@ -180,6 +192,20 @@ class RunGateTests(unittest.TestCase):
                 self.assertEqual(self.runtime("wrapper", run_id, "--verification-observed"), 0)
                 self.assertTrue(self.wrapper(run_id)["verification_observed"])
                 self.assertEqual(self.wrapper(run_id)["unobserved_gaps"], [])
+
+    def test_a_pass_taken_back_needs_new_exit_statuses(self) -> None:
+        """Mutation: end the verification without its exit-status receipt: the flag alone brings the old pass back."""
+        for said in (*(("--completion-status", word) for word in ("failed", "blocked", "cancelled", "started", "unknown")),
+                     ("--gap", "tests not run"), ("--verification-observed", "--gap", "tests not run")):
+            with self.subTest(said=said), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                run_id = self.contract_run()
+                self.assertEqual(self.runtime("wrapper", run_id, *said), 0)
+                self.assertEqual(self.runtime("wrapper", run_id, "--verification-observed"), 0)
+                self.assertEqual(self.next_action(run_id), "record_verification_evidence")
+                self.assertEqual(self.gate("review", run_id, "passed"), 2)
+
+                lifecycle.record_codex_verification(self.paths, run_id, postcondition_exit_statuses={"tests": 0})
+                self.assertNotEqual(self.next_action(run_id), "record_verification_evidence")
 
     def test_a_later_verification_does_not_carry_a_failure(self) -> None:
         for failure in ("blocked", "failed", "cancelled"):
@@ -285,14 +311,19 @@ class RunGateTests(unittest.TestCase):
         self.assertEqual(self.next_action(run_id), "record_verification_evidence")
 
     def test_a_result_taken_back_by_an_older_omh_left_a_verification_that_does_not_count(self) -> None:
-        with redirect_stdout(io.StringIO()):
-            run_id = self.verified_run()
-            wrapper = self.paths.runtime_runs_dir / run_id / "wrapper.json"
-            verified = wrapper.read_bytes()
-            self.assertEqual(self.runtime("delegate", run_id, "--not-observed"), 0)
-            wrapper.write_bytes(verified)
-            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:2"), 0)
-        self.assertEqual(self.next_action(run_id), "record_verification_evidence")
+        """Mutation: end it for one of the two words of a result that was not observed."""
+        for word in ("not_observed", "not_available"):
+            for made in (self.verified_run, self.contract_run):
+                with self.subTest(word=word, made=made.__name__), redirect_stdout(io.StringIO()):
+                    run_id = made()
+                    run_dir = self.paths.runtime_runs_dir / run_id
+                    verified = {path: path.read_bytes() for path in (run_dir / "wrapper.json", *run_dir.glob("*receipt.json"))}
+                    self.assertEqual(self.runtime("delegate", run_id, "--not-observed", "--result", word), 0)
+                    for path, before in verified.items():
+                        path.write_bytes(before)
+                    self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:2"), 0)
+                    self.assertEqual(self.next_action(run_id), "record_verification_evidence")
+                    self.assertEqual([path for path in verified if path.name != "wrapper.json" and path.exists()], [])
 
     def test_a_delegation_without_a_result_is_not_available(self) -> None:
         with redirect_stdout(io.StringIO()):

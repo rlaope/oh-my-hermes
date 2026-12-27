@@ -14,6 +14,7 @@ from _local_package import load_local_package
 from _platform_support import requires_enforced_file_lock
 
 load_local_package()
+import omh.commands.ops  # noqa: F401  it loads on first use, which must not be under a patched reader
 from omh.chat_router import route_chat_message
 from omh.hermes_ops import build_scheduled_ops_blueprint, validate_hermes_ops_blueprint
 from omh.paths import OmhPaths
@@ -884,6 +885,43 @@ class RecurringIntentCliTests(unittest.TestCase):
                 self.assertFalse(stored["required_approval"]["granted"])
                 status, _, err = run_cli(activate)  # a new look at the weekly revision may approve it
                 self.assertEqual(status, 0, err)
+
+    def test_a_late_outcome_of_an_older_revision_does_not_count_for_the_new_one(self) -> None:
+        """Mutation: record it on what is stored now: a daily success ends the weekly failures, a daily failure adds one."""
+        for late in ("ran", "failed"):
+            with self.subTest(late=late), TemporaryDirectory() as tmp:
+                paths = _paths_from_tmp(tmp)
+                intent_id = write_recurring_intent(paths, _activated_intent())["intent_id"]
+                look = recurring_intents.show_recurring_intent
+
+                def ops(command: str, *args: str) -> tuple[int, str]:
+                    status, _, err = run_cli(["--omh-home", str(paths.omh_home), "ops", f"recurring-intent-{command}", intent_id, *args])
+                    return status, err
+
+                def outcome(run: str, said: str) -> tuple[int, str]:
+                    return ops("occurrence", "--runtime-run-ref", run, "--runtime-surface", "hermes", "--observer", "cron", "--outcome", said)
+
+                def replaced_just_after(*args):
+                    seen = look(*args)
+                    with mock.patch.object(recurring_intents, "show_recurring_intent", look):
+                        for status, err in (
+                            ops("revise", "--schedule", "every week"),
+                            ops("activate", "--observer", "hermes-runtime", "--approval-ref", "weekly", "--activation-surface", "hermes"),
+                            outcome("weekly-1", "failed"), outcome("weekly-2", "failed"),
+                        ):
+                            self.assertEqual(status, 0, err)
+                    return seen
+
+                with mock.patch.object(recurring_intents, "show_recurring_intent", replaced_just_after):
+                    status, err = outcome("daily-1", late)
+
+                stored = show_recurring_intent(paths, intent_id)
+                self.assertEqual([item["runtime_run"]["run_ref"] for item in stored["occurrences"]], ["weekly-1", "weekly-2"])
+                self.assertEqual(stored["lifecycle"]["state"], "activated")
+                self.assertEqual(status, 2)
+                self.assertIn("changed", err)
+                self.assertEqual(outcome("weekly-3", "failed")[0], 0)
+                self.assertEqual(show_recurring_intent(paths, intent_id)["lifecycle"]["state"], "paused")
 
     def test_a_wrong_id_leaves_no_file_behind(self) -> None:
         with TemporaryDirectory() as tmp:

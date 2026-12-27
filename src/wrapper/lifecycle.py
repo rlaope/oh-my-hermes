@@ -252,10 +252,8 @@ def record_codex_verification(
                 "completion_status": completion_status,
                 "unobserved_gaps": unobserved_gaps,
             },
-            new_work=True,
         )
-        # The old receipt went first and the new one comes last: a run is verified only by both, so a refused or broken
-        # off write cannot verify it.
+        # Last: a check that failed ended the old receipt above, so one that breaks off here leaves no earlier pass.
         if receipt is not None:
             write_handoff_contract_receipt(run_dir, receipt)
     result: dict[str, object] = {

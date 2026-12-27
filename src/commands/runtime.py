@@ -354,11 +354,6 @@ def cmd_runtime_wrapper(args: argparse.Namespace) -> int:
         unobserved_gaps=args.gap,
         message=args.message,
     )
-    # A gap or a failure takes a verification back; a verification without a gap closes the gaps named before.
-    if args.gap or args.completion_status in {"blocked", "failed", "cancelled"}:
-        given["verification_observed"] = False
-    elif args.verification_observed:
-        given["unobserved_gaps"] = []
     with _locked_run(args) as run_dir:
         wrapper = write_wrapper_contract(run_dir, given)
     _print_json({"wrapper": wrapper})

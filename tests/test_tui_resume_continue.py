@@ -43,7 +43,7 @@ from omh.tui.app import (
     App,
     resume_run_why,
 )
-from omh.tui.gateway import Event
+from omh.tui.gateway import Event, ServerRequest
 from omh.tui.keys import ENTER, ESCAPE, Key
 from omh.tui.turn_ends import (
     MAX_SESSIONS,
@@ -408,23 +408,49 @@ class TurnEndRecordTests(Home):
                 self.assertEqual(read_turn_end(self.home, STORED), TURN_DONE)
                 self.assertEqual([path.name for path in turn_ends_path(self.home).parent.glob("*stopped*")], [])
 
-    def test_a_stop_is_sent_before_it_is_kept_and_one_that_cannot_be_kept_is_said(self) -> None:
-        """Mutation: keep the stop before the request goes out, or drop the answer of `record_turn_end`."""
+    def test_a_stop_holds_when_the_tui_dies_right_after_sending_it(self) -> None:
+        """Mutation: send the interrupt first and keep the stop after it."""
+        def esc(app, now):
+            app._on_input(Key(ESCAPE))
+
+        def command(app, now):
+            type_text(app, "/stop")
+            app._on_input(Key(ENTER))
+
+        def deny(app, now):
+            app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
+            now[0] += 60.0
+            app._on_input(Key(ESCAPE))
+
+        stops = {"esc": (esc, "session.interrupt"), "stop": (command, "slash.exec"), "deny": (deny, "session.interrupt")}
+        for name, (stop, method) in stops.items():
+            with self.subTest(stop=name), mock.patch.object(self, "home", self.home / name):
+                app, client, now = self.app()
+                streaming(app, ours=True)
+                send = client.request
+
+                def send_and_die(asked, params):
+                    number = send(asked, params)
+                    if asked == method:
+                        raise KeyboardInterrupt
+                    return number
+
+                with mock.patch.object(client, "request", send_and_die), self.assertRaises(KeyboardInterrupt):
+                    stop(app, now)
+                resumed, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
+                wait_out(resumed, now)
+                self.assertEqual(sent(client), [])
+
+    def test_a_stop_that_cannot_be_kept_is_said_and_still_goes_out(self) -> None:
+        """Mutation: drop the answer of `record_turn_end`, or send nothing without it."""
         for typed in ("", "/stop"):
             with self.subTest(typed=typed):
                 app, client, _now = self.app()
                 streaming(app, ours=True)
                 type_text(app, typed)
-                asked = len(client.calls)
-                sent_first = []
-
-                def refused(_home, _session, end, _at):
-                    sent_first.append((end, len(client.calls) > asked))
-                    return False
-
-                with mock.patch("omh.tui.app.record_turn_end", refused):
+                with mock.patch("omh.tui.app.record_turn_end", return_value=False):
                     app._on_input(Key(ENTER if typed else ESCAPE))
-                self.assertEqual(sent_first, [(TURN_STOPPED, True)])
+                self.assertEqual(len(client.named("slash.exec" if typed else "session.interrupt")), 1)
                 self.assertIn("The stop could not be saved", " ".join(drawn(app)))
 
     def test_a_prompt_sent_during_a_turn_is_no_stop_whatever_the_busy_mode(self) -> None:
