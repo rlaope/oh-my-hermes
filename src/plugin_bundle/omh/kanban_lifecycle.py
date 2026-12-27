@@ -47,6 +47,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Final
 
@@ -161,13 +162,24 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def _file_identity(path: Path) -> tuple[int, int] | None:
-    """Which writing of a file this is: two records of one second can hold the same bytes."""
+def _refusal_seen(path: Path) -> tuple[int, int] | None:
+    """Which writing of a refusal this is: two of one second can hold the same bytes."""
     try:
         info = path.stat()
     except OSError:
         return None
     return info.st_ino, info.st_mtime_ns
+
+
+def _drop_refusal(path: Path, seen: tuple[int, int]) -> None:
+    """Drop the refusal that was seen, no newer one: it is taken away first and looked at then, so none comes in between."""
+    taken = path.with_name(f"{path.name}.{os.urandom(6).hex()}")
+    with suppress(OSError):  # left in place it reopens the card, which is the safe side
+        os.replace(path, taken)
+        if _refusal_seen(taken) == seen:
+            taken.unlink()
+        else:
+            os.replace(taken, path)
 
 
 def _render_json(payload: Mapping[str, Any]) -> str:
@@ -1288,7 +1300,7 @@ def evaluate_completion_gate(
         return False, "workspace_unavailable", f"task {clean_tid} has no readable git workspace"
     as_it_is = _as_it_is(ws, contract)
     refused = _receipt_path(omh_home, board_name, clean_tid, hermes_home).with_suffix(".refused")
-    settled = _file_identity(refused)
+    settled = None if contract.get("reads") else _refusal_seen(refused)  # a card that reads looks again, and that look settles it
     current_head, clean_now, clean_err = _commit_state(ws, as_it_is)
     if not current_head and not as_it_is:
         return False, "git_head_unreadable", f"could not resolve HEAD in workspace for {clean_tid}; {_COMMIT_FIRST}"
@@ -1365,8 +1377,8 @@ def evaluate_completion_gate(
                 ref = None
             if ws.is_symlink() or ref != check["artifact_refs"][0]:
                 return False, "deliverable_changed", f"a declared output for {clean_tid} is missing or changed"
-    if settled and _file_identity(refused) == settled:  # what that look refused is in order now; a newer refusal stands
-        refused.unlink(missing_ok=True)
+    if settled:  # what that look refused is in order now
+        _drop_refusal(refused, settled)
     return True, "", ""
 
 

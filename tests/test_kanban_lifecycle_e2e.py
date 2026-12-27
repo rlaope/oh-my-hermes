@@ -924,26 +924,41 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
         refused = kanban_lifecycle._receipt_path(self.omh_home, "default", tid, self.hermes_home).with_suffix(".refused")
         valid = kanban_lifecycle._receipt_is_structurally_valid
 
-        def refuse(*_args: object, **_kwargs: object) -> bool:
+        def refused_look() -> None:
             (wt / "stray.txt").touch()
             self.assertFalse(verify_kanban_task(**task)["ok"])
-            return valid(*_args, **_kwargs)
+
+        def refuse(*args: object, **kwargs: object) -> bool:
+            refused_look()
+            return valid(*args, **kwargs)
 
         for before in (False, True):
             if before:
-                (wt / "stray.txt").touch()
-                self.assertFalse(verify_kanban_task(**task)["ok"])
+                refused_look()
                 (wt / "stray.txt").unlink()
             with self.subTest(before=before), mock.patch.object(kanban_lifecycle, "_receipt_is_structurally_valid", refuse):
                 self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
                 self.assertTrue(refused.exists())
             (wt / "stray.txt").unlink()
             refused.unlink()
-        (wt / "stray.txt").touch()
-        self.assertFalse(verify_kanban_task(**task)["ok"])
+        refused_look()
         (wt / "stray.txt").unlink()
+        real, late = {"replace": os.replace, "unlink": Path.unlink}, []
+
+        def just_before(call: str):
+            def run(path: object, *rest: object, **named: object) -> object:
+                if Path(str(path)) == refused and not late:  # the new refusal comes after every look, right before the gate acts
+                    late.append(call)
+                    refused_look()
+                    real["unlink"](wt / "stray.txt")
+                return real[call](path, *rest, **named)
+            return run
+
+        with mock.patch.object(os, "replace", just_before("replace")), mock.patch.object(Path, "unlink", just_before("unlink")):
+            self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+        self.assertTrue(late and refused.exists())
         self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
-        self.assertFalse(refused.exists())
+        self.assertEqual(list(refused.parent.glob("*.refused*")), [])
 
     def test_a_refused_look_is_still_known_when_the_scratch_folder_is_gone(self) -> None:
         tid = "t_77770000"

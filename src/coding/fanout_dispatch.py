@@ -31,7 +31,6 @@ from ..system.local_store import (
     atomic_write_json,
     ensure_dir,
     file_lock,
-    locked_json_update,
     read_json_object_result,
     utc_now,
 )
@@ -105,6 +104,7 @@ from .dispatch_failure_recovery import (
     recovery_options,
     retarget_candidates,
     spawn_cooldown,
+    write_owner_signal,
 )
 from .executor_capability_snapshots import (
     complete_executor_capability_snapshot,
@@ -7837,24 +7837,14 @@ def _record_limit_signal(
     readiness advisory without a second reader.
     """
 
-    def _update(state: dict[str, Any]) -> dict[str, Any]:
-        state["schema_version"] = EXECUTOR_LIMIT_SIGNALS_SCHEMA_VERSION
-        profiles = state.setdefault("profiles", {})
-        profiles[owner] = {
+    write_owner_signal(
+        paths.executor_limit_signals_path, owner,
+        {
             "last_limit_shaped_at": utc_now(),
             "run_ref": run_ref,
             "unit_id": unit_id,
             "pattern_label": pattern_label,
             **({"account_tag": account_tag} if account_tag else {}),
             **({"reset_text": reset_text} if reset_text else {}),
-        }
-        state["claim_boundary"] = EXECUTOR_LIMIT_SIGNALS_CLAIM_BOUNDARY
-        return state
-
-    try:
-        locked_json_update(paths.executor_limit_signals_path, _update, private=True, hint=True)
-    except (OSError, TimeoutError):
-        # An advisory that cannot be written must never abort the dispatch —
-        # losing the whole summary over a lock timeout would be worse than
-        # missing one ranking hint.
-        pass
+        },
+        schema=EXECUTOR_LIMIT_SIGNALS_SCHEMA_VERSION, boundary=EXECUTOR_LIMIT_SIGNALS_CLAIM_BOUNDARY)

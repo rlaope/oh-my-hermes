@@ -242,34 +242,24 @@ EXECUTOR_AUTH_FAILURE_SIGNALS_CLAIM_BOUNDARY = (
 AUTH_FAILURE_SIGNAL_STALE_AFTER_SECONDS = LIMIT_SIGNAL_STALE_AFTER_SECONDS
 
 
-def record_auth_failure_signal(
-    paths: OmhPaths,
-    owner: str,
-    *,
-    run_ref: str,
-    unit_id: str,
-    pattern_label: str,
-) -> None:
-    """Persist the last observed auth-shaped dispatch failure for one owner."""
-
+def write_owner_signal(path: Path, owner: str, signal: Mapping[str, Any], *, schema: str, boundary: str) -> None:
+    """Note one owner's last failure of one kind. An advisory that cannot be written never aborts the dispatch it describes."""
     def _update(state: dict[str, Any]) -> dict[str, Any]:
-        state["schema_version"] = EXECUTOR_AUTH_FAILURE_SIGNALS_SCHEMA_VERSION
-        profiles = state.setdefault("profiles", {})
-        profiles[owner] = {
-            "last_auth_shaped_at": utc_now(),
-            "run_ref": run_ref,
-            "unit_id": unit_id,
-            "pattern_label": pattern_label,
-        }
-        state["claim_boundary"] = EXECUTOR_AUTH_FAILURE_SIGNALS_CLAIM_BOUNDARY
-        return state
+        profiles = {**(state.get("profiles") or {}), owner: signal}
+        return {**state, "schema_version": schema, "profiles": profiles, "claim_boundary": boundary}
 
     try:
-        locked_json_update(paths.executor_auth_failure_signals_path, _update, private=True, hint=True)
-    except (OSError, TimeoutError):
-        # Same rule the limit signal holds: an advisory that cannot be written
-        # must never abort the dispatch it describes.
+        locked_json_update(path, _update, private=True, hint=True)
+    except OSError:
         pass
+
+
+def record_auth_failure_signal(paths: OmhPaths, owner: str, *, run_ref: str, unit_id: str, pattern_label: str) -> None:
+    """Persist the last observed auth-shaped dispatch failure for one owner."""
+    write_owner_signal(
+        paths.executor_auth_failure_signals_path, owner,
+        {"last_auth_shaped_at": utc_now(), "run_ref": run_ref, "unit_id": unit_id, "pattern_label": pattern_label},
+        schema=EXECUTOR_AUTH_FAILURE_SIGNALS_SCHEMA_VERSION, boundary=EXECUTOR_AUTH_FAILURE_SIGNALS_CLAIM_BOUNDARY)
 
 
 def clear_owner_signals(paths: OmhPaths, owner: str) -> None:
