@@ -2424,11 +2424,13 @@ the store that profile's config names in
 `plugins.entries.omh.settings.omh_home`, when it names one, so it opens with
 that profile's theme and its HUD and `/omh-model` read the profile's store.
 
-Bare `hermes` is stock Hermes. OMH writes none of its display keys and
+Bare `hermes` is stock Hermes. OMH writes no display key it reads and
 installs nothing into its terminal, so it opens whatever your Hermes config
 chooses — the classic REPL unless you set `display.interface` — with no OMH
 skin and no HUD. The OMH plugin is still loaded there, so OMH's tools, hooks,
 memory and skills work in it; the HUD and `/omh-model` are the OMH TUI's.
+All OMH writes under `display` is `display.platforms.<chat>`, for the messengers
+of a home that [hands work over](#a-main-chat-that-stays-free).
 An install made before this is migrated by the next `omh setup` or
 `omh update`: see [Returning `hermes` to stock Hermes](#returning-hermes-to-stock-hermes).
 
@@ -4150,8 +4152,10 @@ OMH's setup footprint is intentionally bounded:
 - It enables the managed `omh` plugin. On the first setup of a home it also
   selects the OMH memory provider when that slot is free; a provider you chose
   or emptied is never changed after that, unless you pass `--memory-mode`.
-- It writes no display key and installs nothing into Hermes' terminal: bare
-  `hermes` is stock Hermes, and bare `omh` opens the OMH TUI. An install made
+- It writes no display key that Hermes' terminal reads and installs nothing into
+  it: bare `hermes` is stock Hermes, and bare `omh` opens the OMH TUI. In a new
+  home it writes `display.platforms.<chat>`, so that messengers show no tool lines:
+  see [the settings of the hand-over](#a-main-chat-that-stays-free). An install made
   by an earlier version, which wrote `display.interface`, `display.skin` and
   `display.sections` and installed a status widget and skin files, is migrated
   once per config by the next `omh setup` or `omh update`, in the primary home
@@ -5083,6 +5087,15 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - The task has a goal, constraints, a "done when" with a command, evidence and
   known facts. The command has to fail before the work starts and to pass on the
   final commit ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)).
+- A worker that changed code is asked once per run, after its check passed, to have
+  the change read by a helper. With two makers' models set up the helper runs on the
+  other one. The finished card says who wrote it and who reviewed it, or that nobody
+  did. What a worker commits after the review is checked, not reviewed again.
+  `plugins.entries.omh.settings.card_review` set to `off` leaves that line out, and
+  `on` puts it on every finished card, also without the hand-over.
+- On a bot that only you may write to, a worker also knows what OMH remembered in the
+  channel or direct message its task came from. As soon as a second person may write,
+  or for a task from another channel, it does not.
 - Change your mind in one line, at any time: the task gets your new wish and a new
   check, and you get the result of the new wish only.
 - The result says what you have now and at most two things that are weak,
@@ -5149,6 +5162,8 @@ could not give the file back, nothing changes and the command says why.
 | `kanban.default_assignee` | the profile itself | who works the cards. Hermes runs a card in a session of its own, so no second profile is needed. Name another profile here and the chat gives its work to that one, once `omh handover on --profile <name>` ran for it |
 | `kanban.auto_decompose` | `false` | a worker's second question waits for you. With Hermes' default, `true`, Hermes plans such a task anew and runs it without your answer |
 | `delegation.oneshot_max_children` | `3` | a worker may start three helpers; Hermes' default is two |
+| `delegation.backend` | `omh` | the helper that reads a worker's change runs on another maker's model, where one is set up. Not written when `delegation.model` or `delegation.provider` names a model for your helpers |
+| `display.platforms.<chat>.tool_progress` and `.interim_assistant_messages` | `false`, for the chats where Hermes posts them: Discord, WhatsApp and Matrix both, Mattermost the first, Telegram and Slack the second | a chat gets the acknowledgement and the result, no tool lines. The terminal reads other settings and shows everything. Not written where OMH cannot edit your `display`, such as `display: {…}` on one line, nor when you set `display.tool_progress` or `display.interim_assistant_messages` yourself, nor `tool_progress` for a chat you name in `display.tool_progress_overrides` |
 
 Worth setting yourself:
 
@@ -5156,7 +5171,6 @@ Worth setting yourself:
 | --- | --- | --- |
 | `model.default` | `claude-sonnet-5-6` | the worker runs the same model. A smaller one is not recommended: Haiku got 4 of 12 follow-up messages right, Sonnet 12 |
 | `kanban.dispatch_interval_seconds` | `2` (Hermes' default is 60) | a worker starts within about 2 seconds of the hand-over instead of up to a minute |
-| `display.platforms.<platform>.tool_progress` and `.interim_assistant_messages` | `off` and `false`, messaging chats only | nothing; the chat sends only the two messages |
 
 The project has to be a git repository, since a check counts for a commit. Do not
 shorten `platform_toolsets.cli` for this, because the app, the terminal and every

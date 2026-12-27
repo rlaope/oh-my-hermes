@@ -20,6 +20,9 @@ from omh.install.plugin_loader_observation import places_with_board
 from omh.maintenance.doctor import hand_over_checks
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import card_contract, main_session
+from omh.plugin_bundle.omh.delegation_backend_mode import read_backend_mode
+from omh.plugin_bundle.omh.runtime_paths import config_scalar_text
+from omh.plugin_bundle.omh.tools.delegate_route_tool import route_tool_needed
 from omh.runtime.artifacts import update_state
 
 try:
@@ -97,6 +100,7 @@ class SwitchTests(HandOverCase):
                 self.assertIn("default_assignee: default", text)
                 self.assertIn("oneshot_max_children: 3", text)
                 self.assertIn("auto_decompose: false", text)
+                self.assertEqual(read_backend_mode(self.root)["backend"], "omh", "a review runs on another maker's model")
                 lists = hand_over.tool_lists(text)
                 self.assertTrue(all("kanban" in tools for tools in lists.values()), lists)
                 self.assertEqual(lists["cli"], ["hermes-cli", "web", "kanban"] if name == "quotes" else ["hermes-cli", "kanban", "x_search"],
@@ -120,6 +124,64 @@ class SwitchTests(HandOverCase):
         self.assertIn("default_assignee: coder", self.text())
         self.assertIn("oneshot_max_children: 7", self.text())
         self.assertNotIn("main_session", self.text())
+
+    def test_a_chat_shows_only_its_messages_and_the_terminal_everything(self) -> None:
+        def shown(chat: str, key: str) -> str | None:
+            return config_scalar_text(self.text(), ("display", "platforms", chat, key))
+
+        hand_over.switch(self.paths, True)
+        self.assertEqual({chat: (shown(chat, "tool_progress"), shown(chat, "interim_assistant_messages")) for chat in hand_over._CHATS}, {
+            **dict.fromkeys(("discord", "whatsapp", "matrix"), ("false", "false")), **dict.fromkeys(("telegram", "slack"), (None, "false")),
+            "mattermost": ("false", None), **dict.fromkeys(("cli", "whatsapp_cloud", "signal", "bluebubbles"), (None, None))}, "the rest is quiet in Hermes itself")
+        self.assertEqual([config_scalar_text(self.text(), ("display", key)) for key in hand_over._POSTED], [None, None], "what a terminal reads")
+        hand_over.switch(self.paths, False)
+        for own, chat, key, value in (("  tool_progress: verbose\n", "discord", "tool_progress", None),
+                                      ("  platforms:\n    discord:\n      tool_progress: new\n", "discord", "tool_progress", "new"),
+                                      ("  tool_progress_overrides:\n    discord: verbose\n", "discord", "tool_progress", None),
+                                      ("  tool_progress_overrides:\n    discord: verbose\n", "whatsapp", "tool_progress", "false"),
+                                      ("  interim_assistant_messages: true\n", "slack", "interim_assistant_messages", None)):
+            with self.subTest(own=own):
+                self.write(f"{FRESH}display:\n{own}")
+                hand_over.switch(self.paths, True)
+                self.assertEqual(shown(chat, key), value, "what the person chose stays")
+                hand_over.switch(self.paths, False)
+                self.assertEqual(self.text(), f"{FRESH}display:\n{own}")
+
+    def test_a_display_omh_cannot_edit_stays_as_it_is_and_the_work_is_handed_over(self) -> None:
+        for own in ("display: {skin: mine}\n", "display: {}\n", "display: null\n", "display :\n  skin: mine\n",
+                    "display:\n  platforms: {discord: {tool_progress: new}}\n", 'display:\n  platforms:\n    "discord":\n      tool_progress: new\n',
+                    "display:\n  tool_progress_overrides: {discord: verbose}\n", "display:\n  {skin: mine}\n",
+                    "display:\n  tool_progress_overrides:\n    {discord: verbose}\n"):
+            for text in (f"{FRESH}{own}", f"{own}{FRESH}"):
+                with self.subTest(text=text[:60], own=own):
+                    self.write(text)
+                    self.assertEqual(hand_over.switch(self.paths, True)["status"], "on", "quiet chats are no reason to refuse it")
+                    self.assertEqual(card_contract.setting(self.root, "main_session"), "free")
+                    self.assertIn(own, self.text())
+                    for key in ("display", *hand_over._POSTED):
+                        self.assertEqual(self.text().count(key), text.count(key), "nothing is written beside it")
+                    self.assertFalse(hand_over.switch(self.paths, True)["changed"], "twice changes nothing")
+                    hand_over.switch(self.paths, False)
+                    self.assertEqual(self.text(), text)
+
+    def test_an_anchor_a_quoted_section_or_one_set_twice_keeps_the_config_byte_for_byte(self) -> None:
+        for own in ("display: &d\n  skin: mine\n", '"display":\n  skin: mine\n', "display:\n  skin: a\ndisplay:\n  skin: b\n"):
+            for text in (f"{FRESH}{own}", f"{own}{FRESH}"):
+                with self.subTest(text=text[:60], own=own):
+                    self.write(text)
+                    self.refused("OMH does not edit")
+
+    def test_who_named_a_model_for_the_helpers_keeps_it(self) -> None:
+        with mock.patch.dict(os.environ, {"HERMES_HOME": str(self.root)}):
+            self.assertTrue(route_tool_needed())
+            for own, backend in (("model: haiku", "default"), ("provider: local", "default"), ("backend: model_map", "model_map"), ("model: ''", "omh")):
+                with self.subTest(own=own):
+                    self.write(f"{FRESH}delegation:\n  {own}\n")
+                    hand_over.switch(self.paths, True)
+                    self.assertEqual(read_backend_mode(self.root)["backend"], backend)
+                    self.assertEqual(route_tool_needed(), backend != "omh", "OMH then answers Hermes itself, so no turn carries that tool")
+                    hand_over.switch(self.paths, False)
+                    self.assertEqual(self.text(), f"{FRESH}delegation:\n  {own}\n")
 
     def test_kanban_that_was_there_before_stays_after_off(self) -> None:
         before = FRESH.replace("[hermes-cli]", "[hermes-cli, kanban]")

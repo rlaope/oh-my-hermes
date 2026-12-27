@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _cli_harness import run_cli, turn_omh_on
-from _legacy_display import brand_legacy_home, legacy_branded_display
+from _legacy_display import assert_display_names_only_chats, brand_legacy_home, legacy_branded_display
 from omh.local_store import utc_now
 from _platform_support import requires_posix
 from _small_release import small_release
@@ -2564,7 +2564,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("omh setup --default-executor", stdout)
             config_text = (hermes_home / "config.yaml").read_text(encoding="utf-8")
             self.assertIn((omh_home / "skills").resolve().as_posix(), config_text)
-            self.assertNotIn("display:", config_text)
+            assert_display_names_only_chats(self, config_text)
             profile = json.loads((omh_home / "setup-profile.json").read_text(encoding="utf-8"))
             self.assertEqual(profile["selected_categories"], ["safety-first"])
             self.assertEqual(profile["default_executor"], "choose")

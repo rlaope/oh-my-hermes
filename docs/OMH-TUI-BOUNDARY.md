@@ -1176,7 +1176,7 @@ Each counts only when it is YAML `true`, as Hermes' own TUI reads
   it switches; `status` says which) sets this for the run, over what the
   config says, from the done line of the turn that ends next, a running one
   included. It sends nothing: it does not save the setting. Hermes' own `/timestamps` writes
-  the key, and OMH writes no display key.
+  the key, and OMH does not.
 - `display.show_cost: true` adds the session's cost to the info line, after
   the effort, but only the figure Hermes' usage carries in `cost_usd`
   (`session.info`, `session.usage`, `message.complete`; the `Usage` contract

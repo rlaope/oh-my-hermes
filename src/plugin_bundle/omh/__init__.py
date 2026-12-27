@@ -353,7 +353,7 @@ def register(ctx: _PluginContext) -> None:
     from .local_runtime import make_local_tool_check
     from .tools.agent_board_tool import OMH_AGENT_BOARD_SCHEMA, omh_agent_board_handler
     from .tools.dag_tool import OMH_DAG_SCHEMA, omh_dag_handler
-    from .tools.delegate_route_tool import OMH_DELEGATE_ROUTE_SCHEMA, omh_delegate_route_handler
+    from .tools.delegate_route_tool import OMH_DELEGATE_ROUTE_SCHEMA, omh_delegate_route_handler, route_tool_needed
     from .tools.decision_gate_tool import OMH_DECISION_GATE_SCHEMA, omh_decision_gate_handler
     from .tools.evidence_tool import OMH_EVIDENCE_SCHEMA, omh_evidence_handler
     from .tools.jev_ask_tool import OMH_JEV_ASK_SCHEMA, jev_ask_available, omh_jev_ask_handler
@@ -399,6 +399,7 @@ def register(ctx: _PluginContext) -> None:
         _TOOLSET,
         OMH_DELEGATE_ROUTE_SCHEMA,
         omh_delegate_route_handler,
+        check_fn=route_tool_needed,
         description=OMH_DELEGATE_ROUTE_SCHEMA["description"],
     )
     _ = ctx.register_tool(

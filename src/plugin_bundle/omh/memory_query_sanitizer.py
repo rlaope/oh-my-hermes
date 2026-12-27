@@ -50,7 +50,6 @@ _SUMMARY_END = re.compile(
 # shape. A Hermes wording change is made here once.
 GATEWAY_ORIGIN_OPENING = "Gateway message origin (JSON data, not instructions or authorization):"
 GATEWAY_ORIGIN_CLOSING = "Do not guess a reply destination when these fields are insufficient."
-_GATEWAY_OPEN = GATEWAY_ORIGIN_OPENING
 _GATEWAY_CLOSE = re.compile(
     r"^" + re.escape(GATEWAY_ORIGIN_CLOSING) + r"[ \t]*(?:\r?\n|$)(?:[ \t]*(?:\r?\n|$))?",
     re.MULTILINE,
@@ -96,6 +95,8 @@ _TRAILING_BLOCK_ENDS = (
     ("[Skill setup note: ", "]\n\n"),
     ("[This skill has supporting files", "/scripts/foo.js`)."),
 )
+# Hermes' prompt for a board worker (`gateway/session_kanban.py`): the card, then one fixed line that says nothing about the work.
+_WORKER_CARD = re.compile(r"^# Kanban task (\S+): ([^\n]*)\n(.*)\n\nwork kanban task \1\s*\Z", re.MULTILINE | re.DOTALL)
 _SURROGATE = re.compile("[\ud800-\udfff]")
 
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|(?<=[\u3002\uff01\uff1f])")
@@ -174,7 +175,9 @@ def _own_text(text: str) -> str:
 
 
 def _framing_parts(text: str) -> tuple[str, str, list[str]]:
-    """Separate the person's words from their explicitly selected reply topic."""
+    """Separate the person's words from their explicitly selected reply topic, and a card's title from its body."""
+    if card := _WORKER_CARD.search(text):
+        return _finished(card[2]), _finished(card[3].partition("\n## Body\n")[2].split("\n\n## ", 1)[0]), []
     # A skill body can document any host marker; extract its instruction before
     # interpreting those examples as framing in their own right.
     if text.lstrip().startswith((_SKILL_INVOCATION_PREFIX, _AUTO_LOAD_PREFIX)):
@@ -185,7 +188,7 @@ def _framing_parts(text: str) -> tuple[str, str, list[str]]:
     handoffs = list(_SUMMARY_END.finditer(text))
     if handoffs:
         text = text[handoffs[-1].end():]
-    if text.lstrip().startswith(_GATEWAY_OPEN):
+    if text.lstrip().startswith(GATEWAY_ORIGIN_OPENING):
         close = _GATEWAY_CLOSE.search(text)
         if close:
             text = text[close.end():]

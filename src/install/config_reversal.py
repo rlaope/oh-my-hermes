@@ -516,7 +516,7 @@ def release_managed_display(
     and `memory.provider` too, which on an update would switch OMH off.
 
     Once only. The caller records `display_released_at` with the pass, and
-    from then on this changes nothing: OMH writes no display key any more,
+    from then on this changes nothing: OMH writes none of these keys any more,
     so a `display.skin: omh-crimson` that appears later is one the person
     chose, and taking it back on every update would undo that choice each
     time (the #1973 shape).

@@ -11,6 +11,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -274,6 +275,51 @@ class CardGateTests(CardBoard):
         self.assertEqual(self.refusal("kanban_complete", done), "")
         self.close()
         self.assertEqual(self.status(), "done")
+
+    def test_a_worker_that_changed_code_is_sent_to_a_second_reader_once(self) -> None:
+        done, shell = {"task_id": TASK, "summary": "done"}, {"command": f"hermes kanban complete {TASK}"}
+        self.claim()
+        self.fix()
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK}):
+            self.assertIn("missing_receipt", self.refusal("kanban_complete", done), "the check comes first")
+            self.assertTrue(self.verify())
+            self.assertIn(f"`Review {TASK}: read {shlex.join(['git', '-C', str(self.repo), 'log'])} --since=@", self.refusal("kanban_complete", done))
+            self.assertEqual(self.refusal("kanban_complete", done), "", "a worker that gets no helper is not stuck")
+            self.claim(run=2)
+            self.assertTrue(self.verify())
+            self.assertIn(f"`Review {TASK}", self.refusal("terminal", shell), "the next run is sent again, also from a shell")
+            self.assertEqual(self.refusal("terminal", shell), "")
+
+    def test_a_card_omh_cannot_judge_closes_and_is_noted_as_unread(self) -> None:
+        self.claim()
+        self.fix()
+        note = kanban_lifecycle._binding_path(self.omh, "default", TASK, self.hermes)
+        row, before = kanban_lifecycle._read_hermes_task_snapshot(self.hermes, "default", TASK), note.read_text(encoding="utf-8")
+        for name, given, git, asked in (("no run id", {**row, "current_run_id": None}, None, [True, False]), ("no row", None, None, [False, False]),
+                                        ("no workspace", {**row, "workspace_path": None}, None, [False, False]),
+                                        ("no git", {**row, "workspace_path": str(self.hermes)}, None, [False, False]), ("git gives up", row, (None, ""), [False, False])):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK}), \
+                    mock.patch.object(kanban_lifecycle, "_read_hermes_task_snapshot", return_value=given), \
+                    mock.patch.object(kanban_lifecycle, "_git_read", **({"return_value": git} if git else {"wraps": kanban_lifecycle._git_read})):
+                note.write_text(before, encoding="utf-8")
+                self.assertEqual([bool(kanban_lifecycle._unread_change(str(self.omh), str(self.hermes), "default", TASK)) for _ in range(2)], asked)
+                self.assertIn("card_read_asked", json.loads(note.read_text(encoding="utf-8")), "its line then says that nobody reviewed it")
+
+    def test_nobody_is_sent_to_a_second_reader_without_new_code(self) -> None:
+        self.fix()
+        for run, (name, change, worker) in enumerate((("nothing new", "", TASK), ("only text, in a name git quotes", "docs/메모.md", TASK), ("closed by somebody else", "more.py", "")), 1):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": worker}):
+                self.claim(run=run)
+                self.sql("UPDATE task_runs SET started_at = started_at + 5")  # what was there before the card started is not its work
+                if change:
+                    with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": f"@{int(time.time()) + 60} +0000"}):
+                        _commit_file(self.repo, change, "x = 1\n", "more")
+                self.assertTrue(self.verify())
+                self.assertEqual(self.refusal("kanban_complete", {"task_id": TASK, "summary": "done"}), "")
+        self.request_review(run=3)
+        self.claim(run=4, source="review")
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK}):
+            self.assertEqual(self.refusal("kanban_complete", {"task_id": TASK, "summary": "done"}), "", "this run is the review")
 
     def test_a_shell_command_that_closes_the_card_is_refused_first(self) -> None:
         self.claim()

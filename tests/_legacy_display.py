@@ -11,8 +11,11 @@ files with the manifests the old installers recorded.
 from __future__ import annotations
 
 import hashlib
+from itertools import takewhile
 import json
 from pathlib import Path
+import re
+import unittest
 
 from omh.install.config_adapter import (
     ConfigChange,
@@ -124,6 +127,18 @@ def _sha256(payload: bytes) -> str:
 # whatever is on disk, so any payload with its own digest recorded reads as
 # OMH's, which is all the remover asks.
 LEGACY_WIDGET_PAYLOAD = b"// omh-status.mjs as an earlier OMH installed it\nexport default function register() {}\n"
+
+
+_CHAT_LINE = re.compile(r"    (discord|matrix|mattermost|slack|telegram|whatsapp):|      (tool_progress|interim_assistant_messages): false")
+
+
+def assert_display_names_only_chats(case: unittest.TestCase, config_text: str) -> None:
+    """`display` holds `platforms.<chat>` and nothing else. Hermes' own terminal reads none of that, so bare `hermes` stays stock."""
+    case.assertEqual((config_text.count("display:"), config_text.count("display.")), (1, 0))
+    block = config_text.partition("\ndisplay:\n  platforms:\n")[2]
+    lines = list(takewhile(lambda line: line.startswith(" "), block.splitlines()))
+    case.assertTrue(lines, config_text)
+    case.assertEqual([line for line in lines if not _CHAT_LINE.fullmatch(line)], [])
 
 
 def seed_legacy_widget(hermes_home: Path) -> Path:

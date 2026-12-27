@@ -129,7 +129,8 @@ import unicodedata
 
 from .text_fold import message_cache
 from .jev_consent import BACKFILL_SEPARATOR, HOST_BLOCK_END, HOST_BLOCK_OPENERS, SENDER_PREFIX
-from .memory_query_sanitizer import GATEWAY_ORIGIN_CLOSING, GATEWAY_ORIGIN_OPENING
+from .memory_query_sanitizer import (_BUNDLE_FIRST_SKILL_BLOCK, _BUNDLE_USER_INSTRUCTION, _RUNTIME_NOTE, _SINGLE_SKILL_INSTRUCTION,
+                                     GATEWAY_ORIGIN_CLOSING, GATEWAY_ORIGIN_OPENING)
 from .reference_regions import executable_routing_text
 from .request_lead import after_courtesy
 from .show_reel_cues import backfill_is_inert
@@ -271,10 +272,6 @@ _PRELOADED_SKILL_FRAME = re.compile(
     r'\[IMPORTANT: The user launched this CLI session with the "([^"\n]*)" skill preloaded\. '
     r"Treat its instructions as active guidance for the duration of this session unless the user overrides them\.\]\n"
 )
-_SINGLE_SKILL_INSTRUCTION = "The user has provided the following instruction alongside the skill invocation: "
-_RUNTIME_NOTE = "\n\n[Runtime note:"
-_BUNDLE_USER_INSTRUCTION = "\nUser instruction: "
-_BUNDLE_FIRST_SKILL_BLOCK = "\n\n[Loaded as part of the "
 
 # -- Hermes kanban worker prompt (`gateway/session_kanban.py`, `hermes_cli/kanban_db_context.py`) --
 _KANBAN_HEADER_LINE = re.compile(r"^# Kanban task ([^\s:]+):(?: ([^\n]*))?$")

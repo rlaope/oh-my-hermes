@@ -1247,7 +1247,7 @@ def _non_null_scalar(value: str) -> str:
 def display_skin_selection(config_text: str) -> str:
     """The name in `display.skin`, or "" when Hermes resolves its built-in default.
 
-    Read only: OMH writes no display key. The display release reads it to
+    Read only: OMH writes none for a terminal. The display release reads it to
     take back an OMH skin earlier versions set, and `omh theme` and the OMH
     TUI read it as the fallback for an OMH palette it names.
     """
@@ -1659,6 +1659,10 @@ def _section_shape_guard(lines: list[str], section: str) -> str:
         return f"duplicate {section} sections are ambiguous; leaving them alone"
     if top_level and not section_indices:
         return f"noncanonical {section} configuration is user-owned; leaving it alone"
+    for start in section_indices:  # a key written beside a `{` below its own key is no YAML any more
+        end = next((index for index in range(start + 1, len(lines)) if _ends_top_level_node(lines[index])), len(lines))
+        if re.search(r":[ \t]*(?:#.*)?\n(?:\s*#.*\n)*\s*\{", "\n".join(lines[start:end])):
+            return f"flow {section} configuration is user-owned; leaving it alone"
     root_is_indented = not any(
         line.strip() and not line[:1].isspace() and not line.startswith("#") for line in lines
     )

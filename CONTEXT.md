@@ -584,9 +584,9 @@ the OMH TUI's environment) when the reason is the OMH TUI's own and Node is
 found, or plain `hermes` (`TERM=dumb`, `OMH_NO_TUI=1`, no Node), which follows
 `display.interface`. A 75 without that file (Hermes
 exits 75 on paths of its own) ends the launch like any other code. Bare
-`hermes` is stock Hermes: OMH writes none of its display keys and draws
-nothing in its terminal, while the OMH plugin (tools, hooks, memory, skills)
-stays loaded there. The theme it opens with is the one saved under the OMH
+`hermes` is stock Hermes: OMH writes no display key it reads (only
+`display.platforms.<chat>`, for messengers) and draws nothing in its terminal,
+while the OMH plugin (tools, hooks, memory, skills) stays loaded there. The theme it opens with is the one saved under the OMH
 home (`omh theme use`), else an OMH palette `display.skin` names, else sky
 (`skin_pack.effective_theme`); `/theme` changes the open session only.
 _Avoid_: Modern TUI (Hermes' Ink app), OMH status widget (the retired

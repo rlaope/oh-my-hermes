@@ -14503,7 +14503,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
     def _timestamps_command(self, arg: str) -> None:
         """`/timestamps on|off` puts the clock times on each turn's done line as the turn ends, the running one's
-        included, for this run only (the config is the person's: OMH writes no display key); alone, switches them;
+        included, for this run only (the config is the person's: OMH does not write it there); alone, switches them;
         `status` says which they are."""
         choice = arg.strip().lower()
         if choice == "status":

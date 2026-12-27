@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _cli_harness import run_cli, turn_omh_on
-from _legacy_display import brand_legacy_home, seed_legacy_widget
+from _legacy_display import assert_display_names_only_chats, brand_legacy_home, seed_legacy_widget
 from _platform_support import requires_posix_permissions, requires_symlinks
 from omh.install.config_adapter import external_dirs, memory_provider_selection, plugin_omh_home_setting
 from omh.install.config_reversal import MANAGED_CONFIG_WRITES_STATE_KEY, load_managed_config_writes
@@ -62,6 +62,8 @@ class _Home:
         status, _stdout, stderr = self.run("setup", "--with-plugin")
         assert status == 0, stderr
         turn_omh_on(self.base)
+        status, stdout, stderr = self.run("handover", "off")  # that version had none
+        assert status == 0, stdout + stderr
         self.brand(self.config, skin)
 
 
@@ -84,7 +86,7 @@ def _assert_every_managed_key_landed(case: unittest.TestCase, home: _Home, confi
 
 
 class FreshInstallTests(unittest.TestCase):
-    def test_setup_writes_no_display_key_and_installs_no_widget_or_skin(self) -> None:
+    def test_setup_writes_no_display_key_but_a_chats_and_installs_no_widget_or_skin(self) -> None:
         with TemporaryDirectory() as tmp:
             home = _Home(Path(tmp))
             home.config.write_text(BEFORE, encoding="utf-8", newline="")
@@ -93,7 +95,7 @@ class FreshInstallTests(unittest.TestCase):
 
             self.assertEqual(status, 0, stderr)
             config_text = home.config.read_text(encoding="utf-8")
-            self.assertNotIn("display:", config_text)
+            assert_display_names_only_chats(self, config_text)
             _assert_every_managed_key_landed(self, home, config_text)
             self.assertFalse((home.hermes_home / "tui-widgets").exists())
             self.assertFalse((home.hermes_home / "skins").exists())
@@ -161,10 +163,22 @@ class FreshInstallTests(unittest.TestCase):
             self.assertEqual(home.run("setup", "--no-omh-tui")[0], 0)
             self.assertEqual(home.run("update", "--no-omh-tui", "--yes")[0], 0)
 
-            self.assertNotIn("display:", home.config.read_text(encoding="utf-8"))
+            assert_display_names_only_chats(self, home.config.read_text(encoding="utf-8"))
 
 
 class UpdateReleaseTests(unittest.TestCase):
+    def test_a_branded_home_that_hands_work_over_keeps_only_what_its_chats_show(self) -> None:
+        with TemporaryDirectory() as tmp:
+            home = _Home(Path(tmp))
+            home.config.write_text(BEFORE, encoding="utf-8", newline="")
+            self.assertEqual(home.run("setup", "--with-plugin")[0], 0)
+            home.brand(home.config)
+            self.assertIn("  interface: tui\n", home.config.read_text(encoding="utf-8"))
+
+            self.assertEqual(home.run("setup", "--with-plugin")[0], 0)
+
+            assert_display_names_only_chats(self, home.config.read_text(encoding="utf-8"))
+
     def test_update_returns_a_branded_install_to_stock_hermes(self) -> None:
         with TemporaryDirectory() as tmp:
             home = _Home(Path(tmp))

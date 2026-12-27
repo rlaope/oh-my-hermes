@@ -63,6 +63,7 @@ from omh.wrapper_sessions import (  # noqa: E402
     select_wrapper_session_executor,
 )
 from project_identity_fixture import seed_project_identity  # noqa: E402
+from test_kanban_lifecycle_e2e import _STOCK_SCHEMA_SQL  # noqa: E402
 from test_memory_demote_tool import FACT, entry, sha, write_memory  # noqa: E402
 from test_memory_prefetch_canonical import rendered_ids  # noqa: E402
 from test_memory_session_digest import digest_attributes, stamp, write_record  # noqa: E402
@@ -852,6 +853,72 @@ class DiscordThreadScopeTests(_Messenger):
         for live in (unrelated, self.thread("dc-other-thread", self.OTHER_THREAD), self.thread("dc-plain-thread", self.THREAD_A)):
             with self.subTest(session=live._session_id):
                 self.assertNotIn(record_id, self.turn(live, 1, "release checklist", author_id=DISCORD_OWNER))
+
+    def worker(self, session_id: str, card: str, *, terminal: bool = False) -> OmhMemoryProvider:
+        """The process Hermes' gateway starts for a card (`agent/managed_worker.py`): its own session is its `chat_id`, the account its `user_id`.
+
+        Without a gateway it is a terminal session with the card in its environment."""
+        with patch.dict(os.environ, {"HERMES_KANBAN_TASK": card, "HERMES_SESSION_SOURCE": "kanban", "HERMES_KANBAN_HOME": "", "HERMES_KANBAN_BOARD": ""}):
+            if terminal:
+                return self.console(session_id)
+            return self.gateway(session_id, "kanban", chat_id=session_id, user_id="uid:501", user_name=None, chat_name=None)
+
+    def test_a_worker_knows_what_was_said_where_its_card_was_filed_on_a_bot_for_one_person(self) -> None:
+        self.write_env(DISCORD_ALLOWED_USERS=DISCORD_OWNER)
+        self.write_thread_origin("dc-thread-a", self.THREAD_A, self.PARENT, auto_thread_created=True)
+        self.write_thread_origin("dc-other-thread", self.OTHER_THREAD, self.OTHER_PARENT, auto_thread_created=True)
+        self.write_thread_origin("dc-own-thread", self.THREAD_B, self.PARENT)
+        with closing(sqlite3.connect(self.hermes / "kanban.db")) as board, board:
+            board.executescript(_STOCK_SCHEMA_SQL)
+            board.executemany("INSERT INTO tasks (id, title, session_id) VALUES (?, 'x', ?)", [
+                ("t_00000001", "dc-thread-a"), ("t_00000002", "dc-other-thread"), ("t_00000003", "dc-own-thread"), ("t_00000004", None), ("t_00000005", "gone")])
+        chat = self.thread("dc-thread-a", self.THREAD_A)
+        self.turn(chat, 1, "Channel reviews use the release checklist.", author_id=DISCORD_OWNER)
+        saved = json.loads(chat.handle_tool_call("omh_remember", {"action": "save", "summary": "Channel reviews use the release checklist."}))["record_id"]
+        for terminal in (False, True):
+            with self.subTest(terminal=terminal):
+                self.assertEqual(rendered_ids(self.turn(self.worker(f"w-{terminal}", "t_00000001", terminal=terminal), 1, "release checklist")), [saved])
+        prompt = (f"# Kanban task t_00000001: Tick the release checklist\n\nAssignee: default\nStatus:   running\nWorkspace: dir @ {self.workspace}\n\n"
+                  f"## Body\nGoal: every point is ticked\nEvidence: the test run\n{'Known facts: none. ' * 20}\n\n## Recent work by @default\n- t_0 done\n\n\nwork kanban task t_00000001")
+        self.assertEqual(rendered_ids(self.turn(self.worker("w-prompt", "t_00000001"), 1, prompt)), [saved], "asked with the whole card, as Hermes asks")
+        for card in ("t_00000002", "t_00000003", "t_00000004", "t_00000005", "t_00000009"):
+            with self.subTest(card=card):
+                self.assertNotIn(saved, self.turn(self.worker(f"w-{card}", card), 1, "release checklist"), "filed elsewhere, or nobody knows where")
+        self.assertNotIn(saved, self.turn(self.console("cli-2"), 1, "release checklist"), "a terminal is no worker")
+        for name, allow in (("two-people", {"DISCORD_ALLOWED_USERS": f"{DISCORD_OWNER},{DISCORD_DM}"}), ("anybody", {"DISCORD_ALLOW_ALL_USERS": "true"}),
+                            ("two-by-number", {"GATEWAY_ALLOWED_USERS": f"{DISCORD_OWNER},{DISCORD_DM}"}),
+                            ("anybody-in-a-list", {"DISCORD_ALLOWED_USERS": "'[\"*\"]'"}), ("anybody-on-telegram", {"TELEGRAM_ALLOWED_USERS": '"[\\"*\\"]"'}),
+                            ("anybody-anywhere", {"GATEWAY_ALLOWED_USERS": '["*"]'}),
+                            ("two-in-a-list", {"GATEWAY_ALLOWED_USERS": f'"[\\"{DISCORD_OWNER}\\",\\"{DISCORD_DM}\\"]"'}),
+                            ("a-role", {"DISCORD_ALLOWED_USERS": DISCORD_OWNER, "DISCORD_ALLOWED_ROLES": "1111111111"}),
+                            ("a-group", {"DISCORD_ALLOWED_USERS": DISCORD_OWNER, "TELEGRAM_GROUP_ALLOWED_CHATS": "-1001234567890"})):
+            with self.subTest(name=name):
+                self.write_env(**allow)
+                self.assertNotIn(saved, self.turn(self.worker(f"w-{name}", "t_00000001"), 1, "release checklist"))
+        self.write_env(DISCORD_ALLOWED_USERS=DISCORD_OWNER)
+        for line, knows in (("group_policy: open", False), ("group_allow_from:\n    - '7'", False), ("group_policy: disabled", True), ("group_allow_from: []", True)):
+            with self.subTest(line=line):
+                (self.hermes / "config.yaml").write_text(f"telegram:\n  {line}\n", encoding="utf-8")
+                self.assertEqual(saved in self.turn(self.worker(f"w-{len(line)}-{knows}", "t_00000001"), 1, "release checklist"), knows)
+        self.write_pairing("discord", DISCORD_DM)
+        self.assertNotIn(saved, self.turn(self.worker("w-paired", "t_00000001"), 1, "release checklist"), "a second person was let in later")
+
+    def test_a_fact_from_a_dm_reaches_the_worker_of_a_card_filed_in_that_dm_and_no_other(self) -> None:
+        self.write_env(DISCORD_ALLOWED_USERS=f"'[\"{DISCORD_OWNER}\"]'")  # one person, as a list
+        places = {"dc-dm": {"chat_type": "dm", "chat_id": DISCORD_DM}, "dc-channel": {"chat_type": "group", "chat_id": self.PARENT}}
+        with closing(sqlite3.connect(self.hermes / "kanban.db")) as board, board:
+            board.executescript(_STOCK_SCHEMA_SQL)
+            board.executemany("INSERT INTO tasks (id, title, session_id) VALUES (?, 'x', ?)", [("t_00000001", "dc-dm"), ("t_00000002", "dc-channel")])
+        saved = {}
+        for session, place in places.items():
+            self.write_thread_origin(session, str(place["chat_id"]), "", chat_type=place["chat_type"], user_id=DISCORD_OWNER)
+            chat = self.gateway(session, "discord", user_id=DISCORD_OWNER, **place)
+            fact = f"Reviews of {session} use the release checklist."
+            self.turn(chat, 1, fact, author_id=DISCORD_OWNER)
+            saved[session] = json.loads(chat.handle_tool_call("omh_remember", {"action": "save", "summary": fact}))["record_id"]
+        for card, session in (("t_00000001", "dc-dm"), ("t_00000002", "dc-channel")):
+            with self.subTest(session=session):
+                self.assertEqual(rendered_ids(self.turn(self.worker(f"w-{card}", card), 1, "release checklist")), [saved[session]])
 
     def test_threads_without_auto_creation_provenance_keep_their_own_scope(self) -> None:
         parent = self.gateway("dc-parent", "discord", chat_type="group", chat_id=self.PARENT, user_id=DISCORD_OWNER)

@@ -15,14 +15,14 @@ Standalone-safe: bundle modules only, and zero network calls.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 import logging
 import sqlite3
 from typing import Any
 
 from . import card_review, runtime_paths
 from .delegation_ledger import asks_for_review, bound_node, current_call, root_session
-from .hermes_delegation import canonical_mixture_category, effective_mixture_category_chains
+from .hermes_delegation import canonical_mixture_category, effective_mixture_category_chains, load_mixture_chain_overrides
 from .tools.delegate_route_tool import reachable_positions
 
 _LOG = logging.getLogger("omh.delegation_provider")
@@ -163,12 +163,18 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
         chain = (*chain, *chains["review-deep"], *chains["review-wide"])
         authors |= card_review.author_makers(hermes_home / "state.db", root_session(call["session"], hermes_home), omh_home)
     tried = {attempt.get("model") for attempt in node["attempts"]} if node else set()
-    left = [item for item in reachable_positions(chain, hermes_home, omh_home) if item[3] not in tried]
-    others = [item for item in left if card_review.maker(item[3]) not in authors] if review else left
+
+    def reachable(chain: Iterable[tuple[str, str]], but: Iterable[str]) -> list[tuple[str, str, str, str]]:
+        return [item for item in reachable_positions(chain, hermes_home, omh_home) if item[3] not in tried and card_review.maker(item[3]) not in but]
+
+    left, others = reachable(chain, ()), reachable(chain, authors if review else ())
+    # OMH's own review chains name few makers; with none of another there, any chain's model of one is the better reader.
+    if not others and review and not any("review" in name for name in load_mixture_chain_overrides(omh_home)[0]):
+        others = reachable((pair for pairs in chains.values() for pair in pairs), authors)
     route: dict[str, Any] = {"label": f"omh:{category}"}
     if review:  # an empty list too: without one Hermes takes the profile's fallbacks
         route["fallback_providers"] = [{"provider": item[2], "model": item[3]} for item in others[1:]]
-    if not left:
+    if not (left or others):
         return {**route, "label": f"{route['label']} (caller's model: none of its own is left)"}
     if not others:
         route["label"] += " (no other maker left)"
@@ -195,8 +201,16 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
     def is_available(self) -> bool:
         return True
 
+    def _configured(self, config: Mapping[str, Any]) -> dict[str, list[str]]:
+        """The tiers and the roles the person gave a route; a section without one is left out."""
+        own = self.settings(config)
+        return {key: names for key, known in (("tiers", OMH_TIERS), ("roles", OMH_ROLES))
+                if isinstance(own.get(key), Mapping) and (names := sorted(set(own[key]) & set(known)))}
+
     def task_parameters(self, config: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-        """Deterministic per-task schema additions (never shadowing RESERVED_TASK_PARAMETERS)."""
+        """Per-task schema additions (never shadowing RESERVED_TASK_PARAMETERS), only where a tier or role is configured."""
+        if not self._configured(config):
+            return {}
         return {
             "omh_role": {
                 "type": "string",
@@ -218,21 +232,8 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
 
     def description(self, config: Mapping[str, Any]) -> str:
         """Deterministic guidance appended to delegate_task description."""
-        own = self.settings(config)
-        tiers = own.get("tiers") if isinstance(own, Mapping) else None
-        roles = own.get("roles") if isinstance(own, Mapping) else None
-        configured_tiers = sorted(k for k in tiers if k in OMH_TIERS) if isinstance(tiers, Mapping) else []
-        configured_roles = sorted(k for k in roles if k in OMH_ROLES) if isinstance(roles, Mapping) else []
-        parts = [
-            "OMH picks each task's model, so name none. Put independent tasks in one call: they run at the same time. "
-            "Start the goal of a review with the word Review: it then runs on another maker's model than yours, if one "
-            "is set up.",
-        ]
-        if configured_tiers:
-            parts.append(f"Configured tiers: {', '.join(configured_tiers)}.")
-        if configured_roles:
-            parts.append(f"Configured role overrides: {', '.join(configured_roles)}.")
-        return " ".join(parts)
+        return " ".join(["OMH picks the model: for a goal that starts with Review, another maker's if set up.",
+                         *(f"Configured {key}: {', '.join(names)}." for key, names in self._configured(config).items())])
 
     def route_task(self, task: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
         """Resolve one delegated task into a Hermes route dict."""
@@ -262,9 +263,6 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
             omh_tier = _DEFAULT_ROLE_TIERS.get(omh_role, "balanced")
 
         own = self.settings(config)
-        if not isinstance(own, Mapping):
-            own = {}
-
         tiers_map = own.get("tiers") if isinstance(own.get("tiers"), Mapping) else {}
         roles_map = own.get("roles") if isinstance(own.get("roles"), Mapping) else {}
         default_route = own.get("default_route") if isinstance(own.get("default_route"), Mapping) else {}
@@ -278,11 +276,7 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
             except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error) as error:
                 _LOG.warning("no route picked, the child runs on its caller's model: %s", type(error).__name__)
         merged: dict[str, Any] = {}
-        for layer in (
-            default_route if isinstance(default_route, Mapping) else None,
-            named_tier,
-            named_role,
-        ):
+        for layer in (default_route, named_tier, named_role):
             if not layer:
                 continue
             has_profile = isinstance(layer.get("profile"), str) and bool(layer["profile"].strip())
@@ -305,7 +299,3 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
             return {"label": label} if (omh_role or omh_tier) else {}
 
         return _sanitize_route(merged, label=label)
-
-
-def build_omh_delegation_provider() -> OmhDelegationProvider:
-    return OmhDelegationProvider()

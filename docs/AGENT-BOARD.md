@@ -281,7 +281,8 @@ A card that lacks one of them, or whose "done when" has no command in code
 marks that OMH can run, does not start; the board shows what is missing. The
 card closes once `omh coding verify-task` has passed on the workspace's current
 commit, so the workspace is a git repository. `kanban_complete` is refused
-until then. Hermes offers no veto for a close from a terminal, so OMH moves
+until then, and once more when the worker changed code: it is asked to have a
+helper read the change first. Hermes offers no veto for a close from a terminal, so OMH moves
 such a card back to blocked right after it, with the reason. Persistent goals
 and Outcomes keep their own rules.
 

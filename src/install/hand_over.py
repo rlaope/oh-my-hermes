@@ -35,6 +35,9 @@ _TOOLS = ["kanban", "x_search"]
 # files it may be a webhook. Hermes gives each of these the tools of `hermes-cli`; `hermes-discord` in a list adds its admin tools.
 _CHATS = ("cli", "discord", "telegram", "slack", "whatsapp", "whatsapp_cloud", "signal", "bluebubbles", "mattermost", "matrix")
 _SECTIONS = ("plugins", "kanban", "delegation", _LISTS)
+# Where Hermes posts each tool call, or what the model says between two of them, unless told otherwise. The terminal reads other settings.
+_POSTED = {"tool_progress": ("discord", "whatsapp", "mattermost", "matrix"),
+           "interim_assistant_messages": ("discord", "telegram", "slack", "whatsapp", "matrix")}
 _OFF = {"false", "off", "no", "0"}
 _SHAPE = "config.yaml is written in a way OMH does not edit. Write `plugins`, `kanban`, `delegation` and `platform_toolsets` as plain YAML"
 _LEFT = f"{_SHAPE}, or take `main_session: free` out yourself"
@@ -52,8 +55,13 @@ def switch(paths: OmhPaths, on: bool, *, dry_run: bool = False) -> dict[str, Any
     def edit(text: str) -> ConfigChange:
         nonlocal record
         record = written(text, before)
-        return _turn_on(text, paths.hermes_home, record) if on else turn_off(
-            text, {**record, "wrote": {_SWITCH: "free", _OLDER: "free", **record["wrote"]}})
+        if not on:
+            return turn_off(text, {**record, "wrote": {_SWITCH: "free", _OLDER: "free", **record["wrote"]}})
+        try:
+            return _turn_on(text, paths.hermes_home, record, (*_SECTIONS, "display"))
+        except ValueError:  # a `display` OMH does not read or edit costs the quiet chats, never the hand-over
+            record = written(text, before)
+            return _turn_on(text, paths.hermes_home, record, _SECTIONS)
 
     try:
         change = adapter.update_config(paths.hermes_config_path, edit, omh_home=paths.omh_home, dry_run=True)
@@ -170,7 +178,7 @@ def worker_problem(home: Path, text: str) -> str:
     return ""
 
 
-def _turn_on(text: str, home: Path, record: dict[str, Any]) -> ConfigChange:
+def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str, ...]) -> ConfigChange:
     """The config with all of it; raises where a setting of the person's stands against it, or `turn_off` could not take it back."""
     if problem := worker_problem(home, text):
         raise CannotHandOver(problem)
@@ -190,15 +198,20 @@ def _turn_on(text: str, home: Path, record: dict[str, Any]) -> ConfigChange:
     leaves |= {"kanban.default_assignee": profile, "kanban.auto_decompose": "false"}
     if card_contract.worker(home, text) == profile:
         leaves["delegation.oneshot_max_children"] = "3"
+        if not (config_scalar_text(text, ("delegation", "model")) or config_scalar_text(text, ("delegation", "provider"))):
+            leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who named one for the helpers keeps it
     leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
+    leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items()
+               if "display" in sections and config_scalar_text(text, ("display", key)) is None
+               for chat in chats if key != "tool_progress" or config_scalar_text(text, ("display", "tool_progress_overrides", chat)) is None}
 
     def edit(body: str) -> ConfigChange:
         lines = body.splitlines()
         ours, judged = False, []  # a quoted key below another section, such as Discord's channel ids, is no concern of this edit
         for line in lines:
-            ours = line.partition(":")[0] in _SECTIONS if adapter._ends_top_level_node(line) else ours
+            ours = line.partition(":")[0] in sections if adapter._ends_top_level_node(line) else ours
             judged.append(line if ours else re.sub(r"""(^\s+|[{,]\s*)(["'])[^"']*\2(?=\s*:)""", r"\1k", line))
-        if any(adapter.section_edit_guard(judged, section) for section in _SECTIONS):
+        if any(adapter.section_edit_guard(judged, section) for section in sections):
             raise CannotHandOver(_SHAPE)
         for key, tools in lists.items():
             at = _line(lines, f"{_LISTS}.{key}")

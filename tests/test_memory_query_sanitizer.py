@@ -69,6 +69,23 @@ class StripHostFramingTests(unittest.TestCase):
     def test_gateway_preamble_is_dropped(self) -> None:
         self.assertEqual(strip_host_framing(FIXTURES["gateway"]), "what is left on the board?")
 
+    def test_a_board_worker_asks_for_its_card_and_not_for_the_line_below_it(self) -> None:
+        meta = "\n\nAssignee: default\nStatus:   running\nWorkspace: dir @ /x\n"
+        for name, card, query in (
+            ("title and body", f"# Kanban task t_1a: Fix the export{meta}\n## Body\nGoal: dates in ISO form\n\n## Recent work by @default\n- t_0 — Pay the bill\n\n",
+             "Fix the export Goal: dates in ISO form"),
+            ("no body", f"# Kanban task t_1a: Fix the export{meta}", "Fix the export"),
+            ("no title", f"# Kanban task t_1a: {meta}\n## Body\nGoal: dates in ISO form", "Goal: dates in ISO form"),
+            ("a skill before it", f"[IMPORTANT: The user launched this CLI session with the \"x\" skill preloaded.]\n\n# Kanban task t_1a: Fix the export{meta}", "Fix the export"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(sanitize_memory_query(f"{card}\n\nwork kanban task t_1a").clean, query)
+        long = sanitize_memory_query(f"# Kanban task t_1a: Fix the export{meta}\n## Body\n{'Goal: dates. ' * 60}\n\nwork kanban task t_1a").clean
+        self.assertTrue(long.startswith("Fix the export Goal: dates."))
+        self.assertLessEqual(len(long), QUERY_MAX_CHARS)
+        self.assertEqual(sanitize_memory_query(long).clean, long)
+        self.assertEqual(sanitize_memory_query("# Kanban task t_1a: x\n\nwork kanban task t_2b").clean, "# Kanban task t_1a: x\n\nwork kanban task t_2b", "another card's id")
+
     def test_channel_backfill_keeps_only_the_new_message(self) -> None:
         question = "Where does the release checklist live?"
         channel_context = "[Recent channel messages]\n[jun] The archive has moved."

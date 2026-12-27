@@ -158,7 +158,10 @@ class DelegationProviderTests(unittest.TestCase):
         provider = OmhDelegationProvider()
         self.assertEqual(provider.name, OMH_DELEGATION_BACKEND_NAME)
         self.assertTrue(provider.is_available())
-        params = provider.task_parameters({})
+        for own in ({}, {"tiers": {}}, {"roles": {}}, {"tiers": {}, "roles": None}):
+            self.assertEqual(provider.task_parameters({"backends": {"omh": own}}), {}, "there is no tier or role to pick")
+        config = {"backends": {"omh": {"tiers": {"fast": {"model": "gpt-5-nano"}}}}}
+        params = provider.task_parameters(config)
         reserved = {
             "goal", "context", "index", "output_schema", "images", "group", "role",
             "toolsets", "acp_command", "acp_args", "provider", "model", "base_url",
@@ -167,7 +170,7 @@ class DelegationProviderTests(unittest.TestCase):
         self.assertTrue(set(params).isdisjoint(reserved))
         self.assertEqual(params["omh_tier"]["enum"], list(OMH_TIERS))
         self.assertEqual(params["omh_role"]["enum"], list(OMH_ROLES))
-        self.assertEqual(params, provider.task_parameters({}))
+        self.assertEqual(params, provider.task_parameters(config))
 
     def test_route_task_resolves_tier_role_and_profile_overrides(self) -> None:
         provider = OmhDelegationProvider()
