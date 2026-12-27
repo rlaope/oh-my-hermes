@@ -3620,8 +3620,8 @@ Hermes' registry marks implicit. The recorded document sits on top: its kind
 wins for an id both name, it is the only source of `subscription_clis`, and
 `omh model-chains provider exclude <id>` writes a linked row to
 `excluded_providers`, so it stops counting — the one way short of unlinking it
-from Hermes. With `delegation.backend: omh` a helper that would inherit it from its chat
-is refused. Beyond
+from Hermes. With `delegation.backend: omh` a review or a dag node that would inherit it from
+its chat is refused; other helpers run where the chat does. Beyond
 that neither side removes the other's providers. `omh model-chains show`,
 the CLI picker, and `/omh-model` list the providers counted, each with where
 it was found (`login`, `config`, `plugin`, `env`, or `recorded`).

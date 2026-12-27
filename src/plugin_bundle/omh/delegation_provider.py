@@ -22,7 +22,7 @@ import sqlite3
 from typing import Any
 
 from . import card_review, runtime_paths
-from .delegation_ledger import asks_for_review, bound_node, current_call, root_session
+from .delegation_ledger import asks_for_review, bound_node, current_call, dag_binding, root_session
 from .hermes_delegation import canonical_mixture_category, effective_mixture_category_chains, load_mixture_chain_overrides, load_provider_entitlements
 from .delegation_routing import read_session_provider
 from .sqlite_readonly import connect_readonly
@@ -188,7 +188,7 @@ def _named(task: Mapping[str, Any], key: str, known: tuple[str, ...]) -> str:
 
 
 def _refuse_excluded_caller() -> None:
-    """Refuse a child that would run on its caller's own provider when the person excluded that one, or OMH cannot read which it is."""
+    """Refuse a child OMH found no model for when the person excluded its caller's own provider, or OMH cannot read which it is."""
     try:
         omh_home, hermes_home = runtime_paths.plugin_home(), runtime_paths.plugin_home(hermes=True)
     except RuntimeError:  # no OMH home, so nobody excluded anything
@@ -258,12 +258,6 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
 
     def route_task(self, task: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
         """Resolve one delegated task into a Hermes route dict."""
-        route = self._chosen(task, config)
-        if not route.keys() & {"provider", "profile", "base_url"}:  # however it came to that, the child runs where its caller does
-            _refuse_excluded_caller()
-        return route
-
-    def _chosen(self, task: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(task, Mapping):
             raise DelegationRouteError("Delegated task payload must be a JSON object.")
 
@@ -279,11 +273,17 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
         named_tier = tiers_map.get(omh_tier) if isinstance(tiers_map.get(omh_tier), Mapping) else None
         named_role = roles_map.get(omh_role) if isinstance(roles_map.get(omh_role), Mapping) else None
         if not (named_tier or named_role or default_route):
+            picked, unread, goal = {}, {}, task.get("goal")
             try:
-                if picked := _picked_route(task):
-                    return picked
+                picked = _picked_route(task)
             except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error) as error:
+                unread = dag_binding(goal)
                 _LOG.warning("no route picked, the child runs on its caller's model: %s", type(error).__name__)
+            # OMH chooses for a review and a dag node only; any other child runs where its chat does, whatever is excluded.
+            if "provider" not in picked and (picked or unread or asks_for_review(None, goal)):
+                _refuse_excluded_caller()
+            if picked:
+                return picked
         merged: dict[str, Any] = {}
         for layer in (default_route, named_tier, named_role):
             if not layer:

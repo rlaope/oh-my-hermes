@@ -300,20 +300,36 @@ class ReviewerTest(_Routes):
         self.home.execute("UPDATE session_model_usage SET billing_provider = 'openrouter'")  # this chat runs on one that is allowed
         self.assertEqual(self.routes({"goal": cards.REVIEW})[0]["label"], "omh:review-deep (caller's model: none of its own is left)")
 
-    def test_an_excluded_provider_is_inherited_on_no_path(self) -> None:
-        """A review without a model, plain work, a tier without a provider, and any of them when OMH cannot read what the chat runs on."""
+    def test_what_omh_chooses_for_never_inherits_an_excluded_provider(self) -> None:
         self.serve()
+        self.define(dag_tests.node("a", category="quick", scope=("a.py",)))
+        chosen = {"goal": cards.REVIEW}, {"goal": "Node a [dag:feat/a]"}, {"goal": cards.REVIEW, "omh_role": "reviewer"}
         self.exclude("house", "other")
-        plain, tier = {"goal": "Count the lines"}, {"goal": "Count the lines", "omh_tier": "fast"}
-        for task in ({"goal": cards.REVIEW}, plain, tier):
+        for task in chosen:
             with self.subTest(task=task), self.assertRaisesRegex(delegation_provider.DelegationRouteError, "you excluded house"):
-                self.routes(task, settings={"tiers": {"fast": {"reasoning_effort": "low"}}})
-        self.exclude("openrouter")
-        self.assertEqual(self.routes(plain), [{}])
+                self.routes(task)
         self.home.execute("DROP TABLE session_model_usage")
-        for task in ({"goal": cards.REVIEW}, plain):
+        for task in chosen:
             with self.subTest(task=task, unreadable=True), self.assertRaisesRegex(delegation_provider.DelegationRouteError, "cannot read which provider"):
                 self.routes(task)
+        with mock.patch.object(delegation_provider, "bound_node", side_effect=OSError), \
+                self.assertRaisesRegex(delegation_provider.DelegationRouteError, "cannot read which provider"):
+            self.routes(chosen[1])
+
+    def test_other_work_inherits_whatever_is_excluded_or_unreadable(self) -> None:
+        self.serve()
+        self.exclude("house", "other")
+        goal, tiers = "Count the lines", {"tiers": {"fast": {"reasoning_effort": "low"}}}
+        for unreadable in (False, True):
+            if unreadable:
+                self.home.execute("DROP TABLE session_model_usage")
+            for task, settings, expected in (
+                    ({"goal": goal}, {}, {}), ({"goal": "Node x [dag:none/x]"}, {}, {}),
+                    ({"goal": goal, "omh_role": "explore"}, {}, {"label": "omh:explore:fast"}),
+                    ({"goal": goal, "omh_tier": "fast"}, tiers, {"reasoning_effort": "low", "label": "omh:fast"}),
+                    ({"goal": cards.REVIEW, "omh_tier": "fast"}, tiers, {"reasoning_effort": "low", "label": "omh:fast"})):
+                with self.subTest(task=task, unreadable=unreadable):
+                    self.assertEqual(self.routes(task, settings=settings), [expected])
 
     def test_a_retry_takes_a_maker_that_wrote_in_no_run_of_the_card(self) -> None:
         self.worked("run-1", GPT, tools=("patch",))
