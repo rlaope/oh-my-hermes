@@ -46,7 +46,7 @@ REVIEW = "Review the diff: is it right?"
 def run(number: int = 1, session: str = PARENT, **fields: object) -> types.SimpleNamespace:
     """A run of the card. ``admitted`` is the session Hermes let work on it, which it notes at the claim; the metadata is what the close said."""
     return types.SimpleNamespace(**{
-        "admitted": session,
+        "admitted": session, "claimed": True,
         "id": number, "profile": "default", "started_at": time.time(), "outcome": "completed", "worker_pid": 7,
         "metadata": {"worker_session_id": session} if session else None, **fields})
 
@@ -106,7 +106,7 @@ class _Card(unittest.TestCase):
         """Hermes' board modules, holding this one card."""
         runs = runs or (run(),)
         events = [types.SimpleNamespace(kind="claimed", run_id=item.id,
-                                        payload={"source_status": "review"} if item.id in reviews else None) for item in runs]
+                                        payload={"source_status": "review"} if item.id in reviews else None) for item in runs if item.claimed]
         events += [types.SimpleNamespace(kind="owner_admitted", run_id=item.id, payload={"session_id": item.admitted} if isinstance(item.admitted, str) else item.admitted)
                    for item in runs if item.admitted]
         board = types.SimpleNamespace(
@@ -489,6 +489,10 @@ class ReviewLineTest(_Card):
         self.worked("other", GEMINI)
         self.assertEqual(self.line(run(admitted="other")), f"Written by {GEMINI} · no clean review · not independent", "claimed, and closed in another's name")
         self.assertIndependent(run(1, outcome="crashed", metadata=None), run(2, "other"))
+        # Hermes keeps a close without a claim as a run too, an Outcome's that OMH ends itself for one. Mutation: count it as somebody's work.
+        closed = run(2, admitted="", claimed=False, metadata=None)
+        self.assertIndependent(run(1), closed)
+        self.assertEqual(self.line(closed), nobody)
 
 
 class FinishedCardTest(_Card):

@@ -172,12 +172,14 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
 
 
 def _card_runs(kanban_db: Any, connection: Any, task_id: str) -> tuple[list[tuple[Any, str]], set[int | None]]:
-    """A card's runs, each with the session Hermes itself let work on that claim ("" for none), and the ids of those claimed as the review.
-    What a completion says of its session is not read: anybody who closes a card can write another card's there."""
+    """A card's claimed runs, each with the session Hermes itself let work on that claim ("" for none), and the ids of those claimed as the review.
+    What a completion says of its session is not read: anybody who closes a card can write another card's there. A close without a claim is a
+    run to Hermes too, in which nobody worked."""
     events = kanban_db.list_events(connection, task_id)
     admitted = {event.run_id: str((event.payload or {}).get("session_id") or "") for event in events if event.kind == "owner_admitted"}
-    return [(run, admitted.get(run.id, "")) for run in kanban_db.list_runs(connection, task_id)], {
-        event.run_id for event in events if event.kind == "claimed" and (event.payload or {}).get("source_status") == "review"}
+    claimed = {event.run_id: (event.payload or {}).get("source_status") for event in events if event.kind == "claimed"}
+    return [(run, admitted.get(run.id, "")) for run in kanban_db.list_runs(connection, task_id) if run.id in claimed], {
+        number for number, source in claimed.items() if source == "review"}
 
 
 def _judged_run(run: Any, session: str, review_runs: set[int | None], hermes_home: Path, omh_home: Path,
