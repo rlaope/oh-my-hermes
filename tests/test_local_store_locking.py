@@ -140,8 +140,9 @@ class LocalStoreLockingTests(unittest.TestCase):
                 records, errors = local_store.read_jsonl_objects(path)
             self.assertEqual((records, len(errors)), ([], 1))
 
-            missing = Path(tmp) / "missing.json"
-            self.assertEqual((read_json_object(missing), local_store.read_jsonl_objects(missing)), (None, ([], [])))
+            # A stray file among the folders of runs (`.DS_Store`) holds no record either.
+            for missing in (Path(tmp) / "missing.json", path / "run.json"):
+                self.assertEqual((read_json_object(missing), local_store.read_jsonl_objects(missing)), (None, ([], [])))
 
     def test_no_change_writes_nothing(self) -> None:
         with TemporaryDirectory() as tmp:

@@ -304,12 +304,16 @@ def atomic_write_json(path: Path, data: dict[str, Any], *, private: bool = False
     atomic_write_text(path, json.dumps(data, indent=2, sort_keys=True) + "\n", private=private)
 
 
+# No such file, or a file (macOS' `.DS_Store`) where its folder would be. `exists()` says no to a disk that fails, too.
+ABSENT = (FileNotFoundError, NotADirectoryError)
+
+
 def read_json_object(path: Path, *, encoding: str = "utf-8") -> dict[str, Any] | None:
     try:
         data = json.loads(path.read_text(encoding=encoding))
         if not isinstance(data, dict):
             raise ValueError("expected JSON object")
-    except FileNotFoundError:  # the only absence: `exists()` says no to a disk that fails, too
+    except ABSENT:
         return None
     except (ValueError, RecursionError) as exc:
         exc.broken_file = path  # `run_command` names it to the person
@@ -365,7 +369,7 @@ def read_runtime_record_result(path: Path) -> tuple[dict[str, Any] | None, str |
 def read_jsonl_objects(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
     try:
         lines = path.read_text(encoding="utf-8", errors="surrogateescape").split("\n")
-    except FileNotFoundError:
+    except ABSENT:
         return [], []
     except OSError as exc:
         return [], [f"{path}: {exc}"]
