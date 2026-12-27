@@ -274,7 +274,7 @@ line, `omh_mobile_pair/v1`, for a coding agent to read:
 `omh mobile pair --list` lists tagged entries in `omh_mobile_pairs/v1`.
 Each entry has a line number, key type, fingerprint, name, `matches_dispatcher` and
 `opens_terminal` (true for a line without omh's forced command).
-This field is true only when the SSH options exactly match the forced command
+`matches_dispatcher` is true only when the SSH options exactly match the forced command
 and options produced by this interpreter and the supplied home and scope
 flags.
 `omh mobile unpair '<key line or SHA256:fingerprint>'` or `omh mobile unpair --all`
