@@ -3,7 +3,7 @@
 import { t } from "../../i18n";
 import { themeHost } from "../../sessions/theme-host";
 import { readTermSettings, writeTermSettings, type TermSettings } from "../../sessions/term/settings";
-import { addThemeFile, editThemeFile, type ThemeFile, type ThemePatch } from "../../sessions/term/theme-files";
+import { addThemeFile, editThemeFile, themeFile, type ThemeFile, type ThemePatch } from "../../sessions/term/theme-files";
 import { CUSTOM_THEME_ID, fileThemeId, pickedFile, themeForFile, type TermTheme } from "../../sessions/term/themes";
 
 type Mode = "dark" | "light";
@@ -19,35 +19,43 @@ async function copyBackground(from: ThemeFile, id: string): Promise<void> {
   if (!(await editThemeFile(id, { background: file ? { ...background, type: "image", file } : background }))) throw new Error("no copy");
 }
 
-/** The copy on its way: a slider that is dragged asks for it many times. */
-let making: { of: string; id: Promise<string> } | null = null;
+/** The copies on their way, by app theme and the theme they are of: a slider that is dragged asks for one many times.
+ *  One that failed half-way keeps its folder, and the next change goes on with it. */
+const copies = new Map<string, { id?: string; ready?: Promise<string> }>();
 
 /** The folder a change to the picked theme goes to. */
-export async function ownThemeFile(mode: Mode, picked: TermTheme, settings: TermSettings): Promise<string> {
+export function ownThemeFile(mode: Mode, picked: TermTheme, settings: TermSettings): Promise<string> {
   const file = pickedFile(mode, settings);
-  if (file && !file.bundled) return file.id;
+  if (file && !file.bundled) return Promise.resolve(file.id);
   const of = `${mode}/${picked.id}`;
-  if (making?.of === of) return making.id;
+  const copy = copies.get(of) ?? {};
+  copies.set(of, copy);
   const make = async () => {
-    const made = themeForFile(mode, picked, settings);
-    const from = file?.id ?? picked.base?.id ?? picked.id;
-    const id = await addThemeFile(from === CUSTOM_THEME_ID ? "my-theme" : `my-${from}`, { ...made, name: fileName(made.name), background: { type: "none" } });
-    if (file) await copyBackground(file, id);
+    // gone, or the person gave it a background of its own meanwhile: then it is theirs
+    if (!copy.id || themeFile(copy.id)?.theme?.background.type !== "none") {
+      const made = themeForFile(mode, picked, settings);
+      const from = file?.id ?? picked.base?.id ?? picked.id;
+      copy.id = await addThemeFile(from === CUSTOM_THEME_ID ? "my-theme" : `my-${from}`, { ...made, name: fileName(made.name), background: { type: "none" } });
+    }
+    if (file) await copyBackground(file, copy.id);
     // unless another one was picked meanwhile
-    if (pickOf(mode, readTermSettings()) === pickOf(mode, settings)) writeTermSettings(mode === "light" ? { themeLight: fileThemeId(id) } : { themeDark: fileThemeId(id) });
-    return id;
+    if (pickOf(mode, readTermSettings()) === pickOf(mode, settings)) writeTermSettings(mode === "light" ? { themeLight: fileThemeId(copy.id) } : { themeDark: fileThemeId(copy.id) });
+    copies.delete(of);
+    return copy.id;
   };
-  const id = make().finally(() => {
-    making = null;
-  });
-  making = { of, id };
-  return id;
+  return (copy.ready ??= make().finally(() => {
+    copy.ready = undefined;
+  }));
 }
 
-/** False: it could not be written. */
+/** False: it could not be written. `drop`: the picture the person removed. */
 export async function editOwnTheme(mode: Mode, picked: TermTheme, settings: TermSettings, patch: ThemePatch, drop?: string): Promise<boolean> {
   try {
-    return await editThemeFile(await ownThemeFile(mode, picked, settings), patch, drop);
+    const id = await ownThemeFile(mode, picked, settings);
+    const now = themeFile(id)?.theme?.background;
+    // a copy has the picture under a name of its own
+    const copied = drop && id !== pickedFile(mode, settings)?.id && now?.type === "image" ? now.file : drop;
+    return await editThemeFile(id, patch, copied);
   } catch {
     return false;
   }

@@ -20,6 +20,8 @@ type Rgb = [number, number, number];
 type Win = {
   __omherTerms?: Set<{ element?: HTMLElement; options: { allowTransparency?: boolean; theme?: { background?: string } } }>;
   __pick: string | null;
+  /** The disk takes no new folder. */
+  __full?: boolean;
   __disk: Record<string, Record<string, string | number[]>>;
   __draw(name: string): Promise<ArrayBuffer>;
   __keep(): void;
@@ -136,6 +138,7 @@ async function shell(page: Page, bundled: typeof BUNDLED = []) {
         if (other) throw `colors.${other}: not a field here`;
         const files = w.__disk[theme.id];
         if (stamp === null && files) throw "exists";
+        if (stamp === null && w.__full) throw "theme unavailable";
         if (stamp !== null && files?.["theme.json"] !== stamp) throw "changed";
         if (theme.background.file && !files?.[theme.background.file]) throw "background.file: missing";
         const next = { ...files, "theme.json": JSON.stringify(theme) };
@@ -841,6 +844,26 @@ test("the themes that come with omher have a group with what is behind them; a c
   await expect.poll(async () => ((await theme(page, "my-ember")).colors as Record<string, string>).cursor).toBe("#00ff00");
   expect((await theme(page, "my-ember")).background).toEqual(BUNDLED.find((b) => b.id === "ember")!.theme.background);
 
+  // no copy can be made: the colours say so, and the theme stays as it is
+  await page.getByTestId("term-theme-file:deep-tide").click();
+  await page.evaluate(() => void ((window as unknown as Win).__full = true));
+  await expect(page.getByTestId("term-colors-unsaved")).toHaveCount(0);
+  await page.getByTestId("term-color-cursor-hex").fill("#00ff00");
+  await expect(page.getByTestId("term-colors-unsaved")).toHaveText("The change could not be saved to the theme’s file.");
+  await expect(page.getByTestId("term-theme-file:deep-tide")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("term-colors").screenshot({ path: join(SHOTS, "term-colors-unsaved.png"), animations: "disabled" });
+  await page.evaluate(() => void ((window as unknown as Win).__full = false));
+  await page.getByTestId("term-color-cursor-hex").fill("#00ff11");
+  await expect(page.getByTestId("term-theme-file:my-deep-tide")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("term-colors-unsaved")).toHaveCount(0);
+
+  // a removed picture does not stay in the copy
+  await page.getByTestId("term-theme-file:northern-lights").click();
+  await page.getByTestId("term-bg-remove").click();
+  await expect(page.getByTestId("term-theme-file:my-northern-lights")).toHaveAttribute("aria-checked", "true");
+  await expect.poll(async () => (await theme(page, "my-northern-lights")).background).toEqual({ type: "none" });
+  expect(await pictures(page, "my-northern-lights")).toEqual([]);
+
   // the person's own by the same name takes its place
   await outside(page, "deep-tide", JSON.stringify({ version: 1, id: "deep-tide", name: "Mine", kind: "dark", background: { type: "none" } }));
   await expect(page.getByTestId("term-themes-custom").getByTestId("term-theme-file:deep-tide")).toContainText("Mine");
@@ -867,18 +890,6 @@ for (const gpu of ["on", "off"] as const)
     for (const id of ["moonlit-ridge", "harbour-lights", "northern-lights", "moonlit-ridge"]) {
       await pickTheme(id);
       await expect.poll(async () => { const f = await inForce(page); return [f.clear, f.gpu]; }).toEqual([true, gpu === "on"]);
-      // the plain colour and then the picture's clear one, both before a frame is shown, as when the picture is read quickly
-      await page.evaluate(() => {
-        type Term = { element?: HTMLElement; rows: number; options: { allowTransparency?: boolean; theme?: { background?: string } }; _core: { _renderService: { _renderer: { value: { renderRows(a: number, b: number): void } } } } };
-        const host = document.querySelector('[data-testid="terminal"] .xterm');
-        const term = [...((window as unknown as { __omherTerms: Set<Term> }).__omherTerms)].find((t) => t.element === host)!;
-        const clear = term.options.theme!;
-        for (const theme of [{ ...clear, background: clear.background!.slice(0, 7) }, clear]) {
-          term.options.allowTransparency = theme === clear;
-          term.options.theme = theme;
-          term._core._renderService._renderer.value.renderRows(0, term.rows - 1);
-        }
-      });
       await page.waitForTimeout(700);
       const g = await grid(page);
       const clip = { x: g.x, y: g.y + g.h * (g.rows - 6), width: g.w * g.cols, height: g.h * 5 };

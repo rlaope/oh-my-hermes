@@ -87,8 +87,11 @@ export function TermColors({ mode, picked, settings }: { mode: Mode; picked: Ter
   const baseName = picked.base?.name ?? picked.name;
   const value = (k: TermEditKey) => (k === "border" ? themeBorder(th) ?? pageLine() : asHex(th[k]));
   const file = pickedFile(mode, settings);
-  const set = (k: TermEditKey, hex: string) =>
-    void (file ? editOwnTheme(mode, picked, settings, { colors: { [k]: hex } }) : writeTermSettings(editPatch(mode, picked, settings, k, hex)));
+  const [uncopied, setUncopied] = useState<string | null>(null); // of this theme no copy could be made
+  const set = (k: TermEditKey, hex: string) => {
+    if (!file) return void writeTermSettings(editPatch(mode, picked, settings, k, hex));
+    void editOwnTheme(mode, picked, settings, { colors: { [k]: hex } }).then((ok) => setUncopied(!ok && file.bundled ? file.id : null));
+  };
   const row = (keys: readonly TermEditKey[], labels: (i: number) => string) =>
     keys.map((k, i) => <Swatch key={k} id={k} label={labels(i)} value={value(k)} onPick={(hex) => set(k, hex)} />);
 
@@ -102,6 +105,11 @@ export function TermColors({ mode, picked, settings }: { mode: Mode; picked: Ter
           </button>
         )}
       </div>
+      {file?.bundled && uncopied === file.id && (
+        <span className="tm-bg-bad" role="alert" data-testid="term-colors-unsaved">
+          {t("term.fileUnsaved")}
+        </span>
+      )}
       <div className="tc-gh">{t("term.cScreen")}</div>
       <div className="tc-grid">{row(SCREEN.map((x) => x.key), (i) => t(SCREEN[i].label))}</div>
       <div className="tc-gh">{t("term.cNormal")}</div>

@@ -158,7 +158,12 @@ function show(): void {
   for (const fn of listeners) fn();
 }
 
-const hold = (entry: ThemeEntry) => ({ entry, good: entry.theme ? { theme: entry.theme, picture: entry.picture } : (kept.get(entry.id)?.good ?? null) });
+/** A file that is not valid keeps its last valid look, but a person's own folder never that of omher's theme by its name. */
+function hold(entry: ThemeEntry) {
+  const was = kept.get(entry.id);
+  const good = was && !!was.entry.bundled === !!entry.bundled ? was.good : null;
+  return { entry, good: entry.theme ? { theme: entry.theme, picture: entry.picture } : good };
+}
 
 /** Counts readings of the folders and writes to them, and when each theme was last written: a reading does not hold up a
  *  write, so what it says of a theme written since it began is old. */

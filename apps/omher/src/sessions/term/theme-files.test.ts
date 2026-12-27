@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ThemeHost } from "../theme-host";
 import { readTermSettings, resetTermSettings, TERM_DEFAULTS, writeTermSettings } from "./settings";
-import { addThemeFile, editThemeFile, onThemeFiles, resetThemeFiles, themeFile, themeFiles, type FileTheme, type ThemeEntry } from "./theme-files";
+import { addThemeFile, editThemeFile, onThemeFiles, readThemeFiles, resetThemeFiles, themeFile, themeFiles, type FileTheme, type ThemeEntry } from "./theme-files";
 import { editOwnTheme } from "../../settings/terminal/own-theme";
 import { termLook, termTheme, termThemeById, termThemePick, themeBorder, themeForFile, writeTermLook } from "./themes";
 
@@ -28,7 +28,7 @@ function shell() {
     }),
     picture: vi.fn(async () => new ArrayBuffer(0)),
     pickPicture: async () => null,
-    putPicture: vi.fn(async () => "p.jpg"),
+    putPicture: vi.fn(async (_id: string) => "p.jpg"),
     choice: async () => ({ version: 1, dark: null, light: null, mode: null, undo: [] }),
   } satisfies ThemeHost;
   vi.stubGlobal("window", { __omherThemeHost: host });
@@ -263,6 +263,59 @@ describe("a theme that comes with omher", () => {
     expect(disk.get("my-ridge")!.theme!.colors).toEqual({ background: "#0c1522", selectionBackground: "#2c4562", border: "#334455" });
     expect(disk.get("ridge")!.theme!.background).toEqual(image);
     expect(readTermSettings().themeDark).toBe("file:my-ridge");
+  });
+
+  it("is copied once for each app theme: the end of one copy does not start the other again", async () => {
+    const { disk, host, edit, put } = await ridge();
+    disk.set("paper", { ...put("paper", base("paper", { name: "Paper", kind: "light", background: image })), bundled: true });
+    await readThemeFiles();
+    const mine = writeTermSettings({ themeLight: "file:paper" });
+    const light = (veil: number) => editOwnTheme("light", termThemePick("light", mine), mine, { background: { type: "image", veil } });
+    let go = (_: string) => {};
+    host.putPicture.mockImplementation(async (id: string) => (id === "my-paper" ? new Promise<string>((res) => (go = res)) : "p.jpg"));
+    const first = light(0.4);
+    expect(await edit(0.4)).toBe(true); // dark ends while light is on its way
+    const last = light(0.5);
+    await vi.waitFor(() => expect(host.putPicture).toHaveBeenCalledTimes(2));
+    go("p.jpg");
+    expect(await Promise.all([first, last])).toEqual([true, true]);
+    expect([...disk.keys()].sort()).toEqual(["my-paper", "my-ridge", "paper", "ridge"]);
+    expect(disk.get("my-paper")!.theme!.background).toMatchObject({ veil: 0.5 });
+  });
+
+  it("goes on with a copy whose picture could not be written, and makes no second folder", async () => {
+    const { disk, host, edit, outside } = await ridge();
+    host.putPicture.mockRejectedValue("theme unavailable");
+    for (const veil of [0.4, 0.5, 0.6]) expect(await edit(veil)).toBe(false);
+    expect([...disk.keys()]).toEqual(["ridge", "my-ridge"]);
+    expect(readTermSettings().themeDark).toBe("file:ridge");
+    host.putPicture.mockResolvedValue("p.jpg");
+    expect(await edit(0.7)).toBe(true);
+    expect([...disk.keys()]).toEqual(["ridge", "my-ridge"]);
+    expect(disk.get("my-ridge")!.theme!.background).toEqual({ ...image, file: "p.jpg", veil: 0.7 });
+    expect(readTermSettings().themeDark).toBe("file:my-ridge");
+    // a half-made one that got a background from the person is theirs
+    writeTermSettings({ themeDark: "file:ridge" });
+    host.putPicture.mockRejectedValueOnce("theme unavailable");
+    expect(await edit(0.4)).toBe(false);
+    const theirs = { type: "gradient", from: "#000000", to: "#111111", angle: 90, veil: 0.5 } as const;
+    await outside("my-ridge-2", base("my-ridge-2", { background: theirs }));
+    expect(await edit(0.4)).toBe(true);
+    expect(disk.get("my-ridge-2")!.theme!.background).toEqual(theirs);
+    expect(readTermSettings().themeDark).toBe("file:my-ridge-3");
+  });
+
+  it("gives up the picture by the name it has in the copy", async () => {
+    const { host, mine } = await ridge();
+    expect(await editOwnTheme("dark", termThemePick("dark", mine), mine, { background: { type: "none" } }, "scene.jpg")).toBe(true);
+    expect(host.save).toHaveBeenLastCalledWith(expect.objectContaining({ id: "my-ridge", background: { type: "none" } }), expect.any(String), "p.jpg");
+  });
+
+  it("lends its look to no folder of the person's by its name", async () => {
+    const { outside } = await ridge();
+    await outside("ridge", null);
+    await vi.waitFor(() => expect(themeFile("ridge")!.problems).toHaveLength(1));
+    expect(themeFile("ridge")).toMatchObject({ bundled: false, theme: null, picture: "" });
   });
 
   it("stays picked when no copy can be made, and a theme picked meanwhile stays too", async () => {
