@@ -8,12 +8,13 @@
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use omh_mobile_lib::config::{fingerprint, AppConfig, Link, PinnedHostKey};
 use omh_mobile_lib::hostkey::{judge, HostKeyState};
-use omh_mobile_lib::ssh::{self, PtyEvent, Target};
+use omh_mobile_lib::ssh::{self, ChatEvent, Target};
 use omh_mobile_lib::{keys, read_status, status};
 
 const SSHD: &str = "/usr/sbin/sshd";
@@ -86,11 +87,11 @@ fn current_user() -> String {
     })
 }
 
-/// Wait until `buf` holds `needle`, up to 10 s.
-async fn wait_for(buf: &Arc<Mutex<Vec<u8>>>, needle: &str) -> bool {
+/// Wait until `done`, up to 10 s.
+async fn until(done: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
-        if String::from_utf8_lossy(&buf.lock().unwrap()).contains(needle) {
+        if done() {
             return true;
         }
         tokio::time::sleep(Duration::from_millis(30)).await;
@@ -180,66 +181,55 @@ async fn against_a_throwaway_sshd() {
     let out = ssh::exec(&conn, "echo ok").await.unwrap();
     assert_eq!(out.exit, Some(0), "after the timeouts: {out:?}");
 
-    // writes that keep coming after the program has ended do not hide its exit status
-    let exited_early = Arc::new(Mutex::new(None::<Option<u32>>));
-    let e1 = exited_early.clone();
-    let quick = ssh::open_pty(&conn, "sleep 0.3; exit 7", 80, 24, move |ev| {
-        if let PtyEvent::Exit(c) = ev {
-            *e1.lock().unwrap() = Some(c);
+    // the chat, with `sh` in the place of omh: what the login shell prints is skipped, every line after omher's answer
+    // is a frame (one in the same packet too), and what the phone sends arrives as one line
+    let got = Arc::new(Mutex::new(Vec::<String>::new()));
+    let closed = Arc::new(AtomicUsize::new(0));
+    let sink = |got: &Arc<Mutex<Vec<String>>>, closed: &Arc<AtomicUsize>| {
+        let (got, closed) = (got.clone(), closed.clone());
+        move |ev| match ev {
+            ChatEvent::Frame(line) => got.lock().unwrap().push(line),
+            ChatEvent::Closed => {
+                closed.fetch_add(1, Ordering::SeqCst);
+            }
         }
-    })
-    .await
-    .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while exited_early.lock().unwrap().is_none() && Instant::now() < deadline {
-        quick.write(b"x".to_vec());
-        tokio::time::sleep(Duration::from_millis(2)).await;
+    };
+    let omher = r#"printf 'Last login\n{"omher_chat":1,"version":"x"}\n{"event":"first"}\n'; cat; echo unreachable"#;
+    let chat = ssh::open_chat(&conn, omher, sink(&got, &closed)).await.unwrap();
+    let big = format!(r#"{{"id":"1","text":"{}é"}}"#, "x".repeat(3_000_000)); // over the SSH window
+    assert!(chat.send(big.clone()) && chat.send(r#"{"id":"2"}"#.into()));
+    assert!(until(|| got.lock().unwrap().len() == 3).await, "{} frames", got.lock().unwrap().len());
+    assert_eq!(*got.lock().unwrap(), [r#"{"event":"first"}"#.to_string(), big, r#"{"id":"2"}"#.to_string()]);
+    assert_eq!(closed.load(Ordering::SeqCst), 0);
+    // more chats than the server allows open channels: closing one from the phone gives its channel back
+    drop(chat);
+    assert!(until(|| closed.load(Ordering::SeqCst) == 1).await, "closing the chat did not end its task");
+    for _ in 0..MAX_SESSIONS + 2 {
+        drop(ssh::open_chat(&conn, omher, sink(&got, &closed)).await.unwrap());
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert_eq!(*exited_early.lock().unwrap(), Some(Some(7)));
-    drop(quick);
-
-    // the PTY: type, read back, resize
-    let buf = Arc::new(Mutex::new(Vec::new()));
-    let exited = Arc::new(Mutex::new(None::<Option<u32>>));
-    let (b2, e2) = (buf.clone(), exited.clone());
-    let pty = ssh::open_pty(&conn, "sh", 80, 24, move |ev| match ev {
-        PtyEvent::Data(d) => b2.lock().unwrap().extend_from_slice(&d),
-        PtyEvent::Exit(c) => *e2.lock().unwrap() = Some(c),
-    })
-    .await
-    .unwrap();
-    // `h""i` so that the typed line echoed back does not itself contain `hi`
-    assert!(pty.write(b"echo h\"\"i\n".to_vec()));
-    assert!(wait_for(&buf, "\nhi").await, "no `hi` line: {:?}", String::from_utf8_lossy(&buf.lock().unwrap()));
-    assert!(pty.write(b"stty size\n".to_vec()));
-    assert!(wait_for(&buf, "24 80").await, "{:?}", String::from_utf8_lossy(&buf.lock().unwrap()));
-    assert!(pty.resize(100, 30));
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(pty.write(b"stty size\n".to_vec()));
-    assert!(wait_for(&buf, "30 100").await, "resize not seen: {:?}", String::from_utf8_lossy(&buf.lock().unwrap()));
-    assert!(pty.write(b"exit 3\n".to_vec()));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while exited.lock().unwrap().is_none() && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(30)).await;
+    // the computer ends it: one Closed
+    let before = closed.load(Ordering::SeqCst);
+    let ended = ssh::open_chat(&conn, r#"echo '{"omher_chat":1}'"#, sink(&got, &closed)).await.unwrap();
+    assert!(until(|| closed.load(Ordering::SeqCst) == before + 1).await);
+    drop(ended);
+    // no chat: each reason has its own kind, and none leaves a channel open
+    for (command, kind) in [
+        (r#"echo '{"omher_chat":0,"error":"omher_closed"}'; exit 3"#, "omher_closed"),
+        (r#"echo '{"omher_chat":0,"error":"not_paired"}'; exit 2"#, "not_paired"),
+        (r#"echo '{"omher_chat":9}'; cat"#, "app_old"),
+        ("echo 'omh mobile: SSH accepts only status' >&2; exit 2", "omh_old"),
+        ("exit 127", "omh_missing"),
+        ("echo broken >&2; exit 1", "command_failed"),
+        ("yes", "command_failed"),
+    ] {
+        match ssh::open_chat(&conn, command, sink(&got, &closed)).await {
+            Err(e) => assert_eq!(e.kind(), kind, "{command}: {e}"),
+            Ok(_) => panic!("{command} opened a chat"),
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert_eq!(*exited.lock().unwrap(), Some(Some(3)));
-
-    // closing a PTY from the phone side ends its channel
-    let buf2 = Arc::new(Mutex::new(Vec::new()));
-    let exited2 = Arc::new(Mutex::new(None::<Option<u32>>));
-    let (b3, e3) = (buf2.clone(), exited2.clone());
-    let pty2 = ssh::open_pty(&conn, "sh", 80, 24, move |ev| match ev {
-        PtyEvent::Data(d) => b3.lock().unwrap().extend_from_slice(&d),
-        PtyEvent::Exit(c) => *e3.lock().unwrap() = Some(c),
-    })
-    .await
-    .unwrap();
-    drop(pty2);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while exited2.lock().unwrap().is_none() && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(30)).await;
-    }
-    assert!(exited2.lock().unwrap().is_some(), "closing the PTY did not end its task");
-    drop(pty);
+    let out = ssh::exec(&conn, "echo ok").await.unwrap();
+    assert_eq!(out.exit, Some(0), "after the refusals: {out:?}");
     drop(sshd);
 }

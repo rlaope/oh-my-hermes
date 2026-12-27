@@ -8,6 +8,7 @@ interface Props {
   be: Backend;
   config: ConfigView;
   onDone: (c: ConfigView) => void;
+  onForget: (c: ConfigView) => void;
   onCancel: (() => void) | null;
 }
 
@@ -30,7 +31,7 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function Setup({ be, config, onDone, onCancel }: Props) {
+export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
   const l = config.link;
   const [label, setLabel] = useState(l?.label ?? "");
   const [host, setHost] = useState(l?.host ?? "");
@@ -42,6 +43,7 @@ export function Setup({ be, config, onDone, onCancel }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<LinkError | null>(null);
   const [probe, setProbe] = useState<Probe | null>(null);
+  const [forgetting, setForgetting] = useState(false);
   const candidate = { label, host, port: Number(port), user };
   const resultRef = useRef<HTMLDivElement>(null);
 
@@ -75,6 +77,17 @@ export function Setup({ be, config, onDone, onCancel }: Props) {
     }
   };
 
+  const forget = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onForget(await be.forgetComputer());
+    } catch (e) {
+      setError(asLinkError(e));
+      setBusy(false);
+    }
+  };
+
   const edited = () => setProbe(null);
 
   // the host-key check lands below the form: bring it into view
@@ -104,12 +117,12 @@ export function Setup({ be, config, onDone, onCancel }: Props) {
           ) : (
             <>
               <p className="step">
-                Pair only a phone you trust. Anyone with this key can use an interactive terminal as your computer account,
-                run commands and access your files.
+                Pair only a phone you trust. It can chat with your bots and allow what they ask for, so through them it can
+                read files and run commands on the computer. It gets no terminal of its own.
               </p>
               <div className="mono-box">{key ? pairCommand(key) : "…"}</div>
               <p className="step">
-                Run this on your computer to add the phone's key to <code>~/.ssh/authorized_keys</code> and print the host, user and fingerprint.
+                Run this in a terminal on your computer to add the phone's key to <code>~/.ssh/authorized_keys</code> and print the host, user and fingerprint.
               </p>
               <div className="btn-row">
                 <button
@@ -214,6 +227,36 @@ export function Setup({ be, config, onDone, onCancel }: Props) {
                 Trust the new key
               </button>
             </div>
+          </section>
+        )}
+
+        {l && !probe && (
+          <section aria-label="Forget this computer" style={{ marginTop: 32 }}>
+            <Rule>forget this computer</Rule>
+            {forgetting ? (
+              <div className="notice bad">
+                <div className="title">Forget {l.label}?</div>
+                <p className="hint">
+                  This deletes the computer's address, this phone's key, the widgets' data and your unsent drafts from the
+                  phone. Your bots and chats stay on the computer. There, <code>omh mobile pair --list</code> shows this
+                  phone until you remove it with <code>omh mobile unpair</code>.
+                </p>
+                <div className="btn-row">
+                  <button className="btn danger" disabled={busy} onClick={() => void forget()}>
+                    Forget
+                  </button>
+                  <button className="btn small" disabled={busy} onClick={() => setForgetting(false)}>
+                    Keep
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="btn-row">
+                <button className="btn small" disabled={busy} onClick={() => setForgetting(true)}>
+                  Forget this computer
+                </button>
+              </div>
+            )}
           </section>
         )}
       </main>

@@ -12,7 +12,7 @@ import android.widget.RemoteViews
 import org.json.JSONObject
 
 /**
- * Two buttons under a status line: "omh" opens the terminal on the mobile session, "status" opens the app's Home
+ * Two buttons under a status line: "chat" opens the bot chat, "status" opens the app's Home
  * screen (the computer's status, which also saves a fresh snapshot for every widget). Before a computer is linked both
  * open the app, and the line says to link one.
  */
@@ -37,19 +37,19 @@ class OmhActionsWidget : AppWidgetProvider() {
             val v = RemoteViews(context.packageName, R.layout.omh_actions_widget)
             v.setOnClickPendingIntent(R.id.widget_root, appIntent(context))
             if (snap == null) {
-                v.setOnClickPendingIntent(R.id.open_terminal, appIntent(context))
+                v.setOnClickPendingIntent(R.id.open_chat, appIntent(context))
                 v.setOnClickPendingIntent(R.id.open_status, appIntent(context))
                 v.setTextViewText(R.id.summary, context.getString(R.string.omh_widget_empty))
                 return v
             }
-            v.setOnClickPendingIntent(R.id.open_terminal, launchIntent(context, OmhWidget.OPEN_TERMINAL))
+            v.setOnClickPendingIntent(R.id.open_chat, launchIntent(context, OmhWidget.OPEN_CHAT))
             v.setOnClickPendingIntent(R.id.open_status, launchIntent(context, OmhWidget.OPEN_HOME))
             v.setTextViewText(R.id.summary, summary(context, snap))
             v.setViewVisibility(R.id.summary, View.VISIBLE)
             return v
         }
 
-        /** "omh @ kami · idle · 1 attached": what the buttons will open onto. */
+        /** "omh @ kami · idle": what the buttons will open onto. */
         private fun summary(context: Context, snap: JSONObject): CharSequence {
             val out = SpannableStringBuilder()
             fun add(s: String, color: Int) {
@@ -68,12 +68,6 @@ class OmhActionsWidget : AppWidgetProvider() {
                 else -> null
             }
             if (state != null) add(" · $state", if (state == "live") R.color.omh_brand else R.color.omh_body)
-            val session = status?.obj("session")
-            when (session?.bool("exists")) {
-                true -> add(" · session ${session.num("attached_clients")?.let { "${it.toLong()} attached" } ?: "running"}", R.color.omh_body)
-                false -> add(" · no session yet", R.color.omh_quiet)
-                null -> {}
-            }
             return out
         }
     }

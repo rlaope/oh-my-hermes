@@ -122,10 +122,9 @@ export function Home({ be, config, onSetup, onOpen }: Props) {
   const bat = sys?.battery;
   const omh = status?.omh;
   const todo = omh?.todo;
-  const ses = status?.session;
 
   const freshText = error ? (at ? `last update ${agoText(at, now)}` : "not connected") : status ? `updated ${agoText(at, now)}` : "connecting…";
-  // the label the user gave this computer, as the widget and the terminal header show it; the computer's own name
+  // the label the user gave this computer, as the widget shows it; the computer's own name
   // goes in the line under it, and stands in as the title only when there is no label
   const label = link?.label.trim() || null;
   const title = label ?? show(host?.name);
@@ -231,26 +230,13 @@ export function Home({ be, config, onSetup, onOpen }: Props) {
                 ]}
               />
             </section>
-
-            <section aria-label="Mobile session">
-              <Rule meta={show(ses?.name)}>session</Rule>
-              <Flags
-                items={[
-                  { text: ses?.exists == null ? DASH : ses.exists ? "running" : "not started" },
-                  // a session that is not running has no clients to count
-                  ...(ses == null || ses.exists === false ? [] : [{ text: ses?.attached_clients == null ? `attached ${DASH}` : `${ses.attached_clients} attached` }]),
-                  ...(ses?.tmux_available === false ? [{ text: "no tmux", tone: "warn" as Tone }] : []),
-                ]}
-              />
-              {ses?.tmux_available === false && <p className="note">Without tmux the session ends when the connection drops.</p>}
-            </section>
           </>
         )}
       </main>
 
       <footer className="dock">
         <button className="btn primary" onClick={onOpen} disabled={!!error && needsSetup(error)}>
-          Open omh
+          Open the chat
         </button>
       </footer>
     </div>

@@ -17,8 +17,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * The launch splash's arts on the home screen, one widget each (the torus, Hermes' winged orb, his caduceus, the
- * ripples, his winged helmet, his winged sandal, his flying letter), over the splash's status line
+ * ASCII arts on the home screen, one widget each (the torus, Hermes' winged orb, his caduceus, the
+ * ripples, his winged helmet, his winged sandal, his flying letter), over a status line
  * ("⠋  omh @ kami · idle").
  *
  * A widget cannot draw on a clock: the app would have to push a new picture many times a second, which Android neither
@@ -30,11 +30,9 @@ import kotlin.math.roundToInt
  * The grid is sized to the widget at each draw (OPTION_APPWIDGET_*), at TEXT_DP per cell, smaller when the widget is.
  *
  * The Hermes widgets (`hermes`) draw four of the arts in Hermes' gold on a dark gold page, with the Hermes Agent
- * wordmark at the foot in place of the status line (HermesWordmark), and their tap opens the Hermes Agent TUI
- * (OmhWidget.OPEN_HERMES) instead of omh.
+ * wordmark at the foot in place of the status line (HermesWordmark).
  */
 abstract class OmhArtWidget internal constructor(private val art: Art, private val hermes: Boolean = false) : AppWidgetProvider() {
-    /** `splash` is the art's name in src/splash/art.ts (ART_KINDS). */
     internal enum class Art(val make: (Int, Int, Float) -> AsciiArt, val frames: Int) {
         TORUS(::AsciiTorus, 40),
         WINGS(::AsciiWings, 32),
@@ -43,9 +41,6 @@ abstract class OmhArtWidget internal constructor(private val art: Art, private v
         HELMET(::AsciiHelmet, 32),
         SANDAL(::AsciiSandal, 32),
         LETTER(::AsciiLetter, 32),
-        ;
-
-        val splash get() = name.lowercase()
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -141,7 +136,7 @@ abstract class OmhArtWidget internal constructor(private val art: Art, private v
             val status = status(context, snap)
 
             val v = RemoteViews(context.packageName, R.layout.omh_torus_widget)
-            v.setOnClickPendingIntent(R.id.widget_root, openIntent(context, snap != null, kind.splash))
+            v.setOnClickPendingIntent(R.id.widget_root, openIntent(context, snap != null))
             addFrames(context, v, kind, art, size, AsciiArt.omhStops(context)) { f, text ->
                 text.append("\n\n")
                 val spinnerAt = text.length
@@ -154,8 +149,7 @@ abstract class OmhArtWidget internal constructor(private val art: Art, private v
 
         /**
          * A Hermes widget: the art in gold over the Hermes Agent wordmark (the six-line banner across the width, its cells
-         * no wider than the art's, or the one line where even that would be too small: HermesWordmark.MIN_CELL_DP); the
-         * tap opens the Hermes Agent TUI.
+         * no wider than the art's, or the one line where even that would be too small: HermesWordmark.MIN_CELL_DP).
          */
         private fun hermesViews(context: Context, snap: JSONObject?, kind: Art, widthDp: Int, heightDp: Int): RemoteViews {
             var size = textSize(heightDp, 0)
@@ -168,7 +162,7 @@ abstract class OmhArtWidget internal constructor(private val art: Art, private v
             val art = makeArt(kind, widthDp, rows, size)
 
             val v = RemoteViews(context.packageName, R.layout.omh_hermes_widget)
-            v.setOnClickPendingIntent(R.id.widget_root, openIntent(context, snap != null, kind.splash, OmhWidget.OPEN_HERMES))
+            v.setOnClickPendingIntent(R.id.widget_root, openIntent(context, snap != null))
             addFrames(context, v, kind, art, size, AsciiArt.goldStops(context), null)
             v.setImageViewBitmap(R.id.wordmark, HermesWordmark.draw(context, widthDp.toFloat(), size * AsciiArt.CELL_WIDTH_EM))
             return v
@@ -176,7 +170,7 @@ abstract class OmhArtWidget internal constructor(private val art: Art, private v
 
         private fun rowsFor(heightDp: Int, size: Float, statusRows: Int) = floor(heightDp / (size * AsciiArt.CELL_HEIGHT_EM)).toInt() - statusRows
 
-        /** "omh @ kami · idle" as the splash's status line writes it, the name in the muted ink; just "omh" before a link. */
+        /** "omh @ kami · idle", the name in the muted ink; just "omh" before a link. */
         private fun status(context: Context, snap: JSONObject?): CharSequence {
             val out = SpannableStringBuilder("omh")
             out.setSpan(ForegroundColorSpan(context.getColor(R.color.omh_brand)), 0, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

@@ -35,7 +35,6 @@ const TITLES: Partial<Record<LinkError["kind"], string>> = {
   bad_payload: "omh status could not be read",
   invalid_link: "Check the link",
   storage: "The app could not save its files",
-  no_session: "The session is closed",
 };
 
 export function errorTitle(e: LinkError): string {
@@ -57,7 +56,7 @@ export function ErrorNotice({ error, children }: { error: LinkError; children?: 
   );
 }
 
-/** The splash's spinner frames, so a poll in flight on Home reads as the same "working" glyph. */
+/** The omh TUI's "working" glyph, while a poll is in flight. */
 const SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 
 export function Spinner({ on }: { on: boolean }) {

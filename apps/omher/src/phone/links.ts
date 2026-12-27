@@ -1,6 +1,8 @@
 // A link on the phone page. A web link opens in the phone's browser; the desktop opens it in the side panel, which a phone
 // does not have. Every other link stays closed, and the page says why.
+import { phoneApp } from "../app/remote";
 import type { Key } from "../i18n";
+import { openInBrowser } from "./appLink";
 import { say } from "./PhoneNotice";
 
 /** Why this address does not open from a phone, or null when it does: http and https only. */
@@ -29,6 +31,11 @@ export function openLinks(): () => void {
     if (why) {
       e.preventDefault();
       say(why);
+      return;
+    }
+    if (phoneApp()) {
+      e.preventDefault();
+      if (!openInBrowser(new URL(href.trim()).href)) say("phone.app.linkFailed");
       return;
     }
     a.href = new URL(href.trim()).href; // what was checked: the browser reads "https:x" against this page

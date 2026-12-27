@@ -1,5 +1,4 @@
-/* omh-mobile. Terminal-native: the app lives in the same world as the omh TUI it opens and the ASCII splash that
-   morphs into it. The brand colours are the TUI's own launch look (src/tui/theme.py, LAUNCH_PALETTES["spectrum"] and
+/* omh-mobile's own screens (the computer's status, and pairing); the chat has omher's look (apps/omher). The brand colours are the TUI's own launch look (src/tui/theme.py, LAUNCH_PALETTES["spectrum"] and
    the default skin src/omh/skins/omh.yaml): rose for the wordmark, soft violet for section labels and the one action
    that matters on a screen, muted violet for frames and rules, cyan for a page heading. The surface and ink ladder are
    omher's "amethyst" dark set (apps/omher/DESIGN.md): one flat background, no gradients. Amber and red appear only
@@ -512,7 +511,8 @@ p {
   font-size: 13px;
   color: var(--muted);
 }
-.step code {
+.step code,
+.notice .hint code {
   font: 12.5px var(--mono);
   color: var(--body);
 }
@@ -527,117 +527,6 @@ p {
 .cmd::before {
   content: "$ ";
   color: var(--quiet);
-}
-
-/* ---- terminal: same background and type as Home, so the splash's morph lands without a seam ------------------ */
-.term-screen {
-  height: var(--vvh);
-  display: flex;
-  flex-direction: column;
-  background: var(--bg);
-  padding-top: env(safe-area-inset-top);
-  padding-left: env(safe-area-inset-left);
-  padding-right: env(safe-area-inset-right);
-}
-.term-bar {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 48px;
-  padding: 0 8px 0 2px;
-  border-bottom: 1px solid var(--line-soft);
-}
-.term-bar .label {
-  flex: 1;
-  min-width: 0;
-  font: 13px/1 var(--mono);
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.term-bar .label b {
-  color: var(--brand);
-  font-weight: 700;
-}
-/* the Hermes Agent TUI's name in its own gold (src/terminal/theme.ts, HERMES_SPLASH_COLORS) */
-.term-bar .label b.hermes {
-  color: #ffd700;
-}
-.term-wrap {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-}
-.term-host {
-  position: absolute;
-  inset: 0;
-  padding: 6px 4px 0 8px;
-}
-.term-host .xterm {
-  height: 100%;
-}
-/* xterm.css paints the viewport black below the last whole row */
-.term-host .xterm .xterm-viewport {
-  background-color: var(--bg) !important;
-}
-.splash {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-  pointer-events: none;
-  z-index: 2;
-}
-.term-over {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px var(--gutter);
-  background: var(--bg);
-}
-.term-over .notice {
-  width: 100%;
-  margin: 0;
-}
-.keys {
-  position: relative;
-  z-index: 4;
-  display: flex;
-  gap: 4px;
-  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--line);
-  background: var(--bg);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.keys::-webkit-scrollbar {
-  display: none;
-}
-.keys button {
-  flex: 1 1 auto;
-  min-width: 30px;
-  height: 44px;
-  padding: 0 2px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: transparent;
-  color: var(--body);
-  font: 500 13px var(--mono);
-  touch-action: manipulation;
-}
-.keys button:active {
-  background: var(--raise2);
-  color: var(--ink);
-}
-.keys button.on {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {

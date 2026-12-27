@@ -19,7 +19,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * The computer at a glance, the way neofetch prints it: a still of the splash's torus on the left, "omh@kami" over
+ * The computer at a glance, the way neofetch prints it: a still of the torus on the left, "omh@kami" over
  * label/value lines on the right, and a row of the palette's colours under them. It reads the same snapshot as
  * OmhWidget and follows its rules: a null is "—", never 0, and a value takes a colour only when it is a concern (the
  * same thresholds as the meters).
@@ -55,7 +55,7 @@ class OmhFetchWidget : AppWidgetProvider() {
         private const val FALLBACK_HEIGHT_DP = 180
         private const val GIB = 1024.0 * 1024 * 1024
         /** First dropped first when the height runs short. */
-        private val DROP_ORDER = listOf("host", "hermes", "session", "battery", "todo", "os", "uptime")
+        private val DROP_ORDER = listOf("host", "hermes", "battery", "todo", "os", "uptime")
 
         fun refresh(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
@@ -199,18 +199,6 @@ class OmhFetchWidget : AppWidgetProvider() {
             val plugin = omh?.str("plugin")
             val omhText = listOfNotNull(omh?.str("version"), plugin?.let { "plugin $it" }, state).joinToString(" · ").ifEmpty { null }
             out += Line("omh", "omh", omhText, if (plugin != null && plugin != "ready") Tone.BAD else null)
-
-            val session = status?.obj("session")
-            val sessionText = session?.let {
-                val exists = it.bool("exists")
-                val attached = it.num("attached_clients")
-                listOfNotNull(
-                    when (exists) { true -> "running"; false -> "not started"; null -> null },
-                    if (exists != false) attached?.let { a -> "${a.toLong()} attached" } else null,
-                    if (it.bool("tmux_available") == false) "no tmux" else null,
-                ).joinToString(" · ").ifEmpty { null }
-            }
-            out += Line("session", "session", sessionText, if (session?.bool("tmux_available") == false) Tone.WARN else null)
 
             val todo = omh?.obj("todo")
             val done = todo?.num("done")

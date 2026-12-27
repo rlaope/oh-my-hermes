@@ -1,5 +1,5 @@
-//! omh-mobile: links a phone to one computer over SSH, shows that computer's and OMH's state, and opens the one
-//! mobile OMH session in a terminal (docs/OMH-MOBILE.md).
+//! omh-mobile: links a phone to one computer over SSH, shows that computer's and OMH's state, and joins the
+//! bot chat of the omher that runs there (docs/OMH-MOBILE.md).
 
 pub mod config;
 pub mod error;
@@ -10,6 +10,7 @@ pub mod ssh;
 pub mod status;
 pub mod widget;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,38 +18,19 @@ use std::time::SystemTime;
 
 use russh::keys::{PrivateKey, PublicKey};
 use serde::Serialize;
-use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::ipc::Channel;
 use tauri::{Manager, State};
 
 use config::{AppConfig, Link, PinnedHostKey};
 use error::LinkError;
 use hostkey::Probe;
-use ssh::{Connection, Pty, PtyEvent, Target};
+use ssh::{Chat, ChatEvent, Connection, Target};
 
 pub const STATUS_COMMAND: &str = "omh mobile status --json";
-pub const SESSION_COMMAND: &str = "omh mobile session";
-/// The Hermes Agent TUI in its own tmux session; byte-identical to the key in the computer's allowlist
-/// (src/surfaces/mobile_pair.py, _APP_COMMANDS).
-pub const HERMES_SESSION_COMMAND: &str = "omh mobile session --hermes";
+/// Joins the bot chat of the omher that runs on the computer (src/commands/mobile.py). The page never supplies command text.
+pub const CHAT_COMMAND: &str = "omh mobile chat";
 
-/// What the terminal opens. The page names one of these; only the fixed command each maps to ever reaches the computer.
-#[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum SessionKind {
-    Omh,
-    Hermes,
-}
-
-impl SessionKind {
-    pub fn command(self) -> &'static str {
-        match self {
-            SessionKind::Omh => SESSION_COMMAND,
-            SessionKind::Hermes => HERMES_SESSION_COMMAND,
-        }
-    }
-}
-
-/// The open SSH connection, reused by every status poll and the terminal while it lasts.
+/// The open SSH connection, reused by every status poll and the chat while it lasts.
 struct Live {
     target: Target,
     pinned: String,
@@ -59,8 +41,10 @@ pub struct AppState {
     dir: PathBuf,
     live: tokio::sync::Mutex<Option<Live>>,
     last_probe: tokio::sync::Mutex<Option<(Link, PublicKey)>>,
-    session: Mutex<Option<(u32, Pty)>>,
-    next_session: AtomicU32,
+    chats: Mutex<HashMap<u32, Chat>>,
+    next_chat: AtomicU32,
+    /// Goes up when every chat is closed: one that was still opening then is not kept.
+    chat_round: AtomicU32,
     key: Mutex<Option<Arc<PrivateKey>>>,
 }
 
@@ -70,8 +54,9 @@ impl AppState {
             dir,
             live: tokio::sync::Mutex::new(None),
             last_probe: tokio::sync::Mutex::new(None),
-            session: Mutex::new(None),
-            next_session: AtomicU32::new(1),
+            chats: Mutex::new(HashMap::new()),
+            next_chat: AtomicU32::new(1),
+            chat_round: AtomicU32::new(0),
             key: Mutex::new(None),
         }
     }
@@ -99,30 +84,30 @@ impl AppState {
         self.live.lock().await.take();
     }
 
-    /// Close the open channel, whichever open installed it.
-    fn close_session(&self) {
-        if let Ok(mut s) = self.session.lock() {
-            s.take();
+    fn close_chats(&self) {
+        self.chat_round.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut chats) = self.chats.lock() {
+            chats.clear();
         }
     }
 
-    /// Close the channel an open before `id` installed. A later open's channel stays: it may be in the slot already
-    /// when the open that took `id` gets here.
-    fn close_session_before(&self, id: u32) {
-        if let Ok(mut s) = self.session.lock() {
-            if matches!(s.as_ref(), Some((sid, _)) if *sid < id) {
-                s.take();
-            }
+    /// Keep a chat that has opened, unless every chat was closed while it was opening; dropping it closes its channel.
+    fn install_chat(&self, round: u32, id: u32, chat: Chat) -> Result<u32, LinkError> {
+        let mut chats = self.chats.lock().map_err(LinkError::storage)?;
+        if self.chat_round.load(Ordering::SeqCst) != round {
+            return Err(LinkError::NoChat { id });
         }
+        chats.insert(id, chat);
+        Ok(id)
     }
 
     /// The connection for the configured link and its pinned host key: the open one, or a new one.
     async fn connection(&self) -> Result<Arc<Connection>, LinkError> {
+        let mut live = self.live.lock().await; // before the config, so that a forgotten computer is not connected again
         let cfg = config::load(&self.dir)?;
         let link = cfg.link.as_ref().ok_or(LinkError::NotConfigured)?;
         let pin = cfg.pin().ok_or(LinkError::NotPinned)?;
         let target = Target { host: link.host.clone(), port: link.port, user: link.user.clone() };
-        let mut live = self.live.lock().await;
         if let Some(l) = live.as_ref() {
             if l.target == target && l.pinned == pin.fingerprint && !l.conn.is_closed() {
                 return Ok(l.conn.clone());
@@ -221,9 +206,22 @@ impl AppState {
         files::ensure_dir(&self.dir).map_err(LinkError::storage)?;
         config::save(&self.dir, &new)?;
         *pending = None;
-        self.close_session();
+        self.close_chats();
         self.forget_connection().await;
         Ok(self.view(&new))
+    }
+
+    /// The key goes first: a crash after it leaves an address that opens nothing, never a key without an owner.
+    async fn forget_computer(&self) -> Result<ConfigView, LinkError> {
+        let mut pending = self.last_probe.lock().await;
+        *pending = None;
+        self.close_chats();
+        *self.key.lock().map_err(LinkError::storage)? = None;
+        keys::forget_key(&self.dir)?;
+        config::save(&self.dir, &AppConfig::default())?;
+        files::remove(&self.dir.join(widget::SNAPSHOT_FILE)).map_err(LinkError::storage)?;
+        self.forget_connection().await;
+        Ok(self.view(&AppConfig::default()))
     }
 }
 
@@ -251,84 +249,81 @@ async fn widget_snapshot_save(state: State<'_, AppState>, status: serde_json::Va
     Ok(SnapshotSaved { path: state.dir.join(widget::SNAPSHOT_FILE).display().to_string(), saved_at: snap.saved_at })
 }
 
-/// Open the mobile session: omh's, or the Hermes Agent TUI's (`kind`). There is one channel: opening again, either
-/// kind, closes the phone's previous channel first (the tmux session on the computer stays, and a later open of its
-/// kind attaches to it).
+/// Open a bot chat: `on_frame` gets every line omher sends, `on_close` one call when the channel ends. A page may hold
+/// a few at once, each on its own channel of the one SSH connection.
 #[tauri::command]
-async fn session_open(state: State<'_, AppState>, kind: SessionKind, cols: u32, rows: u32, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<u32, LinkError> {
-    // the id is taken first: when two opens overlap, the one asked for last is the session, whichever finishes first
-    let id = state.next_session.fetch_add(1, Ordering::SeqCst);
-    state.close_session_before(id);
+async fn chat_open(state: State<'_, AppState>, on_frame: Channel<String>, on_close: Channel<()>) -> Result<u32, LinkError> {
+    let id = state.next_chat.fetch_add(1, Ordering::SeqCst);
+    let round = state.chat_round.load(Ordering::SeqCst);
     let sink = move |ev| match ev {
-        PtyEvent::Data(b) => {
-            let _ = on_data.send(InvokeResponseBody::Raw(b));
+        ChatEvent::Frame(line) => {
+            let _ = on_frame.send(line);
         }
-        PtyEvent::Exit(code) => {
-            let _ = on_exit.send(code);
+        ChatEvent::Closed => {
+            let _ = on_close.send(());
         }
     };
-    let command = ssh::login_shell(kind.command());
+    let command = ssh::login_shell(CHAT_COMMAND);
     // Like `run`: the kept connection may have died since its last use (Android destroys a background app's sockets,
-    // and the page reattaches as soon as it is back), so a channel that cannot open on it gets one fresh connection.
+    // and the page connects again as soon as it is back), so a chat that cannot open on it gets one fresh connection.
     let conn = state.connection().await?;
-    let pty = match ssh::open_pty(&conn, &command, cols, rows, sink.clone()).await {
+    let chat = match ssh::open_chat(&conn, &command, sink.clone()).await {
         Err(LinkError::Ssh { .. } | LinkError::Timeout { .. }) => {
             state.forget_connection().await;
             let conn = state.connection().await?;
-            ssh::open_pty(&conn, &command, cols, rows, sink).await?
+            ssh::open_chat(&conn, &command, sink).await?
         }
         other => other?,
     };
-    let mut slot = state.session.lock().map_err(LinkError::storage)?;
-    if !is_latest(&state.next_session, id) {
-        // a later open has started since: this channel is not the session (dropping it closes it)
-        drop(pty);
-        return Err(LinkError::NoSession { id });
-    }
-    *slot = Some((id, pty));
-    Ok(id)
+    state.install_chat(round, id, chat)
 }
 
-/// Is `id` the last session id handed out.
-fn is_latest(next: &AtomicU32, id: u32) -> bool {
-    next.load(Ordering::SeqCst) == id.wrapping_add(1)
-}
-
-fn with_session<T>(state: &AppState, id: u32, f: impl FnOnce(&Pty) -> T) -> Result<T, LinkError> {
-    let s = state.session.lock().map_err(LinkError::storage)?;
-    match s.as_ref() {
-        Some((sid, pty)) if *sid == id => Ok(f(pty)),
-        _ => Err(LinkError::NoSession { id }),
+/// Send one frame. A line break would make two frames of it.
+#[tauri::command]
+async fn chat_send(state: State<'_, AppState>, id: u32, frame: String) -> Result<(), LinkError> {
+    match state.chats.lock().map_err(LinkError::storage)?.get(&id) {
+        Some(chat) if !frame.contains('\n') && chat.send(frame) => Ok(()),
+        _ => Err(LinkError::NoChat { id }),
     }
 }
 
+/// Close one chat, or every one: a page that just loaded ends what the page before it left open.
 #[tauri::command]
-async fn session_write(state: State<'_, AppState>, id: u32, data: Vec<u8>) -> Result<(), LinkError> {
-    if with_session(&state, id, |p| p.write(data))? {
-        Ok(())
-    } else {
-        Err(LinkError::NoSession { id })
-    }
-}
-
-#[tauri::command]
-async fn session_resize(state: State<'_, AppState>, id: u32, cols: u32, rows: u32) -> Result<(), LinkError> {
-    with_session(&state, id, |p| p.resize(cols, rows)).map(|_| ())
-}
-
-/// Detach: close the phone's channel. The session keeps running on the computer.
-#[tauri::command]
-async fn session_close(state: State<'_, AppState>, id: u32) -> Result<(), LinkError> {
-    let mut s = state.session.lock().map_err(LinkError::storage)?;
-    if matches!(s.as_ref(), Some((sid, _)) if *sid == id) {
-        s.take();
+async fn chat_close(state: State<'_, AppState>, id: Option<u32>) -> Result<(), LinkError> {
+    match id {
+        Some(id) => drop(state.chats.lock().map_err(LinkError::storage)?.remove(&id)),
+        None => state.close_chats(),
     }
     Ok(())
+}
+
+/// "Forget this computer": its address, its host key, the widgets' data and the app's key. The computer keeps the
+/// phone's line until `omh mobile unpair` removes it, but nothing has its key any more.
+#[tauri::command]
+async fn forget_computer(state: State<'_, AppState>) -> Result<ConfigView, LinkError> {
+    state.forget_computer().await
+}
+
+/// The app shows its own pages only. A link to anywhere else is opened in the browser by the page (`omhAndroid.openLink`),
+/// never in the window that can reach the app's commands.
+fn own_page(url: &tauri::Url) -> bool {
+    match (url.scheme(), url.host_str()) {
+        ("tauri", Some("localhost")) => true,
+        ("http" | "https", Some("tauri.localhost")) => url.port().is_none(),
+        // `tauri android dev` serves the page from the computer that builds it
+        ("http", _) => tauri::is_dev(),
+        _ => url.as_str() == "about:blank",
+    }
+}
+
+fn own_pages_only<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("own-pages").on_navigation(|_, url| own_page(url)).build()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(own_pages_only())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             app.manage(AppState::new(dir));
@@ -341,10 +336,10 @@ pub fn run() {
             pin_host_key,
             status,
             widget_snapshot_save,
-            session_open,
-            session_write,
-            session_resize,
-            session_close
+            chat_open,
+            chat_send,
+            chat_close,
+            forget_computer
         ])
         .run(tauri::generate_context!())
         .expect("omh-mobile failed to start");
@@ -369,25 +364,40 @@ mod tests {
     }
 
     #[test]
-    fn session_kinds_map_to_fixed_commands() {
-        let kind = |s: &str| serde_json::from_value::<SessionKind>(serde_json::Value::String(s.into()));
-        assert_eq!(kind("omh").unwrap().command(), "omh mobile session");
-        assert_eq!(kind("hermes").unwrap().command(), "omh mobile session --hermes");
-        // anything else is refused before a command is built: the page never supplies command text
-        for bad in ["", "Hermes", "omh mobile session", "hermes; id", "terminal"] {
-            assert!(kind(bad).is_err(), "{bad:?} must not be a session kind");
+    fn only_the_apps_own_pages_open_in_its_window() {
+        let own = |u: &str| own_page(&tauri::Url::parse(u).unwrap());
+        for page in ["tauri://localhost/index.html", "http://tauri.localhost/chat/phone.html", "https://tauri.localhost/"] {
+            assert!(own(page), "{page}");
         }
-        assert_eq!(ssh::login_shell(SessionKind::Hermes.command()), "$SHELL -lc 'omh mobile session --hermes'");
+        for page in ["https://example.com/", "https://tauri.localhost.example.com/", "https://tauri.localhost:8443/", "tauri://elsewhere/",
+                     "file:///data/x.html", "javascript:alert(1)", "data:text/html,x", "intent://x"] {
+            assert!(!own(page), "{page}");
+        }
     }
 
-    #[test]
-    fn only_the_last_open_is_the_session() {
-        let next = AtomicU32::new(1);
-        let first = next.fetch_add(1, Ordering::SeqCst);
-        assert!(is_latest(&next, first));
-        let second = next.fetch_add(1, Ordering::SeqCst);
-        assert!(!is_latest(&next, first), "an earlier open that finishes late is not installed");
-        assert!(is_latest(&next, second));
+    #[tokio::test]
+    async fn forgetting_the_computer_leaves_nothing_of_it() {
+        let d = files::testdir::TestDir::new("forget");
+        let app = AppState::new(d.0.clone());
+        let old = public_line_of(&app);
+        let host = keys::ensure_key(&d.0.join("host")).unwrap().public_key().clone();
+        let link = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };
+        app.check_link(link.clone(), |_| async { Ok(host.clone()) }).await.unwrap();
+        app.confirm_link(link.clone(), &config::fingerprint(&host)).await.unwrap();
+        std::fs::write(d.0.join(widget::SNAPSHOT_FILE), "{}").unwrap();
+        let opening = app.chat_round.load(Ordering::SeqCst);
+
+        let view = app.forget_computer().await.unwrap();
+        assert!(view.link.is_none() && view.pinned_fingerprint.is_none());
+        assert_eq!(config::load(&d.0).unwrap(), AppConfig::default());
+        assert!(!d.0.join(widget::SNAPSHOT_FILE).exists() && !d.0.join(keys::KEY_FILE).exists());
+        assert_ne!(app.chat_round.load(Ordering::SeqCst), opening, "a chat that was still opening is not kept");
+        assert_ne!(old, public_line_of(&app), "the next computer gets another key");
+        app.forget_computer().await.unwrap();
+    }
+
+    fn public_line_of(app: &AppState) -> String {
+        keys::public_line(app.key().unwrap().as_ref()).unwrap()
     }
 
     #[tokio::test]

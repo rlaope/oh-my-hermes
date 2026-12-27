@@ -1,5 +1,6 @@
 node_modules/
 dist/
+public/chat/
 src-tauri/target/
 # gen/android is the committed Android project (it has its own .gitignore); the capability schemas are generated
 src-tauri/gen/schemas/

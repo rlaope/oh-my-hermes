@@ -33,8 +33,7 @@ export type LinkErrorKind =
   | "command_failed"
   | "bad_payload"
   | "invalid_link"
-  | "storage"
-  | "no_session";
+  | "storage";
 
 export interface LinkError {
   kind: LinkErrorKind;
@@ -89,7 +88,6 @@ export interface MobileStatus {
     coding_run: N<{ run_id: N<string>; name: N<string>; status: N<string>; status_label: N<string> }>;
     evidence_boundary: N<string>;
   }>;
-  session: N<{ name: N<string>; tmux_available: N<boolean>; exists: N<boolean>; attached_clients: N<number>; created_at: N<string> }>;
   /** The newest omh_dag runs, at most 3 (absent from computers on an older omh, null when there are none). */
   dag?: N<{
     runs: {

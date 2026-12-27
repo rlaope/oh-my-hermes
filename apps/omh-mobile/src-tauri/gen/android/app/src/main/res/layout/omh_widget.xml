@@ -122,7 +122,7 @@
             <TextView android:id="@+id/todo" style="@style/OmhWidgetValue" />
         </LinearLayout>
 
-        <!-- the foot: whatever height is left, its two lines drawn at its bottom edge -->
+        <!-- the foot: whatever height is left, its line drawn at its bottom edge -->
         <LinearLayout
             android:id="@+id/foot"
             android:layout_width="match_parent"
@@ -130,10 +130,6 @@
             android:layout_weight="1"
             android:gravity="bottom"
             android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/session"
-                style="@style/OmhWidgetLine" />
 
             <TextView
                 android:id="@+id/omh"

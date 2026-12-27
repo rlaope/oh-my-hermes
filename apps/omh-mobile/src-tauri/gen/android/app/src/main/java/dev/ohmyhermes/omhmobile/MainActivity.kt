@@ -1,7 +1,9 @@
 package dev.ohmyhermes.omhmobile
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.os.FileObserver
 import android.webkit.JavascriptInterface
@@ -9,6 +11,7 @@ import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
@@ -16,27 +19,27 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : TauriActivity() {
   /** The screen a widget tap asked for, until the page takes it (src/App.tsx). */
   private val launchTarget = AtomicReference<String?>(null)
-  /** The art the tapped widget shows, for the splash, until the page takes it. */
-  private val launchArt = AtomicReference<String?>(null)
   private var webView: WebView? = null
   private var snapshotWatch: FileObserver? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    // The page is always dark (omher's amethyst set): light status and navigation bar icons.
+    // The app's first page is dark (omher's amethyst set): light status and navigation bar icons until the chat says
+    // otherwise (`setPageLook`).
     enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
     super.onCreate(savedInstanceState)
     // Edge to edge, the window no longer shrinks for the soft keyboard, and the WebView does not report every system bar
     // as a safe area. Keep the page clear of all of them: pad the content by the bars and the cutout (the keyboard at
-    // the bottom when it is up) and hand the page no insets; the padding shows the window background, the page colour.
+    // the bottom when it is up) and hand the page no insets; the padding shows this view's background, the page colour.
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { v, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
       v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom))
       WindowInsetsCompat.CONSUMED
     }
     if (savedInstanceState == null) takeLaunch(intent)
-    // Each snapshot the app writes (atomically: a temporary name renamed into place) re-draws the widgets.
+    // Each snapshot the app writes (atomically: a temporary name renamed into place) re-draws the widgets, and so does
+    // deleting it ("Forget this computer").
     @Suppress("DEPRECATION")
-    snapshotWatch = object : FileObserver(applicationInfo.dataDir, CLOSE_WRITE or MOVED_TO) {
+    snapshotWatch = object : FileObserver(applicationInfo.dataDir, CLOSE_WRITE or MOVED_TO or DELETE) {
       override fun onEvent(event: Int, path: String?) {
         if (path == OmhWidget.SNAPSHOT_FILE) refreshAllWidgets(applicationContext)
       }
@@ -50,10 +53,9 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
-    webView.addJavascriptInterface(LaunchBridge(), "omhAndroid")
+    webView.addJavascriptInterface(PageBridge(), "omhAndroid")
     // Keys go to the focused view. A window opened by a tap is in touch mode, where Android focuses no view, and the
-    // WebView takes the focus only from a tap the page lets through: one on the terminal goes to the TUI's mouse
-    // reporting. Opened from a widget straight into the terminal, the page's focused xterm got no keys at all.
+    // WebView takes the focus only from a tap the page lets through.
     webView.isFocusableInTouchMode = true
     webView.post { webView.requestFocus() }
   }
@@ -71,20 +73,38 @@ class MainActivity : TauriActivity() {
     val token = intent.getStringExtra(OmhWidget.EXTRA_TOKEN)
     intent.removeExtra(OmhWidget.EXTRA_OPEN)
     intent.removeExtra(OmhWidget.EXTRA_TOKEN)
-    val art = intent.getStringExtra(OmhWidget.EXTRA_ART)
-    intent.removeExtra(OmhWidget.EXTRA_ART)
     if (target == null || token == null) return false
     if (!MessageDigest.isEqual(token.toByteArray(), OmhWidget.launchToken(this).toByteArray())) return false
-    launchArt.set(art)
     launchTarget.set(target)
     return true
   }
 
-  inner class LaunchBridge {
+  /** Only the app's own pages load in this WebView (src-tauri/src/lib.rs, `own_page`), so only they can call this. */
+  inner class PageBridge {
     @JavascriptInterface
     fun takeLaunchTarget(): String? = launchTarget.getAndSet(null)
 
+    /** Opens a web link of a chat in the browser. False when it is not one, or no app takes it. */
     @JavascriptInterface
-    fun takeLaunchArt(): String? = launchArt.getAndSet(null)
+    fun openLink(url: String): Boolean {
+      val uri = Uri.parse(url)
+      if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrEmpty()) return false
+      return try {
+        startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+      } catch (_: ActivityNotFoundException) {
+        false
+      }
+    }
+
+    /** The page's colour behind the system bars, with dark icons on a light page. */
+    @JavascriptInterface
+    fun setPageLook(red: Int, green: Int, blue: Int, light: Boolean) = runOnUiThread {
+      findViewById<android.view.View>(android.R.id.content).setBackgroundColor(Color.rgb(red, green, blue))
+      WindowCompat.getInsetsController(window, window.decorView).apply {
+        isAppearanceLightStatusBars = light
+        isAppearanceLightNavigationBars = light
+      }
+    }
   }
 }

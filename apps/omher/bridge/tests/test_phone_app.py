@@ -28,6 +28,7 @@ from test_bridge import Env  # noqa: E402
 REPO = HERE.parents[3]
 PHONE = "SHA256:" + "A" * 43
 SSHD = "/usr/sbin/sshd"
+NOT_PAIRED = '{"error":"not_paired","omher_chat":0}\n'
 
 
 @unittest.skipUnless(os.name == "posix", "Unix sockets")
@@ -344,7 +345,7 @@ class OverSsh(PhoneAppCase):
         self.pair(old=True)
         for command in ("omh mobile session", "omh mobile session --hermes", "omh mobile chat"):
             code, out, err = await self.run_ssh(command)
-            self.assertEqual((code, out), (2, ""))
+            self.assertEqual((code, out), (2, NOT_PAIRED if command.endswith("chat") else ""))
             self.assertIn("Install the new app and pair again", err)
         self.assertEqual(self.bridge.phone_door.links, set())
 
@@ -356,7 +357,7 @@ class OverSsh(PhoneAppCase):
         self.addAsyncCleanup(self.run_ssh, options=("-o", f"ControlPath={self.tmp}/c", "-O", "exit"))
         self.keys.write_text("")
         code, out, err = await self.run_ssh("omh mobile chat", options=control)
-        self.assertEqual((code, out), (2, ""))
+        self.assertEqual((code, out), (2, NOT_PAIRED))
         self.assertIn("was removed on the computer", err)
 
     async def test_removing_one_of_two_phones_ends_only_its_connection(self) -> None:

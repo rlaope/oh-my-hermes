@@ -16,7 +16,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * The launch splash's arts, for the widgets: the same maths as src/splash/art.ts, which draws them in the app. A widget
+ * The widgets' ASCII arts. A widget
  * draws a fixed loop of frames, so each art here is drawn at a time `t` inside its loop, LOOP_S long, and its motion
  * comes back to where it started at the end of the loop.
  *
@@ -47,7 +47,7 @@ internal abstract class AsciiArt(val cols: Int, val rows: Int, protected val asp
     }
 
     /**
-     * The frame as lines of text, each cell coloured along `stops`, dim to bright: by default the splash's ramp
+     * The frame as lines of text, each cell coloured along `stops`, dim to bright: by default omh's ramp
      * (omhStops), or Hermes' gold for the Hermes widgets (goldStops). One span per run of a colour; blanks join the run
      * they sit in.
      */
@@ -86,7 +86,7 @@ internal abstract class AsciiArt(val cols: Int, val rows: Int, protected val asp
         const val CELL_WIDTH_EM = 0.6f
         const val CELL_HEIGHT_EM = 1.17f
 
-        /** The omh splash's ramp (src/terminal/theme.ts SPLASH_COLORS: edge violet, label violet, wordmark rose, ink). */
+        /** omh's ramp (edge violet, label violet, wordmark rose, ink). */
         fun omhStops(context: Context) = intArrayOf(
             context.getColor(R.color.omh_edge),
             context.getColor(R.color.omh_accent),
@@ -94,7 +94,7 @@ internal abstract class AsciiArt(val cols: Int, val rows: Int, protected val asp
             context.getColor(R.color.omh_ink),
         )
 
-        /** Hermes' gold, as the Hermes splash draws it (src/terminal/theme.ts HERMES_SPLASH_COLORS). */
+        /** Hermes' gold, dim to bright. */
         fun goldStops(context: Context) = intArrayOf(
             context.getColor(R.color.omh_gold_dim),
             context.getColor(R.color.omh_gold_bronze),

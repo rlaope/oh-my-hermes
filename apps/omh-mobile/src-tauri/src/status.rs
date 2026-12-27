@@ -22,8 +22,6 @@ pub struct MobileStatus {
     pub omh: Option<Omh>,
     #[serde(default)]
     pub runs: Option<Runs>,
-    #[serde(default)]
-    pub session: Option<Session>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -128,16 +126,6 @@ pub struct CodingRun {
     pub status_label: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(default)]
-pub struct Session {
-    pub name: Option<String>,
-    pub tmux_available: Option<bool>,
-    pub exists: Option<bool>,
-    pub attached_clients: Option<u32>,
-    pub created_at: Option<String>,
-}
-
 /// The payload as the computer printed it (`raw`, every field kept, for the widget snapshot) and its typed reading.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Payload {
@@ -208,8 +196,7 @@ mod tests {
       "runs": {"menubar_schema": "menubar_status/v2", "headline": "OMH ready", "summary": "sessions live 0 / total 197",
                "hermes_sessions": {"live": 0, "open": 2, "total": 197},
                "coding_run": {"run_id": "fanout-1", "name": "Generic coding agent", "status": "not_observed", "status_label": "Not observed"},
-               "evidence_boundary": "menubar_status/v2 is read-only."},
-      "session": {"name": "omh-mobile", "tmux_available": true, "exists": true, "attached_clients": 1, "created_at": "2026-12-09T02:40:00Z"}
+               "evidence_boundary": "menubar_status/v2 is read-only."}
     }"#;
 
     #[test]
@@ -221,7 +208,6 @@ mod tests {
         assert_eq!(sys.memory.as_ref().unwrap().total_bytes, Some(34_359_738_368));
         assert_eq!(sys.battery.as_ref().unwrap().percent, Some(87.0));
         assert_eq!(s.omh.as_ref().unwrap().todo.as_ref().unwrap().done, Some(7));
-        assert_eq!(s.session.as_ref().unwrap().attached_clients, Some(1));
         let omh = s.omh.as_ref().unwrap();
         assert_eq!(omh.hud_schema.as_deref(), Some("omh_hud/v1"));
         assert!(omh.evidence_boundary.is_some());
@@ -249,8 +235,7 @@ mod tests {
                 "system":{"cpu":{"cores":null,"load_1m":null,"load_5m":null,"load_15m":null},
                           "memory":{"total_bytes":null,"used_bytes":null},"disk":null,"battery":null},
                 "omh":{"version":null,"plugin":null,"active":null,"live":null,"open_call_count":null,"todo":null,"hud_line":null},
-                "runs":null,
-                "session":{"name":"omh-mobile","tmux_available":false,"exists":null,"attached_clients":null,"created_at":null}}"#,
+                "runs":null}"#,
         )
         .unwrap();
         let v = serde_json::to_value(&s.status).unwrap();
@@ -259,8 +244,6 @@ mod tests {
         assert!(v["system"]["cpu"]["load_1m"].is_null());
         assert!(v["host"]["uptime_seconds"].is_null());
         assert!(v["omh"]["open_call_count"].is_null());
-        assert!(v["session"]["attached_clients"].is_null());
-        assert_eq!(v["session"]["tmux_available"], false);
     }
 
     #[test]

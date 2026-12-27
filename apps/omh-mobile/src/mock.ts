@@ -1,9 +1,8 @@
-// The browser mock: what the page gets when it runs outside Tauri (`pnpm dev` in a browser), so the screens and the
-// splash can be checked without a phone or a computer to link to. Never part of the app's Tauri build path.
-// `?mock=` picks the state: home (default), nulls, error, setup, mismatch. `?land=<ms>` sets when the mock
-// terminal's first screen arrives (default 2600), `?art=torus|ripples` pins the splash art.
+// The browser mock: what the page gets when it runs outside Tauri (`pnpm dev` in a browser), so the screens
+// can be checked without a phone or a computer to link to. Never part of the app's Tauri build path.
+// `?mock=` picks the state: home (default), nulls, error, setup, mismatch.
 
-import type { Backend, SessionKind } from "./backend";
+import type { Backend } from "./backend";
 import type { ConfigView, Link, MobileStatus, Probe } from "./types";
 
 export const SAMPLE_STATUS: MobileStatus = {
@@ -35,7 +34,6 @@ export const SAMPLE_STATUS: MobileStatus = {
     coding_run: null,
     evidence_boundary: "menubar_status/v2 is read-only.",
   },
-  session: { name: "omh-mobile", tmux_available: true, exists: true, attached_clients: 1, created_at: "2026-12-09T02:40:00Z" },
 };
 
 export const NULL_STATUS: MobileStatus = {
@@ -45,7 +43,6 @@ export const NULL_STATUS: MobileStatus = {
   system: { cpu: { cores: null, load_1m: null, load_5m: null, load_15m: null }, memory: { total_bytes: null, used_bytes: null }, disk: null, battery: null },
   omh: { version: null, plugin: null, active: null, live: null, open_call_count: null, todo: null, hud_line: null, hud_schema: null, evidence_boundary: null },
   runs: null,
-  session: { name: "omh-mobile", tmux_available: false, exists: null, attached_clients: null, created_at: null },
 };
 
 const KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM0ck3dBr0wserM0ckKeyN0tRealN0tUsedAnywhere0000 omh-mobile";
@@ -54,36 +51,13 @@ const FP_NEW = "SHA256:YW5vdGhlcm1vY2tmaW5nZXJwcmludG5vdHJlYWw";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// The mock terminal's first screen: plain lines, enough glyphs for the splash to land on.
-function mockScreen(cols: number, kind: SessionKind): string {
-  const w = Math.max(20, Math.min(cols, 60)) - 2;
-  const bar = "─".repeat(w);
-  const row = (s: string) => `│${s.padEnd(w).slice(0, w)}│\r\n`;
-  return [
-    "\x1b[2J\x1b[H",
-    kind === "hermes" ? `\x1b[38;5;220m╭${bar}╮\r\n` : `\x1b[38;5;141m╭${bar}╮\r\n`,
-    row(" browser mock (no Tauri)"),
-    row(kind === "hermes" ? " omh mobile session --hermes" : " omh mobile session"),
-    `╰${bar}╯\x1b[0m\r\n`,
-    "\r\n",
-    "\x1b[1mtodo\x1b[0m  dh-cli QA hardening  \x1b[32m5/7\x1b[0m\r\n",
-    "\x1b[2mplugin ready · 2 open calls\x1b[0m\r\n",
-    "\r\n",
-    "\x1b[35m›\x1b[0m ",
-  ].join("");
-}
-
 export function mockBackend(q: URLSearchParams): Backend {
   const mode = q.get("mock") ?? "home";
-  const landMs = Number(q.get("land") ?? 2600);
   const link: Link = { label: "studio", host: "studio.local", port: 22, user: "me" };
   let cfg: ConfigView =
     mode === "setup"
       ? { link: null, pinned_fingerprint: null, data_dir: "(browser mock)" }
       : { link, pinned_fingerprint: FP, data_dir: "(browser mock)" };
-  let session = 0;
-  let onData: ((b: Uint8Array) => void) | null = null;
-  const enc = new TextEncoder();
   return {
     kind: "mock",
     async configGet() {
@@ -109,24 +83,9 @@ export function mockBackend(q: URLSearchParams): Backend {
       return mode === "nulls" ? NULL_STATUS : SAMPLE_STATUS;
     },
     async widgetSnapshotSave() {},
-    async sessionOpen(kind, cols, _rows, data) {
-      session += 1;
-      onData = data;
-      const id = session;
-      setTimeout(() => {
-        if (session === id) onData?.(enc.encode(mockScreen(cols, kind)));
-      }, landMs);
-      return id;
-    },
-    async sessionWrite(id, data) {
-      if (id !== session) return;
-      // echo, as a shell would
-      const s = new TextDecoder().decode(data).replace(/\r/g, "\r\n");
-      onData?.(enc.encode(s));
-    },
-    async sessionResize() {},
-    async sessionClose(id) {
-      if (id === session) onData = null;
+    async forgetComputer() {
+      cfg = { ...cfg, link: null, pinned_fingerprint: null };
+      return cfg;
     },
   };
 }

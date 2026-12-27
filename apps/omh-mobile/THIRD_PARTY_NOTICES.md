@@ -3,19 +3,12 @@
 omh-mobile carries code ported from the projects below. Each keeps its own licence; the notices are reproduced in
 full.
 
-## Launch splash
+## ASCII art widgets
 
-The terminal's launch splash (the spinning ASCII torus or ripples, or omh's own winged orb or caduceus, that fly into the session's first screen) is a
-TypeScript port of Omalauncher's Kotlin code:
+The torus and ripples widgets and the fetch widget's still come from Omalauncher's Kotlin code:
 
-- `src/splash/art.ts` from `app/src/main/kotlin/dev/omalauncher/ui/terminal/AsciiArt.kt` (`AsciiArt`, `AsciiTorus`,
-  `AsciiRipples`, `RAMP`, `noise`) and the `Flight` mapping in `LaunchSplash.kt`
-- `src/splash/LaunchSplash.ts` from `app/src/main/kotlin/dev/omalauncher/ui/terminal/LaunchSplash.kt` (the intro,
-  the scramble glyphs, the morph, the fade, the timings and the status line)
-- `src/terminal/landing.ts` follows `screenText()` and `firstContent()` in
-  `app/src/main/kotlin/dev/omalauncher/ui/terminal/NativeTerminalView.kt`
-- `src-tauri/gen/android/app/src/main/java/dev/ohmyhermes/omhmobile/AsciiArt.kt` (the torus and ripples widgets and
-  the fetch widget's still) from `AsciiTorus`, `AsciiRipples` and `RAMP` in `app/src/main/kotlin/dev/omalauncher/ui/terminal/AsciiArt.kt`
+- `src-tauri/gen/android/app/src/main/java/dev/ohmyhermes/omhmobile/AsciiArt.kt` from `AsciiTorus`, `AsciiRipples` and
+  `RAMP` in `app/src/main/kotlin/dev/omalauncher/ui/terminal/AsciiArt.kt`
 
 ### Omalauncher
 
@@ -49,8 +42,8 @@ The Hermes widgets draw Hermes Agent's six-line "HERMES-AGENT" banner at their f
 accent, border), copied from Nous Research's hermes-agent:
 
 - `src-tauri/gen/android/app/src/main/java/dev/ohmyhermes/omhmobile/HermesWordmark.kt` (`LOGO`, `LOGO_GRADIENT`) from
-  `ui-tui/src/banner.ts` (`LOGO_ART`, `LOGO_GRADIENT`); the gold colours (`omh_gold_*` in `res/values/omh.xml`, and
-  `HERMES_SPLASH_COLORS` in `src/terminal/theme.ts`) follow `DARK_SEEDS` in `ui-tui/src/theme.ts`
+  `ui-tui/src/banner.ts` (`LOGO_ART`, `LOGO_GRADIENT`); the gold colours (`omh_gold_*` in `res/values/omh.xml`)
+  follow `DARK_SEEDS` in `ui-tui/src/theme.ts`
 
 ### hermes-agent
 

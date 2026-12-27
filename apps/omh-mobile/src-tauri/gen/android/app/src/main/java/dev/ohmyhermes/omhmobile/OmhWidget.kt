@@ -57,15 +57,12 @@ class OmhWidget : AppWidgetProvider() {
         const val SNAPSHOT_FILE = "widget-snapshot.json"
         /** Intent extra naming the screen the app opens on; the page reads it through `omhAndroid.takeLaunchTarget()`. */
         const val EXTRA_OPEN = "dev.ohmyhermes.omhmobile.OPEN"
-        const val OPEN_TERMINAL = "terminal"
-        /** The terminal on the Hermes Agent TUI (`omh mobile session --hermes`), from the Hermes widgets. */
-        const val OPEN_HERMES = "hermes"
+        /** The bot chat, from every widget. */
+        const val OPEN_CHAT = "chat"
         /** The app's Home screen (the computer's status), from the actions widget. */
         const val OPEN_HOME = "home"
-        /** Intent extra carrying launchToken(): MainActivity opens the terminal only when it matches. */
+        /** Intent extra carrying launchToken(): MainActivity follows the target only when it matches. */
         const val EXTRA_TOKEN = "dev.ohmyhermes.omhmobile.OPEN_TOKEN"
-        /** Intent extra naming the art a tapped art widget shows, so the terminal's splash opens on the same one. */
-        const val EXTRA_ART = "dev.ohmyhermes.omhmobile.OPEN_ART"
         private const val PREFS = "omh_widget"
         private const val PREF_TOKEN = "launch_token"
         /** The widget's own broadcast (the receiver is not exported) that re-draws it when the age crosses a step. */
@@ -78,8 +75,7 @@ class OmhWidget : AppWidgetProvider() {
         internal const val FRESH_MS = 2 * 60_000L
         internal const val STALE_MS = 15 * 60_000L
         internal const val OLD_MS = 6 * 60 * 60_000L
-        /** Heights (dp) under which the foot's lines are dropped, session first, so the meters keep their room. */
-        private const val NO_SESSION_LINE_DP = 190
+        /** Height (dp) under which the foot is dropped, so the meters keep their room. */
         private const val NO_FOOT_DP = 150
         /** Meter cells for the system rows, as on the Home screen. */
         private const val CELLS = 24
@@ -96,7 +92,7 @@ class OmhWidget : AppWidgetProvider() {
 
         /**
          * A per-install secret, kept in the app's private preferences. MainActivity is exported (the launcher starts
-         * it), so any app could send it OPEN=terminal; it opens the terminal only when the intent also carries this
+         * it), so any app could send it a target; it follows one only when the intent also carries this
          * token, which only the widget's PendingIntent has.
          */
         @Synchronized
@@ -156,7 +152,7 @@ class OmhWidget : AppWidgetProvider() {
             val status = snap.obj("status")
             val system = status?.obj("system")
             val omh = status?.obj("omh")
-            // "omh @ kami", as the terminal's top bar and the splash's status line write it
+            // "omh @ kami", as every widget's header writes it
             val name = computerName(snap) ?: DASH
             v.setTextViewText(R.id.computer, SpannableStringBuilder(" @ ").apply {
                 setSpan(ForegroundColorSpan(context.getColor(R.color.omh_muted)), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -242,24 +238,8 @@ class OmhWidget : AppWidgetProvider() {
             val todoText = if (done == null && total == null) null else "${done?.toLong() ?: DASH}/${total?.toLong() ?: DASH}"
             row(context, v, R.id.todo_cells, R.id.todo, meter.draw(todoRatio, todoCells, null), todoText, null)
 
-            // the foot: "session running · 1 attached" over "5.0.4 · plugin ready · idle · 0 open calls"; words in the
-            // body ink, labels and separators quieter, a concern in its tone
-            val session = status?.obj("session")
-            v.setTextViewText(R.id.session, Words(context).apply {
-                word("session", R.color.omh_muted)
-                if (session == null) {
-                    add(DASH, null)
-                } else {
-                    val exists = session.bool("exists")
-                    val attached = session.num("attached_clients")
-                    val tmux = session.bool("tmux_available")
-                    add(when (exists) { true -> "running"; false -> "not started"; null -> DASH }, null)
-                    // a session that is not running has no clients to count
-                    if (exists != false) add(if (attached == null) "attached $DASH" else "${attached.toLong()} attached", null)
-                    if (tmux == false) add("no tmux", R.color.omh_warn)
-                }
-            }.text)
-
+            // the foot: "5.0.4 · plugin ready · idle · 0 open calls"; words in the body ink, labels and separators
+            // quieter, a concern in its tone
             val live = omh?.bool("live")
             val active = omh?.bool("active")
             val state = when {
@@ -277,10 +257,8 @@ class OmhWidget : AppWidgetProvider() {
                 add(if (calls == null) "open calls $DASH" else "${calls.toLong()} open calls", null)
             }.text)
 
-            // a short widget drops the foot's lines, session first, so the meter rows keep their room
-            val short = heightDp > 0
-            v.setViewVisibility(R.id.session, if (short && heightDp < NO_SESSION_LINE_DP) View.GONE else View.VISIBLE)
-            v.setViewVisibility(R.id.omh, if (short && heightDp < NO_FOOT_DP) View.GONE else View.VISIBLE)
+            // a short widget drops the foot, so the meter rows keep their room
+            v.setViewVisibility(R.id.omh, if (heightDp in 1 until NO_FOOT_DP) View.GONE else View.VISIBLE)
             return v
         }
 

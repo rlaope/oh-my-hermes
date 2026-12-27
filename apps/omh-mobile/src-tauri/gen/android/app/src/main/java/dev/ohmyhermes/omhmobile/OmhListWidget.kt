@@ -251,7 +251,7 @@ abstract class OmhListWidget internal constructor(private val kind: Kind) : AppW
         }
 
         // ---------------------------------------------------------------------------------------------------------
-        // sessions: Hermes' sessions, omh's own activity, the mobile tmux session and the selected coding run
+        // sessions: Hermes' sessions, omh's own activity and the selected coding run
 
         private fun sessions(context: Context, snap: JSONObject): List<CharSequence> {
             val status = snap.obj("status")
@@ -280,20 +280,6 @@ abstract class OmhListWidget internal constructor(private val kind: Kind) : AppW
             val calls = omh?.num("open_call_count")?.toLong()
             out += line("omh", listOfNotNull(state, calls?.let { "$it open call${if (it == 1L) "" else "s"}" }).joinToString(" · ").ifEmpty { null },
                 if (live == true) R.color.omh_brand else R.color.omh_body)
-
-            val session = status?.obj("session")
-            val exists = session?.bool("exists")
-            val tmux = when {
-                session?.bool("tmux_available") == false -> "no tmux"
-                exists == true -> listOfNotNull("running", session.num("attached_clients")?.let { "${it.toLong()} attached" }).joinToString(" · ")
-                exists == false -> "not started"
-                else -> null
-            }
-            out += line("tmux", tmux, if (session?.bool("tmux_available") == false) R.color.omh_warn else R.color.omh_body)
-            if (exists == true) {
-                val created = parseUtc(session.str("created_at"))
-                out += line("since", created?.let { since(System.currentTimeMillis() - it) })
-            }
 
             // The run's name and its state on two lines, so the widest line stays short enough for the lines to grow.
             val run = status?.obj("runs")?.obj("coding_run")
@@ -353,20 +339,6 @@ abstract class OmhListWidget internal constructor(private val kind: Kind) : AppW
             val lit = share?.let { (it.coerceIn(0.0, 1.0) * width).roundToInt() } ?: 0
             if (lit > 0) o.add("■".repeat(lit), color)
             if (width - lit > 0) o.add("■".repeat(width - lit), R.color.omh_cell_off)
-        }
-
-        /** "3d 4h", "2h 5m", "12m", "now". */
-        private fun since(ms: Long): String {
-            val s = ms.coerceAtLeast(0) / 1000
-            val d = s / 86_400
-            val h = s % 86_400 / 3_600
-            val m = s % 3_600 / 60
-            return when {
-                d > 0 -> "${d}d ${h}h"
-                h > 0 -> "${h}h ${m}m"
-                m > 0 -> "${m}m"
-                else -> "now"
-            }
         }
 
         private fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }

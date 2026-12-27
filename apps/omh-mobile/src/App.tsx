@@ -1,23 +1,22 @@
 import { useEffect, useState } from "react";
-import { backend, type Backend, type SessionKind } from "./backend";
+import { backend, type Backend } from "./backend";
 import { Home } from "./screens/Home";
 import { Setup } from "./screens/Setup";
-import { TerminalScreen } from "./screens/Terminal";
 import { asLinkError, type ConfigView, type LinkError } from "./types";
 import { ErrorNotice } from "./ui";
 
-type Screen = "setup" | "home" | "terminal";
+type Screen = "setup" | "home";
 
 const linked = (c: ConfigView) => !!c.link && !!c.pinned_fingerprint;
 
 declare global {
   interface Window {
-    /** Android only: MainActivity's bridge for the home-screen widget's tap (src-tauri/gen/android). */
-    omhAndroid?: { takeLaunchTarget(): string | null; takeLaunchArt?(): string | null };
+    /** Android only: MainActivity's bridge (src-tauri/gen/android). */
+    omhAndroid?: { takeLaunchTarget(): string | null; setPageLook?(red: number, green: number, blue: number, light: boolean): void };
   }
 }
 
-/** The screen a widget tap asked for, once ("terminal", "hermes" or "home"), or null. */
+/** The screen a widget tap asked for, once ("chat" or "home"), or null. */
 function takeLaunchTarget(): string | null {
   try {
     return window.omhAndroid?.takeLaunchTarget() ?? null;
@@ -26,23 +25,21 @@ function takeLaunchTarget(): string | null {
   }
 }
 
-/** The art the tapped widget shows ("wings"), for the splash, or null. */
-function takeLaunchArt(): string | null {
-  try {
-    return window.omhAndroid?.takeLaunchArt?.() ?? null;
-  } catch {
-    return null;
-  }
+/** The bot chat is omher's own phone page, built into the app (apps/omher/vite.phone-app.config.ts). It leads back here
+ *  with `/index.html#home` and `/index.html#setup`. The browser mock has no computer to chat with. */
+function openChat(be: Backend): boolean {
+  if (be.kind === "mock") return false;
+  location.replace("/chat/phone.html");
+  return true;
 }
 
-/** The session a launch target opens: "terminal" is omh's, "hermes" the Hermes Agent TUI; anything else none. */
-function sessionFor(target: string | null): SessionKind | null {
-  if (target === "terminal") return "omh";
-  if (target === "hermes") return "hermes";
-  return null;
+/** The chat page keeps drafts and places in the lists under this app's origin: they belong to one computer. */
+function dropSavedChat(): void {
+  localStorage.clear();
+  sessionStorage.clear();
 }
 
-// The visible height follows the soft keyboard (the visual viewport), so the terminal and its key bar stay above it.
+// The visible height follows the soft keyboard (the visual viewport), so the button under the form stays above it.
 function useVisualViewport() {
   useEffect(() => {
     const vv = window.visualViewport;
@@ -61,53 +58,32 @@ export function App() {
   const [be, setBe] = useState<Backend | null>(null);
   const [config, setConfig] = useState<ConfigView | null>(null);
   const [screen, setScreen] = useState<Screen>("home");
-  const [opened, setOpened] = useState(0);
-  const [kind, setKind] = useState<SessionKind>("omh");
-  const [art, setArt] = useState<string | null>(null);
   const [fatal, setFatal] = useState<LinkError | null>(null);
   useVisualViewport();
 
   useEffect(() => {
+    window.omhAndroid?.setPageLook?.(8, 7, 13, false); // --bg: the chat may have been light
     backend()
       .then(async (b) => {
         const c = await b.configGet();
+        const target = takeLaunchTarget() ?? location.hash.slice(1);
+        if (linked(c) && target !== "home" && target !== "setup" && openChat(b)) return;
         setBe(b);
         setConfig(c);
-        const launched = linked(c) ? sessionFor(takeLaunchTarget()) : null;
-        const terminal = launched !== null;
-        if (launched) {
-          setKind(launched);
-          setArt(takeLaunchArt());
-          setOpened((n) => n + 1);
-        }
-        setScreen(terminal ? "terminal" : linked(c) ? "home" : "setup");
+        setScreen(linked(c) && target !== "setup" ? "home" : "setup");
       })
       .catch((e) => setFatal(asLinkError(e)));
   }, []);
 
-  // A widget tap while the app is already running (MainActivity.onNewIntent).
+  // A widget tap while the app is already running (MainActivity.onNewIntent). Setup owns the screen through the save.
   useEffect(() => {
     const onLaunch = () => {
       const target = takeLaunchTarget();
-      // Setup owns the screen through the save. A widget must never open a session using the old label.
-      if (screen === "setup" || !config || !linked(config)) return;
-      if (target === "home") {
-        // the actions widget's "status": back to Home (the terminal detaches; the session keeps running)
-        setArt(null);
-        if (screen === "terminal") setScreen("home");
-        return;
-      }
-      const launched = sessionFor(target);
-      // the same session already open stays as it is; the other one replaces it (its tmux session keeps running)
-      if (!launched || (screen === "terminal" && launched === kind)) return;
-      setKind(launched);
-      setArt(takeLaunchArt());
-      setOpened((n) => n + 1);
-      setScreen("terminal");
+      if (be && target === "chat" && screen === "home") openChat(be);
     };
     window.addEventListener("omh-launch", onLaunch);
     return () => window.removeEventListener("omh-launch", onLaunch);
-  }, [config, screen, kind]);
+  }, [be, screen]);
 
   if (fatal)
     return (
@@ -122,41 +98,21 @@ export function App() {
   if (screen === "setup")
     return (
       <Setup
+        key={config.link ? "linked" : "new"}
         be={be}
         config={config}
         onDone={(c) => {
+          const [was, is] = [config.link, c.link];
+          if (was && is && (was.host !== is.host || was.port !== is.port || was.user !== is.user)) dropSavedChat();
           setConfig(c);
-          setScreen("home");
+          if (!openChat(be)) setScreen("home");
+        }}
+        onForget={(c) => {
+          dropSavedChat();
+          setConfig(c);
         }}
         onCancel={linked(config) ? () => setScreen("home") : null}
       />
     );
-  if (screen === "terminal")
-    return (
-      <TerminalScreen
-        key={opened}
-        be={be}
-        kind={kind}
-        label={config.link?.label ?? "computer"}
-        art={art}
-        onBack={() => {
-          setArt(null);
-          setScreen("home");
-        }}
-        onSetup={() => setScreen("setup")}
-        onReopen={() => setOpened((n) => n + 1)}
-      />
-    );
-  return (
-    <Home
-      be={be}
-      config={config}
-      onSetup={() => setScreen("setup")}
-      onOpen={() => {
-        setKind("omh");
-        setOpened((n) => n + 1);
-        setScreen("terminal");
-      }}
-    />
-  );
+  return <Home be={be} config={config} onSetup={() => setScreen("setup")} onOpen={() => openChat(be)} />;
 }

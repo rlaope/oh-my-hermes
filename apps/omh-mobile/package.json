@@ -6,15 +6,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "chat": "pnpm --dir ../omher exec vite build --config vite.phone-app.config.ts",
+    "build": "pnpm chat && tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "tauri": "tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
-    "@xterm/addon-fit": "0.12.0-beta.334",
-    "@xterm/xterm": "6.1.0-beta.338",
     "react": "^19",
     "react-dom": "^19"
   },

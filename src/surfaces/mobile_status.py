@@ -1,13 +1,12 @@
 """`omh_mobile_status/v1`: what the omh-mobile phone app shows about the computer it links to.
 
 One payload with the host, its CPU, memory, disk and battery, a projection of
-the HUD payload, a projection of the menu bar status payload, the state of
-the tmux session an app from before the chat left behind, and the newest DAG runs
-(`docs/OMH-MOBILE.md`).
+the HUD payload, a projection of the menu bar status payload, and the newest
+DAG runs (`docs/OMH-MOBILE.md`).
 
 Everything is read on this computer: files under `/proc` and `/sys`, the
 standard library, and a few fixed read-only commands (`sysctl`, `vm_stat`,
-`pmset`, `tmux list-sessions`), each with a short timeout and no shell. No
+`pmset`), each with a short timeout and no shell. No
 network call. A value that cannot be observed is `None`, never `0` or `False`.
 """
 
@@ -28,7 +27,6 @@ from typing import Any
 from ..paths import OmhPaths
 
 MOBILE_STATUS_SCHEMA_VERSION = "omh_mobile_status/v1"
-MOBILE_SESSION_NAME = "omh-mobile"
 _PROBE_TIMEOUT_SECONDS = 2.0
 
 # (returncode, stdout, stderr), or None when the command could not start or timed out.
@@ -67,12 +65,11 @@ def build_mobile_status_payload(
     platform: str | None = None,
     run: Runner | None = None,
     read: Reader | None = None,
-    which: Callable[[str], str | None] | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """The whole `omh_mobile_status/v1` payload; the HUD and menu bar parts come from their own producers.
 
-    `platform`, `run`, `read`, `which` and `now` stand in for the host in tests; each defaults to the real one.
+    `platform`, `run`, `read` and `now` stand in for the host in tests; each defaults to the real one.
     """
     from ..hud import build_hud_payload
     from .menubar_status import build_menubar_status_payload
@@ -80,7 +77,6 @@ def build_mobile_status_payload(
     platform = platform or sys.platform
     run = run or run_probe
     read = read or read_probe_file
-    which = which or shutil.which
     moment = now or datetime.now(timezone.utc)
     return {
         "schema_version": MOBILE_STATUS_SCHEMA_VERSION,
@@ -89,7 +85,6 @@ def build_mobile_status_payload(
         "system": system_snapshot(platform=platform, run=run, read=read),
         "omh": omh_projection(build_hud_payload(paths)),
         "runs": runs_projection(build_menubar_status_payload(paths)),
-        "session": session_snapshot(platform=platform, run=run, which=which),
         "dag": dag_projection(paths),
     }
 
@@ -516,59 +511,3 @@ def _seconds_to_iso(value: Any) -> str | None:
     if not isinstance(value, (int, float)) or isinstance(value, bool) or value != value or value <= 0:
         return None
     return datetime.fromtimestamp(value, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-# ---------------------------------------------------------------------------
-# the mobile session
-
-
-def tmux_path(*, platform: str, which: Callable[[str], str | None]) -> str | None:
-    """The tmux the session runs in; None on Windows, which has none (`docs/OMH-MOBILE.md`, One session)."""
-    if platform == "win32":
-        return None
-    return which("tmux")
-
-
-_TMUX_SESSION_FORMAT = "#{session_name}\t#{session_attached}\t#{session_created}"
-# tmux's answers when no server runs: none started yet, or its socket file is gone. Any other connect error
-# (a socket it may not open, say) says nothing about the session, so the session fields stay null.
-_TMUX_NO_SERVER = ("no server running", "No such file or directory")
-
-
-def session_snapshot(*, platform: str, run: Runner, which: Callable[[str], str | None]) -> dict[str, Any]:
-    snapshot: dict[str, Any] = {
-        "name": MOBILE_SESSION_NAME,
-        "tmux_available": False,
-        "exists": None,
-        "attached_clients": None,
-        "created_at": None,
-    }
-    tmux = tmux_path(platform=platform, which=which)
-    if tmux is None:
-        return snapshot
-    snapshot["tmux_available"] = True
-    result = run([tmux, "list-sessions", "-F", _TMUX_SESSION_FORMAT])
-    if result is None:
-        return snapshot
-    returncode, stdout, stderr = result
-    if returncode != 0:
-        if any(marker in stderr for marker in _TMUX_NO_SERVER):
-            snapshot["exists"] = False
-        return snapshot
-    snapshot["exists"] = False
-    for line in stdout.splitlines():
-        name, _, rest = line.partition("\t")
-        if name != MOBILE_SESSION_NAME:
-            continue
-        attached, _, created = rest.partition("\t")
-        snapshot["exists"] = True
-        snapshot["attached_clients"] = int(attached) if attached.strip().isdigit() else None
-        snapshot["created_at"] = _epoch_to_iso(created.strip())
-        break
-    return snapshot
-
-
-def _epoch_to_iso(text: str) -> str | None:
-    if not text.isdigit():
-        return None
-    return datetime.fromtimestamp(int(text), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

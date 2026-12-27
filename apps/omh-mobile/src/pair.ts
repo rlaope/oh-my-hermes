@@ -5,7 +5,7 @@ export function shellQuote(text: string): string {
   return `'${text.replace(/'/g, `'\\''`)}'`;
 }
 
-/** `omh mobile pair --allow-interactive '<public key line>'`, ready to paste into a terminal on the computer. */
+/** `omh mobile pair '<public key line>'`, ready to paste into a terminal on the computer. */
 export function pairCommand(publicKey: string): string {
-  return `omh mobile pair --allow-interactive ${shellQuote(publicKey.trim())}`;
+  return `omh mobile pair ${shellQuote(publicKey.trim())}`;
 }

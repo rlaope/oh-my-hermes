@@ -3,8 +3,9 @@
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { resolveTheme } from "../app/theme";
-import { noteServerMode } from "../app/remote";
+import { noteServerMode, phoneApp } from "../app/remote";
 import { getStore, readTheme } from "../state/store";
+import { startAppLink } from "./appLink";
 import { keepDrafts, openSaved } from "./saved";
 import { PhoneApp } from "./PhoneApp";
 
@@ -14,7 +15,10 @@ document.documentElement.dataset.narrow = "true";
 
 openSaved();
 // which Hermes the bots are on: with a server's (rule 47) a file of the phone is not offered to a bot
-invoke<{ mode?: string; host?: string; label?: string }>("bridge_status").then(noteServerMode, () => noteServerMode(null));
+if (phoneApp()) {
+  startAppLink();
+  noteServerMode(null);
+} else invoke<{ mode?: string; host?: string; label?: string }>("bridge_status").then(noteServerMode, () => noteServerMode(null));
 keepDrafts(() => {
   const s = getStore().getState();
   return { selected: s.selectedBot, names: s.bots.map((b) => b.name) };

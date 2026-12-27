@@ -1,7 +1,7 @@
-"""`omh mobile status` and `omh mobile session`: the computer side of the omh-mobile phone app.
+"""`omh mobile status`: the computer side of the omh-mobile phone app.
 
 The contract is `docs/OMH-MOBILE.md`. Every host probe is injected here
-(platform, command runner, file reader, `which`), so the same assertions hold
+(platform, command runner, file reader), so the same assertions hold
 on macOS, Linux and Windows CI.
 """
 
@@ -50,14 +50,13 @@ PMSET_DISCHARGING = (
 )
 PMSET_DESKTOP = "Now drawing from 'AC Power'\n"
 
-TOP_LEVEL_KEYS = {"schema_version", "generated_at", "host", "system", "omh", "runs", "session", "dag"}
+TOP_LEVEL_KEYS = {"schema_version", "generated_at", "host", "system", "omh", "runs", "dag"}
 HOST_KEYS = {"name", "os", "os_version", "arch", "uptime_seconds"}
 SYSTEM_KEYS = {"cpu", "memory", "disk", "battery"}
 OMH_KEYS = {
     "version", "plugin", "active", "live", "open_call_count", "todo", "hud_line", "hud_schema", "evidence_boundary",
 }
 RUNS_KEYS = {"menubar_schema", "headline", "summary", "hermes_sessions", "coding_run", "evidence_boundary"}
-SESSION_KEYS = {"name", "tmux_available", "exists", "attached_clients", "created_at"}
 
 
 def _runner(table: dict[tuple[str, ...], tuple[int, str, str] | None]):
@@ -74,17 +73,6 @@ def _runner(table: dict[tuple[str, ...], tuple[int, str, str] | None]):
 
 def _reader(files: dict[str, str]):
     return lambda path: files.get(path)
-
-
-def _no_tmux(_name: str) -> None:
-    return None
-
-
-def _tmux(name: str) -> str | None:
-    return "/usr/bin/tmux" if name == "tmux" else None
-
-
-TMUX_LIST = ("/usr/bin/tmux", "list-sessions", "-F", "#{session_name}\t#{session_attached}\t#{session_created}")
 
 
 class HostProbeParsingTests(unittest.TestCase):
@@ -235,70 +223,6 @@ class HostAndSystemSnapshotTests(unittest.TestCase):
         self.assertIsNone(system["battery"])
 
 
-class SessionSnapshotTests(unittest.TestCase):
-    def test_without_tmux(self) -> None:
-        session = mobile_status.session_snapshot(platform="linux", run=_runner({}), which=_no_tmux)
-        self.assertEqual(session, {
-            "name": "omh-mobile", "tmux_available": False, "exists": None, "attached_clients": None,
-            "created_at": None,
-        })
-
-    def test_windows_never_uses_tmux(self) -> None:
-        run = _runner({})
-        session = mobile_status.session_snapshot(platform="win32", run=run, which=_tmux)
-        self.assertFalse(session["tmux_available"])
-        self.assertEqual(run.calls, [])  # type: ignore[attr-defined]
-
-    def test_tmux_without_a_server_means_no_session(self) -> None:
-        run = _runner({TMUX_LIST: (1, "", "no server running on /tmp/tmux-501/default\n")})
-        session = mobile_status.session_snapshot(platform="darwin", run=run, which=_tmux)
-        self.assertEqual((session["tmux_available"], session["exists"]), (True, False))
-        self.assertIsNone(session["attached_clients"])
-        self.assertIsNone(session["created_at"])
-
-    def test_tmux_whose_socket_is_gone_means_no_session(self) -> None:
-        stderr = "error connecting to /tmp/tmux-501/default (No such file or directory)\n"
-        run = _runner({TMUX_LIST: (1, "", stderr)})
-        session = mobile_status.session_snapshot(platform="darwin", run=run, which=_tmux)
-        self.assertEqual((session["tmux_available"], session["exists"]), (True, False))
-
-    def test_tmux_socket_it_may_not_open_is_unknown_not_absent(self) -> None:
-        stderr = "error connecting to /tmp/tmux-501/default (Permission denied)\n"
-        run = _runner({TMUX_LIST: (1, "", stderr)})
-        session = mobile_status.session_snapshot(platform="darwin", run=run, which=_tmux)
-        self.assertTrue(session["tmux_available"])
-        self.assertIsNone(session["exists"])
-        self.assertIsNone(session["attached_clients"])
-        self.assertIsNone(session["created_at"])
-
-    def test_tmux_error_of_another_kind_is_unknown(self) -> None:
-        run = _runner({TMUX_LIST: (1, "", "something else\n")})
-        session = mobile_status.session_snapshot(platform="darwin", run=run, which=_tmux)
-        self.assertTrue(session["tmux_available"])
-        self.assertIsNone(session["exists"])
-
-    def test_tmux_that_times_out_is_unknown(self) -> None:
-        session = mobile_status.session_snapshot(platform="darwin", run=_runner({}), which=_tmux)
-        self.assertTrue(session["tmux_available"])
-        self.assertIsNone(session["exists"])
-
-    def test_running_session(self) -> None:
-        created = int(datetime(2026, 12, 9, 2, 40, tzinfo=timezone.utc).timestamp())
-        listing = f"work\t0\t100\nomh-mobile\t1\t{created}\n"
-        run = _runner({TMUX_LIST: (0, listing, "")})
-        session = mobile_status.session_snapshot(platform="linux", run=run, which=_tmux)
-        self.assertEqual(session, {
-            "name": "omh-mobile", "tmux_available": True, "exists": True, "attached_clients": 1,
-            "created_at": "2026-12-09T02:40:00Z",
-        })
-
-    def test_server_running_other_sessions_only(self) -> None:
-        run = _runner({TMUX_LIST: (0, "omh-mobile-old\t0\t100\n", "")})
-        session = mobile_status.session_snapshot(platform="linux", run=run, which=_tmux)
-        self.assertFalse(session["exists"])
-        self.assertIsNone(session["attached_clients"])
-
-
 class ProjectionTests(unittest.TestCase):
     def test_omh_projection_keeps_hud_values(self) -> None:
         hud = {
@@ -421,7 +345,7 @@ class PayloadTests(_Homes):
     def test_payload_schema_and_keys(self) -> None:
         paths = resolve_paths(self.omh_home, self.hermes_home)
         payload = mobile_status.build_mobile_status_payload(
-            paths, platform="sunos5", run=_runner({}), read=_reader({}), which=_no_tmux, now=NOW,
+            paths, platform="sunos5", run=_runner({}), read=_reader({}), now=NOW,
         )
         self.assertEqual(set(payload), TOP_LEVEL_KEYS)
         self.assertEqual(payload["schema_version"], "omh_mobile_status/v1")
@@ -433,7 +357,6 @@ class PayloadTests(_Homes):
         self.assertEqual(set(payload["system"]["disk"]), {"path", "total_bytes", "used_bytes"})
         self.assertEqual(set(payload["omh"]), OMH_KEYS)
         self.assertEqual(set(payload["runs"]), RUNS_KEYS)
-        self.assertEqual(set(payload["session"]), SESSION_KEYS)
         self.assertEqual(payload["runs"]["menubar_schema"], "menubar_status/v2")
         self.assertEqual(payload["omh"]["hud_schema"], "omh_hud/v1")
         # An empty OMH home: no todo, no observed Hermes sessions; nulls, not zeros.
@@ -447,7 +370,7 @@ class PayloadTests(_Homes):
         self.assertEqual(code, 0, stderr)
         paths = resolve_paths(self.omh_home, self.hermes_home)
         payload = mobile_status.build_mobile_status_payload(
-            paths, platform="sunos5", run=_runner({}), read=_reader({}), which=_no_tmux, now=NOW,
+            paths, platform="sunos5", run=_runner({}), read=_reader({}), now=NOW,
         )
         self.assertEqual(payload["omh"]["hud_line"], stdout.strip())
 
@@ -467,7 +390,6 @@ class MobileCliTests(_Homes):
         self.assertEqual(code, 0, stderr)
         payload = json.loads(stdout)
         self.assertEqual(set(payload), TOP_LEVEL_KEYS)
-        self.assertEqual(payload["session"]["tmux_available"], False)
         self.assertEqual(payload["host"]["os"], sys.platform)
 
     def test_status_json_is_one_line_even_when_pretty_is_asked_for(self) -> None:
@@ -489,7 +411,6 @@ class MobileCliTests(_Homes):
         self.assertLessEqual(len(lines), 10)
         self.assertTrue(lines[1].startswith("CPU: "))
         self.assertTrue(any(line.startswith("OMH: [omh] v") for line in lines))
-        self.assertIn("Session omh-mobile: tmux not available", stdout)
         with self.assertRaises(json.JSONDecodeError):
             json.loads(stdout)
 

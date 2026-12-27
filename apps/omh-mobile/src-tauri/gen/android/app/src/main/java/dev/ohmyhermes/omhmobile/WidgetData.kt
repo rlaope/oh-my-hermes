@@ -12,7 +12,7 @@ import java.util.TimeZone
 /*
  * What every home-screen widget shares: the snapshot file the app writes (src-tauri/src/widget.rs), its JSON reading,
  * and the tap that opens the app. The widgets themselves are OmhWidget (status meters), OmhFetchWidget (neofetch-style
- * facts), the OmhArtWidget family (the launch splash's arts), the OmhListWidget family (todo, DAG runs, sessions,
+ * facts), the OmhArtWidget family (the turning arts), the OmhListWidget family (todo, DAG runs, sessions,
  * gauges) and OmhActionsWidget (buttons).
  */
 
@@ -40,13 +40,9 @@ internal fun refreshAllWidgets(context: Context) {
 internal fun computerName(snap: JSONObject?): String? =
     snap?.obj("link")?.str("label") ?: snap?.obj("status")?.obj("host")?.str("name")
 
-/**
- * Tapping opens the app; with a snapshot (a linked computer) it opens straight into the terminal on `target` (omh's
- * session, or OmhWidget.OPEN_HERMES for the Hermes Agent TUI), and an art widget names its art so the splash opens on
- * it. One request code per target and art, or the intents would replace each other.
- */
-internal fun openIntent(context: Context, terminal: Boolean, art: String? = null, target: String = OmhWidget.OPEN_TERMINAL): PendingIntent =
-    if (terminal) launchIntent(context, target, art) else appIntent(context)
+/** Tapping opens the bot chat; with no snapshot (no computer linked yet) it opens the app's first screen. */
+internal fun openIntent(context: Context, linked: Boolean): PendingIntent =
+    if (linked) launchIntent(context, OmhWidget.OPEN_CHAT) else appIntent(context)
 
 /** The app as the launcher opens it: on the screen it was on, or its first one. */
 internal fun appIntent(context: Context): PendingIntent {
@@ -55,19 +51,13 @@ internal fun appIntent(context: Context): PendingIntent {
 }
 
 /**
- * The app on `target` (OmhWidget.OPEN_TERMINAL, OPEN_HERMES or OPEN_HOME), with the widget's token; `art` names the
- * splash's art. Each target and art has its own request code, or the intents would replace each other: the omh
- * terminal 1 to 8, home 100, the Hermes TUI 201 to 208.
+ * The app on `target` (OmhWidget.OPEN_CHAT or OPEN_HOME), with the widget's token. Each target has its own request code,
+ * or the intents would replace each other.
  */
-internal fun launchIntent(context: Context, target: String, art: String? = null): PendingIntent {
+internal fun launchIntent(context: Context, target: String): PendingIntent {
     val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         .putExtra(OmhWidget.EXTRA_OPEN, target).putExtra(OmhWidget.EXTRA_TOKEN, OmhWidget.launchToken(context))
-    if (art != null) intent.putExtra(OmhWidget.EXTRA_ART, art)
-    val code = when (target) {
-        OmhWidget.OPEN_HOME -> 100
-        OmhWidget.OPEN_HERMES -> 201 + (OmhArtWidget.Art.entries.indexOfFirst { it.splash == art } + 1)
-        else -> 1 + (OmhArtWidget.Art.entries.indexOfFirst { it.splash == art } + 1)
-    }
+    val code = if (target == OmhWidget.OPEN_HOME) 100 else 1
     return PendingIntent.getActivity(context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 }
 

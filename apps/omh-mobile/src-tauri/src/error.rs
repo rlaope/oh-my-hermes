@@ -31,8 +31,18 @@ pub enum LinkError {
     InvalidLink { detail: String },
     #[error("Could not read or write the app's files: {detail}")]
     Storage { detail: String },
-    #[error("No open terminal session {id}.")]
-    NoSession { id: u32 },
+    #[error("omher is not open for phones. Open omher on the computer and turn on Settings > General > Phone app.")]
+    OmherClosed,
+    #[error("This phone is not paired with the computer any more. Pair it again.")]
+    NotPaired,
+    #[error("oh-my-hermes on the computer is too old for this app. Run `omh update` there.")]
+    OmhOld,
+    #[error("omher on the computer is too old for this app. Update omher there.")]
+    OmherOld,
+    #[error("This app is too old for the omher on the computer. Update the app.")]
+    AppOld,
+    #[error("The chat {id} is closed.")]
+    NoChat { id: u32 },
 }
 
 impl LinkError {
@@ -50,7 +60,12 @@ impl LinkError {
             LinkError::BadPayload { .. } => "bad_payload",
             LinkError::InvalidLink { .. } => "invalid_link",
             LinkError::Storage { .. } => "storage",
-            LinkError::NoSession { .. } => "no_session",
+            LinkError::OmherClosed => "omher_closed",
+            LinkError::NotPaired => "not_paired",
+            LinkError::OmhOld => "omh_old",
+            LinkError::OmherOld => "omher_old",
+            LinkError::AppOld => "app_old",
+            LinkError::NoChat { .. } => "no_chat",
         }
     }
 

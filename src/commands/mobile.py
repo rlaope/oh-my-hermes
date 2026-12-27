@@ -20,6 +20,9 @@ from .common import _paths, _wants_json
 
 # What the app reads when omher cannot take the phone: closed, or its "Phone app" setting is off.
 NO_OMHER = {"omher_chat": 0, "error": "omher_closed"}
+# The same line for a phone whose key may not chat: removed here, or paired before the chat existed.
+NOT_PAIRED = {"omher_chat": 0, "error": "not_paired"}
+REMOVED_MESSAGE = "this phone was removed on the computer. Pair it again."
 
 
 def cmd_mobile_status(args: argparse.Namespace) -> int:
@@ -44,20 +47,24 @@ def cmd_mobile_ssh_command(args: argparse.Namespace) -> int:
         return 2
     if action == "old_session" or (action == "chat" and args.phone is None):
         # on the old app's terminal and in its error text alike
-        print(f"omh mobile: {mobile_pair.OLD_KEY_MESSAGE}", file=sys.stderr)
-        return 2
+        return _refuse_phone(action, mobile_pair.OLD_KEY_MESSAGE)
     if args.phone is not None:
         line = mobile_pair.paired_phone(Path.home(), args.phone)
         if line is None:
-            print("omh mobile: this phone was removed on the computer. Pair it again.", file=sys.stderr)
-            return 2
+            return _refuse_phone(action, REMOVED_MESSAGE)
         if action == "chat":
             return _chat(args.phone, line.name)
     elif not mobile_pair.old_phone_paired(Path.home()):
-        print("omh mobile: this phone was removed on the computer. Pair it again.", file=sys.stderr)
-        return 2
+        return _refuse_phone(action, REMOVED_MESSAGE)
     args.json = action == "status_json"
     return cmd_mobile_status(args)
+
+
+def _refuse_phone(action: str, message: str) -> int:
+    if action == "chat":
+        _print_compact_json(NOT_PAIRED)
+    print(f"omh mobile: {message}", file=sys.stderr)
+    return 2
 
 
 def _chat(phone: str, name: str) -> int:
@@ -148,7 +155,6 @@ def format_mobile_status(payload: dict[str, Any]) -> str:
     system = payload.get("system") or {}
     omh = payload.get("omh") or {}
     runs = payload.get("runs") or {}
-    session = payload.get("session") or {}
     cpu = system.get("cpu") or {}
     memory = system.get("memory") or {}
     disk = system.get("disk") or {}
@@ -172,7 +178,6 @@ def format_mobile_status(payload: dict[str, Any]) -> str:
         )
     runs_line = ", ".join(part for part in (runs.get("headline"), runs.get("summary")) if part)
     lines.append(f"Runs: {runs_line or 'unknown'}")
-    lines.append(f"Session {session.get('name') or 'omh-mobile'}: {_session(session)}")
     return "\n".join(lines)
 
 
@@ -205,17 +210,6 @@ def _battery(battery: Any) -> str:
     state = "charging" if charging is True else "not charging" if charging is False else "state unknown"
     source = battery.get("source")
     return f"{_known(percent)}%, {state}" + (f", on {source}" if source else "")
-
-
-def _session(session: dict[str, Any]) -> str:
-    if not session.get("tmux_available"):
-        return "tmux not available (the TUI runs without a lasting session)"
-    exists = session.get("exists")
-    if exists is None:
-        return "tmux available, state unknown"
-    if not exists:
-        return "not running"
-    return f"running, {_known(session.get('attached_clients'))} attached, since {_known(session.get('created_at'))}"
 
 
 _HOST_KIND_NOTES = {
@@ -337,7 +331,7 @@ def _add_mobile_commands(sub) -> None:
 
     status = mobile_sub.add_parser(
         "status",
-        help="Print this computer's host, system, OMH and session state (omh_mobile_status/v1). Local reads only.",
+        help="Print this computer's host, system and OMH state (omh_mobile_status/v1). Local reads only.",
     )
     status.add_argument(
         "--json", action="store_true", help="Print the omh_mobile_status/v1 payload as one line (never indented)."

@@ -7,15 +7,18 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { phoneOnly } from "../vite.phone.config.ts";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-let chunks = [];
-beforeAll(async () => {
-  const out = await build({ root: APP, configFile: path.join(APP, "vite.phone.config.ts"), logLevel: "silent", build: { write: false } });
-  chunks = (Array.isArray(out) ? out[0] : out).output.filter((x) => x.type === "chunk");
-}, 120_000);
-const modules = () => chunks.flatMap((c) => Object.entries(c.modules)).filter(([, m]) => m.renderedLength > 0)
-  .map(([id]) => path.relative(APP, id.replace(/^\0/, "").split("?")[0]).split(path.sep).join("/"));
+describe.each([
+  ["the phone page's build", "vite.phone.config.ts"],
+  ["the phone page's build for the omh-mobile app", "vite.phone-app.config.ts"],
+])("%s", (_name, configFile) => {
+  let chunks = [];
+  beforeAll(async () => {
+    const out = await build({ root: APP, configFile: path.join(APP, configFile), logLevel: "silent", build: { write: false } });
+    chunks = (Array.isArray(out) ? out[0] : out).output.filter((x) => x.type === "chunk");
+  }, 120_000);
+  const modules = () => chunks.flatMap((c) => Object.entries(c.modules)).filter(([, m]) => m.renderedLength > 0)
+    .map(([id]) => path.relative(APP, id.replace(/^\0/, "").split("?")[0]).split(path.sep).join("/"));
 
-describe("the phone page's build", () => {
   it("has the bot chat and no terminal, coding-agent or side-panel module in any chunk", () => {
     const all = modules();
     expect(all).toContain("src/phone/PhoneApp.tsx");

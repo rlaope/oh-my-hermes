@@ -8,8 +8,7 @@ no model or API calls. The computer reads local state for status checks,
 registers the phone's key when you pair it, and lets the phone join omher's
 bot chat. SSH commands use a POSIX login shell.
 
-The phone gets no terminal. Until the app itself is changed to the chat, its
-terminal screen only shows that the terminal was removed.
+The phone gets no terminal.
 
 ## Install and set up
 
@@ -39,6 +38,7 @@ checkout of this repository and install it on the phone:
 ```sh
 cd apps/omh-mobile
 pnpm install
+pnpm --dir ../omher install
 pnpm tauri android build --debug --apk --target aarch64
 adb install src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 ```
@@ -62,8 +62,9 @@ session. Bots can run programs on the computer. The phone gets no terminal,
 cannot choose "always allow", and is never shown a password, key or `sudo`
 card.
 
-1. In the app, tap "Copy command" to get the phone's public key.
-2. On the computer, run `omh mobile pair --name "My phone" '<key>'`. To preview
+1. In the app, tap "Copy command". The command carries the phone's public key.
+2. On the computer, run it: `omh mobile pair '<key>'`. Add
+   `--name "My phone"` to give the phone a name. To preview
    the change, add `--dry-run`. Pairing adds a line to
    `~/.ssh/authorized_keys` and prints the SSH server status, host names,
    port, user and fingerprints. You can also ask a coding agent on that
@@ -94,7 +95,14 @@ line and prints the command that removes it, if the line still has the
 ### 3. Chat
 
 Turn on Settings > General > Phone app in omher. omher must be running; its
-window may be closed. If the connection drops, a bot's turn goes on.
+window may be closed. If the connection drops, a bot's turn goes on. Links in a
+message open in the phone's browser. The app shows no notifications while it is
+closed.
+
+The app's Settings tab leads to the computer's status and to the setup screen.
+There, "Forget this computer" deletes the address, the pinned key, the app's
+own key, the widgets' data and unsent drafts from the phone. The computer keeps
+the phone in its list until you run `omh mobile unpair`.
 
 ### 4. Add widgets
 
@@ -103,7 +111,7 @@ The launcher's widget list has 18 omh-mobile widgets: `omh` (status),
 `omh gauges`, seven ASCII art widgets (`omh torus`, `omh wings`,
 `omh caduceus`, `omh ripples`, `omh helmet`, `omh sandal`, `omh letter`),
 and four gold Hermes widgets (`hermes caduceus`, `hermes wings`,
-`hermes helmet`, `hermes sandal`) that open the Hermes Agent TUI. Widgets
+`hermes helmet`, `hermes sandal`). A tap opens the chat. Widgets
 never connect: they draw the last status the app saved, so open the app to
 refresh them (Widgets, below).
 
@@ -123,15 +131,22 @@ refresh them (Widgets, below).
   command says how to turn it on) and that the phone has a route to the
   computer.
 
+The chat says what is wrong when it cannot connect: omher is closed or its
+"Phone app" setting is off, omh or omher on the computer is too old, the app is
+too old, or the computer no longer accepts the phone. After a refused key or a
+version that does not fit, the app waits a minute before it asks again by
+itself, because sshd blocks an address that keeps failing to sign in.
+
 ## What runs where
 
 | Piece | Where | What it does |
 | --- | --- | --- |
-| `omh mobile status --json` | the computer | Prints one `omh_mobile_status/v1` payload: the host, its CPU, memory, disk and battery, OMH's HUD summary, the menu bar status summary, the mobile session's state and the newest DAG runs. Reads local state only; no network call. |
+| `omh mobile status --json` | the computer | Prints one `omh_mobile_status/v1` payload: the host, its CPU, memory, disk and battery, OMH's HUD summary, the menu bar status summary and the newest DAG runs. Reads local state only; no network call. |
 | `omh mobile chat` | the computer | Joins the bot chat of the running omher (Chat, below). It is a request the paired key may make, not a command to type. |
 | `omh mobile pair '<key line>'` | the computer, run by the person or their coding agent | Adds the phone's key to `~/.ssh/authorized_keys` for the status and the chat, and prints what to type into the app. `omh mobile unpair` takes it back out. |
-| SSH client, terminal, splash | the phone | Connects over SSH with the app's own key, runs the commands above through the login shell, and draws the session in xterm.js. |
-| Home-screen widget | the phone | Android AppWidget (iOS WidgetKit is planned). It draws the last status snapshot the app saved and opens the app on the session when tapped. |
+| SSH client | the phone | Connects over SSH with the app's own key and runs the two commands above through the login shell, without a terminal. |
+| Chat page | the phone | omher's own phone page (`apps/omher/src/phone`), built into the app from the same commit. It has no terminal code in it. |
+| Home-screen widget | the phone | Android AppWidget (iOS WidgetKit is planned). It draws the last status snapshot the app saved and opens the chat when tapped. |
 
 ## The link
 
@@ -301,10 +316,15 @@ frame per line, and opens no network connection (`src/surfaces/mobile_chat.py`).
   and omher's version. The app ignores everything before that line, because a
   login shell may print something first.
 - When omher is closed or the setting is off, the one line is
-  `{"omher_chat":0,"error":"omher_closed"}` and the exit code is 3.
+  `{"omher_chat":0,"error":"omher_closed"}` and the exit code is 3. When the
+  key was removed, or was paired before the chat existed, it is
+  `{"omher_chat":0,"error":"not_paired"}` and the exit code is 2. An omh from
+  before the chat exits 2 without such a line.
 - Every connection there is a phone, whatever it sends. omher applies the
   same list to it as to its phone page: `docs/OMHER-BOUNDARY.md`, rules 113
   and 125.
+- The app's page reaches this connection only through the app's own commands,
+  and the app's window opens nothing but the app's own pages.
 - This limits phones, not bots. A bot, or any program of your account, can
   open the socket too, and can already do more on its own.
 
@@ -348,7 +368,6 @@ Every field that the computer cannot observe is `null`, never `0` or `false`.
     "coding_run": {"run_id": "fanout-...", "name": "Generic coding agent", "status": "not_observed", "status_label": "Not observed"},
     "evidence_boundary": "menubar_status/v2 combines read-only Hermes state.db session observation ..."
   },
-  "session": {"name": "omh-mobile", "tmux_available": true, "exists": true, "attached_clients": 1, "created_at": "2026-12-09T02:40:00Z"},
   "dag": {
     "runs": [
       {"run": "hermes-docs", "title": "hermes-docs", "state": "done", "verdict": "verified",
@@ -374,9 +393,6 @@ Every field that the computer cannot observe is `null`, never `0` or `false`.
 - `omh.todo` is `null` when no plan todo is recorded; `runs.hermes_sessions`
   is `null` when Hermes' session store was not observed; `runs.coding_run` is
   `null` when the menu bar status selected no run.
-- `session.exists` is `false` when tmux answers that no such session (or no
-  tmux server) exists, and `null` when tmux is missing or did not answer.
-  `attached_clients` and `created_at` are `null` unless the session exists.
 - Memory and disk carry bytes, not percentages: the app divides for display.
 - `omh` is a projection of `omh hud --json`; `runs` is a projection of
   `omh menubar status --json`. Neither adds a claim of its own: each carries
@@ -395,25 +411,16 @@ connects. Each time the app reads a good status payload it saves a snapshot,
 `widget-snapshot.json` in its own data folder (`omh_mobile_widget_snapshot/v1`:
 the status payload, plus `saved_at` and the link's label and host), and the
 widget draws that snapshot with its age. A `null` is drawn as a dash, never as
-`0`. Tapping the widget opens the app on the terminal session, or on its first
+`0`. Tapping the widget opens the bot chat, or the app's first
 screen while there is no snapshot yet. Live monitoring is the app's own screen.
 
 - Android (AppWidget): the status card, a neofetch card, seven animated ASCII
   arts (torus, ripples, Hermes' winged orb, caduceus, winged helmet, winged
-  sandal, flying letter; a tap opens the splash on that art), text widgets for
+  sandal, flying letter), text widgets for
   the plan's todo rows, the newest DAG runs, the sessions and compact system
-  gauges, and an actions widget with buttons for the terminal and the status
+  gauges, and an actions widget with buttons for the chat and the status
   screen (`apps/omh-mobile/README.md`, Android). The app re-draws every widget
   whenever it saves a snapshot; otherwise Android updates it every 30 minutes, the shortest period
   it allows. A snapshot older than two minutes is marked stale.
 - iOS (WidgetKit): planned. Building it needs Xcode on the build Mac, and iOS
   decides its own refresh schedule (about every 15 minutes or more).
-
-## The launch splash
-
-While the session's first screen is on its way, the terminal shows an ASCII
-art in the app's colours (the torus, the ripples, or one of Hermes' own: his
-winged orb, caduceus, winged helmet, winged sandal or flying letter), which morph into the session's
-first non-blank screen. It is ported from Omalauncher (MIT, Simon Schubert and
-contributors): `ui/terminal/AsciiArt.kt` and `ui/terminal/LaunchSplash.kt`.
-Typing, or 30 seconds with nothing on screen, ends it.

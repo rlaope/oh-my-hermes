@@ -17,6 +17,14 @@ pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Delete a file; one that is not there is already deleted.
+pub fn remove(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 static TMP_SEQ: AtomicU32 = AtomicU32::new(0);
 
 /// Write `bytes` to `path` through a temporary file of its own beside it (`.<name>.<pid>.<n>.tmp`, so two writes

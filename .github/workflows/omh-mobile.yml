@@ -1,6 +1,6 @@
 name: omh-mobile
 
-# omh-mobile (apps/omh-mobile): the page's typecheck and unit tests, then the Rust crate's tests and clippy. macOS,
+# omh-mobile (apps/omh-mobile): the pages' build, the typecheck and unit tests, then the Rust crate's tests and clippy. macOS,
 # because its runner has /usr/sbin/sshd and needs no WebKitGTK libraries for the Tauri crate: tests/sshd.rs starts
 # its own throwaway sshd there, and OMH_MOBILE_REQUIRE_SSHD=1 turns that test's "sshd could not start" skip into a
 # failure. The iOS and Android builds are not part of this job.
@@ -10,6 +10,8 @@ on:
     paths:
       - "apps/omh-mobile/**"
       - "apps/omher/bridge/tests/test_phone_app.py"
+      - "apps/omher/src/phone/**"
+      - "apps/omher/vite.phone*.config.ts"
       - "src/commands/mobile.py"
       - "src/surfaces/mobile_*.py"
       - ".github/workflows/omh-mobile.yml"
@@ -38,7 +40,9 @@ jobs:
         run: npm install --global pnpm@11
       - name: Install dependencies
         working-directory: apps/omh-mobile
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --dir ../omher install --frozen-lockfile
       - name: Typecheck
         working-directory: apps/omh-mobile
         run: pnpm typecheck

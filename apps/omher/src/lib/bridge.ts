@@ -1,5 +1,5 @@
 import type { BridgeError, BridgeEvent, EventName, EventOf, Op, OpParams, OpResult } from "./protocol";
-import { modeIsKnown, modeKnown, remoteOnly } from "../app/remote";
+import { modeIsKnown, modeKnown, phoneApp, remoteOnly } from "../app/remote";
 import { t } from "../i18n";
 import { mayRefuse, remoteRefusal } from "./remoteOps";
 
@@ -74,6 +74,7 @@ export const DEFAULT_BRIDGE_URL = "ws://127.0.0.1:5308/?token=dev";
  *  VITE_OMHER_BRIDGE; else the dev default. Asked again before every dial: a bridge that died and came back listens
  *  on a new port with a new token. */
 export async function resolveBridgeUrl(): Promise<string> {
+  if (phoneApp()) return "ws://omh-mobile.invalid/bridge"; // no address: phone/appLink.ts `AppSocket` goes over SSH
   if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<string>("bridge_url");

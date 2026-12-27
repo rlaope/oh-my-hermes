@@ -41,7 +41,10 @@ export const serverMode = (): ServerMode => current;
  *  (a file manager, the system terminal, another app) would open on the server's, where nobody sits: the page offers
  *  the phone's own way instead (a download), or leaves it out. */
 export const phonePage = (): boolean =>
-  typeof window !== "undefined" && "__OMHER_RELAY__" in window;
+  phoneApp() || (typeof window !== "undefined" && "__OMHER_RELAY__" in window);
+
+/** The phone page built into the omh-mobile app (vite.phone-app.config.ts): no address, no sign-in, no web push. */
+export const phoneApp = (): boolean => import.meta.env?.VITE_OMHER_PHONE_APP === "1";
 
 /** True while omher is connected to a server instead of a Hermes on this computer. */
 export const remoteOnly = (): boolean => current.mode === "remote";
