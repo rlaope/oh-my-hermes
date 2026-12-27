@@ -30,7 +30,9 @@ import { setPagePalette } from "../theme/pagePalette";
 import { lang, LANG_KEY, readLang, setLang, t as tr, type Key, type Lang } from "../i18n";
 import type {
   BridgeError,
+  Op,
   OpParams,
+  OpResult,
   PlatformsRead,
   Away,
   LinkPlaces,
@@ -424,6 +426,15 @@ export type SecureItem = {
   outcome?: "taken" | "declined" | "unconfirmed";
   expired?: AskExpiry;
 };
+export type VaultOp = Extract<Op, `logins.${string}` | `managers.${string}`>;
+/** Longer than the slowest answer the bridge waits for, so its own word for a failure is the one shown. */
+const VAULT_WAIT_MS = 180_000;
+/** Why a vault call failed: a code, and never the words of the error. */
+export class VaultFail extends Error {
+  constructor(readonly code: string) {
+    super(code);
+  }
+}
 export type AskKind = "approval" | "clarify" | "secure";
 /** One question's pick: chosen labels plus an optional typed "Other" (chat/cards/answers.ts reads it back). */
 export interface ClarifyPick {
@@ -4291,6 +4302,8 @@ export interface Actions {
   /** Rule 121: hands what the person typed to the bridge once. It resolves to null when Hermes has it (or the card is
    *  closed), else to why the person has to type it again. Never in the store, an action, an error or a queue. */
   respondSecure(requestId: string, answer: SecureAnswer, bot?: string): Promise<SecureFail | null>;
+  /** One read or change of a bot's saved logins (rule 124), sent at most once and kept nowhere here. Throws a `VaultFail`. */
+  vault<K extends VaultOp>(op: K, params: OpParams<K>): Promise<OpResult<K>>;
   /** An interview's picks so far (shared by the chat card and the Needs-you panel). */
   draftClarify(requestId: string, draft: ClarifyDraft, bot: string): void;
   /** The person left the text field of question `key`: what stands there now counts as an answer. */
@@ -4525,7 +4538,8 @@ export interface Actions {
   /** Settings › Accounts (the page keeps its own copy). */
   accounts(): Promise<{ groups: AccountGroup[] }>;
   addAccount(cli: AccountCli, label: string): Promise<{ id: string; dir: string }>;
-  setActiveAccount(cli: AccountCli, id: string): Promise<void>;
+  /** `auto`: the auto-switch asks, not the person. */
+  setActiveAccount(cli: AccountCli, id: string, auto?: boolean): Promise<void>;
   removeAccount(cli: AccountCli, id: string): Promise<void>;
   labelAccount(cli: AccountCli, id: string, label: string): Promise<void>;
   /** A cancelled sign-in: the new, still empty folder goes. */
@@ -6685,6 +6699,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         return code === "not_open" || code === "expired" ? "late" : "lost";
       }
     },
+    async vault(op, params) {
+      try {
+        return await bridge.request(op, params, { immediate: true, timeoutMs: VAULT_WAIT_MS });
+      } catch (e) {
+        const { code, sent } = (e ?? {}) as { code?: unknown; sent?: unknown };
+        // written, then no answer: it may have been done
+        throw new VaultFail(sent === false ? "not_sent" : code === "disconnected" ? "unknown" : typeof code === "string" ? code : "unknown");
+      }
+    },
     async answerLate(requestId, bot) {
       const it = openAsk(bot, requestId);
       const text = it && ranOut(it, askOpen(state.chats[bot]?.items ?? [], it), now()) && !it.late && !bot.startsWith("agent:") ? lateMessage(it) : "";
@@ -7122,8 +7145,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     gitStatus: (folder) => bridge.request("term.git_status", { folder }),
     accounts: () => bridge.request("accounts.list", {}),
     addAccount: (cli, label) => bridge.request("accounts.add", { cli, label }),
-    async setActiveAccount(cli, id) {
-      await bridge.request("accounts.set_active", { cli, account: id });
+    async setActiveAccount(cli, id, auto) {
+      await bridge.request("accounts.set_active", { cli, account: id, ...(auto ? { auto: true } : {}) });
     },
     async removeAccount(cli, id) {
       await bridge.request("accounts.remove", { cli, account: id });

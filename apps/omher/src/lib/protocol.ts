@@ -542,6 +542,38 @@ export interface PluginRow {
   needs_env: string[];
 }
 
+/** One login saved for a site in a bot's own Hermes vault (rule 124). Of a 2FA key only that there is one. */
+export interface SavedLogin {
+  id: string;
+  origin: string;
+  /** As the network resolves it (punycode). */
+  host: string;
+  /** What `host` looks like when it is not plain ASCII. */
+  reads_as?: string;
+  label: string;
+  identifier: string;
+  has_otp: boolean;
+  revision: number;
+}
+export interface LoginManager {
+  id: string;
+  name: string;
+  installed: boolean;
+  enabled: boolean;
+  unlocked: boolean;
+  /** How many logins it offers; null when they were not read. */
+  items: number | null;
+}
+export interface LoginsAnswer {
+  bot: string;
+  /** Reading could start Chrome, so only the managers were read: ask the person, then send `browser_ok`. */
+  needs_browser: boolean;
+  rows: SavedLogin[];
+  /** Cards and addresses in the same vault. */
+  others: number;
+  managers: LoginManager[];
+}
+
 /** One MCP app of a bot: a catalog entry, or a server only its config has (`apps.list`, BOUNDARY rule 41). `state` comes from the bot's
  *  `mcp_servers` and whether Hermes keeps a sign-in for it; `unknown` when the bot's config could not be read. */
 export type ConnectionSource = "messengers" | "apps" | "models" | "plugins" | "managers";
@@ -1402,6 +1434,18 @@ export interface OpMap {
     params: { bot: string; request_id: string; answer?: string; answers?: ClarifyAnswers; session?: string };
     result: Record<string, never>;
   };
+  /** Rule 124: the logins and password managers of a running bot. It never starts the bot, and no answer holds a secret. */
+  "logins.list": { params: { bot: string; browser_ok?: boolean }; result: LoginsAnswer };
+  "logins.add": { params: { bot: string; address: string; identifier: string; password: string; otp?: string; label?: string }; result: Record<string, never> };
+  /** Only what changes. A changed address or username needs `password` too and drops the 2FA key; `otp: ""` removes it. */
+  "logins.update": {
+    params: { bot: string; login: string; revision: number; site: string; address?: string; identifier?: string; password?: string; otp?: string; label?: string };
+    result: Record<string, never>;
+  };
+  "logins.remove": { params: { bot: string; login: string }; result: { removed: boolean } };
+  "managers.set": { params: { bot: string; name: string; enabled: boolean }; result: Record<string, never> };
+  "managers.unlock": { params: { bot: string; name: string; password: string }; result: Record<string, never> };
+  "managers.lock": { params: { bot: string; name: string }; result: Record<string, never> };
   /** Keep one picked answer of an open ask before Submit (null: taken back). It never submits the ask. `rev` is the
    *  revision of the pick the page has; not `saved`: another page changed it since, and `answer` is that newer pick. */
   "clarify.save": {
@@ -1948,7 +1992,7 @@ export interface OpMap {
   /** A new empty folder ~/.omher/accounts/<cli>/<id>/; the app then runs the CLI's own sign-in with it. */
   "accounts.add": { params: { cli: AccountCli; label: string }; result: { id: string; dir: string } };
   /** The account new sessions of the CLI start with (running sessions are untouched). */
-  "accounts.set_active": { params: { cli: AccountCli; account: string }; result: Record<string, never> };
+  "accounts.set_active": { params: { cli: AccountCli; account: string; auto?: boolean }; result: Record<string, never> };
   /** Deletes ~/.omher/accounts/<cli>/<id>/ and nothing else. */
   "accounts.remove": { params: { cli: AccountCli; account: string }; result: Record<string, never> };
   /** The person's own name for a row ("" clears it); `default` = the CLI's own login. */
@@ -2454,8 +2498,9 @@ export type BridgeEvent =
   /** After `bots.restart` said ok: the bot is attached again (`ok`), or did not come back in time. Also `ok` when a
    *  bot whose gateway went away without omher restarting it (an update, a relaunch) is attached again. */
   | (EventBase & { event: "bot.restarted"; ok: boolean })
-  /** omher accounts changed (added, removed, made active); the Accounts views re-read accounts.list. */
-  | (EventBase & { event: "accounts.update" })
+  /** omher accounts changed (added, removed, made active); the Accounts views re-read accounts.list. `auto`: a page's
+   *  auto-switch did it, so no page switches again because of it. */
+  | (EventBase & { event: "accounts.update"; auto?: boolean })
   | (EventBase & { event: "folder.closed"; reason?: string })
   /** The bridge re-attached after a Hermes event replay gap; reload the chat for missed state. */
   | (EventBase & { event: "chat.resync" })

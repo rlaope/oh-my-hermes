@@ -34,7 +34,7 @@ const closed = (why: SecureItem["expired"]): Key => (why === "timeout" ? "secure
 
 // A password manager would file a site's login under omher's own address. `one-time-code` is the one autocomplete value
 // browsers never offer to save; the rest is what 1Password, LastPass, Bitwarden and Dashlane read to stay away.
-const KEEP_OUT = {
+export const KEEP_OUT = {
   autoCapitalize: "off", autoCorrect: "off", spellCheck: false,
   "data-1p-ignore": "true", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other",
 } as const;

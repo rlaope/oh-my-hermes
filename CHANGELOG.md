@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher manages a bot's site logins and password managers.** Settings › Connections has
+  a Site logins view for each bot that is running: add, change or remove the logins its
+  Hermes fills in, with an optional 2FA key, and turn 1Password or Bitwarden on or off,
+  unlock and lock it. A changed site or username needs the password again. omher keeps no
+  copy, and an unlock lasts until you lock it or the bot stops. Not on a phone.
 - **A paired run no longer loses a cell to its own git calls.** The two arms added and
   removed their worktrees at the same moment, and now and then git refused one: the cell
   crashed, or its worktree stayed behind. These git calls now take turns.

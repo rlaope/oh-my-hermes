@@ -37,10 +37,10 @@ async function readBot(link: Promise<BridgeClient>, bot: string, source: Connect
 }
 
 /** All the asks of one check go over one connection (a browser opens sockets one after another), each answered alone. */
-async function readBots(bots: readonly string[], fresh: boolean, again: boolean): Promise<void> {
+async function readBots(bots: readonly string[], fresh: boolean, again: boolean, sources = SOURCES): Promise<void> {
   const running = (a: { bot: string; source: ConnectionSource }) => !!snap.bots[readKey(a.bot, a.source)]?.busy;
   const read = (a: { bot: string; source: ConnectionSource }) => !!snap.bots[readKey(a.bot, a.source)]?.answer;
-  const asks = bots.flatMap((bot) => SOURCES.map((source) => ({ bot, source }))).filter((a) => again || !running(a))
+  const asks = bots.flatMap((bot) => sources.map((source) => ({ bot, source }))).filter((a) => again || !running(a))
     // models: Hermes may borrow a sign-in from the keychain, which leaves no file the bridge could see change
     .map((a) => ({ ...a, fresh: fresh || running(a) || (again && a.source === "models" && read(a)) }));
   if (!asks.length) return;
@@ -73,6 +73,9 @@ export function readConnections(bots: readonly string[], fresh: boolean, back = 
   void readCode("github", async () => taskHost().ghAccounts(anew));
   void readCode("gitlab", async () => taskHost().status("gitlab", anew));
 }
+
+/** A password manager of `bot` was turned on or off, unlocked or locked: its rows are read again, nothing else is. */
+export const rereadManagers = (bot: string) => readBots([bot], true, true, ["managers"]);
 
 export function useConnections(bots: readonly string[]): Reads {
   const names = bots.join("\n");
