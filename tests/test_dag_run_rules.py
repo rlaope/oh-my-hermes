@@ -20,11 +20,11 @@ from _module_patch import patch_modules
 
 load_local_package()
 
-from _delegation_state import PARENT, dispatched, homes, start, stop  # noqa: E402
+from _delegation_state import PARENT, continued_before_the_update, dispatched, homes, start, stop  # noqa: E402
 from omh.plugin_bundle.omh import dag_run, desktop_runs  # noqa: E402
 from omh.plugin_bundle.omh.delegation_graph import closing_usage  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import (  # noqa: E402
-    RESULT_JSON_LIMIT, ledger_key, ledger_path, observe_delegate_call, observe_subagent_stop, read_ledger)
+    RESULT_JSON_LIMIT, ledger_key, observe_delegate_call, observe_subagent_stop, read_ledger)
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.tui.dag_evidence import read_step_evidence  # noqa: E402
@@ -1085,27 +1085,23 @@ class ContinuedHelperTests(unittest.TestCase):
                 self.assertEqual(self._settle(parent, moment + 131).get("reason"), reason)
 
     def test_a_helper_the_release_before_continued_does_not_pass_on_its_first_calls_result(self) -> None:
-        """Up to 7.0.0 OMH kept the first call on a continued helper. Mutation: read that call's row as the end of its last run."""
+        """Up to 7.0.0 OMH kept the first call on a continued helper. Mutation: read what it says as the end of its last run."""
         moment = time.time()
-        with homes() as home:
-            with patch_modules(hermes_process(1000)):
-                parent = self._continued(home, "background", moment)
-                home.session("child-a", "m1", parent=parent)
-                home.rotate("child-a", "child-b", at=moment + 110)
-                stop(home, "child-b", "error", parent=parent, duration_ms=30_000, now=moment + 130)
-            path = ledger_path(home.omh, PARENT)
-            record = json.loads(path.read_text(encoding="utf-8"))
-            for child in record["children"]:
-                child.pop("place", None)
-                child.update(call_id="call-deleg-1", delegation_id="deleg-1", task_index=0)
-            path.write_text(json.dumps(record), encoding="utf-8")
-            home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, completed_at, result_json) VALUES ('deleg-1', ?, 'completed', ?, ?)",
-                         (PARENT, moment + 90, json.dumps({"results": [{"task_index": 0, "status": "completed", "exit_reason": "completed", "subagent_id": "sa-a"}]})))
-            with patch_modules(hermes_process(1000)):
-                before = self._settle(parent, moment + 131)
-            with patch_modules(hermes_process(5000)):
-                after = self._settle(parent, moment + 133)
-        self.assertEqual((before.get("reason"), after.get("reason")), ("child_running", "child_reported_failure"))
+        for first in ({"delegation_id": "deleg-1"}, {"exit": {"exit_reason": "completed"}}):
+            with self.subTest(first=first), homes() as home:
+                with patch_modules(hermes_process(1000)):
+                    parent = self._continued(home, "background", moment)
+                    home.session("child-a", "m1", parent=parent)
+                    home.rotate("child-a", "child-b", at=moment + 110)
+                    stop(home, "child-b", "error", parent=parent, duration_ms=30_000, now=moment + 130)
+                continued_before_the_update(home, **first)
+                home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, completed_at, result_json) VALUES ('deleg-1', ?, 'completed', ?, ?)",
+                             (PARENT, moment + 90, json.dumps({"results": [{"task_index": 0, "status": "completed", "exit_reason": "completed", "subagent_id": "sa-a"}]})))
+                with patch_modules(hermes_process(1000)):
+                    before = self._settle(parent, moment + 131)
+                with patch_modules(hermes_process(5000)):
+                    after = self._settle(parent, moment + 133)
+                self.assertEqual((before.get("reason"), after.get("reason")), ("child_running", "child_reported_failure"))
 
     def test_a_continued_helper_whose_result_never_comes_can_be_settled_from_the_chat(self) -> None:
         """Hermes pruned the row, could not write it, or the result was no JSON: a stop is the way out."""

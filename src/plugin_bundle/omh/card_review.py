@@ -31,7 +31,7 @@ from typing import Any, Final
 from . import runtime_paths
 from .dag_run import report_name, session_dir
 from .delegation_backend_mode import OMH_BACKEND, read_backend_mode
-from .delegation_ledger import current_children, cut_short, has_own_stop, read_ledger, was_continued
+from .delegation_ledger import current_children, cut_short, has_own_stop, read_ledger, was_continued, with_unjoined_stop
 from .hermes_delegation import _conversation_session_ids
 from .kanban_board_reader import _worker_state_db, hermes_root
 from .sqlite_readonly import connect_readonly
@@ -100,9 +100,12 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
                              for n in range(1, node.get("attempt", 1) + 1)]
                     reports[name] = {str(session_dir(omh_home, segment) / node["run"] / file)
                                      for segment in conversations[0][0] for file in files}
-        children = current_children(state_db, started)
+        told = [stop for ledger in ledgers for stop in ledger["unjoined_stops"]]
+        segments_of = {name: segments for segments, _ in conversations for name in segments}
+        children = [with_unjoined_stop(child, told, segments_of.get(child["child_session_id"], ()))
+                    for child in current_children(state_db, started)]
         stops |= {(child["child_session_id"], child["stop"]["status"]) for child in children if has_own_stop(child)}
-        unjoined = {(stop["child_session_id"], stop["status"]) for ledger in ledgers for stop in ledger["unjoined_stops"]}
+        unjoined = {(stop["child_session_id"], stop["status"]) for stop in told}
         continued = {child["child_session_id"] for child in children if was_continued(child)}
         short = {child["child_session_id"] for child in children if cut_short(child)}
         if {child["child_session_id"] for child in started} - seen:  # a child whose session is gone

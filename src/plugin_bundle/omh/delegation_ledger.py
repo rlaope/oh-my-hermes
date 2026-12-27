@@ -463,6 +463,10 @@ def _valid_child(value: object) -> dict[str, Any] | None:
     ended = exit_of(value.get("exit")) if isinstance(value.get("exit"), dict) else {}
     if ended:
         entry["exit"] = ended
+    if "resumed_at" in entry and "place" not in entry:
+        # Continued by an older OMH, which kept what the call before said of it: nothing here tells of its present run.
+        for key in ("delegation_id", "task_index", "exit"):
+            entry.pop(key, None)
     stop = value.get("stop")
     if isinstance(stop, dict) and _number(stop.get("observed_at")) is not None:
         stop_entry: dict[str, Any] = {
@@ -946,7 +950,7 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
             started = named
         if len(started) == count:
             for index, child in enumerate(started):
-                child.update(call_id=call_id, task_index=index)
+                child.update(call_id=call_id, task_index=index, place=index)
                 entry = entries.get(index, {})
                 if observed := valid_observed_route(entry.get("route")):
                     child["observed_route"] = observed
@@ -1022,8 +1026,9 @@ def has_own_stop(child: dict[str, Any]) -> bool:
 
 
 def has_own_notice(child: dict[str, Any]) -> bool:
-    """Whether that end is told of this child, not of its whole call: a notice of the child says more, and what it ran."""
-    return has_own_stop(child) and not child["stop"].get("of_call")
+    """Whether that end is told of this child's present run: not of its whole call (a notice of the child says more, and
+    what it ran), nor on one an older OMH continued, where it can be the run's before."""
+    return has_own_stop(child) and not child["stop"].get("of_call") and ("place" in child or not was_continued(child))
 
 
 def was_continued(child: Mapping[str, Any]) -> bool:
@@ -1076,8 +1081,6 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
         entries = result_entries(stored)
         # An older OMH's index can be another helper's: it says how an end came, never that there was one.
         place = child.get("place", child.get("task_index") if has_own_stop(child) else None)
-        if "resumed_at" in child and "place" not in child and not has_own_stop(child):  # nor did it note the call that continued one: this row can be the first call's
-            continue
         told = next((entry for entry in entries.values() if entry.get("subagent_id") == child["subagent_id"]), entries.get(place))
         entry = told or {"status": state}
         if ended := exit_of(entry):
@@ -1118,8 +1121,13 @@ def with_unjoined_stop(
              and (since is None or (_number(stop.get("observed_at")) or 0.0) >= since)]
     if not found:
         return child
+    if has_own_stop(child):
+        found.append(child["stop"])
     # Stops of a continued child do not say which run they end, so one that failed outranks a later success.
-    stop = max(found, key=lambda item: (was_continued(child) and item["status"] != "completed", item["observed_at"]))
+    stop = max(found, key=lambda item: (
+        was_continued(child) and item["status"] != "completed", not item.get("of_call"), item["observed_at"]))
+    if stop is child.get("stop"):
+        return child
     attached: dict[str, Any] = {"status": stop["status"], "observed_at": stop["observed_at"],
                                 "duration_ms": stop.get("duration_ms")}
     tools = tools_of(stop.get("tools"))
