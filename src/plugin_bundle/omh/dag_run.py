@@ -1788,7 +1788,7 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
         seen = stop.get("observed_at") if stop.get("status") != "not_running" else None
         told = _number(seen) or _number(child.get("exit_observed_at")) or began
         ran = _number(stop.get("duration_ms"))  # Hermes tells the ends of a batch together, when its slowest is done
-        return min(told, began + ran / 1000.0) if ran else told
+        return told if ran is None else min(told, began + ran / 1000.0)
 
     def standing(child: Mapping[str, Any]) -> tuple[int, float]:
         if _runs(child):
@@ -3446,12 +3446,13 @@ def settle(
         when = ("has not reported its end" if not waiting else
                 f"is resumed by Hermes after its limit resets ({_clock(waiting['at'])})"
                 if isinstance(waiting.get("at"), (int, float)) else "is resumed by Hermes once the gateway is up")
+        way = ("It was asked to stop already: wait for its end, or give it up and" if child.get("stop_asked_at") else
+               f"Wait for it. If it already came back, or to give it up, call delegate_task(action='stop', subagent_id='{sid}') "
+               "first: when that says the child is not running, settle the node as you meant to; else")
         raise DagRefusal(
             "child_resume_pending" if waiting else "child_running",
-            f"Node {node_id}'s child {sid} {when}, and its result settles the node then. Wait for it. If it already "
-            f"came back, or to give it up, call delegate_task(action='stop', subagent_id='{sid}') first: when that "
-            "says the child is not running, settle the node as you meant to; else settle it failed or blocked, without "
-            "provider_error.",
+            f"Node {node_id}'s child {sid} {when}, and its result settles the node then. {way} settle it failed or blocked, "
+            "without provider_error.",
         )
     if outcome == "escalated":
         result = _escalate(nodes[node_id], reason, now)

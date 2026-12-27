@@ -3038,7 +3038,9 @@ class AutoResumeTests(unittest.TestCase):
                     handoff(home, "feat", "api", "half of it")
                     reply = call(action="settle", run="feat", node="api", outcome="accepted")
                     self.assertEqual(reply.get("reason"), reason, reply)
-                    if second is None:  # it can still be given up
+                    if second is None:  # it can still be given up, and the refusal does not send it to ask again
+                        self.assertIn("asked to stop already", reply["say"])
+                        self.assertNotIn("action='stop'", reply["say"])
                         self.assertEqual(call(action="settle", run="feat", node="api", outcome="failed", reason="stuck")["status"], "ok")
 
     def test_a_stored_end_counts_when_a_crash_took_its_notice(self) -> None:
@@ -3080,6 +3082,40 @@ class AutoResumeTests(unittest.TestCase):
                         reply = json.loads(dag_tool.omh_dag_handler(
                             {"action": "settle", "run": "feat", "node": "api", "outcome": "accepted"}, session_id=parent))
                     self.assertEqual(reply.get("reason"), reason, reply)
+
+    def test_a_helper_that_failed_at_once_does_not_outrank_its_replacement(self) -> None:
+        """Mutation: take a running time of 0 for none: a late notice puts the failure after the good end."""
+        moment = time.time()
+        with homes() as home:
+            self.out(home, moment, probes=hermes_process(1000))
+            with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
+                start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 10)
+                stop(home, "child-b", "completed", duration_ms=20_000, now=moment + 30)
+                stop(home, "child-api", "error", duration_ms=0, now=moment + 80)
+                handoff(home, "feat", "api", "done")
+                reply = call(action="settle", run="feat", node="api", outcome="accepted")
+        self.assertEqual(reply["status"], "ok", reply)
+
+    def test_a_refused_task_keeps_its_place_so_no_helper_gets_anothers_result(self) -> None:
+        """Mutation: count the helpers that started from 0: the one that works reads as ended, by its sibling's result."""
+        moment = time.time()
+        refused = [{"task_index": 0, "status": "error"}]
+        units = [{"delegation_id": "deleg-1", "task_indexes": [1, 2]}]
+        for told in ({"refused": refused}, {"refused": refused, "units": units}):
+            with self.subTest(told=sorted(told)), homes() as home:
+                self.out(home, moment, probes=hermes_process(1000))
+                home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+                results = [*refused, {"task_index": 1, "status": "completed", "exit_reason": "completed", "duration_seconds": 5.0}]
+                home.execute("INSERT INTO async_delegations VALUES ('deleg-1', ?, 'running', 0, '{}', 1000, ?)",
+                             (PARENT, json.dumps({"partial": True, "results": results})))
+                with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
+                    observe_delegate_call({
+                        "tool_name": "delegate_task", "session_id": PARENT, "turn_id": "turn-3", "tool_call_id": "call-1",
+                        "result": json.dumps({"status": "dispatched", "delegation_id": "deleg-1",
+                                              "subagent_ids": ["sa-other", "sa-api"], **told}), **home.hooks()}, now=moment + 2)
+                    handoff(home, "feat", "api", "half of it")
+                    reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual(reply.get("reason"), "child_running", reply)
 
     def test_a_restart_does_not_undo_the_end_a_call_reported(self) -> None:
         """Mutation: call a helper lost that has an exit and no stop: it hides the failure that came after it."""

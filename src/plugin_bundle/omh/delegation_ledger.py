@@ -888,13 +888,17 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
                 for index in unit["task_indexes"]:
                     if isinstance(index, int) and not isinstance(index, bool):
                         by_index[index] = _text(unit.get("delegation_id"))
+        # The ids are of the tasks that started; a refused one keeps its place in the call and in the stored result.
+        refused = {entry.get("task_index") for entry in payload.get("refused") or () if isinstance(entry, dict)}
+        places = sorted(by_index) if len(by_index) == len(order) else [
+            index for index in range(len(order) + len(refused)) if index not in refused]
         call = {"call_id": call_id, "session_id": session, "turn_id": turn, "observed_at": moment,
                 "mode": "background", "task_count": len(order),
                 "delegation_ids": sorted({main_id, *by_index.values()} - {""})}
 
         def bind(record: dict[str, Any]) -> bool:
             record["calls"].append(call)
-            for index, subagent_id in enumerate(order):
+            for index, subagent_id in zip(places, order):
                 for child in record["children"]:
                     if subagent_id and child["subagent_id"] == subagent_id and "call_id" not in child:
                         child.update(call_id=call_id, task_index=index,
