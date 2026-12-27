@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import main_session, runtime_paths
+from .. import kanban_lifecycle, main_session, runtime_paths
 
 from datetime import datetime, timezone
 import json
@@ -64,7 +64,7 @@ def subagent_start(**kwargs) -> None:
         return None
     # The delegation graph's record of who started whom (`delegation_ledger`):
     # ids, turn and OMH's own route, never the goal. Never raises.
-    observe_subagent_start(kwargs)
+    observe_subagent_start({**kwargs, "code": kanban_lifecycle.code_state(os.environ.get("HERMES_KANBAN_WORKSPACE", ""))})
     return None
 
 

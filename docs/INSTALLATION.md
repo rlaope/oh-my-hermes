@@ -5091,12 +5091,10 @@ chats, but not Hermes' own terminal chat (`hermes`).
   the change read by a helper. With two makers' models set up the helper runs on the
   other one. A `review-deep` or `review-wide` chain you wrote yourself is used as it is,
   also when it names only the writer's maker. The finished card says who wrote it and who reviewed it, or that nobody
-  did. What a worker commits after the review is checked, not reviewed again.
+  did. Code committed after the review is checked, not reviewed again, and the line says so.
   `plugins.entries.omh.settings.card_review` set to `off` leaves that line out, and
   `on` puts it on every finished card, also without the hand-over.
-- On a bot that [only you may write to](MEMORY.md), a worker also knows what OMH remembered in the
-  channel or direct message its task came from. As soon as a second person may write,
-  or for a task from another channel, it does not.
+- A worker sees [what the chat that filed its card saw](MEMORY.md).
 - Change your mind in one line, at any time: the task gets your new wish and a new
   check, and you get the result of the new wish only.
 - The result says what you have now and at most two things that are weak,

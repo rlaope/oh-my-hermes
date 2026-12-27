@@ -1164,23 +1164,19 @@ class TicketMutator:
         preview: QueueAdmissionPreview,
     ) -> CaptureResult:
         """Deliberate Queue for Hermes admission using stock ``hermes kanban create``."""
+        key = preview.idempotency_key
+
+        def refused(outcome: str, message: str, **more: Any) -> CaptureResult:
+            return CaptureResult(**{"ok": False, "outcome": outcome, "board": board, "task_id": None, "status": "", "assignee": "",
+                                    "message": message, "preview": preview, "db_committed": False, **more})
+
         clean_title = title.strip()
         if not clean_title:
-            return CaptureResult(
-                ok=False, outcome="invalid_argument", board=board, task_id=None,
-                status="", assignee="", message="Title is required.", preview=preview, db_committed=False,
-            )
+            return refused("invalid_argument", "Title is required.")
         if not SLUG.fullmatch(board):
-            return CaptureResult(
-                ok=False, outcome="invalid_argument", board=board, task_id=None,
-                status="", assignee="", message=f"Invalid board slug: {board!r}", preview=preview, db_committed=False,
-            )
+            return refused("invalid_argument", f"Invalid board slug: {board!r}")
         if _is_fenced_worker_env(self.environ):
-            return CaptureResult(
-                ok=False, outcome="unsupported", board=board, task_id=None,
-                status="", assignee="", message="Inside a running Kanban worker; Queue for Hermes is disabled.",
-                preview=preview, db_committed=False,
-            )
+            return refused("unsupported", "Inside a running Kanban worker; Queue for Hermes is disabled.")
         if (
             not preview.ok
             or preview.board != board
@@ -1189,19 +1185,11 @@ class TicketMutator:
             or not preview.would_status
             or not preview.idempotency_key
         ):
-            return CaptureResult(
-                ok=False, outcome="invalid_argument", board=board, task_id=None,
-                status="", assignee="",
-                message="Valid Queue for Hermes preview with policy digest and predicted status is required.",
-                preview=preview, db_committed=False,
-            )
+            return refused("invalid_argument", "Valid Queue for Hermes preview with policy digest and predicted status is required.")
         probe = self.guarded.probe_capabilities()
         refusal = probe.refusal_reason("queue-admission")
         if refusal is not None:
-            return CaptureResult(
-                ok=False, outcome="unsupported", board=board, task_id=None,
-                status="", assignee="", message=refusal, preview=preview, db_committed=False,
-            )
+            return refused("unsupported", refusal)
 
         clean_parents = tuple(p.strip() for p in parents if p.strip())
         explicit_owner = assignee.strip()
@@ -1212,19 +1200,8 @@ class TicketMutator:
             or preview.draft_parents != clean_parents
             or preview.draft_assignee != explicit_owner
         ):
-            return CaptureResult(
-                ok=False,
-                outcome="conflict",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Draft changed since Queue for Hermes preview; refresh preview before queuing.",
-                preview=preview,
-                conflict_code="draft_drift",
-                idempotency_key=preview.idempotency_key,
-                db_committed=False,
-            )
+            return refused(
+                "conflict", "Draft changed since Queue for Hermes preview; refresh preview before queuing.", conflict_code="draft_drift", idempotency_key=key)
 
         # Re-verify read-only preview immediately before calling stock `hermes kanban create`.
         fresh = self.preview_queue_for_hermes(
@@ -1237,37 +1214,14 @@ class TicketMutator:
             idempotency_key=preview.idempotency_key,
         )
         if not fresh.ok:
-            return CaptureResult(
-                ok=False,
-                outcome=fresh.outcome,
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=fresh.summary,
-                preview=fresh,
-                conflict_code=fresh.conflict_code,
-                idempotency_key=preview.idempotency_key,
-                db_committed=False,
-            )
+            return refused(fresh.outcome, fresh.summary, preview=fresh, conflict_code=fresh.conflict_code, idempotency_key=key)
         if (
             fresh.policy_digest != preview.policy_digest
             or fresh.would_status != preview.would_status
             or fresh.effective_assignee != preview.effective_assignee
         ):
-            return CaptureResult(
-                ok=False,
-                outcome="conflict",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message="Board policy or parent state changed since preview; refresh preview before queuing.",
-                preview=fresh,
-                conflict_code="policy_drift",
-                idempotency_key=preview.idempotency_key,
-                db_committed=False,
-            )
+            return refused(
+                "conflict", "Board policy or parent state changed since preview; refresh preview before queuing.", preview=fresh, conflict_code="policy_drift", idempotency_key=key)
 
         args = [
             "--board", board, "create",
@@ -1288,68 +1242,32 @@ class TicketMutator:
         try:
             proc = self.guarded._run_raw(*args)
         except (PermissionError, FileNotFoundError) as exc:
-            return CaptureResult(
-                ok=False, outcome="unsupported", board=board, task_id=None,
-                status="", assignee="", message=str(exc), preview=preview,
-                idempotency_key=preview.idempotency_key, db_committed=False,
-            )
+            return refused("unsupported", str(exc), idempotency_key=key)
         except subprocess.TimeoutExpired:
-            return CaptureResult(
-                ok=False, outcome="unknown", board=board, task_id=None,
-                status="", assignee="",
-                message="Hermes timed out during Queue for Hermes; refresh state before retrying — the write may have landed.",
-                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
-            )
+            return refused(
+                "unknown", "Hermes timed out during Queue for Hermes; refresh state before retrying — the write may have landed.", db_committed=None, idempotency_key=key)
         except OSError as exc:
-            return CaptureResult(
-                ok=False, outcome="unknown", board=board, task_id=None,
-                status="", assignee="",
-                message=f"Could not invoke Hermes ({exc}); refresh state before retrying.",
-                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
-            )
+            return refused("unknown", f"Could not invoke Hermes ({exc}); refresh state before retrying.", db_committed=None, idempotency_key=key)
 
         if proc.returncode != 0:
             msg = clean_cli_message(proc.stdout, proc.stderr, fallback=f"exit code {proc.returncode}")
-            return CaptureResult(
-                ok=False,
-                outcome="unknown",
-                board=board,
-                task_id=None,
-                status="",
-                assignee="",
-                message=f"{msg} Refresh to check the result before retrying.",
-                preview=preview,
-                idempotency_key=preview.idempotency_key,
-                db_committed=None,
-            )
+            return refused("unknown", f"{msg} Refresh to check the result before retrying.", db_committed=None, idempotency_key=key)
 
         try:
             parsed = parse_json_stdout(proc.stdout)
         except json.JSONDecodeError:
-            return CaptureResult(
-                ok=False, outcome="unknown", board=board, task_id=None,
-                status="", assignee="",
-                message="Hermes returned invalid JSON for Queue for Hermes; refresh before retrying.",
-                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
-            )
+            return refused(
+                "unknown", "Hermes returned invalid JSON for Queue for Hermes; refresh before retrying.", db_committed=None, idempotency_key=key)
         if not isinstance(parsed, Mapping):
-            return CaptureResult(
-                ok=False, outcome="unknown", board=board, task_id=None,
-                status="", assignee="",
-                message="Hermes returned malformed JSON for Queue for Hermes; refresh before retrying.",
-                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
-            )
+            return refused(
+                "unknown", "Hermes returned malformed JSON for Queue for Hermes; refresh before retrying.", db_committed=None, idempotency_key=key)
 
         task_id = str(parsed.get("id") or "").strip() or None
         status = str(parsed.get("status") or "").strip()
         assignee_out = str(parsed.get("assignee") or "").strip()
         if task_id is None or not TASK_ID.fullmatch(task_id) or not status:
-            return CaptureResult(
-                ok=False, outcome="unknown", board=board, task_id=task_id,
-                status="", assignee="",
-                message="Hermes returned an incomplete task payload; refresh before retrying.",
-                preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
-            )
+            return refused(
+                "unknown", "Hermes returned an incomplete task payload; refresh before retrying.", task_id=task_id, db_committed=None, idempotency_key=key)
 
         KanbanClient(self.environ).note_filed(board, parsed, mark, self.session())
         replay = bool(fresh.idempotent_replay and fresh.existing_task_id == task_id)

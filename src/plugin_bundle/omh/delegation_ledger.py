@@ -443,7 +443,7 @@ def _valid_child(value: object) -> dict[str, Any] | None:
     observed = valid_observed_route(value.get("observed_route"))
     if observed:
         entry["observed_route"] = observed
-    for key in ("call_id", "delegation_id"):
+    for key in ("call_id", "delegation_id", "code"):
         if _text(value.get(key)):
             entry[key] = _text(value.get(key))
     dag = value.get("dag")
@@ -773,6 +773,8 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
         "route": picked or _route_now(omh_home, parent, moment),
         "review": asks_for_review(node, kwargs.get("child_goal")),
     }
+    if entry["review"] and _text(kwargs.get("code")):
+        entry["code"] = _text(kwargs["code"])
     dag_category = ""
     dag_has_identity = False
     binding = dag_binding(kwargs.get("child_goal"))

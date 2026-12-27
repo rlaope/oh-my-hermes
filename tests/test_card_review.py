@@ -10,11 +10,13 @@ from __future__ import annotations
 from contextlib import nullcontext
 import importlib.util
 import json
+import os
 from pathlib import Path
 import time
 import types
 import unittest
 from unittest import mock
+import uuid
 
 from _local_package import load_local_package
 
@@ -23,11 +25,12 @@ load_local_package()
 import test_dag_tool as dag_tests  # noqa: E402  (helpers only)
 from _delegation_state import PARENT, homes, start  # noqa: E402
 from _module_patch import patch_modules  # noqa: E402
+from test_kanban_lifecycle_e2e import _commit_file, _init_repo  # noqa: E402
 
 from omh.plugin_bundle.omh import kanban_lifecycle  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import append_delegation_route_provenance  # noqa: E402
-from omh.plugin_bundle.omh.hooks import ecosystem_hooks  # noqa: E402
+from omh.plugin_bundle.omh.hooks import ecosystem_hooks, session_hooks  # noqa: E402
 
 CARD = "t_1"
 OPUS, SONNET, GPT, GEMINI = "claude-opus-5-6", "claude-sonnet-5-5", "gpt-5.7-sol", "gemini-4-neon"
@@ -41,12 +44,15 @@ def run(number: int = 1, session: str = PARENT, **fields: object) -> types.Simpl
 
 
 class _Card(unittest.TestCase):
+    workspace = ""  # the card's, where a test gives it one
+
     def setUp(self) -> None:
         context = homes()
         self.home = context.__enter__()
         self.addCleanup(context.__exit__, None, None, None)
         self.home.execute("ALTER TABLE session_model_usage ADD COLUMN task TEXT NOT NULL DEFAULT ''")
         self.home.execute("ALTER TABLE messages ADD COLUMN tool_calls TEXT")
+        self.home.execute("ALTER TABLE messages ADD COLUMN tool_call_id TEXT")
         for column in ("title TEXT", "cwd TEXT", "api_call_count INTEGER", "tool_call_count INTEGER", "input_tokens INTEGER",
                        "actual_cost_usd REAL", "estimated_cost_usd REAL", "cost_status TEXT"):
             self.home.execute(f"ALTER TABLE sessions ADD COLUMN {column}")
@@ -58,10 +64,12 @@ class _Card(unittest.TestCase):
             self.home.usage(session, model, last_seen=1.0)
         self.called(session, *tools)
 
-    def called(self, session: str, *tools: str) -> None:
+    def called(self, session: str, *tools: str, result: str = '{"output": "+ x = 1", "exit_code": 0, "error": null}', **arguments: object) -> None:
         for tool in tools:
-            self.home.execute("INSERT INTO messages (session_id, role, tool_calls) VALUES (?, 'assistant', ?)",
-                              (session, json.dumps([{"id": "c1", "type": "function", "function": {"name": tool}}])))
+            call = uuid.uuid4().hex
+            self.home.execute("INSERT INTO messages (session_id, role, tool_calls) VALUES (?, 'assistant', ?)", (session, json.dumps(
+                [{"id": call, "type": "function", "function": {"name": tool, "arguments": json.dumps(arguments)}}])))
+            self.home.execute("INSERT INTO messages (session_id, role, tool_call_id, content) VALUES (?, 'tool', ?, ?)", (session, call, result))
 
     def child(self, name: str, *models: str, goal: str = "work", status: str = "completed", parent: str = PARENT,
               tools: tuple[str, ...] = ("read_file", "terminal")) -> None:
@@ -88,7 +96,7 @@ class _Card(unittest.TestCase):
         events = [types.SimpleNamespace(kind="claimed", run_id=item.id,
                                         payload={"source_status": "review"} if item.id in reviews else None) for item in runs]
         board = types.SimpleNamespace(
-            get_task=lambda connection, task: types.SimpleNamespace(status=status),
+            get_task=lambda connection, task: types.SimpleNamespace(status=status, workspace_path=self.workspace),
             list_events=lambda connection, task: events, list_runs=lambda connection, task: list(runs or (run(),)),
             add_comment=lambda connection, *comment: comments.append(comment))
         connect = types.SimpleNamespace(connect_closing=lambda board: nullcontext(board))
@@ -213,6 +221,73 @@ class ReviewLineTest(_Card):
                 self.called("review", tool)
                 self.assertNotIndependent()
                 self.home.execute("DELETE FROM messages WHERE session_id = 'review' AND tool_calls LIKE ?", (f'%"{tool}"%',))
+
+    def test_a_review_that_got_nothing_to_read_is_no_review(self) -> None:
+        self.child("review", GPT, goal=REVIEW, tools=("kanban_show",))
+        for tool, result in (
+                ("read_file", '{"error": "File not found: /repo/app.py"}'), ("read_file", '{"content": "", "total_lines": 0}'), ("read_file", ""),
+                ("read_file", "Error executing tool 'read_file': timed out after 60s"), ("read_file", "[Tool execution cancelled — read_file was skipped.]"),
+                ("terminal", '{"output": "fatal: not a repository", "exit_code": 128, "error": null}'),
+                ("terminal", '{"output": "", "exit_code": 0, "error": null}'), ("search_files", '{"total_count": 0}')):
+            with self.subTest(tool=tool, result=result):
+                self.called("review", tool, result=result)
+                self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · no clean review · not independent")
+        self.called("review", "read_file", result='{"content": "1|x = 1", "total_lines": 1}')
+        self.assertIndependent()  # one read that worked is enough, whatever failed before it
+
+    def test_a_result_hermes_cut_or_wrapped_still_counts_as_read(self) -> None:
+        for result in ('{"output": "+ x = 1 [... truncated ...]', '<untrusted_tool_result>\n{"output": "+ x"}\n</untrusted_tool_result>',
+                       '{"matches": [{"path": "app.py", "line": 1, "content": "x"}]}'):
+            with self.subTest(result=result):
+                self.child("review", GPT, goal=REVIEW, tools=())
+                self.called("review", "terminal", result=result)
+                self.assertIndependent()
+                self.home.execute("DELETE FROM messages WHERE session_id = 'review'")
+
+    def repository(self) -> Path:
+        repo = self.home.omh.parent / "repo"
+        _init_repo(repo)
+        self.workspace = str(repo)
+        return repo
+
+    def test_code_changed_after_the_review_is_said_and_not_independent(self) -> None:
+        repo = self.repository()
+        self.reads("review", GPT)
+        self.assertIndependent()
+        _commit_file(repo, "docs/notes.md", "text\n", "notes")
+        self.assertIndependent()
+        _commit_file(repo, "app.py", "VALUE = 3\n", "a repair nobody read")
+        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {GPT}, the code changed after that · not independent")
+        self.reads("second", GEMINI)
+        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {GEMINI}, {GPT} · independent")
+
+    def reads(self, name: str, model: str) -> None:
+        """A reader started in the card's worker, as Hermes' own hooks report it."""
+        self.worked(name, model, parent=PARENT, tools=("terminal",))
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_WORKSPACE": self.workspace}):
+            session_hooks.subagent_start(parent_session_id=PARENT, parent_turn_id="t", child_session_id=name, child_subagent_id=f"sa-{name}",
+                                         child_role="leaf", child_goal=REVIEW, **self.home.hooks())
+        self.stopped(name)
+
+    def test_a_workspace_that_cannot_be_read_stops_nothing(self) -> None:
+        self.workspace = str(self.home.omh / "gone")
+        self.reads("review", GPT)
+        self.assertIndependent()
+        with mock.patch.object(kanban_lifecycle, "_git_read", side_effect=UnicodeDecodeError("utf-8", b"\xff", 0, 1, "a file name")):
+            self.assertEqual(kanban_lifecycle.code_state(self.workspace), "")
+
+    def test_a_run_that_wrote_after_the_review_run_is_said_too(self) -> None:
+        self.worked("run-2", GPT, tools=("read_file",))
+        self.worked("run-3", OPUS, tools=("patch",))
+        runs = run(1, outcome="review_requested"), run(2, "run-2")
+        self.assertIndependent(*runs, reviews=(2,))
+        self.assertEqual(self.line(*runs, run(3, "run-3"), reviews=(2,)),
+                         f"Written by {OPUS} · reviewed by {GPT}, the code changed after that · not independent")
+
+    def test_a_review_recorded_without_the_state_of_the_code_reads_as_before(self) -> None:
+        self.child("review", GPT, goal=REVIEW)
+        self.repository()
+        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {GPT} · independent")
 
     def test_every_other_child_counts_as_writing(self) -> None:
         self.child("review", GPT, goal=REVIEW)

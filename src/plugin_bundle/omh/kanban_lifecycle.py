@@ -48,6 +48,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Final
 
@@ -1423,25 +1424,43 @@ def kanban_lifecycle_pre_tool_directive(
     }
 
 
+def code_state(where: str) -> str:
+    """The committed code of a workspace as one digest, without its docs; "" where git cannot tell. Never raises."""
+    try:
+        code, files = _git_read(Path(where), ["git", "-c", "core.fsmonitor=false", "ls-tree", "-r", "-z", "HEAD"]) if where else (None, "")
+    except (OSError, ValueError):  # no folder any more, or a file name that is no text
+        return ""
+    kept = [line for line in files.split("\0") if line and dag_run.writes_code({"write_scope": [line.partition("\t")[2]]})]
+    return _sha256_text("\0".join(kept)) if code == 0 else ""
+
+
 def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) -> str:
     """Why a worker's checked card stays open once more: it changed code nobody else has read. Said once per run, so none gets stuck.
     Where OMH cannot tell, the card closes, and the same note gets it the line that nobody reviewed it (`card_review`)."""
     path, task = _binding_path(omh_home, board, task_id, hermes_home), _read_hermes_task_snapshot(hermes_home, board, task_id) or {}
-    card, run = _read_json(path) or {}, task.get("current_run_id") or 0
-    if (task_id != os.environ.get("HERMES_KANBAN_TASK") or not card.get("card") or card.get("card_read_asked") == run
-            or task.get("claimed_source_status") == "review"):
+    card, run, brief = _read_json(path) or {}, task.get("current_run_id") or 0, _sha256_text(str(task.get("body")))
+    if task_id != os.environ.get("HERMES_KANBAN_TASK") or not card.get("card") or task.get("claimed_source_status") == "review":
         return ""
-    where, since = str(task.get("workspace_path") or ""), task.get("first_started_at")
+    where, since, ask = str(task.get("workspace_path") or ""), task.get("first_started_at"), False
     since = since and f"--since=@{int(since)}"
-    code, files = _git_read(Path(where), [
-        "git", "-c", "core.fsmonitor=false", "log", "--no-show-signature", "--format=", "--name-only", "-z", since]) if where and since else (None, "")
-    if code == 0 and not dag_run.writes_code({"write_scope": list(filter(None, files.split("\0")))}):
-        return ""
+    card["card_code"] = code_state(where)  # what the card's line holds a review against
+    if card.get("card_read_asked") != run:
+        code, files = _git_read(Path(where), [
+            "git", "-c", "core.fsmonitor=false", "log", "--no-show-signature", "--format=", "--name-only", "-z", since]) if where and since else (None, "")
+        if code == 0 and not dag_run.writes_code({"write_scope": list(filter(None, files.split("\0")))}):
+            return ""
+        card["card_read_asked"], ask = run, code == 0
+        asked = card.get("card_read_in")  # the session an earlier run was asked in, and the card as it was then
+        if ask and card["card_code"] and asked and asked[1] == brief:
+            with suppress(OSError, sqlite3.Error):
+                ask = not _card_review.was_read(card["card_code"], Path(hermes_home) / "state.db", asked[0], Path(omh_home))
+        if ask:
+            card["card_read_in"] = [os.environ.get("HERMES_SESSION_ID", ""), brief]
     try:
-        _atomic_write_json(path, {**card, "card_read_asked": run})
+        _atomic_write_json(path, card)
     except OSError:  # without a note it would be sent away at every close
         return ""
-    if code != 0:
+    if not ask:
         return ""
     return (f"The check of {task_id} passed. Before OMH closes it, somebody else reads the change: start one delegate_task helper with the goal "
             f"`Review {task_id}: read git -C {shlex.quote(where)} log {since} -p against the card, change nothing, name each fault with its line`. Settle what it "
@@ -1707,4 +1726,5 @@ def worker_lineage_context_line(*, omh_home: str | Path, hermes_home: str | Path
     )
 
 
+from . import card_review as _card_review  # noqa: E402 - it reads through this module
 from . import outcome_card as _outcome_card  # noqa: E402 - it runs its commands through this module

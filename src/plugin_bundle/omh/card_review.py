@@ -9,11 +9,12 @@ puts it on every card, ``off`` on none. Comments wake nobody and send no message
 ``independent`` is said only when the records show it plainly. A conversation
 (a run of the card, or a session delegated from one, however deep) is a clean
 review when it was asked to review, completed, delegated nothing, called only
-tools in ``_READS`` and at least one in ``_LOOKS``, and has a model with a known maker on
+tools in ``_READS``, got something back from one in ``_LOOKS``, and has a model with a known maker on
 record for every segment. Every other conversation counts as writing. The card
 is independent when the maker of a clean review wrote nothing on it and the
 maker of everything written is known. What a terminal command changed is not
-on record.
+on record. A review of a worker's helper counts for the code as it stood when
+the helper started (`kanban_lifecycle.code_state`); after a later change the line says so.
 """
 
 from __future__ import annotations
@@ -79,9 +80,25 @@ def _ran(name: str, arguments: object, own_reports: set[str]) -> set[str]:
         return {name}
 
 
-def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outcome: str) -> list[tuple[set[str], bool, bool]]:
-    """Per conversation of a card's run, or of a chat: its models, whether it is a review that wrote nothing so far, and
-    whether it is a clean review."""
+def _showed(result: object) -> bool:
+    """Whether a tool's result has something to read in it: a failed, refused or empty call has not. One Hermes cut short is no JSON."""
+    if isinstance(result, dict):
+        failed = result.get("error") or result.get("exit_code") or result.get("success") is False
+        return not failed and any(_showed(result.get(key)) for key in ("output", "content", "matches", "matches_text", "files", "results", "analysis", "text"))
+    return any(map(_showed, result)) if isinstance(result, list) else bool(str(result or "").strip())
+
+
+def _parsed(content: object) -> object:
+    text = str(content or "")
+    try:
+        return json.loads(text[text.index("{"):text.rindex("}") + 1] if text.startswith("<untrusted") else text)
+    except (ValueError, RecursionError):
+        return "" if text.startswith(("Error", "[Tool execution")) else text
+
+
+def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outcome: str) -> list[tuple[set[str], bool, bool, str]]:
+    """Per conversation of a card's run, or of a chat: its models, whether it is a review that wrote nothing so far,
+    whether it is a clean review, and the state of the code it was started on."""
     judged = []
     with closing(connect_readonly(state_db, timeout=2.0)) as db:
         seen: set[str] = set()
@@ -89,11 +106,13 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
         asked = {session} if asked_run else set()
         stops = {(session, outcome)}
         reports: dict[str, set[str]] = {}
+        codes: dict[str, str] = {}
         for ledger in filter(None, (read_ledger(omh_home, segment) for segment in conversations[0][0])):
             children = {child["child_session_id"]: child for child in ledger["children"]}
             for name, child in children.items():
                 if child["review"]:
                     asked.add(name)
+                    codes[name] = child.get("code", "")
                     if node := child.get("dag"):
                         reports[name] = {str(handoff_path(omh_home, segment, node["run"], node["node"]))
                                          for segment in conversations[0][0]}
@@ -101,7 +120,7 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
                     stops.add((name, child["stop"]["status"]))
             stops |= {(stop["child_session_id"], stop["status"]) for stop in ledger["unjoined_stops"]}
             if children.keys() - seen:  # a child whose session is gone
-                judged.append(({_UNKNOWN}, False, False))
+                judged.append(({_UNKNOWN}, False, False, ""))
         for segments, delegated in conversations:
             usage = _rows(db, "SELECT session_id, model FROM session_model_usage "
                               "WHERE COALESCE(task, '') = '' AND session_id IN ({})", segments)
@@ -110,39 +129,52 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
                 models.add(_UNKNOWN)
             # Hermes saves the calls before it runs them, so the batch that closes the card is on record too.
             own = set().union(*(reports.get(name, set()) for name in segments))
-            tools = {tool for name, arguments in _rows(
-                db, "SELECT json_extract(value, '$.function.name'), json_extract(value, '$.function.arguments') "
+            tools = {(tool, str(call).split("|")[0]) for call, name, arguments in _rows(
+                db, "SELECT json_extract(value, '$.id'), json_extract(value, '$.function.name'), json_extract(value, '$.function.arguments') "
                     "FROM messages, json_each(messages.tool_calls) WHERE role = 'assistant' AND session_id IN ({})", segments)
                 for tool in _ran(name, arguments, own)}
-            reading = bool(asked & segments) and not delegated and tools <= _READS
-            clean = (reading and bool(tools & _LOOKS) and all(map(maker, models))
-                     and {status for name, status in stops if name in segments} == {"completed"})
-            judged.append((models, reading, clean))
+            reading = bool(asked & segments) and not delegated and {tool for tool, _ in tools} <= _READS
+            looks = {call for tool, call in tools if tool in _LOOKS}
+            clean = (reading and all(map(maker, models)) and {status for name, status in stops if name in segments} == {"completed"}
+                     and any(call in looks and _showed(_parsed(content)) for call, content in _rows(
+                         db, "SELECT tool_call_id, content FROM messages WHERE role = 'tool' AND session_id IN ({})", segments)))
+            judged.append((models, reading, clean, next((codes[name] for name in segments if name in codes), "")))
     return judged
 
 
 def author_makers(state_db: Path, session: str, omh_home: Path) -> set[str]:
     """Whose models wrote in ``session``'s conversation so far, its children included; "" for one that is unknown."""
-    return {maker(model) for models, reading, _clean in _judged(state_db, session, omh_home, False, "")
+    return {maker(model) for models, reading, _clean, _code in _judged(state_db, session, omh_home, False, "")
             if not reading for model in models}
 
 
-def review_line(runs: Iterable[Any], review_runs: set[int | None], hermes_home: Path, omh_home: Path) -> str:
-    """``Written by A · reviewed by B · independent``, or ``not independent``, from the card's runs."""
+def was_read(code: str, state_db: Path, session: str, omh_home: Path) -> bool:
+    """Whether a helper of ``session`` did a clean review of this state of the code."""
+    return any(clean and code == read for _models, _reading, clean, read in _judged(state_db, session, omh_home, False, ""))
+
+
+def review_line(runs: Iterable[Any], review_runs: set[int | None], hermes_home: Path, omh_home: Path, code: str = "") -> str:
+    """``Written by A · reviewed by B · independent``, or ``not independent``, from the card's runs and the ``code`` it closed with."""
     writers: list[set[str]] = []  # the models of each conversation
     reviews: list[set[str]] = []
+    final: list[set[str]] = []  # the reviews of what the card closed with
+    runs = list(runs)
     for run in runs:
         session = (run.metadata or {}).get("worker_session_id")
         state_db = _worker_state_db(hermes_root(hermes_home), run.profile or "")
         if not session or state_db is None:
             writers.append({_UNKNOWN})
             continue
-        for models, _reading, clean in _judged(state_db, session, omh_home, run.id in review_runs, run.outcome):
+        for models, _reading, clean, read in _judged(state_db, session, omh_home, run.id in review_runs, run.outcome):
             (reviews if clean else writers).append(models)
+            # A run that reviews has no state of its own: only a later run can have changed the code after it. Older records have none either.
+            if clean and (code == read if code and read else run is runs[-1] or run.id not in review_runs):
+                final.append(models)
     wrote = set().union(*writers) or {_UNKNOWN}
     makers = set(map(maker, wrote))
-    independent = "" not in makers and any(not makers & set(map(maker, models)) for models in reviews)
+    independent = "" not in makers and any(not makers & set(map(maker, models)) for models in final)
     reviewed = f"reviewed by {', '.join(sorted(set().union(*reviews)))}" if reviews else "no clean review"
+    reviewed += ", the code changed after that" if reviews and not final else ""
     return f"Written by {', '.join(sorted(wrote))} · {reviewed} · {'independent' if independent else 'not independent'}"
 
 
@@ -153,8 +185,8 @@ def note_finished_card(task_id: str, board: str, sessions: Mapping[str, int] | N
     try:
         hermes_home, omh_home = runtime_paths.plugin_home(hermes=True), runtime_paths.plugin_home()
         said = card_contract.setting(hermes_home, SETTING)
+        note = kanban_lifecycle._read_json(kanban_lifecycle._binding_path(omh_home, board, task_id, hermes_home)) or {}
         if said not in {"1", "true", "on", "yes"}:
-            note = kanban_lifecycle._read_json(kanban_lifecycle._binding_path(omh_home, board, task_id, hermes_home)) or {}
             if said in {"0", "false", "off", "no"} or "card_read_asked" not in note and read_backend_mode(hermes_home)["backend"] != OMH_BACKEND:
                 return
         from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
@@ -167,7 +199,8 @@ def note_finished_card(task_id: str, board: str, sessions: Mapping[str, int] | N
             runs = kanban_db.list_runs(connection, task_id)
             if sessions is not None:
                 runs = [replace(run, metadata={"worker_session_id": name}) for name, number in sessions.items() for run in runs if run.id == number]
-            line = review_line(runs, review_runs, hermes_home, omh_home)
+            line = review_line(runs, review_runs, hermes_home, omh_home,
+                               kanban_lifecycle.code_state(getattr(task, "workspace_path", "")) or note.get("card_code", ""))  # a scratch one is gone by now
             kanban_db.add_comment(connection, task_id, "omh", line)
     except (AttributeError, ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error) as error:
         _LOG.warning("no review line for card %s: %s", task_id, type(error).__name__)

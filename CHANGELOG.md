@@ -193,7 +193,8 @@ All notable changes will be documented here.
   a helper before its card closes, on another maker's model when two are set up (a review
   chain of your own is used as it is), and
   the card then says who wrote it and who reviewed it, or that nobody did. A helper
-  that never looked at the change counts as no review. A worker knows what was said to
+  that got nothing to read counts as no review, and code changed after the review is
+  named. A provider you excluded is not picked, also when it is your default. A worker knows what was said to
   the bot in the channel or Discord direct message the task came from. A setting of your
   own stays, and `omh handover off` takes back what setup
   wrote. An install that hands work over already gets the new settings with

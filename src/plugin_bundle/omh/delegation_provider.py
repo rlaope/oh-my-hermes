@@ -16,6 +16,7 @@ Standalone-safe: bundle modules only, and zero network calls.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from contextlib import closing
 import logging
 import sqlite3
 from typing import Any
@@ -23,7 +24,9 @@ from typing import Any
 from . import card_review, runtime_paths
 from .delegation_ledger import asks_for_review, bound_node, current_call, root_session
 from .hermes_delegation import canonical_mixture_category, effective_mixture_category_chains, load_mixture_chain_overrides
-from .tools.delegate_route_tool import reachable_positions
+from .delegation_routing import read_session_provider
+from .sqlite_readonly import connect_readonly
+from .tools.delegate_route_tool import is_excluded, reachable_positions
 
 _LOG = logging.getLogger("omh.delegation_provider")
 OMH_DELEGATION_BACKEND_NAME = "omh"
@@ -177,6 +180,12 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
     if review:  # an empty list too: without one Hermes takes the profile's fallbacks
         route["fallback_providers"] = [{"provider": item[2], "model": item[3]} for item in others[1:]]
     if not (left or others):
+        with closing(connect_readonly(hermes_home / "state.db", timeout=2.0)) as db:
+            used = db.execute("SELECT billing_provider FROM session_model_usage WHERE session_id = ? AND COALESCE(task, '') = '' "
+                              "ORDER BY last_seen DESC LIMIT 1", (call["session"],)).fetchone()
+        own_provider = used[0] if used and used[0] not in ("", "custom") else read_session_provider(hermes_home)  # `custom`: Hermes keeps no name
+        if is_excluded(own_provider, omh_home):
+            raise DelegationRouteError(f"no model is left for this {category} task: you excluded {own_provider}, the caller's own provider.")
         return {**route, "label": f"{route['label']} (caller's model: none of its own is left)"}
     if not others:
         route["label"] += " (no other maker left)"
@@ -275,6 +284,8 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
             try:
                 if picked := _picked_route(task):
                     return picked
+            except DelegationRouteError:
+                raise
             except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error) as error:
                 _LOG.warning("no route picked, the child runs on its caller's model: %s", type(error).__name__)
         merged: dict[str, Any] = {}

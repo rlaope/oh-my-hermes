@@ -105,6 +105,27 @@ class ProviderInheritanceGuardTests(unittest.TestCase):
         result = self._call(action="set", model="claude-fable-5-1")
         self.assertEqual(result["status"], "routed")
 
+    def _exclude(self, provider: str) -> None:
+        self._entitlements({})
+        path = self.omh_home / "routing" / "providers.json"
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "excluded_providers": [provider]}), encoding="utf-8")
+
+    def test_an_excluded_session_provider_is_refused_and_named(self) -> None:
+        self._session_on("anthropic")
+        self._exclude("anthropic")
+        result = self._call(action="set", model="claude-fable-5-1")
+        self.assertEqual(result["status"], "error", result)
+        self.assertIn("'anthropic', which you excluded", result["error"])
+        self.assertNotIn("delegation:", self.config.read_text(encoding="utf-8"))
+
+    def test_a_chain_that_ends_at_an_excluded_provider_says_so(self) -> None:
+        self._session_on("openai-codex")
+        self.assertEqual(self._call(action="set", category="review-deep")["status"], "routed")
+        self._exclude("openai-codex")
+        result = self._call(action="fallback", category="review-deep")
+        self.assertEqual(result["status"], "exhausted_to_inherit", result)
+        self.assertIn("you excluded openai-codex", result["say"])
+
     def test_silence_on_every_unknown(self) -> None:
         # Nothing is refused on a guess. Each of these leaves the answer
         # genuinely unknown, and an unknown provider must never be treated as

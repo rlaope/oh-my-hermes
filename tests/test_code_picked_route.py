@@ -28,7 +28,7 @@ from _delegation_state import PARENT, route, start  # noqa: E402
 from test_card_review import GEMINI, OPUS, run  # noqa: E402
 from test_local_session_status import _Host  # noqa: E402
 
-from omh.plugin_bundle.omh import dag_run, delegation_ledger, register  # noqa: E402
+from omh.plugin_bundle.omh import dag_run, delegation_ledger, delegation_provider, register  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import read_ledger  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, PROVIDER_ENTITLEMENTS_SCHEMA_VERSION  # noqa: E402
 
@@ -278,6 +278,28 @@ class ReviewerTest(_Routes):
                     "schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, "excluded_providers": [name]}), encoding="utf-8")
                 self.assertEqual(self.model(cards.REVIEW), OPUS)
 
+    def exclude(self, *names: str) -> None:
+        Path(self.home.omh, "routing", "providers.json").write_text(json.dumps({
+            "schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, "excluded_providers": list(names)}), encoding="utf-8")
+
+    def test_an_excluded_provider_is_not_picked_as_the_profiles_default_either(self) -> None:
+        self.home.execute("UPDATE session_model_usage SET model = ?", (GPT,))
+        self.serve(GPT)
+        self.assertEqual(self.routes({"goal": cards.REVIEW})[0]["provider"], "house")
+        for name in ("house", "custom:House"):
+            with self.subTest(name=name):
+                self.exclude(name)
+                (route,) = self.routes({"goal": cards.REVIEW})
+                self.assertEqual((route["provider"], route["model"], route["fallback_providers"]), ("other", GPT, []))
+                self.assertIn("no other maker left", route["label"])
+
+    def test_with_only_an_excluded_provider_left_omh_says_so_and_starts_nothing(self) -> None:
+        self.exclude("house", "other")
+        with self.assertRaisesRegex(delegation_provider.DelegationRouteError, "you excluded house, the caller's own provider"):
+            self.routes({"goal": cards.REVIEW})
+        self.home.execute("UPDATE session_model_usage SET billing_provider = 'openrouter'")  # this chat runs on one that is allowed
+        self.assertEqual(self.routes({"goal": cards.REVIEW})[0]["label"], "omh:review-deep (caller's model: none of its own is left)")
+
     def test_without_another_maker_the_route_and_the_card_both_say_so(self) -> None:
         self.serve()
         (route,) = self.routes({"goal": cards.REVIEW})
@@ -348,8 +370,7 @@ class ReviewerTest(_Routes):
         self.arguments(session, "write_file", {"path": path, "content": "x"})
 
     def arguments(self, session: str, tool: str, given: dict) -> None:
-        self.home.execute("INSERT INTO messages (session_id, role, tool_calls) VALUES (?, 'assistant', ?)", (session, json.dumps(
-            [{"id": "c1", "type": "function", "function": {"name": tool, "arguments": json.dumps(given)}}])))
+        self.called(session, tool, **given)
 
     def test_a_tool_loaded_on_demand_counts_as_the_tool_it_ran(self) -> None:
         self.child("review", GPT, goal=cards.REVIEW)

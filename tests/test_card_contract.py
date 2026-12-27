@@ -21,6 +21,7 @@ from types import ModuleType
 import unittest
 from unittest import mock
 
+from _delegation_state import SCHEMA
 from _kanban_stock import isolated_stock_command, isolated_stock_env
 from _local_package import load_local_package
 from _platform_support import requires_posix
@@ -30,7 +31,7 @@ from test_kanban_lifecycle_e2e import _STOCK_SCHEMA_SQL, _commit_file, _git, _in
 load_local_package()
 
 from omh.plugin_bundle.omh import card_contract, check_command, kanban_lifecycle, persistent_objectives  # noqa: E402
-from omh.plugin_bundle.omh.hooks import ecosystem_hooks, llm_hooks  # noqa: E402
+from omh.plugin_bundle.omh.hooks import ecosystem_hooks, llm_hooks, session_hooks  # noqa: E402
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call  # noqa: E402
 
 TASK = "t_1111aaaa"
@@ -289,6 +290,48 @@ class CardGateTests(CardBoard):
             self.assertTrue(self.verify())
             self.assertIn(f"`Review {TASK}", self.refusal("terminal", shell), "the next run is sent again, also from a shell")
             self.assertEqual(self.refusal("terminal", shell), "")
+
+    def attempt(self, run: int, body: str = CARD) -> str:
+        """What a retried run hears when it closes its checked card."""
+        self.claim(run=run, body=body)
+        self.assertTrue(self.verify())
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK, "HERMES_SESSION_ID": f"worker-{run}"}):
+            return self.refusal("kanban_complete", {"task_id": TASK, "summary": "done"})
+
+    def read_by(self, run: int, result: str) -> None:
+        """The helper of that run, as Hermes and the ledger record it."""
+        worker, reader = f"worker-{run}", f"reader-{run}"
+        hooks = {"parent_session_id": worker, "child_session_id": reader, "omh_home": str(self.omh), "hermes_home": str(self.hermes)}
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_WORKSPACE": str(self.repo)}):
+            session_hooks.subagent_start(**hooks, parent_turn_id="t", child_subagent_id=f"sa-{run}", child_role="leaf",
+                                         child_goal=f"Review {TASK}: read the log")
+        session_hooks.subagent_stop(**hooks, child_status="completed", tool_call_history=["terminal"])
+        with closing(sqlite3.connect(self.hermes / "state.db")) as db, db:
+            for name, model, config in ((worker, "claude-opus-5-6", {}), (reader, "gpt-6.2-sol", {"_delegate_from": worker})):
+                db.execute("INSERT INTO sessions (id, model, model_config) VALUES (?, ?, ?)", (name, model, json.dumps(config)))
+                db.execute("INSERT INTO session_model_usage (session_id, model, last_seen) VALUES (?, ?, 1)", (name, model))
+            db.execute("INSERT INTO messages (session_id, role, tool_calls) VALUES (?, 'assistant', ?)",
+                       (reader, json.dumps([{"id": "c", "function": {"name": "terminal", "arguments": "{}"}}])))
+            db.execute("INSERT INTO messages (session_id, role, tool_call_id, content) VALUES (?, 'tool', 'c', ?)", (reader, result))
+
+    def test_a_retry_pays_for_no_second_reading_of_the_same_patch(self) -> None:
+        with closing(sqlite3.connect(self.hermes / "state.db")) as db:
+            db.executescript(SCHEMA + "ALTER TABLE messages ADD COLUMN tool_calls TEXT; ALTER TABLE messages ADD COLUMN tool_call_id TEXT;"
+                             "ALTER TABLE session_model_usage ADD COLUMN task TEXT NOT NULL DEFAULT '';")
+        ask, read, longer = f"`Review {TASK}", '{"output": "+VALUE = 2", "exit_code": 0, "error": null}', CARD + "\nIt also logs the value.\n"
+        self.claim()
+        self.fix()
+        self.assertIn(ask, self.attempt(2))
+        self.read_by(2, '{"error": "no such file"}')
+        self.assertIn(ask, self.attempt(3), "nobody read it yet")
+        self.read_by(3, read)
+        self.assertEqual(self.attempt(4), "", "read in run 3")
+        self.assertEqual(self.attempt(5), "", "and still in the run after that")
+        self.assertIn(ask, self.attempt(6, longer), "another card")
+        self.read_by(6, read)
+        self.assertEqual(self.attempt(7, longer), "")
+        _commit_file(self.repo, "more.py", "x = 1\n", "more")
+        self.assertIn(ask, self.attempt(8, longer), "another patch")
 
     def test_a_card_omh_cannot_judge_closes_and_is_noted_as_unread(self) -> None:
         self.claim()

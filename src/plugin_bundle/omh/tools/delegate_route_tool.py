@@ -570,6 +570,7 @@ def _inherited_provider_view(
     serves = provider_serves_alias(alias, serving, entitlements)
     if serves is None and not on_endpoint:
         serves = _block_lists_alias(hermes_home, serving, alias, wire_model)
+    serves = False if is_excluded(serving, omh_home) else serves
     candidates = tuple(
         item
         for item in providers_serving_alias(alias, entitlements)
@@ -641,15 +642,13 @@ def _configured_providers(hermes_home: Any, omh_home: Any) -> frozenset[str]:
     names, so a route may only name one of these: the providers counted by
     `effective_provider_entitlements` (linked in auth.json, config.yaml, an
     installed provider plugin, or `.env`, plus the recorded document, minus
-    what the operator excluded), every `providers.<id>` block and
+    is excluded), every `providers.<id>` block and
     `model.provider` in config.yaml (a loopback block is configured even
     though entitlements skip it), the
     `custom:<name>` identities of `providers.<id>` blocks with a `base_url`
-    and of legacy `custom_providers` entries, `route_only_provider_ids`
-    (minus the same exclusions), and the session's own provider.
+    and of legacy `custom_providers` entries, `route_only_provider_ids`,
+    and the session's own provider. None that the operator excluded, whichever way it got here.
     """
-    recorded, _ = load_provider_entitlements(omh_home)
-    excluded = {str(item).casefold().removeprefix("custom:") for item in (recorded or {}).get("excluded_providers", [])}
     entitlements, _status, _rows = effective_provider_entitlements(omh_home, hermes_home)
     configured = {str(item).casefold() for item in ((entitlements or {}).get("providers") or {})}
     text, _signature, error = read_config_snapshot(Path(hermes_home).expanduser() / "config.yaml")
@@ -660,8 +659,14 @@ def _configured_providers(hermes_home: Any, omh_home: Any) -> frozenset[str]:
         }
         configured |= {f"custom:{name}" for name in custom_names | _legacy_custom_provider_names(text)}
     configured |= {item.casefold() for item in route_only_provider_ids(Path(hermes_home).expanduser())}
-    allowed = {item for item in configured if item.removeprefix("custom:") not in excluded}
-    return frozenset(allowed | {read_session_provider(hermes_home).casefold()} - {""})
+    configured |= {read_session_provider(hermes_home).casefold()} - {""}
+    return frozenset(item for item in configured if not is_excluded(item, omh_home))
+
+
+def is_excluded(provider: str, omh_home: Any) -> bool:
+    recorded, _ = load_provider_entitlements(omh_home)
+    return provider.casefold().removeprefix("custom:") in {
+        str(item).casefold().removeprefix("custom:") for item in (recorded or {}).get("excluded_providers", [])}
 
 
 def _unconfigured_provider_error(
@@ -1414,7 +1419,9 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
             if skipped_unserved:
                 result["skipped_unserved"] = skipped_unserved
             result["evidence_boundary"] = _EVIDENCE_BOUNDARY
-            return json.dumps(attach_public_observation(with_say(result, route_say(result)), observation), ensure_ascii=False, sort_keys=True)
+            following = str(read_delegation_route(hermes_home).get("provider") or read_session_provider(hermes_home))
+            say = f"No model is left for this part: you excluded {following}, where it would run now." if is_excluded(following, omh_home) else route_say(result)
+            return json.dumps(attach_public_observation(with_say(result, say), observation), ensure_ascii=False, sort_keys=True)
         if "/" in wire_model and not next_provider:
             payload = {
                 "status": "error",
@@ -1620,7 +1627,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
                         "status": "error",
                         "error": (
                             f"{alias} would inherit this session's provider {serving!r}, "
-                            f"which does not serve it. Pass an explicit provider with its wire model, "
+                            f"which {'you excluded' if is_excluded(serving, omh_home) else 'does not serve it'}. Pass an explicit provider with its wire model, "
                             f"or {remedy}."
                         ),
                         "alias": alias,
