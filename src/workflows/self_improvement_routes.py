@@ -4,7 +4,7 @@ from json import JSONDecodeError
 from pathlib import Path
 from typing import Any, Final
 
-from ..local_store import atomic_write_json, read_json_object, utc_now
+from ..local_store import locked_json_update, read_json_object, utc_now
 from ..paths import OmhPaths
 from .self_improvement_route_records import (
     PENDING_STORE_ROUTE_STATUS,
@@ -29,9 +29,20 @@ def self_improvement_store_route_path(paths: OmhPaths, route_id: str) -> Path:
 
 
 def write_self_improvement_store_route(paths: OmhPaths, record: dict[str, Any]) -> dict[str, Any]:
+    """Store a route. The same signal again keeps its decision and returns what is stored."""
     validate_self_improvement_store_route_record(record)
-    atomic_write_json(self_improvement_store_route_path(paths, str(record["route_id"])), record, private=True)
-    return record
+
+    def keep_decision(stored: dict[str, Any]) -> dict[str, Any] | None:
+        if stored.get("status", PENDING_STORE_ROUTE_STATUS) == PENDING_STORE_ROUTE_STATUS:
+            return record
+        validate_self_improvement_store_route_record(stored)
+        if stored["title"] != record["title"]:
+            raise WorkflowLearningError(
+                f"store route {record['route_id']} is {stored['status']} under another title; a new signal needs its own --source-ref"
+            )
+        return None
+
+    return locked_json_update(self_improvement_store_route_path(paths, str(record["route_id"])), keep_decision, private=True)
 
 
 def show_self_improvement_store_route(paths: OmhPaths, route_id: str) -> dict[str, Any]:
@@ -51,14 +62,14 @@ def review_self_improvement_store_route(
     reviewer_ref: str = "operator",
     review_note: str = "",
 ) -> dict[str, Any]:
-    reviewed = reviewed_self_improvement_store_route_record(
-        show_self_improvement_store_route(paths, route_id),
-        decision=decision,
-        destination=destination,
-        reviewer_ref=reviewer_ref,
-        review_note=review_note,
+    show_self_improvement_store_route(paths, route_id)  # a wrong id leaves no lock file
+    return locked_json_update(
+        self_improvement_store_route_path(paths, route_id),
+        lambda stored: reviewed_self_improvement_store_route_record(
+            stored, decision=decision, destination=destination, reviewer_ref=reviewer_ref, review_note=review_note,
+        ),
+        private=True,
     )
-    return write_self_improvement_store_route(paths, reviewed)
 
 
 def list_self_improvement_store_routes(

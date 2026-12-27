@@ -30,7 +30,9 @@ from omh.workflows.browser_skill_promotion import (
 from omh.workflows.browser_skill_promotion_plan import (
     BrowserSkillPromotionPlanError, build_skill_promotion_plan,
 )
-from omh.workflows.skill_draft import build_skill_draft, review_skill_draft, write_skill_draft
+from omh.workflows.skill_draft import (
+    build_skill_draft, review_skill_draft, review_stored_skill_draft, write_skill_draft,
+)
 from omh.workflows.skill_promotion_source import (
     BROWSER_TRACE_SOURCE, ENTRY_METADATA_LINE_KEYS, SKILL_DRAFT_SOURCE,
     SkillPromotionSourceError, parse_promotion_entry_metadata, promotion_source_kind,
@@ -169,8 +171,9 @@ class SkillDraftPromotionTests(unittest.TestCase):
             self.assertTrue(entry_path.is_file())
 
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes-home")
-            withdrawn = review_skill_draft(draft, decision="revise", reviewer_ref="operator", reviewed_at="2026-09-15T01:00:00Z")
-            _ = write_skill_draft(paths, withdrawn)
+            _ = review_stored_skill_draft(
+                paths, draft_id, decision="revise", reviewer_ref="operator", reviewed_at="2026-09-15T01:00:00Z",
+            )
 
             status = browser_skill_promotion_status(root, SKILL_NAME)
 

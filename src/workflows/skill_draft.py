@@ -35,7 +35,7 @@ import re
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from ..local_store import atomic_write_json, read_json_object
+from ..local_store import locked_json_update, read_json_object
 from ..paths import OmhPaths
 from ..skills.catalog import SkillDefinition, builtin_definitions, omh_skill_display_name
 from ..skills.render import frontmatter_description
@@ -432,16 +432,33 @@ def skill_draft_ref(draft_id: str) -> str:
 
 
 def skill_draft_path(paths: OmhPaths, draft_id: str) -> Path:
-    return paths.learning_skill_drafts_dir / f"{_safe_id(draft_id)}.json"
+    path = paths.learning_skill_drafts_dir / f"{_safe_id(draft_id)}.json"
+    _reject_installed_skill_location(paths, path)
+    return path
 
 
 def write_skill_draft(paths: OmhPaths, draft: Mapping[str, Any]) -> dict[str, Any]:
+    """Store a draft. The same draft again keeps its review and returns what is stored."""
     _raise_on_validation(draft)
-    path = skill_draft_path(paths, str(draft["draft_id"]))
-    _reject_installed_skill_location(paths, path)
-    record = dict(draft)
-    atomic_write_json(path, record, private=True)
-    return record
+
+    def keep_review(stored: dict[str, Any]) -> dict[str, Any] | None:
+        # A stored draft that no longer validates is of use to no command, so it is drafted anew.
+        decision = "pending" if validate_skill_draft(stored) else stored["provenance"]["review"]["decision"]
+        if decision != "pending" and stored["summary"] == draft["summary"]:
+            return None
+        if decision in ("approve", "reject"):  # the id does not cover the summary
+            raise WorkflowLearningError(
+                f"skill draft {draft['draft_id']} has the decision {decision} on another summary; --decision revise reopens it"
+            )
+        return dict(draft)
+
+    return locked_json_update(skill_draft_path(paths, str(draft["draft_id"])), keep_review, private=True)
+
+
+def review_stored_skill_draft(paths: OmhPaths, draft_id: str, **review: str) -> dict[str, Any]:
+    show_skill_draft(paths, draft_id)  # a wrong id leaves no lock file
+    path = skill_draft_path(paths, draft_id)
+    return locked_json_update(path, lambda stored: review_skill_draft(stored, **review), private=True)
 
 
 def show_skill_draft(paths: OmhPaths, draft_id: str) -> dict[str, Any]:
