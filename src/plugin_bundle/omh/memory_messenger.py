@@ -109,6 +109,8 @@ _SAFE_ALIAS = re.compile(r"^[A-Za-z0-9@.+\-]+$")
 # A config.yaml line that can admit someone OMH cannot list. Only the key is
 # matched; a value that disables it is the only thing that does not count.
 _CONFIG_GRANT_LINE = re.compile(r"^\s*(allow_from|allowed_users|allow_all_users|allowed_roles|dm_policy)\s*:(.*)$")
+# One that lets a group in. It says nothing about a DM, so only a worker's profile is judged by it.
+_CONFIG_GROUP_LINE = re.compile(r"^\s*group_(?:allow_from|allowed\w*|policy)\s*:(?!\s*(?:\[\]|disabled)\s*$)", re.MULTILINE)
 _CONFIG_ABSENT_VALUES = frozenset({"[]", "null", "~", '""', "''", "false", "no", "off"})
 _CONFIG_SAFE_DM_POLICIES = frozenset({"pairing", "disabled"})
 
@@ -328,12 +330,14 @@ class HermesAuthorization:
         card is not guaranteed to be the operator's own request and fails closed.
         """
         sets = [self.authorized(platform) for platform in ALLOWLIST_ENV]
-        if self._home is None or any(found.state != AUTH_CLOSED or len(found.people) > 1 for found in sets):
+        if (self._home is None or any(found.state != AUTH_CLOSED or len(found.people) > 1 for found in sets)
+                or _StatCache().read(self._home / "config.yaml", lambda text: bool(_CONFIG_GROUP_LINE.search(text or ""))) is not False):
             return False
-        # Any other platform `.env` or a pairing file names.
+        # Any other platform the environment, `.env` or a pairing file names. A role, a group or a group's own list lets in people nobody can count here.
         others: list[object] = []
-        for key, value in self._files.read(self._home / ".env", _parse_dotenv).items():
-            if key.endswith("_ALLOW_ALL_USERS") and value.strip().lower() in _TRUTHY:
+        for key, value in (*(os.environ if self._environ is None else self._environ).items(), *self._files.read(self._home / ".env", _parse_dotenv).items()):
+            if (key.endswith("_ALLOW_ALL_USERS") and value.strip().lower() in _TRUTHY
+                    or key.endswith(("_ALLOWED_ROLES", "_GROUP_ALLOWED", "_GROUP_ALLOWED_CHATS", "_GROUP_ALLOWED_USERS")) and value.strip()):
                 return False
             if key.endswith("_ALLOWED_USERS") and key not in {*ALLOWLIST_ENV.values(), GLOBAL_ALLOWLIST_ENV}:
                 others.append(set(_split(value)))

@@ -877,11 +877,17 @@ class DiscordThreadScopeTests(_Messenger):
                 self.assertNotIn(saved, self.turn(self.worker(f"w-{card}", card), 1, "release checklist"), "filed elsewhere, or nobody knows where")
         self.assertNotIn(saved, self.turn(self.console("cli-2"), 1, "release checklist"), "a terminal is no worker")
         for name, allow in (("two-people", {"DISCORD_ALLOWED_USERS": f"{DISCORD_OWNER},{DISCORD_DM}"}), ("anybody", {"DISCORD_ALLOW_ALL_USERS": "true"}),
-                            ("two-by-number", {"GATEWAY_ALLOWED_USERS": f"{DISCORD_OWNER},{DISCORD_DM}"})):
+                            ("two-by-number", {"GATEWAY_ALLOWED_USERS": f"{DISCORD_OWNER},{DISCORD_DM}"}),
+                            ("a-role", {"DISCORD_ALLOWED_USERS": DISCORD_OWNER, "DISCORD_ALLOWED_ROLES": "1111111111"}),
+                            ("a-group", {"DISCORD_ALLOWED_USERS": DISCORD_OWNER, "TELEGRAM_GROUP_ALLOWED_CHATS": "-1001234567890"})):
             with self.subTest(name=name):
                 self.write_env(**allow)
                 self.assertNotIn(saved, self.turn(self.worker(f"w-{name}", "t_00000001"), 1, "release checklist"))
         self.write_env(DISCORD_ALLOWED_USERS=DISCORD_OWNER)
+        for line, knows in (("group_policy: open", False), ("group_allow_from:\n    - '7'", False), ("group_policy: disabled", True), ("group_allow_from: []", True)):
+            with self.subTest(line=line):
+                (self.hermes / "config.yaml").write_text(f"telegram:\n  {line}\n", encoding="utf-8")
+                self.assertEqual(saved in self.turn(self.worker(f"w-{len(line)}-{knows}", "t_00000001"), 1, "release checklist"), knows)
         self.write_pairing("discord", DISCORD_DM)
         self.assertNotIn(saved, self.turn(self.worker("w-paired", "t_00000001"), 1, "release checklist"), "a second person was let in later")
 
