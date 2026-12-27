@@ -13,8 +13,8 @@ row reads as a dispatch that happened.
 patch names) whose target resolves under one of the stores below inside this
 profile's OMH home. OMH writes them in Python, never through a tool call, so
 the block costs OMH nothing. The one file a model is meant to write there is a
-dag-ulw node's handoff report, ``runtime/dag/<key>/<run>/<node>.md``
-(`dag_run.handoff_path`), and it passes.
+dag-ulw node's handoff report, ``runtime/dag/<key>/<run>/<node>.md``, or
+``<node>.<n>.md`` for its later attempts (`dag_run.report_name`), and it passes.
 
 Scope, stated plainly: this covers Hermes' two structured file tools. A shell
 command (`terminal`, `execute_code`) that appends to the same file is not

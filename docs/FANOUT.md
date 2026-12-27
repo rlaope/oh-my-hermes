@@ -571,9 +571,9 @@ of review.
   a unit an earlier dispatch left pending (checks failing, budget left — for
   example an interrupted batch) is dispatched again as its next repair rather
   than skipped as `already_completed`, and one already blocked spawns nothing
-  and still reports `blocked`. The whole loop of one unit runs under an OS
-  lock on that unit, taken without waiting, so a second concurrent dispatch
-  skips it as `repair_in_flight` instead of numbering the same attempt or
+  and still reports `blocked`. Every dispatch of a unit, with or
+  without a repair budget, runs under an OS lock on that unit, taken without
+  waiting, so a second concurrent dispatch skips it as `repair_in_flight` instead of numbering the same attempt or
   running a second executor in the worktree; a dispatcher that dies releases
   the lock. A dispatch that skipped a unit this way spawned nothing for it and
   exits 75 (`EX_TEMPFAIL`, retry later), even when its other units completed;
