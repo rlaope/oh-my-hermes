@@ -841,6 +841,9 @@ class RecurringIntentCliTests(unittest.TestCase):
                 for role, outcome in (("holds", ["skipped", "--reason", "overlap"]),
                                       ("passes", ["failed", "--runtime-run-ref", "run-3"]))
             ]
+            for child in children:
+                self.addCleanup(child.wait)
+                self.addCleanup(child.kill)
             said = [child.communicate(timeout=60) for child in children]
             accepted = [outcome for child, outcome in zip(children, ("skipped", "failed")) if child.returncode == 0]
 
