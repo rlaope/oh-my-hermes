@@ -19,7 +19,7 @@ import { selectSidebarBots, useStore } from "../state/store";
 import { StatusGlyph } from "../threads/StatusGlyph";
 import { Avatar, PlusIcon } from "../ui";
 import { MoveToProjectButton } from "./MoveToProjectMenu";
-import { buildSpaces, canMoveThread, defaultSpaceBot, newThreadBots, type SpaceThreadEntry } from "./spaceModel";
+import { buildSpaces, canMoveThread, defaultSpaceBot, newThreadBots, spaceThreadOptions, type SpaceThreadEntry } from "./spaceModel";
 import "../pages/pages.css";
 import "./spaces.css";
 
@@ -196,7 +196,7 @@ export function SpacePage({ spaceId }: { spaceId: string }) {
             data-testid="space-page-new-thread"
             onClick={() => {
               if (!activeBot) return;
-              void s.newThread(activeBot, space.cwd ? { cwd: space.cwd } : undefined);
+              void s.newThread(activeBot, spaceThreadOptions(space, activeBot, server));
             }}
           >
             <PlusIcon size={13} />

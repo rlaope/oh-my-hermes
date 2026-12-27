@@ -968,6 +968,52 @@ class Threads(BridgeCase):
             self.assertEqual(env.clients["kami"].calls, before)
             self.assertEqual([t["thread"] for t in ok(await s.req("thread.list", bot="kami"))["threads"]], [tid])
 
+    async def test_remote_only_project_thread(self):
+        store = HermesStore()
+        args = {"bot": "kami", "project_id": "p1", "key": "press"}
+        async with ThreadEnv(store, profiles=("kami", "other")) as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            folder = env.home / "project"
+            folder.mkdir()
+            project = {"id": "p1", "label": "Docs", "path": str(folder), "folders": [str(env.home)]}
+            c.answers["projects.tree"] = {"projects": [project]}
+            tid = ok(await s.req("thread.project", **args))["thread"]
+            self.assertEqual(ok(await s.req("thread.project", **args))["thread"], tid)
+            create = c.find("session.create")[-1]
+            self.assertEqual((create["cwd"], create["cwd_explicit"]), (str(folder), True))
+            self.assertNotIn("project_id", create)
+            ok(await s.req("chat.send", bot="kami", session=tid, text="first"))
+            for pid in (None, "", "Docs", "P1", str(folder), "other-profile"):
+                self.assertFalse((await s.req("thread.project", bot="kami", project_id=pid))["ok"])
+            self.assertFalse((await s.req("thread.project", bot="kami", project_id="p1", cwd=str(env.home)))["ok"])
+            ok(await s.req("chat.open", bot="other"))
+            env.clients["other"].answers["projects.tree"] = {"projects": [{**project, "id": "p2"}]}
+            self.assertFalse((await s.req("thread.project", bot="other", project_id="p1"))["ok"])
+            self.assertFalse((await s.req("thread.project", bot="kami", project_id="p2"))["ok"])
+            folder.rmdir()  # no fallback to the still valid secondary folder
+            self.assertFalse((await s.req("thread.project", bot="kami", project_id="p1"))["ok"])
+            folder.mkdir()
+            c.answers["projects.tree"] = {"projects": []}  # no cached grant
+            self.assertFalse((await s.req("thread.project", bot="kami", project_id="p1"))["ok"])
+            c.answers["projects.tree"] = {"projects": [{**project, "isAuto": True}]}
+            self.assertFalse((await s.req("thread.project", bot="kami", project_id="p1"))["ok"])
+            c.answers.pop("projects.tree")
+            c.lacks.add("projects.tree")
+            self.assertFalse((await s.req("thread.project", bot="kami", project_id="p1"))["ok"])
+            self.assertEqual(store.n, 1)
+        async with ThreadEnv(store) as env:
+            import sqlite3
+            db = sqlite3.connect(env.home / "profiles" / "kami" / "state.db")
+            db.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, cwd TEXT)")
+            db.execute("INSERT INTO sessions VALUES (?, 'tui', ?)", (tid, create["cwd"]))
+            db.commit()
+            db.close()
+            s = await self.open(env)
+            rows = ok(await s.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual([(r["thread"], r["cwd"]) for r in rows], [(tid, str(folder))])
+            self.assertEqual(ok(await s.req("thread.open", bot="kami", thread=tid))["thread"], tid)
+
     async def test_thread_create_validates(self):
         async with ThreadEnv() as env:
             s = await self.open(env)
