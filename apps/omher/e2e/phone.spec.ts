@@ -240,6 +240,16 @@ test("a phone asks one question at a time, shows the answers, and sends them onl
   await expect(card.getByRole("button", { name: "Back", exact: true })).toBeDisabled();
   await expect(card.getByRole("button", { name: "Submit" })).toHaveCount(0);
   await expect(card.locator(".iv-num").first()).toBeHidden(); // a number is a key to press
+  const skip = card.getByTestId("iv-skip-all");
+  for (const n of ["2", "3"]) {
+    await expect(skip).toHaveCount(0); // a finger that misses Next must not skip the card
+    await next(card);
+    await expect(at).toHaveText(`${n}/3`);
+  }
+  await expect(skip).toHaveCount(0);
+  await next(card);
+  await expect(skip).toBeVisible(); // nothing answered: offered beside the answers
+  for (let i = 0; i < 3; i++) await back(card);
   await card.getByRole("radio", { name: "Users" }).tap();
   await expect(at).toHaveText("1/3"); // a pick can still be changed before Next
   await next(card);

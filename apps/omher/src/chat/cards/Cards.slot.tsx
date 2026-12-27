@@ -615,7 +615,8 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
             {t("card.submit")}
           </button>
         )}
-        {!given && (
+        {/* one at a time it waits for the answers: beside Next, a finger that misses would skip the card */}
+        {!given && (!steps || review) && (
           <button type="button" className="card-btn soft" disabled={busy} onClick={(e) => (!review || settled.takes(e)) && void submit()} data-testid="iv-skip-all">
             {t("card.skipAll")}
           </button>

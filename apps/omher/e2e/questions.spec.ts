@@ -359,7 +359,7 @@ for (const width of [320, 390])
     await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
     const card = timeline.getByTestId("card-interview");
     const low = () => card.locator(".iv-chip, .card-btn, .card-in").evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().height < 44).map((e) => e.textContent || e.className));
-    await expect(card.getByTestId("iv-skip-all")).toBeVisible();
+    await expect(card.getByTestId("iv-step")).toBeVisible();
     expect(await low()).toEqual([]);
     await card.getByRole("radio", { name: "Users" }).click();
     await expect(card.getByTestId("iv-skip-all")).toHaveCount(0);
