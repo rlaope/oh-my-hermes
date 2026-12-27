@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Backend } from "../backend";
 import { agoText, batteryTone, countText, DASH, loadRatio, loadText, osText, pctText, powerText, progressText, ratio, show, uptimeText, usageText } from "../format";
 import { t } from "../texts";
+import { networkBlocked } from "../../../omher/src/phone/homeNetwork";
 import { asLinkError, type ConfigView, type LinkError, type MobileStatus } from "../types";
 import { Cells, ErrorNotice, Metric, needsSetup, PhoneSettings, Rule, Spinner, type Tone, whyNot } from "../ui";
 
@@ -10,12 +11,14 @@ export const POLL_MS = 10_000;
 interface Props {
   be: Backend;
   config: ConfigView;
+  /** Android's question about the home network is open. */
+  asking: boolean;
   onSetup: () => void;
   onOpen: () => void;
 }
 
 /** The status payload, polled every 10 s while the app is in front (paused while it is hidden). */
-function useStatus(be: Backend, host: string | undefined) {
+function useStatus(be: Backend, host: string | undefined, asking: boolean) {
   const [status, setStatus] = useState<MobileStatus | null>(null);
   const [error, setError] = useState<LinkError | null>(null);
   const [at, setAt] = useState<number | null>(null);
@@ -46,10 +49,14 @@ function useStatus(be: Backend, host: string | undefined) {
 
   useEffect(() => {
     mounted.current = true;
-    void poll();
-    const timer = setInterval(() => void poll(), POLL_MS);
+    // a try that Android blocks would hold up the chat's first connection until it times out
+    const ask = () => {
+      if (!(asking && host && networkBlocked(host))) void poll();
+    };
+    ask();
+    const timer = setInterval(ask, POLL_MS);
     const onVis = () => {
-      if (!document.hidden) void poll();
+      if (!document.hidden) ask();
     };
     document.addEventListener("visibilitychange", onVis);
     return () => {
@@ -57,7 +64,7 @@ function useStatus(be: Backend, host: string | undefined) {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [poll]);
+  }, [poll, host, asking]);
 
   return { status, error, at, busy, poll };
 }
@@ -111,9 +118,9 @@ function Flags({ items }: { items: { text: string; tone?: Tone }[] }) {
   );
 }
 
-export function Home({ be, config, onSetup, onOpen }: Props) {
+export function Home({ be, config, asking, onSetup, onOpen }: Props) {
   const link = config.link;
-  const { status, error, at, busy, poll } = useStatus(be, link?.host);
+  const { status, error, at, busy, poll } = useStatus(be, link?.host, asking);
   const now = useNow(5000);
   const host = status?.host;
   const sys = status?.system;

@@ -61,6 +61,7 @@ export function App() {
   const [config, setConfig] = useState<ConfigView | null>(null);
   const [screen, setScreen] = useState<Screen>("home");
   const [code, setCode] = useState<{ text: string; at: number } | null>(null);
+  const [asking, setAsking] = useState(false);
   const [fatal, setFatal] = useState<LinkError | null>(null);
   useVisualViewport();
 
@@ -72,10 +73,12 @@ export function App() {
           // a screen first: should Android's answer never come, the app is still there to use
           setBe(b);
           setConfig(c);
+          setAsking(true);
           await askNetwork(c.link.host);
         }
         const target = takeLaunchTarget() ?? location.hash.slice(1);
         if (linked(c) && target !== "home" && target !== "setup" && openChat(b)) return;
+        setAsking(false);
         setBe(b);
         setCode(takeCode());
         setConfig(c);
@@ -129,5 +132,5 @@ export function App() {
         onCancel={linked(config) ? () => setScreen("home") : null}
       />
     );
-  return <Home be={be} config={config} onSetup={() => setScreen("setup")} onOpen={() => openChat(be)} />;
+  return <Home be={be} config={config} asking={asking} onSetup={() => setScreen("setup")} onOpen={() => openChat(be)} />;
 }
