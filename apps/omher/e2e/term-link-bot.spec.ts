@@ -195,6 +195,7 @@ test("every request asks: two from Kami are two cards, and the second types noth
   await expect.poll(ours).toEqual(["one"]);
   await expect(card).toHaveCount(0);
   await work(page, a);
+  const asked = await writes(page, a);
   // the same sender name again: its own card, nothing typed while it waits
   await ask(page, la, "two");
   await expect(card).toHaveCount(1);
@@ -202,9 +203,12 @@ test("every request asks: two from Kami are two cards, and the second types noth
   await expect(card.getByTestId("term-share-prompt")).toHaveText("two");
   await page.waitForTimeout(3500);
   expect(await ours()).toEqual(["one"]);
+  expect(await writes(page, a), "not even a paste without its Enter").toEqual(asked);
   await card.getByRole("button", { name: "Allow once" }).click();
   await expect.poll(ours).toEqual(["one", "two"]);
   await expect(card).toHaveCount(0);
+  await page.waitForTimeout(2000);
+  expect(await ours(), "typed once").toEqual(["one", "two"]);
 });
 
 test("after a command that showed no work an allowed prompt waits its turn, says so, and Send now types it with its Enter", async ({ page }) => {
@@ -228,6 +232,8 @@ test("after a command that showed no work an allowed prompt waits its turn, says
   await card.getByRole("button", { name: "Send now" }).click();
   await expect.poll(ours).toEqual(["one", "\r", "two", "\r"]);
   await expect(card).toHaveCount(0);
+  await page.waitForTimeout(2000);
+  expect(await ours(), "typed once").toEqual(["one", "\r", "two", "\r"]);
 });
 
 test("an allowed many-line prompt is one bracketed paste, then Enter, while its terminal is parked", async ({ page }) => {
@@ -252,6 +258,7 @@ test("an allowed many-line prompt is one bracketed paste, then Enter, while its 
   await ask(page, la, "first line\nsecond line");
   // its card is on a's terminal, which is hidden and parked: the same Allow once, answered without showing it
   await expect.poll(() => page.evaluate(() => (window as unknown as { __omherShare: { pending(): unknown[] } }).__omherShare.pending().length)).toBe(1);
+  expect((await writes(page, a)).filter((d) => d.includes("line")), "nothing before the answer").toEqual([]);
   await page.evaluate(() => {
     const s = (window as unknown as { __omherShare: { pending(): { key: string }[]; answer(k: string, c: string): Promise<void> } }).__omherShare;
     return s.answer(s.pending()[0]!.key, "once");
