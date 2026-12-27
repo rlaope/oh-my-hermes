@@ -125,6 +125,7 @@ test("every other address is named before Save, and a use that cannot be told st
   await expect(page.getByTestId("kv-save")).toBeDisabled();
   await page.getByTestId("kv-key").press("Enter");
   expect(await asked("keys.model_set")).toHaveLength(2);
+  await expect(page.getByTestId("kv-about")).toContainText("auth.json");
 });
 
 test("a key that a save leaves in use is named before and after, and nothing is called replaced", async ({ page }) => {

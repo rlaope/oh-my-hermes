@@ -594,7 +594,7 @@ export const ko: Record<Key, string> = {
   "kv.e.gone": "Hermes에 이 프로바이더가 더는 없어서 아무것도 보내지 않았어요.",
   "kv.e.unclear": "키를 보내는 곳을 omher가 모두 알 수는 없어서 아무것도 보내지 않았어요.",
   "kv.e.nothing": "삭제할 것이 없어요. 봇({bot})에 {name} 키가 없어요.",
-  "kv.about": "Hermes는 키를 봇({bot})의 .env 파일에 읽을 수 있는 글자 그대로 저장해요. 예전 키가 config.yaml에도 있었다면 거기서도 바뀌고, Hermes가 만든 그 파일의 백업에는 키가 남을 수 있어요. 이 컴퓨터 계정으로 실행되는 프로그램과 터미널을 쓰는 봇은 키를 읽을 수 있어요. omher는 키를 보관하지 않아요.",
+  "kv.about": "Hermes는 키를 봇({bot})의 .env 파일에 읽을 수 있는 글자 그대로 저장하고, 터미널에서 hermes auth add로 추가한 키는 auth.json에 저장해요. 예전 키가 config.yaml에도 있었다면 거기서도 바뀌고, Hermes가 만든 그 파일의 백업에는 키가 남을 수 있어요. 이 컴퓨터 계정으로 실행되는 프로그램과 터미널을 쓰는 봇은 키를 읽을 수 있어요. omher는 키를 보관하지 않아요.",
   "kv.kept": "저장하면 Hermes가 그 키로 프로바이더에 모델 목록을 요청해요. 보내는 주소는 봇({bot})의 설정에 있고, 봇이 직접 바꿀 수도 있어요.",
   "kv.others": "OpenRouter처럼 이 목록에 없는 프로바이더의 키는 설정 › 프로바이더에서 추가해요.",
   "vl.logins": "사이트 로그인",
