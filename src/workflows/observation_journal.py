@@ -119,6 +119,11 @@ _STEPS = {
 PROJECTION_ORDER = tuple(rung for _flag, rung in _STEPS.values() if rung)
 RUN_STOPS = ("blocked", "failed", "cancelled")
 RUN_FILE_SOURCE = "run_file"  # a line that repeats what one of the run's own files says
+RUN_FILE_STEPS = {
+    DELEGATION_FILE: "executor_result_observed",
+    REVIEW_FILE: "review_result_observed",
+    CI_FILE: "ci_result_observed",
+}
 
 
 def canonical_observation_event(event: str) -> str:
@@ -466,9 +471,8 @@ def _validate_observation_event_prerequisites(
             required.append("ci_result_observed")
     if event_name == "merge_observed":
         required.append("merge_gate_observed")
-    errors: list[str] = []
-    _require_prerequisites(event_name, steps, required, errors)
-    return errors
+    missing = [step for step in required if steps.get(step) != "observed"]
+    return [f"{event_name} requires {_join_required_events(missing)}"] if missing else []
 
 
 # What each step needs before it. Review, CI and the merge gate are added when the run has them.
@@ -539,11 +543,7 @@ def _file_status(result: Mapping[str, Any]) -> str:
 
 
 def _run_file_results(paths: OmhPaths, run_id: str) -> dict[str, dict[str, Any]]:
-    return {
-        "executor_result_observed": _run_file(paths, run_id, DELEGATION_FILE),
-        "review_result_observed": _run_file(paths, run_id, REVIEW_FILE),
-        "ci_result_observed": _run_file(paths, run_id, CI_FILE),
-    } if run_id else {}
+    return {step: _run_file(paths, run_id, name) for name, step in RUN_FILE_STEPS.items()} if run_id else {}
 
 
 def _run_file(paths: OmhPaths, run_id: str, name: str) -> dict[str, Any]:
@@ -552,17 +552,6 @@ def _run_file(paths: OmhPaths, run_id: str, name: str) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return record if isinstance(record, dict) else {}
-
-
-def _require_prerequisites(
-    event_name: str,
-    steps: Mapping[str, str],
-    required_events: list[str],
-    errors: list[str],
-) -> None:
-    missing = [required for required in required_events if steps.get(required) != "observed"]
-    if missing:
-        errors.append(f"{event_name} requires {_join_required_events(missing)}")
 
 
 def _join_required_events(events: list[str]) -> str:
@@ -620,11 +609,9 @@ def observation_status_from_projection(projection: dict[str, Any], fallback: str
 
 
 def merge_lifecycle_projection(
-    legacy: dict[str, Any], journal: dict[str, Any], steps: Mapping[str, str] | None = None,
+    legacy: dict[str, Any], journal: dict[str, Any], steps: Mapping[str, str] = {},
 ) -> dict[str, Any]:
     """The answer in `steps` for every step the journal holds, the run's own files for the rest."""
-    if steps is None:
-        steps = {name: "observed" for name, (flag, _rung) in _STEPS.items() if journal.get(flag)}
     held = {step: value for step, value in steps.items() if value != "not_observed"}
     status = str(legacy.get("observation_status", "unknown"))
     merged = {**legacy, **journal}

@@ -71,6 +71,7 @@ from ..external_effect_receipts import (
 )
 from ..workflows.observation_journal import (
     RUN_FILE_SOURCE,
+    RUN_FILE_STEPS,
     RUN_STOPS,
     lifecycle_steps,
     observation_failure_diagnostic,
@@ -235,6 +236,10 @@ def append_event(run_dir: Path, event: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
+def _note(run_dir: Path, event: str, message: str, record: dict[str, Any], *fields: str) -> None:
+    append_event(run_dir, {"event": event, "level": "info", "message": message, "data": {field: record[field] for field in fields}})
+
+
 def open_run_attempt(paths: OmhPaths, run_id: str) -> None:
     """Start an attempt of a run: what the attempt before it showed no longer counts, what it owed still does."""
     run_dir = paths.runtime_runs_dir / run_id
@@ -297,15 +302,7 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
         atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
     if delegation.get("observed"):
         _tell_journal(run_dir, "worker_result", status="observed" if record["result"] == "completed" else record["result"])
-    append_event(
-        run_dir,
-        {
-            "event": "delegation_recorded",
-            "level": "info",
-            "message": f"delegation {record['result']}",
-            "data": {"requested": record["requested"], "observed": record["observed"]},
-        },
-    )
+    _note(run_dir, "delegation_recorded", f"delegation {record['result']}", record, "requested", "observed")
     return record
 
 
@@ -322,18 +319,9 @@ def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, 
         _tell_journal(run_dir, "worker_dispatch")
     if verified or gaps or status in RUN_STOPS:
         _tell_journal(run_dir, "verification", status="observed" if verified else "blocked" if gaps else str(status))
-    append_event(
-        run_dir,
-        {
-            "event": "wrapper_contract_recorded",
-            "level": "info",
-            "message": f"wrapper contract {record['completion_status']}",
-            "data": {
-                "prompt_dispatched": record["prompt_dispatched"],
-                "hermes_response_observed": record["hermes_response_observed"],
-                "verification_observed": record["verification_observed"],
-            },
-        },
+    _note(
+        run_dir, "wrapper_contract_recorded", f"wrapper contract {record['completion_status']}", record,
+        "prompt_dispatched", "hermes_response_observed", "verification_observed",
     )
     return record
 
@@ -341,20 +329,9 @@ def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, 
 def write_routing_decision(run_dir: Path, routing: dict[str, Any]) -> dict[str, Any]:
     record = build_routing_record(routing)
     atomic_write_json(run_dir / "routing.json", record, private=True)
-    append_event(
-        run_dir,
-        {
-            "event": "routing_decision_recorded",
-            "level": "info",
-            "message": f"routing {record['action']} {record['selected_skill']}",
-            "data": {
-                "source": record["source"],
-                "action": record["action"],
-                "selected_skill": record["selected_skill"],
-                "confidence": record["confidence"],
-                "score": record["score"],
-            },
-        },
+    _note(
+        run_dir, "routing_decision_recorded", f"routing {record['action']} {record['selected_skill']}", record,
+        "source", "action", "selected_skill", "confidence", "score",
     )
     return record
 
@@ -550,15 +527,7 @@ def _write_gate_record(
 ) -> dict[str, Any]:
     record = builder({"run_id": _run_id_for_dir(run_dir), **payload})
     atomic_write_json(run_dir / filename, record, private=True)
-    append_event(
-        run_dir,
-        {
-            "event": f"{kind}_recorded",
-            "level": "info",
-            "message": f"{kind} {record['status']}",
-            "data": {field: record[field] for field in event_fields},
-        },
-    )
+    _note(run_dir, f"{kind}_recorded", f"{kind} {record['status']}", record, *event_fields)
     if kind != "merge":
         _tell_journal(run_dir, kind, status="observed" if record["status"] == "passed" else record["status"])
     elif record["ready"]:
@@ -684,12 +653,9 @@ def _shown_steps(shown: dict[str, Any]) -> dict[str, str]:
     """The newest answer for each step the journal holds. For the rest the run's own files answer."""
     events = _list_or_empty(shown.get("journal_events"))
     merge = _object_or_empty(shown.get("merge"))
-    files = {
-        "executor_result_observed": _object_or_empty(shown.get("delegation")),
-        "review_result_observed": _object_or_empty(shown.get("review")),
-        "ci_result_observed": _object_or_empty(shown.get("ci")),
-        "merge_observed": merge if merge.get("merged") else {},
-    }
+    files = {step: _object_or_empty(shown.get(name.removesuffix(".json"))) for name, step in RUN_FILE_STEPS.items()}
+    if merge.get("merged"):
+        files["merge_observed"] = merge
     held = lifecycle_steps(events)
     return {step: status for step, status in lifecycle_steps(run_timeline(events, files)).items() if step in held}
 
@@ -1800,32 +1766,19 @@ def _held_gate(status: dict[str, Any], held: str | None, lifecycle: dict[str, An
 
 
 def _apply_lifecycle_merge_status(status: dict[str, Any], lifecycle: dict[str, Any]) -> dict[str, Any]:
-    if status.get("observed"):
+    merged = bool(lifecycle.get("merge_observed"))
+    if status.get("observed") or not (merged or lifecycle.get("merge_gate_observed")):
         return status
-    latest = _object_or_empty(lifecycle.get("latest_event"))
-    if lifecycle.get("merge_observed"):
-        return {
-            **status,
-            "required": True,
-            "observed": True,
-            "ready": True,
-            "merged": True,
-            "status": "merged",
-            "satisfied": True,
-            "summary": str(latest.get("summary") or status.get("summary", "")),
-        }
-    if lifecycle.get("merge_gate_observed"):
-        return {
-            **status,
-            "required": True,
-            "observed": True,
-            "ready": True,
-            "merged": False,
-            "status": "ready",
-            "satisfied": True,
-            "summary": str(latest.get("summary") or status.get("summary", "")),
-        }
-    return status
+    return {
+        **status,
+        "required": True,
+        "observed": True,
+        "ready": True,
+        "merged": merged,
+        "status": "merged" if merged else "ready",
+        "satisfied": True,
+        "summary": str(_object_or_empty(lifecycle.get("latest_event")).get("summary") or status.get("summary", "")),
+    }
 
 
 def _delegated_runtime_observation_status(
