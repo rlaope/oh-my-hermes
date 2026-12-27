@@ -661,7 +661,7 @@ test("recent use is read only when it is opened, each time anew, and tells two l
   await expect(page.getByTestId("vl-use-names")).toHaveCount(0);
   await mock("mock.vault", { bot, set: { rows: [ROW] } });
   await page.getByTestId("vl-again").click();
-  await expect(lines.nth(0)).toContainText("no longer in the list");
+  await expect(lines.nth(0)).toContainText("not in the list above");
   await part.focus();
   await expect(page.getByTestId("vl-use-about")).toContainText("This is no proof");
   await expect(part).toBeFocused();
@@ -691,6 +691,6 @@ test("recent use: a history that cannot be read is no empty one, a late answer f
   await page.getByTestId("vl-use").click();
   await page.getByTestId("vl-use").click();
   await expect(page.getByTestId("vl-used")).toHaveCount(1); // the bot is off all the time
-  await expect(page.getByTestId("vl-used")).not.toContainText("no longer in the list"); // nobody read it
+  await expect(page.getByTestId("vl-used")).not.toContainText("not in the list above"); // nobody read it
   await expect(page.getByTestId("vl-use-names")).toContainText("the list of logins was not read");
 });
