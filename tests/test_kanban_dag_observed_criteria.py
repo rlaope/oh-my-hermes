@@ -360,6 +360,26 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
         shared.write_text(json.dumps(receipt), encoding="utf-8")
         self.assertEqual((verdict(), checked()), ("criteria_evidence_failed", ""))
 
+    def test_a_failed_recheck_is_no_pass_for_the_release_before_either(self) -> None:
+        """Up to 7.0.0 OMH reads only the shared file, where its own earlier pass can stand. Mutation: write what is no pass
+        only to the node's own file, or there first, where a broken off write leaves that pass."""
+        (self.repo / "test_fixture.py").write_text(PASSING, encoding="utf-8")
+        self._define_observed(run="old", prose=False)
+        handoff(self.home, "old", "build")
+        call(action="settle", run="old", node="build", outcome="accepted")
+        self.assertTrue(self._run_evidence("python -m unittest test_fixture")["all_pass"])
+        own, = (self.home.omh / "runtime" / kanban_dag_evidence.EVIDENCE_STORE_DIR).glob("*/old/*.json")
+        receipt, shared = json.loads(own.read_text(encoding="utf-8")), own.with_name("suite.json")
+        bound = {key: receipt[key] for key in ("run", "node", "attempt_token", "criterion", "check", "tree_digest", "source")}
+        for status in ("failed", "skipped"):
+            with self.subTest(status=status):
+                shared.write_text(json.dumps(receipt), encoding="utf-8")
+                with patch.object(kanban_dag_evidence, "_write_json_atomic", wraps=kanban_dag_evidence._write_json_atomic) as writes:
+                    kanban_dag_evidence.record_observed_receipt(
+                        self.home.omh, dispatch_digest=receipt["kanban_dispatch"], status=status, **bound)
+                self.assertEqual([item.args[0] for item in writes.call_args_list], [shared, own])
+                self.assertEqual(json.loads(shared.read_text(encoding="utf-8"))["status"], status)
+
     def test_prose_only_criteria_remain_supported_for_subjective_work(self) -> None:
         res = call(
             action="define",
