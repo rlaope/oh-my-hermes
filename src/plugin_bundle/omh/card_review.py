@@ -1,14 +1,15 @@
 """One line on a finished Kanban card: which model wrote it, which reviewed it, and whether that was independent.
 
-When a card closes, by any path that fires Hermes' ``kanban_task_completed``,
-the line goes on it as a comment, so a card nobody reviewed says so. Comments wake
-nobody and send no message. ``plugins.entries.omh.settings.card_review: off``
-stops it.
+When a card closes, by any path that fires Hermes' ``kanban_task_completed``, the
+line goes on it as a comment where OMH wanted a second reader for it
+(`kanban_lifecycle._unread_change`) or picks the children's models
+(``delegation.backend: omh``). ``plugins.entries.omh.settings.card_review: on``
+puts it on every card, ``off`` on none. Comments wake nobody and send no message.
 
 ``independent`` is said only when the records show it plainly. A conversation
 (a run of the card, or a session delegated from one, however deep) is a clean
 review when it was asked to review, completed, delegated nothing, called only
-tools in ``_READS`` and at least one, and has a model with a known maker on
+tools in ``_READS`` and at least one in ``_LOOKS``, and has a model with a known maker on
 record for every segment. Every other conversation counts as writing. The card
 is independent when the maker of a clean review wrote nothing on it and the
 maker of everything written is known. What a terminal command changed is not
@@ -29,6 +30,7 @@ from typing import Any, Final
 
 from . import card_contract, runtime_paths
 from .dag_run import handoff_path
+from .delegation_backend_mode import OMH_BACKEND, read_backend_mode
 from .delegation_ledger import read_ledger
 from .hermes_delegation import _conversation_session_ids
 from .kanban_board_reader import _worker_state_db, hermes_root
@@ -39,9 +41,9 @@ _LOG = logging.getLogger("omh.card_review")
 _UNKNOWN: Final = "an unknown model"
 # Makers, not models: a dated, regional or `-latest` id needs no rule, and an id that names none or two is a gap.
 _MAKERS: Final = re.compile(r"(?<![a-z])(claude|gpt|gemini|grok|glm|deepseek|qwen|kimi|minimax)(?![a-z])")
-_READS: Final = frozenset({
-    "read_file", "search_files", "terminal", "process_manage", "skill_view", "skills_list", "web_search", "web_extract",
-    "vision_analyze", "tool_search", "tool_describe", "kanban_show", "kanban_comment", "kanban_heartbeat", "kanban_complete"})
+_LOOKS: Final = frozenset({"read_file", "search_files", "terminal", "web_extract", "vision_analyze"})  # what can show a reviewer the change
+_READS: Final = _LOOKS | {"process_manage", "skill_view", "skills_list", "web_search", "tool_search", "tool_describe",
+                          "kanban_show", "kanban_comment", "kanban_heartbeat", "kanban_complete"}
 
 
 def maker(model: str) -> str:
@@ -67,12 +69,12 @@ def _conversations(db: sqlite3.Connection, session: str, seen: set[str]) -> list
 
 
 def _ran(name: str, arguments: object, own_reports: set[str]) -> set[str]:
-    """The tools one recorded call ran: those inside a `tool_call`, and a read for a write to the child's own report."""
+    """The tools one recorded call ran: those inside a `tool_call`, and none for a write to the child's own report."""
     try:
         given = json.loads(arguments) if isinstance(arguments, str) else {}
         if name == "tool_call":
             return {tool for call in given["calls"] for tool in _ran(call["name"], json.dumps(call["arguments"]), own_reports)}
-        return {"read_file"} if name == "write_file" and given["path"] in own_reports else {name}
+        return set() if name == "write_file" and given["path"] in own_reports else {name}
     except (KeyError, TypeError, ValueError, RecursionError):
         return {name}
 
@@ -113,7 +115,7 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
                     "FROM messages, json_each(messages.tool_calls) WHERE role = 'assistant' AND session_id IN ({})", segments)
                 for tool in _ran(name, arguments, own)}
             reading = bool(asked & segments) and not delegated and tools <= _READS
-            clean = (reading and bool(tools) and all(map(maker, models))
+            clean = (reading and bool(tools & _LOOKS) and all(map(maker, models))
                      and {status for name, status in stops if name in segments} == {"completed"})
             judged.append((models, reading, clean))
     return judged
@@ -149,9 +151,13 @@ def note_finished_card(task_id: str, board: str, sessions: Mapping[str, int] | N
 
     ``sessions`` names the run of each session of an Outcome (`outcome_card`): Hermes keeps none for a run that ends parked."""
     try:
-        hermes_home = runtime_paths.plugin_home(hermes=True)
-        if card_contract.setting(hermes_home, SETTING) in {"0", "false", "off", "no"}:
-            return
+        hermes_home, omh_home = runtime_paths.plugin_home(hermes=True), runtime_paths.plugin_home()
+        said = card_contract.setting(hermes_home, SETTING)
+        if said not in {"1", "true", "on", "yes"}:
+            from . import kanban_lifecycle  # its own imports lead back here
+            note = kanban_lifecycle._read_json(kanban_lifecycle._binding_path(omh_home, board, task_id, hermes_home)) or {}
+            if said in {"0", "false", "off", "no"} or "card_read_asked" not in note and read_backend_mode(hermes_home)["backend"] != OMH_BACKEND:
+                return
         from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
         with kanban_db_connect.connect_closing(board=board or None) as connection:
             task = kanban_db.get_task(connection, task_id)
@@ -162,7 +168,7 @@ def note_finished_card(task_id: str, board: str, sessions: Mapping[str, int] | N
             runs = kanban_db.list_runs(connection, task_id)
             if sessions is not None:
                 runs = [replace(run, metadata={"worker_session_id": name}) for name, number in sessions.items() for run in runs if run.id == number]
-            line = review_line(runs, review_runs, hermes_home, runtime_paths.plugin_home())
+            line = review_line(runs, review_runs, hermes_home, omh_home)
             kanban_db.add_comment(connection, task_id, "omh", line)
     except (AttributeError, ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error) as error:
         _LOG.warning("no review line for card %s: %s", task_id, type(error).__name__)

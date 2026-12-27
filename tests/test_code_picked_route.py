@@ -232,6 +232,20 @@ class ReviewerTest(_Routes):
         (route,) = self.routes({"goal": cards.REVIEW})
         self.assertEqual(route["fallback_providers"], [{"provider": "other", "model": GEMINI}])
 
+    def test_a_maker_no_review_chain_names_reads_where_it_is_the_only_other_one(self) -> None:
+        self.home.execute("UPDATE session_model_usage SET model = ?", (GPT,))
+        config = Path(self.home.hermes, "config.yaml")
+        config.write_text(CONFIG.replace(OPUS, "deepseek-flash"), encoding="utf-8")
+        routes = Path(self.home.omh, "routing", "model-providers.json")
+        for models, reader in (({GPT: "other", "deepseek-flash": "house"}, "deepseek-flash"),
+                               ({GPT: "other", "deepseek-flash": "house", GEMINI: "other"}, GEMINI), ({"deepseek-flash": "house"}, "deepseek-flash")):
+            with self.subTest(models=list(models)):
+                routes.write_text(json.dumps({"schema_version": "model_provider_routes/v1", "models": {
+                    model: {"provider": provider, "model": model} for model, provider in models.items()}}), encoding="utf-8")
+                (route,) = self.routes({"goal": cards.REVIEW})
+                self.assertEqual(route["model"], reader)
+                self.assertNotIn("no other maker", route["label"])
+
     def test_without_another_maker_the_route_and_the_card_both_say_so(self) -> None:
         self.serve()
         (route,) = self.routes({"goal": cards.REVIEW})
@@ -290,6 +304,9 @@ class ReviewerTest(_Routes):
                 self.assertNotIndependent()
                 self.home.execute("DELETE FROM messages WHERE session_id = ? AND tool_calls LIKE '%write_file%'", (child,))
                 self.assertIndependent()
+        self.home.execute("DELETE FROM messages WHERE session_id = 'c-check'")
+        self.wrote("c-check", own)
+        self.assertNotIndependent()  # a report on a change it never looked at
 
     def test_a_mark_no_run_knows_asks_for_no_review(self) -> None:
         self.child("c-ghost", GPT, goal="Review the parser [dag:feat/ghost]", tools=("terminal",))
@@ -320,6 +337,10 @@ class ReviewerTest(_Routes):
         with mock.patch.object(Path, "write_text"):  # `finish` would write its own config over this one
             ((_card, _author, line),) = self.finish(None, run())
         self.assertEqual(line, f"Written by {OPUS} · reviewed by {GPT} · independent")
+        off = f"{CONFIG}plugins:\n  entries:\n    omh:\n      settings:\n        card_review: off\n"
+        Path(self.home.hermes, "config.yaml").write_text(off, encoding="utf-8")
+        with mock.patch.object(Path, "write_text"):
+            self.assertEqual(self.finish(None, run()), [], "and off leaves it out")
 
 
 class TogetherTest(_Routes):

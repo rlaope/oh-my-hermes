@@ -231,8 +231,10 @@ scratch directory outside any repository, so the outside-repository rule below
 gives it user-global records, and still no project's. When at most one person
 per platform may write to the profile, Discord included, a worker also reads the
 records of the channel its card was filed in: the card names the session that
-filed it, and that session's `origin_json` names the channel. A card from
-anywhere else, or a profile a second person may write to, adds nothing.
+filed it, and that session's `origin_json` names the channel. A Discord direct
+message is such a channel of its own, so what was said there reaches only the
+worker of a card filed there. A card from anywhere else, or a profile a second
+person, a role or a group may write to, adds nothing.
 
 One session id can have two providers. Hermes' session-hygiene agent and its
 `/compress` agent load the provider as `platform="cli"` under the live gateway

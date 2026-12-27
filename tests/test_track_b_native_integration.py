@@ -158,7 +158,8 @@ class DelegationProviderTests(unittest.TestCase):
         provider = OmhDelegationProvider()
         self.assertEqual(provider.name, OMH_DELEGATION_BACKEND_NAME)
         self.assertTrue(provider.is_available())
-        self.assertEqual(provider.task_parameters({}), {}, "there is no tier or role to pick")
+        for own in ({}, {"tiers": {}}, {"roles": {}}, {"tiers": {}, "roles": None}):
+            self.assertEqual(provider.task_parameters({"backends": {"omh": own}}), {}, "there is no tier or role to pick")
         config = {"backends": {"omh": {"tiers": {"fast": {"model": "gpt-5-nano"}}}}}
         params = provider.task_parameters(config)
         reserved = {

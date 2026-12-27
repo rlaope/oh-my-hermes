@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _cli_harness import run_cli, turn_omh_on
-from _legacy_display import brand_legacy_home, seed_legacy_widget
+from _legacy_display import brand_legacy_home, display_keys, seed_legacy_widget
 from _platform_support import requires_posix_permissions, requires_symlinks
 from omh.install.config_adapter import external_dirs, memory_provider_selection, plugin_omh_home_setting
 from omh.install.config_reversal import MANAGED_CONFIG_WRITES_STATE_KEY, load_managed_config_writes
@@ -62,6 +62,8 @@ class _Home:
         status, _stdout, stderr = self.run("setup", "--with-plugin")
         assert status == 0, stderr
         turn_omh_on(self.base)
+        status, stdout, stderr = self.run("handover", "off")  # that version had none
+        assert status == 0, stdout + stderr
         self.brand(self.config, skin)
 
 
@@ -84,7 +86,7 @@ def _assert_every_managed_key_landed(case: unittest.TestCase, home: _Home, confi
 
 
 class FreshInstallTests(unittest.TestCase):
-    def test_setup_writes_no_display_key_and_installs_no_widget_or_skin(self) -> None:
+    def test_setup_leaves_hermes_terminal_as_it_is_and_installs_no_widget_or_skin(self) -> None:
         with TemporaryDirectory() as tmp:
             home = _Home(Path(tmp))
             home.config.write_text(BEFORE, encoding="utf-8", newline="")
@@ -93,7 +95,7 @@ class FreshInstallTests(unittest.TestCase):
 
             self.assertEqual(status, 0, stderr)
             config_text = home.config.read_text(encoding="utf-8")
-            self.assertNotIn("display:", config_text)
+            self.assertEqual(display_keys(config_text), ["platforms"])
             _assert_every_managed_key_landed(self, home, config_text)
             self.assertFalse((home.hermes_home / "tui-widgets").exists())
             self.assertFalse((home.hermes_home / "skins").exists())
@@ -161,7 +163,7 @@ class FreshInstallTests(unittest.TestCase):
             self.assertEqual(home.run("setup", "--no-omh-tui")[0], 0)
             self.assertEqual(home.run("update", "--no-omh-tui", "--yes")[0], 0)
 
-            self.assertNotIn("display:", home.config.read_text(encoding="utf-8"))
+            self.assertEqual(display_keys(home.config.read_text(encoding="utf-8")), ["platforms"])
 
 
 class UpdateReleaseTests(unittest.TestCase):

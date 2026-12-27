@@ -137,6 +137,8 @@ class SwitchTests(HandOverCase):
         hand_over.switch(self.paths, False)
         for own, chat, key, value in (("  tool_progress: verbose\n", "discord", "tool_progress", None),
                                       ("  platforms:\n    discord:\n      tool_progress: new\n", "discord", "tool_progress", "new"),
+                                      ("  tool_progress_overrides:\n    discord: verbose\n", "discord", "tool_progress", None),
+                                      ("  tool_progress_overrides:\n    discord: verbose\n", "whatsapp", "tool_progress", "false"),
                                       ("  interim_assistant_messages: true\n", "slack", "interim_assistant_messages", None)):
             with self.subTest(own=own):
                 self.write(f"{FRESH}display:\n{own}")

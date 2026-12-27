@@ -24,6 +24,7 @@ import test_dag_tool as dag_tests  # noqa: E402  (helpers only)
 from _delegation_state import PARENT, homes, start  # noqa: E402
 from _module_patch import patch_modules  # noqa: E402
 
+from omh.plugin_bundle.omh import kanban_lifecycle  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import append_delegation_route_provenance  # noqa: E402
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks  # noqa: E402
@@ -203,6 +204,8 @@ class ReviewLineTest(_Card):
     def test_only_tools_known_to_read_leave_a_review_clean(self) -> None:
         self.child("review", GPT, goal=REVIEW, tools=())
         self.assertNotIndependent()  # no tool record at all
+        self.called("review", "kanban_show", "kanban_comment", "kanban_heartbeat", "kanban_complete", "skill_view")
+        self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · no clean review · not independent", "it never looked at the change")
         self.called("review", "read_file", "search_files", "terminal")
         self.assertIndependent()
         for tool in ("write_file", "execute_code", "tool_call", "a_tool_of_tomorrow"):
@@ -235,10 +238,15 @@ class ReviewLineTest(_Card):
 
 
 class FinishedCardTest(_Card):
-    def test_the_line_is_a_comment_unless_it_was_switched_off(self) -> None:
-        for setting in (None, "on", "maybe"):
-            self.assertEqual(self.finish(setting), [(CARD, "omh", f"Written by {OPUS} · no clean review · not independent")], setting)
-        self.assertEqual(self.finish("off"), [])
+    def test_the_line_is_a_comment_and_only_where_it_was_switched_on_or_omh_asked_for_a_reader(self) -> None:
+        line = [(CARD, "omh", f"Written by {OPUS} · no clean review · not independent")]
+        self.assertEqual(self.finish("on"), line)
+        for setting in (None, "off", "maybe"):
+            self.assertEqual(self.finish(setting), [], setting)
+        kanban_lifecycle._atomic_write_json(
+            kanban_lifecycle._binding_path(self.home.omh, "default", CARD, self.home.hermes), {"card": True, "card_read_asked": 1})
+        for setting, said in ((None, line), ("maybe", line), ("off", [])):
+            self.assertEqual(self.finish(setting), said, setting)
 
     def test_a_card_reopened_by_another_check_gets_no_line(self) -> None:
         self.assertEqual(self.finish("on", status="blocked"), [])

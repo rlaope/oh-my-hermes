@@ -878,6 +878,9 @@ class DiscordThreadScopeTests(_Messenger):
         self.assertNotIn(saved, self.turn(self.console("cli-2"), 1, "release checklist"), "a terminal is no worker")
         for name, allow in (("two-people", {"DISCORD_ALLOWED_USERS": f"{DISCORD_OWNER},{DISCORD_DM}"}), ("anybody", {"DISCORD_ALLOW_ALL_USERS": "true"}),
                             ("two-by-number", {"GATEWAY_ALLOWED_USERS": f"{DISCORD_OWNER},{DISCORD_DM}"}),
+                            ("anybody-in-a-list", {"DISCORD_ALLOWED_USERS": "'[\"*\"]'"}), ("anybody-on-telegram", {"TELEGRAM_ALLOWED_USERS": '"[\\"*\\"]"'}),
+                            ("anybody-anywhere", {"GATEWAY_ALLOWED_USERS": '["*"]'}),
+                            ("two-in-a-list", {"GATEWAY_ALLOWED_USERS": f'"[\\"{DISCORD_OWNER}\\",\\"{DISCORD_DM}\\"]"'}),
                             ("a-role", {"DISCORD_ALLOWED_USERS": DISCORD_OWNER, "DISCORD_ALLOWED_ROLES": "1111111111"}),
                             ("a-group", {"DISCORD_ALLOWED_USERS": DISCORD_OWNER, "TELEGRAM_GROUP_ALLOWED_CHATS": "-1001234567890"})):
             with self.subTest(name=name):
@@ -890,6 +893,23 @@ class DiscordThreadScopeTests(_Messenger):
                 self.assertEqual(saved in self.turn(self.worker(f"w-{len(line)}-{knows}", "t_00000001"), 1, "release checklist"), knows)
         self.write_pairing("discord", DISCORD_DM)
         self.assertNotIn(saved, self.turn(self.worker("w-paired", "t_00000001"), 1, "release checklist"), "a second person was let in later")
+
+    def test_a_fact_from_a_dm_reaches_the_worker_of_a_card_filed_in_that_dm_and_no_other(self) -> None:
+        self.write_env(DISCORD_ALLOWED_USERS=f"'[\"{DISCORD_OWNER}\"]'")  # one person, as a list
+        places = {"dc-dm": {"chat_type": "dm", "chat_id": DISCORD_DM}, "dc-channel": {"chat_type": "group", "chat_id": self.PARENT}}
+        with closing(sqlite3.connect(self.hermes / "kanban.db")) as board, board:
+            board.executescript(_STOCK_SCHEMA_SQL)
+            board.executemany("INSERT INTO tasks (id, title, session_id) VALUES (?, 'x', ?)", [("t_00000001", "dc-dm"), ("t_00000002", "dc-channel")])
+        saved = {}
+        for session, place in places.items():
+            self.write_thread_origin(session, str(place["chat_id"]), "", chat_type=place["chat_type"], user_id=DISCORD_OWNER)
+            chat = self.gateway(session, "discord", user_id=DISCORD_OWNER, **place)
+            fact = f"Reviews of {session} use the release checklist."
+            self.turn(chat, 1, fact, author_id=DISCORD_OWNER)
+            saved[session] = json.loads(chat.handle_tool_call("omh_remember", {"action": "save", "summary": fact}))["record_id"]
+        for card, session in (("t_00000001", "dc-dm"), ("t_00000002", "dc-channel")):
+            with self.subTest(session=session):
+                self.assertEqual(rendered_ids(self.turn(self.worker(f"w-{card}", card), 1, "release checklist")), [saved[session]])
 
     def test_threads_without_auto_creation_provenance_keep_their_own_scope(self) -> None:
         parent = self.gateway("dc-parent", "discord", chat_type="group", chat_id=self.PARENT, user_id=DISCORD_OWNER)

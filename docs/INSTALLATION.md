@@ -5083,14 +5083,15 @@ chats, but not Hermes' own terminal chat (`hermes`).
 - The task has a goal, constraints, a "done when" with a command, evidence and
   known facts. The command has to fail before the work starts and to pass on the
   final commit ([the card's contract](AGENT-BOARD.md#hold-a-card-to-its-own-contract)).
-- A worker that changed code is asked once, after its check passed, to have the
-  change read by a helper. With two makers' models set up the helper runs on the
+- A worker that changed code is asked once per run, after its check passed, to have
+  the change read by a helper. With two makers' models set up the helper runs on the
   other one. The finished card says who wrote it and who reviewed it, or that nobody
-  did (`plugins.entries.omh.settings.card_review: off` leaves that line out). What a
-  worker commits after the review is checked, not reviewed again.
+  did. What a worker commits after the review is checked, not reviewed again.
+  `plugins.entries.omh.settings.card_review` set to `off` leaves that line out, and
+  `on` puts it on every finished card, also without the hand-over.
 - On a bot that only you may write to, a worker also knows what OMH remembered in the
-  channel its task came from. As soon as a second person may write, or for a task from
-  another channel, it does not.
+  channel or direct message its task came from. As soon as a second person may write,
+  or for a task from another channel, it does not.
 - Change your mind in one line, at any time: the task gets your new wish and a new
   check, and you get the result of the new wish only.
 - The result says what you have now and at most two things that are weak,
@@ -5159,7 +5160,7 @@ could not give the file back, nothing changes and the command says why.
 | `kanban.auto_decompose` | `false` | a worker's second question waits for you. With Hermes' default, `true`, Hermes plans such a task anew and runs it without your answer |
 | `delegation.oneshot_max_children` | `3` | a worker may start three helpers; Hermes' default is two |
 | `delegation.backend` | `omh` | the helper that reads a worker's change runs on another maker's model, where one is set up. Not written when `delegation.model` or `delegation.provider` names a model for your helpers |
-| `display.platforms.<chat>.tool_progress` and `.interim_assistant_messages` | `false`, for the chats where Hermes posts them: Discord, WhatsApp and Matrix both, Mattermost the first, Telegram and Slack the second | a chat gets the acknowledgement and the result, no tool lines. The terminal reads other settings and shows everything. Not written when you set `display.tool_progress` or `display.interim_assistant_messages` yourself |
+| `display.platforms.<chat>.tool_progress` and `.interim_assistant_messages` | `false`, for the chats where Hermes posts them: Discord, WhatsApp and Matrix both, Mattermost the first, Telegram and Slack the second | a chat gets the acknowledgement and the result, no tool lines. The terminal reads other settings and shows everything. Not written when you set `display.tool_progress` or `display.interim_assistant_messages` yourself, nor `tool_progress` for a chat you name in `display.tool_progress_overrides` |
 
 Worth setting yourself:
 

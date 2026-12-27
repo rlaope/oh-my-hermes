@@ -1402,19 +1402,23 @@ def kanban_lifecycle_pre_tool_directive(
 
 
 def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) -> str:
-    """Why a worker's checked card stays open once more: it changed code nobody else has read. Said once per run, so none gets stuck."""
+    """Why a worker's checked card stays open once more: it changed code nobody else has read. Said once per run, so none gets stuck.
+    Where OMH cannot tell, the card closes, and the same note gets it the line that nobody reviewed it (`card_review`)."""
     path, task = _binding_path(omh_home, board, task_id, hermes_home), _read_hermes_task_snapshot(hermes_home, board, task_id) or {}
-    card, run = _read_json(path) or {}, task.get("current_run_id")
+    card, run = _read_json(path) or {}, task.get("current_run_id") or 0
     if (task_id != os.environ.get("HERMES_KANBAN_TASK") or not card.get("card") or card.get("card_read_asked") == run
-            or task["claimed_source_status"] == "review"):
+            or task.get("claimed_source_status") == "review"):
         return ""
-    log = ["git", "-C", str(task["workspace_path"]), "log", f"--since=@{int(task['first_started_at'])}"]
-    _, files = _git_read(Path(task["workspace_path"]), [*log, "--format=", "--name-only"])
-    if not dag_run.writes_code({"write_scope": list(filter(None, files.splitlines()))}):
+    where, since = str(task.get("workspace_path") or ""), task.get("first_started_at")
+    log = ["git", "-C", where, "log", f"--since=@{int(since or 0)}"]
+    code, files = _git_read(Path(where), [*log, "--format=", "--name-only"]) if where and since else (None, "")
+    if code == 0 and not dag_run.writes_code({"write_scope": list(filter(None, files.splitlines()))}):
         return ""
     try:
         _atomic_write_json(path, {**card, "card_read_asked": run})
     except OSError:  # without a note it would be sent away at every close
+        return ""
+    if code != 0:
         return ""
     return (f"The check of {task_id} passed. Before OMH closes it, somebody else reads the change: start one delegate_task helper with the goal "
             f"`Review {task_id}: read {shlex.join([*log, '-p'])} against the card, change nothing, name each fault with its line`. Settle what it "

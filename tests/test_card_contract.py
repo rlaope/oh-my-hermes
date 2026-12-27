@@ -11,6 +11,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -282,12 +283,27 @@ class CardGateTests(CardBoard):
         with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK}):
             self.assertIn("missing_receipt", self.refusal("kanban_complete", done), "the check comes first")
             self.assertTrue(self.verify())
-            self.assertIn(f"`Review {TASK}: read git -C {self.repo} log --since=@", self.refusal("kanban_complete", done))
+            self.assertIn(f"`Review {TASK}: read {shlex.join(['git', '-C', str(self.repo), 'log'])} --since=@", self.refusal("kanban_complete", done))
             self.assertEqual(self.refusal("kanban_complete", done), "", "a worker that gets no helper is not stuck")
             self.claim(run=2)
             self.assertTrue(self.verify())
             self.assertIn(f"`Review {TASK}", self.refusal("terminal", shell), "the next run is sent again, also from a shell")
             self.assertEqual(self.refusal("terminal", shell), "")
+
+    def test_a_card_omh_cannot_judge_closes_and_is_noted_as_unread(self) -> None:
+        self.claim()
+        self.fix()
+        note = kanban_lifecycle._binding_path(self.omh, "default", TASK, self.hermes)
+        row, before = kanban_lifecycle._read_hermes_task_snapshot(self.hermes, "default", TASK), note.read_text(encoding="utf-8")
+        for name, given, git, asked in (("no run id", {**row, "current_run_id": None}, None, [True, False]), ("no row", None, None, [False, False]),
+                                        ("no workspace", {**row, "workspace_path": None}, None, [False, False]),
+                                        ("no git", {**row, "workspace_path": str(self.hermes)}, None, [False, False]), ("git gives up", row, (None, ""), [False, False])):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK}), \
+                    mock.patch.object(kanban_lifecycle, "_read_hermes_task_snapshot", return_value=given), \
+                    mock.patch.object(kanban_lifecycle, "_git_read", **({"return_value": git} if git else {"wraps": kanban_lifecycle._git_read})):
+                note.write_text(before, encoding="utf-8")
+                self.assertEqual([bool(kanban_lifecycle._unread_change(str(self.omh), str(self.hermes), "default", TASK)) for _ in range(2)], asked)
+                self.assertIn("card_read_asked", json.loads(note.read_text(encoding="utf-8")), "its line then says that nobody reviewed it")
 
     def test_nobody_is_sent_to_a_second_reader_without_new_code(self) -> None:
         self.fix()

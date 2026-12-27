@@ -197,7 +197,7 @@ def _turn_on(text: str, home: Path, record: dict[str, Any]) -> ConfigChange:
             leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who named one for the helpers keeps it
     leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
     leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items() if config_scalar_text(text, ("display", key)) is None
-               for chat in chats}
+               for chat in chats if key != "tool_progress" or config_scalar_text(text, ("display", "tool_progress_overrides", chat)) is None}
 
     def edit(body: str) -> ConfigChange:
         lines = body.splitlines()

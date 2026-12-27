@@ -11,6 +11,7 @@ files with the manifests the old installers recorded.
 from __future__ import annotations
 
 import hashlib
+from itertools import takewhile
 import json
 from pathlib import Path
 
@@ -124,6 +125,13 @@ def _sha256(payload: bytes) -> str:
 # whatever is on disk, so any payload with its own digest recorded reads as
 # OMH's, which is all the remover asks.
 LEGACY_WIDGET_PAYLOAD = b"// omh-status.mjs as an earlier OMH installed it\nexport default function register() {}\n"
+
+
+def display_keys(config_text: str) -> list[str]:
+    """The keys under `display:`. A new home gets `platforms` alone, how loud each chat is; Hermes' own terminal reads none of it."""
+    lines = config_text.splitlines()
+    block = takewhile(lambda line: line[:1] in ("", " "), lines[lines.index("display:") + 1:]) if "display:" in lines else ()
+    return [line.strip().partition(":")[0] for line in block if line[:2] == "  " and line[2:3].strip()]
 
 
 def seed_legacy_widget(hermes_home: Path) -> Path:

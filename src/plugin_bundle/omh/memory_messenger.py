@@ -111,6 +111,7 @@ _SAFE_ALIAS = re.compile(r"^[A-Za-z0-9@.+\-]+$")
 _CONFIG_GRANT_LINE = re.compile(r"^\s*(allow_from|allowed_users|allow_all_users|allowed_roles|dm_policy)\s*:(.*)$")
 # One that lets a group in. It says nothing about a DM, so only a worker's profile is judged by it.
 _CONFIG_GROUP_LINE = re.compile(r"^\s*group_(?:allow_from|allowed\w*|policy)\s*:(?!\s*(?:\[\]|disabled)\s*$)", re.MULTILINE)
+_QUOTED = re.compile(r"""(["'])((?:\\.|(?!\1).)*)\1\s*(?:#.*)?""")
 _CONFIG_ABSENT_VALUES = frozenset({"[]", "null", "~", '""', "''", "false", "no", "off"})
 _CONFIG_SAFE_DM_POLICIES = frozenset({"pairing", "disabled"})
 
@@ -359,7 +360,13 @@ class HermesAuthorization:
 
 
 def _split(value: str) -> list[str]:
-    return [part.strip() for part in str(value or "").split(",") if part.strip()]
+    """An allowlist as Hermes reads it (`_coerce_allow_set`): a JSON list, else comma-separated. One that holds a `*` anywhere is open."""
+    try:
+        listed = json.loads(value) if value.lstrip().startswith("[") else None
+    except (ValueError, RecursionError):
+        listed = None
+    parts = [str(part).strip() for part in (listed if isinstance(listed, list) else value.split(","))]
+    return ["*"] if any("*" in part for part in parts) else [part for part in parts if part]
 
 
 def _parse_dotenv(text: str | None) -> dict[str, str]:
@@ -372,8 +379,8 @@ def _parse_dotenv(text: str | None) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = (part.strip() for part in line.split("=", 1))
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
+        if quoted := _QUOTED.fullmatch(value):
+            value = re.sub(r"\\(.)", r"\1", quoted[2])  # Hermes writes a list as "[\"1\",\"2\"]"
         elif " #" in value:
             value = value.split(" #", 1)[0].strip()
         values[key] = value
