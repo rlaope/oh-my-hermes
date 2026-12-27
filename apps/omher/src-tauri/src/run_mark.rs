@@ -498,6 +498,9 @@ mod tests {
         assert!(lock.is_some(), "the start gets its lock once the asker lets go");
         assert!(pauses > 0, "its first try met the asker");
         assert_eq!(held(&home), Some(true), "and it holds it");
+        let began = std::time::Instant::now();
+        assert!(take_lock_at_start(&home).is_none());
+        assert!(began.elapsed() >= std::time::Duration::from_millis(40), "a start waits between its tries");
     }
 
     #[cfg(unix)]
