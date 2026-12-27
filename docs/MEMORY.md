@@ -218,45 +218,34 @@ conversation" lost messages it never had, and a group chat's write would
 settle the operator's brief. The write journal still records Hermes memory
 writes from every writing context.
 
-A Kanban worker is a console: Hermes starts it as
-`hermes -p <profile> --cli ... chat -q` (`hermes_cli/kanban_db_dispatch.py`),
-which builds its agent with `platform="cli"`, so its turns keep their records.
-The gateway starts one itself with `platform="kanban"`. It runs unattended,
-recognised by that platform, or by `HERMES_KANBAN_TASK` or
-`HERMES_SESSION_SOURCE=kanban` in the worker's environment, read at
-`initialize`. A worker gets no reminder, brief or digest, raises no brief,
+A Kanban worker sees what the chat that filed its card sees. Hermes starts it as
+`hermes -p <profile> --cli ... chat -q` (`hermes_cli/kanban_db_dispatch.py`) or, from
+the gateway, with `platform="kanban"`; OMH recognises it by that platform, or by
+`HERMES_KANBAN_TASK` or `HERMES_SESSION_SOURCE=kanban` in its environment. It gets:
+
+- **the channel's records,** for a card filed in a channel OMH can verify, a Discord
+  direct message or thread included, however many people write there;
+- **the owner's memory,** for a card filed at a terminal, or in a direct message that is
+  the owner's (see [Messenger conversations](#messenger-conversations));
+- **nothing personal** for any other card: a shared or unknown chat, a webhook, the API,
+  a cron job, a session of another profile, or an origin that cannot be read.
+
+OMH notes the session that filed a card itself, once, when `kanban_create`, `/persistent`
+or the terminal's board made it (`runtime/kanban_lifecycle/<board>/filed/`). A card a
+worker files keeps the session of the worker's own card. Hermes' `session_id` on the card
+decides nothing, because a chat can set it. So a card without a note gives its worker
+nothing personal: one from `hermes kanban create` in a shell, from Hermes' dashboard, from
+omher's `/persistent background`, from a profile without OMH, one Hermes split off by
+itself, or one older than this rule.
+
+A worker runs unattended. It gets no reminder, brief or digest, raises no brief,
 moves no counter and records no session close: a question asked or a digest
 served there would count as delivered to the operator, and the brief would ask
-an unattended run to remove Hermes entries. A worker's default workspace is a
-scratch directory outside any repository, so the outside-repository rule below
-gives it user-global records, and still no project's. It gets them, and those of
-the channel its card was filed in, only while at most one person per platform can
-write to any profile of this Hermes installation. All of them count, since they share
-the board, and one profile's bot may serve another. OMH decides it by one rule:
-
-- **Ids are counted, platform by platform:** `<PLATFORM>_ALLOWED_USERS` in the
-  environment and in `.env`, and both pairing folders, for every platform. An entry
-  of `GATEWAY_ALLOWED_USERS` that is no Discord, Telegram or Slack id counts for
-  every platform OMH has no id shape for, such as Matrix, email or SMS. One person
-  spelled in two ways is two.
-- **Any other way in has to be shut:** an allow-all flag, a DM or group policy, an
-  allowed role, group or LINE room, a list in `config.yaml` or `gateway.json`,
-  allowed bots, A2A peers, a relay, a webhook that is on. Shut means empty, `false`, `none`, `disabled` or
-  `pairing`; a policy of `allowlist` is not. A list of channels only narrows and does
-  not count, with one exception: while `DISCORD_ALLOWED_USERS` is empty, Hermes'
-  Discord adapter lets in whoever writes in a listed channel. Then
-  `DISCORD_ALLOWED_CHANNELS`, and any `allowed_channels` in `config.yaml`, has to be
-  empty too.
-
-One thing is not seen: a platform plugin of a third party that names its list
-differently, or that lets people in without one.
-
-The card names the session that filed it, and that session's `origin_json` names
-the channel. A Discord direct message is such a channel of its own, so what was said
-there reaches only the worker of a card filed there. A card from anywhere else adds
-nothing of a channel. A worker's memory is
-searched for the card's title and then its body, within the 250 characters any
-query has; a fact that shares no word with them stays out of the request.
+an unattended run to remove Hermes entries. Its default workspace is a
+scratch directory outside any repository, where the outside-repository rule below
+applies. Its memory is searched for the card's title and then its body, within the
+250 characters any query has; a fact that shares no word with them stays out of the
+request.
 
 One session id can have two providers. Hermes' session-hygiene agent and its
 `/compress` agent load the provider as `platform="cli"` under the live gateway

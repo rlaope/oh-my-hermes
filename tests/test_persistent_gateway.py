@@ -77,6 +77,11 @@ class GatewayPersistent(unittest.TestCase):
         self.event.message_id = None
         self.assertEqual(self.invoke(self.route("/persistent background Fix it")), "ready")
         self.assertEqual(run.call_args.args[3:], ("background", "Fix it"))
+        self.assertEqual(run.call_args.kwargs, {"session": ""}, "a chat Hermes has no session for yet")
+        self.store.resolve_session_id_for_key.return_value = ("chat-1", self.db)
+        with patch.object(pg, "_control", return_value=({}, False)):
+            self.invoke(self.route("/persistent background Fix it"))
+        self.assertEqual(run.call_args.kwargs, {"session": "chat-1"})
         self.assertEqual({c.args[1] for c in self.gateway._check_slash_access.call_args_list},
                          {"persistent", "goal", "kanban"})
         self.store.resolve_session_id_for_key.assert_called_with("profile:chat")

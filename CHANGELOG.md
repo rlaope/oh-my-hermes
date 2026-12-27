@@ -167,10 +167,10 @@ All notable changes will be documented here.
 - **A board worker reads your memory again.** Today's Hermes gateway starts every worker
   with a chat id of its own, and OMH took that for a messenger and showed the worker
   nothing. It also searched your memory for the line `work kanban task t_…` instead of
-  what the card asks. On a bot that only you write to, a worker now gets what a terminal
-  session gets, chosen by the card's title and body. A second person on any platform, or
-  a policy, role, group, bot or relay that may let one in, and it gets nothing
-  (`docs/MEMORY.md` has the rule).
+  what the card asks. A worker now sees what the chat that filed its card sees, chosen by
+  the card's title and body: a channel's records for a card from that channel, your own
+  memory for one from a terminal or your own direct message, and nothing personal for any
+  other (`docs/MEMORY.md` has the rule).
 
 - **After `omh setup` a chat gets two messages for a request, and code a second
   reader.** Discord, WhatsApp, Matrix, Mattermost, Telegram and Slack show the
@@ -179,9 +179,9 @@ All notable changes will be documented here.
   a helper before its card closes, on another maker's model when two are set up (a review
   chain of your own is used as it is), and
   the card then says who wrote it and who reviewed it, or that nobody did. A helper
-  that never looked at the change counts as no review. On a bot that only you write to,
-  a worker knows what you told the bot in the channel or direct message the task came
-  from. A setting of your own stays, and `omh handover off` takes back what setup
+  that never looked at the change counts as no review. A worker knows what was said to
+  the bot in the channel or Discord direct message the task came from. A setting of your
+  own stays, and `omh handover off` takes back what setup
   wrote. An install that hands work over already gets the new settings with
   `omh handover on`; without them, only a worker held to its card's contract is asked
   for a reader.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
@@ -12,7 +13,10 @@ from _local_package import load_local_package
 from _module_patch import patch_modules
 
 load_local_package()
-from omh.plugin_bundle.omh import kanban_lifecycle  # noqa: E402
+from omh.plugin_bundle.omh import kanban_lifecycle, persistent_background  # noqa: E402
+from omh.tui.kanban_actions import KanbanClient  # noqa: E402
+from omh.tui.kanban_guards import CapabilityProbe, GuardedHermesClient  # noqa: E402
+from omh.tui.kanban_ticket import create_ticket_integration  # noqa: E402
 from _worker_card import created, file_card, store_card, store_session  # noqa: E402
 from test_memory_messenger import DISCORD_DM, DISCORD_OWNER, SLACK_DM, SLACK_OWNER, SLACK_TEAM, TELEGRAM_OWNER, _Messenger  # noqa: E402
 from test_memory_prefetch_canonical import rendered_ids  # noqa: E402
@@ -119,9 +123,10 @@ class WorkerMemoryOriginTests(_Messenger):
         store_session(self.hermes, "worker", "kanban")
         store_session(self.hermes, "cron", "cron")
         file_card(self.home, self.hermes, "t_00000001", "chat-b")
-        file_card(self.home, self.hermes, "t_00000002", "worker", worker_of="t_00000001")
-        file_card(self.home, self.hermes, "t_00000003", "worker", worker_of="t_00000002")
-        file_card(self.home, self.hermes, "t_00000004", "worker", worker_of="t_00000009")
+        with patch_modules({"agent": NS(), "agent.delegation_context": NS(owned_kanban_task=lambda: os.environ["HERMES_KANBAN_TASK"])}):
+            file_card(self.home, self.hermes, "t_00000002", "worker", worker_of="t_00000001")
+            file_card(self.home, self.hermes, "t_00000003", "worker", worker_of="t_00000002")
+            file_card(self.home, self.hermes, "t_00000004", "worker", worker_of="t_00000009")
         self.assert_gets("t_00000003", "channel")
         self.assert_gets("t_00000004", "nothing")
         with patch_modules({"agent": NS(), "agent.delegation_context": NS(owned_kanban_task=lambda: "")}):
@@ -136,6 +141,32 @@ class WorkerMemoryOriginTests(_Messenger):
         self.write_pairing("slack", "U02OTHER")
         with patch.dict(os.environ, {"HERMES_KANBAN_TASK": "t_00000001"}):
             self.assertEqual(rendered_ids(self.turn(live, 2, "release checklist")), [])
+
+    def test_a_card_from_the_terminals_board_or_persistent_is_its_sessions(self) -> None:
+        store_session(self.hermes, "console", "cli")
+        env = {"HERMES_HOME": str(self.hermes), "OMH_HOME": str(self.home), "PATH": ""}
+
+        def hermes(card: str, status: str):
+            def run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                store_card(self.hermes, card)
+                return subprocess.CompletedProcess([], 0, stdout=json.dumps({"id": card, "status": status, "assignee": "default"}), stderr="")
+            return run
+
+        with patch.dict(os.environ, {"HERMES_KANBAN_HOME": "", "HERMES_KANBAN_BOARD": ""}):
+            guarded = GuardedHermesClient(env, kanban_home=str(self.hermes), hermes_cmd=["hermes-fake"])
+            board = create_ticket_integration(env, root=self.hermes, guarded_client=guarded, session=lambda: "console").mutator
+            with patch.object(board.guarded, "probe_capabilities", return_value=CapabilityProbe(supported=True)), \
+                    patch.object(board.guarded, "_run_raw", side_effect=hermes("t_00000001", "triage")):
+                self.assertTrue(board.capture_triage("default", "captured").ok)
+            with patch.object(board.guarded, "_run_raw", side_effect=hermes("t_00000002", "ready")):
+                queued = board.queue_for_hermes("default", "queued", preview=board.preview_queue_for_hermes("default", "queued"))
+                self.assertTrue(queued.ok, queued)
+            with patch("omh.tui.kanban_actions.shutil.which", return_value="/bin/hermes"), \
+                    patch("omh.tui.kanban_actions.subprocess.run", side_effect=hermes("t_00000003", "ready")):
+                said = KanbanClient(env).create_persistent_task("default", "console", "Check the docs")
+        self.assertTrue(said.startswith(persistent_background.RECEIPT), said)
+        for card in ("t_00000001", "t_00000002", "t_00000003"):
+            self.assert_gets(card, "owner")
 
     def test_a_note_is_no_contract(self) -> None:
         """A card that has only this note reads as one OMH knows nothing of, as before."""

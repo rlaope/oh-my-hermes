@@ -295,6 +295,7 @@ class PlacesAppTests(unittest.TestCase):
                 self.until(lambda: not self.app._places_promotion)
         client.create_triage_worktree_ticket.assert_called_once()
         self.assertEqual(client.create_triage_worktree_ticket.call_args.kwargs["board"], "ztd")
+        self.assertEqual(client.create_triage_worktree_ticket.call_args.kwargs["session"], self.app.stored_id)
 
     def test_standalone_is_read_only_and_ignores_live_events(self):
         self.app.shared_gateway = self.app._places_change_events = False

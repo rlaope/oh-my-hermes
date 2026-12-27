@@ -108,6 +108,12 @@ class ChatWorker(unittest.TestCase):
             for private in ("Private objective", self.source.user_id, self.source.chat_id):
                 self.assertNotIn(private, text)
 
+    def test_the_chat_that_asked_is_noted_as_who_filed_the_card(self):
+        with patch.object(chat.kanban_lifecycle, "note_filing") as note:
+            chat.execute(self.home, self.source, self.scope, "start", "Check the build", session="chat-1")
+        self.assertEqual({key: note.call_args.kwargs[key] for key in ("hermes_home", "task_id", "session_id")},
+                         {"hermes_home": self.home, "task_id": "t_00000001", "session_id": "chat-1"})
+
     def test_sender_mismatch_and_foreign_board_changes_never_authorize_a_control(self):
         self.send("start", "Check the build")
         self.assertIn("No persistent task", self.send("stop", scope=ledger.digest("other sender")))

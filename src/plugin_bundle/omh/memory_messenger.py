@@ -36,30 +36,14 @@ adapter, and a platform without one is not covered and stays shared:
 - signal: a DM's chat id is the sender (`chat_id == user_id`), a group's is
   "group:<id>".
 
-Discord has no DM check. The relay transport turns a missing `chat_type` into
-"dm" while keeping the platform `discord`, and its adapter labels every
-guild-less interaction "dm", user-installed app commands in group DMs
-included (`gateway/relay/adapter.py`); relayed events are authorized upstream
-and nothing in the provider's kwargs says an event was relayed. So every
-Discord conversation is a channel, with memory per `chat_id`. A thread Hermes
-auto-created from a channel message shares the parent channel's memory (see
-`memory_thread_parent`); other threads keep their own scope.
+Discord has no DM check: a relayed group DM reads "dm" too, and nothing here
+says so. Each conversation is a channel; a thread Hermes auto-created shares
+its parent's memory (`memory_thread_parent`).
 
 The authorized set is what Hermes would admit on the platform, read the way
-Hermes reads it and never written: `<PLATFORM>_ALLOWED_USERS` and
-`GATEWAY_ALLOWED_USERS` (the process environment and the profile's `.env`)
-together with the pairing store's approved users. A `GATEWAY_ALLOWED_USERS`
-entry counts for a platform only when it has that platform's id shape
-(`_GLOBAL_ENTRY_SHAPES`), so one global list may name the owner on two
-platforms. Every reading that could admit someone OMH cannot list makes the
-set unknown, and an unknown or open set has no owner: an allow-all flag, a
-`*` entry, an unreadable pairing file, or an authorization key in
-`config.yaml` (an adapter allowlist or DM policy there is consulted only when
-no env allowlist exists, and its members cannot be listed without a YAML
-parser). Every file -- `.env`, `config.yaml`, the pairing files and WhatsApp's
-lid-mapping files -- is re-read only when its stat changes, so the set can be
-re-evaluated at every turn start: pairing a second person mid-session turns
-the owner's DM into that person's own DM at the next turn.
+Hermes reads it, never written, and again whenever a file's stat changes. What
+could admit someone OMH cannot list makes it unknown, and then there is no owner.
+`docs/MEMORY.md` has the rule.
 
 Stdlib only; no import of the `omh` control plane or of Hermes.
 """

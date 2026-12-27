@@ -57,6 +57,11 @@ from .kanban_board_reader import current_board, kanban_db_path
 from .kanban_receipt_store import (
     KANBAN_LIFECYCLE_STORE_DIR,
     RECEIPT_SCHEMA_VERSION,
+    _MAX_RECORD_BYTES,
+    _clean_sha,
+    _clean_task_id,
+    _read_json,
+    _sha256_text,
     lifecycle_board_ref,
     lifecycle_command_digest,
     lifecycle_workdir_ref,
@@ -72,8 +77,6 @@ CONTRACT_SCHEMA_VERSION: Final = "omh_kanban_contract/v1"
 BINDING_SCHEMA_VERSION: Final = "omh_kanban_task_binding/v1"
 RECEIPT_LEDGER_SCHEMA_VERSION: Final = "omh_kanban_receipt_ledger/v1"
 
-_TASK_ID_RE: Final = re.compile(r"t_[0-9a-f]{8}\Z")
-_SHA1_HEX_RE: Final = re.compile(r"[0-9a-f]{40}\Z")
 _SHA256_HEX_RE: Final = re.compile(r"[0-9a-f]{64}\Z")
 _UTC_ISO_RE: Final = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 _VALID_SNAPSHOT_MODES: Final = frozenset({"detached_commit", "clean_worktree"})
@@ -87,7 +90,6 @@ _GIT_READ_TIMEOUT_SECONDS: Final = 15
 _FIRST_LOOK_SECONDS: Final = 10  # a worker's first turn waits for it, and Hermes gives all plugin work of a turn 30
 _CLOSE_LOOK_SECONDS: Final = 20
 _JUST_FILED_SECONDS: Final = 60
-_MAX_RECORD_BYTES: Final = 262_144
 _MAX_OUTPUT_EXCERPT_CHARS: Final = 1_200
 _SECRET_LINE_RE: Final = re.compile(
     r"(?i)(bearer\s+[a-z0-9._\-+/=]{8,}|(?:api[_-]?key|token|secret|password)\s*[:=]\s*\S+|gh[pousr]_[A-Za-z0-9_]{12,}|sk-[A-Za-z0-9_-]{12,})"
@@ -98,26 +100,8 @@ def _utc_now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _sha256_text(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
 def _canonical_json(payload: object) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-
-
-def _clean_sha(value: object) -> str:
-    if not isinstance(value, str):
-        return ""
-    text = value.strip().lower()
-    return text if _SHA1_HEX_RE.fullmatch(text) else ""
-
-
-def _clean_task_id(value: object) -> str:
-    if not isinstance(value, str):
-        return ""
-    text = value.strip()
-    return text if _TASK_ID_RE.fullmatch(text) else ""
 
 
 def _board_slug(board: object, hermes_home: str | Path | None = None) -> str:
@@ -153,18 +137,6 @@ def _filed_path(omh_home: str | Path, board: object, task_id: str, hermes_home: 
 
 def _receipt_path(omh_home: str | Path, board: object, task_id: str, hermes_home: str | Path | None = None) -> Path:
     return _store_root(omh_home, board, hermes_home) / "receipts" / f"{task_id}.json"
-
-
-def _read_json(path: Path) -> dict[str, Any] | None:
-    try:
-        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
-            return None
-        if path.stat().st_size > _MAX_RECORD_BYTES:
-            return None
-        parsed = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError, RecursionError):
-        return None
-    return parsed if isinstance(parsed, dict) else None
 
 
 def _render_json(payload: Mapping[str, Any]) -> str:
