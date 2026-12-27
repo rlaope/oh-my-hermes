@@ -44,8 +44,8 @@ _UNKNOWN: Final = "an unknown model"
 _BOARD_ERRORS: Final = (AttributeError, ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error)
 # Makers, not models: a dated, regional or `-latest` id needs no rule, and an id that names none or two is a gap.
 _MAKERS: Final = re.compile(r"(?<![a-z])(claude|gpt|gemini|grok|glm|deepseek|qwen|kimi|minimax)(?![a-z])")
-_LOOKS: Final = frozenset({"read_file", "search_files", "terminal", "web_extract", "vision_analyze"})  # what can show a reviewer the change
-_READS: Final = _LOOKS | {"process_manage", "skill_view", "skills_list", "web_search", "tool_search", "tool_describe",
+_LOOKS: Final = frozenset({"read_file", "search_files", "terminal", "web_extract"})  # what can show a reviewer the change; a picture of it is not the change
+_READS: Final = _LOOKS | {"vision_analyze", "process_manage", "skill_view", "skills_list", "web_search", "tool_search", "tool_describe",
                           "kanban_show", "kanban_comment", "kanban_heartbeat", "kanban_complete"}
 
 
@@ -87,7 +87,7 @@ def _showed(result: object) -> bool:
     Of `_LOOKS` only the terminal answers before the work is done, and then always with the `session_id` of the process it left running."""
     if isinstance(result, dict):
         failed = result.get("error") or result.get("exit_code", 0) != 0 or result.get("success") is False or result.get("session_id")
-        return not failed and any(_showed(result.get(key)) for key in ("output", "content", "matches", "matches_text", "files", "results", "analysis", "text"))
+        return not failed and any(_showed(result.get(key)) for key in ("output", "content", "matches", "matches_text", "files", "results", "text"))
     return any(map(_showed, result)) if isinstance(result, list) else bool(str(result or "").strip())
 
 

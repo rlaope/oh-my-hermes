@@ -45,6 +45,9 @@ _OWN = {"providers": {"google": {"base_url": "https://relay.example/v1"}, "lab":
                       "direct": {"base_url": "https://API.openai.com/v1/", "api_key": "another-key"}},
         "custom_providers": [{"name": "Old One", "base_url": f"{_AT}:8003/v1"}]}
 _BARE = {**_OWN, "providers": {**_OWN["providers"], "custom": {"models": {"gpt-6.2-sol": {}}}}}
+_TWINS = {"providers": {name: {"base_url": url, "api_key": key} for name, url, key in (
+    ("paid", f"{_AT}:8002/v1", "shared-key-1"), ("twin", f"{_AT}:8005/v1", "shared-key-1"), ("home-twin", "https://api.openai.com/v1", "shared-key-1"),
+    ("home", f"{_AT}:8006/v1", "home-key-1"))}}
 ACCOUNTS = (
     ({}, _KEYS, "openai", ("openai", "openai-api"), ("anthropic", "openai-codex", "openrouter")),
     ({}, _KEYS, "openai-api", ("openai", "custom:openai"), ("anthropic", "openai-codex")),
@@ -66,6 +69,9 @@ ACCOUNTS = (
     ({**_BARE, "model": {"provider": "lab", "base_url": f"{_AT}:8001/v1"}}, {}, "paid", ("custom",), ("lab",)),  # an address Hermes does not take
     (_BARE, {"CUSTOM_BASE_URL": f"{_AT}:8002/v1"}, "paid", ("custom", "openrouter"), ("lab",)),
     ({**_OWN, "model": {"provider": "anthropic", "base_url": f"{_AT}:8002/v1"}}, {}, "paid", ("anthropic",), ("openai-api",)),
+    ({**_TWINS, "model": {"provider": "openai-api", "base_url": f"{_AT}:8005/v1"}}, {}, "paid", ("openai-api", "twin"), ("anthropic", "home")),
+    (_TWINS, {"CUSTOM_BASE_URL": f"{_AT}:8005/v1"}, "paid", ("openrouter", "twin"), ("openai-api", "home")),
+    ({**_TWINS, "model": {"provider": "openai-api", "base_url": "https://api.openai.com/v1"}}, _KEYS, "paid", ("home-twin",), ("openai-api",)),  # its own address: no entry lends a key
 )
 
 

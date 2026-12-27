@@ -25,7 +25,7 @@ from ..plugin_bundle.omh.runtime_paths import config_scalar_text, plugin_setting
 from ..runtime.state_store import read_state_result, update_state
 from . import config_adapter as adapter
 from .config_adapter import ConfigChange
-from .plugin_loader_observation import places_with_board
+from .plugin_loader_observation import places_with_board, resolve_hermes_code_root
 
 # Whether the first `omh setup` of a home switches it on. An install that is there already never changes by itself.
 ON_FOR_NEW_INSTALLS = True
@@ -325,7 +325,8 @@ def _chosen(own: list[str], home: Path, key: str, chat: str) -> bool:
     place, text, _ = managed_config_layer()
     configs, places = [own, (text or "").splitlines()], [("display", key)]
     if key == "tool_progress":
-        if os.environ.get(_PROGRESS) or any(_PROGRESS in _dotenv_keys(path) for path in (home / ".env", home / ".op.env", Path(place or home / "config.yaml").with_name(".env"))):
+        folders = home, resolve_hermes_code_root(home), Path(place or home / "config.yaml").parent
+        if os.environ.get(_PROGRESS) or any(_PROGRESS in _dotenv_keys(path) for path in (home / ".op.env", *(folder / ".env" for folder in folders))):
             return True
         places += [("display", "tool_progress_overrides", chat), (_PROGRESS,)]
     return any(not _unset(lines, *path) for lines in configs for path in places)

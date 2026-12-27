@@ -359,6 +359,14 @@ class ReviewLineTest(_Card):
                 self.called("review", "read_file", result=result)
                 self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · no clean review · not independent")
 
+    def test_a_picture_alone_is_no_look_at_the_change(self) -> None:
+        """Hermes answers `success` also when the model saw nothing in it."""
+        self.child("review", GPT, goal=REVIEW, tools=())
+        self.called("review", "vision_analyze", result='{"success": true, "analysis": "The page looks right."}')
+        self.assertNotIndependent()
+        self.called("review", "read_file", result='{"content": "1|x = 1"}')
+        self.assertIndependent()
+
     def test_a_result_hermes_cut_or_wrapped_still_counts_as_read(self) -> None:
         shown = '{"content": "1|x = 1", "total_lines": 1}'
         for result in (shown + "\n\n[Tool loop warning: idempotent_no_progress; count=2; read_file]", WRAPPED.format(shown),

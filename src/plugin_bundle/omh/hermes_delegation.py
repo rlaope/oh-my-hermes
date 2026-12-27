@@ -1186,9 +1186,11 @@ def _account(name: str, config: Mapping[str, Any], aliases: Mapping[str, str]) -
         keys = [model.get("api_key"), model.get("api"), env(str(model.get("key_env") or model.get("api_key_env") or ""))]
     elif provider == "openrouter":
         urls = [backends._openrouter_endpoint(provider, model, None)[0]]
-        marks, keys = {provider}, [backends._openrouter_env_key(urls[0])]
+        marks, keys, entry = {provider}, [backends._openrouter_env_key(urls[0])], (bare_custom_owner(urls[0], config) or ("", {}))[1]
     elif row := auth._registry_lookup(provider):
         marks, urls = {row.id}, [runtime._config_base_url_for_provider(model, provider)]
+        if urls[0] and urls[0] != str(row.inference_base_url or "").rstrip("/"):  # moved: the entry at that address lends its key
+            entry = (bare_custom_owner(urls[0], config) or ("", {}))[1]
         if row.auth_type == "api_key":  # a login is known by its provider alone
             urls += [row.inference_base_url, env(row.base_url_env_var or "")]
             keys = [env(variable) for variable in row.api_key_env_vars]

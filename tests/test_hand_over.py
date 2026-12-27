@@ -177,12 +177,14 @@ class SwitchTests(HandOverCase):
         managed.mkdir()
         for own, files, kept in ((f"{name}: verbose\n", {}, ["tool_progress"]), (f"'{name}': new\n", {}, None), ("OTHER: verbose\n", {}, []),
                                  (f"note: |\n  {name}: verbose\n", {}, []), ("", {self.root / ".op.env": f"{name}=verbose\n"}, ["tool_progress"]),
+                                 ("", {self.root / "hermes-agent" / ".env": f"{name}=verbose\n"}, ["tool_progress"]),
                                  ("", {managed / ".env": f"{name}=verbose\n"}, ["tool_progress"]), ("", {managed / "config.yaml": f"{name}: all\n"}, ["tool_progress"]),
                                  ("", {managed / "config.yaml": "display:\n  tool_progress: all\n"}, ["tool_progress"]),
                                  ("", {managed / "config.yaml": "display: {interim_assistant_messages: true}\n"}, ["interim_assistant_messages", "tool_progress"])):
             with self.subTest(own=own, files=files), mock.patch.dict(os.environ, {"HERMES_MANAGED_DIR": str(managed)}):
                 self.write(FRESH + own)
                 for path, text in files.items():
+                    path.parent.mkdir(exist_ok=True)
                     path.write_text(text, encoding="utf-8")
                 hand_over.switch(self.paths, True)
                 said = sorted(key for key in hand_over._POSTED if config_scalar_text(self.text(), ("display", "platforms", "discord", key)) != "false")
