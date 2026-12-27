@@ -308,11 +308,13 @@ class StartupCheckLaunchIntegrationTests(unittest.TestCase):
                 )
                 return subprocess.CompletedProcess(argv, 0)
 
+            real_run = subprocess.run
             with (
                 patch(_RUN_CURL_TARGET, _fake_curl("b" * 40)),
                 _launch_runs(run := Mock(side_effect=fake_run)),
                 contextlib.redirect_stdout(buffer),
             ):
+                self.assertIs(subprocess.run, real_run)  # nobody else sees the fake
                 main_module._run_startup_update_check(args)
 
             run.assert_called_once()
