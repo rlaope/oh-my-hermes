@@ -93,6 +93,17 @@ _WAIT_OUTCOME_BY_CLOSING_EVENT = {
     "executor_cancelled": "cancelled",
     "reported_change_not_observed": "failed",
 }
+# What an event says about the run; every other event says it is running. An
+# unrecognized word says nothing about liveness.
+_EVENT_STATUSES = {
+    "executor_completed": "completed",
+    "executor_blocked": "blocked",
+    "executor_failed": "failed",
+    "executor_cancelled": "cancelled",
+    "tests_failed": "failed",
+    "tests_passed": "passed",
+    UNMAPPED_NORMALIZED_EVENT: "observed",
+}
 # Where a progress summary came from. Only a summary this repo derived itself,
 # by parsing an executor stream it also hashed, can corroborate that executor's
 # own end-state narration; a summary assembled from the caller's arguments is
@@ -451,7 +462,7 @@ def build_progress_event(
         "executor_profile": binding["executor_profile"],
         "correlation_root": binding["correlation_root"],
         "event_type": event_type,
-        "status": status or _status_for_event_type(event_type),
+        "status": status or _EVENT_STATUSES.get(event_type, "running"),
         "severity": severity,
         "summary": _compact_text(
             _sanitize_progress_copy(summary) or _summary_for_event_type(event_type),
@@ -633,6 +644,8 @@ _CANCELLED_PROCESS_STATUSES = {
     "terminated",
 }
 _BLOCKED_PROCESS_STATUSES = {"blocked", "blocker"}
+_DISPATCHED_PROCESS_STATUSES = {"dispatched", "launched", "started", "spawned"}
+_LIVE_PROCESS_STATUSES = {*_DISPATCHED_PROCESS_STATUSES, "running", "active", "in_progress", "working"}
 
 # Everything that can corroborate an owner's own end-state narration, and
 # nothing that IS that narration. `process_status` is the state of the process
@@ -649,6 +662,9 @@ _END_STATE_PROCESS_STATUSES = {
     *_BLOCKED_PROCESS_STATUSES,
     *_CANCELLED_PROCESS_STATUSES,
 }
+# A blocked executor waits for somebody, so a block is no end.
+_ENDING_PROCESS_STATUSES = _END_STATE_PROCESS_STATUSES - _BLOCKED_PROCESS_STATUSES
+_ENDING_EVENT_TYPES = CLOSING_EVENT_TYPES - {"executor_blocked"}
 # Past tense only. "Codex is running tests." says a run started, which cannot
 # corroborate that one finished.
 _END_STATE_ACTIVITY = {"Codex ran tests."}
@@ -881,8 +897,11 @@ def infer_progress_event_type(signal: dict[str, Any]) -> str:
     # own verdict beside it. Both are blanked only when they would end something
     # on the caller's say-so; a non-terminal word is never withheld, because
     # nothing about it needs corroborating.
-    narrated = "" if self_reported_end_state else normalized_latest
-    verdict = "" if self_reported_end_state and progress_status in _END_STATE_PROGRESS_STATUSES else progress_status
+    # While the process runs, its log may report tests or a blocker, never an end.
+    live = process_status in _LIVE_PROCESS_STATUSES
+    narrated = "" if self_reported_end_state or (live and normalized_latest in _ENDING_EVENT_TYPES) else normalized_latest
+    unsupported = self_reported_end_state or (live and not test_activity)
+    verdict = "" if unsupported and progress_status in _END_STATE_PROGRESS_STATUSES else progress_status
     # Ahead of blocked and failed, because an observed cancellation explains
     # both of the shapes they would otherwise claim. A group-terminated child
     # exits non-zero, so a lane reading only the exit code files an operator's
@@ -906,7 +925,7 @@ def infer_progress_event_type(signal: dict[str, Any]) -> str:
         latest=latest,
         activity=activity,
         process_status=process_status,
-        progress_status=verdict,
+        progress_status="" if live else verdict,
     ):
         return "reported_change_not_observed"
     if verdict == "completed_or_passed_observed":
@@ -921,11 +940,11 @@ def infer_progress_event_type(signal: dict[str, Any]) -> str:
         return "diff_started"
     if inspect_activity:
         return "repo_exploration"
-    if process_status in {"completed", "complete", "done", "success", "succeeded", "exited_zero"}:
+    if process_status in _SUCCESS_PROCESS_STATUSES:
         return "executor_completed"
-    if process_status in {"dispatched", "launched", "started", "spawned"}:
+    if process_status in _DISPATCHED_PROCESS_STATUSES:
         return "executor_dispatched"
-    if process_status in {"running", "active", "in_progress", "working"}:
+    if live:
         return "running_no_diff_observed"
     # The owner said something and nothing above read anything more specific
     # from liveness, activity, or git. Falling through to `progress_observed`
@@ -1234,6 +1253,8 @@ def should_report_event(binding: dict[str, Any], event: dict[str, Any], *, now: 
     event_type = str(event.get("event_type", ""))
     if event_type in TERMINAL_EVENT_TYPES:
         return True, "terminal_or_blocker"
+    if _recorded_end_holds(binding, event):
+        return False, "ended"
     if _is_first_occurrence(binding, event_type):
         return True, "first_occurrence"
     last_type = str(binding.get("last_reported_event_type", ""))
@@ -1244,6 +1265,19 @@ def should_report_event(binding: dict[str, Any], event: dict[str, Any], *, now: 
     ):
         return False, "repeat_interval"
     return True, "meaningful_transition"
+
+
+def _recorded_end_holds(binding: dict[str, Any], event: dict[str, Any]) -> bool:
+    """The run ended on record, and neither the caller nor the process says that it was dispatched again.
+
+    A wrapper session's end does not hold: an attach hands over the log it saw, not that it dispatched.
+    """
+    signal = event.get("signal") or {}
+    # Not the event type: a restart in a dirty tree reads as `diff_started`.
+    return binding["target_type"] == "run" and binding.get("ended") is True and not (
+        signal.get("explicit_event_type") == "executor_dispatched"
+        or str(signal.get("process_status", "")).casefold() in _DISPATCHED_PROCESS_STATUSES
+    )
 
 
 def update_binding_reporter_state(
@@ -1263,12 +1297,17 @@ def update_binding_reporter_state(
     updated["last_observed_signal_hash"] = _signal_fingerprint(signal)
     updated["last_observed_event_count"] = _safe_int(signal.get("progress_event_count"), 0)
     updated["last_observed_artifact_sha256"] = str(signal.get("codex_artifact_sha256", ""))
-    if str(event.get("event_type", "")) in CLOSING_EVENT_TYPES:
-        updated["state"] = "closed"
-    else:
-        updated["state"] = "active"
+    event_type = str(event.get("event_type", ""))
+    # An end that the process or the caller recorded holds until a new dispatch. A
+    # block, or a sentence in a log, closes the binding too, but the next look may
+    # open it again: neither says that the work is over.
+    updated["ended"] = (
+        _recorded_end_holds(binding, event)
+        or str(signal.get("process_status", "")).casefold() in _ENDING_PROCESS_STATUSES
+        or (event_type in _ENDING_EVENT_TYPES and event_type == signal.get("explicit_event_type"))
+    )
+    updated["state"] = "closed" if updated["ended"] or event_type in CLOSING_EVENT_TYPES else "active"
     if reported:
-        event_type = str(event.get("event_type", ""))
         updated["last_reported_at"] = now
         updated["last_transition_fingerprint"] = str(event.get("transition_fingerprint", ""))
         updated["last_reported_event_type"] = event_type
@@ -1729,24 +1768,6 @@ def _optional_pid(value: int | str | None) -> int | str:
         return int(value)
     except (TypeError, ValueError):
         return str(value)
-
-
-def _status_for_event_type(event_type: str) -> str:
-    if event_type == "executor_completed":
-        return "completed"
-    if event_type == "executor_blocked":
-        return "blocked"
-    if event_type == "executor_failed":
-        return "failed"
-    if event_type == "tests_failed":
-        return "failed"
-    if event_type == "tests_passed":
-        return "passed"
-    if event_type == UNMAPPED_NORMALIZED_EVENT:
-        # Not "running": an unrecognized word says nothing about liveness, and
-        # the default would assert an executor is working on this owner's say-so.
-        return "observed"
-    return "running"
 
 
 def _safe_progress_summary(summary: dict[str, Any] | None, *, codex_profile: bool) -> dict[str, Any]:

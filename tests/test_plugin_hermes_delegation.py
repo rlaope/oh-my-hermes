@@ -27,7 +27,6 @@ from omh.plugin_bundle.omh.hermes_delegation import (
     DECLARED_MODEL_ALIAS_PROJECTIONS,
     HERMES_MIXTURE_CATEGORY_CHAINS,
     MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION,
-    RECENT_ACTIVITY_SECONDS,
     append_delegation_route_provenance,
     effective_mixture_category_chains,
     load_delegation_route_provenance,
@@ -2162,8 +2161,10 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         self.assertEqual(row["cost_usd"], 0.5)
         self.assertNotIn("cost_approximate", row)
 
-    def test_a_quiet_child_reads_done_and_expires_after_the_linger_window(self):
-        quiet_age = RECENT_ACTIVITY_SECONDS + 60
+    def test_a_quiet_child_without_an_end_reads_running_until_the_linger_window_ends(self):
+        # Quiet for ten minutes in one long command, and one whose first
+        # answer is still coming: neither has a recorded end.
+        quiet_age = 600
         _build_state_db(
             self.home,
             [
@@ -2172,19 +2173,60 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                     "model": "gpt-5.6-sol",
                     "started_at": NOW - quiet_age,
                     "usage": {"last_seen": NOW - quiet_age, "output_tokens": 5},
-                }
+                },
+                {"id": "20260818_100100_bbbb23", "model": "gpt-5.6-sol", "started_at": NOW - quiet_age},
             ],
+            include_end_columns=True,
         )
         payload = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
-        self.assertEqual(payload["rows"][0]["state"], "done")
-        self.assertEqual(payload["completed"], 1)
-        self.assertEqual(payload["active"], 0)
+        self.assertEqual([row["state"] for row in payload["rows"]], ["running", "running"])
+        self.assertEqual((payload["running"], payload["completed"], payload["blocked"]), (2, 0, 0))
 
         expired = read_hermes_native_subagents(
             self.home, now=NOW + COMPLETED_LINGER_SECONDS + 1, omh_home=self.home / ".omh"
         )
         self.assertEqual(expired["rows"], [])
         self.assertEqual(expired["status"], "idle")
+
+    def test_a_child_without_a_session_end_ends_with_its_stop_or_its_delegation(self):
+        from _delegation_state import PARENT, dispatched, homes, start, stop
+
+        from omh.plugin_bundle.omh.delegation_graph import build_delegation_graph
+
+        for stopped, delegation, state in (
+            ("completed", "running", "done"),
+            ("failed", "running", "failed"),
+            ("timeout", "completed", "failed"),
+            (None, "completed", "done"),
+            (None, "error", "failed"),
+            (None, "running", "running"),
+        ):
+            for parent, scope in ((PARENT, PARENT), ("nested-parent", None)):
+                with self.subTest(stopped=stopped, delegation=delegation, scope=scope), homes() as home:
+                    for column in ("input_tokens", "output_tokens", "cache_read_tokens"):
+                        home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")
+                    for column in ("cost_status", "cost_source", "actual_cost_usd", "estimated_cost_usd"):
+                        home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column}")
+                    home.session(PARENT, "main-model", started=NOW - 4000)
+                    if parent != PARENT:
+                        home.session(parent, "m1", parent=PARENT, started=NOW - 900, ended=NOW - 100)
+                        start(home, parent, "sa-0", "Split the work", now=NOW - 900)
+                    home.session("child-a", "m1", parent=parent, started=NOW - 800)
+                    start(home, "child-a", "sa-1", "Run the suite", parent=parent, now=NOW - 800)
+                    dispatched(home, ["sa-1"], session=parent, now=NOW - 799)
+                    home.delegation("deleg-1", ["Run the suite"])
+                    home.execute("UPDATE async_delegations SET state = ?, dispatched_at = ?", (delegation, NOW - 799))
+                    home.usage("child-a", "m1", last_seen=NOW - 365)
+                    if stopped:
+                        stop(home, "child-a", stopped, parent=parent, now=NOW - 360)
+                    payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=scope)
+                    (row,) = (row for row in payload["rows"] if row["task_id"] == "child-a")
+                    self.assertEqual(row["state"], state)
+                    self.assertEqual(row["elapsed_seconds"], 440.0 if stopped else 800.0 if state == "running" else 435.0)
+                    if stopped and scope:
+                        graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=NOW)
+                        (lane,) = (node for node in graph["nodes"] if node["kind"] != "root")
+                        self.assertEqual(lane["state"], state)
 
     def test_an_ended_child_reads_done_inside_the_recent_window_with_elapsed_to_its_end(self):
         # The live row: started 1791946029.16, ended 1791946032.19 with
@@ -2282,17 +2324,18 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # The widget skips repaints when a snapshot serializes identically,
         # which is what keeps the dock drag-copyable while a done row lingers
         # — so a finished child's row must not vary with the reader's clock.
-        quiet_age = RECENT_ACTIVITY_SECONDS + 60
         _build_state_db(
             self.home,
             [
                 {
                     "id": "20260818_100100_ffff66",
                     "model": "gpt-5.6-sol",
-                    "started_at": NOW - quiet_age,
-                    "usage": {"last_seen": NOW - quiet_age, "output_tokens": 5},
+                    "started_at": NOW - 210,
+                    "ended_at": NOW - 200,
+                    "usage": {"last_seen": NOW - 205, "output_tokens": 5},
                 }
             ],
+            include_end_columns=True,
         )
         first = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         second = read_hermes_native_subagents(self.home, now=NOW + 30, omh_home=self.home / ".omh")
@@ -3108,6 +3151,7 @@ class ServedModelAttestationTest(unittest.TestCase):
                     "id": "20260818_100100_pastrun",
                     "model": "",
                     "started_at": NOW - 600,
+                    "ended_at": NOW - 299,
                     "usage": {
                         "model": "claude-fable-5-1",
                         "output_tokens": 10,
@@ -3115,6 +3159,7 @@ class ServedModelAttestationTest(unittest.TestCase):
                     },
                 }
             ],
+            include_end_columns=True,
         )
         payload = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         self.assertEqual(payload["rows"][0]["state"], "done")

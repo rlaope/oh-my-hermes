@@ -4765,6 +4765,38 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(steps["ci"], "pending")
         self.assertEqual(steps["merge_ready"], "pending")
 
+    def test_a_verified_run_that_needs_no_ci_or_merge_shows_both_as_not_required(self) -> None:
+        from omh.wrapper.lifecycle import record_codex_dispatch, record_codex_result, record_codex_verification
+        from omh.wrapper.lifecycle import start_codex_delegation_lifecycle
+
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            run_id = str(start_codex_delegation_lifecycle(paths, "diagnose installation health")["run"]["run_id"])
+            record_codex_dispatch(paths, run_id)
+            record_codex_result(paths, run_id, result="completed", evidence_refs=["codex-summary"])
+            status = record_codex_verification(paths, run_id)["status"]
+
+        self.assertEqual(status["next_action"], "report_completion_with_evidence")
+        steps = {step["id"]: step["state"] for step in build_status_card_from_status(status)["steps"]}
+        self.assertEqual(steps, {
+            "handoff": "complete", "execution": "complete", "verification": "complete", "review": "not_required",
+            "ci": "not_required", "merge_ready": "not_required", "merged": "not_required",
+        })
+
+    def test_a_gate_behind_an_owed_one_is_never_shown_as_not_required(self) -> None:
+        # The runtime writes `not_required` on CI until the review passed, and
+        # on the merge until CI passed. Both are still ahead of this run.
+        later = {"required": False, "status": "not_required"}
+        for review, ci in (
+            ({"required": True, "status": "not_observed"}, later),
+            ({"required": True, "status": "not_required"}, later),
+            ({"required": False, "status": "not_required"}, {"required": True, "status": "pending"}),
+        ):
+            with self.subTest(review=review, ci=ci):
+                card = build_status_card_from_status({"review": review, "ci": ci, "merge_readiness": later, "merge": later})
+                steps = {step["id"]: step["state"] for step in card["steps"]}
+                self.assertEqual([steps[key] for key in ("ci", "merge_ready", "merged")], ["pending"] * 3)
+
     def test_status_card_preserves_generic_event_progress_without_raw_payloads(self) -> None:
         raw_log = "workflow transcript " + ("W" * 5000)
         card = build_status_card_from_status(

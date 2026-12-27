@@ -12011,24 +12011,25 @@ def _status_card_severity(next_action: str) -> str:
 
 
 def _status_card_steps(status_payload: dict[str, Any], next_action: str) -> list[dict[str, object]]:
-    review = _nested(status_payload, "review")
-    ci = _nested(status_payload, "ci")
-    merge = _nested(status_payload, "merge")
-    merge_readiness = _nested(status_payload, "merge_readiness")
+    review = {"required": False, **_nested(status_payload, "review")}
     steps = [
         _status_card_step("handoff", "Handoff", _handoff_step_state(status_payload, next_action), "Prepared executor handoff."),
         _status_card_step("execution", "Execution", _observed_step_state(_nested(status_payload, "execution")), "Observed executor result."),
         _status_card_step("verification", "Verification", _verification_step_state(_nested(status_payload, "verification")), "Observed verification evidence."),
-        _status_card_step("review", "Review", _gate_step_state(review, required=bool(review.get("required", False))), "Review evidence when required."),
-        _status_card_step("ci", "CI", _gate_step_state(ci, required=bool(ci) or str(review.get("status", "")) == "passed"), "CI evidence before merge readiness."),
-        _status_card_step(
-            "merge_ready",
-            "Merge Ready",
-            _merge_ready_step_state(merge_readiness, next_action),
-            "Explicit merge-readiness evidence.",
-        ),
-        _status_card_step("merged", "Merged", _merged_step_state(merge), "Observed merge evidence."),
     ]
+    owed = bool(review["required"])
+    for step_id, label, record, done, detail in (
+        ("review", "Review", review, "passed", "Review evidence when required."),
+        ("ci", "CI", _nested(status_payload, "ci") or {"required": False}, "passed", "CI evidence before merge readiness."),
+        ("merge_ready", "Merge Ready", _nested(status_payload, "merge_readiness"), "ready", "Explicit merge-readiness evidence."),
+        ("merged", "Merged", _nested(status_payload, "merge"), "merged", "Observed merge evidence."),
+    ):
+        state = _gate_step_state(record, done, owed=owed)
+        if step_id == "merge_ready" and next_action == "report_merge_ready":
+            state = "complete"
+        # The runtime asks for a gate only once the one before it passed, so a gate behind an owed one is owed too.
+        owed = owed or state != "not_required"
+        steps.append(_status_card_step(step_id, label, state, detail))
     return steps
 
 
@@ -12097,36 +12098,13 @@ def _verification_step_state(value: dict[str, Any]) -> str:
     return "complete" if bool(value.get("observed", False)) else "pending"
 
 
-def _gate_step_state(value: dict[str, Any], *, required: bool) -> str:
-    status = str(value.get("status", "not_observed"))
-    if not required and status in {"not_required", "not_observed"}:
+def _gate_step_state(record: dict[str, Any], done: str, *, owed: bool) -> str:
+    status = str(record.get("status", "not_observed"))
+    if status == done:
+        return "complete"
+    if not owed and (status == "not_required" or (status == "not_observed" and not record.get("required", True))):
         return "not_required"
-    if status == "passed":
-        return "complete"
-    terminal = _terminal_step_state(status)
-    if terminal:
-        return terminal
-    return "pending"
-
-
-def _merge_ready_step_state(value: dict[str, Any], next_action: str) -> str:
-    status = str(value.get("status", "not_observed"))
-    if next_action == "report_merge_ready" or status == "ready":
-        return "complete"
-    terminal = _terminal_step_state(status)
-    if terminal:
-        return terminal
-    return "pending"
-
-
-def _merged_step_state(value: dict[str, Any]) -> str:
-    status = str(value.get("status", "not_observed"))
-    if status == "merged":
-        return "complete"
-    terminal = _terminal_step_state(status)
-    if terminal:
-        return terminal
-    return "pending"
+    return _terminal_step_state(status) or "pending"
 
 
 def _default_overclaim_guard() -> list[str]:

@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from _local_package import load_local_package
 
 load_local_package()
+from omh.codex_progress import summarize_codex_jsonl_text
 from omh.executor_progress import (
     ExecutorProgressError,
     build_progress_binding,
@@ -24,6 +25,13 @@ from omh.executor_progress import (
     write_progress_binding,
 )
 from omh.paths import resolve_paths
+from omh.wrapper.executor_sessions import attach_executor_session, open_executor_session
+from omh.wrapper.sessions import (
+    create_or_resume_wrapper_session,
+    prepare_wrapper_session_handoff,
+    record_plan_decision,
+    select_wrapper_session_executor,
+)
 
 
 class ExecutorProgressBindingTests(unittest.TestCase):
@@ -266,3 +274,173 @@ class ExecutorProgressBindingTests(unittest.TestCase):
             latest = latest_progress_event(paths, rebound)
             self.assertEqual(latest["event_type"], "repo_exploration")
             self.assertEqual(latest["instance_id"], rebound["instance_id"])
+
+
+def _codex_log(*messages: str) -> dict[str, object]:
+    return summarize_codex_jsonl_text("\n".join(json.dumps({"type": "message", "message": text}) for text in messages))
+
+
+class EndedBindingTests(unittest.TestCase):
+    """An executor row ends when something recorded its end, and stays ended until a new dispatch."""
+
+    DIRTY = {"git_status_short": " M a.py", "git_diff_stat": "a.py | 2 +"}
+
+    def setUp(self) -> None:
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.bind("run-1")
+
+    def bind(self, run_id: str) -> None:
+        self.run_id = run_id
+        self.paths = resolve_paths(self.root / run_id / ".omh", self.root / run_id / ".hermes")
+        write_progress_binding(
+            self.paths, build_progress_binding(target_type="run", target_id=run_id, executor_profile="codex")
+        )
+
+    def look(self, **signal) -> dict:
+        binding = read_progress_binding(self.paths, "run", self.run_id)
+        return observe_executor_progress(
+            self.paths, binding, build_safe_progress_signal(executor_profile="codex", **signal)
+        )
+
+    def active(self) -> int:
+        return len(project_active_executor_status(self.paths)["active_executors"])
+
+    def test_an_exit_closes_the_binding_whatever_else_was_seen(self) -> None:
+        tests_ran = _codex_log("running tests now: pytest", "error: 3 failed")
+        for index, (process_status, seen) in enumerate((
+            ("completed", self.DIRTY),
+            ("completed", {"codex_progress_summary": tests_ran}),
+            ("failed", {"codex_progress_summary": tests_ran}),
+        )):
+            with self.subTest(process_status=process_status, seen=sorted(seen)):
+                self.bind(f"exit-{index}")
+                self.look(process_status="running", **self.DIRTY)
+                self.assertEqual(self.active(), 1)
+                self.assertEqual(self.look(process_status=process_status, **seen)["binding"]["state"], "closed")
+                self.assertEqual(self.active(), 0)
+
+    def test_a_cancelled_binding_reads_cancelled_and_stays_closed(self) -> None:
+        for index, cancel in enumerate(({"process_status": "cancelled"}, {"explicit_event_type": "executor_cancelled"})):
+            with self.subTest(cancel=cancel):
+                self.bind(f"cancel-{index}")
+                self.look(process_status="running")
+                cancelled = self.look(**cancel)
+                self.assertEqual(cancelled["event"]["status"], "cancelled")
+                for late in (
+                    {"process_status": "running"},
+                    {"codex_progress_summary": _codex_log("editing the parser"), **self.DIRTY},
+                    {"explicit_event_type": "repo_exploration"},
+                ):
+                    self.assertEqual(self.look(**late)["binding"]["state"], "closed")
+                    # What the screens print last is still the cancel.
+                    latest = project_active_executor_status(self.paths)["latest_progress_events"]
+                    self.assertEqual([event["status"] for event in latest], ["cancelled"])
+                self.assertEqual(self.active(), 0)
+
+    def test_an_old_system_line_of_claude_code_is_no_new_dispatch(self) -> None:
+        binding = write_progress_binding(
+            self.paths, build_progress_binding(target_type="run", target_id="run-2", executor_profile="claude-code")
+        )
+        for signal in (
+            {"process_status": "cancelled"},
+            {"profile_progress_summary": {"latest_progress_event": {"event_type": "system"}}},
+        ):
+            signal = build_safe_progress_signal(executor_profile="claude-code", **signal)
+            binding = observe_executor_progress(self.paths, binding, signal)["binding"]
+            self.assertEqual(binding["state"], "closed")
+        self.assertEqual(self.active(), 0)
+
+    def test_a_sentence_in_the_log_does_not_end_a_running_process(self) -> None:
+        sentences = ("My survey is complete. Now I start on the parser.", "error: build failed, trying again")
+        for index, (sentence, process_status) in enumerate((s, p) for s in sentences for p in ("running", "started")):
+            with self.subTest(sentence=sentence, process_status=process_status):
+                self.bind(f"sentence-{index}")
+                seen = self.look(process_status=process_status, codex_progress_summary=_codex_log(sentence))
+                self.assertEqual((seen["event"]["status"], seen["binding"]["state"]), ("running", "active"))
+                self.assertEqual(self.active(), 1)
+
+    def test_a_clean_tree_contradicts_only_a_process_that_stopped(self) -> None:
+        log = _codex_log("apply_patch modified a.py", "running tests now: pytest", "targeted tests passed")
+        clean = {"codex_progress_summary": log, "git_status_short": "", "git_diff_stat": ""}
+        self.assertEqual(self.look(process_status="running", **clean)["event"]["event_type"], "tests_passed")
+        self.assertEqual(self.active(), 1)
+        ended = self.look(process_status="completed", **clean)
+        self.assertEqual(ended["event"]["event_type"], "reported_change_not_observed")
+
+    def test_a_running_process_still_reports_its_tests_and_its_blocker(self) -> None:
+        for index, (messages, status) in enumerate((
+            (("running tests now: pytest", "targeted tests passed"), "passed"),
+            (("running tests now: pytest", "targeted tests failed"), "failed"),
+            (("survey complete", "blocked: I need an API key"), "blocked"),
+        )):
+            with self.subTest(status=status):
+                self.bind(f"report-{index}")
+                seen = self.look(process_status="running", codex_progress_summary=_codex_log(*messages))
+                self.assertTrue(seen["reported"])
+                self.assertEqual(seen["event"]["status"], status)
+
+    def test_a_new_dispatch_opens_a_closed_binding(self) -> None:
+        # Whatever the restart is seen doing, the row is back.
+        ends = ({"process_status": "cancelled"}, {"process_status": "failed"}, {"process_status": "blocked"})
+        dispatches = (
+            {"explicit_event_type": "executor_dispatched"},
+            {"process_status": "dispatched", **self.DIRTY},
+            {"process_status": "dispatched", "codex_progress_summary": _codex_log("rg parser", "find a.py")},
+            {"process_status": "dispatched", "codex_progress_summary": _codex_log("running tests now: pytest")},
+        )
+        for index, (end, dispatch) in enumerate((e, d) for e in ends for d in dispatches):
+            with self.subTest(end=end, dispatch=dispatch):
+                self.bind(f"again-{index}")
+                self.assertEqual(self.look(**end)["binding"]["state"], "closed")
+                self.assertEqual(self.look(**dispatch)["binding"]["state"], "active")
+                self.assertEqual(self.active(), 1)
+                self.assertEqual(self.look(process_status="running")["binding"]["state"], "active")
+
+    def test_an_attach_with_a_log_opens_a_closed_wrapper_row(self) -> None:
+        # The attach hands over the log it saw and not that it dispatched.
+        paths = resolve_paths(self.root / "wrapper" / ".omh", self.root / "wrapper" / ".hermes")
+        session_id = str(create_or_resume_wrapper_session(paths, "risky refactor", source="discord")["session"]["session_id"])
+        record_plan_decision(paths, session_id, "accept")
+        select_wrapper_session_executor(paths, session_id, "codex")
+        prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
+        open_executor_session(paths, session_id, observed=True, external_session_ref="thread-1", evidence_refs=["button"])
+        for end in ({"explicit_event_type": "executor_blocked"}, {"process_status": "failed"}, {"process_status": "cancelled"}):
+            with self.subTest(end=end):
+                binding = read_progress_binding(paths, "wrapper_session", session_id)
+                closed = observe_executor_progress(
+                    paths, binding, build_safe_progress_signal(executor_profile="codex", **end)
+                )
+                self.assertEqual(closed["binding"]["state"], "closed")
+                attach_executor_session(
+                    paths, session_id, external_session_ref="thread-2", codex_progress_summary=_codex_log("Running pytest now")
+                )
+                rows = project_active_executor_status(paths)["active_executors"]
+                self.assertIn("wrapper_session", [row["target_type"] for row in rows])
+
+    def test_a_block_or_a_sentence_is_no_end(self) -> None:
+        """Both close the row, and work that goes on opens it again without a dispatch."""
+        for index, (stop, on) in enumerate((
+            ({"process_status": "blocked"}, {"process_status": "running"}),
+            ({"codex_progress_summary": _codex_log("My survey is complete.")},
+             {"codex_progress_summary": _codex_log("My survey is complete.", "running tests now: pytest")}),
+        )):
+            with self.subTest(stop=sorted(stop)):
+                self.bind(f"on-{index}")
+                self.assertEqual(self.look(**stop)["binding"]["state"], "closed")
+                self.assertEqual(self.look(**on)["binding"]["state"], "active")
+                self.assertEqual(self.active(), 1)
+
+    def test_a_closed_record_of_the_released_version_loads_and_opens(self) -> None:
+        self.look(process_status="blocked")
+        path = self.paths.runtime_runs_dir / "run-1" / "executor_progress" / "binding.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        # The one key that version does not write.
+        record.pop("ended", None)
+        path.write_text(json.dumps(record), encoding="utf-8")
+
+        self.assertEqual(read_progress_binding(self.paths, "run", "run-1")["state"], "closed")
+        self.assertEqual(self.active(), 0)
+        # It does not say whether a block or an end closed it, so work that goes on opens it, as that version does.
+        self.assertEqual(self.look(process_status="running")["binding"]["state"], "active")
