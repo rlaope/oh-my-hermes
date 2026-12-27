@@ -10886,10 +10886,12 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             secret = ast.unparse(fn).count("secret=True")
             self.assertEqual(secret, int(op in ("logins.add", "logins.update", "managers.unlock")), op)
             self.assertIn("self._login_conn(p, ws, secret=", ast.unparse(fn))
-        used = next(ast.unparse(n) for n in ast.walk(ast.parse(bridge)) if getattr(n, "name", "") == "op_logins_used")
+        fn = next(n for n in ast.walk(ast.parse(bridge)) if getattr(n, "name", "") == "op_logins_used")
+        used = ast.unparse(fn)
         self.assertLess(used.index("_is_phone_ws"), used.index("read_login_use"))
-        for word in ("_conn", "rpc", "log.", "_attached"):
-            self.assertNotIn(word, used)
+        names = {getattr(n, "attr", getattr(n, "id", "")) for n in ast.walk(fn)}  # what it uses, not what its words say
+        self.assertFalse(names & {"_conn", "_login_conn", "_login_rpc", "_call", "rpc", "log", "_attached"})
+        self.assertIn("read_login_use", names)
         reader = next(ast.unparse(n) for n in ast.walk(ast.parse(bridge)) if getattr(n, "name", "") == "read_login_use")
         self.assertIn("sqlite3.connect(ro_uri(db), uri=True", reader)
         gate = ast.unparse(fns["_login_conn"])
