@@ -20,7 +20,6 @@ from ..context_safety import (
     raw_output_artifact_ref,
     sanitize_user_facing_progress_text,
 )
-from ..plugin_bundle.omh.local_session_status import test_outcome
 
 
 CODEX_PROGRESS_SCHEMA_VERSION = "codex_progress_summary/v1"
@@ -144,7 +143,6 @@ def summarize_codex_jsonl_text(
         "malformed_event_count": malformed_count,
         "activity_counts": activity_counts,
         "observable_activity": activities,
-        "test_result": next(filter(None, map(_command_test_result, reversed(parsed_events))), "none"),
         "assistant_visible_messages": visible_decisions[:3],
         "latest_assistant_visible_message": visible_decisions[-1] if visible_decisions else "",
         "chat_summary": _chat_summary(status, activities, visible_decisions),
@@ -591,24 +589,6 @@ def _progress_reporting_contract() -> dict[str, object]:
         "human_update_policy": "one_or_two_sentence_summary_only",
         "raw_output_policy": "store_raw_output_as_artifact_and_emit_refs_only",
     }
-
-
-def _command_test_result(event: dict[str, Any]) -> str:
-    """What a Codex command says of the tests, "" when it ran none. Its file names and status word say nothing.
-
-    A pass needs one plain test command, exit code 0 and a count; a chain or a pipe can only fail.
-    """
-    item = event.get("item")
-    if not isinstance(item, dict) or item.get("type") != "command_execution":
-        return ""
-    command, code = re.sub(r"""^\S*sh -l?c (['"])(.*)\1$""", r"\2", str(item.get("command") or ""), flags=re.S), item.get("exit_code")
-    result = {"exit_code": code, "output": item.get("aggregated_output")}
-    outcomes = [test_outcome(part.strip(), result, True) for part in re.split(r"[;&|\n]+", command)]
-    if not any(outcomes):
-        return ""
-    if code is not None and (code != 0 or "failed" in outcomes):
-        return "failed"
-    return "passed" if outcomes == ["passed"] else "started"
 
 
 def _progress_event_type(text: str) -> str:

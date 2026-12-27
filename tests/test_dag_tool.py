@@ -3086,6 +3086,21 @@ class AutoResumeTests(unittest.TestCase):
                             {"action": "settle", "run": "feat", "node": "api", "outcome": "accepted"}, session_id=parent))
                     self.assertEqual(reply.get("reason"), reason, reply)
 
+    def test_a_failed_helper_that_may_have_waited_keeps_its_word(self) -> None:
+        """Hermes holds a helper of a batch back until the first one has sent its prompt, and tells no time for that.
+        Mutation: take its creation and its length for its end."""
+        moment = time.time()
+        for told_failed, reason in ((80, "child_reported_failure"), (30, None)):
+            with self.subTest(told_failed=told_failed), homes() as home:
+                self.out(home, moment, probes=hermes_process(1000))
+                with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
+                    start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 1)
+                    stop(home, "child-api", "completed", duration_ms=60_000, now=moment + 80)
+                    stop(home, "child-b", "error", duration_ms=20_000, now=moment + told_failed)
+                    handoff(home, "feat", "api", "half of it")
+                    reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual(reply.get("reason"), reason, reply)
+
     def test_a_helper_that_failed_at_once_does_not_outrank_its_replacement(self) -> None:
         """Mutation: take a running time of 0 for none: a late notice puts the failure after the good end."""
         moment = time.time()

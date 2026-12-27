@@ -300,7 +300,7 @@ def record_response(current: _Observation | None, response: Any, *, failed: bool
         current.reported_context_tokens = None if failed else limit
 
 
-def test_outcome(command: Any, result: dict[str, Any], ok: bool) -> str | None:
+def _test_outcome(command: Any, result: dict[str, Any], ok: bool) -> str | None:
     runner = _TEST_COMMAND.match(command.strip()) if isinstance(command, str) else None
     if not runner:
         return None
@@ -342,7 +342,7 @@ def record_tool(**kwargs: Any) -> str | None:
     args = kwargs.get("args")
     outcome = None
     if name == "terminal" and isinstance(args, dict):
-        outcome = test_outcome(args.get("command"), result, ok)
+        outcome = _test_outcome(args.get("command"), result, ok)
     hint = None
     if name in ("patch", "write_file") and (guard := _guard(kwargs, key)):
         written = result.get("bytes_written")
