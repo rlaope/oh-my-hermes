@@ -148,3 +148,18 @@
 .vl .acc-switch[aria-disabled="true"] {
   opacity: 0.6;
 }
+/* under the top bar: at the bottom it would lie over a chat's Send button */
+.vl-lates {
+  top: 56px;
+  right: 16px;
+  bottom: auto;
+  left: auto;
+}
+.vl-late {
+  max-width: 420px;
+  align-items: flex-start;
+}
+.vl-late b,
+.vl-late .vl-said {
+  display: block;
+}

@@ -9,6 +9,9 @@ All notable changes will be documented here.
   Hermes fills in, with an optional 2FA key, and turn 1Password or Bitwarden on or off,
   unlock and lock it. A changed site or username needs the password again. omher keeps no
   copy, and an unlock lasts until you lock it or the bot stops. Not on a phone.
+  - Leaving a login form you typed in asks first, wherever you go. If you leave while it is
+    saving, a notice says what came of it, and a save that failed keeps the site and
+    username, never the password.
 - **omher's remote address shows bots only.** Every browser there, on a phone or on a
   computer, now gets a small page for bots and not the desktop page: chats and threads,
   what needs your answer, Rooms to read and reply in, and settings.

@@ -224,7 +224,7 @@ test("a Lock from another page during an unlock is not told as a wrong password"
   await expect.poll(async () => (await asked("managers.unlock")).length).toBe(1);
   await mock("managers.lock", { bot, name: "onepassword" });
   // it claims no state of its own: the Lock can still fail, and the line above comes from the fresh list
-  await expect(page.getByTestId("vl-said")).toHaveText("Lock was pressed while this was being unlocked, maybe on another page. That says nothing about the password you typed. The line above shows how it is now. The field was emptied.");
+  await expect(page.getByTestId("vl-said")).toHaveText("Lock was pressed while this was being unlocked, maybe on another page. That says nothing about the password you typed. 1Password is locked now, and still turned on for Kami. The field was emptied.");
   await expect(page.getByTestId("vl-said")).not.toContainText("Check the master password");
   await expect(page.getByTestId("vl-master")).toBeFocused();
   await page.keyboard.type("made-up-master");
@@ -420,3 +420,96 @@ for (const lang of ["en", "ko", "ja", "zh"])
       [...el.querySelectorAll<HTMLElement>("*")].filter((n) => n.getBoundingClientRect().right > el.getBoundingClientRect().right + 0.5).map((n) => n.className || n.tagName))).toEqual([]);
     await shot("320");
   });
+
+test("every way out of the page asks before a filled form is dropped", async ({ page }) => {
+  const bot = await open(page, { rows: [ROW] });
+  const other = ((await mock("bots.list")).bots as { name: string }[]).map((b) => b.name).find((n) => n !== bot && !n.includes(":"))!;
+  const view = page.getByTestId("vault-view");
+  await page.getByTestId("vl-edit").click();
+  await page.getByTestId("vl-user").fill("typed");
+  const ways = [
+    () => page.getByTestId("settings-nav-general").click(),
+    () => page.getByTestId("page-back").click(),
+    () => page.getByTestId("nav-settings").click(),
+    () => page.getByTestId(`bot-${other}`).first().click(),
+    () => page.getByText("Tasks", { exact: true }).first().click(),
+  ];
+  for (const go of ways) {
+    await go();
+    await expect(page.getByTestId("vl-drop")).toBeInViewport();
+    await expect(page.getByTestId("vl-keep")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("vl-user")).toHaveValue("typed");
+  }
+  await page.getByTestId("settings-nav-general").click();
+  await page.getByTestId("vl-drop-yes").click();
+  await expect(view).toHaveCount(0);
+  await expect(page.getByTestId("settings-nav-general")).toHaveAttribute("aria-current", "page");
+  // an untouched form asks nothing
+  await page.getByTestId("settings-nav-connections").click();
+  await page.locator(`[data-service="logins:${bot}"]`).click();
+  await page.getByTestId("vl-edit").click();
+  await page.getByTestId("settings-nav-general").click();
+  await expect(view).toHaveCount(0);
+});
+
+test("a save whose page was left says its result anyway, and one that failed keeps the address and username", async ({ page }) => {
+  const bot = await open(page, { rows: [ROW], slow: 600 });
+  const leave = async () => {
+    await page.getByTestId("vl-save").click();
+    await expect(page.getByTestId("vl-save")).toHaveText("Saving…");
+    await page.getByTestId("settings-nav-general").click();
+    await expect(page.getByTestId("vault-view")).toHaveCount(0);
+  };
+  const late = page.getByTestId("vl-late");
+  const add = async (user: string) => {
+    await page.getByTestId("vl-add").click();
+    await page.getByTestId("vl-address").fill("gitlab.com");
+    await page.getByTestId("vl-user").fill(user);
+    await page.getByTestId("vl-password").fill(PASSWORD);
+  };
+  await add("me");
+  await leave();
+  await expect(late).toContainText("Site logins of Kami");
+  await expect(late).toContainText("Saved for Kami.");
+  await expect(late).toBeInViewport({ ratio: 1 });
+  await page.getByTestId("vl-late-close").click();
+  await expect(late).toHaveCount(0);
+
+  await page.getByTestId("settings-nav-connections").click();
+  await page.locator(`[data-service="logins:${bot}"]`).click();
+  await mock("mock.vault", { bot, set: { fail: { "logins.add": "refused" } } });
+  await add("again");
+  await leave();
+  await expect(late).toContainText("It was not accepted. Nothing changed.");
+  expect(await kept(page)).not.toContain(PASSWORD);
+  await page.getByTestId("vl-late-show").click();
+  await expect(page.getByTestId("vl-address")).toHaveValue("gitlab.com");
+  await expect(page.getByTestId("vl-user")).toHaveValue("again");
+  await expect(page.getByTestId("vl-password")).toHaveValue("");
+  await expect(page.getByTestId("vl-said")).toContainText("It was not accepted.");
+  await expect(late).toHaveCount(0);
+  await page.getByTestId("vl-cancel").click();
+
+  // a change that was done, though no answer said so: not told as somebody else's
+  await mock("mock.vault", { bot, set: { fail: {}, after: { "logins.update": "timeout" } } });
+  await page.getByTestId("vl-edit").first().click();
+  await page.getByTestId("vl-user").fill("moved");
+  await page.getByTestId("vl-password").fill(PASSWORD);
+  await leave();
+  await expect(late).toHaveText(/No answer came, so it is not known whether it worked\./);
+  await page.getByTestId("vl-late-show").click();
+  await expect(page.getByTestId("vl-said")).toContainText("No answer came, so it is not known whether it worked. The list, read again just now, shows it changed: https://github.com with moved.");
+  await expect(page.getByTestId("vl-said")).not.toContainText("somewhere else");
+});
+
+test("a manager setting that failed says what the manager is now, not that nothing changed", async ({ page }) => {
+  const bot = await open(page, { managers: [{ id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: true, count: 1 }], fail: { "managers.set": "refused" } });
+  await mock("mock.vault", { bot, set: { managers: [{ id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: false, count: 1 }] } }); // Hermes locked it first
+  await page.getByTestId("vl-manager-on").click();
+  await expect(page.getByTestId("vl-said")).toHaveText("The setting could not be saved. 1Password is locked now, and still turned on for Kami.");
+  await mock("mock.vault", { bot, set: { slow: 500 } });
+  await page.getByTestId("vl-manager-on").click();
+  await page.getByTestId("page-back").click();
+  await expect(page.getByTestId("vl-late")).toContainText("The setting could not be saved. 1Password is locked now");
+});
