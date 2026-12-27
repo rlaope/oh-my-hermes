@@ -172,8 +172,8 @@ def _chat(home: Path, session: str) -> tuple[str, str, str] | None:
     return (platform, chat, thread) if free and chat and not host.in_delegated_child() and not host.fork_origin() else None
 
 
-def _repositories(home: Path, profile: str) -> handover_repository.Project | None:
-    return _safe(handover_repository.current, home, profile, _safe(runtime_paths.runtime_cwd), failed=handover_repository.UNAVAILABLE)
+def _repositories(home: Path, profile: str, words: str = "", supplied: str | None = None) -> handover_repository.Project | None:
+    return _safe(handover_repository.current, home, profile, _safe(runtime_paths.runtime_cwd), words, supplied, failed=handover_repository.UNAVAILABLE)
 
 
 def _hand_over(home: Path, repositories: handover_repository.Project | None = None) -> str:
@@ -344,9 +344,11 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     place = ":".join(filter(None, chat[1:]))
     person = frozenset() if kind == "dm" or whose in (place, f"{scope}:{place}") else _ids(chat[0], user, other)
     profile = profile or current_profile_name("default")
-    repositories = _repositories(home, profile)
-    turn = _Turn(chat, key, person, profile, home, _hand_over(home, repositories), turn_origin(), repositories=repositories)
-    turn.persons, order, words, turn.bot = _who(kwargs, chat[0], turn.origin)
+    origin = turn_origin()
+    persons, order, words, bot = _who(kwargs, chat[0], origin)
+    repositories = _repositories(home, profile, words if persons and not order else "")
+    turn = _Turn(chat, key, person, profile, home, _hand_over(home, repositories), origin, repositories=repositories)
+    turn.persons, turn.bot = persons, bot
     if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
         left = [f"- {task} \"{rows[-1]['title']}\"" for (_, task), rows in _events(turn, "t.status = 'ready'", kinds=("created",)).items()]
         return {"context": "\n".join([f"[OMH main session] Nobody works on these tasks now. {why}", *left])} if left else None
@@ -604,7 +606,8 @@ def _narrow(request: Any, turn: _Turn | None) -> dict[str, Any] | None:
             inner = {**inner, "description": f"{text}\n\n{inner.get('description') or ''}"}
             for key in {"parameters", "input_schema"} & inner.keys():
                 fields = inner[key].get("properties") or {}
-                fields = {field: fields[field] for field in fields if field in _CARD_FIELDS} if name == _CREATE else {
+                allowed = (*_CARD_FIELDS, "project") if turn.repositories and turn.repositories.roots else _CARD_FIELDS
+                fields = {field: fields[field] for field in fields if field in allowed} if name == _CREATE else {
                     **fields, "body": {"type": "string", "description": _NEW_CARD}}
                 inner[key] = {**inner[key], "properties": fields}
             kept[at] = {**tool, "function": inner} if "function" in tool else inner
@@ -670,7 +673,7 @@ def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str
     if project:
         if turn.replies:
             return _refuse("One task per request. Check the first card instead of filing another.")
-        if project != _repositories(turn.home, turn.profile) or not (root := _safe(project.select, turn.words, args, card)):
+        if project != _repositories(turn.home, turn.profile, turn.words, args.get("project")) or not (root := _safe(project.select, turn.words, args, card)):
             return _refuse("No card created. Confirm one registered repository for the whole job. If unclear or several need changes, "
                            "ask the person to narrow the scope; never default to the primary or file a partial task.")
         folder = changed["workspace_path"] = str(root)

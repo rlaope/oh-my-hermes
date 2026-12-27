@@ -57,7 +57,7 @@ class RepositorySelectionTests(unittest.TestCase):
 
     def test_invoice_change_without_a_repository_name(self):
         note = chat._hand_over(self.home, self.project)
-        self.assertIn(str(self.second), note)
+        self.assertIn(json.dumps([str(root) for root in self.project.roots]), note)
         self.assertIn("read-only", note)
         self.assertIn("do not file", note)
         with patch.object(chat.chat_card, "already_passes", return_value="") as check:
@@ -95,6 +95,40 @@ class RepositorySelectionTests(unittest.TestCase):
             check.assert_not_called()
             baseline.assert_not_called()
 
+    def test_change_scope_is_not_a_mention(self):
+        for words in (
+            "atlas는 참고만 하고 nova에서만 변경해 주세요",
+            "atlas를 제외하고 nova만 수정해",
+            "atlas 말고 nova를 고쳐줘",
+            "atlas와 비교해서 nova에서 수정해주세요",
+            "‘atlas 수정’이라는 문구를 nova에서만 변경해",
+            "nova만 수정하고 atlas는 건드리지 마",
+        ):
+            with self.subTest(words=words):
+                self.assertEqual(self.choose(words=words, evidence="named")["args"]["workspace_path"], str(self.second))
+
+    def test_invalid_scope_blocks_even_unique_file(self):
+        with patch.object(chat.chat_card, "already_passes", return_value="") as check, patch.object(chat, "_baseline") as baseline:
+            for words in (
+                "atlas에서만 변경해", "atlas와 nova 모두 수정해", "atlas도 고치고 nova도 고쳐",
+                "nova는 참고만 해", "nova를 제외하고 수정해", "nova를 수정하지 마",
+                "atlas 또는 nova에서 수정해", "atlas와 nova를 비교해", "nova 얘기를 들었어",
+                "‘nova 수정’이라고 했어", "어느 쪽인지 모르겠어. 알아서 고쳐", "두 저장소 모두 수정해",
+                "화면과 서버를 모두 변경해", "문제를 고쳐줘", "다른 저장소에서만 수정해",
+                "shop 프로젝트에서 문제가 좀 있는데 고쳐 주세요.", "고쳐 주세요", "로그인을 고치고 결제도 수정해",
+                "atlas에서만 수정해 주세요. nova는 예시입니다", "nova에는 변경하지 마세요",
+                "nova만 언급한 문서를 수정해", "nova라는 단어가 있는 문구를 수정해", "Edit /outside/nova",
+                "nova에서 수정하지 말고 atlas에서 변경해", "외부 레포에서만 수정해",
+                "omega에서만 수정해", "nova 파일 이름을 언급했어", "nova가 아니라 다른 곳에서 수정해",
+                "청구 화면과 계산 로직을 함께 수정해", "nova에서는 수정하지 마", "이것 좀 봐줘",
+            ):
+                for evidence in ("named", "invoice.py"):
+                    with self.subTest(words=words, evidence=evidence):
+                        result = self.choose(words=words, evidence=evidence, workspace_path=str(self.second))
+                        self.assertEqual(result["action"], "block")
+            check.assert_not_called()
+            baseline.assert_not_called()
+
     def test_stale_and_untracked_evidence(self):
         (self.second / "local.py").write_text("local", encoding="utf-8")
         self.assertEqual(self.choose(evidence="local.py")["action"], "block")
@@ -107,6 +141,13 @@ class RepositorySelectionTests(unittest.TestCase):
             self.assertEqual(refused["action"], "block")
 
     def test_native_project_to_completion(self):
+        self.exercise_project(explicit=False)
+
+    def test_explicit_project_outside_cwd(self):
+        self.words = "shop 프로젝트에서 청구서 세율 계산을 수정해 주세요."
+        self.exercise_project(explicit=True)
+
+    def exercise_project(self, explicit):
         stock = isolated_stock_command()
         if not stock:
             self.skipTest("no stock Hermes checkout")
@@ -115,13 +156,13 @@ class RepositorySelectionTests(unittest.TestCase):
         (self.home / "fake" / ".git").mkdir(parents=True)
         for kind in ("worktree", "dir"):
             with self.subTest(kind=kind):
-                self.exercise_assignment(stock, kind)
+                self.exercise_assignment(stock, kind, explicit)
 
-    def exercise_assignment(self, stock, kind):
+    def exercise_assignment(self, stock, kind, explicit):
         command, extra = stock
         home = self.home / kind
         home.mkdir()
-        (home / "config.yaml").write_text(ON, encoding="utf-8")
+        (home / "config.yaml").write_text(ON + "        main_session: free\n", encoding="utf-8")
         shutil.copytree(Path(chat.__file__).parent, home / "plugins" / "omh", ignore=shutil.ignore_patterns("__pycache__"))
         env = isolated_stock_env(home, {**extra, "OMH_HOME": str(home / "omh")})
 
@@ -131,7 +172,7 @@ class RepositorySelectionTests(unittest.TestCase):
             return result.stdout
 
         before = _git(self.first, "rev-parse", "HEAD")
-        run(command[0], "-P", "-c", NATIVE, self.words, self.args["body"], kind)
+        run(command[0], "-P", "-c", NATIVE, self.words, self.args["body"], kind, str(int(explicit)))
         task, path = json.loads((home / "assignment.json").read_text(encoding="utf-8"))
         workspace = Path(path)
         self.assertEqual(workspace == self.second, kind == "dir")
@@ -184,14 +225,50 @@ from unittest.mock import patch
 with patch.object(db, 'read_board_metadata', return_value={'project_id': 'other'}):
     assert not chat._repositories(home, 'default').roots
 assert not chat._repositories(home, 'foreign').roots
+assert chat._repositories(home, 'default', f'{pid} 프로젝트에서 수정') == scope
+assert chat._repositories(home, 'default', 'Hermes 프로젝트 shop에서 수정') == scope
+for request in ('private 프로젝트에서 수정', 'missing 프로젝트에서 수정', 'shop 프로젝트와 other 프로젝트에서 수정',
+                'shop 프로젝트와 other 프로젝트를 수정', '“shop 프로젝트에서 수정”이라는 인용', 'shop 프로젝트 말고 other 프로젝트', 'shop 프로젝트는 참고만 해'):
+    assert not chat._repositories(home, 'default', request).roots, request
+with patch.object(db, 'read_board_metadata', return_value={'project_profile': 'foreign', 'project_id': pid}):
+    assert not chat._repositories(home, 'default').roots
 assert chat._repositories(home / 'profiles' / 'foreign', 'foreign') is None
 for foreign in ('other', 'private', 'fake'):
     assert not scope.select('Change ' + foreign, dict(workspace_kind='dir', workspace_path=str(home.parent / foreign)), 'Repository: named')
-turn = chat._Turn(('local', '', ''), '', frozenset(), 'default', home, chat._hand_over(home, scope), None,
-                  repositories=scope, words=sys.argv[1], persons=True, narrowed=True)
-chat._turns['turn'] = turn
+from hermes_cli import plugin_session
+from gateway import session_context
+explicit = sys.argv[4] == '1'
+if explicit:
+    chat.runtime_paths.runtime_cwd = lambda: home if sys.argv[3] == 'worktree' else home.parent / 'other'
+session = {'HERMES_SESSION_PLATFORM': 'local', 'HERMES_SESSION_CHAT_ID': 'demo'}
+with patch.object(plugin_session, 'session_source', return_value='tui'), patch.object(
+    session_context, 'bound_session_env', side_effect=lambda key: session.get(key, '')
+), patch.object(chat, '_nobody', return_value=''):
+    chat.open_turn(turn_id='turn', user_message=sys.argv[1], hermes_home=home)
+    turn = chat._turns['turn']
+    assert turn.words == sys.argv[1], turn.words
+    assert turn.repositories == scope, turn.repositories
+    tool = {'name': 'kanban_create', 'parameters': {'properties': {'project': {'type': 'string'}}}}
+    offered = chat._narrow({'tools': [tool]}, turn)['tools'][0]
+    assert 'project' in offered['parameters']['properties']
+    assert json.dumps([str(first), str(second)]) in offered['description']
 args = dict(title='invoice', body=sys.argv[2], assignee='default', workspace_kind=sys.argv[3])
-change = tool_hooks.pre_tool_call(turn_id='turn', tool_name='kanban_create', args=args, tool_call_id='call')
+if explicit:
+    args['project'] = 'SHOP' if sys.argv[3] == 'worktree' else pid
+with patch.object(chat.chat_card, 'already_passes') as check, patch.object(chat, '_baseline') as baseline:
+    for key in ('private', 'missing', 'other'):
+        rejected = tool_hooks.pre_tool_call(turn_id='turn', tool_name='kanban_create', args={**args, 'project': key})
+        assert rejected['action'] == 'block', rejected
+    for request in ('shop 프로젝트에서 문제가 좀 있는데 고쳐 주세요.', 'shop 프로젝트에서 제목과 계산을 모두 변경해 주세요.'):
+        with patch.object(turn, 'words', request):
+            rejected = tool_hooks.pre_tool_call(turn_id='turn', tool_name='kanban_create', args=args)
+            assert rejected['action'] == 'block', rejected
+    check.assert_not_called()
+    baseline.assert_not_called()
+    assert not db.list_tasks(conn)
+with patch.object(chat.chat_card, 'already_passes', wraps=chat.chat_card.already_passes) as check:
+    change = tool_hooks.pre_tool_call(turn_id='turn', tool_name='kanban_create', args=args, tool_call_id='call')
+    assert check.call_args.args[1] == str(second), check.call_args
 assert change['action'] == 'modify', change
 created = json.loads(_handle_create({**args, **change['args']}))
 assert created.get('project_id') == pid and created['workspace_path'] == str(second), created

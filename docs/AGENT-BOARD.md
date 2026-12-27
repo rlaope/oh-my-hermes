@@ -314,8 +314,12 @@ commit. A changed file that git tracks still has to be committed.
 
 #### Where to work on a Handover card
 
-When the chat is in a Hermes Project with several folders, Handover uses
-Hermes' path lookup for that chat's profile, not the last active project.
+Name a Hermes Project by ID or slug (for example, `Hermes Project shop`
+or `shop 프로젝트에서`) to work from outside its folders, even from a different
+project. The chat looks up that project in the current profile. A missing,
+archived or conflicting selection stops the handover. Without a selection,
+Hermes' path lookup identifies a multi-folder project from the chat directory,
+not the last active project. Ordinary single-folder chats are unchanged.
 You can describe the change without naming a repository. For example, for
 an invoice rounding error the chat can inspect the registered repositories
 read-only and find the calculation in `billing/rounding.py` in just one.
@@ -330,8 +334,11 @@ and the selected absolute root before measuring a baseline or trying the
 card's check. Only registered Git roots with their own `.git` directory
 qualify, not subdirectories, symlink aliases or linked checkouts.
 
-Hermes judges intent. The hook checks the selection, not the meaning of the
-request. If the evidence is ambiguous or work requires multiple repositories,
+The optional native `project` argument can confirm the same project by ID
+or slug. It cannot choose a different one. A mention in a comparison, quote
+or exclusion is not a request to edit that repository. The hook rejects
+recognized scope conflicts even with a unique file. These checks cover
+common wording, not arbitrary prose; Hermes still judges intent. If the evidence is ambiguous or work requires multiple repositories,
 ask which single change to make before filing anything. Do not split the
 request or start one part. A changed registration requires a fresh lookup.
 This does not sandbox the worker or change single-folder handovers.
