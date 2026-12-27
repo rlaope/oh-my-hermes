@@ -21,9 +21,12 @@ from ..coding.fanout_repair import (
 
 from ..system.local_store import append_jsonl_locked, read_jsonl_objects, read_runtime_record, utc_now
 from ..plugin_bundle.omh.run_records import (
+    CI_FILE,
     CODING_DELEGATION_FILE,
+    DELEGATION_FILE,
     LIFECYCLE_PROJECTION_SCHEMA_VERSION,
     OBSERVATION_EVENT_SCHEMA_VERSION,
+    REVIEW_FILE,
 )
 from ..system.paths import OmhPaths
 
@@ -115,6 +118,7 @@ _STEPS = {
 }
 PROJECTION_ORDER = tuple(rung for _flag, rung in _STEPS.values() if rung)
 RUN_STOPS = ("blocked", "failed", "cancelled")
+RUN_FILE_SOURCE = "run_file"  # a line that repeats what one of the run's own files says
 
 
 def canonical_observation_event(event: str) -> str:
@@ -322,7 +326,8 @@ def build_observation_event(event: dict[str, Any]) -> dict[str, Any]:
 
 def append_observation_event(paths: OmhPaths, event: dict[str, Any]) -> dict[str, Any]:
     record = build_observation_event(event)
-    sequence_errors = _validate_observation_event_prerequisites(paths, record, _prior_events_for_record(paths, record))
+    prior = run_timeline(_prior_events_for_record(paths, record), _run_file_results(paths, record["run_id"]))
+    sequence_errors = _validate_observation_event_prerequisites(paths, record, prior)
     if sequence_errors:
         raise ValueError(sequence_errors[0])
     append_jsonl_locked(paths.runtime_journal_events_path, record)
@@ -427,10 +432,14 @@ def _prior_events_for_record(paths: OmhPaths, record: dict[str, Any]) -> list[di
 def _validate_observation_event_sequence(paths: OmhPaths, indexed_events: list[tuple[int, dict[str, Any]]]) -> list[str]:
     errors: list[str] = []
     prior_by_run: dict[str, list[dict[str, Any]]] = {}
+    passed_by_run: dict[str, dict[str, dict[str, Any]]] = {}
     for index, event in indexed_events:
         run_id = str(event.get("run_id", ""))
+        if run_id not in passed_by_run:  # a pass that only a file has is not missing
+            results = _run_file_results(paths, run_id)
+            passed_by_run[run_id] = {step: result for step, result in results.items() if _file_status(result) == "observed"}
         prior = prior_by_run.setdefault(run_id, [])
-        for error in _validate_observation_event_prerequisites(paths, event, prior):
+        for error in _validate_observation_event_prerequisites(paths, event, run_timeline(prior, passed_by_run[run_id])):
             errors.append(f"{paths.runtime_journal_events_path}:{index}: {error}")
         prior.append(event)
     return errors
@@ -439,7 +448,7 @@ def _validate_observation_event_sequence(paths: OmhPaths, indexed_events: list[t
 def _validate_observation_event_prerequisites(
     paths: OmhPaths,
     event: dict[str, Any],
-    prior_events: list[dict[str, Any]],
+    prior_events: Sequence[Mapping[str, Any]],
 ) -> list[str]:
     run_id = str(event.get("run_id", ""))
     if not run_id or str(event.get("target_type", "")) != "run":
@@ -501,6 +510,50 @@ def lifecycle_steps(events: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     return steps
 
 
+def run_timeline(events: Sequence[Mapping[str, Any]], files: Mapping[str, Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The journal's lines of one run, and among them each result that only its file has. The later one is the newer.
+
+    A result is written to its file and then to the journal. The released version wrote the file alone, and the journal
+    refuses a line when it does not hold the steps before it. Such a result goes in at the time of its file. Times are
+    whole seconds: within one second a pass goes first and a stop goes last, so that no failure is hidden.
+    """
+    lines = list(events)
+    for step, result in files.items():
+        status, when = _file_status(result), str(result.get("updated_at", ""))
+        own = [line for line in events if canonical_observation_event(str(line.get("event", ""))) == step]
+        told = any(line.get("source") == RUN_FILE_SOURCE and str(line.get("observed_at", "")) >= when for line in own)
+        first = status == "observed" and step != "merge_observed"
+        if status and not told and (own or not first):  # a pass has nothing to end in a journal without that step
+            times = [str(line.get("observed_at", "")) for line in lines]
+            at = sum(time < when or (time == when and not first) for time in times)
+            lines.insert(at, {"event": step, "status": status, "observed_at": when})
+    return lines
+
+
+def _file_status(result: Mapping[str, Any]) -> str:
+    """A file's result in the words of the journal: "" when it says nothing about its step."""
+    said = str(result.get("result") or result.get("status") or "")
+    if said in {"completed", "passed", "merged"}:
+        return "observed"
+    return said if said in RUN_STOPS else "not_observed" if result.get("required") else ""
+
+
+def _run_file_results(paths: OmhPaths, run_id: str) -> dict[str, dict[str, Any]]:
+    return {
+        "executor_result_observed": _run_file(paths, run_id, DELEGATION_FILE),
+        "review_result_observed": _run_file(paths, run_id, REVIEW_FILE),
+        "ci_result_observed": _run_file(paths, run_id, CI_FILE),
+    } if run_id else {}
+
+
+def _run_file(paths: OmhPaths, run_id: str, name: str) -> dict[str, Any]:
+    try:
+        record = read_runtime_record(paths.runtime_runs_dir / run_id / name)
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
 def _require_prerequisites(
     event_name: str,
     steps: Mapping[str, str],
@@ -521,12 +574,7 @@ def _join_required_events(events: list[str]) -> str:
 
 
 def _journal_review_required(paths: OmhPaths, run_id: str) -> bool:
-    try:
-        coding = read_runtime_record(paths.runtime_runs_dir / run_id / CODING_DELEGATION_FILE)
-    except (OSError, json.JSONDecodeError, ValueError):
-        return False
-    if not isinstance(coding, dict):
-        return False
+    coding = _run_file(paths, run_id, CODING_DELEGATION_FILE)
     handoff = coding.get("executor_handoff")
     review = handoff.get("review") if isinstance(handoff, dict) and isinstance(handoff.get("review"), dict) else {}
     return bool(review.get("required", coding.get("review_required", False)))
@@ -574,21 +622,23 @@ def observation_status_from_projection(projection: dict[str, Any], fallback: str
 def merge_lifecycle_projection(
     legacy: dict[str, Any], journal: dict[str, Any], steps: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """The journal's answer for every step it holds (`steps`), the run's own files for the rest."""
-    held = {step: status for step, status in (steps or {}).items() if status != "not_observed"}
+    """The answer in `steps` for every step the journal holds, the run's own files for the rest."""
+    if steps is None:
+        steps = {name: "observed" for name, (flag, _rung) in _STEPS.items() if journal.get(flag)}
+    held = {step: value for step, value in steps.items() if value != "not_observed"}
     status = str(legacy.get("observation_status", "unknown"))
     merged = {**legacy, **journal}
     rungs = []
     for name, (flag, rung) in _STEPS.items():
-        merged[flag] = held[name] == "observed" if name in held else bool(legacy.get(flag)) or bool(journal.get(flag))
+        merged[flag] = held[name] == "observed" if name in held else bool(legacy.get(flag))
         if rung and (merged[flag] or (name not in held and rung == status)):
             rungs.append(rung)
+    stops = [] if merged["merge_observed"] else [value for value in held.values() if value in RUN_STOPS]
     for stop in RUN_STOPS:  # a merged run did not fail
-        merged[stop] = not merged["merge_observed"] and (bool(journal.get(stop)) or bool(legacy.get(stop)))
+        merged[stop] = stop in stops or (bool(legacy.get(stop)) and not merged["merge_observed"])
     for key in ("run_id", "workflow", "harness", "phase", "plan_artifact", "plan_status"):
         merged[key] = journal.get(key) or legacy.get(key, "")
-    stopped = journal["observation_status"] in RUN_STOPS and merged[journal["observation_status"]]
-    merged["observation_status"] = journal["observation_status"] if stopped else (rungs or [status])[-1]
+    merged["observation_status"] = (stops or rungs or [status])[-1]
     return merged
 
 

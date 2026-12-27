@@ -69,7 +69,13 @@ from ..external_effect_receipts import (
     success_claim_citation,
     validate_external_effect_receipt_store,
 )
-from ..workflows.observation_journal import RUN_STOPS, lifecycle_steps, observation_failure_diagnostic
+from ..workflows.observation_journal import (
+    RUN_FILE_SOURCE,
+    RUN_STOPS,
+    lifecycle_steps,
+    observation_failure_diagnostic,
+    run_timeline,
+)
 from ..workflows.approval_receipts import validate_approval_receipt_store
 from ..workflows.blocked_work_records import decision_history, validate_blocked_work_record_store
 from ..workflows.decision_gates import validate_decision_gate_store
@@ -259,17 +265,23 @@ def _merged(run_dir: Path) -> bool:
 
 
 def _tell_journal(run_dir: Path, *events: str, status: str = "observed") -> None:
-    """Write a result of the run's files to the journal too: only the order of its lines says which of two is newer.
+    """Write what one of the run's files says to the journal too: the order of its lines says which result is newer.
 
-    The files cannot say it. Their times are whole seconds, and `wrapper.json` has one time for several steps. The
-    journal refuses a line whose steps before it are not there; then the run has that step in its files alone.
+    The journal refuses a line when it does not hold the steps before it. Then `run_timeline` reads the file.
     """
     if status not in {"observed", *RUN_STOPS} or runtime_store_path_for_run_dir(run_dir, EVENTS_FILE) is None:
         return
     for event in events:
         _append_runtime_observation_to_journal(
             run_dir,
-            {"target_type": "run", "target_id": run_dir.name, "event_type": event, "status": status, "summary": f"{event} {status}"},
+            {
+                "target_type": "run",
+                "target_id": run_dir.name,
+                "event_type": event,
+                "status": status,
+                "source": RUN_FILE_SOURCE,
+                "summary": f"{event} {status}",
+            },
         )
 
 
@@ -639,7 +651,7 @@ def _append_runtime_observation_to_journal(target_dir: Path, record: dict[str, A
                 "runtime_profile": record.get("runtime_profile", ""),
                 "evidence_refs": record.get("evidence_refs", []),
                 "summary": record.get("summary", ""),
-                "source": "runtime_observation",
+                "source": record.get("source", "runtime_observation"),
                 **{key: record[key] for key in ("fanout_id", "attempt_id", "base_sha", "observed_revision", "failure_diagnostic") if key in record},
                 "worktree_ref": record.get("worktree_ref", ""),
                 "worker_ref": record.get("worker_ref", ""),
@@ -669,11 +681,17 @@ def _lifecycle_projection_from_shown(shown: dict[str, Any]) -> dict[str, Any]:
 
 
 def _shown_steps(shown: dict[str, Any]) -> dict[str, str]:
-    """What the journal holds of a shown run. A merge in the run's own file is the end too: what had passed stays passed."""
+    """The newest answer for each step the journal holds. For the rest the run's own files answer."""
     events = _list_or_empty(shown.get("journal_events"))
-    if _object_or_empty(shown.get("merge")).get("merged"):
-        return {str(event.get("event")): "observed" for event in events if event.get("status") == "observed"}
-    return lifecycle_steps(events)
+    merge = _object_or_empty(shown.get("merge"))
+    files = {
+        "executor_result_observed": _object_or_empty(shown.get("delegation")),
+        "review_result_observed": _object_or_empty(shown.get("review")),
+        "ci_result_observed": _object_or_empty(shown.get("ci")),
+        "merge_observed": merge if merge.get("merged") else {},
+    }
+    held = lifecycle_steps(events)
+    return {step: status for step, status in lifecycle_steps(run_timeline(events, files)).items() if step in held}
 
 
 def _legacy_lifecycle_projection(shown: dict[str, Any]) -> dict[str, Any]:
@@ -994,8 +1012,11 @@ def summarize_delegated_coding_status(paths: OmhPaths, run_id: str) -> dict[str,
     runtime_observations = runtime_observations_for_target(_list_or_empty(shown.get("runtime_observations")), "run", run_id)
     lifecycle = _object_or_empty(shown.get("lifecycle"))
     steps = _shown_steps(shown)
-    if steps.get("executor_result_observed") == "owed":
+    result = steps.get("executor_result_observed", "not_observed")
+    if result == "owed":
         delegation = {}  # the file still holds the attempt before the newest dispatch
+    elif delegation and result != "not_observed":
+        delegation = {**delegation, "result": "completed" if result == "observed" else result}
     legacy_runtime_observation = summarize_runtime_observation_status(runtime_observations)
     handoff = _object_or_empty(coding.get("executor_handoff"))
     review = _object_or_empty(handoff.get("review"))
@@ -1035,10 +1056,10 @@ def summarize_delegated_coding_status(paths: OmhPaths, run_id: str) -> dict[str,
     review_required = bool(review.get("required", coding.get("review_required", False)))
     review_workflow = review.get("workflow") if review else coding.get("review_workflow")
     review_status = _review_status_summary(review_required, review_workflow, review, review_record)
-    review_status = _owed_gate(_apply_lifecycle_review_status(review_status, lifecycle), steps.get("review_result_observed"))
+    review_status = _held_gate(review_status, steps.get("review_result_observed"), lifecycle)
     ci_required = bool(ci_record) or review_status["status"] == "passed"
     ci_status = _ci_status_summary(ci_required, ci_record)
-    ci_status = _owed_gate(_apply_lifecycle_ci_status(ci_status, lifecycle, review_status), steps.get("ci_result_observed"))
+    ci_status = _held_gate(ci_status, steps.get("ci_result_observed"), lifecycle)
     merge_required = bool(merge_record) or ci_status["status"] == "passed"
     merge_status = _merge_status_summary(merge_required, merge_record)
     merge_status = _apply_lifecycle_merge_status(merge_status, lifecycle)
@@ -1765,40 +1786,17 @@ def _merge_status_summary(required: bool, record: dict[str, Any]) -> dict[str, A
     }
 
 
-def _owed_gate(status: dict[str, Any], held: str | None) -> dict[str, Any]:
-    """A review or CI that the journal holds as stopped or owed is still required, whatever older pass the file has."""
-    if held in {None, "observed", "not_observed"} or status["status"] in {"failed", "blocked", "pending"}:
+def _held_gate(status: dict[str, Any], held: str | None, lifecycle: dict[str, Any]) -> dict[str, Any]:
+    """The status of a review or CI from the journal when it holds one, whatever older result the file has."""
+    if held == "observed":
+        if status["status"] == "passed":
+            return status
+        summary = str(_object_or_empty(lifecycle.get("latest_event")).get("summary") or status["summary"])
+        return {**status, "observed": True, "status": "passed", "satisfied": True, "summary": summary}
+    stopped = {"pending"} if held == "owed" else {"pending", "failed", "blocked"}
+    if held in {None, "not_observed"} or status["status"] in stopped:
         return status
     return {**status, "required": True, "observed": False, "status": "not_observed", "satisfied": False}
-
-
-def _apply_lifecycle_review_status(status: dict[str, Any], lifecycle: dict[str, Any]) -> dict[str, Any]:
-    if not lifecycle.get("review_observed") or status.get("observed"):
-        return status
-    return {
-        **status,
-        "observed": True,
-        "status": "passed",
-        "satisfied": True,
-        "summary": str(_object_or_empty(lifecycle.get("latest_event")).get("summary") or status.get("summary", "")),
-    }
-
-
-def _apply_lifecycle_ci_status(
-    status: dict[str, Any],
-    lifecycle: dict[str, Any],
-    review_status: dict[str, Any],
-) -> dict[str, Any]:
-    if not lifecycle.get("ci_observed") or status.get("observed"):
-        return status
-    return {
-        **status,
-        "required": bool(status.get("required")) or review_status.get("status") == "passed",
-        "observed": True,
-        "status": "passed",
-        "satisfied": True,
-        "summary": str(_object_or_empty(lifecycle.get("latest_event")).get("summary") or status.get("summary", "")),
-    }
 
 
 def _apply_lifecycle_merge_status(status: dict[str, Any], lifecycle: dict[str, Any]) -> dict[str, Any]:
