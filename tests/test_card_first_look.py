@@ -42,6 +42,8 @@ class FirstLookTests(CardBoard):
         self.assertEqual((self.status(), _git(self.repo, "status", "--porcelain")), ("running", ""))
 
     def test_a_check_that_fails_or_cannot_run_yet_gets_no_line(self) -> None:
+        # The shared test_app.py passes for the initial value. Give pytest a real failing check.
+        _commit_file(self.repo, "app.py", "VALUE = 0\n", "fail the existing value check")
         for run, check in enumerate((CHECK, "python3 -m unittest test_new.py", "python3 check.py", "pytest -q", "python3 -m unittest discover -s empty"), 1):
             with self.subTest(check=check):
                 self.card(check, run=run)
