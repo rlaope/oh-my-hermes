@@ -539,7 +539,7 @@ class WindowsAgentShimTests(unittest.TestCase):
             r"C:\Users\a!VAR!b\gemini.cmd",
             r'C:\Users\a"b\gemini.cmd',
             "C:\\Users\\a\nb\\gemini.bat",
-            r"C:\Users\VeryLongUsername\AppData\Local\Temp\tmpswmva28l\A & echo PWNED\gemini.cmd",
+            r"C:\Users\demo\AppData\Local\Temp\tmp-long-temp-directory-name-for-truncation\A & echo PWNED\gemini.cmd",
         ):
             with mock.patch.dict(ob.os.environ, base_env, clear=True), \
                     mock.patch.object(ob.subprocess, "Popen") as popen:
@@ -547,7 +547,7 @@ class WindowsAgentShimTests(unittest.TestCase):
             self.assertEqual(status, "error", repr(unsafe))
             self.assertIn("unsafe path", detail)
             self.assertNotIn("PWNED", detail)
-            self.assertNotIn("VeryLongUsername", detail)
+            self.assertNotIn("tmp-long-temp-directory-name-for-truncation", detail)
             popen.assert_not_called()
 
         exe = r"C:\Users\A & B\opencode.exe"
