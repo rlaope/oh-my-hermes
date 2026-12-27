@@ -14946,17 +14946,87 @@ def _agent_search_dirs(home: Path | None = None, environ: dict | None = None) ->
     return deduped
 
 
-def _discover_agent_bin(program: str, search_dirs: list[Path] | None = None) -> Path | None:
-    """Finds an executable file named `program` in `search_dirs` without invoking a shell."""
-    if not re.match(r"^[a-z0-9][a-z0-9_-]{0,31}$", program):
+_WIN_AGENT_EXTS: tuple[str, ...] = (".exe", ".cmd", ".bat")
+_WIN_CMD_META: frozenset[str] = frozenset("&|<>^()@")
+_WIN_CMD_UNQUOTED_DELIMS: frozenset[str] = frozenset(";,=")
+_WIN_CMD_FORBIDDEN: frozenset[str] = frozenset('%"!')
+
+
+def _windows_cmd(environ: dict[str, str] | None = None) -> str:
+    """Windows' own cmd.exe by absolute path (SystemRoot\\System32), never bare `cmd.exe` or an untrusted COMSPEC."""
+    env = os.environ if environ is None else environ
+    root = "C:\\Windows"
+    for key in ("SystemRoot", "SYSTEMROOT", "windir", "WINDIR"):
+        cand = (env.get(key) or "").strip()
+        drive, rest = ntpath.splitdrive(cand)
+        if (
+            len(drive) == 2
+            and drive[0].isascii()
+            and drive[0].isalpha()
+            and drive[1] == ":"
+            and rest.startswith(("\\", "/"))
+        ):
+            root = cand
+            break
+    return ntpath.join(root, "System32", "cmd.exe")
+
+
+def _windows_cmd_path_arg(path: str) -> str | None:
+    """Formats a Windows `.cmd`/`.bat` path for `cmd.exe /d /c` matching Rust `sessions::cmd_path_arg`, or returns None
+    if cmd.exe could split or expand it. Without spaces, `subprocess.list2cmdline` leaves the path unquoted so cmd
+    metacharacters and delimiters get a `^` escape. With spaces, `list2cmdline` quotes the path and cmd keeps those
+    quotes only when none of `&|<>^()@` appears inside; that combination, `%`, `!`, quotes, and control chars are refused."""
+    if not path:
         return None
+    if any(ord(c) < 0x20 or c in _WIN_CMD_FORBIDDEN for c in path):
+        return None
+    if " " in path:
+        if any(c in _WIN_CMD_META for c in path):
+            return None
+        return path
+    escape = _WIN_CMD_META | _WIN_CMD_UNQUOTED_DELIMS
+    return "".join(f"^{c}" if c in escape else c for c in path)
+
+
+def _agent_probe_argv(
+    bin_path: Path,
+    *,
+    windows: bool | None = None,
+    environ: dict[str, str] | None = None,
+) -> list[str] | None:
+    """Builds the allow-listed `--version` argv for `bin_path` (wrapping `.cmd`/`.bat` in `cmd.exe /d /c` on Windows),
+    or returns None if a Windows batch shim path cannot be passed safely to `cmd.exe`."""
+    is_windows = (os.name == "nt") if windows is None else windows
+    raw = str(bin_path)
+    if is_windows and ntpath.splitext(raw)[1].lower() in (".cmd", ".bat"):
+        safe_path = _windows_cmd_path_arg(raw)
+        if safe_path is None:
+            return None
+        return [_windows_cmd(environ), "/d", "/c", safe_path, "--version"]
+    return [raw, "--version"]
+
+
+def _discover_agent_bin(
+    program: str,
+    search_dirs: list[Path] | None = None,
+    *,
+    windows: bool | None = None,
+) -> Path | None:
+    """Finds an executable file named `program` in `search_dirs` without invoking a shell.
+    On Windows searches `.exe`, `.cmd`, `.bat` in order (matching Rust `sessions::file_names`),
+    never `.ps1` or an extensionless npm shell shim."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", program):
+        return None
+    is_windows = (os.name == "nt") if windows is None else windows
+    names = tuple(f"{program}{ext}" for ext in _WIN_AGENT_EXTS) if is_windows else (program,)
     for folder in (search_dirs if search_dirs is not None else _agent_search_dirs()):
-        cand = folder / program
-        try:
-            if cand.is_file() and os.access(cand, os.X_OK):
-                return cand
-        except OSError:
-            continue
+        for name in names:
+            cand = folder / name
+            try:
+                if cand.is_file() and (is_windows or os.access(cand, os.X_OK)):
+                    return cand
+            except OSError:
+                continue
     return None
 
 
@@ -14966,12 +15036,18 @@ def _probe_agent_version(
     *,
     timeout_s: float = AGENT_PROBE_TIMEOUT_S,
     max_bytes: int = AGENT_PROBE_MAX_BYTES,
+    windows: bool | None = None,
 ) -> tuple[str, str]:
     """Runs allow-listed `[bin_path, '--version']` with shell=False, DEVNULL stdin/stderr, strict timeout, and streaming
     bounded stdout capture. Returns `(status, version_or_error)` where status is `'installed'` or `'error'`."""
     if agent_id not in _AGENT_SPEC_BY_ID:
         raise BridgeError("bad_request", f"unknown agent {agent_id}")
-    argv = [str(bin_path), "--version"]
+    argv = _agent_probe_argv(bin_path, windows=windows)
+    if argv is None:
+        return "error", "cannot probe batch shim through cmd.exe: unsafe path characters"
+    popen_kw: dict[str, Any] = {}
+    if os.name == "nt":
+        popen_kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
     try:
         proc = subprocess.Popen(
             argv,
@@ -14979,6 +15055,7 @@ def _probe_agent_version(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            **popen_kw,
         )
     except OSError as exc:
         return "error", _one_line(str(exc), 120)
@@ -18340,12 +18417,19 @@ THREAD_HINT_HEAD = "[omher] Open threads:"
 # without saying so, it often put the JSON on the opening fence line and closed the fence on the next line;
 # split_blocks accepts that shape as well. The rule also says to end the turn right after the blocks: work done in
 # main after them is work the thread should have done (the bridge acts on blocks in any answer of the turn).
-# Sizes: SPLIT 321 + ROUTE 174 characters; the note with no open thread is 349, with one open thread at most ~690;
-# past that thread_hint shortens last lines and drops rows from the end to stay under THREAD_HINT_MAX.
-THREAD_HINT_SPLIT = ("If this request has several independent parts or is long work, reply with one fenced block per "
+# Keep the previous notes for exact readback of saved main-chat messages.
+_OLD_HINT_SPLIT = ("If this request has several independent parts or is long work, reply with one fenced block per "
                      "part, written on one line as ```omher-thread {\"title\": \"...\", \"task\": \"...\"}``` "
                      "(max 3) and a one-line note, then end your turn with no tool call; omher opens a thread for "
                      "each. Answer simple questions directly, with no block.")
+_OLD_HINT_SHORT = (f"{THREAD_HINT_HEAD} as in the last note. Same rules: ```omher-thread {{\"title\": \"...\", "
+                     "\"task\": \"...\"}``` per independent part (max 3), ```omher-thread-route {\"thread\": \"<id>\"}``` "
+                     "for an open thread.")
+_THREAD_BLOCK = '```omher-thread {"title":"…","task":"…","project":"…"}```'
+_PROJECT_RULE = "project: explicit target name only; omit comparisons/quotes/paths."
+THREAD_HINT_SPLIT = ("For long work or several independent parts, one block per part (max 3), "
+                     f"written on one line as {_THREAD_BLOCK}. {_PROJECT_RULE} "
+                     "Add a one-line note, then stop without tools; omher opens each thread. Answer simple questions directly.")
 THREAD_HINT_ROUTE = ("If this message continues an open thread, reply only ```omher-thread-route {\"thread\": \"<id>\"}```, "
                      "written on one line, and one sentence; omher asks the user before moving it.")
 # The full note goes on a main-chat message only when the open threads (ids and titles) or what one of them does (its
@@ -18353,9 +18437,8 @@ THREAD_HINT_ROUTE = ("If this message continues an open thread, reply only ```om
 # main-chat message, and after a slash command (`/new` starts a session that never saw a note). Threads that only run on
 # or change places do not count. Any other message carries this one line instead: the bot has that list, and the block
 # syntax stays in every message, so a rule pushed out by Hermes' context compression is still in front of the model.
-THREAD_HINT_SHORT = (f"{THREAD_HINT_HEAD} as in the last note. Same rules: ```omher-thread {{\"title\": \"...\", "
-                     "\"task\": \"...\"}``` per independent part (max 3), ```omher-thread-route {\"thread\": \"<id>\"}``` "
-                     "for an open thread.")
+THREAD_HINT_SHORT = (f"{THREAD_HINT_HEAD} {_THREAD_BLOCK} per independent part (≤3). {_PROJECT_RULE} "
+                     '```omher-thread-route {"thread":"<id>"}```')
 # Sent once when the person switches Thread mode off in a main chat whose history already carries a split hint, so
 # the model stops emitting ```omher-thread``` / ```omher-thread-route``` blocks and handles work directly in main.
 THREAD_HINT_OFF = (f"{THREAD_HINT_HEAD} off. Thread mode is disabled for this chat. Do not emit omher-thread or "
@@ -18412,13 +18495,17 @@ def _thread_hint_kind(text: str) -> tuple[int, str] | None:
     """Return ``(start_index, 'on' | 'off')`` when ``text`` ends with one of omher's thread notes, else None."""
     if not isinstance(text, str):
         return None
-    at = text.rfind(THREAD_HINT_HEAD)
+    # Match the separator we send, not an inline quote or a marker in a thread title.
+    at = text.rfind("\n\n" + THREAD_HINT_HEAD)
     if at < 0:
         return None
+    at += 2
     tail = text[at:].rstrip()
     if tail == THREAD_HINT_OFF:
         return at, "off"
-    if tail.endswith(THREAD_HINT_SPLIT) or tail.endswith(THREAD_HINT_ROUTE) or tail == THREAD_HINT_SHORT:
+    if tail in (THREAD_HINT_SHORT, _OLD_HINT_SHORT):
+        return at, "on"
+    if tail.endswith((THREAD_HINT_SPLIT, _OLD_HINT_SPLIT, THREAD_HINT_ROUTE)):
         return at, "on"
     return None
 
@@ -20317,7 +20404,8 @@ class Bridge:
             "skills.list": self.op_skills_list, "commands.list": self.op_commands_list, "links.places": self.op_links_places, "tasks.linear": self.op_tasks_linear,
             "folder.open": self.op_folder_open, "folder.close": self.op_folder_close,
             "folder.resume": self.op_folder_resume,
-            "thread.create": self.op_thread_create, "thread.list": self.op_thread_list,
+            "thread.create": self.op_thread_create, "thread.project": self.op_thread_create,
+            "thread.list": self.op_thread_list,
             "thread.open": self.op_thread_open, "thread.remove": self.op_thread_remove,
             "thread.move": self.op_thread_move, "thread.prs": self.op_thread_prs,
             "projects.list": self.op_projects_list,
@@ -24457,6 +24545,10 @@ class Bridge:
         gateway answers a create whose title an open session already has with THAT session, so creating under the
         name would put a new thread into an old one."""
         title, cwd, key = p.get("title"), p.get("cwd"), p.get("key")
+        by_project = p.get("op") == "thread.project"
+        pid = p.get("project_id")
+        if by_project and ("cwd" in p or not isinstance(pid, str) or not pid.strip()):
+            raise BridgeError("bad_request", "choose a registered project by id only")
         if title is not None and (not isinstance(title, str) or not title.strip()):
             raise BridgeError("bad_request", "title must be text")
         if cwd is not None and (not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd)):
@@ -24466,6 +24558,13 @@ class Bridge:
         conn = await self._conn(p.get("bot"))
         name = _one_line(title, THREAD_TITLE * 2) if title else ""
         async with conn.thread_create_lock:
+            # A distinct op: an older bridge would silently ignore a new field on thread.create.
+            if by_project:
+                _, projects, _ = await self._fetch_bot_projects(conn)
+                matches = [proj for proj in projects if proj["id"] == pid and not proj["is_auto"]]
+                cwd = matches[0]["path"] if len(matches) == 1 else None
+                if not cwd or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+                    raise BridgeError("bad_request", "project folder unavailable for this bot")
             return await self._create_thread(conn, name, cwd, key, announce)
 
     async def _create_thread(self, conn: Conn, name: str, cwd: str | None, key: str | None, announce: bool) -> dict:
@@ -25230,7 +25329,7 @@ class Bridge:
     async def _resolve_bot_project_cwd(self, conn: Conn, project_ref: str) -> str | None:
         """Resolve an `omher-thread` project name strictly against projects Hermes listed for ``conn``'s profile."""
         needle = project_ref.strip().casefold()
-        if not needle:
+        if not needle or needle in (".", "..", "~") or "/" in needle or "\\" in needle or re.match(r"^[a-z]:", needle):
             return None
         if conn.projects is None:
             try:
@@ -25238,13 +25337,13 @@ class Bridge:
             except Exception as e:
                 log.debug("projects.tree during split %s: %s", conn.name, e)
                 return None
-        for proj in (conn.projects or ()):
-            if proj["name"].casefold() == needle or proj["id"].casefold() == needle:
-                candidates = ([proj["path"]] if proj.get("path") else []) + list(proj.get("folders") or ())
-                for folder in candidates:
-                    if isinstance(folder, str) and os.path.isabs(folder) and os.path.isdir(folder):
-                        return folder
-                return None
+        matches = [p for p in (conn.projects or ()) if needle in (p["name"].casefold(), p["id"].casefold())]
+        if len(matches) != 1:
+            return None
+        # _fetch_bot_projects puts the primary path first, followed by the other registered folders.
+        for folder in matches[0]["folders"]:
+            if os.path.isabs(folder) and os.path.isdir(folder):
+                return folder
         return None
 
     async def op_projects_list(self, p) -> dict:

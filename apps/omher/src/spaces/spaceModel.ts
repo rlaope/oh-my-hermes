@@ -50,6 +50,8 @@ export interface SpaceGroupItem {
   folders: string[];
   /** Per-bot Hermes project id, when backed by Hermes projects. */
   projectIds: Record<string, string>;
+  /** Explicit projects with a primary folder, not auto-discovered groups. */
+  startProjectIds: Record<string, string>;
   /** Bots that own or have threads in this Space. */
   bots: string[];
   isProject: boolean;
@@ -88,12 +90,16 @@ export interface MoveProjectTarget {
   isProject: boolean;
 }
 
-/** The bots of `online` that New thread in `space` can start on. A folder start needs a folder of this computer and a
- *  bot that works in it: the bridge refuses a `cwd` for a bot on another computer (rule 31), and a server's page sends
- *  none at all (`server`, rule 47). A Space without a folder takes every bot. */
-export function newThreadBots(space: Pick<SpaceGroupItem, "cwd" | "cwdHere">, online: readonly Bot[], server: boolean): readonly Bot[] {
+/** A server takes only its own bots' registered project ids, never a folder from this computer. */
+export function newThreadBots(space: SpaceGroupItem, online: readonly Bot[], server: boolean): readonly Bot[] {
+  if (server && !space.isNoProject) return online.filter((b) => !b.host && space.startProjectIds[b.name]);
   if (!space.cwd) return online;
-  return server || !space.cwdHere ? [] : online.filter((b) => !b.host);
+  return !space.cwdHere ? [] : online.filter((b) => !b.host);
+}
+
+export function spaceThreadOptions(space: SpaceGroupItem, bot: string, server: boolean) {
+  if (server && !space.isNoProject) return { projectId: space.startProjectIds[bot] ?? "" };
+  return space.cwd ? { cwd: space.cwd } : undefined;
 }
 
 /** The bot New thread in `space` starts on unless the person picks: the first of the Space's own that `can` holds, else
@@ -288,6 +294,7 @@ export function buildSpaces(
         cwdHere: false,
         folders: [...init.folders],
         projectIds: {},
+        startProjectIds: Object.create(null),
         bots: [],
         isProject: init.isProject,
         isNoProject: init.isNoProject,
@@ -325,6 +332,7 @@ export function buildSpaces(
         sp.cwdHere = true;
       }
       sp.projectIds[bot.name] = proj.id;
+      if (primary && !proj.is_auto) sp.startProjectIds[bot.name] = proj.id;
       if (!sp.bots.includes(bot.name)) sp.bots.push(bot.name);
       for (const f of folders) {
         if (!sp.folders.some((x) => pathKey(x) === pathKey(f))) sp.folders.push(f);
