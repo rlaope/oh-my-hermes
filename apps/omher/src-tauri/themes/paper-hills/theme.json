@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "paper-hills",
+  "name": "Paper Hills",
+  "author": "omher",
+  "license": "MIT",
+  "kind": "light",
+  "colors": {
+    "foreground": "#2b3437",
+    "background": "#f5f0e6",
+    "cursor": "#b4472a",
+    "cursorAccent": "#f5f0e6",
+    "selectionBackground": "#cfdcd6",
+    "selectionForeground": "#1d2527",
+    "black": "#2b3437",
+    "red": "#a8321f",
+    "green": "#2f6a3f",
+    "yellow": "#7a5500",
+    "blue": "#23598c",
+    "magenta": "#83407f",
+    "cyan": "#0f6670",
+    "white": "#dcd6c9",
+    "brightBlack": "#5f686a",
+    "brightRed": "#8e2412",
+    "brightGreen": "#1f5630",
+    "brightYellow": "#654600",
+    "brightBlue": "#174a7a",
+    "brightMagenta": "#6d2f6b",
+    "brightCyan": "#08545d",
+    "brightWhite": "#ece6d9"
+  },
+  "background": {
+    "type": "image",
+    "file": "scene.jpg",
+    "fit": "cover",
+    "soften": "none",
+    "veil": 0.55
+  }
+}

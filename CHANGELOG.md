@@ -148,6 +148,10 @@ All notable changes will be documented here.
   `--allow-findings` says you want it so. Settings › Terminal says when a
   theme was not picked there, with Undo; `omher theme undo` does the same. The new skill `omh-terminal-theme` tells
   the agent how: "make my terminal feel like rainy Tokyo at night" is enough to ask.
+- **omher: eight terminal themes with a background come with it.** Moonlit Ridge, Harbour
+  Lights, Northern Lights, Paper Hills, Ember, Deep Tide, Apricot Dawn and Sea Glass are in
+  Settings › Terminal under "With a background", and in `omher theme list`. A change to
+  one makes your own copy; a theme of yours with the same id is used instead.
 
 - **OMH finds the language server Hermes installed itself.** With a local model,
   go to definition, find references and rename turn on by themselves when a Python
