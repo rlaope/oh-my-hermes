@@ -24,6 +24,7 @@ import test_dag_tool as dag_tests  # noqa: E402  (helpers only)
 from _delegation_state import PARENT, continued_before_the_update, homes, start  # noqa: E402
 from _module_patch import patch_modules  # noqa: E402
 
+from omh.plugin_bundle.omh.dag_run import handoff_path  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import append_delegation_route_provenance  # noqa: E402
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks  # noqa: E402
@@ -207,6 +208,27 @@ class ReviewLineTest(_Card):
         self.called("c-review", "write_file")
         self.stopped("c-review", tools=("write_file",))
         self.assertNotIndependent()
+
+    def test_only_the_report_a_dag_review_was_given_is_no_edit(self) -> None:
+        """Mutation: take the reports of the attempts before for its own too."""
+        dag_tests.slots_table(self.home)
+        nodes = [dag_tests.node("review", category="review-deep", role="review")]
+        self.assertEqual(dag_tests.call(action="define", run="feat", goal="works", nodes=nodes)["status"], "ok")
+        folder = handoff_path(self.home.omh.resolve(), PARENT, "feat", "review").parent
+        for number, (own, others) in enumerate((("review.md", ("review.2.md",)), ("review.2.md", ("review.md", "review.1.md", "review.3.md"))), 1):
+            if number > 1:
+                failed = dag_tests.call(action="settle", run="feat", node="review", outcome="failed", provider_error=True)
+                self.assertEqual(failed["status"], "ok")
+            name = f"c-{number}"
+            self.child(name, GPT, goal="Review the parser [dag:feat/review]")
+            for file in (own, *others):
+                with self.subTest(attempt=number, file=file):
+                    self.home.execute("INSERT INTO messages (session_id, role, tool_calls) VALUES (?, 'assistant', ?)", (name, json.dumps(
+                        [{"id": "c9", "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"path": str(folder / file)})}}])))
+                    (self.assertIndependent if file == own else self.assertNotIndependent)()
+                    self.home.execute("DELETE FROM messages WHERE session_id = ? AND tool_calls LIKE '%write_file%'", (name,))
+            self.home.execute("DELETE FROM session_model_usage WHERE session_id = ?", (name,))
+            self.home.usage(name, OPUS, last_seen=1.0)
 
     def test_a_review_run_that_edited_counts_as_writing(self) -> None:
         self.worked("run-2", GPT, tools=("kanban_show", "terminal", "kanban_complete"))

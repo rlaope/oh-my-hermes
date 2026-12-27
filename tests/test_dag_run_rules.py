@@ -24,7 +24,7 @@ from _delegation_state import PARENT, continued_before_the_update, dispatched, h
 from omh.plugin_bundle.omh import dag_run, desktop_runs  # noqa: E402
 from omh.plugin_bundle.omh.delegation_graph import closing_usage  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import (  # noqa: E402
-    RESULT_JSON_LIMIT, ledger_key, observe_delegate_call, observe_subagent_stop, read_ledger)
+    RESULT_JSON_LIMIT, ledger_key, ledger_path, observe_delegate_call, observe_subagent_stop, read_ledger)
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.tui.dag_evidence import read_step_evidence  # noqa: E402
@@ -1102,6 +1102,22 @@ class ContinuedHelperTests(unittest.TestCase):
                 with patch_modules(hermes_process(5000)):
                     after = self._settle(parent, moment + 133)
                 self.assertEqual((before.get("reason"), after.get("reason")), ("child_running", "child_reported_failure"))
+
+    def test_a_call_the_release_before_bound_since_the_continuation_still_tells_how_it_ended(self) -> None:
+        """Up to 7.0.0 a helper whose first call could not be paired got its first call when it was continued. Mutation: drop that one too."""
+        moment = time.time()
+        for ended, reason in ("max_iterations", "child_budget_exhausted"), ("completed", None):
+            with self.subTest(ended=ended), homes() as home, patch_modules(hermes_process(1000)):
+                parent = self._continued(home, "background", moment)
+                path = ledger_path(home.omh, PARENT)
+                record = json.loads(path.read_text(encoding="utf-8"))
+                record["calls"] = record["calls"][1:]
+                record["children"][0].pop("place")
+                record["children"][0]["stop"] = {"status": "completed", "observed_at": moment + 130, "duration_ms": 30_000}
+                path.write_text(json.dumps(record), encoding="utf-8")
+                home.execute("UPDATE async_delegations SET state = 'completed', completed_at = ?, result_json = ? WHERE delegation_id = 'deleg-9'", (
+                    moment + 130, json.dumps({"results": [{"task_index": 0, "status": "completed", "exit_reason": ended, "subagent_id": "sa-a"}]})))
+                self.assertEqual(self._settle(parent, moment + 131).get("reason"), reason)
 
     def test_a_continued_helper_whose_result_never_comes_can_be_settled_from_the_chat(self) -> None:
         """Hermes pruned the row, could not write it, or the result was no JSON: a stop is the way out."""
