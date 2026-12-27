@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useBackLayer } from "../app/backLayers";
 import { closed, DONE, SecureCard } from "../chat/cards/SecureCard";
 import { t } from "../i18n";
-import { chatTarget, useStore, type SecureItem } from "../state/store";
+import { botShown, useStore, type SecureItem } from "../state/store";
 import { CloseIcon } from "../ui";
 import { closeAsk, useNav } from "./nav";
 import { say } from "./PhoneNotice";
@@ -31,7 +31,6 @@ export function AskSheet() {
     closeAsk();
   }, [ask, on, item]);
   if (!on || !item || !ask) return null;
-  const { bot } = chatTarget(ask.bot, s.bots.map((b) => b.name));
   return (
     <dialog
       ref={ref}
@@ -47,7 +46,7 @@ export function AskSheet() {
     >
       <div className="ph-sheet-b">
         <header>
-          <h2 id="ph-ask-t">{s.bots.find((b) => b.name === bot)?.display_name ?? bot}</h2>
+          <h2 id="ph-ask-t">{botShown(s, ask.bot)}</h2>
           <button type="button" className="ph-b" aria-label={t("page.close")} onClick={closeAsk} data-testid="phone-ask-close">
             <CloseIcon />
           </button>
