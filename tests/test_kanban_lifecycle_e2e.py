@@ -913,6 +913,27 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
                     mock.patch.object(kanban_lifecycle, "verify_kanban_task", look):
                 self.assertFalse(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
 
+    def test_the_gate_drops_only_the_refusal_it_saw(self) -> None:
+        """Mutation: drop whatever refusal is there at the end: the one that came meanwhile is lost."""
+        tid = "t_7777aaaa"
+        wt = self._compiled_task_without_create_hook(tid)
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        self.assertTrue(verify_kanban_task(**task)["ok"])
+        refused = kanban_lifecycle._receipt_path(self.omh_home, "default", tid, self.hermes_home).with_suffix(".refused")
+        valid = kanban_lifecycle._receipt_is_structurally_valid
+
+        def refuse(*_args: object, **_kwargs: object) -> bool:
+            (wt / "stray.txt").touch()
+            self.assertFalse(verify_kanban_task(**task)["ok"])
+            return valid(*_args, **_kwargs)
+
+        with mock.patch.object(kanban_lifecycle, "_receipt_is_structurally_valid", refuse):
+            self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+        self.assertTrue(refused.exists())
+        (wt / "stray.txt").unlink()
+        self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+        self.assertFalse(refused.exists())
+
     def test_a_refused_look_is_still_known_when_the_scratch_folder_is_gone(self) -> None:
         tid = "t_77770000"
         wt = self._compiled_task_without_create_hook(tid)

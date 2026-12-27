@@ -178,16 +178,17 @@ def write_setup_profile(
                 listed = own["capability_policy"].get("disabled_families")
                 known = toggleable_family_ids()
                 policy = own["capability_policy"] = build_capability_policy([item for item in listed if item in known] if isinstance(listed, list) else [])
+            if disabled_families is not None:
+                policy = own["capability_policy"] = build_capability_policy(disabled_families)
             stored = {**existing, **profile, **own}
             profile["capability_policy"] = policy
             profile["parallelism"] = _known_parallelism(own.get("parallelism", {}))
             written_at = existing.get("updated_at")
             if isinstance(written_at, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|\+00:00)", written_at) and {**stored, "updated_at": written_at} == existing:
                 profile["updated_at"] = written_at
-                if disabled_families is None:
-                    return None
-        if disabled_families is not None:
-            stored["capability_policy"] = profile["capability_policy"] = build_capability_policy(disabled_families)
+                return None
+        elif disabled_families is not None:
+            profile["capability_policy"] = build_capability_policy(disabled_families)
         return stored
 
     if dry_run:

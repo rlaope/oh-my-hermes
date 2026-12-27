@@ -1278,6 +1278,8 @@ def evaluate_completion_gate(
     if ws is None:
         return False, "workspace_unavailable", f"task {clean_tid} has no readable git workspace"
     as_it_is = _as_it_is(ws, contract)
+    refused = _receipt_path(omh_home, board_name, clean_tid, hermes_home).with_suffix(".refused")
+    settled = _read_json(refused)
     current_head, clean_now, clean_err = _commit_state(ws, as_it_is)
     if not current_head and not as_it_is:
         return False, "git_head_unreadable", f"could not resolve HEAD in workspace for {clean_tid}; {_COMMIT_FIRST}"
@@ -1307,7 +1309,6 @@ def evaluate_completion_gate(
             oldest = snapshot.get("work_run_id") or target_run_id
         except (OSError, ValueError) as exc:
             return False, "check_not_run", str(exc)
-    refused = _receipt_path(omh_home, board_name, clean_tid, hermes_home).with_suffix(".refused")
     if receipt is None or receipt["ok"]:  # its own refusal counts at once; its own pass only while no later look says otherwise
         receipt = contract.get("reads") and _read_json(refused) or load_task_receipt(
             omh_home=omh_home, board=board_name, task_id=clean_tid, hermes_home=hermes_home)
@@ -1355,7 +1356,8 @@ def evaluate_completion_gate(
                 ref = None
             if ws.is_symlink() or ref != check["artifact_refs"][0]:
                 return False, "deliverable_changed", f"a declared output for {clean_tid} is missing or changed"
-    refused.unlink(missing_ok=True)  # what that look refused is in order now
+    if settled and _read_json(refused) == settled:  # what that look refused is in order now; a newer refusal stands
+        refused.unlink(missing_ok=True)
     return True, "", ""
 
 

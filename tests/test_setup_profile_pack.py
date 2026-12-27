@@ -602,6 +602,14 @@ class SetupProfilePackCliTests(_PackFixture):
                             "setup-profile", "apply", "--from", str(pack), "--apply"])
         return target, said
 
+    def test_the_same_pack_again_leaves_the_profile_as_it_is(self) -> None:
+        """Mutation: set the pack's families after the look whether anything changed."""
+        with tempfile.TemporaryDirectory() as tmp:
+            target, _said = self._apply_with_locks(Path(tmp), local_store._acquire_os_file_lock)
+            before = target.setup_profile_path.read_bytes()
+            self._apply_with_locks(Path(tmp), local_store._acquire_os_file_lock)
+            self.assertEqual(target.setup_profile_path.read_bytes(), before)
+
     def test_a_profile_taken_after_the_first_save_does_not_leave_half_a_pack(self) -> None:
         """Mutation: save the pack's families in a second write."""
         real, taken = local_store._acquire_os_file_lock, []

@@ -26,6 +26,21 @@ All notable changes will be documented here.
   - **Status lists:** a run that was cancelled or ended leaves the list and a new dispatch
     brings it back. A quiet helper reads as running until something recorded its end. CI
     and merge show "not required" where a run needs neither.
+- **Nothing OMH saved is lost when a command runs twice or two run at once.** Many commands
+  read a record, decided, and wrote it back later. What another command saved in between was
+  gone. Now a record is read, decided on and written in one step:
+  - **Goals:** creating the same goal again keeps its progress; with other criteria it is
+    refused. Before, it said ok and started the goal over.
+  - **Coding runs and sessions:** one request makes one run, a note no longer takes back a
+    verification, and a red CI result does not disappear under an older green one.
+  - **Watches, drafts and lessons:** a pause after three failures stays, recording a draft or
+    lesson again keeps its review, and an approval goes only to the version the command read.
+  - **Stop:** a stopped session stays stopped after a restart, also when another terminal
+    was saving at that moment. If the stop cannot be saved, the terminal says so.
+  - **Settings:** two choices saved at once are both kept, and a settings pack is applied
+    whole or not at all.
+  - A record OMH cannot read is named and left as it is. Before, some commands replaced it.
+    When another command holds a record for too long, this one says so and exits 2.
 - **A paired run no longer loses a cell to its own git calls.** The two arms added and
   removed their worktrees at the same moment, and now and then git refused one: the cell
   crashed, or its worktree stayed behind. These git calls now take turns.
