@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
 from typing import Mapping
 
 from ..plugin_bundle.omh.run_records import (
@@ -49,6 +52,15 @@ LIFECYCLE_SCHEMA_VERSION = "coding_lifecycle/v1"
 
 class CodingLifecycleError(ValueError):
     pass
+
+
+@contextmanager
+def _locked_run(paths: OmhPaths, run_id: str) -> Iterator[Path]:
+    try:
+        with locked_run(paths, run_id) as run_dir:
+            yield run_dir
+    except TimeoutError as exc:
+        raise CodingLifecycleError(str(exc)) from exc
 
 
 def start_codex_delegation_lifecycle(
@@ -126,7 +138,7 @@ def start_codex_delegation_lifecycle(
 
 
 def record_codex_dispatch(paths: OmhPaths, run_id: str) -> dict[str, object]:
-    with locked_run(paths, run_id) as run_dir:
+    with _locked_run(paths, run_id) as run_dir:
         status = summarize_delegated_coding_status(paths, run_id)
         next_action = str(status.get("next_action", ""))
         if next_action not in {"dispatch_to_executor", "wait_for_executor_evidence"}:
@@ -161,7 +173,7 @@ def record_codex_result(
     participants: list[str] | tuple[str, ...] | None = None,
     evidence_refs: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, object]:
-    with locked_run(paths, run_id) as run_dir:
+    with _locked_run(paths, run_id) as run_dir:
         status = summarize_delegated_coding_status(paths, run_id)
         if str(status.get("next_action")) != "wait_for_executor_evidence":
             raise CodingLifecycleError(f"cannot record Codex result while next_action is {status.get('next_action')}")
@@ -207,7 +219,7 @@ def record_codex_verification(
     observed: `completion_status="completed"` with no exit statuses writes a
     receipt that says `prepared_not_observed`, and verification stays pending.
     """
-    with locked_run(paths, run_id) as run_dir:
+    with _locked_run(paths, run_id) as run_dir:
         status = summarize_delegated_coding_status(paths, run_id)
         execution = status.get("execution", {})
         if not isinstance(execution, dict) or not execution.get("observed"):
@@ -230,7 +242,6 @@ def record_codex_verification(
                 receipt = build_handoff_contract_receipt(contract, dict(postcondition_exit_statuses or {}))
             except HandoffContractError as exc:
                 raise CodingLifecycleError(str(exc)) from exc
-            write_handoff_contract_receipt(run_dir, receipt)
             verification_observed = verification_observed and contract_verification_observed(contract, receipt)
         wrapper = write_wrapper_contract(
             run_dir,
@@ -242,6 +253,9 @@ def record_codex_verification(
                 "unobserved_gaps": unobserved_gaps,
             },
         )
+        # The receipt comes last: a run is verified only by both, so a refused or broken off write cannot verify it.
+        if receipt is not None:
+            write_handoff_contract_receipt(run_dir, receipt)
     result: dict[str, object] = {
         "schema_version": LIFECYCLE_SCHEMA_VERSION,
         "wrapper": wrapper,

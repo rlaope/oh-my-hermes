@@ -265,10 +265,13 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
 
 
 def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, Any]:
-    """Change what ``wrapper`` names and keep the rest of the stored record."""
-    record = locked_json_update(
-        run_dir / WRAPPER_FILE, lambda stored: build_wrapper_record({**stored, **wrapper}), private=True
-    )
+    """Change what ``wrapper`` names and keep the rest, but not a stored failure under a later verification."""
+    def merged(stored: dict[str, Any]) -> dict[str, Any]:
+        if wrapper.get("verification_observed") and stored.get("completion_status") in {"blocked", "failed", "cancelled"}:
+            stored = {**stored, "completion_status": "unknown"}
+        return build_wrapper_record({**stored, **wrapper})
+
+    record = locked_json_update(run_dir / WRAPPER_FILE, merged, private=True)
     _append_record_event(
         run_dir, "wrapper_contract_recorded", f"wrapper contract {record['completion_status']}", record,
         "prompt_dispatched", "hermes_response_observed", "verification_observed",
