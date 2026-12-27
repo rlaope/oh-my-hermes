@@ -1,6 +1,7 @@
 // What the person opened while the app was still starting stays open: the last view comes back only over nothing.
 import { describe, expect, it } from "vitest";
-import type { Bot } from "../lib/protocol";
+import type { BridgeStatus } from "../lib/bridge";
+import type { Bot, BridgeEvent } from "../lib/protocol";
 import type { ResumeSnap } from "../app/resume";
 import { createStore, type BridgeLike } from "./store";
 
@@ -9,17 +10,28 @@ const bot = (name: string): Bot => ({
   name, display_name: name, is_default: name === "kami", model: "m", provider: "p", description: "", status: "online", running: false,
 });
 
-/** A store whose bot list is held until `release`; the app was closed in friren's thread `t-last` or in session `s-last`. */
-function starting(last: { thread?: string; session?: string }) {
+type Held = "hello" | "bots.list" | "reading";
+
+/** A store whose start waits at `held` (its first bot list) until `finish`; the app was closed in friren's thread
+ *  `t-last` or in session `s-last`. A bot list asked for later is answered at once. */
+function starting(last: { thread?: string; session?: string }, held: Held = "bots.list") {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
+  const waits = new Set<Held>([held]);
+  const at = async (step: Held) => {
+    if (waits.delete(step)) await gate;
+  };
+  let status!: (s: BridgeStatus) => void;
+  let emit!: (ev: BridgeEvent) => void;
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onStatus: () => () => {},
-    onAny: () => () => {},
+    connect: async () => status("open"),
+    onStatus: (h) => ((status = h), () => {}),
+    onAny: (h) => ((emit = h), () => {}),
     request: (async (op: string, params: Record<string, unknown> = {}) => {
+      if (op === "hello") await at("hello");
+      if (op === "bots.list") await at("bots.list");
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/tmp/demo" } };
-      if (op === "bots.list") return gate.then(() => ({ bots: [bot("kami"), bot("friren")] }));
+      if (op === "bots.list") return { bots: [bot("kami"), bot("friren")] };
       if (op === "chat.open") return { session_id: `s-${params.bot}`, messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "" };
       if (op === "thread.list") return { threads: params.bot === "friren" ? [{ thread: "t-last", title: "Last", last: 1, count: 1 }] : [] };
       if (op === "elsewhere.list") return { sessions: [] };
@@ -33,9 +45,30 @@ function starting(last: { thread?: string; session?: string }) {
     bot: "friren", view: "chat", thread: last.thread ?? null, session: last.session ?? null,
     panelOpen: true, panelTab: "schedule", runsFull: false, runId: null, drafts: {}, sessions: [],
   } as unknown as ResumeSnap;
-  const store = createStore(bridge, { resume: () => snap });
+  const store = createStore(bridge, { resume: () => snap, ...(held === "reading" ? { readingReady: gate } : {}) });
   const init = store.actions.init();
-  return { store, a: store.actions, ui: () => store.getState().ui, finish: async () => { await tick(); release(); await init; await tick(); } };
+  return {
+    store,
+    a: store.actions,
+    ui: () => store.getState().ui,
+    /** The bots become known, and the last one is picked, before the start itself got that far. */
+    pickedEarly: async (by: "event" | "reconnect") => {
+      await tick();
+      if (by === "event") emit({ event: "bots.update" } as BridgeEvent);
+      else {
+        status("closed");
+        status("open");
+      }
+      await tick();
+      expect(store.getState().selectedBot).toBe("friren");
+    },
+    finish: async () => {
+      await tick();
+      release();
+      await init;
+      await tick();
+    },
+  };
 }
 
 describe("a view opened while the app is starting", () => {
@@ -89,4 +122,44 @@ describe("a view opened while the app is starting", () => {
     await t.finish();
     expect(t.ui()).toMatchObject({ view: "chat", thread: "t-last" });
   });
+
+  const early: [string, Held, "event" | "reconnect"][] = [
+    ["a bots.update during hello", "hello", "event"],
+    ["a bots.update during the bot list", "bots.list", "event"],
+    ["a bots.update while the reading places load", "reading", "event"],
+    ["a reconnect during the bot list", "bots.list", "reconnect"],
+  ];
+
+  it.each(early)("%s picks the last bot by itself: still a plain start", async (_name, held, by) => {
+    const t = starting({ thread: "t-last" }, held);
+    await t.pickedEarly(by);
+    await t.finish();
+    expect(t.store.getState().selectedBot).toBe("friren");
+    expect(t.ui()).toMatchObject({ view: "chat", thread: "t-last", panelOpen: true });
+    const s = starting({ session: "s-last" }, held);
+    await s.pickedEarly(by);
+    await s.finish();
+    expect(s.ui()).toMatchObject({ view: "session", session: "s-last" });
+  });
+
+  it.each([
+    ["their own thread of that bot", { bot: "friren", view: "chat", thread: "t-mine" }, (a) => a.openThread("friren", "t-mine")],
+    ["the other bot", { bot: "kami", view: "chat", thread: null }, (a) => a.selectBot("kami")],
+    ["the same bot's main chat", { bot: "friren", view: "chat", thread: null }, (a) => a.selectBot("friren")],
+    ["Settings", { bot: "friren", view: "settings" }, (a) => a.openSettings()],
+    ["a session", { bot: "friren", view: "session", session: "s-mine" }, (a) => a.openSession("s-mine")],
+  ] as [string, { bot: string; view: string }, (a: ReturnType<typeof starting>["a"]) => unknown][])(
+    "after the last bot was picked early, %s opened by the person stays",
+    async (_name, want, open) => {
+      for (const last of [{ thread: "t-last" }, { session: "s-last" }]) {
+        const t = starting(last);
+        await t.pickedEarly("event");
+        void open(t.a);
+        await t.finish();
+        const { bot: picked, ...ui } = want;
+        expect(t.store.getState().selectedBot).toBe(picked);
+        expect(t.ui()).toMatchObject(ui);
+      }
+    },
+  );
 });

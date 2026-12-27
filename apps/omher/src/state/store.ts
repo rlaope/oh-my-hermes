@@ -5665,6 +5665,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
   };
 
+  /** The bot `selectMissingBot` picked last, and `navigation` right after: while both hold, nobody picked one since. */
+  let autoPick: { bot: string; nav: number } | null = null;
+
   function selectMissingBot(firstBots: boolean, resumeBot: string | null = null): { bot: string; job: Promise<void> } | null {
     const cur = state.selectedBot;
     if (cur && state.bots.some((b) => b.name === cur)) return null;
@@ -5676,10 +5679,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       state.bots.find((b) => b.is_default)?.name ??
       state.bots[0]?.name;
     if (!next) return null;
-    return {
-      bot: next,
-      job: selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard),
-    };
+    const job = selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard);
+    autoPick = { bot: next, nav: navigation }; // after the select, which counts as a navigation itself
+    return { bot: next, job };
   }
 
   /** After a reconnect: events were missed, so re-read the lists and every loaded chat, and ask the bots outside
@@ -6385,8 +6387,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
         const threadJob = first && !threadsListed.has(first) && !threadsInFlight.has(first) ? loadThreads(first) : undefined;
         // the person already went somewhere while the bots were not known (Settings, a page, a bot, a session link):
-        // the last bot and its panel come back behind that view, which stays
-        const moved = state.ui.view !== (opts.startAtHome ? "home" : "chat") || (!!first && first === state.selectedBot);
+        // the last bot and its panel come back behind that view, which stays. A bot the store picked by itself (a
+        // bots.update or a reconnect answered before this) is not the person's choice.
+        const picked = !!first && first === state.selectedBot && !(autoPick?.bot === first && autoPick.nav === navigation);
+        const moved = state.ui.view !== (opts.startAtHome ? "home" : "chat") || picked;
         const loading = first ? selectBot(first, moved, true, threadJob) : Promise.resolve();
         // Restore a cached selection now. Its first listing opens it if it is still selected.
         const thread = !moved && !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
