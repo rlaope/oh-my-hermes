@@ -20224,17 +20224,18 @@ def run_apps_probe(profile_dir: Path, salt: str, new: str, timeout: float) -> di
 
 APP_LOOKUP_TIMEOUT = 5.0
 # where a cloud machine reads its own settings and sign-ins, besides the link-local 169.254.169.254: AWS and Google over
-# IPv6, Alibaba, Azure
-APP_REFUSED_IPS = frozenset({"fd00:ec2::254", "fd20:ce::254", "100.100.100.200", "168.63.129.16"})
+# IPv6, Alibaba, Azure, OpenStack over IPv6
+APP_REFUSED_IPS = frozenset({"fd00:ec2::254", "fd20:ce::254", "100.100.100.200", "168.63.129.16", "fe80::a9fe:a9fe"})
 APP_REFUSED_HOSTS = frozenset({"metadata.google.internal", "metadata.goog"})
 
 
-def app_ip_refused(text: str) -> bool:
+def app_ip_refused(text: str, looked_up: bool = False) -> bool:
     """Whether an IP address is one no app is reached at. It is compared as a number, so its spelling does not matter, and
-    so is the IPv4 address that an IPv6 one can hold (mapped, compatible, 6to4, Teredo, NAT64)."""
+    so is the IPv4 address that an IPv6 one can hold (mapped, compatible, 6to4, Teredo, NAT64). `looked_up`: a name of the
+    person's own network (nas.local) often stands for a link-local IPv6 address too, so that alone refuses no name."""
     import ipaddress
     try:
-        at = ipaddress.ip_address(text)
+        at = ipaddress.ip_address(text.partition("%")[0])  # fe80::1%en0: the part after % names a network card
     except ValueError:
         return False
     every = [at]
@@ -20242,7 +20243,7 @@ def app_ip_refused(text: str) -> bool:
         low = ipaddress.ip_address(int(at) & 0xFFFFFFFF)
         nat = any(at in ipaddress.ip_network(n) for n in ("64:ff9b::/96", "64:ff9b:1::/48"))
         every += [at.ipv4_mapped, at.sixtofour, (at.teredo or (None, None))[1], low if nat or int(at) >> 32 == 0 and int(at) > 1 else None]
-    return any(x.is_link_local or x.is_unspecified or x.is_multicast or x == ipaddress.ip_address("255.255.255.255")
+    return any(x.is_link_local and not (looked_up and x.version == 6) or x.is_unspecified or x.is_multicast or x == ipaddress.ip_address("255.255.255.255")
                or x in map(ipaddress.ip_address, APP_REFUSED_IPS) for x in every if x is not None)
 
 
@@ -25294,7 +25295,7 @@ class Bridge:
             found = await asyncio.wait_for(asyncio.to_thread(self.app_lookup, urlsplit(site["origin"]).hostname or ""), APP_LOOKUP_TIMEOUT)
         except TimeoutError:
             return
-        if any(app_ip_refused(x) for x in found):
+        if any(app_ip_refused(x, looked_up=True) for x in found):
             raise BridgeError("leads_inside", "This name leads to an address no app is reached at.")
 
     @staticmethod

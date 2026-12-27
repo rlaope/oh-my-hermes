@@ -118,11 +118,15 @@ class AppKeys(Page):
         self.assertEqual(ob.app_address("https://\u0430pple.com/")["reads_as"], "\u0430pple.com")
 
     async def test_a_host_name_is_looked_up_once_right_before_the_change(self):
-        for inside in (["169.254.169.254"], ["203.0.113.7", "fd00:ec2::254"], ["::ffff:a9fe:a9fe"], ["fe80::1%en0"], ["100.100.100.200"]):
+        for inside in (["169.254.169.254"], ["203.0.113.7", "fd00:ec2::254"], ["::ffff:a9fe:a9fe"], ["fe80::a9fe:a9fe%en0"], ["100.100.100.200"]):
             self.lookup.return_value = inside
             self.assertEqual((await self.add(), await self.key_set()), ("leads_inside", "leads_inside"), inside)
         self.assertEqual(self.own.asked, [])
         self.assertEqual({c.args for c in self.lookup.call_args_list}, {("mcp.notion.com",), ("mcp.linear.app",)})
+        self.lookup.return_value = ["fe80::1%en0", "192.168.0.4"]  # how a computer in the person's own network answers
+        self.assertEqual((await self.add(name="nas", address="https://nas.local/m"), await self.key_set()), ({}, {}))
+        self.assertEqual([ob.app_address(f"https://[{x}]/m") for x in ("fe80::1", "fe80::a9fe:a9fe")], [None, None])  # one typed as an address is refused
+        self.own.asked.clear()
         self.lookup.reset_mock()
         self.lookup.return_value = []  # not known here: maybe in another network, and Hermes looks it up itself
         self.assertEqual((await self.add(), await self.key_set()), ({}, {}))
