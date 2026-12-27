@@ -5381,7 +5381,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // minute's poll
       if (state.bots.some((b) => b.host && (!before.has(b.name) || (b.status === "offline" && was.get(b.name) !== "offline"))))
         if (!phonePage()) void loadPlatforms();
-      const stale = Object.entries(state.chats).filter(([n, c]) => c.stale && c.loaded && names.has(n) && n !== picked?.bot).map(([n]) => n);
+      const stale = Object.entries(state.chats).filter(([n, c]) => c.stale && c.loaded && names.has(n)).map(([n]) => n);
       // and the bots whose threads or oh-my-her chat it left unread (stale)
       const staleThreads = new Set<string>();
       const staleHer = new Set<string>();
@@ -5445,9 +5445,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
     const picked = selectMissingBot(firstBots, back?.bot ?? null);
     const names = new Set(state.bots.map((b) => b.name));
-    const loaded = Object.entries(state.chats)
-      .filter(([n, c]) => c.loaded && names.has(n) && n !== picked?.bot)
-      .map(([n]) => n);
+    const loaded = Object.entries(state.chats).filter(([n, c]) => c.loaded && names.has(n)).map(([n]) => n);
     const threaded = new Set(Object.keys(state.threads).filter((n) => names.has(n)));
     for (const b of selectSidebarBots(state)) {
       if (online(b) || b.name === state.selectedBot) threaded.add(b.name);

@@ -208,6 +208,31 @@ describe("reconnect bot selection recovery (#4224)", () => {
     expect(f.store.getState().ui.view).toBe(view);
     f.store.dispose();
   });
+
+  it("re-reads a previously loaded fallback bot marked stale when the selected bot disappears before reconnect", async () => {
+    const f = fixture();
+    await f.store.actions.init();
+    expect(f.store.getState().selectedBot).toBe("kami");
+    expect(f.store.getState().chats.kami?.loaded).toBe(true);
+
+    await f.store.actions.selectBot("helper");
+    expect(f.store.getState().selectedBot).toBe("helper");
+
+    const opensBeforeDrop = f.calls.filter((c) => c.op === "chat.open" && c.params.bot === "kami").length;
+    f.status("closed");
+    expect(f.store.getState().chats.kami?.stale).toBe(true);
+
+    f.setBots([botRow("kami", true)]);
+    f.status("open");
+    await tick();
+    await tick();
+
+    const s = f.store.getState();
+    expect(s.selectedBot).toBe("kami");
+    expect(s.chats.kami?.stale).toBe(false);
+    expect(f.calls.filter((c) => c.op === "chat.open" && c.params.bot === "kami").length).toBe(opensBeforeDrop + 1);
+    f.store.dispose();
+  });
 });
 
 describe("main chat interrupt() failure visibility (#4224)", () => {
