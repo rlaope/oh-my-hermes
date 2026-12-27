@@ -115,3 +115,51 @@ class TestDesktopMemory(unittest.TestCase):
             valid = {"key": "memory_enabled", "value": False, "revision": "a" * 64}
             memory.memory_request(self.env, "memory.set", {**valid, "home": "/wrong"}, {})
             save.assert_called_once_with(self.env, valid)
+
+    def test_read_one_profile_file_only_on_request_and_never_forward_to_hermes(self):
+        from bridge import Connection
+
+        folder = self.profile / "memories"
+        folder.mkdir()
+        (folder / "MEMORY.md").write_bytes("\ufeffFirst\r\n§\r\nSecond".encode())
+        (folder / "USER.md").write_text("Different profile notes")
+        client = Connection(None, self.env, {}, None)
+        with patch.object(memory, "_config", side_effect=AssertionError("no configuration access")):
+            data = client.handle("memory.file", {"name": "MEMORY.md"})
+            self.assertEqual(data, {
+                "state": "ready", "text": "First\n§\nSecond", "usage": {"entries": 2, "chars": 14},
+            })
+            self.assertEqual(client.handle("memory.file", {"name": "USER.md"})["text"], "Different profile notes")
+            for params in ({"name": "../config.yaml"}, {"name": "USER.md", "home": str(self.project)},
+                           {"name": "MEMORY.md", "profile": "other"}, {"name": []}, {}, {"name": "user.md"}):
+                with self.assertRaises(ValueError):
+                    client.handle("memory.file", params)
+
+    def test_document_states_and_unlinked_bounded_reads(self):
+        folder = self.profile / "memories"
+        note = folder / "USER.md"
+
+        def read():
+            return memory.memory_request(self.env, "memory.file", {"name": "USER.md"}, {})
+
+        self.assertEqual(read()["state"], "missing")
+        self.assertFalse(folder.exists())
+        folder.mkdir()
+        note.write_text("  \n")
+        self.assertEqual(read()["state"], "empty")
+        for invalid in (b"\xff", b"bad\0data", b"x" * (memory._MAX_FILE + 1)):
+            note.write_bytes(invalid)
+            self.assertEqual(read(), {"state": "unavailable", "usage": None})
+        note.unlink()
+        other = self.project / "USER.md"
+        other.write_text("Outside the local profile")
+        note.hardlink_to(other)
+        self.assertEqual(read()["state"], "unavailable")
+        note.unlink()
+        note.symlink_to(other)
+        self.assertEqual(read()["state"], "unavailable")
+        note.unlink()
+        folder.rmdir()
+        folder.symlink_to(self.project, target_is_directory=True)
+        self.assertEqual(read()["state"], "unavailable")
+        self.assertNotIn("Outside", json.dumps(self.read({})))

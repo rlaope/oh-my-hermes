@@ -73,6 +73,11 @@ duration, outcome and dependencies. **Expand DAG** opens a larger graph with a m
 legend. Select a node to follow its result alongside the live graph. A missing model
 stays unattributed.
 
+With the updated OMH plugin, a local DAG checks its automated criteria before saving
+a new graph or extension. If a command is unsupported, correct that criterion and
+retry the same run ID. The check still has to run successfully. Previously recorded
+graphs and their evidence stay intact.
+
 Select the shield next to the microphone and confirm **YOLO** to auto-accept command
 approvals in this conversation. Only enable it for work you trust. Select it again to
 turn it off. An inherited profile setting is identified separately. This control never
@@ -91,6 +96,11 @@ when OMH recalls reviewed context. These settings apply to the active profile. T
 usage counts cover local files only. In **Memory graph**, switch between personal and
 project records, then select a node to explore its recorded connections. Select a project
 first to see project records. Pending candidates contribute a count only.
+
+Open **MEMORY.md** for long-term notes or **USER.md** for your preferences. Switch
+between **Entries** and **Source** to read the active profile's local files. In Entries,
+press Cmd/Ctrl+F to search. The viewer is read-only and loads each file on demand.
+It keeps the contents separate from the reviewed OMH graph. Escape returns to the overview.
 
 Under **General**, toggle **Typing particles**. Small dots
 appear briefly above the composer as you type or send a message. The effect stays
@@ -123,7 +133,16 @@ with the pending question in memory when you switch conversations.
 | /persistent status followed by the task ID and board | Read the bound card status. |
 | /btw followed by a question | Show the side answer in a separate disclosure in this conversation. |
 | Fork | Branch via the Hermes session owner. |
-| Cmd/Ctrl+K, P, Shift+P, N, B, Alt+O | Search listed conversations and actions, find files, find commands, start a conversation, toggle the sidebar, toggle overview. |
+| Cmd/Ctrl+T, N | Open a tab in the current project, or start a conversation with no project selected. |
+| Cmd/Ctrl+W, Shift+T | Close a tab or the last window, or reopen the most recently closed tab. |
+| Ctrl+Tab, Ctrl+Shift+Tab | Move to the next or previous tab. |
+| Cmd/Ctrl+1–8, 9 | Go to a numbered tab or the last tab. |
+| Cmd/Ctrl+K, P, Shift+P | Search conversations and actions, find files, or open the command palette. |
+| Cmd/Ctrl+O, B, Alt+O | Choose a project, toggle the sidebar, or toggle overview. |
+| Cmd/Ctrl+comma, Cmd/Ctrl+/ | Open settings or the shortcut guide. |
+
+Tabs retain drafts and attachments in the current window. Reopening works for the last
+12 closed tabs while the window stays open. A new tab starts with its own approval settings.
 
 Choose **+ → Attach images & files**, drop files on the conversation, or paste an image
 into the draft. Send up to 12 files with an ordinary message, up to 20 MiB each and

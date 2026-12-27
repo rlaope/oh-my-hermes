@@ -10,6 +10,7 @@ export function conversation(data = {}) {
     decisions: [],
     files: [],
     pasting: false,
+    creating: null,
     draft: "",
     running: !!data.info?.running,
     pending: false,

@@ -13,9 +13,11 @@ import { conversation, observe, textOf } from "./state.js"
 import { rpc, listen, pick } from "./rpc.js"
 import { autoAccept, levels, pickedModel } from "./controls.js"
 import { dictating, syncDictation, dictationAction } from "./dictation.js"
-import { memoryAction } from "./memory.js"
+import { filterMemory, memoryAction } from "./memory.js"
 import { filePrompt, pastedImages, releaseFiles } from "./uploads.js"
 import { routingAction } from "./routing.js"
+import { adjacent, allChats, hasDraft, newChat, removeTab, showChat } from "./tabs.js"
+import { shortcutAllowed, shortcutFor, shortcutSheet } from "./shortcuts.js"
 
 const app = $("#app")
 const s = {
@@ -23,7 +25,8 @@ const s = {
   profile: "",
   recents: [],
   inbox: null,
-  draftChat: null,
+  tabs: [],
+  closedTabs: [],
   connected: false,
   busy: "Finding Hermes",
   setupAvailable: /^Mac/.test(globalThis.navigator?.platform || ""),
@@ -132,7 +135,7 @@ function dialog() {
 // Never replace a composer in the middle of IME composition.
 function render() {
   syncDictation(s)
-  if (s.page !== "memory") s.memory = null
+  if (!s.connected || s.page !== "memory") s.memory = null
   if (composing) return
   const controls = () =>
     Array.from(
@@ -151,6 +154,7 @@ function render() {
   const dagFocus = el?.closest(".dagInspector") && el instanceof HTMLButtonElement ? el.dataset.action : ""
   const focus = id && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
   const sel = focus ? { start: el.selectionStart, end: el.selectionEnd } : null
+  const hadTabs = !!$(".chatTabs")
   const old = $(".content")
   const bottom = painted !== s.c || !old || old.scrollHeight - old.clientHeight - old.scrollTop < 72
   const opened =
@@ -159,6 +163,7 @@ function render() {
       : []
   const scroll = [
     "nav .scroll",
+    ".chatTabs",
     ".content",
     ".pop",
     ".modelRows",
@@ -230,6 +235,8 @@ function render() {
       b instanceof HTMLButtonElement && b.dataset.action === dagFocus)
     if (button instanceof HTMLButtonElement) button.focus({ preventScroll: true })
   }
+  if (painted !== s.c || !hadTabs)
+    $(".chatTab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" })
   painted = s.c
   if (bottom && $(".content")) $(".content").scrollTop = $(".content").scrollHeight
   if ($("#query") || $("#modelQuery")) filter()
@@ -341,7 +348,7 @@ async function connect(offline = false) {
     s.groupBy = grouping(s.profileKey, undefined)
     s.folded = new Set()
     s.recents = recentProjects(s.profileKey, localStorage)
-    s.draftChat = null
+    s.closedTabs = []
     s.connected = true
     s.open = []
     s.sessions = []
@@ -353,12 +360,13 @@ async function connect(offline = false) {
     s.catalog = workflows
     s.nextPage = null
     s.c = conversation({ info: s.defaults, readOnly: s.offline })
+    s.tabs = [s.c]
     if (!s.offline) {
       const epoch = s.epoch
       rpc("session.defaults").then((defaults) => {
         if (epoch !== s.epoch || !s.connected) return
         s.defaults = { ...s.defaults, ...defaults }
-        for (const c of [s.c, s.draftChat])
+        for (const c of allChats(s))
           if (c && !c.id) c.info = { ...defaults, ...c.info }
         render()
       }).catch(() => {}) // Older gateways may have no config read.
@@ -378,7 +386,7 @@ async function leave() {
   s.menu = ""
   s.modal = null
 }
-async function resetProfile(profile) {
+async function resetProfile(profile, keep = []) {
   if (s.connected) {
     if (s.open.some((c) => c.running || c.pending || c.decisions.length))
       throw Error("Finish the active turns and decisions before switching profiles.")
@@ -393,7 +401,12 @@ async function resetProfile(profile) {
   s.error = ""
   s.modal = null
   s.menu = ""
+  const grants = allChats(s).flatMap(c => c.files)
+  s.tabs = []
+  s.closedTabs = []
+  s.open = []
   s.c = conversation()
+  releaseFiles(s, grants.filter(path => !keep.includes(path)))
   render()
 }
 async function switchProfile(profile) {
@@ -402,10 +415,7 @@ async function switchProfile(profile) {
     await resetProfile(profile)
     if (connected && !setupStep(s)) await connect()
   }
-  if (
-    s.connected &&
-    (s.open.some((c) => c.draft || c.files.length) || s.c.draft || s.c.files.length || s.draftChat)
-  ) {
+  if (s.connected && allChats(s).some(hasDraft)) {
     return confirmAction("Switch profile?", "Unsent drafts will be discarded.", "Switch", change)
   }
   await change()
@@ -423,59 +433,30 @@ function openProjects() {
 async function selectProject(c, selection) {
   if (!valid(c) || s.offline || c.pending || loading) return
   if (c.id) {
-    if (s.draftChat)
-      return confirmAction(
-        "Start a new conversation?",
-        "Discard the unsent new conversation draft?",
-        "Discard",
-        () => {
-          const old = s.draftChat
-          s.draftChat = null
-          if (old?.files.length) releaseFiles(s, old.files)
-          return selectProject(c, selection)
-        },
-      )
-    await leave()
-    if (!valid(c)) return
-    s.c = conversation({ info: s.defaults })
+    await moveTo(newChat(s, false))
+    if (!s.connected || s.c.id) return
   }
   chooseProject(s.c, selection)
   if (selection.project === "folder") s.recents = recentProjects(s.profileKey, localStorage, selection.cwd)
   s.page = ""
   close()
 }
-async function fresh() {
-  if (loading || s.c.pending) return
-  if (!s.c.id && !s.page && (s.c.draft || s.c.files.length))
-    return confirmAction("Start a new conversation?", "Discard the current draft?", "Discard", () => {
-      s.c.draft = ""
-      releaseFiles(s, s.c.files.splice(0))
-      return fresh()
-    })
-  const draft = s.page && !s.c.id ? s.c : s.draftChat
-  await leave()
-  s.c = draft || conversation({ info: s.defaults })
-  s.draftChat = null
-  render()
-  $("#draft")?.focus()
+
+function fresh(inProject = false) {
+  return moveTo(newChat(s, inProject), inProject)
 }
 
-async function activate(session) {
-  if (loading) return
+// Resolve a sidebar row lazily so changing tabs never creates, resumes or
+// submits a second copy of a session. Keep the original object for live events.
+async function moveTo(next, append = false, session = null, closing = -1) {
+  if (loading || s.c.pending || s.c.pasting || s.c.creating) return
+  if (next === s.c && !s.page) return close()
   loading = true
   const epoch = s.epoch
   try {
-    const draft = !s.c.id && (s.c.draft || s.c.files.length) ? s.c : null
     await leave()
-    const live = ref(s, session)
-    if (live) {
-      s.c = live
-      if (!live.readOnly)
-        action(async () => {
-          live.tasks = await call(live, "tasks.get")
-          if (valid(live)) render()
-        })
-    } else {
+    if (epoch !== s.epoch) return
+    if (!next) {
       const readOnly = session.resumable === false
       s.busy = readOnly ? "Opening transcript" : "Resuming session"
       render()
@@ -483,17 +464,23 @@ async function activate(session) {
         session_id: session.id,
       })
       if (epoch !== s.epoch) return
-      s.c = conversation({
+      next = conversation({
         ...result,
         readOnly,
         session_id: result.session_id || session.id,
         stored_id: result.stored_id || session.id,
         title: title(session),
       })
-      s.open.push(s.c)
-      if (!readOnly) context(s.c)
+      s.open.push(next)
+      if (!readOnly) context(next)
+    } else if (next.id && !next.readOnly) {
+      action(async () => {
+        next.tasks = await call(next, "tasks.get")
+        if (valid(next)) render()
+      })
     }
-    if (draft) s.draftChat = draft
+    if (closing >= 0) releaseFiles(s, removeTab(s, closing))
+    else showChat(s, next, append)
     markRead()
     if (s.drawer) activity(s.c)
   } finally {
@@ -503,6 +490,25 @@ async function activate(session) {
     $("#draft")?.focus()
   }
 }
+
+function activate(session, append = false) {
+  if (session) return moveTo(ref(s, session), append, session)
+}
+
+function closeTab(index = s.tabs.indexOf(s.c)) {
+  if (!s.connected || s.tabs.length <= 1) {
+    const quit = () => window.__TAURI__.core.invoke("desktop_close_window")
+    if (s.connected && allChats(s).some(c => hasDraft(c) || c.running || c.decisions.length || c.pasting))
+      return confirmAction("Close the window?", "Unsent drafts will be discarded and active work may be interrupted.", "Close window", quit)
+    return quit()
+  }
+  if (s.tabs[index] !== s.c) {
+    releaseFiles(s, removeTab(s, index))
+    return render()
+  }
+  return moveTo(s.tabs[index + 1] || s.tabs[index - 1], false, null, index)
+}
+
 function context(c) {
   const epoch = s.epoch
   call(c, "commands.catalog")
@@ -911,7 +917,10 @@ function finder(label, groups, options = {}) {
   )
 }
 function palette(onlyCommands = false) {
-  const rows = commands.filter(([key]) => !["usage", "fork"].includes(key) || (s.c.id && !s.c.readOnly))
+  const rows = commands.filter(([key]) => {
+    if (key === "reopenTab") return s.closedTabs.length
+    return !["usage", "fork"].includes(key) || (s.c.id && !s.c.readOnly)
+  })
   const actions = rows
     .map(([key, i, n, shortcut]) => item(key, i, n, "", shortcut ? "<kbd>" + shortcut + "</kbd>" : ""))
     .join("")
@@ -1057,7 +1066,8 @@ async function act(element) {
   const m = s.modal
   if (
     c.pending &&
-    ["session", "new", "profile", "project", "models", "plugins", "automations", "fork", "yolo",
+    ["session", "sessionTab", "tab", "tabNumber", "newTab", "closeTab", "reopenTab", "nextTab", "previousTab",
+      "new", "profile", "project", "models", "plugins", "automations", "fork", "yolo",
       "settings", "routing", "memory", "general", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
@@ -1202,14 +1212,34 @@ async function act(element) {
       break
     case "new":
       return fresh()
+    case "newTab":
+      return fresh(true)
+    case "closeTab":
+      return closeTab(idx === undefined ? undefined : Number(idx))
+    case "reopenTab":
+      if (!s.closedTabs.length) return notify("No recently closed tabs.")
+      return moveTo(s.closedTabs.at(-1), true)
+    case "tabNumber":
+    case "tab": {
+      const target = key === "tab" ? s.tabs[idx] : idx === "9" ? s.tabs.at(-1) : s.tabs[Number(idx) - 1]
+      if (target) return moveTo(target)
+      return
+    }
+    case "previousTab":
+    case "nextTab":
+      if (s.tabs.length > 1) return moveTo(adjacent(s, key === "nextTab" ? 1 : -1))
+      return
+    case "shortcuts":
+      return modal("Keyboard shortcuts", shortcutSheet(s.offline), { wide: true })
     case "session":
-      return activate(s.sessions[idx])
+    case "sessionTab":
+      return activate(s.sessions[idx], key === "sessionTab")
     case "reloadSession": {
       const saved = c.draft,
         files = c.files
-      if (s.open.some((t) => t !== c && (t.draft || t.files.length)))
+      if (allChats(s).some((t) => t !== c && hasDraft(t)))
         throw Error("Save drafts in the other open sessions before reconnecting.")
-      await resetProfile(s.profile)
+      await resetProfile(s.profile, files)
       if (s.connected) return
       await connect()
       if (!s.connected) return
@@ -1448,6 +1478,10 @@ async function act(element) {
 
 app.addEventListener("click", (e) => {
   const el = e.target.closest("button[data-action]")
+  if (el && (e.metaKey || e.ctrlKey) && el.dataset.action.startsWith("session:") && !s.offline) {
+    const target = el.dataset.action.replace("session:", "sessionTab:")
+    return action(() => act({ dataset: { action: target } }))
+  }
   if (el) action(() => act(el))
   else if (e.target.matches(".shade") || (s.menu && !e.target.closest(".pop"))) close()
 })
@@ -1460,6 +1494,10 @@ app.addEventListener("input", (e) => {
     fit()
     s.menu = /^\/[^\s]*$/.test(s.c.draft) ? "slash" : ""
     $("#popup").innerHTML = menu(s)
+  } else if (e.target.id === "memoryFind") {
+    filterMemory(s, e.target.value, $("#memoryResults"))
+  } else if (e.target.id === "answer" && s.c.decisions[0]) {
+    s.c.decisions[0].answerDraft = e.target.value
   } else if (e.target.closest(".interview")) {
     interviewInput(s.c.decisions[0], e.target)
   } else if (e.target.matches("#query,#modelQuery")) {
@@ -1497,6 +1535,13 @@ app.addEventListener("compositionend", () => {
   // A cancellation or a new question can arrive while the IME owns the field.
   if ($(".micLive") || $(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) render()
 })
+function dispatchShortcut(name) {
+  if (composing || !shortcutAllowed(s, name)) return
+  if (name === "closeTab" && (s.menu || s.modal)) return close()
+  if (name === "closeTab" && !s.connected) return action(() => closeTab())
+  action(() => act({ dataset: { action: name } }))
+}
+
 document.addEventListener("keydown", (e) => {
   if (e.isComposing || composing || e.keyCode === 229) return
   const key = e.key.toLowerCase()
@@ -1504,11 +1549,26 @@ document.addEventListener("keydown", (e) => {
   if (key === "escape") {
     if (dictating()) return action(() => dictationAction(s, "micCancel", render, notify))
     if (s.modal || s.menu) close()
+    else if (s.page === "memory" && s.memory?.file)
+      action(() => memoryAction(s, "memoryClose", "", { rpc, render, notify }))
     else if (s.page) action(backToChat)
     else if (s.drawer) {
       s.drawer = false
       render()
     }
+    return
+  }
+  const shortcut = shortcutFor(e)
+  const find = shortcut === "findMemory" && !s.modal && $("#memoryFind")
+  if (find) {
+    e.preventDefault()
+    find.focus()
+    find.select()
+    return
+  }
+  if (shortcut && shortcutAllowed(s, shortcut)) {
+    e.preventDefault()
+    if (!e.repeat || ["nextTab", "previousTab"].includes(shortcut)) dispatchShortcut(shortcut)
     return
   }
   if (!s.connected || s.busy) return
@@ -1534,29 +1594,18 @@ document.addEventListener("keydown", (e) => {
     if (!e.repeat) action(() => decide(s.c, undefined, e.target))
     return
   }
-  if (s.offline && command && !["k", "b"].includes(key)) return
-  if (command && !s.modal) {
-    const shortcut =
-      key === "n"
-        ? "new"
-        : key === "k"
-          ? "search"
-          : key === "o" && !e.altKey
-            ? "project"
-            : key === "p"
-              ? e.shiftKey
-                ? "commands"
-                : "files"
-              : key === "o" && e.altKey
-                ? "overview"
-                : key === "b"
-                  ? "collapse"
-                  : ""
-    if (shortcut) {
+  if (s.modal && (key === "arrowdown" || key === "arrowup") && !command && !e.altKey &&
+      e.target instanceof HTMLElement && e.target.matches("#query,.listitem")) {
+    const items = Array.from(document.querySelectorAll(".dialog .listitem:not([hidden]):not(:disabled)"))
+    const index = items.indexOf(e.target)
+    const next = key === "arrowdown" ? (index + 1) % items.length :
+      index === -1 ? items.length - 1 : index - 1
+    if (items.length) {
       e.preventDefault()
-      action(() => act({ dataset: { action: shortcut } }))
-      return
+      const target = items[next] || $("#query")
+      target?.focus()
     }
+    return
   }
   if (!(e.target instanceof HTMLElement)) return
   if (e.target.id === "draft" && key === "enter" && !e.shiftKey) {
@@ -1597,5 +1646,6 @@ followPointer()
 render()
 action(async () => {
   await listen(event, onDisconnect, filesAdded)
+  await window.__TAURI__.event.listen("desktop-shortcut", ({ payload }) => dispatchShortcut(payload))
   await discover()
 })

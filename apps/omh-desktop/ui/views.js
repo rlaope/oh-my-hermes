@@ -4,6 +4,8 @@ import { dictating, dictationControls } from "./dictation.js"
 import { intro } from "./welcome.js"
 import { routingPage } from "./routing.js"
 import { projectArgs } from "./project.js"
+import { tabStrip } from "./tabs.js"
+import { keys } from "./shortcuts.js"
 import { sidebar, title } from "./sidebar.js"
 export { title }
 import { textOf } from "./state.js"
@@ -32,9 +34,11 @@ export const item = (key, i, label, meta = "", end = "") =>
 export const caption = (text) => '<div class="caption">' + esc(text) + "</div>"
 export const ref = (s, session) => s.open.find((t) => t.stored === session.id || t.id === session.id)
 export const commands = [
-  ["new", "plus", "New conversation", "⌘N"],
-  ["project", "folder", "Choose project", "⌘O"],
-  ["files", "file", "Files", "⌘P"],
+  ["new", "plus", "New conversation", keys.new],
+  ["newTab", "chat", "New tab", keys.newTab],
+  ["reopenTab", "stack", "Reopen closed tab", keys.reopenTab],
+  ["project", "folder", "Choose project", keys.project],
+  ["files", "file", "Files", keys.files],
   ["review", "review", "Review changes"],
   ["terminal", "term", "Terminal activity"],
   ["browser", "globe", "Browser activity"],
@@ -45,9 +49,11 @@ export const commands = [
   ["automations", "clock", "Automations"],
   ["plugins", "puzzle", "Plugins"],
   ["routing", "route", "Model routing"],
-  ["settings", "gear", "Settings and memory"],
+  ["settings", "gear", "Settings and memory", keys.settings],
+  ["shortcuts", "keyboard", "Keyboard shortcuts", keys.shortcuts],
   ["profiles", "agents", "Switch profile"],
-  ["overview", "panel", "Toggle overview", "⌘⌥O"],
+  ["collapse", "side", "Toggle sidebar", keys.collapse],
+  ["overview", "panel", "Toggle overview", keys.overview],
 ]
 export const workflows = [
   ["/todos", "Show session Todo"],
@@ -75,7 +81,7 @@ function projectButton(c) {
       : c.info.cwd ||
           (none
             ? "No project · Separate folder for this conversation"
-            : "Choose project or work without one (⌘O)"),
+            : "Choose project or work without one (" + keys.project + ")"),
   )
 }
 
@@ -123,9 +129,9 @@ function topbar(s) {
       !s.offline ? projectButton(c) + '<span class="slash">/</span>' +
         (s.menu === "projects" ? '<div class="pop scroll projectPop" role="dialog" aria-label="Choose project">' +
           projectMenu(s) + "</div>" : "") : "") +
-    '<span class="subject clip">' +
-    esc(name) +
-    '</span><div class="space" data-tauri-drag-region></div>' +
+    (!s.page && s.tabs?.length > 1 ? tabStrip(s) : '<span class="subject clip">' + esc(name) + "</span>") +
+    (!s.page && !s.offline ? ic("newTab", "plus", "New tab (" + keys.newTab + ")", "addTab") : "") +
+    '<div class="space" data-tauri-drag-region></div>' +
     (!s.page && showTasks
       ? ic(
           "collapseTasks",
@@ -135,7 +141,7 @@ function topbar(s) {
         )
       : "") +
     (c.id && !s.page && !c.readOnly ? ic("fork", "branch", "Fork conversation") : "") +
-    ic("search", "search", "Find actions and work") +
+    ic("search", "search", "Find actions and work (" + keys.search + ")") +
     (s.offline
       ? '<small class="tag">Local history · Read only</small>'
       : ic("overview", "panel", "Overview", s.drawer ? "sel" : "")) +
@@ -279,7 +285,8 @@ function decision(c) {
     '<div class="row">' +
     (d.choices || []).map((label, i) => btn("decision:" + i, esc(label), "soft")).join("") +
     (!d.choices?.length || /clarif/.test(d.kind)
-      ? '<input id="answer" type="text" aria-label="Your answer" placeholder="Your answer">' +
+      ? '<input id="answer" type="text" aria-label="Your answer" placeholder="Your answer" value="' +
+        esc(d.answerDraft || "") + '">' +
         btn("decision", "Reply", "primary")
       : "") +
     "</div></section>"

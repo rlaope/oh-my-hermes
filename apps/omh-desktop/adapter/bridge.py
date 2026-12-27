@@ -287,7 +287,7 @@ class Connection:
             return self._open(method, p)
         if method in ("routing.get", "routing.set"):
             return routing(self.env, method, p)
-        if method in ("memory.get", "memory.set"):
+        if method in ("memory.get", "memory.set", "memory.file"):
             session = self.sessions[self._live(p)]["info"] if p.get("session_id") else {}
             return memory_request(self.env, method, p, session)
         if method == "cron.manage":

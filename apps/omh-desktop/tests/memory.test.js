@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { memoryAction, memoryPage } from "../ui/memory.js"
+import { filterMemory, memoryAction, memoryPage } from "../ui/memory.js"
 
 const state = () => ({
   page: "memory", profile: "work", epoch: 0, connected: true, memory: null,
@@ -116,4 +116,71 @@ test("Memory starts at the largest neighborhood and keeps nodes still when explo
   await act("memoryRecord", "2")
   assert.deepEqual(positions(), ["1", "2"])
   assert.match(memoryPage(s), /Hermes uses SQLite/)
+})
+
+test("Profile files are opt-in and local with inert notes, filtering, source and refresh", async () => {
+  const s = state()
+  const calls = []
+  const file = { state: "ready", text: "# First\n**Keep** `this`\n§\n<img src=x> [example](https://example.org)",
+    usage: { entries: 2, chars: 66 } }
+  const act = driver(s, (method, params) => {
+    calls.push([method, params])
+    return method === "memory.get" ? localData() : file
+  })
+  await act("memoryRefresh")
+  assert.match(memoryPage(s), /memoryFile:MEMORY.md.*memoryFile:USER.md/)
+  await act("memoryFile", "../config.yaml")
+  assert.equal(calls.length, 1)
+  await act("memoryFile", "MEMORY.md")
+  assert.deepEqual(calls[1], ["memory.file", { name: "MEMORY.md" }])
+  assert.match(memoryPage(s), /Read only.*<strong>First<\/strong>.*<strong>Keep<\/strong> <code>this<\/code>.*&lt;img/s)
+  assert.doesNotMatch(memoryPage(s), /<img|data-action="url"|memoryToggle:/)
+  const results = { innerHTML: "" }
+  filterMemory(s, "kEEp", results)
+  assert.match(results.innerHTML, /First/)
+  assert.doesNotMatch(memoryPage(s), /example.org/)
+  filterMemory(s, '" onclick="', results)
+  assert.match(memoryPage(s), /No matching entries/)
+  assert.doesNotMatch(memoryPage(s), /" onclick="/)
+  await act("memoryMode", "source")
+  assert.match(memoryPage(s), /# First.*§.*&lt;img/s)
+  assert.equal(calls.length, 2)
+  file.text = "Updated on disk"
+  await act("memoryRefresh")
+  assert.match(memoryPage(s), /Updated on disk/)
+  assert.deepEqual(calls[2], calls[1])
+  await act("memoryClose")
+  assert.doesNotMatch(JSON.stringify(s.memory), /Updated on disk|example.org/)
+  assert.match(memoryPage(s), /Memory graph/)
+})
+
+test("Switching file or profile discards stale reads and keeps connection diagnostics private", async () => {
+  const s = state()
+  s.memory = localData()
+  const pending = []
+  const act = driver(s, () => new Promise((resolve, reject) => pending.push({ resolve, reject })))
+  const first = act("memoryFile", "MEMORY.md")
+  assert.match(memoryPage(s), /Reading MEMORY.md/)
+  const second = act("memoryFile", "USER.md")
+  pending[1].resolve({ state: "missing", usage: { entries: 0, chars: 0 } })
+  pending[0].resolve({ state: "ready", text: "stale text" })
+  await Promise.all([first, second])
+  assert.match(memoryPage(s), /USER.md has not been created/)
+  assert.doesNotMatch(JSON.stringify(s.memory), /stale text/)
+  const read = act("memoryRefresh")
+  pending[2].reject(new Error("private path"))
+  await read
+  assert.match(memoryPage(s), /Cannot read USER.md/)
+  assert.doesNotMatch(memoryPage(s), /private path/)
+  const empty = act("memoryRefresh")
+  pending[3].resolve({ state: "empty", text: "", usage: { entries: 0, chars: 0 } })
+  await empty
+  assert.match(memoryPage(s), /USER.md is empty/)
+  const late = act("memoryRefresh")
+  s.profile = "other"
+  s.epoch++
+  s.memory = null
+  pending[4].resolve({ state: "ready", text: "previous profile" })
+  await late
+  assert.equal(s.memory, null)
 })

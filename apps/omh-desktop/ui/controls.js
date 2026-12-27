@@ -1,6 +1,7 @@
 import { btn, esc, icon, mini } from "./art.js"
 import { details, mark } from "./render.js"
 import { memoryPage } from "./memory.js"
+import { keys } from "./shortcuts.js"
 
 export const levelName = (level) =>
   ({ none: "Off", xhigh: "Extra high" })[level] ||
@@ -84,6 +85,8 @@ export function settingsPage(s) {
       '<h3>Appearance</h3>' +
       btn("toggleSnow", icon("spark") + 'Typing particles<span class="end">' +
         (s.snow ? "On" : "Off") + '</span><i class="settingSwitch' + (s.snow ? " active" : "") + '"></i>', "wide preferenceAction") +
+      btn("shortcuts", icon("keyboard") + 'Keyboard shortcuts<kbd class="end">' + keys.shortcuts + "</kbd>",
+        "wide preferenceAction") +
       '<h3>Connection</h3>' +
       details({ profile: s.profile, project: c.info.project || (c.id ? "Session" : "Not selected"),
         workspace: c.info.cwd || "", omh_version: s.env.version, model: c.info.model,

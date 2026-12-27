@@ -13,6 +13,7 @@ test("a project choice is required for every new chat, including after selecting
   const popup = {}
   const calls = []
   const released = []
+  let windowCloses = 0
   const paramsFor = (method) => calls.filter((r) => r.method === method).map((r) => r.params)
   const profile = { name: "default", configured: true, omh: true }
   const model = { model: "selected", provider: "local" }
@@ -22,6 +23,7 @@ test("a project choice is required for every new chat, including after selecting
     event: { listen: addEventListener },
     core: {
       async invoke(name, args) {
+        if (name === "desktop_close_window") return ++windowCloses
         if (name === "select_paths") {
           if (!args.folder) return ["/work/chart.png", "/work/brief.pdf"]
           return picks.shift()
@@ -86,6 +88,8 @@ test("a project choice is required for every new chat, including after selecting
   await import("../ui/desktop.js")
   await settle()
   assert.deepEqual(paramsFor("connect"), [{ profile: "default" }])
+  await command("closeTab")
+  assert.equal(windowCloses, 1)
   assert.match(app.innerHTML, /data-action="send"[^>]*disabled/)
   await click("grouping")
   await click("refresh")
@@ -106,6 +110,10 @@ test("a project choice is required for every new chat, including after selecting
   await click("effortChoice:3")
   assert.match(app.innerHTML, /selected · Reasoning effort · High/)
   type("keep this draft")
+  await command("closeTab")
+  assert.match(app.innerHTML, /Close the window\?/)
+  assert.equal(windowCloses, 1)
+  await click("close")
   await enter()
   assert.deepEqual(paramsFor("session.create"), [])
   assert.deepEqual(paramsFor("prompt.submit"), [])
@@ -194,4 +202,48 @@ test("a project choice is required for every new chat, including after selecting
     attachments: ["/work/brief.pdf", "/work/readme.md", "/tmp/Pasted-1.png"],
   })
   assert.deepEqual(released, ["/work/chart.png", "/work/brief.pdf", "/work/readme.md", "/tmp/Pasted-1.png"])
+
+  // Exercise menu events and the keyboard fallback against the same renderer.
+  async function command(payload) {
+    handlers["desktop-shortcut"]({ payload })
+    await settle()
+  }
+  const draftText = () => app.innerHTML.match(/id="draft"[^>]*>([^<]*)<\/textarea>/)?.[1]
+  await command("newTab")
+  assert.match(app.innerHTML, /aria-label="Conversation tabs"/)
+  assert.doesNotMatch(app.innerHTML, /data-action="send"[^>]*disabled/)
+  type("first draft")
+  let prevented = false
+  handlers.keydown({ key: "ㅅ", code: "KeyT", metaKey: true, preventDefault() { prevented = true } })
+  await settle()
+  assert.ok(prevented)
+  assert.equal(draftText(), "")
+  type("second draft")
+  await command("previousTab")
+  assert.equal(draftText(), "first draft")
+  await command("closeTab")
+  assert.equal(draftText(), "second draft")
+  await command("reopenTab")
+  assert.equal(draftText(), "first draft")
+  handlers.compositionstart()
+  await command("newTab")
+  handlers.compositionend()
+  await command("shortcuts")
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Keyboard shortcuts"/)
+  await command("newTab")
+  handlers.keydown({ key: "Escape" })
+  assert.equal(draftText(), "first draft")
+  await command("new")
+  assert.match(app.innerHTML, /data-action="send"[^>]*disabled/)
+  await command("previousTab")
+  assert.equal(draftText(), "first draft")
+  await command("commands")
+  assert.match(app.innerHTML, /role="dialog"[^>]*aria-label="Find a command"/)
+  assert.doesNotMatch(app.innerHTML.split('role="dialog"').at(-1), /data-action="session:/)
+  await command("closeTab")
+  assert.equal(draftText(), "first draft")
+  assert.equal(paramsFor("session.create").length, 4)
+  assert.deepEqual(paramsFor("session.resume"), [])
+  assert.equal(paramsFor("prompt.submit").length, 4)
+  assert.equal(windowCloses, 1)
 })

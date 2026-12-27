@@ -140,14 +140,98 @@ function graphPanel(panel) {
     pager + '</div><p>' + esc(record.summary) + '</p></section></div>'
 }
 
+const files = ["MEMORY.md", "USER.md"]
+
+function fileTabs(panel) {
+  const current = panel?.file?.name
+  return '<div class="memTabs" role="group" aria-label="Memory views">' +
+    [["", "Overview"], ...files.map(name => [name, name])].map(([name, text]) =>
+      '<button type="button" data-action="' + (name ? "memoryFile:" + name : "memoryClose") +
+      '" aria-pressed="' + (name === (current || "")) + '"' + (panel?.busy ? " disabled" : "") +
+      '>' + (name ? icon("file") : "") + text + '</button>').join("") + '</div>'
+}
+
+// Treat profile text as inert. Only headings, inline code and emphasis are styled.
+// A link, embedded image or command in a note cannot start a navigation or a tool.
+function note(text) {
+  return esc(text).replace(/\x60([^\x60\n]+)\x60|\*\*([^*\n]+)\*\*/g,
+    (_, code, bold) => code ? "<code>" + code + "</code>" : "<strong>" + bold + "</strong>")
+    .replace(/^#{1,6} (.+)$/gm, "<strong>$1</strong>")
+}
+
+function reader(file) {
+  if (file.busy) return '<p role="status">Reading ' + file.name + '…</p>'
+  const heading = file.name === files[0] ? "Long-term notes" : "User profile"
+  const title = '<div class="memFileTitle row"><h3>' + heading + '</h3>' +
+    '<span class="tag">Read only</span></div><small class="mono">memories/' + file.name + '</small>'
+  if (file.state === "unavailable")
+    return title + '<p class="memEmpty" role="alert">Cannot read ' + file.name +
+      '. Check that it is a local, unlinked UTF-8 file of 1 MB or less.</p>'
+  if (file.state !== "ready")
+    return title + '<div class="memEmpty">' + icon("file") + '<b>' + file.name +
+      (file.state === "missing" ? ' has not been created' : ' is empty') + '</b><small>' +
+      (file.name === files[0] ? 'Notes saved by Hermes' : 'Preferences saved by Hermes') +
+      ' in this profile will appear here.</small></div>'
+  const { entries, chars } = file.usage
+  const count = entries + (entries === 1 ? " entry" : " entries") + " · " + chars.toLocaleString("en-US") + " chars"
+  // Keep the DOM small for oversized, manually maintained profiles.
+  const compact = file.text.length <= 65536 && entries <= 512
+  const source = file.source || !compact
+  const tools = '<div class="row memTools"><small>' + count + '</small>' +
+    (compact ? '<div class="end">' + segments("memoryMode", [["entries", "Entries"], ["source", "Source"]],
+      source ? "source" : "entries", false) + '</div>' : '') + '</div>'
+  if (source) return title + tools + '<pre class="memBox memRaw" tabindex="0">' + esc(file.text) + '</pre>'
+  return title + tools + '<label class="row memSearch">' + icon("search") +
+    '<input type="search" id="memoryFind" placeholder="Find in ' + file.name + '" aria-label="Find in ' +
+    file.name + '" autocomplete="off" spellcheck="false" value="' + esc(file.query) + '"></label>' +
+    '<div id="memoryResults">' + entryList(file) + '</div>'
+}
+
+function entryList(file) {
+  const query = file.query.trim().toLowerCase()
+  const rows = file.text.split("\n§\n").map(text => text.trim()).filter(Boolean).map((text, i) =>
+    text.toLowerCase().includes(query) ? '<li><span aria-hidden="true">' + String(i + 1).padStart(2, "0") +
+      '</span><div dir="auto">' + note(text) + '</div></li>' : "").join("")
+  return rows ? '<ol class="memNotes">' + rows + '</ol>' : '<p role="status">No matching entries.</p>'
+}
+
+export function filterMemory(s, value, results) {
+  if (s.page !== "memory" || s.memory?.file?.state !== "ready" || s.memory.file.source) return
+  s.memory.file.query = value
+  // Preserve the input and its IME composition while searching locally.
+  if (results) results.innerHTML = entryList(s.memory.file)
+}
+
+async function readFile(s, panel, name, rpc, render) {
+  if (!files.includes(name)) return
+  const epoch = s.epoch
+  const profile = s.profile
+  const file = { name, busy: true, query: "", source: panel.file?.source || false }
+  panel.file = file
+  render()
+  let data
+  try {
+    data = await rpc("memory.file", { name })
+  } catch {
+    data = { state: "unavailable" }
+  }
+  if (s.memory !== panel || panel.file !== file || s.epoch !== epoch || s.profile !== profile || s.page !== "memory") return
+  Object.assign(file, data, { busy: false })
+  if (panel.usage) panel.usage[files.indexOf(name)] = data.usage
+  render()
+  restoreButton("memoryFile", name)
+}
+
 export function memoryPage(s) {
   const panel = s.memory
   const title = '<div class="row"><h2>Memory</h2><small class="clip">' + esc(s.profile) + '</small>' +
     (panel?.busy ? '<span class="end">' + spin + '</span>' :
       ic("memoryRefresh", "refresh", "Refresh memory", "end")) + '</div>'
   if (!panel || (panel.busy && !panel.graph)) return title + '<p role="status">Reading local memory…</p>'
-  if (panel.error) return title + '<p role="alert">' + esc(panel.error) + '</p>'
-  return title + preferenceRows(panel) + graphPanel(panel)
+  const navigation = title + fileTabs(panel)
+  if (panel.file) return navigation + '<section class="memReader">' + reader(panel.file) + '</section>'
+  if (panel.error) return navigation + '<p role="alert">' + esc(panel.error) + '</p>'
+  return navigation + preferenceRows(panel) + graphPanel(panel)
 }
 
 function restoreButton(key, idx) {
@@ -160,6 +244,17 @@ function restoreButton(key, idx) {
 export async function memoryAction(s, key, idx, { rpc, render, notify }) {
   const current = s.memory
   if (current?.busy || !s.connected || s.offline || s.page !== "memory") return
+  if (key === "memoryFile" && current) return readFile(s, current, idx, rpc, render)
+  if (current?.file) {
+    if (key === "memoryRefresh") return readFile(s, current, current.file.name, rpc, render)
+    if (key === "memoryClose") current.file = null
+    else if (key === "memoryMode") current.file.source = idx === "source"
+    else return
+    render()
+    restoreButton(key, idx)
+    return
+  }
+  if (key === "memoryClose") return
   const g = current?.graph
   if (["memoryRecord", "memoryNext", "memoryPrev"].includes(key)) {
     const length = g?.records?.length

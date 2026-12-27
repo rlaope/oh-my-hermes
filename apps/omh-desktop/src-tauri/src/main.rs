@@ -2,6 +2,8 @@
 
 mod attachments;
 mod dictation;
+#[cfg(target_os = "macos")]
+mod menu;
 mod setup;
 
 use serde_json::Value;
@@ -202,8 +204,16 @@ async fn select_paths(app: tauri::AppHandle, folder: bool) -> Vec<String> {
     chosen
 }
 
+#[tauri::command]
+fn desktop_close_window(window: tauri::Window) -> Result<(), String> {
+    window.close().map_err(|err| err.to_string())
+}
+
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::build).on_menu_event(menu::dispatch);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(Client::default())
         .manage(attachments::Selections::default())
@@ -211,6 +221,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             send,
             select_paths,
+            desktop_close_window,
             setup::desktop_setup,
             attachments::paste_png,
             attachments::release_selection,

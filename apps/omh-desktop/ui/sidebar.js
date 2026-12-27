@@ -1,4 +1,5 @@
 import { liveWorking, sessionGroup } from "./inbox.js"
+import { keys } from "./shortcuts.js"
 import { icon, btn, ic, mini, esc, spin } from "./art.js"
 
 export const title = (s) =>
@@ -184,7 +185,7 @@ function draw(s) {
       .map(([key, i, n]) =>
         btn(
           key,
-          icon(i) + n + (key === "new" ? '<kbd class="end">⌘N</kbd>' : ""),
+          icon(i) + n + (key === "new" ? '<kbd class="end">' + keys.new + "</kbd>" : ""),
           "wide navmain " + (s.page === key || (!s.page && key === "new" && !s.c.id) ? "sel" : ""),
         ),
       )

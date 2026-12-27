@@ -202,3 +202,98 @@
     padding-inline: 5px;
   }
 }
+
+.memTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-bottom: 10px;
+}
+.memTabs button {
+  color: var(--dim);
+  font-size: 13px;
+  gap: 6px;
+}
+.memTabs button .i {
+  width: 14px;
+  height: 14px;
+}
+.memTabs button[aria-pressed=true] {
+  background: var(--raise);
+  color: var(--ink);
+}
+.memTabs button[aria-pressed=true] .i {
+  color: var(--pink);
+}
+.memReader {
+  width: min(100%, 840px);
+  padding-top: 12px;
+}
+.memFileTitle h3 {
+  font-size: 17px;
+}
+.memFileTitle .tag {
+  color: var(--violet);
+}
+.memReader > .mono {
+  display: block;
+  margin-top: 3px;
+  color: var(--dim);
+  user-select: text;
+}
+.memReader .memEmpty {
+  margin-top: 18px;
+}
+.memTools {
+  margin: 18px 0 10px;
+  flex-wrap: wrap;
+}
+.memSearch {
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 11px;
+  color: var(--dim);
+}
+.memSearch input {
+  min-width: 0;
+  flex: 1;
+  color: var(--ink);
+  padding: 0;
+  font-size: 13px;
+}
+.memSearch:focus-within { border-color: var(--violet); }
+.memSearch input:focus-visible { outline: none; }
+.memNotes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.memNotes li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 8px;
+  padding: 15px 6px;
+  line-height: 1.7;
+}
+.memNotes li + li { border-top: 1px solid var(--line); }
+.memNotes li > span {
+  color: var(--faint);
+  font: 12px/2 ui-monospace, Menlo, monospace;
+}
+.memNotes li > div, .memRaw {
+  user-select: text;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.memNotes code {
+  color: var(--pink);
+  padding: 2px 4px;
+  background: var(--tile);
+  border-radius: 4px;
+}
+.memNotes strong { color: var(--ink); }
+.memRaw {
+  font: 13px/1.75 ui-monospace, Menlo, monospace;
+  padding: 15px 18px;
+}

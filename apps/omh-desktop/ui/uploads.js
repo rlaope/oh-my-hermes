@@ -3,7 +3,7 @@ export const filePrompt = "Please review the attached files."
 export const imagePath = path => /\.(png|jpe?g|webp|gif)$/i.test(path)
 
 export function releaseFiles(s, paths) {
-  const kept = new Set([s.c, s.draftChat, ...s.open].flatMap(c => c?.files || []))
+  const kept = new Set([s.c, ...(s.tabs || []), ...(s.closedTabs || []), ...s.open].flatMap(c => c?.files || []))
   const unused = paths.filter(path => !kept.has(path))
   if (unused.length) window.__TAURI__.core.invoke("release_selection", { paths: unused }).catch(() => {})
 }

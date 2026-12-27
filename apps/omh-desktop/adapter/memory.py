@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -15,6 +16,7 @@ _SWITCHES = ("memory_enabled", "user_profile_enabled", "write_approval")
 _RECALL = ("auto", "on_demand", "off")
 _MAX_RECORDS = 80
 _MAX_FILE = 1024 * 1024
+_DOCUMENTS = ("MEMORY.md", "USER.md")
 
 
 def _setting(key, value):
@@ -109,19 +111,51 @@ def _config(env, change):
         return None
 
 
-def _usage(home, name):
+def _read_document(home, name):
+    """Resolve two fixed profile files only, pinning each directory where supported."""
+    if name not in _DOCUMENTS or not home.is_absolute() or home.parent.is_symlink():
+        raise ValueError("Invalid memory file.")
+    directory = home / "memories"
+    path = directory / name
+    with ExitStack() as stack:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        if os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY"):
+            base = os.open(home, flags | os.O_DIRECTORY)
+            stack.callback(os.close, base)
+            folder = os.open("memories", flags | os.O_DIRECTORY, dir_fd=base)
+            stack.callback(os.close, folder)
+            before = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        else:
+            for item in (home, directory, path):
+                meta = item.lstat()
+                if stat.S_ISLNK(meta.st_mode) or getattr(meta, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    raise ValueError("Linked memory file.")
+            before = path.lstat()
+            folder = None
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > _MAX_FILE:
+            raise ValueError("Unsupported memory file.")
+        fd = os.open(name if folder is not None else path, flags, dir_fd=folder)
+        with os.fdopen(fd, "rb") as stream:
+            if not os.path.samestat(before, os.fstat(fd)):
+                raise ValueError("Memory file changed.")
+            data = stream.read(_MAX_FILE + 1)
+        if len(data) > _MAX_FILE or b"\x00" in data:
+            raise ValueError("Unsupported memory contents.")
+        return data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _document(home, name):
     from omh.plugin_bundle.omh.hermes_memory import parse_memory_entries, memory_char_count
 
-    file = home / "memories" / name
     try:
-        if home.is_symlink() or file.parent.is_symlink() or not _safe_file(file):
-            return None
-        entries = parse_memory_entries(file.read_text(encoding="utf-8-sig"))
-        return {"entries": len(entries), "chars": memory_char_count(entries)}
+        text = _read_document(home, name)
     except FileNotFoundError:
-        return {"entries": 0, "chars": 0}
-    except (OSError, UnicodeError):
-        return None
+        return {"state": "missing", "usage": {"entries": 0, "chars": 0}}
+    except (OSError, ValueError):
+        return {"state": "unavailable", "usage": None}
+    entries = parse_memory_entries(text)
+    return {"state": "ready" if entries else "empty", "text": text,
+            "usage": {"entries": len(entries), "chars": memory_char_count(entries)}}
 
 
 def _check_store(home):
@@ -230,6 +264,10 @@ def _graph(env, project, requested):
 
 def memory_request(env, method, params, info):
     """The connection supplies the homes and validates live session handles."""
+    if method == "memory.file":
+        if set(params) != {"name"} or params["name"] not in _DOCUMENTS:
+            raise ValueError("Choose MEMORY.md or USER.md in this profile.")
+        return _document(Path(env["HERMES_HOME"]), params["name"])
     change = {}
     if method == "memory.set":
         key, value = params.get("key"), params.get("value")
@@ -245,7 +283,7 @@ def memory_request(env, method, params, info):
     if change:
         return result
     try:
-        result["usage"] = [_usage(Path(env["HERMES_HOME"]), name) for name in ("MEMORY.md", "USER.md")]
+        result["usage"] = [_document(Path(env["HERMES_HOME"]), name)["usage"] for name in _DOCUMENTS]
         project = info if params.get("session_id") else params
         result["graph"] = _graph(env, project, params.get("scope"))
     except (OSError, KeyError, TypeError, ValueError, ImportError, RecursionError):

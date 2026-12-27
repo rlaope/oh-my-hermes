@@ -339,8 +339,7 @@ def _unquote(value: str) -> str:
     return value
 
 
-def parse_probe(command: str, allowlist: tuple[str, ...], workdir: Path) -> tuple[list[str], str | None]:
-    """The same admission check for declarations and explicit probes. Executes nothing."""
+def _probe_tokens(command: str) -> tuple[list[str], str | None]:
     if not command:
         return [], "empty command"
     if _SHELL_METACHAR_RE.search(command):
@@ -349,24 +348,38 @@ def parse_probe(command: str, allowlist: tuple[str, ...], workdir: Path) -> tupl
         tokens = shlex.split(command)
     except ValueError as exc:
         return [], f"parse failed: {exc}"
-    return tokens, _allowlist_rejection(tokens, allowlist, workdir)
+    return tokens, None
 
 
-def _allowlist_rejection(tokens: list[str], allowlist: tuple[str, ...], workdir: Path) -> str | None:
+def parse_probe(command: str, allowlist: tuple[str, ...], workdir: Path) -> tuple[list[str], str | None]:
+    """Validate on the current tree before execution and receipt matching."""
+    tokens, error = _probe_tokens(command)
+    return tokens, error or _allowlist_rejection(tokens, allowlist, workdir)
+
+
+def declaration_rejection(command: str, allowlist: tuple[str, ...], workdir: Path) -> str | None:
+    """Preflight only. A DAG may be about to create its test modules."""
+    tokens, error = _probe_tokens(command)
+    return error or _allowlist_rejection(tokens, allowlist, workdir, planned=True)
+
+
+def _allowlist_rejection(tokens: list[str], allowlist: tuple[str, ...], workdir: Path,
+                         *, planned: bool = False) -> str | None:
     """None when some allowlist entry admits `tokens`, else the reason to refuse."""
     reason = "command not in allowlist"
     for prefix in allowlist:
         prefix_tokens = prefix.split()
         if not prefix_tokens or tokens[: len(prefix_tokens)] != prefix_tokens:
             continue
-        refused = _suffix_rejection(prefix_tokens, tokens[len(prefix_tokens):], workdir)
+        refused = _suffix_rejection(prefix_tokens, tokens[len(prefix_tokens):], workdir, planned=planned)
         if refused is None:
             return None
         reason = refused
     return reason
 
 
-def _suffix_rejection(prefix_tokens: list[str], suffix: list[str], workdir: Path) -> str | None:
+def _suffix_rejection(prefix_tokens: list[str], suffix: list[str], workdir: Path,
+                      *, planned: bool = False) -> str | None:
     """Bound the free suffix after a prefix whose program would run it as code
     or open a path it names outside workdir."""
     if _has_pair(prefix_tokens, "-m", "unittest"):
@@ -380,7 +393,7 @@ def _suffix_rejection(prefix_tokens: list[str], suffix: list[str], workdir: Path
                 continue
             if token not in _UNITTEST_FLAGS:
                 # Any other option fails the selection's name grammar.
-                refused = _unittest_selection_rejection(token, workdir) if selection_allowed else ""
+                refused = _unittest_selection_rejection(token, workdir, planned=planned) if selection_allowed else ""
                 if refused is not None:
                     return f"unittest argument not allowed: {token[:80]}" + (f" ({refused})" if refused else "")
             index += 1
@@ -407,7 +420,7 @@ def _suffix_rejection(prefix_tokens: list[str], suffix: list[str], workdir: Path
     return None
 
 
-def _unittest_selection_rejection(token: str, workdir: Path) -> str | None:
+def _unittest_selection_rejection(token: str, workdir: Path, *, planned: bool = False) -> str | None:
     """None when `token` selects tests that default discovery from workdir runs.
 
     Two forms, read the way `python -m unittest` reads them: a relative `.py`
@@ -446,6 +459,10 @@ def _unittest_selection_rejection(token: str, workdir: Path) -> str | None:
             found = package
         elif module.is_file():
             found = module
+        elif planned:
+            # A missing package or module can be created by the producer.
+            # Follow every existing link and still require a test*.py selector.
+            found = package if (package.is_dir() or any(p.startswith("test") for p in parts[index + 1:])) else module
         else:
             break
         if not all(Path(os.path.realpath(path)).is_relative_to(workdir)
@@ -454,12 +471,15 @@ def _unittest_selection_rejection(token: str, workdir: Path) -> str | None:
         if found is module:
             if not part.startswith("test"):
                 return "names no test*.py module inside workdir"
-            return _unittest_attribute_rejection(module, parts[index + 1:])
+            attributes = parts[index + 1:]
+            if planned and token.lower().endswith(".py") and attributes:
+                return "not a test file path"
+            return _unittest_attribute_rejection(None if planned else module, attributes)
         base = found
     return "names no test*.py module inside workdir"
 
 
-def _unittest_attribute_rejection(module: Path, attributes: list[str]) -> str | None:
+def _unittest_attribute_rejection(module: Path | None, attributes: list[str]) -> str | None:
     """None when `attributes` name what discovery would run in `module`.
 
     unittest calls any callable a dotted name reaches that is not a TestCase,
@@ -470,13 +490,14 @@ def _unittest_attribute_rejection(module: Path, attributes: list[str]) -> str | 
     """
     if not attributes:
         return None
-    try:
-        tree = ast.parse(module.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
-        return "test module cannot be read"
-    classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
-    if attributes[0] not in classes:
-        return "names no class defined in the test module"
+    if module is not None:  # Only preflight may name a class the producer has not written yet.
+        try:
+            tree = ast.parse(module.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+            return "test module cannot be read"
+        classes = {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
+        if attributes[0] not in classes:
+            return "names no class defined in the test module"
     if len(attributes) > 2:
         return "names more than a test class and method"
     if len(attributes) == 2 and not attributes[1].startswith("test"):

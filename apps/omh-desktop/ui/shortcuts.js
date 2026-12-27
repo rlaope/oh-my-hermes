@@ -1,0 +1,71 @@
+import { esc } from "./art.js"
+
+// Native menu accelerators and WebKit key events share the same action names.
+const mac = /^Mac/.test(globalThis.navigator?.platform || "")
+const mod = mac ? "⌘" : "Ctrl+"
+const shift = mac ? "⇧" : "Shift+"
+const alt = mac ? "⌥" : "Alt+"
+export const keys = {
+  new: mod + "N", newTab: mod + "T", closeTab: mod + "W", reopenTab: mod + shift + "T",
+  nextTab: "Ctrl+Tab", previousTab: "Ctrl+Shift+Tab",
+  project: mod + "O", files: mod + "P", commands: mod + shift + "P", search: mod + "K",
+  collapse: mod + "B", overview: mod + alt + "O", settings: mod + ",", shortcuts: mod + "/",
+}
+
+const codes = {
+  KeyN: "new", KeyT: "newTab", KeyW: "closeTab", KeyO: "project", KeyP: "files",
+  KeyK: "search", KeyB: "collapse", KeyF: "findMemory", Comma: "settings", Slash: "shortcuts",
+}
+const shifted = { KeyT: "reopenTab", KeyP: "commands", BracketLeft: "previousTab", BracketRight: "nextTab" }
+
+// Resolve non-Latin layouts by physical key. Keep macOS Control text bindings,
+// AltGr, composition, and unrelated combinations in the native editor.
+export function shortcutFor(e, apple = mac) {
+  if (e.isComposing || e.keyCode === 229 || e.defaultPrevented || e.getModifierState?.("AltGraph")) return ""
+  if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "Tab")
+    return e.shiftKey ? "previousTab" : "nextTab"
+  if (e.metaKey && e.ctrlKey || !e.metaKey && (apple || !e.ctrlKey)) return ""
+  const key = e.key.toUpperCase()
+  const code = e.code || (/^[1-9]$/.test(key) ? "Digit" + key : /^[A-Z]$/.test(key) ? "Key" + key :
+    ({ ",": "Comma", "/": "Slash", "[": "BracketLeft", "]": "BracketRight" })[key])
+  if (e.altKey) return !e.shiftKey && code === "KeyO" ? "overview" : ""
+  if (/^Digit[1-9]$/.test(code) && !e.shiftKey) return "tabNumber:" + code.slice(-1)
+  return (e.shiftKey ? shifted : codes)[code] || ""
+}
+
+export function shortcutAllowed(s, action) {
+  if (typeof action !== "string" || (!Object.hasOwn(keys, action) && !/^tabNumber:[1-9]$/.test(action))) return false
+  if (action === "closeTab") return true
+  if (!s.connected || s.busy || s.modal) return false
+  if (s.offline && !["search", "settings", "collapse", "shortcuts"].includes(action)) return false
+  return !s.page || !["files", "overview"].includes(action)
+}
+
+export function shortcutSheet(offline = false) {
+  /** @type {[string, string[][]][]} */
+  const groups = [
+    ["Conversations", [
+      ["New conversation", keys.new], ["New tab in this project", keys.newTab],
+      ["Close tab or window", keys.closeTab], ["Reopen closed tab", keys.reopenTab],
+      ["Next tab", keys.nextTab], ["Previous tab", keys.previousTab],
+      ["Go to tab", mod + "1–8"], ["Last tab", mod + "9"],
+    ]],
+    ["Workspace", [
+      ["Choose project", keys.project], ["Find files", keys.files],
+      ["Command palette", keys.commands], ["Toggle overview", keys.overview],
+      ["Find in memory entries", mod + "F"],
+    ]],
+    ["Navigation", [
+      ["Search", keys.search], ["Toggle sidebar", keys.collapse],
+      ["Settings", keys.settings], ["Keyboard shortcuts", keys.shortcuts],
+      ["Dismiss or go back", "Esc"],
+    ]],
+    ["Composer", [
+      ["Send message", "Enter"], ["New line", "Shift+Enter"], ["Submit interview", mod + "Enter"],
+    ]],
+  ]
+  return '<div class="shortcutSheet">' + groups.filter(([name]) => !offline || name === "Navigation")
+    .map(([name, pairs]) => '<section><h3>' + name + '</h3>' +
+      Array.from(pairs, ([label, key]) => '<div class="row">' + esc(label) +
+        '<kbd class="end">' + esc(key) + '</kbd></div>').join("") + "</section>").join("") + "</div>"
+}

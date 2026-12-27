@@ -1,5 +1,6 @@
 const $ = (x) => document.querySelector(x)
 const paths = {
+  keyboard: "M3 5h18v14H3zM6 9h.5M10 9h.5M14 9h.5M18 9h.5M6 12h.5M10 12h.5M14 12h.5M18 12h.5M9 15h6",
   todo: "M3 6l1.7 1.7L8 4.4M3 13l1.7 1.7L8 11.4M4 20h1M11 6h10M11 13h10M11 20h10",
   plus: "M12 5v14M5 12h14",
   clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2",
