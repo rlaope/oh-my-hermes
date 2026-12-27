@@ -324,12 +324,26 @@ class EndedBindingTests(unittest.TestCase):
                 for late in (
                     {"process_status": "running"},
                     {"codex_progress_summary": _codex_log("editing the parser"), **self.DIRTY},
+                    {"explicit_event_type": "repo_exploration"},
                 ):
                     self.assertEqual(self.look(**late)["binding"]["state"], "closed")
                     # What the screens print last is still the cancel.
                     latest = project_active_executor_status(self.paths)["latest_progress_events"]
                     self.assertEqual([event["status"] for event in latest], ["cancelled"])
                 self.assertEqual(self.active(), 0)
+
+    def test_an_old_system_line_of_claude_code_is_no_new_dispatch(self) -> None:
+        binding = write_progress_binding(
+            self.paths, build_progress_binding(target_type="run", target_id="run-2", executor_profile="claude-code")
+        )
+        for signal in (
+            {"process_status": "cancelled"},
+            {"profile_progress_summary": {"latest_progress_event_type": "system"}},
+        ):
+            signal = build_safe_progress_signal(executor_profile="claude-code", **signal)
+            binding = observe_executor_progress(self.paths, binding, signal)["binding"]
+            self.assertEqual(binding["state"], "closed")
+        self.assertEqual(self.active(), 0)
 
     def test_a_sentence_in_the_log_does_not_end_a_running_process(self) -> None:
         sentences = ("My survey is complete. Now I start on the parser.", "error: build failed, trying again")
@@ -361,8 +375,14 @@ class EndedBindingTests(unittest.TestCase):
                 self.assertEqual(seen["event"]["status"], status)
 
     def test_a_new_dispatch_opens_a_closed_binding(self) -> None:
-        ends = ({"process_status": "cancelled"}, {"process_status": "failed"}, {"explicit_event_type": "executor_blocked"})
-        dispatches = ({"explicit_event_type": "executor_dispatched"}, {"process_status": "dispatched", **self.DIRTY})
+        # Whatever the restart is seen doing, the row is back.
+        ends = ({"process_status": "cancelled"}, {"process_status": "failed"}, {"process_status": "blocked"})
+        dispatches = (
+            {"explicit_event_type": "executor_dispatched"},
+            {"process_status": "dispatched", **self.DIRTY},
+            {"process_status": "dispatched", "codex_progress_summary": _codex_log("rg parser", "find a.py")},
+            {"process_status": "dispatched", "codex_progress_summary": _codex_log("running tests now: pytest")},
+        )
         for index, (end, dispatch) in enumerate((e, d) for e in ends for d in dispatches):
             with self.subTest(end=end, dispatch=dispatch):
                 self.bind(f"again-{index}")

@@ -2758,6 +2758,9 @@ def _service_tier_price_multiplier(service_tier: str) -> float:
 # transcript mtime, usage last_seen, session start or end), so the operator sees
 # what just completed — same shape as the todo panel's finished-plan linger.
 COMPLETED_LINGER_SECONDS = 15 * 60
+# The words Hermes ends a child or its delegation with, and OMH's `cancelled`.
+_FAILED_ENDS = frozenset({"failed", "error", "timeout"})
+_OTHER_ENDS = frozenset({"completed", "cancelled", "interrupted", "stalled", "unknown"})
 # Children older than this are history, not HUD material, regardless of state.
 _SESSION_WINDOW_SECONDS = 6 * 3600
 _ACTION_LIMIT = 140
@@ -3633,28 +3636,21 @@ def _iso_utc(epoch: float) -> str:
         return ""
 
 
-def _observed_routes_reader(omh_home: str | Path | None) -> Any:
-    """``parent session -> {child session: observed route}`` from OMH's delegation ledger, read once per parent.
+def _ledger_children(omh_home: str | Path | None, parents: set[str]) -> Any:
+    """``child session -> its entry in OMH's delegation ledger``, from the ledgers of these parents.
 
-    The ledger holds the ``route`` Hermes' own `delegate_task` result reported
-    for a backend-routed child (`delegation_ledger.observe_delegate_call`). No
-    OMH home, or an unreadable ledger, reports none.
+    The entry holds the ``route`` Hermes' own `delegate_task` result reported
+    for a backend-routed child, its delegation, and its ``stop``, joined by the
+    rule the delegation graph reads it through. No OMH home, or an unreadable
+    ledger, reports none.
     """
-    cache: dict[str, dict[str, dict[str, Any]]] = {}
-
-    def routes_of(parent_id: str) -> dict[str, dict[str, Any]]:
-        if omh_home is None or not parent_id:
-            return {}
-        if parent_id not in cache:
-            ledger = _delegation_ledger.read_ledger(Path(omh_home).expanduser(), parent_id) or {}
-            cache[parent_id] = {
-                child["child_session_id"]: child["observed_route"]
-                for child in ledger.get("children", [])
-                if child.get("observed_route")
-            }
-        return cache[parent_id]
-
-    return routes_of
+    home = Path(omh_home).expanduser() if omh_home is not None else None
+    ledgers = [_delegation_ledger.read_ledger(home, parent) or {} for parent in parents] if home else []
+    children = {child["child_session_id"]: child for ledger in ledgers for child in ledger.get("children", [])}
+    stops = [stop for ledger in ledgers for stop in ledger.get("unjoined_stops", [])]
+    return lambda session: _delegation_ledger.with_unjoined_stop(
+        children.get(session, {"child_session_id": session}), stops
+    )
 
 
 def read_hermes_native_subagents(
@@ -3694,7 +3690,9 @@ def read_hermes_native_subagents(
     children = state.get("children", [])
     if not children:
         return payload
-    observed_routes = _observed_routes_reader(omh_home)
+    # A ledger is filed under the conversation's first session. These parents
+    # hold it for a nested child too, whose own parent is one of the children.
+    ledger_child = _ledger_children(omh_home, {child["parent_id"] for child in children} | state["owners"])
     # The host manifests carry neither parent nor child session identity.
     # Timestamp/task-order matching cannot establish ownership when dispatches
     # overlap. Keep legacy global context, but never borrow it for a session.
@@ -3771,7 +3769,16 @@ def read_hermes_native_subagents(
         task = matched_tasks.get(child["session_id"], {})
         delegation_id = matched_delegations.get(child["session_id"], "")
         delegation_state = state.get("delegation_states", {}).get(delegation_id, "")
+        ledger_entry = ledger_child(child["session_id"])
         ended_at = child.get("ended_at")
+        if ended_at is None:
+            # Hermes ended no session row: the stop its hook reported, which is
+            # the end the delegation graph reads, else the child's delegation.
+            stop = ledger_entry.get("stop") or {}
+            ended_at = stop.get("observed_at")
+            delegation_state = stop.get("status") or state["delegation_states"].get(
+                ledger_entry.get("delegation_id", ""), delegation_state
+            )
         last_activity = max(
             child["started_at"],
             usage.get("last_seen") or 0.0,
@@ -3781,9 +3788,9 @@ def read_hermes_native_subagents(
         age = current - last_activity
         if age > COMPLETED_LINGER_SECONDS:
             continue
-        if delegation_state in {"completed", "failed", "cancelled"}:
-            row_state = "failed" if delegation_state == "failed" else "done"
-        elif ended_at is not None:
+        if delegation_state in _FAILED_ENDS:
+            row_state = "failed"
+        elif ended_at is not None or delegation_state in _OTHER_ENDS:
             # Hermes ends a child with `agent_close` whether it succeeded or
             # not, so the end reason says nothing about failure; the no-usage
             # rule below still does.
@@ -4022,7 +4029,7 @@ def read_hermes_native_subagents(
                     row["route_origin"] = "fallback"
         if failure_hint:
             row["failure_hint"] = failure_hint
-        reported = observed_routes(child["parent_id"]).get(child["session_id"])
+        reported = ledger_entry.get("observed_route")
         if reported:
             # Where Hermes' delegation backend (0.22.5+) reports it ran this child. The model shown is the observed
             # wire model above; the option name (`label`) is the user's own, and it outranks no OMH category.
