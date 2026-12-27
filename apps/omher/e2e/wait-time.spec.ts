@@ -127,6 +127,34 @@ test("the older entry removed in a terminal: back at the window, the row offers 
   await expect(it.getByRole("radio", { name: "15 min" })).toBeChecked();
 });
 
+test("a read that began before a change does not bring back the old time after it", async ({ page }) => {
+  let hold = false;
+  const kept: (() => void)[] = [];
+  await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+    const server = ws.connectToServer();
+    const reads = new Set<string>();
+    ws.onMessage((m) => {
+      const f = JSON.parse(String(m));
+      if (hold && f.op === "clarify.limit") reads.add(f.id);
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      if (reads.delete(JSON.parse(String(m)).id)) kept.push(() => ws.send(m));
+      else ws.send(m);
+    });
+  });
+  const it = await row(page);
+  await expect(it.getByRole("radio", { name: "90 sec" })).toBeChecked();
+  hold = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => kept.length).toBe(1);
+  await it.getByRole("radio", { name: "15 min" }).click();
+  await expect(it.getByRole("radio", { name: "15 min" })).toBeChecked();
+  kept[0]();
+  await page.waitForTimeout(300);
+  await expect(it.getByRole("radio", { name: "15 min" })).toBeChecked();
+});
+
 test("after a refused press the row shows the time as it is now", async ({ page }) => {
   await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
     const server = ws.connectToServer();

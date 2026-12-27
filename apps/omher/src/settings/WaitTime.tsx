@@ -22,17 +22,17 @@ export function WaitTime({ bot }: { bot: Bot }) {
   const [busy, setBusy] = useState(false);
 
   const saving = useRef(false);
+  const asked = useRef(0); // the newest read or change: an older answer is dropped
   const linked = s.conn === "open";
 
   // read again when the link is back, and when the person comes back to the window (from a terminal, for one)
   useEffect(() => {
     if (away || !linked) return;
     let gone = false;
-    let asked = 0;
     const load = () => {
       if (saving.current) return;
-      const id = ++asked;
-      const current = () => !gone && id === asked && !saving.current;
+      const id = ++asked.current;
+      const current = () => !gone && id === asked.current;
       s.clarifyLimit(bot.name).then(
         (r) => {
           if (!current()) return;
@@ -57,6 +57,7 @@ export function WaitTime({ bot }: { bot: Bot }) {
 
   const save = async (seconds: (typeof TIMES)[number]) => {
     saving.current = true;
+    asked.current++;
     setBusy(true);
     setErr("");
     try {
