@@ -1081,6 +1081,7 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
             seconds = _number(entry.get("duration_seconds"))
             began = child.get("resumed_at") or child["started_at"]
             child["stop"] = _call_end(entry, _number(completed) or (began + seconds if seconds else time.time()))
+            child["stop"]["of_call"] = not told  # a notice of the child itself says more, and what it ran (`with_unjoined_stop`)
         elif state in OPEN_DELEGATIONS and state != "unknown":  # "not running" was said of one that waits for its turn
             child.pop("stop", None)
     return current
@@ -1101,7 +1102,7 @@ def with_unjoined_stop(
     one a call continued (`current_children`) only once Hermes said that it is
     not running, or its process is gone: then the newest stop is its last run's.
     """
-    if has_own_stop(child) or was_continued(child) and "stop" not in child and "lost" not in child:
+    if has_own_stop(child) and not child["stop"].get("of_call") or was_continued(child) and "stop" not in child and "lost" not in child:
         return child
     names = {child["child_session_id"], *later}
     # A resumed child is answered only by a stop of the run that resumed it, not one an earlier run left behind.

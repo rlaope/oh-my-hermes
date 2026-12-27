@@ -292,6 +292,9 @@ NODE_FIELDS: Final = frozenset({"id", "label", "category", "prompt", "depends_on
 # A node's contract version (#3309). A node that declares `forbidden` or `stop` stores `contract: 2`; one that declares
 # neither stores no key and reads as contract 1, exactly as every node defined before the fields existed.
 NODE_CONTRACT_VERSION: Final = 2
+# From its second attempt on a node's report has a file of its own (`report_name`). An OMH that knows only the first one's
+# must not take that for the newest: it refuses a contract it does not know.
+NUMBERED_REPORT_CONTRACT: Final = 3
 MAX_CONTRACT_LINES: Final = 8
 MAX_CONTRACT_LINE_CHARS: Final = 200
 # The lines a child gets for its contract, right after its prompt (native task and external export alike).
@@ -527,7 +530,7 @@ def _record_shape_ok(raw: object) -> bool:
             return False
         if "owner" in node and (node["owner"] not in admitted or not is_coding(node)):
             return False
-        if "contract" in node and node["contract"] != NODE_CONTRACT_VERSION:
+        if "contract" in node and node["contract"] not in (NODE_CONTRACT_VERSION, NUMBERED_REPORT_CONTRACT):
             # A contract this OMH does not know (a newer one) is not read as an older one.
             return False
         for key in ("forbidden", "stop"):
@@ -2677,7 +2680,7 @@ def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool
     attempt = {"n": len(attempts) + 1, "handed_out_at": now, "stage": "dispatched", "fallback": on_fallback(attempts),
                "settled_at": None, "outcome": "", "reason": "", "provider_error": False}
     if attempts:
-        attempt["report"] = attempt["n"]
+        attempt["report"], node["contract"] = attempt["n"], NUMBERED_REPORT_CONTRACT
     handle = resume_handle_for(attempts)
     if handle:
         attempt["resume_handle"] = handle
