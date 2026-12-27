@@ -200,7 +200,10 @@ venv. An explicit interpreter or `HERMES_PYTHON` override takes precedence; a
 direct Python launcher remains supported. Otherwise the PATH launcher is queried
 with `--print-runtime-command`, and the observer reads the host's PM-committed
 dependency environment before loading PluginManager in a disposable home. It does
-not run the state-changing PM bootstrap. A present launcher that fails its printer
+not run the state-changing PM bootstrap. The Hermes desktop app's launcher has no
+such option: when the PATH launcher (or `~/.local/bin/hermes`, which the app keeps
+linked to itself) belongs to the app, the interpreter and the code tree come from
+the app's own `manifest.json`. A present launcher that fails its printer
 reports `hermes_runtime_command_failed`, without falling back to another runtime;
 a missing explicit override reports `hermes_python_override_missing`. Finding an
 old `venv/bin/python` alone is not proof of the active PM runtime. Successful tool
@@ -4648,7 +4651,9 @@ answers three questions for the root Hermes home and every profile under it
   only while the process it names is the one that wrote it), plus every
   `hermes gateway run` the process table shows. Each is compared
   with the installed Hermes build stamp (`hermes-agent/install-stamp.json`,
-  `builtAt`); a record that stamps the commit it runs (`code_sha`) is
+  `builtAt`; for the default home `~/.hermes` that is the Hermes desktop app's
+  when `~/.local/bin/hermes` links to it, not an older checkout left behind);
+  a record that stamps the commit it runs (`code_sha`) is
   believed over its start time. Beside it, Hermes' own pending-fleet-restart
   record (the host obligation file in Hermes' host state directory, or a
   home's `fleet_restart_pending` marker) and its latest update receipt
