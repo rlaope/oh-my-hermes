@@ -196,7 +196,9 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
         return True
 
     def task_parameters(self, config: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-        """Deterministic per-task schema additions (never shadowing RESERVED_TASK_PARAMETERS)."""
+        """Per-task schema additions (never shadowing RESERVED_TASK_PARAMETERS), only where a tier or role is configured."""
+        if not {"tiers", "roles"} & self.settings(config).keys():
+            return {}
         return {
             "omh_role": {
                 "type": "string",
@@ -224,9 +226,7 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
         configured_tiers = sorted(k for k in tiers if k in OMH_TIERS) if isinstance(tiers, Mapping) else []
         configured_roles = sorted(k for k in roles if k in OMH_ROLES) if isinstance(roles, Mapping) else []
         parts = [
-            "OMH picks each task's model, so name none. Put independent tasks in one call: they run at the same time. "
-            "Start the goal of a review with the word Review: it then runs on another maker's model than yours, if one "
-            "is set up.",
+            "OMH picks each task's model. A goal that starts with Review gets another maker's than yours, if one is set up.",
         ]
         if configured_tiers:
             parts.append(f"Configured tiers: {', '.join(configured_tiers)}.")
@@ -305,7 +305,3 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
             return {"label": label} if (omh_role or omh_tier) else {}
 
         return _sanitize_route(merged, label=label)
-
-
-def build_omh_delegation_provider() -> OmhDelegationProvider:
-    return OmhDelegationProvider()

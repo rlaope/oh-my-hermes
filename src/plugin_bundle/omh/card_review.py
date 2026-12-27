@@ -1,10 +1,9 @@
 """One line on a finished Kanban card: which model wrote it, which reviewed it, and whether that was independent.
 
-Off unless ``plugins.entries.omh.settings.card_review`` is ``on``, or OMH picks
-the children's models (``delegation.backend: omh``) and so asks the same
-question before a review starts (`author_makers`). When a card closes, by any
-path that fires Hermes' ``kanban_task_completed``, the line goes on it as a
-comment. Comments wake nobody and send no message.
+When a card closes, by any path that fires Hermes' ``kanban_task_completed``,
+the line goes on it as a comment, so a card nobody reviewed says so. Comments wake
+nobody and send no message. ``plugins.entries.omh.settings.card_review: off``
+stops it.
 
 ``independent`` is said only when the records show it plainly. A conversation
 (a run of the card, or a session delegated from one, however deep) is a clean
@@ -28,9 +27,8 @@ import re
 import sqlite3
 from typing import Any, Final
 
-from . import runtime_paths
+from . import card_contract, runtime_paths
 from .dag_run import handoff_path
-from .delegation_backend_mode import OMH_BACKEND, read_backend_mode
 from .delegation_ledger import read_ledger
 from .hermes_delegation import _conversation_session_ids
 from .kanban_board_reader import _worker_state_db, hermes_root
@@ -152,9 +150,7 @@ def note_finished_card(task_id: str, board: str, sessions: Mapping[str, int] | N
     ``sessions`` names the run of each session of an Outcome (`outcome_card`): Hermes keeps none for a run that ends parked."""
     try:
         hermes_home = runtime_paths.plugin_home(hermes=True)
-        config = (hermes_home / "config.yaml").read_text(encoding="utf-8")
-        if (str(runtime_paths.plugin_setting_text(config, SETTING)).strip().lower() not in {"1", "true", "on", "yes"}
-                and read_backend_mode(hermes_home)["backend"] != OMH_BACKEND):
+        if card_contract.setting(hermes_home, SETTING) in {"0", "false", "off", "no"}:
             return
         from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
         with kanban_db_connect.connect_closing(board=board or None) as connection:

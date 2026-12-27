@@ -235,10 +235,10 @@ class ReviewLineTest(_Card):
 
 
 class FinishedCardTest(_Card):
-    def test_the_line_is_a_comment_and_only_where_it_was_switched_on(self) -> None:
-        self.assertEqual(self.finish("on"), [(CARD, "omh", f"Written by {OPUS} · no clean review · not independent")])
-        for setting in (None, "off", "maybe"):
-            self.assertEqual(self.finish(setting), [], setting)
+    def test_the_line_is_a_comment_unless_it_was_switched_off(self) -> None:
+        for setting in (None, "on", "maybe"):
+            self.assertEqual(self.finish(setting), [(CARD, "omh", f"Written by {OPUS} · no clean review · not independent")], setting)
+        self.assertEqual(self.finish("off"), [])
 
     def test_a_card_reopened_by_another_check_gets_no_line(self) -> None:
         self.assertEqual(self.finish("on", status="blocked"), [])

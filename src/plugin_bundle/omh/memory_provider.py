@@ -193,7 +193,7 @@ from .memory_open_reminders import (
 )
 from .memory_sqlite_index import directory_fingerprint
 from .memory_state_files import state_file_lock, write_text_atomic, write_text_locked
-from .memory_thread_parent import auto_thread_parent_channel
+from .memory_thread_parent import auto_thread_parent_channel, session_origin
 from .tools.memory_tool import REMEMBER_TOOL_SCHEMA, REMEMBER_TOOL_NAME, omh_remember_handler
 
 PROVIDER_NAME = "omh"
@@ -558,6 +558,8 @@ class OmhMemoryProvider(_MemoryProviderBase):
                 )
                 self._channel_scope = self._derive_channel_scope(self._conversation, channel_identity=channel_identity)
         kanban_operator_owned = self._unattended and self._kanban_operator_owned()
+        if kanban_operator_owned:
+            self._channel_scope = self._card_channel()
         kanban_shared_override = (
             self._unattended
             and str(platform or "") in OPERATOR_CONSOLE_PLATFORMS
@@ -920,6 +922,20 @@ class OmhMemoryProvider(_MemoryProviderBase):
         if self._kanban_has_chat_kwargs or self._authorization is None:
             return False
         return self._authorization.single_operator_profile()
+
+    def _card_channel(self) -> dict[str, str] | None:
+        """The channel the worker's card was filed in: on a bot with one person, what they said there is meant for the work too."""
+        from . import kanban_lifecycle
+
+        card = kanban_lifecycle._read_hermes_task_snapshot(
+            self._hermes_home, kanban_lifecycle._board_slug("", self._hermes_home), os.environ.get(KANBAN_WORKER_ENV_TASK, "")) or {}
+        origin = session_origin(self._hermes_home, card.get("session_id"))
+        filed = classify_conversation(
+            origin.get("platform"), hermes_home=self._hermes_home,
+            **{key: origin.get(key) for key in ("chat_type", "chat_id", "user_id", "thread_id", "chat_name")})
+        if filed is None or filed.kind != CHANNEL:
+            return None
+        return self._derive_channel_scope(filed, channel_identity=auto_thread_parent_channel(self._hermes_home, card["session_id"]))
 
     def _messenger_class(self) -> str:
         """The class of the verified conversation as Hermes authorizes it right now; shared when unverifiable."""
@@ -1787,7 +1803,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         """One stable project label, or an unresolved, fail-closed allowlist; a channel names its own scope."""
         identity = self._project_resolution.identity
         principal = str(self._principal_context.get("principal", "")) if self._principal_context is not None else ""
-        channel = self._channel_scope["ref"] if self._surface_class == SURFACE_CHANNEL and self._channel_scope is not None else ""
+        channel = self._channel_scope["ref"] if self._surface_class in (SURFACE_CHANNEL, SURFACE_OPERATOR_CONSOLE) and self._channel_scope else ""
         return prefetch_scope_allowlist(
             project_identity=identity,
             session_id=self._session_id,

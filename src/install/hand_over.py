@@ -34,9 +34,12 @@ _TOOLS = ["kanban", "x_search"]
 # Where a person chats. No other place gets the board, also none OMH does not know: a card starts a worker with a shell, and what
 # files it may be a webhook. Hermes gives each of these the tools of `hermes-cli`; `hermes-discord` in a list adds its admin tools.
 _CHATS = ("cli", "discord", "telegram", "slack", "whatsapp", "whatsapp_cloud", "signal", "bluebubbles", "mattermost", "matrix")
-_SECTIONS = ("plugins", "kanban", "delegation", _LISTS)
+_SECTIONS = ("plugins", "kanban", "delegation", "display", _LISTS)
+# Where Hermes posts each tool call, or what the model says between two of them, unless told otherwise. The terminal reads other settings.
+_POSTED = {"tool_progress": ("discord", "whatsapp", "mattermost", "matrix"),
+           "interim_assistant_messages": ("discord", "telegram", "slack", "whatsapp", "matrix")}
 _OFF = {"false", "off", "no", "0"}
-_SHAPE = "config.yaml is written in a way OMH does not edit. Write `plugins`, `kanban`, `delegation` and `platform_toolsets` as plain YAML"
+_SHAPE = "config.yaml is written in a way OMH does not edit. Write `plugins`, `kanban`, `delegation`, `display` and `platform_toolsets` as plain YAML"
 _LEFT = f"{_SHAPE}, or take `main_session: free` out yourself"
 
 
@@ -190,7 +193,11 @@ def _turn_on(text: str, home: Path, record: dict[str, Any]) -> ConfigChange:
     leaves |= {"kanban.default_assignee": profile, "kanban.auto_decompose": "false"}
     if card_contract.worker(home, text) == profile:
         leaves["delegation.oneshot_max_children"] = "3"
+        if not (config_scalar_text(text, ("delegation", "model")) or config_scalar_text(text, ("delegation", "provider"))):
+            leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who named one for the helpers keeps it
     leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
+    leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items() if config_scalar_text(text, ("display", key)) is None
+               for chat in chats}
 
     def edit(body: str) -> ConfigChange:
         lines = body.splitlines()

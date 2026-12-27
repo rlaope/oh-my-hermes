@@ -77,8 +77,9 @@ DIRECT = "direct"
 CHANNEL = "channel"
 
 # Hermes' platform -> allowlist env map (`gateway/pairing.py`,
-# `_PLATFORM_ALLOWLIST_ENV`), for the platforms with a DM check only.
+# `_PLATFORM_ALLOWLIST_ENV`), for the platforms OMH can tell conversations apart on.
 ALLOWLIST_ENV = {
+    "discord": "DISCORD_ALLOWED_USERS",
     "telegram": "TELEGRAM_ALLOWED_USERS",
     "slack": "SLACK_ALLOWED_USERS",
     "whatsapp": "WHATSAPP_ALLOWED_USERS",
@@ -87,9 +88,6 @@ ALLOWLIST_ENV = {
 }
 GLOBAL_ALLOWLIST_ENV = "GATEWAY_ALLOWED_USERS"
 GLOBAL_ALLOW_ALL_ENV = "GATEWAY_ALLOW_ALL_USERS"
-# Platforms whose groups are channels but whose DMs nothing proves.
-CHANNEL_ONLY_PLATFORMS = frozenset({"discord"})
-COVERED_PLATFORMS = frozenset(ALLOWLIST_ENV) | CHANNEL_ONLY_PLATFORMS
 
 AUTH_CLOSED = "closed"
 AUTH_OPEN = "open"
@@ -125,6 +123,7 @@ def _whatsapp_shaped(entry: str) -> bool:
 # would admit there. Digits fit Telegram and both WhatsApp APIs alike and count
 # for each of them.
 _GLOBAL_ENTRY_SHAPES: dict[str, Callable[[str], bool]] = {
+    "discord": lambda entry: bool(_SNOWFLAKE.fullmatch(entry)),
     "telegram": lambda entry: bool(_TELEGRAM_PRIVATE.fullmatch(entry)),
     "slack": lambda entry: bool(_SLACK_USER.fullmatch(entry)),
     "whatsapp": _whatsapp_shaped,
@@ -195,7 +194,7 @@ def classify_conversation(
     """The verified conversation for Hermes' gateway kwargs, or None (shared) when nothing proves one."""
     name = str(platform or "")
     kind, chat, user = str(chat_type or ""), str(chat_id or "").strip(), str(user_id or "").strip()
-    if name not in COVERED_PLATFORMS or not chat:
+    if name not in ALLOWLIST_ENV or not chat:
         return None
     direct = _DIRECT_CHECKS.get(name)
     if kind == "dm" and user and direct is not None and direct(chat, user, str(thread_id or "").strip(), bool(str(chat_name or "").strip()), hermes_home):
@@ -328,71 +327,21 @@ class HermesAuthorization:
         grant can submit `/persistent` or `/kanban` work to the same profile, a
         card is not guaranteed to be the operator's own request and fails closed.
         """
-        if self._home is None:
+        sets = [self.authorized(platform) for platform in ALLOWLIST_ENV]
+        if self._home is None or any(found.state != AUTH_CLOSED or len(found.people) > 1 for found in sets):
             return False
-        environ = os.environ if self._environ is None else self._environ
-        dotenv = self._files.read(self._home / ".env", _parse_dotenv)
-        if dotenv is None:
-            return False
-        if self._files.read(self._home / "config.yaml", _config_grants_unlisted) is not False:
-            return False
-        for source in (environ, dotenv):
-            if str(source.get(GLOBAL_ALLOW_ALL_ENV, "") or "").strip().lower() in _TRUTHY:
+        # Any other platform `.env` or a pairing file names.
+        others: list[object] = []
+        for key, value in self._files.read(self._home / ".env", _parse_dotenv).items():
+            if key.endswith("_ALLOW_ALL_USERS") and value.strip().lower() in _TRUTHY:
                 return False
-            if "*" in _split(str(source.get(GLOBAL_ALLOWLIST_ENV, "") or "")):
-                return False
-        for key, value in dotenv.items():
-            if key.endswith("_ALLOW_ALL_USERS") and str(value or "").strip().lower() in _TRUTHY:
-                return False
-        for platform in ALLOWLIST_ENV:
-            authorized = self.authorized(platform)
-            if authorized.state != AUTH_CLOSED or len(authorized.people) > 1:
-                return False
-        # Discord is excluded from ALLOWLIST_ENV (it has no DM check), but
-        # Discord users can still submit `/persistent` cards when authorized.
-        for source in (environ, dotenv):
-            if str(source.get("DISCORD_ALLOW_ALL_USERS", "") or "").strip().lower() in _TRUTHY:
-                return False
-        discord_ids: set[str] = set()
-        for source in (environ, dotenv):
-            discord_ids.update(_split(str(source.get("DISCORD_ALLOWED_USERS", "") or "")))
-            discord_ids.update(
-                entry
-                for entry in _split(str(source.get(GLOBAL_ALLOWLIST_ENV, "") or ""))
-                if entry == "*" or _SNOWFLAKE.fullmatch(entry)
-            )
-        for path in (
-            self._home / "platforms" / "pairing" / "discord-approved.json",
-            self._home / "pairing" / "discord-approved.json",
-        ):
-            approved = self._files.read(path, _parse_approved)
-            if approved is None:
-                return False
-            discord_ids.update(approved)
-        if "*" in discord_ids or len(discord_ids) > 1:
-            return False
-        # Any additional platform configured in `.env` or pairing files.
-        known_allow_vars = set(ALLOWLIST_ENV.values()) | {GLOBAL_ALLOWLIST_ENV, "DISCORD_ALLOWED_USERS"}
-        for key, value in dotenv.items():
-            if key.endswith("_ALLOWED_USERS") and key not in known_allow_vars:
-                entries = set(_split(str(value or "")))
-                if "*" in entries or len(entries) > 1:
-                    return False
-        known_pairing_files = {f"{p}-approved.json" for p in (*ALLOWLIST_ENV, "discord")}
-        for pairing_dir in (self._home / "platforms" / "pairing", self._home / "pairing"):
-            if pairing_dir.is_symlink() or not pairing_dir.is_dir():
-                continue
-            try:
-                entries_iter = sorted(pairing_dir.glob("*-approved.json"))
-            except OSError:
-                return False
-            for path in entries_iter:
-                if path.name in known_pairing_files:
-                    continue
-                approved = self._files.read(path, _parse_approved)
-                if approved is None or "*" in approved or len(approved) > 1:
-                    return False
-        return True
+            if key.endswith("_ALLOWED_USERS") and key not in {*ALLOWLIST_ENV.values(), GLOBAL_ALLOWLIST_ENV}:
+                others.append(set(_split(value)))
+        for folder in (self._home / "platforms" / "pairing", self._home / "pairing"):
+            if not folder.is_symlink():
+                others += [self._files.read(path, _parse_approved) for path in folder.glob("*-approved.json")
+                           if path.name.removesuffix("-approved.json") not in ALLOWLIST_ENV]
+        return all(ids is not None and "*" not in ids and len(ids) <= 1 for ids in others)
 
     def _people(self, platform: str, ids: set[str]) -> tuple[frozenset[str], ...]:
         """One alias set per person: WhatsApp's phone, LID and "+"/device spellings of one person merge."""
@@ -496,8 +445,6 @@ __all__ = [
     "AUTH_UNKNOWN",
     "AuthorizedSet",
     "CHANNEL",
-    "CHANNEL_ONLY_PLATFORMS",
-    "COVERED_PLATFORMS",
     "DIRECT",
     "HermesAuthorization",
     "MessengerConversation",

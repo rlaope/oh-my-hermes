@@ -50,7 +50,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
-from . import card_contract, check_command
+from . import card_contract, check_command, dag_run
 from .check_command import validate_verification_argv
 from .kanban_board_reader import current_board, kanban_db_path
 from .kanban_receipt_store import (
@@ -588,7 +588,7 @@ def _read_hermes_task_snapshot(
         conn.row_factory = sqlite3.Row
         cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
         select_cols = ["id", "status", "assignee", "workspace_kind", "workspace_path"]
-        for optional in ("branch_name", "idempotency_key", "current_run_id", "body"):
+        for optional in ("branch_name", "idempotency_key", "current_run_id", "body", "session_id"):
             if optional in cols:
                 select_cols.append(optional)
         row = conn.execute(
@@ -1387,7 +1387,8 @@ def kanban_lifecycle_pre_tool_directive(
         tool_name=name,
     )
     if allowed:
-        return None
+        unread = _unread_change(omh_home, hermes_home, board_name, task_id) if name == "kanban_complete" else ""
+        return {"action": "block", "message": unread} if unread else None
     if code == "no_card_contract":
         return {"action": "block", "message": f"OMH kept {task_id} open: {detail}."}
     return {
@@ -1398,6 +1399,23 @@ def kanban_lifecycle_pre_tool_directive(
             f"and run `omh coding verify-task --board {board_name} --task-id {task_id}` before retrying."
         ),
     }
+
+
+def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) -> str:
+    """Why a worker's checked card stays open once more: it changed code nobody else has read. Said once per run, so none gets stuck."""
+    path, task = _binding_path(omh_home, board, task_id, hermes_home), _read_hermes_task_snapshot(hermes_home, board, task_id) or {}
+    card, run = _read_json(path) or {}, task.get("current_run_id")
+    if (task_id != os.environ.get("HERMES_KANBAN_TASK") or not card.get("card") or card.get("card_read_asked") == run
+            or task["claimed_source_status"] == "review"):
+        return ""
+    log = ["git", "-C", str(task["workspace_path"]), "log", f"--since=@{int(task['first_started_at'])}"]
+    _, files = _git_read(Path(task["workspace_path"]), [*log, "--format=", "--name-only"])
+    if not dag_run.writes_code({"write_scope": list(filter(None, files.splitlines()))}):
+        return ""
+    _atomic_write_json(path, {**card, "card_read_asked": run})
+    return (f"The check of {task_id} passed. Before OMH closes it, somebody else reads the change: start one delegate_task helper with the goal "
+            f"`Review {task_id}: read {shlex.join([*log, '-p'])} against the card, change nothing, name each fault with its line`. Settle what it "
+            "finds, then call kanban_complete again. Without a helper that closes the card too, and OMH writes on it that nobody reviewed it.")
 
 
 def _card_create_directive(args: Mapping[str, Any], omh_home: str, hermes_home: str) -> dict[str, str] | None:

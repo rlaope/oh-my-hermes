@@ -57,6 +57,7 @@ from ..delegation_backend_mode import (
     PROFILE_ROUTES_BACKEND,
     STATUS_UNREADABLE,
     FAST_TIER_CATEGORIES,
+    OMH_BACKEND,
     option_chain,
     option_for,
     read_backend_mode,
@@ -934,6 +935,11 @@ OMH_DELEGATE_ROUTE_SCHEMA = {
         },
     },
 }
+
+
+def route_tool_needed() -> bool:
+    """Not where OMH is Hermes' delegation backend: Hermes then asks OMH for each route itself, and this tool sets none."""
+    return read_backend_mode(runtime_paths.plugin_home(hermes=True))["backend"] != OMH_BACKEND
 
 
 def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:

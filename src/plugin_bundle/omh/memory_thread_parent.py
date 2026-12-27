@@ -34,14 +34,14 @@ _DISCORD_SNOWFLAKE = re.compile(r"[1-9][0-9]{16,19}")
 _BUSY_TIMEOUT_SECONDS = 0.2
 
 
-def auto_thread_parent_channel(hermes_home: str | Path, session_id: str) -> str | None:
-    """Return an auto-created Discord thread's distinct parent, or None on doubt."""
+def session_origin(hermes_home: str | Path, session_id: object) -> dict[str, object]:
+    """Where a gateway session was opened, as Hermes stored it; empty on doubt."""
     if not isinstance(session_id, str) or not _SAFE_SESSION_ID.fullmatch(session_id):
-        return None
+        return {}
     try:
         path = Path(hermes_home) / "state.db"
         if not path.is_file():
-            return None
+            return {}
         if not all(path.with_name(path.name + suffix).is_file() for suffix in ("-wal", "-shm")):
             # A mode=ro WAL open can create missing sidecars. Do not use
             # immutable=1 on a live store, which would ignore committed WAL rows.
@@ -51,22 +51,21 @@ def auto_thread_parent_channel(hermes_home: str | Path, session_id: str) -> str 
             finally:
                 os.close(descriptor)
             if b"\x02" in header[18:20]:
-                return None
+                return {}
         connection = connect_readonly(path, timeout=_BUSY_TIMEOUT_SECONDS)
         try:
             row = connection.execute("SELECT origin_json FROM sessions WHERE id = ?", (session_id,)).fetchone()
         finally:
             connection.close()
-    except (sqlite3.Error, OSError, TypeError, ValueError):
-        return None
-    if row is None or not isinstance(row[0], str):
-        return None
-    try:
-        origin = json.loads(row[0])
-    except (ValueError, RecursionError):
-        return None
-    if not isinstance(origin, dict):
-        return None
+        origin = json.loads(row[0]) if row else {}
+    except (sqlite3.Error, OSError, TypeError, ValueError, RecursionError):
+        return {}
+    return origin if isinstance(origin, dict) else {}
+
+
+def auto_thread_parent_channel(hermes_home: str | Path, session_id: object) -> str | None:
+    """Return an auto-created Discord thread's distinct parent, or None on doubt."""
+    origin = session_origin(hermes_home, session_id)
     if origin.get("platform") != "discord" or origin.get("chat_type") != "thread":
         return None
     if origin.get("auto_thread_created") is not True:
