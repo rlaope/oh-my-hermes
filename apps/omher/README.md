@@ -131,7 +131,7 @@ Terminals stay this computer's own, apart from a terminal opened on that server 
 
 omher includes an opt-in Remote Web Mode (`apps/omher/remote/server.mjs` and `relay.mjs`) so you can reach your running
 omher instance from a phone or tablet browser and install it as a standalone `omher` PWA (over a tunnel such as
-Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
+Cloudflare Tunnel or Tailscale; the web server itself listens on this computer only).
 
 > **Without Cloudflare Access there is no sign-in.** With `OMHER_ACCESS=off`, which Tailscale needs today, the web server
 > gives the page and its token to everyone who can open the address. They can read the chats, talk to the bots and approve
