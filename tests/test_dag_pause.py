@@ -399,7 +399,7 @@ class ResumeTests(PauseTestCase):
             resumed = resume(home, self.t0 + 20)
             self.assertEqual(resumed["status"], "resumed", resumed)
             self.assertEqual((resumed["redo"], resumed["stopping"], resumed["was_paused"]), (["b", "c"], [], True))
-            # The partial report stays where it is: it is the stopped attempt's, and never the fresh one's.
+            # The partial report stays where it is until the fresh attempt goes out; then it gets the stopped one's number.
             self.assertEqual((partial.name, partial.read_text(encoding="utf-8")), ("b.md", "half of it"))
             ready = at(self.t0 + 21, action="ready", run=RUN)
             self.assertEqual(ready["state"], "running")
@@ -413,7 +413,8 @@ class ResumeTests(PauseTestCase):
             # The brief names the partial report by its file; the directory is spelled as the store resolved it (on
             # Windows a temp path can come back as its 8.3 short name), so only the name and the sentence are pinned.
             self.assertIn("Its partial report, if it wrote one, is at ", brief)
-            self.assertIn(f"{partial.name}: read it for what was done, not as a result.", brief)
+            self.assertIn("b.1.md: read it for what was done, not as a result.", brief)
+            self.assertEqual((partial.exists(), partial.with_name("b.1.md").read_text(encoding="utf-8")), (False, "half of it"))
             self.assertRegex(brief, r"write your report to \S+b\.2\.md:")
             self.assertIn("do not repeat a side effect", brief)
             record = record_of(home)

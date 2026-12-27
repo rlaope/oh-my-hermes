@@ -3778,8 +3778,10 @@ def read_hermes_native_subagents(
             delegation_state = stop["status"]
         elif ledger_entry.get("exit"):  # the call that waited for it returned
             delegation_state = "completed"
-        else:
+        elif "unsure" not in ledger_entry or delegated in _delegation_ledger.CHILD_FAILURE_STOPS:
             delegation_state = delegated
+        else:  # nobody knows whether that delegation is its present run
+            delegation_state = ""
         last_activity = max(
             child["started_at"],
             usage.get("last_seen") or 0.0,

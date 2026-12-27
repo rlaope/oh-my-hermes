@@ -2354,11 +2354,12 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                         self.assertEqual({row["task_id"]: row["state"] for row in payload["rows"]}[child], "running", scope)
 
     def test_a_child_continued_before_the_update_reads_running(self):
-        """Mutation: let the call before, which 7.0.0 kept on it, answer for it."""
+        """Mutations: let the call before, which 7.0.0 kept on it, answer for it; or once that call is no longer listed."""
         from _delegation_state import PARENT, continued_before_the_update, dispatched, homes, start
 
-        for first in ({"delegation_id": "deleg-1"}, {"exit": {"exit_reason": "completed"}}):
-            with self.subTest(first=first), homes() as home:
+        for first, listed in ((first, listed) for listed in (True, False)
+                              for first in ({"delegation_id": "deleg-1"}, {"exit": {"exit_reason": "completed"}})):
+            with self.subTest(first=first, listed=listed), homes() as home:
                 for column in ("input_tokens", "output_tokens", "cache_read_tokens", "actual_cost_usd", "estimated_cost_usd"):
                     home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")
                 home.session(PARENT, "main-model", started=NOW - 90)
@@ -2366,7 +2367,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                 start(home, "first", "sa-1", "Run the suite", now=NOW - 80)
                 start(home, "first", "sa-1", "Run the suite", turn="turn-9", now=NOW - 20)
                 dispatched(home, ["sa-1"], delegation_id="deleg-2", turn="turn-9", now=NOW - 20)
-                continued_before_the_update(home, **first)
+                continued_before_the_update(home, listed=listed, **first)
                 for delegation, state in (("deleg-1", "completed"), ("deleg-2", "running")):
                     home.execute("INSERT INTO async_delegations VALUES (?, ?, ?, ?, '{}')", (delegation, PARENT, state, NOW - 80))
                 home.usage("first", "m1", last_seen=NOW - 5)
