@@ -469,6 +469,20 @@ class AuthorizedSetTests(_Messenger):
                 self.assertFalse(self.alone(owner, f"model: x\n{config}\n"))
         self.assertFalse(self.alone(owner, '{"platforms": {"telegram": {"allow_from": ["7"]}}}', name="gateway.json"))
 
+    def test_a_webhook_that_is_on_lets_in_words_of_nobody_known(self) -> None:
+        owner, on = {"DISCORD_ALLOWED_USERS": DISCORD_OWNER}, '{"platforms": {"webhook": {"extra": {"port": 1}, "enabled": true}}}'
+        self.assertFalse(self.alone({**owner, "WEBHOOK_ENABLED": "true"}))
+        self.assertFalse(self.alone({**owner, "MSGRAPH_WEBHOOK_ENABLED": "1"}))
+        for config in ("platforms:\n  webhook:\n    extra:\n      port: 1\n\n    enabled: true", "platforms:\n  webhook: {port: 1, enabled: yes}", 'platforms: {"webhook": {enabled: on}}', "webhook:\n  enabled: true"):
+            with self.subTest(config=config):
+                self.assertFalse(self.alone(owner, f"model: x\n{config}\n"))
+        for text in (on, json.dumps(json.loads(on), indent=2)):
+            self.assertFalse(self.alone(owner, text, name="gateway.json"))
+        # Hermes writes tool lists under this name into every config.
+        for config in ("known_plugin_toolsets:\n  webhook:\n    - homeassistant\nmcp:\n  enabled: true", "platforms:\n  webhook:\n    enabled: false\n  slack:\n    enabled: true", "platforms: {webhook: {enabled: false}}"):
+            with self.subTest(config=config):
+                self.assertTrue(self.alone({**owner, "WEBHOOK_ENABLED": "false", "WEBHOOK_PORT": "1"}, f"model: x\n{config}\n"))
+
     def test_a_list_of_channels_lets_people_in_where_discord_lists_nobody(self) -> None:
         for name, env, config in (("nobody", {}, ""), ("an empty list", {"DISCORD_ALLOWED_USERS": ""}, ""), ("only for every platform", {"GATEWAY_ALLOWED_USERS": DISCORD_OWNER}, "")):
             with self.subTest(name=name):

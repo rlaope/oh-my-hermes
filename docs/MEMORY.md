@@ -239,17 +239,16 @@ write to the profile. OMH decides that by one rule:
   spelled in two ways is two.
 - **Any other way in has to be shut:** an allow-all flag, a DM or group policy, an
   allowed role, group or LINE room, a list in `config.yaml` or `gateway.json`,
-  allowed bots, A2A peers, a relay. Shut means empty, `false`, `none`, `disabled` or
+  allowed bots, A2A peers, a relay, a webhook that is on. Shut means empty, `false`, `none`, `disabled` or
   `pairing`; a policy of `allowlist` is not. A list of channels only narrows and does
   not count, with one exception: while `DISCORD_ALLOWED_USERS` is empty, Hermes'
   Discord adapter lets in whoever writes in a listed channel. Then
   `DISCORD_ALLOWED_CHANNELS`, and any `allowed_channels` in `config.yaml`, has to be
   empty too.
 
-Three things are not seen: a platform plugin of a third party that names its list
-differently; another profile that shares the board, since only the worker's profile is
-judged; and a webhook, which Hermes lets in without a person. A card filed from a
-webhook's turn may carry a stranger's words, and its worker reads the owner's memory.
+Two things are not seen: a platform plugin of a third party that names its list
+differently, and another profile that shares the board, since only the worker's profile
+is judged.
 The card names the session that filed it, and that session's `origin_json` names
 the channel. A Discord direct message is such a channel of its own, so what was said
 there reaches only the worker of a card filed there. A card from anywhere else adds

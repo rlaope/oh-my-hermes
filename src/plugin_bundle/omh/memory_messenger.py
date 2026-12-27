@@ -116,11 +116,13 @@ def _way_in(names: str) -> re.Pattern[str]:
 
 # What lets in people whose ids OMH does not count: any list in config.yaml, a policy, a role. The second also knows groups, bots, peers and a
 # relay: they say nothing about a DM, but may file a card. The names are those Hermes reads; a list of channels or rooms only narrows there,
-# except on Discord while DISCORD_ALLOWED_USERS is empty (`_is_allowed_user`): then whoever writes in such a channel is let in.
+# except on Discord while DISCORD_ALLOWED_USERS is empty (`_is_allowed_user`): then whoever writes in such a channel is let in. A webhook that
+# is on brings a stranger's words and no person; Hermes names one in every config's tool lists, so only its own block says so.
 _DM_WAY_IN = _way_in(r"(?<!group)(?<!group_)(?:allow_?from|allow_all_users|allowed_users|allowed_roles|dm_policy)")
 _ANY_WAY_IN = _way_in(r"allow_?from|allow_all(?:_users)?|allow_bots|allowed_(?:users|roles|groups)|(?<!matrix_)allowed_rooms|group_allowed(?:_chats)?"
-                      r"|(?:dm|group)_?policy|trusted_(?:peers|signers)|relay_url")
+                      r"|(?:dm|group)_?policy|trusted_(?:peers|signers)|relay_url|webhook_enabled")
 _CHANNEL_WAY_IN = _way_in("(?<!slack_)(?<!mattermost_)allowed_channels")
+_ENABLED, _WEBHOOK = _way_in("enabled"), re.compile(r"""(?m)(?:^([ \t]*)|[{,][ \t]*)["']?\w*webhook["']?[ \t]*:(.*(?:\n(?:\1[ \t]+.*|[ \t]*$))*)""")
 _QUOTED = re.compile(r"""(["'])((?:\\.|(?!\1).)*)\1\s*(?:#.*)?""")
 
 
@@ -339,8 +341,7 @@ class HermesAuthorization:
     def single_operator_profile(self) -> bool:
         """True when at most one person per platform can reach this profile, so that a card is the operator's own request.
 
-        Whoever is listed by id is counted, platform by platform. Any other way in (`_ANY_WAY_IN`) has to be shut, wherever Hermes reads it.
-        """
+        Whoever is listed by id is counted, platform by platform. Any other way in has to be shut, wherever Hermes reads it."""
         if self._home is None:
             return False
         dotenv = self._files.read(self._home / ".env", _parse_dotenv)
@@ -357,10 +358,9 @@ class HermesAuthorization:
                 ways.append(f"{name}: {json.dumps(value.strip())}")
         for folder in (self._home / "platforms" / "pairing", self._home / "pairing"):
             platforms.update(path.name.removesuffix("-approved.json") for path in folder.glob("*-approved.json"))
-        if (not listed or [] in listed) and _CHANNEL_WAY_IN.search("\n".join(ways)):
-            return False
-        return not _ANY_WAY_IN.search("\n".join(ways)) and all(
-            found.state == AUTH_CLOSED and len(found.people) <= 1 for found in map(self.authorized, platforms - {"gateway"}))
+        way_in = (_ANY_WAY_IN.search(text := "\n".join(ways)) or (not listed or [] in listed) and _CHANNEL_WAY_IN.search(text)
+                  or any(_ENABLED.search(block[2]) for block in _WEBHOOK.finditer(text)))
+        return not way_in and all(got.state == AUTH_CLOSED and len(got.people) <= 1 for got in map(self.authorized, platforms - {"gateway"}))
 
     def _people(self, platform: str, ids: set[str]) -> tuple[frozenset[str], ...]:
         """One alias set per person: WhatsApp's phone, LID and "+"/device spellings of one person merge."""
