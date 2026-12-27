@@ -58,7 +58,8 @@ def session_origin(hermes_home: str | Path, session_id: object) -> dict[str, obj
             row = dict(zip((column[0] for column in found.description), found.fetchone() or ()))
         finally:
             connection.close()
-        origin = json.loads(row.get("origin_json") or "{}")
+        stored = row.get("origin_json")
+        origin = {} if stored is None else json.loads(stored) if isinstance(stored, str) else None
     except (sqlite3.Error, OSError, TypeError, ValueError, RecursionError):
         return {}
     return {**origin, "source": row.get("source"), "created_source": row.get("created_source")} if row and isinstance(origin, dict) else {}
