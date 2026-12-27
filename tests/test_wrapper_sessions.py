@@ -2672,6 +2672,46 @@ class TwoCallersOneSessionTests(unittest.TestCase):
                 self._prepare(session_id, **named)
         self.assertEqual(self._stored(session_id, "session.json"), newest[0])
 
+    def test_a_refused_handoff_is_not_logged_and_its_retry_is_not_answered_with_the_old_one(self) -> None:
+        for executor in ("claude-code", "omx-runtime"):
+            with self.subTest(executor=executor):
+                self.message = f"risky refactor {executor}"
+                session_id = self._accepted(executor)
+                self._prepare(session_id)
+                path = self.paths.runtime_wrapper_sessions_dir / session_id / "session.json"
+                stored, events = path.read_text(encoding="utf-8"), self._events(session_id)
+                # Only the check right before the write sees this: the new record is built without the damaged entry.
+                path.write_text(json.dumps({**json.loads(stored), "applied_mutations": {"x": {}}}), encoding="utf-8")
+                for _ in range(2):
+                    with self.assertRaisesRegex(WrapperSessionError, "applied_mutations"):
+                        self._prepare(session_id, "add tests too")
+                self.assertEqual(self._events(session_id), events)
+                path.write_text(stored, encoding="utf-8")
+                revision = json.loads(stored)["record_revision"]
+                self.assertEqual(self._prepare(session_id, "add tests too")["session"]["record_revision"], revision + 1)
+
+    def test_a_refused_choice_of_owner_does_not_move_the_named_revision_on(self) -> None:
+        for executor in ("codex", "claude-code", "omx-runtime"):
+            with self.subTest(executor=executor):
+                self.message = f"risky refactor {executor}"
+                session = self._start()["session"]
+                session_id = str(session["session_id"])
+                refused: list[WrapperSessionError] = []
+
+                def update(*args, **kwargs):
+                    try:
+                        return guarded_record_update(*args, **kwargs)
+                    except WrapperSessionError as exc:
+                        refused.append(exc)
+                        record_plan_decision(self.paths, session_id, "accept")
+                        self._prepare(session_id, executor_target=executor)
+                        raise
+
+                with patch.object(sessions, "guarded_record_update", update):
+                    with self.assertRaises(StaleRecordMutation):
+                        self._prepare(session_id, executor_target=executor, expected_revision=session["record_revision"])
+                self.assertEqual(len(refused), 1)
+
     def test_one_message_prepared_at_once_is_answered_and_logged_once(self) -> None:
         for executor, log in (
             ("codex", "handoff_prepared"),
