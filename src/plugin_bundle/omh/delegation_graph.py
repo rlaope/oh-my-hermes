@@ -103,6 +103,7 @@ from .delegation_ledger import (
     title_from_goal,
     valid_observed_route,
     current_children,
+    cut_short,
     result_entries,
     with_unjoined_stop,
 )
@@ -785,6 +786,8 @@ def _child_state(
         status = _text(stop.get("status"), 40) or "unknown"
         duration = stop.get("duration_ms")
         elapsed = duration / 1000.0 if isinstance(duration, int) else max(0.0, float(stop["observed_at"]) - started)
+        if status == "completed" and (short := cut_short(child)):
+            return "failed", short, elapsed
         if status == "completed":
             # A completed child with no model call did no work: Hermes delivers a provider's error text as a normal
             # result (the native HUD rows' rule, `hermes_delegation`). Only a usage table that was read says "none".

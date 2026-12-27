@@ -2758,9 +2758,6 @@ def _service_tier_price_multiplier(service_tier: str) -> float:
 # transcript mtime, usage last_seen, session start or end), so the operator sees
 # what just completed — same shape as the todo panel's finished-plan linger.
 COMPLETED_LINGER_SECONDS = 15 * 60
-# The words Hermes ends a child or its delegation with, and OMH's `cancelled`.
-_FAILED_ENDS = frozenset({"failed", "error", "timeout", "stalled", "interrupted"})
-_OTHER_ENDS = frozenset({"completed", "cancelled"})
 # Children older than this are history, not HUD material, regardless of state.
 _SESSION_WINDOW_SECONDS = 6 * 3600
 _ACTION_LIMIT = 140
@@ -3779,8 +3776,8 @@ def read_hermes_native_subagents(
         ended_at = child.get("ended_at") or stop.get("observed_at")
         if _delegation_ledger.has_own_stop(ledger_entry):
             delegation_state = stop["status"]
-        elif ended := ledger_entry.get("exit"):  # the call that waited for it returned
-            delegation_state = ended.get("exit_reason") if ended.get("exit_reason") in _FAILED_ENDS else "completed"
+        elif ledger_entry.get("exit"):  # the call that waited for it returned
+            delegation_state = "completed"
         else:
             delegation_state = delegated
         last_activity = max(
@@ -3792,9 +3789,10 @@ def read_hermes_native_subagents(
         age = current - last_activity
         if age > COMPLETED_LINGER_SECONDS:
             continue
-        if delegation_state in _FAILED_ENDS:
+        failure_hint = _delegation_ledger.cut_short(ledger_entry)
+        if failure_hint or delegation_state in _delegation_ledger.CHILD_FAILURE_STOPS:
             row_state = "failed"
-        elif ended_at is not None or delegation_state in _OTHER_ENDS:
+        elif ended_at is not None or delegation_state in ("completed", "cancelled"):
             # Hermes ends a child with `agent_close` whether it succeeded or
             # not, so the end reason says nothing about failure; the no-usage
             # rule below still does.
@@ -3808,7 +3806,6 @@ def read_hermes_native_subagents(
         # live: HTTP 400 "model is not supported when using Codex with a
         # ChatGPT account" rendering as a ✓ done row). No usage means no
         # work happened: project the row as failed, never done.
-        failure_hint = "interrupted" if delegation_state == "interrupted" else ""
         if row_state == "done" and not usage:
             row_state = "failed"
             failure_hint = "no model usage observed"

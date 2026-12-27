@@ -124,7 +124,7 @@ import unicodedata
 
 from . import dag_core, dag_workspace
 from .awareness_delivery import LOCK_MECHANISM_NONE, _awareness_delivery_lock, _with_windows_retry
-from .delegation_ledger import exit_of, ledger_key
+from .delegation_ledger import child_exit, child_failure, cut_short, exit_of, ledger_key
 from .hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS, MIXTURE_CATEGORY_ALIASES
 from .iso_datetime import strict_fromisoformat
 from .omh_identities import IDENTITY_REFERENCE_RE, resolve_identity
@@ -247,8 +247,6 @@ PROMPT_MARKERS: Final = ("TASK", "DELIVERABLE", "SCOPE", "VERIFY", "STOP WHEN")
 # Baseline, review and verify nodes are serial by design, so they do not count toward the chain.
 SERIAL_GRAPH_NODES: Final = 5
 SERIAL_GRAPH_SHARE: Final = 0.8
-# Hermes' `subagent_stop` words that say the child did not finish (`delegation_graph._FAILED_STOPS` plus interrupted).
-CHILD_FAILURE_STOPS: Final = frozenset({"failed", "error", "timeout", "stalled", "interrupted"})
 # What every view says for a node accepted while its handoff could not be read where the child wrote it.
 HANDOFF_NOT_CHECKED: Final = "handoff not checked"
 EXTERNAL_OWNERS: Final = ("claude-code", "codex")
@@ -822,30 +820,6 @@ def contract_lines(node: Mapping[str, Any]) -> list[str]:
     if isinstance(stops, list) and stops:
         lines.append(STOP_PREFIX + "; ".join(str(item) for item in stops))
     return lines
-
-
-def child_exit(child: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """How Hermes said the node's child ended (`exit_reason`, `truncated`, `schema_valid`), or None when not known."""
-    if not isinstance(child, Mapping):
-        return None
-    value = child.get("exit")
-    return dict(value) if isinstance(value, Mapping) and value else None
-
-
-def child_failure(child: Mapping[str, Any] | None) -> str:
-    """The word Hermes ended this child with if it is a failure, else "". Its stop says so, or without one its exit."""
-    status = ((child or {}).get("stop") or {}).get("status", "not_running")
-    word = (child_exit(child) or {}).get("exit_reason") if status == "not_running" else status
-    return word if word in CHILD_FAILURE_STOPS else ""
-
-
-def ended_badly(child: Mapping[str, Any], verify: bool = False) -> bool:
-    """Whether `settle` refuses ``accepted`` for how this child ended, or as a ``verify`` child that ran no check."""
-    ended = child_exit(child) or {}
-    if verify and (tools := child_tools(child)) and not verify_ran(tools):
-        return True
-    return bool(child_failure(child)) or ended.get("truncated") is True or ended.get("exit_reason") == "max_iterations" \
-        or ended.get("schema_valid") is False
 
 
 def child_tools(child: Mapping[str, Any] | None) -> dict[str, int] | None:
@@ -1768,12 +1742,11 @@ def _runs(child: Mapping[str, Any]) -> bool:
     return not isinstance(child.get("stop"), Mapping) and child_exit(child) is None and not child.get("lost")
 
 
-def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]],
-                  verify: bool = False) -> Mapping[str, Any] | None:
+def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
     """The child that speaks for this attempt: one that still runs before one that ended, one nobody asked to stop
     before one asked, one Hermes still means to resume before others asked, and of those the newest. Of the ended
-    ones the last to end, for it left the report; a restart ended a lost one, unless a later process replaced it or
-    another one failed after it began. An end nobody saw (the answer to a stop, "not running") says only that it began before."""
+    ones the last to end, for it left the report; a restart ended a lost one last if none began after it, unless a later
+    process replaced it or another one failed after it began. An end nobody saw (the answer to a stop, "not running") says only that it began before."""
     out = _number(attempt.get("handed_out_at")) or 0.0
     # A short park can end within the normal binding slack: its old child must not take the fresh attempt.
     slack = 0.0 if attempt.get("resume_handle") else BIND_SLACK_SECONDS
@@ -1798,8 +1771,8 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
     def standing(child: Mapping[str, Any]) -> tuple[int, float]:
         if _runs(child):
             return (1 + ("waiting_resume" in child) if child.get("stop_asked_at") else 3), 0.0
-        if child.get("lost") and not any(
-                end(other) > end(child) and (ended_badly(other, verify) or other.get("host") != child.get("host")) for other in matched):
+        if child.get("lost") and child is matched[-1] and not any(
+                end(other) > end(child) and (cut_short(other) or other.get("host") != child.get("host")) for other in matched):
             return 0, float("inf")
         return 0, end(child)
 
@@ -1879,9 +1852,9 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
             info["state"] = CARRIED
         elif last.get("outcome") in OUTCOMES:
             info["state"] = str(last["outcome"])
-            info["child"] = attempt_child(last, bound.get(node_id, []), is_verification(node))
+            info["child"] = attempt_child(last, bound.get(node_id, []))
         else:
-            child = attempt_child(last, bound.get(node_id, []), is_verification(node))
+            child = attempt_child(last, bound.get(node_id, []))
             if child is not None and child.get("lost"):
                 child = None
                 info["lost"] = True
