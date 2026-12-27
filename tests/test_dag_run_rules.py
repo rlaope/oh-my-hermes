@@ -19,7 +19,7 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from _delegation_state import PARENT, homes, start, stop  # noqa: E402
+from _delegation_state import PARENT, dispatched, homes, start, stop  # noqa: E402
 from omh.plugin_bundle.omh import dag_run, desktop_runs  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import ledger_key, observe_delegate_call, read_ledger  # noqa: E402
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
@@ -943,6 +943,56 @@ class LiveChildTests(unittest.TestCase):
             self.assertEqual(states(call(action="status", run="feat"))["api"], "running")
             handoff(home, "feat", "api", "half of it")
             self.assertEqual(self._settle("accepted")["reason"], "child_running")
+
+
+class ContinuedHelperTests(unittest.TestCase):
+    """A helper the parent continues belongs to the call that continues it: that result says how it ended."""
+
+    def _run(self, home, mode: str, number: int, reason: str) -> None:
+        """One call that runs the helper, as Hermes fires its hooks: the start, the dispatch, the stop, the result."""
+        turn, moment = f"turn-{number}", time.time()
+        result = json.dumps({"results": [{"task_index": 0, "status": "completed", "exit_reason": reason,
+                                          "truncated": reason == "max_iterations", "subagent_id": "sa-a"}]})
+        start(home, "child-a", "sa-a", "Node api [dag:feat/api]", turn=turn, now=moment)
+        if mode == "background":
+            home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, result_json) "
+                         "VALUES (?, ?, 'completed', ?)", (f"deleg-{number}", PARENT, result))
+            dispatched(home, ["sa-a"], delegation_id=f"deleg-{number}", turn=turn, now=moment)
+        stop(home, "child-a", now=moment)
+        if mode == "sync":
+            observe_delegate_call({"tool_name": "delegate_task", "session_id": PARENT, "tool_call_id": f"call-{number}",
+                                   "turn_id": turn, "result": result, **home.hooks()}, now=moment)
+
+    def test_a_continued_helper_is_judged_by_how_its_last_run_ended(self) -> None:
+        """Mutation: keep the first call on the helper: the second result is not bound to it."""
+        spent, done = "max_iterations", "completed"
+        for mode in ("sync", "background"):
+            for first, second in ((spent, spent), (done, spent), (spent, done)):
+                with self.subTest(mode=mode, first=first, second=second), homes() as home:
+                    slots_table(home)
+                    home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+                    call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("ui", depends_on=("api",))])
+                    handoff(home, "feat", "api", "half of it")
+                    self._run(home, mode, 1, first)
+                    self._run(home, mode, 2, second)
+                    settled = call(action="settle", run="feat", node="api", outcome="accepted")
+                    self.assertEqual((settled["status"], settled.get("reason")),
+                                     ("refused", "child_budget_exhausted") if second == spent else ("ok", None), settled)
+
+
+    def test_a_helper_resumed_after_its_attempt_closed_never_answers_for_the_next_one(self) -> None:
+        """Mutation: bind a resumed helper to the attempt that is out now."""
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="feat", nodes=[node("api", scope=("a.py",))])
+            self._run(home, "sync", 1, "completed")
+            call(action="settle", run="feat", node="api", outcome="failed", provider_error=True)
+            self._run(home, "sync", 2, "max_iterations")
+            child, = read_ledger(home.omh, PARENT)["children"]
+            handoff(home, "feat", "api", "done by the parent")
+            accepted = call(action="settle", run="feat", node="api", outcome="accepted")
+        self.assertEqual(child["dag"]["attempt"], 1)
+        self.assertEqual(accepted["status"], "ok", accepted)
 
 
 class ProviderErrorTests(unittest.TestCase):

@@ -2228,6 +2228,40 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                         (lane,) = (node for node in graph["nodes"] if node["kind"] != "root")
                         self.assertEqual(lane["state"], state)
 
+    def test_a_continued_child_reads_running_whoever_was_compacted_before(self):
+        """Mutation: let the first delegation, its stop, or the ledger of the parent's first segment answer for it."""
+        from _delegation_state import PARENT, dispatched, homes, start, stop
+
+        for compacted in ("", "child", "parent", "parent before the stop"):
+            for ended, state in (("error", "failed"), ("completed", "completed")):
+                with self.subTest(compacted=compacted, first=state), homes() as home:
+                    for column in ("input_tokens", "output_tokens", "cache_read_tokens", "actual_cost_usd",
+                                   "estimated_cost_usd"):
+                        home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")
+                    parent, child = PARENT, "first"
+                    home.session(PARENT, "main-model", started=NOW - 90)
+                    home.session(child, "m1", parent=PARENT, started=NOW - 80)
+                    start(home, child, "sa-1", "Run the suite", now=NOW - 80)
+                    dispatched(home, ["sa-1"], now=NOW - 80)
+                    if compacted == "child":
+                        child = "second"
+                        home.rotate("first", child, at=NOW - 60)
+                    if compacted == "parent before the stop":
+                        parent = "20261020_160000_later"
+                        home.rotate(PARENT, parent, at=NOW - 60)
+                    stop(home, child, ended, parent=parent, now=NOW - 40)
+                    if compacted == "parent":
+                        parent = "20261020_160000_later"
+                        home.rotate(PARENT, parent, at=NOW - 30)
+                    start(home, child, "sa-1", "Run the suite", parent=parent, turn="turn-9", now=NOW - 20)
+                    dispatched(home, ["sa-1"], delegation_id="deleg-2", session=parent, turn="turn-9", now=NOW - 20)
+                    for delegation, now_in in (("deleg-1", state), ("deleg-2", "running")):
+                        home.execute("INSERT INTO async_delegations VALUES (?, ?, ?, ?, '{}')",
+                                     (delegation, PARENT, now_in, NOW - 80))
+                    home.usage(child, "m1", last_seen=NOW - 5)
+                    payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=parent)
+                    self.assertEqual({row["task_id"]: row["state"] for row in payload["rows"]}[child], "running")
+
     def test_an_ended_child_reads_done_inside_the_recent_window_with_elapsed_to_its_end(self):
         # The live row: started 1791946029.16, ended 1791946032.19 with
         # `agent_close`, and drawn running in the HUD's agent panel for the

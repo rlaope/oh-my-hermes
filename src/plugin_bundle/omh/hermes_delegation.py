@@ -3644,7 +3644,9 @@ def _ledger_children(omh_home: str | Path | None, parents: set[str]) -> Any:
     """
     home = Path(omh_home).expanduser() if omh_home is not None else None
     ledgers = [_delegation_ledger.read_ledger(home, parent) or {} for parent in parents] if home else []
-    children = {child["child_session_id"]: child for ledger in ledgers for child in ledger.get("children", [])}
+    listed = [child for ledger in ledgers for child in ledger.get("children", [])]
+    # A child continued after its parent was compacted is in both segments' ledgers: its later start speaks.
+    children = {child["child_session_id"]: child for child in sorted(listed, key=lambda child: child["started_at"])}
     stops = [stop for ledger in ledgers for stop in ledger.get("unjoined_stops", [])]
     return lambda session: _delegation_ledger.with_unjoined_stop(
         children.get(session, {"child_session_id": session}), stops

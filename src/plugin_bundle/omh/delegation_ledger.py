@@ -23,12 +23,11 @@ writes what they say, metadata only, into one record per conversation
   its own parent is told, in the process it ran in, that it is not running.
 * `subagent_stop`: the child's own status and duration.
 
-A second `subagent_start` naming a child already held, with the same session,
-is Hermes continuing that child (`delegation.auto_resume` after a usage limit
-or a restart, or the parent's `delegate_task(action='continue')`): its earlier
-stop is dropped, ``resumed_at`` and ``resumes`` are kept, and a dag-ulw
-child's process is the one it resumed in, so the resumed run's own stop is
-the one that counts.
+A second `subagent_start` naming a child already held, in the same
+conversation, is Hermes continuing that child (`delegation.auto_resume` after a
+usage limit or a restart, or the parent's `delegate_task(action='continue')`).
+The child belongs to that call from then on: it starts anew, with
+``resumed_at`` and ``resumes``, and the new call's result and stop count.
 
 Each top-level child (one whose parent is the session's own agent, not
 another child) is also counted in memory per conversation, whether or not its
@@ -806,22 +805,18 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
         _remember(_child_categories, child, bound_category, CATEGORY_CACHE_LIMIT)
 
     def add(record: dict[str, Any]) -> bool:
-        for item in record["children"]:
+        for index, item in enumerate(record["children"]):
             if item["subagent_id"] != subagent_id:
                 continue
-            if item["child_session_id"] != child:
+            if child != item["child_session_id"] and child not in _kanban_board_reader.conversation_session_ids(
+                    hermes_home, item["child_session_id"]):
                 return False
-            # Hermes continued this child on its own conversation (`delegation.auto_resume`, or the parent's
-            # `delegate_task(action='continue')`): the same subagent id and session start again. The earlier
-            # stop (a usage limit, a restart) no longer describes it, and it now runs in this process.
-            for ended in ("stop", "stop_asked_at", "exit"):
-                item.pop(ended, None)
-            item["resumed_at"] = moment
-            item["resumes"] = min(int(item.get("resumes", 0)) + 1, RESUME_LIMIT)
-            if "host" in entry:
-                item["host"] = entry["host"]
-            else:
-                item.pop("host", None)
+            # Hermes continued this child on its own conversation, in its newest segment (`delegation.auto_resume`, or
+            # the parent's `delegate_task(action='continue')`). It belongs to that call now: only what it was asked for
+            # and the route it runs on stay, no end, call, delegation, turn, start or process of its earlier run.
+            kept = {key: item[key] for key in ("route", "observed_route", "review", "dag") if key in item}
+            record["children"][index] = {**entry, **kept, "resumed_at": moment,
+                                         "resumes": min(int(item.get("resumes", 0)) + 1, RESUME_LIMIT)}
             return True
         record["children"].append(entry)
         return True
@@ -1000,13 +995,13 @@ def with_unjoined_stop(
     since then is named by its continuation. ``stops`` are the
     ``unjoined_stops`` of every segment of the conversation; the delegation
     graph and `omh_dag` read a child's stop through this one rule. A child
-    Hermes resumed (``resumed_at``) takes only a stop observed since then.
+    takes only a stop observed since it started, or since Hermes resumed it.
     """
     if has_own_stop(child):
         return child
     names = {child["child_session_id"], *later}
     # A resumed child is answered only by a stop of the run that resumed it, not one an earlier run left behind.
-    since = _number(child.get("resumed_at"))
+    since = _number(child.get("resumed_at") or child.get("started_at"))
     found = [stop for stop in stops if stop["child_session_id"] in names
              and (since is None or (_number(stop.get("observed_at")) or 0.0) >= since)]
     if not found:

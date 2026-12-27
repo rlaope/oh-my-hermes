@@ -130,9 +130,50 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual(len(waiting), 1)
         self.assertNotIn("stop", waiting[0])
         self.assertEqual((waiting[0]["resumed_at"], waiting[0]["resumes"], waiting[0]["started_at"]),
-                         (NOW + 3600, 1, NOW))
+                         (NOW + 3600, 1, NOW + 3600))
         self.assertEqual(record["children"][0]["stop"]["status"], "completed")
         self.assertEqual(record["unjoined_stops"], [])
+
+    def test_a_continued_child_belongs_to_its_new_call_and_its_sibling_keeps_the_first(self) -> None:
+        """Mutation: keep the first call on the continued child: the second call's result finds no child to bind."""
+        for turn, delegation in (("turn-9", "deleg-2"), ("", "")):  # a continue, or Hermes' own resume: no call comes
+            with self.subTest(turn=turn), homes() as home:
+                for index in range(2):
+                    start(home, f"child-{index}", f"sa-{index}", GOALS[index], now=NOW + index)
+                dispatched(home, ["sa-0", "sa-1"], now=NOW + 2)
+                stop(home, "child-0", "error", now=NOW + 50)
+                start(home, "child-0", "sa-0", GOALS[0], turn=turn, now=NOW + 60)
+                if delegation:
+                    dispatched(home, ["sa-0"], delegation_id=delegation, turn=turn, now=NOW + 60)
+                continued, sibling = read_ledger(home.omh, PARENT)["children"]
+                self.assertEqual([continued.get(key) for key in ("call_id", "delegation_id", "task_index", "started_at")],
+                                 ["call-deleg-2", "deleg-2", 0, NOW + 60] if delegation else [None, None, None, NOW + 60])
+                self.assertEqual(continued["parent_turn_id"], turn)
+                self.assertEqual([sibling[key] for key in ("call_id", "delegation_id", "task_index", "started_at")],
+                                 ["call-deleg-1", "deleg-1", 1, NOW + 1])
+
+    def test_a_continued_child_keeps_its_route_and_what_it_was_asked_for(self) -> None:
+        """Mutation: take the route prepared since, or the goal the resume names: Hermes runs it on its own route."""
+        with homes() as home:
+            route(home, "quick", GPT, "low", written_at=NOW - 1)
+            start(home, "child-0", "sa-0", REVIEW, now=NOW)
+            route(home, "ultrabrain", OPUS, "high", written_at=NOW + 50)
+            start(home, "child-0", "sa-0", "go on", now=NOW + 60)
+            child, = read_ledger(home.omh, PARENT)["children"]
+        self.assertEqual((child["route"]["category"], child["review"]), ("quick", True))
+
+    def test_a_child_continued_in_its_newest_segment_is_the_same_child(self) -> None:
+        """Mutation: compare the first session id alone: the continued run is not recorded, its first end stays."""
+        with homes() as home:
+            home.session("child-0", GPT, parent=PARENT)
+            start(home, "child-0", "sa-0", "goal", now=NOW)
+            home.rotate("child-0", "child-0-later", at=NOW + 10)
+            stop(home, "child-0-later", "error", now=NOW + 20)
+            self.assertTrue(start(home, "child-0-later", "sa-0", "goal", now=NOW + 60))
+            child, = read_ledger(home.omh, PARENT)["children"]
+            stops = read_ledger(home.omh, PARENT)["unjoined_stops"]
+        self.assertEqual((child["child_session_id"], child["resumes"]), ("child-0-later", 1))
+        self.assertNotIn("stop", with_unjoined_stop(child, stops))
 
     def test_a_repeated_start_under_another_session_is_still_refused(self) -> None:
         """Mutation: take any repeated subagent id as a resume."""
