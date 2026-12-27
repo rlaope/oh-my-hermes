@@ -11034,6 +11034,7 @@ class SecurePromptsAreRule121(unittest.TestCase):
             "The bridge takes `secure.hold` from a connection with the watcher's own mark only",
             "refuses `secure.ready` and `secure.respond` on any way but `tailscale`",
             "Closing the sheet answers nothing",
+            "a notice says only that the bot waits for one",
             "A bot of another computer (rule 13) gets no card here",
             "never words a model wrote",
             "A chat has at most 8 prompts open at once (`SECURE_MAX`), and a bot at most 32 over its chats other than the main one (`SECURE_BOT_MAX`)",
