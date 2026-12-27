@@ -1745,7 +1745,7 @@ def _runs(child: Mapping[str, Any]) -> bool:
 def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]], verify: bool = False) -> Mapping[str, Any] | None:
     """The child that speaks for this attempt: one that still runs before one that ended, one nobody asked to stop
     before one asked, one Hermes still means to resume before others asked, and of those the newest. Of the ended
-    ones the last to end, for it left the report; a restart ended a lost one last if none began after it, unless a later
+    ones the last to end, for it left the report, unless something speaks against the newest; a restart ended a lost one last if none began after it, unless a later
     process replaced it or another one failed after it began. An end nobody saw (the answer to a stop, "not running") says only that it began before."""
     out = _number(attempt.get("handed_out_at")) or 0.0
     # A short park can end within the normal binding slack: its old child must not take the fresh attempt.
@@ -1758,15 +1758,12 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
                and (number := (child.get("dag") or {}).get("attempt")) in (None, attempt.get("n"))
                and (number and not child.get("lost") or (_number(child.get("started_at")) or 0.0) >= out - slack)]
 
-    def told_at(child: Mapping[str, Any]) -> float:
-        stop = child.get("stop") or {}
-        seen = stop.get("observed_at") if stop.get("status") != "not_running" else None
-        return (_number(seen) or _number(child.get("exit_observed_at"))
-                or _number(child.get("resumed_at")) or _number(child.get("started_at")) or 0.0)
-
     def end(child: Mapping[str, Any]) -> float:
-        began, told = _number(child.get("resumed_at")) or _number(child.get("started_at")) or 0.0, told_at(child)
-        ran = _number((child.get("stop") or {}).get("duration_ms"))  # Hermes tells the ends of a batch together, when its slowest is done
+        stop = child.get("stop") or {}
+        began = _number(child.get("resumed_at")) or _number(child.get("started_at")) or 0.0
+        seen = stop.get("observed_at") if stop.get("status") != "not_running" else None
+        told = _number(seen) or _number(child.get("exit_observed_at")) or began
+        ran = _number(stop.get("duration_ms"))  # Hermes tells the ends of a batch together, when its slowest is done
         if ran == 0:  # Hermes' filler for a run it cut off or that raised: when is not known, so the newest start decides
             return told if child is matched[-1] else began
         return told if ran is None else min(told, began + ran / 1000.0)
@@ -1782,11 +1779,11 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
     chosen = max(reversed(matched), key=standing, default=None)
     if not chosen or _runs(chosen):
         return chosen
-    # Hermes may hold a helper back before it runs, so `end` can be too early. What speaks against the newest one stands
-    # until another is known to have ended after it, and to have used tools where the step is a check.
+    # `end` is a guess: Hermes may hold a helper back before it runs, or tell of it late. So what speaks against the newest
+    # one always stands, and a check step's other helper counts only when it is known to have used tools.
     newest = matched[-1]
     used = child_tools(newest) if verify else None
-    if (cut_short(newest) or used and not verify_ran(used)) and told_at(newest) > end(chosen) or verify and child_tools(chosen) is None:
+    if cut_short(newest) or used and not verify_ran(used) or verify and child_tools(chosen) is None:
         return newest
     return chosen
 

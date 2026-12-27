@@ -6292,6 +6292,21 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
         self.assertEqual(self.spawned, [])
         self.assertEqual(self._row(summary)["status"], "repair_in_flight")
 
+    def test_a_released_version_that_joins_after_a_failed_check_gets_the_repairs_alone(self) -> None:
+        """Mutation: tell the failure before the lock in the new run folder is held: both spend the same repair."""
+        self._prepare(f'{verification_python()} -c "raise SystemExit(1)"', max_repair_attempts=1)
+        lock = self.paths.runtime_runs_dir / str(self._row(self.contract)["run_ref"]) / "repair_loop"
+        other = file_lock(lock, private=True)
+
+        def joins() -> None:
+            self.on_check = None
+            other.__enter__()
+            self.addCleanup(other.__exit__, None, None, None)
+
+        self.on_check = joins
+        self._dispatch(only_units=["a"])
+        self.assertEqual(self.spawned, ["a"])
+
     def test_a_refused_start_leaves_a_valid_runtime(self) -> None:
         for budget in (0, 1):
             for verified in (False, True):
