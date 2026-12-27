@@ -226,9 +226,19 @@ export function Setup({ be, config, code: opened, onDone, onForget, onCancel }: 
         )}
 
         {code && (
-          <section className="notice" aria-label={t("code.title", { name: code.link.label })}>
-            <div className="title">{t("code.title", { name: code.link.label })}</div>
-            <div className="fp-label">{`${code.link.user}@${code.link.host}:${code.link.port}`}</div>
+          <section className="notice" aria-label={t("code.title", { name: code.link.host })}>
+            <div className="title">{t("code.title", { name: code.link.host })}</div>
+            {/* one line each: whoever made the code picked the name and the user, and `me@studio.local` is a valid user */}
+            <dl className="said">
+              <dt>{t("field.host")}</dt>
+              <dd>{code.link.host}</dd>
+              <dt>{t("field.port")}</dt>
+              <dd>{code.link.port}</dd>
+              <dt>{t("field.user")}</dt>
+              <dd>{code.link.user}</dd>
+              <dt>{t("field.name")}</dt>
+              <dd>{code.link.label}</dd>
+            </dl>
             {code.fingerprints.map((fp) => (
               <div className="fp" key={fp}>
                 {fp}

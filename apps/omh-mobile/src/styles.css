@@ -472,6 +472,20 @@ p {
 .fp.new {
   color: var(--danger);
 }
+.said {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 8px 0 12px;
+  font-size: 14px;
+}
+.said dt {
+  color: var(--muted);
+}
+.said dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .fp-label {
   margin-top: 12px;
   margin-bottom: 2px;
