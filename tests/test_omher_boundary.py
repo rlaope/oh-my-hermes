@@ -10976,11 +10976,11 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         doc = DOC.read_text(encoding="utf-8")
         for pin in ("126. Settings › Connections › model keys saves, replaces and removes the key",
                     "none forwards a method or a parameter the page names, and none starts a bot",
-                    "never a key, a path or a sign-in inside an address", "it is never sent again by itself, also not when no answer came",
+                    "never a key, a path or a sign-in inside an address", "one such change at a time, together with rule 41's runs", "it is never sent again by itself, also not when no answer came",
                     "A saved key is never shown, not even in part", "omher tries no key with a provider, but Hermes itself asks",
                     "as a warning when it is not the provider's own or cannot be told",
                     "the bridge reads the settings again and refuses when they differ",
-                    "no key is saved and the page names the place", "A key is said to be replaced only when no other one for the provider stays",
+                    "no key is saved, and the page names the place and Hermes' own command", "A key is said to be replaced only when no other one for the provider stays",
                     "never that nothing changed", "one with a terminal can read the key, which the page says too"):
             self.assertIn(pin, doc)
         tree = ast.parse(BRIDGE.read_text(encoding="utf-8"))
@@ -10998,6 +10998,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertLess(change.index("p.get('seen')"), change.index("_login_rpc"))
         self.assertLess(change.index("row['unclear']"), change.index("_login_rpc"))
         self.assertEqual(change.count("_login_rpc"), 1)
+        self.assertEqual(change.count("self._change_once(conn, change)"), 1)
         ops = {"keys.models", "keys.model_set", "keys.model_remove"}
         sets = {getattr(n.targets[0], "id", ""): n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)}
         self.assertFalse(ops & set(ast.literal_eval(sets["PHONE_OPS"].args[0])))

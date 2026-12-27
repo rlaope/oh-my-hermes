@@ -120,10 +120,12 @@ test("every other address is named before Save, and a use that cannot be told st
   await mock("mock.vault", { bot, set: { fail: {}, keys: [{ ...DEEPSEEK, unclear: "mcp_servers.x.env" }] } });
   await page.getByTestId("vl-again").click();
   await expect(page.getByTestId("kv-where")).toContainText("“mcp_servers.x.env” in the settings of Kami uses this key too");
+  await expect(page.getByTestId("kv-way")).toContainText(`hermes -p ${bot} auth add deepseek --type api-key Remove the saved key here first`);
   await page.getByTestId("kv-key").fill(KEY);
   await expect(page.getByTestId("kv-save")).toBeDisabled();
   await page.getByTestId("kv-key").press("Enter");
   expect(await asked("keys.model_set")).toHaveLength(2);
+  await expect(page.getByTestId("kv-about")).toContainText("auth.json");
 });
 
 test("a key that a save leaves in use is named before and after, and nothing is called replaced", async ({ page }) => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { KeyProvider } from "../../lib/protocol";
-import { goesText, hasKey, keyFailed, keyFits, plainWay, seenOf, siteText, staysText, whereText } from "./keys";
+import { goesText, hasKey, keyFailed, keyFits, plainWay, seenOf, siteText, staysText, wayText, whereText } from "./keys";
 
 const row = (x: Partial<KeyProvider>): KeyProvider => ({ id: "p", name: "Prov", saved: false, store: false, others: [], pointed: [], locked: false, shared: [], address: "default", sites: [{ origin: "https://a.example", host: "a.example" }], also: [], unclear: "", ...x });
 
@@ -26,6 +26,12 @@ describe("model keys", () => {
     expect(seenOf(row({ also }))).toEqual(["default", "https://a.example", "https://b.example", "http://127.0.0.1:9"]);
     expect(plainWay(row({ unclear: "terminal.env_passthrough" }))).toBe(false);
     expect(goesText(row({ unclear: "terminal.env_passthrough" }), "Kami")).toMatch(/“terminal\.env_passthrough” in the settings of Kami.*saves no key here/s);
+  });
+  it("says how to go on when no key is saved here, and that a saved one would stay in use", () => {
+    const unclear = "mcp_servers.x.env";
+    expect(wayText(row({ saved: true }), "kami")).toBe("");
+    expect(wayText(row({ unclear }), "kami")).toMatch(/:\nhermes -p kami auth add p --type api-key$/);
+    for (const has of [{ saved: true }, { store: true }]) expect(wayText(row({ unclear, ...has }), "kami")).toMatch(/--type api-key\nRemove the saved key here first/);
   });
   it("names the keys a save leaves in place", () => {
     expect(staysText(row({ saved: true }), "Kami")).toBe("");

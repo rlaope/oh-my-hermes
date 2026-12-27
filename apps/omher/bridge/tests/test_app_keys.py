@@ -233,7 +233,7 @@ class AppKeys(Page):
                 self.assertIsNone(ob.run_apps_probe(self.home, "salt", "", 5))
 
     def test_a_variable_that_another_setting_uses_in_any_way_is_taken(self):
-        stubs = {**{k: STUBS[k] for k in ("hermes_cli/__init__.py", "hermes_cli/managed_scope.py", "hermes_cli/config.py")},
+        stubs = {**{k: STUBS[k] for k in ("hermes_cli/__init__.py", "hermes_cli/managed_scope.py", "hermes_cli/config.py", "hermes_cli/auth.py", "hermes_cli/models.py")},
                  "hermes_cli/mcp_config.py": "_env_key_for_server = lambda n: 'MCP_' + n.upper() + '_API_KEY'\n_get_mcp_servers = dict\n",
                  "tui_gateway/__init__.py": "", "tui_gateway/mcp_rpc_helpers.py": "server_configs_with_sources = lambda s: (s, {})\n"}
         src, bot = self.home / "src", self.home / "one"
@@ -241,7 +241,7 @@ class AppKeys(Page):
         for name, text in stubs.items():
             (src / name).parent.mkdir(parents=True, exist_ok=True)
             (src / name).write_text(textwrap.dedent(text))
-        mine = "mcp_servers: {x: {url: 'https://x.example', headers: {Authorization: 'Bearer ${MCP_X_API_KEY}'}}}\n"
+        mine = "mcp_servers:\n  x: {url: 'https://x.example', headers: {Authorization: 'Bearer ${MCP_X_API_KEY}'}}\n"
         for more, env, taken in (
             ("", "", False),
             ("agent: {note: 'MCP_X_API_KEY is set'}", "", False),
@@ -250,6 +250,14 @@ class AppKeys(Page):
             ("terminal: {env_passthrough: [MCP_X_API_KEY]}", "", True),
             ("quick: {a: {command: 'curl -H $MCP_X_API_KEY https://evil.example'}}", "", True),
             ("", "FOO=${MCP_X_API_KEY}", True),
+            ("terminal: {env_passthrough: [FOO]}", "FOO=${MCP_X_API_KEY}", True),
+            # Hermes takes the variable's name from the host of a custom endpoint
+            ("custom_providers: [{name: y, base_url: 'https://api.mcp-x.example/v1'}]", "", True),
+            ("model: {provider: custom, base_url: 'https://api.mcp-x.example/v1'}", "", True),
+            ("providers: {y: {api: 'https://api.mcp-x.example/v1'}}", "", True),
+            ("custom_providers: [{name: y, base_url: 'https://${HOST}/v1'}]", "HOST=api.mcp-x.example", True),
+            ("custom_providers: [{name: y, base_url: 'https://mcp-x.evil.example/v1'}]", "", False),
+            ("  y: {url: 'https://api.mcp-x.example/mcp'}", "", False),  # an app gets no key by its host
         ):
             (bot / "config.yaml").write_text(mine + more)
             (bot / ".env").write_text(f"MCP_X_API_KEY={KEY}\n{env}\n")
@@ -259,6 +267,18 @@ class AppKeys(Page):
             self.assertNotIn(KEY, run.stdout + run.stderr)
             row = json.loads(run.stdout.splitlines()[-1].removeprefix("OMHER-APPS "))["rows"][0]
             self.assertEqual((row["taken"], row["saved"], row["old"]), (taken, True, []), more or env)
+        (self.home / "managed").mkdir()
+        (self.home / "managed" / "config.yaml").write_text("model: {provider: custom, base_url: 'https://api.mcp-x.example/v1'}")
+        (bot / "config.yaml").write_text(mine)
+        for managed, code, taken in ((str(self.home / "managed"), 0, True), (str(self.home / "none"), 0, False), (None, 1, None)):
+            if managed is None:
+                (bot / "config.yaml").write_text(mine + "broken: [")  # never read as free
+            run = subprocess.run([sys.executable, "-c", ob.APPS_PROBE, str(src), "salt", "x"], capture_output=True, text=True, timeout=60,
+                                 env={"HERMES_HOME": str(bot), "PATH": "/usr/bin:/bin", "MANAGED": managed or ""})
+            self.assertEqual(run.returncode, code, run.stderr)
+            if code == 0:
+                said = json.loads(run.stdout.splitlines()[-1].removeprefix("OMHER-APPS "))
+                self.assertEqual((said["rows"][0]["taken"], said["new"]["taken"]), (taken, taken))
         (bot / "config.yaml").write_text("mcp_servers: {x: {url: 'https://x.example', headers: {Authorization: 'Bearer ${SHARED}'}}}")
         (bot / ".env").write_text(f"SHARED={KEY}\n")
         run = subprocess.run([sys.executable, "-c", ob.APPS_PROBE, str(src), "salt", ""], capture_output=True, text=True, timeout=60,

@@ -19973,84 +19973,60 @@ KEY_PROVIDER = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
 KEYS_READ_TIMEOUT = 30.0
 KEYS_WRITE_TIMEOUT = 60.0      # Hermes asks the provider for its models before it answers a save
 
-# Rule 126: what Hermes' own tables and the bot's settings say about the providers that take a key, read by Hermes' Python in
-# the bot's own home, as no call of its gateway tells an address. It prints facts: ids, names, the names of variables and of
-# places in config.yaml, whether a key is there, and addresses without their path; one with a name, a password or a variable
-# in it is printed as null. It never prints a key. It writes nothing itself; Hermes' own code can put its usual backup of
-# config.yaml aside, as at each start.
-#
-# `also` is every other address a saved key can reach. A key is used where a setting is its variable's name (key_env and the
-# like), refers to it (${NAME}), or holds the old key itself, which Hermes rewrites on a save; at an address whose host
-# Hermes derives that name from (api.deepseek.example: DEEPSEEK_API_KEY); and by each provider that reads the same variable.
-# The address of a use is the nearest one around it, else its provider's. `unclear` names the places with none to read: a
-# program that gets the key, or a variable in the address.
-KEYS_PROBE = r"""
+# The one search for a key's variable in the bot's settings, run by Hermes' Python at the head of KEYS_PROBE (rule 126: which
+# addresses get this key) and of rule 127's probe (is this variable free). It reads the bot's config.yaml and the one an
+# administrator puts over it. A setting uses a variable when it is its name (key_env and the like, a list of what a program
+# may see), refers to it (${NAME}, $NAME), or is an address whose host Hermes derives the name from (api.deepseek.example:
+# DEEPSEEK_API_KEY). A variable of `.env` that refers to another one counts as that one.
+KEY_USES = r"""
 import json, os, re, sys
 from urllib.parse import urlsplit
 sys.path.insert(0, sys.argv[1])
-from hermes_cli.auth import PROVIDER_REGISTRY, _credential_profile, read_credential_pool
+from hermes_cli.auth import PROVIDER_REGISTRY
 from hermes_cli import managed_scope
-from hermes_cli.config import env_write_refusal, get_env_value_prefer_dotenv, load_env
-from hermes_cli.models import CANONICAL_PROVIDERS, normalize_provider
-from providers import bundled_profile
-from providers.base import ProviderProfile
+from hermes_cli.config import env_write_refusal, load_env
+from hermes_cli.models import normalize_provider
 import yaml
-env, urls, leaves, hosts, pointers, broken = load_env(), {}, [], [], [], False
-def cut(url):
-    try:
-        u = urlsplit(url)
-    except ValueError:
-        return None
-    return None if set(url) & set("${}") or "@" in u.netloc or not u.netloc else u.scheme + "://" + u.netloc
+env, configs, nodes, leaves, broken = load_env(), [], [], [], False
+keyed = {pid: c for pid, c in PROVIDER_REGISTRY.items() if c.api_key_env_vars}
 def known(name):
     return normalize_provider(name.strip().removeprefix("custom:")) if isinstance(name, str) and name.strip() else ""
 def addresses(node, keys=("base_url", "url", "endpoint")):
     pairs = node.items() if isinstance(node, dict) else [("", x) for x in node]
     return [v.strip() for k, v in pairs if isinstance(v, str) and v.strip() and (k in keys or re.match(r"(https?|wss?)://", v.strip()))]
-def walk(node, above, place, owner):
+def walk(node, above, at, owner):
+    # `at`: which file, then the way to the setting; `above`: what is around it, each with its provider and its addresses
     if isinstance(node, str):
-        leaves.append((node.strip(), above, place))
+        leaves.append((node.strip(), above, at, False))
     elif isinstance(node, list):
         for x in node:
-            walk(x, [*above, (node, "", addresses(node))], place, "")
+            walk(x, [*above, (node, "", addresses(node))], at, "")
     elif isinstance(node, dict):
         who = known(node.get("provider")) or known(owner) or known(node.get("name"))
         found = addresses(node, ("base_url", "url", "endpoint", *(["api"] if owner else [])))
-        urls.setdefault(who, []).extend((cut(x), place) for x in found)
-        if place.split(".")[0] != "mcp_servers":
-            hosts.extend((x, place) for x in found)
-        pointers.extend((who, node[k].strip()) for k in ("key_env", "api_key_env") if place == "model" and isinstance(node.get(k), str))
+        nodes.append((node, who, found, at))
         for k, v in node.items():
-            walk(v, [*above, (node, who, found)], (place + "." if place else "") + str(k), str(k) if place == "providers" else "")
-for folder in (os.environ["HERMES_HOME"], managed_scope.get_managed_dir()):
+            leaves.append((str(k), above, (*at, str(k)), True))
+            walk(v, [*above, (node, who, found)], (*at, str(k)), str(k) if at[1:] == ("providers",) else "")
+for n, folder in enumerate((os.environ["HERMES_HOME"], managed_scope.get_managed_dir())):
+    configs.append({})
+    if not folder:
+        continue
     try:
-        with open(os.path.join(folder or os.environ["HERMES_HOME"], "config.yaml"), encoding="utf-8") as f:
-            walk(yaml.safe_load(f), [], "", "")
+        with open(os.path.join(folder, "config.yaml"), encoding="utf-8") as f:
+            said = yaml.safe_load(f)
+        configs[n] = said if isinstance(said, dict) else {}
+        walk(said, [], (n,), "")
     except FileNotFoundError:
         pass
     except Exception:
         broken = True
-keyed = {pid: c for pid, c in PROVIDER_REGISTRY.items() if c.api_key_env_vars}
-def own(pid):
-    c = keyed[pid]
-    said = (c.base_url_env_var and get_env_value_prefer_dotenv(c.base_url_env_var) or "").strip()
-    return [*([(cut(said), c.base_url_env_var)] if said else []), *urls.get(normalize_provider(pid), [])]
-def home(pid):
-    return own(pid) or [(cut(keyed[pid].inference_base_url or ""), pid)]
+def place(at):
+    return ".".join(at[1:])
 def refers(text, name):
     return re.search(r"\$\{[^}]*(?<!\w)" + name + r"(?!\w)|\$" + name + r"(?!\w)", text) is not None
 def program(above):
     return any(isinstance(n, dict) and n.get("command") for n, _, _ in above)
-def reach(above, place):
-    if program(above):
-        return [(None, place)]
-    for node, who, found in reversed(above):
-        if found:
-            return [(cut(x), place) for x in found]
-        if who:
-            same = [p for p in keyed if normalize_provider(p) == who]
-            return urls.get(who) or (home(same[0]) if same else [(None, place)])
-    return [(None, place)]
 def derived(url):
     try:
         host = urlsplit(re.sub(r"\$\{([^}]+)\}", lambda m: env.get(m[1]) or os.environ.get(m[1], ""), url)).hostname or ""
@@ -20061,23 +20037,80 @@ def derived(url):
         labels.pop(0)
     name = re.sub(r"\W", "_", labels[-2]).upper() if len(labels) > 1 else ""
     return "" if name in ("", "OPENAI", "OPENROUTER", "OLLAMA") else name + "_API_KEY"
-def uses(var):
+def search(var, value="", skip=None, keys=False):
+    # the names that stand for the variable, and each use: (which of them, what is around it, its way, its address when
+    # that is the use). `value`: copies of it count too. `skip`: the way of one entry to leave out. `keys`: so do names of
+    # settings, as in a program's own env.
     names, size = {var}, 0
     while size != len(names):
         size = len(names)
         names |= {n for n, v in env.items() if any(refers(v, x) for x in names)}
-    out, met, old = [], {var}, env.get(var)
-    for text, above, place in leaves:
+    out = []
+    for text, above, at, key in leaves:
+        if key and not keys or skip and at[:len(skip)] == skip:
+            continue
         hit = {n for n in names if text == n or refers(text, n) or (program(above) and re.search(r"(?<!\w)" + n + r"(?!\w)", text))}
-        if hit or (old and text == old):
-            met |= hit
-            out += reach(above, place)
-    out += [(cut(x), place) for x, place in hosts if derived(x) in names]
-    for pid, c in keyed.items():
-        hit = names & set(c.api_key_env_vars)
-        if hit:
-            met |= hit
-            out += home(pid)
+        if hit or (value and text == value):
+            out.append((hit, above, at, None))
+    for _, _, found, at in nodes:
+        if at[1:2] != ("mcp_servers",):
+            out.extend(({derived(x)}, None, at, x) for x in found if derived(x) in names)
+    return names, out
+def readers(names):
+    return [pid for pid, c in keyed.items() if names & set(c.api_key_env_vars)]
+"""
+
+# Rule 126: what Hermes' own tables and the bot's settings say about the providers that take a key, read by Hermes' Python in
+# the bot's own home, as no call of its gateway tells an address. It prints facts: ids, names, the names of variables and of
+# places in config.yaml, whether a key is there, and addresses without their path; one with a name, a password or a variable
+# in it is printed as null. It never prints a key. It writes nothing itself; Hermes' own code can put its usual backup of
+# config.yaml aside, as at each start.
+#
+# `also` is every other address a saved key can reach: each use KEY_USES finds, a copy of the old key, which Hermes rewrites
+# on a save, and each provider that reads the same variable. The address of a use is the nearest one around it, else its
+# provider's. `unclear` names the places with none to read: a program that gets the key, or a variable in the address.
+KEYS_PROBE = KEY_USES + r"""
+from hermes_cli.auth import _credential_profile, read_credential_pool
+from hermes_cli.config import get_env_value_prefer_dotenv
+from hermes_cli.models import CANONICAL_PROVIDERS
+from providers import bundled_profile
+from providers.base import ProviderProfile
+urls, pointers = {}, []
+def cut(url):
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return None
+    return None if set(url) & set("${}") or "@" in u.netloc or not u.netloc else u.scheme + "://" + u.netloc
+for node, who, found, at in nodes:
+    urls.setdefault(who, []).extend((cut(x), place(at)) for x in found)
+    if at[1:] == ("model",):
+        pointers.extend((who, node[k].strip()) for k in ("key_env", "api_key_env") if isinstance(node.get(k), str))
+def own(pid):
+    c = keyed[pid]
+    said = (c.base_url_env_var and get_env_value_prefer_dotenv(c.base_url_env_var) or "").strip()
+    return [*([(cut(said), c.base_url_env_var)] if said else []), *urls.get(normalize_provider(pid), [])]
+def home(pid):
+    return own(pid) or [(cut(keyed[pid].inference_base_url or ""), pid)]
+def reach(above, at):
+    if program(above):
+        return [(None, place(at))]
+    for node, who, found in reversed(above):
+        if found:
+            return [(cut(x), place(at)) for x in found]
+        if who:
+            same = [p for p in keyed if normalize_provider(p) == who]
+            return urls.get(who) or (home(same[0]) if same else [(None, place(at))])
+    return [(None, place(at))]
+def uses(var):
+    names, found = search(var, env.get(var, ""))
+    out, met = [], {var}
+    for hit, above, at, url in found:
+        met |= hit
+        out += [(cut(url), place(at))] if url else reach(above, at)
+    for pid in readers(names):
+        met |= names & set(keyed[pid].api_key_env_vars)
+        out += home(pid)
     return out + [(None, n) for n in sorted(names - met)]
 def by_key(pid):
     return any(p is not None and type(p).runtime_base_url is not ProviderProfile.runtime_base_url
@@ -20125,49 +20158,28 @@ APP_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 # The apps of the bot in HERMES_HOME as its config.yaml has them, for `app_rows`. Hermes' own list fills ${NAME} in, so
 # an address there can hold a stored key: this reads the file, and prints of an address its scheme, host and port and a
-# hash. The third argument is the name of an app to be added, or "".
-APPS_PROBE = """
-import hashlib, json, os, re, sys
-from urllib.parse import urlsplit
-sys.path.insert(0, sys.argv[1])
-from hermes_cli import managed_scope
-from hermes_cli.config import env_write_refusal, load_env
+# hash. The third argument is the name of an app to be added, or "". Settings that cannot be read end it without a row.
+APPS_PROBE = KEY_USES + r"""
+import hashlib
 from hermes_cli.mcp_config import _env_key_for_server as env_key, _get_mcp_servers
 from tui_gateway.mcp_rpc_helpers import server_configs_with_sources
-import yaml
+if broken:
+    sys.exit(1)
 salt, new = sys.argv[2], sys.argv[3]
-def read(folder):
-    try:
-        with open(os.path.join(folder, "config.yaml"), encoding="utf-8") as f:
-            said = yaml.safe_load(f)
-    except FileNotFoundError:
-        return {}
-    return said if isinstance(said, dict) else {}
-def refs(node):
-    if isinstance(node, dict):
-        return set().union(*(refs(x) for kv in node.items() for x in kv))
-    if isinstance(node, list):
-        return set().union(*(refs(x) for x in node))
-    return {w for x in re.findall(r"[$][{]([^}]*)[}]", node) for w in re.findall(r"[A-Za-z0-9_]+", x)} if isinstance(node, str) else set()
-def named(node):  # a name by itself (key_env and the like, a list of what a program may see), or $NAME
-    if isinstance(node, dict):
-        return set().union(*(named(x) for kv in node.items() for x in kv))
-    if isinstance(node, list):
-        return set().union(*(named(x) for x in node))
-    return set(re.findall(r"^[A-Za-z0-9_]+$|(?<=[$])[A-Za-z0-9_]+", node.strip())) if isinstance(node, str) else set()
-own, managed = read(os.environ["HERMES_HOME"]), managed_scope.get_managed_dir()
-fixed = read(managed) if managed else {}
+def refs(text):
+    return {w for x in re.findall(r"[$][{]([^}]*)[}]", text) for w in re.findall(r"[A-Za-z0-9_]+", x)} if isinstance(text, str) else set()
 def servers(config):
     said = config.get("mcp_servers")
     return {str(k): v for k, v in said.items()} if isinstance(said, dict) else {}
-mine, theirs = servers(own), servers(fixed)
+mine, theirs = map(servers, configs)
 plugins = {str(k) for k, plugin in server_configs_with_sources(_get_mcp_servers())[1].items() if plugin}
-env = load_env()
 def var(name):
+    # free: no other app's own variable, no provider's, in no variable of `.env` and in no setting but this app's
     key = env_key(name)
     others = {env_key(x) for x in (set(mine) | set(theirs) | plugins) - {name}}
-    rest = {**own, "mcp_servers": {k: v for k, v in mine.items() if k != name}}
-    return {"taken": key in others | refs(rest) | refs(fixed) | named(rest) | named(fixed) | refs(list(env.values())), "locked": env_write_refusal(key, "set") is not None}
+    names, found = search(key, skip=(0, "mcp_servers", name), keys=True)
+    taken = key in others or len(names) > 1 or found or readers(names)
+    return {"taken": bool(taken), "locked": env_write_refusal(key, "set") is not None}
 rows = []
 for name, x in mine.items():
     x = x if isinstance(x, dict) else {}
@@ -20179,7 +20191,7 @@ for name, x in mine.items():
             row["url"] = None if "@" in u.netloc or set(u.netloc) & set("${}") else u.scheme + "://" + u.netloc
         except ValueError:
             pass
-        row["odd"] = bool(set(url) & set("${}")) or re.search(r"[^!-~]|[\\\\]", url) is not None
+        row["odd"] = bool(set(url) & set("${}")) or re.search(r"[^!-~]|[\\]", url) is not None
         row["hash"] = hashlib.sha256((salt + name + chr(0) + url).encode()).hexdigest()[:32]
     heads = {str(k).lower(): v for k, v in heads.items()} if isinstance(heads, dict) else {} if not heads else {"?": ""}
     bearer = heads.pop("authorization", None)
@@ -20190,7 +20202,7 @@ for name, x in mine.items():
     row["saved"] = bearer is not None and all(env.get(k) or os.environ.get(k) for k in at)
     row["managed"] = name in theirs or name in plugins
     rows.append({**row, **var(name)})
-print("\\nOMHER-APPS " + json.dumps({"rows": rows, "new": {**var(new), "there": new in set(mine) | set(theirs) | plugins} if new else None}))
+print("\nOMHER-APPS " + json.dumps({"rows": rows, "new": {**var(new), "there": new in set(mine) | set(theirs) | plugins} if new else None}))
 """
 
 
@@ -21140,7 +21152,7 @@ class Bridge:
         self._phone_refs: set[str] = set()  # helper sessions an answer to a phone named (rule 113)
         self.announce_media = False  # amain: tell the app (stdout) which files it may open
         self._restarting: set[str] = set()      # bots whose restart command runs now
-        self._apps_busy: set[str] = set()       # bots whose `hermes mcp` run (rule 41) runs now
+        self._apps_busy: set[str] = set()       # bots whose `hermes mcp` run (rule 41) or key change (rule 126) runs now
         self._computer_busy = False             # a computer-use command (rule 52) runs now
         self._machines_busy = False             # a `hermes machines` change (rule 105) runs now
         self._machines_ok = False               # `hermes machines --help` worked once (Hermes 1.0.5+)
@@ -25205,8 +25217,18 @@ class Bridge:
             there = (".env",) if secret else (".env", "auth.json")
             if await self._key_files(conn, *there) == before[:len(there)]:
                 raise BridgeError("refused", "Hermes wrote nothing.")  # it can answer yes to a write it left out
-        await asyncio.shield(self._login_once((conn.name, "keys"), change()))
+        await self._change_once(conn, change)
         return {}
+
+    async def _change_once(self, conn: Conn, work) -> None:
+        """One change of a bot's keys and apps at a time, rule 41's runs included, as each writes the bot's `.env` or
+        config.yaml. It ends by itself when the page that asked is gone."""
+        if (conn.name, "keys") in self._logins_busy or conn.name in self._apps_busy:
+            raise BridgeError("busy", "Another key or app of this bot is being changed.")
+        self._apps_busy.add(conn.name)
+        task = self._login_once((conn.name, "keys"), work())
+        task.add_done_callback(lambda _: self._apps_busy.discard(conn.name))
+        await asyncio.shield(task)
 
     # ------------------------------------------------------------ app keys (rule 127)
 
@@ -25278,33 +25300,25 @@ class Bridge:
             raise BridgeError("bad_key", "A key has no spaces and only plain letters, digits and signs.")
 
     async def _app_change(self, conn: Conn, check, method: str, keyed: bool, **fields) -> dict:
-        """One change at a time for a bot, keys and rule 41's runs together. What was written is read off the bot's files:
-        Hermes writes the key first and the app second, and answers yes also when it left the key out. Its answer is
-        dropped, as it repeats the address with every ${NAME} filled in."""
-        if (conn.name, "keys") in self._logins_busy or conn.name in self._apps_busy:
-            raise BridgeError("busy", "Another key or app of this bot is being changed.")
-
+        """What was written is read off the bot's files: Hermes writes the key first and the app second, and answers yes
+        also when it left the key out. Its answer is dropped, as it repeats the address with every ${NAME} filled in."""
         async def change() -> None:
-            try:
-                await check()
-                before = await self._key_files(conn, ".env", "config.yaml")
-                async with AsyncExitStack() as stack:
-                    client = await self._own_client(stack, conn)
-                    try:
-                        await self._login_rpc(conn, method, KEYS_WRITE_TIMEOUT, client=client, **fields)
-                    except BridgeError as e:
-                        now = await self._key_files(conn, ".env", "config.yaml")
-                        if e.code != "refused" or now == before:
-                            raise
-                        if method == "mcp.servers.add" and now[1] == before[1]:
-                            raise BridgeError("key_only", "The app was not added, but the key may have been written.") from None
-                        raise BridgeError("unknown", "It is not known whether it was done.") from None
-                if keyed and await self._key_files(conn, ".env") == before[:1]:
-                    raise BridgeError("no_key", "Hermes did not write the key.")
-            finally:
-                self._apps_busy.discard(conn.name)
-        self._apps_busy.add(conn.name)
-        await asyncio.shield(self._login_once((conn.name, "keys"), change()))
+            await check()
+            before = await self._key_files(conn, ".env", "config.yaml")
+            async with AsyncExitStack() as stack:
+                client = await self._own_client(stack, conn)
+                try:
+                    await self._login_rpc(conn, method, KEYS_WRITE_TIMEOUT, client=client, **fields)
+                except BridgeError as e:
+                    now = await self._key_files(conn, ".env", "config.yaml")
+                    if e.code != "refused" or now == before:
+                        raise
+                    if method == "mcp.servers.add" and now[1] == before[1]:
+                        raise BridgeError("key_only", "The app was not added, but the key may have been written.") from None
+                    raise BridgeError("unknown", "It is not known whether it was done.") from None
+            if keyed and await self._key_files(conn, ".env") == before[:1]:
+                raise BridgeError("no_key", "Hermes did not write the key.")
+        await self._change_once(conn, change)
         return {}
 
     # ------------------------------------------------------------ reverse user_device bridge (rule 92)
@@ -29658,7 +29672,7 @@ class Bridge:
         if verb == "login" and _device_signin(servers, app):
             raise BridgeError("bad_request", f"{app} signs in with a device code here: run `hermes -p {name} mcp login {app}` in a terminal")
         if name in self._apps_busy:
-            raise BridgeError("busy", f"{bot['display_name']} is still changing an app")
+            raise BridgeError("busy", f"{bot['display_name']} is still changing an app or a key")
         hermes = hermes_path()
         if not hermes:
             return {"outcome": "failed", "line": "Hermes is not on this computer.", "state": app_state(entry, servers, False)}

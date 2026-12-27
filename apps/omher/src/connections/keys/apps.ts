@@ -55,7 +55,7 @@ const NOTHING: Record<string, Key> = {
   leads_inside: "ak.e.inside",
   exists: "ak.e.exists",
   name_taken: "ak.e.taken",
-  busy: "ak.e.busy",
+  busy: "kv.e.busy",
   bot_offline: "vl.e.botOff",
   forbidden: "kv.phone",
   unsupported: "cn.why.unsupported",
