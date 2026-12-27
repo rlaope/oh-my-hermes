@@ -26,10 +26,10 @@ COLOURS = (
 
 # id, name, kind, veil, the background (a gradient, or the drawing and the height its strip is cut from), the colours
 THEMES = (
-    ("moonlit-ridge", "Moonlit Ridge", "dark", 0.3, ("moonlit_ridge", 0.47),
+    ("moonlit-ridge", "Moonlit Ridge", "dark", 0.35, ("moonlit_ridge", 0.47),
      "d9e2ec 0c1522 e9d9a6 0c1522 2c4562 f3f7fb 1c2b3d ee8f8a 8fcaa3 e2c480 86b4ea c6a2e2 7cc8d4 c6d1dd"
      " 8c9db2 ffb0aa b0e0bf f3dba4 aecdf7 dcc1f0 a6e0e8 f1f5fa"),
-    ("harbour-lights", "Harbour Lights", "dark", 0.15, ("harbour_lights", 0.53),
+    ("harbour-lights", "Harbour Lights", "dark", 0.3, ("harbour_lights", 0.53),
      "e4ded5 10151b f0a45c 10151b 3d3a38 faf5ee 232a31 ee8a78 a2c48b e6bd74 8db6cd cf9fbd 86c2bd d2cbc0"
      " a39d96 ffab9b bfdba9 f6d69b aed0e4 e6bfd6 aaddd8 f7f2ea"),
     ("northern-lights", "Northern Lights", "dark", 0.5, ("northern_lights", 0.42),
