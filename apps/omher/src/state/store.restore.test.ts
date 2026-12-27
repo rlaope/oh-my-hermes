@@ -7,7 +7,8 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 /** A read and a restore in one millisecond look like a read that started after the restore. */
 const later = () => new Promise((r) => setTimeout(r, 3));
 const kami: Bot = { name: "kami", display_name: "Kami", is_default: true, model: "m", provider: "p", description: "", status: "online", running: false };
-const TURNS = [
+type Row = { id: string; role: string; text: string; ts: number; [more: string]: unknown };
+const TURNS: Row[] = [
   { id: "1", role: "user", text: "first ask", ts: 100 },
   { id: "2", role: "assistant", text: "first answer", ts: 110 },
   { id: "3", role: "user", text: "second ask", ts: 200 },
@@ -16,9 +17,11 @@ const TURNS = [
 
 /** kami's main chat and its thread `t-1`, both holding two turns until a checkpoint is restored. */
 async function started() {
-  const left: Record<string, typeof TURNS> = { main: TURNS, "t-1": TURNS };
+  const left: Record<string, Row[]> = { main: TURNS, "t-1": TURNS };
   const reads: string[] = [];
+  let stays = 2; // the rows a restore leaves
   let emit!: (ev: BridgeEvent) => void;
+  let restoring: Promise<void> | null = null; // a restore is answered only after this
   let hold: Promise<void> | null = null; // the next read of a chat has its answer, which arrives only after this
   const opened = (of: string) => ({ messages: left[of], running: false, lost: [], model: "m", provider: "p", reasoning: "" });
   const bridge: BridgeLike = {
@@ -43,8 +46,10 @@ async function started() {
       }
       if (op === "thread.list") return { threads: [{ thread: "t-1", title: "t-1", cwd: "", started_at: 1, running: false, needs: false, message_count: 4, last: 1 }] };
       if (op === "rollback.restore") {
+        await restoring;
         if (params.hash === "none") return { success: true, restored_to: "none", reason: "", restored_files: ["a.txt"], history_removed: 0, error: "" };
-        left[(params.session as string) ?? "main"] = TURNS.slice(0, 2);
+        const of = (params.session as string) ?? "main";
+        left[of] = [...TURNS.slice(0, stays), ...left[of].filter((m) => m.queued)]; // the queue is not part of the history
         return { success: true, restored_to: params.hash, reason: "", restored_files: [], history_removed: 2, error: "" };
       }
       if (op === "elsewhere.list") return { sessions: [] };
@@ -61,6 +66,9 @@ async function started() {
     (store.getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "user" || i.kind === "assistant" ? [i.text] : []));
   return {
     a: store.actions,
+    store,
+    /** How many rows the next restore leaves. */
+    left: (n: number) => void (stays = n),
     ui: () => store.getState().ui,
     chat: (key: string) => store.getState().chats[key],
     reads,
@@ -75,8 +83,14 @@ async function started() {
       hold = new Promise<void>((r) => (go = r));
       return go;
     },
+    /** Holds the answer of a restore until the returned function is called. */
+    holdRestore: () => {
+      let go!: () => void;
+      restoring = new Promise<void>((r) => (go = r));
+      return go;
+    },
     /** The history as it is on the server now. */
-    history: (of: string, rows: typeof TURNS) => void (left[of] = rows),
+    history: (of: string, rows: Row[]) => void (left[of] = rows),
   };
 }
 
@@ -254,6 +268,68 @@ describe("a restored checkpoint", () => {
     await t.a.rollbackRestore("kami", "abc");
     await tick();
     expect(t.texts("kami")).toEqual(["first ask", "first answer", "never got there"]);
+  });
+
+  it("a message that waits in Hermes' queue stays, and the undone turn above it goes", async () => {
+    const t = await started();
+    const waits = { id: "q-a1", role: "user", text: "and then this", ts: Date.now() / 1000, queued: true };
+    t.history("main", [...TURNS, waits]);
+    t.emit({ event: "bot.restarted", bot: "kami", ok: true });
+    await later();
+    expect(t.texts("kami")).toHaveLength(5);
+    await t.a.rollbackRestore("kami", "abc");
+    await tick();
+    expect(t.texts("kami")).toEqual(["first ask", "first answer", "and then this"]);
+  });
+
+  it("a message typed while the restore still runs stays, with the turn it started", async () => {
+    const t = await started();
+    const go = t.holdRestore();
+    const done = t.a.rollbackRestore("kami", "abc");
+    await t.a.send("try it another way");
+    t.emit({ event: "turn.start", bot: "kami" });
+    go();
+    await done;
+    await tick();
+    expect(t.texts("kami")).toEqual(["first ask", "first answer", "try it another way"]);
+    expect(t.chat("kami").items.at(-1)?.kind).toBe("activity");
+  });
+
+  it("an ask that still waits stays; one that was answered goes with its turn", async () => {
+    const t = await started();
+    t.emit({ event: "approval.request", bot: "kami", request_id: "r-1", title: "Run", command: "ls", choices: ["once", "deny"] });
+    t.emit({ event: "approval.request", bot: "kami", request_id: "r-2", title: "Run", command: "pwd", choices: ["once", "deny"] });
+    await t.a.respondApproval("r-1", "once");
+    expect(t.chat("kami").items.filter((i) => i.kind === "approval")).toHaveLength(2);
+    await t.a.rollbackRestore("kami", "abc");
+    await tick();
+    expect(t.chat("kami").items.flatMap((i) => (i.kind === "approval" ? [i.request_id] : []))).toEqual(["r-2"]);
+    expect(t.texts("kami")).toEqual(["first ask", "first answer"]);
+  });
+
+  it("what omher or a routine said stays; what the undone turn left goes", async () => {
+    const t = await started();
+    const at = Date.now() / 1000;
+    t.emit({ event: "routine.ran", bot: "kami", routine_id: "j-1", name: "Digest", status: "failed", ts: at });
+    t.emit({ event: "brief.ready", bot: "kami" });
+    t.store.dispatch({ type: "system.note", bot: "kami", text: "Switched to Claude #2", now: Date.now() });
+    t.emit({ event: "routine.added", bot: "kami", routine_id: "j-2", name: "Morning", schedule: "daily", next_run_at: null, deliver: "local", origin: null, ts: at });
+    t.emit({ event: "process.done", bot: "kami", id: "procdone-9", count: 1 });
+    expect(t.chat("kami").items.map((i) => i.kind)).toEqual(expect.arrayContaining(["routine", "briefNotice", "system", "routineAdded", "processDone"]));
+    await t.a.rollbackRestore("kami", "abc");
+    await tick();
+    expect(t.chat("kami").items.map((i) => i.kind)).toEqual(["user", "assistant", "routine", "briefNotice", "system"]);
+  });
+
+  it("a thread the bot opened, its first turn undone: the task card goes with the answer", async () => {
+    const t = await started();
+    t.history("t-1", [{ id: "1", role: "user", text: "", ts: 100, kind: "split_task", split_task: { task: "look into it" } }, TURNS[1]]);
+    await t.a.openThread("kami", "t-1");
+    expect(t.chat("fold:kami:t-1").items.map((i) => i.kind)).toEqual(["splitTask", "assistant"]);
+    t.left(0);
+    await t.a.rollbackRestore("kami", "abc", { session: "t-1" });
+    await tick();
+    expect(t.chat("fold:kami:t-1").items).toEqual([]);
   });
 
   it("a restore that took nothing out reads nothing", async () => {
