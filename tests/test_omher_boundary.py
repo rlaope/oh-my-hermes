@@ -11017,6 +11017,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
                     "never a preset, a header, a program or an environment", "never the name of a variable",
                     "An address with `$`, `{` or `}` is refused before anything is sent",
                     "Hermes' answers, which repeat the address filled in, are dropped", "never a link-local or unspecified one in any number form",
+                    "A host name is looked up once, right before the change", "what it stands for can change afterwards",
+                    "opens the form again with the name and address, never the key", "its old key stays in the bot's `.env`",
                     "the bridge reads the file again and refuses when it differs", "only when the bot's `.env` was written",
                     "none forwards a method or a parameter the page names, and none starts a bot. A phone gets none of them, and a bot of another computer is refused. Adding"):
             self.assertIn(pin, doc)

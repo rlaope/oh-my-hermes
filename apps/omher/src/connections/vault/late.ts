@@ -1,5 +1,5 @@
 // The result of a login or key change whose view was left before the answer came, for this run of the app only.
-// Holds the address and username of a form that did not work, never a password, master password or 2FA key.
+// Holds the address and username, or the name of the app, of a form that did not work, never a password, master password or 2FA key.
 import { useSyncExternalStore } from "react";
 import type { SavedLogin } from "../../lib/protocol";
 
@@ -13,7 +13,7 @@ export interface Late {
   text: string;
   bad: boolean;
   /** The form to open again, with what was typed; `row` is the login as the form showed it. */
-  form?: { row?: SavedLogin; address?: string; who?: string; /** That secret fields were emptied, if any was typed. */ cleared: string };
+  form?: { row?: SavedLogin; address?: string; who?: string; /** The name of a new app. */ app?: string; /** That secret fields were emptied, if any was typed. */ cleared: string };
 }
 interface State {
   items: readonly Late[];

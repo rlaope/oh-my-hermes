@@ -7,7 +7,7 @@ import { composing } from "../../lib/ime";
 import { VaultFail } from "../../state/store";
 import { phonePage } from "../../app/remote";
 import { holdLeave } from "../../state/leave";
-import { late } from "../vault/late";
+import { late, type Late } from "../vault/late";
 
 /** `id` "" is a new one that is not picked yet. */
 export type Open = { on: "set" | "remove"; id: string; isNew: boolean } | null;
@@ -19,6 +19,8 @@ interface Change<Row> {
   failed: (code: string) => { kind: Failed["kind"]; text: string };
   /** What was emptied, said after a failure. */
   cleared: string;
+  /** What else was typed, never the key: a failure told after the view was left can open the form with it again. */
+  form?: Late["form"];
   /** What the list, read again, says after a failure that may have come late; `close`: the form has nothing left to do. */
   now: (rows: readonly Row[], kind: Failed["kind"]) => { text: string; close: boolean };
 }
@@ -135,10 +137,10 @@ export function useKeyList<Row>({ bot, botName, about, load, drawn, more, onClos
   }, [rows]);
 
   /** One change, sent once. When it is not known what came of it, the list is read again and says what is there now. */
-  const act = async ({ work, done, failed, cleared, now }: Change<Row>) => {
+  const act = async ({ work, done, failed, cleared, form, now }: Change<Row>) => {
     if (busy) return;
-    const say = (text: string, bad: boolean) => {
-      if (gone.current) late.add({ bot, about, name: botName, text, bad });
+    const say = (text: string, bad: boolean, again?: Late["form"]) => {
+      if (gone.current) late.add({ bot, about, name: botName, text, bad, form: again });
       else setSaid({ text, bad });
     };
     const did = (got: readonly Row[] | null) => (typeof done === "string" ? done : done(got));
@@ -152,11 +154,11 @@ export function useKeyList<Row>({ bot, botName, about, load, drawn, more, onClos
       if (!gone.current) say(got ? did(got) : `${did(null)} ${t("vl.now.unread")}`, false);
     } catch (e) {
       const { kind, text } = failed(e instanceof VaultFail ? e.code : "failed");
-      if (kind === "nothing") return say([text, cleared].filter(Boolean).join(" "), true);
+      if (kind === "nothing") return say([text, cleared].filter(Boolean).join(" "), true, form);
       const got = await read();
       const then = got ? now(got, kind) : { text: t("vl.now.unread"), close: false };
       if (then.close) close();
-      say([text, then.text, then.close ? "" : cleared].filter(Boolean).join("\n"), true);
+      say([text, then.text, then.close ? "" : cleared].filter(Boolean).join("\n"), true, then.close ? undefined : form);
     } finally {
       setBusy(false);
       reread();

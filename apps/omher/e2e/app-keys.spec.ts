@@ -119,7 +119,43 @@ test("each reason why no key can be set here is said, in place of the button", a
   await expect(page.getByTestId("ak-set")).toHaveCount(0);
 });
 
+test("an app that was not added while the person was elsewhere: its form comes back with all but the key", async ({ page }) => {
+  const bot = await open(page, { slow: 1500, fail: { "apps.add": "refused" } });
+  await page.getByTestId("ak-add").click();
+  await page.getByTestId("ak-name").fill("notion");
+  await page.getByTestId("ak-address").fill("https://mcp.notion.com/mcp");
+  await page.getByTestId("ak-key").fill(KEY);
+  await page.getByTestId("ak-save").click();
+  await page.getByTestId("settings-nav-providers").click();
+  const words = "Hermes did not accept it. Nothing changed. The field was emptied, so type the key again.";
+  await expect(page.getByTestId("vl-late")).toContainText(words);
+  await page.getByTestId("vl-late-show").click();
+  await expect(page.getByTestId("ak-name")).toHaveValue("notion");
+  await expect(page.getByTestId("ak-address")).toHaveValue("https://mcp.notion.com/mcp");
+  await expect(page.getByTestId("ak-key")).toHaveValue("");
+  await expect(page.getByTestId("vl-said")).toHaveText(words);
+  await expect(page.getByTestId("vl-late")).toHaveCount(0);
+  expect(await kept(page)).not.toContain(KEY);
+  await mock("mock.vault", { bot, set: { slow: 0, fail: {} } });
+  await page.getByTestId("ak-save").click();
+  await expect(page.getByTestId("vl-said")).toContainText("notion was added to Kami.");
+  expect(await asked("apps.add")).toHaveLength(2);
+});
+
+test("an old key that stays under another name is named before and after, and nothing is called replaced", async ({ page }) => {
+  await open(page, { apps: [{ name: "custom", saved: true, old: ["SHARED_TOKEN"], why: "", seen: "h1", site: { origin: "https://x.example", host: "x.example" } }] });
+  const leaves = "The app then uses the new key. The old one stays in the .env file of Kami, as SHARED_TOKEN.";
+  await expect(page.getByTestId("ak-set")).toHaveText("Save another key");
+  await page.getByTestId("ak-set").click();
+  await expect(page.getByTestId("ak-leaves")).toHaveText(leaves);
+  await expect(page.getByTestId("ak-form")).not.toContainText(/replace/i);
+  await page.getByTestId("ak-key").fill(KEY);
+  await page.getByTestId("ak-save").click();
+  await expect(page.getByTestId("vl-said")).toHaveText(`The key of custom is saved for Kami. omher has not tried it. ${leaves}`);
+});
+
 for (const [code, words] of [
+  ["leads_inside", "This address leads to a place that computers keep for themselves, such as a cloud machine's own settings. Nothing was sent. The field was emptied, so type the key again."],
   ["exists", "Kami already has an app called notion. Nothing changed. The field was emptied, so type the key again."],
   ["name_taken", "Another setting of Kami uses the name this key would get. Choose another name. Nothing changed. The field was emptied, so type the key again."],
   ["key_only", "notion was not added, but Hermes may have kept the key in the .env file of Kami. The list, read again just now, does not show notion. The field was emptied, so type the key again."],

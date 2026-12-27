@@ -1,11 +1,12 @@
 // Settings › Connections › a bot's apps and their keys (BOUNDARY rule 127): an app is added by its address, and one that is
 // there gets a key. The key itself never leaves its input but for the one call that saves it (useKeyList.ts).
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import type { AppKey } from "../../lib/protocol";
 import { t } from "../../i18n";
 import { KEEP_OUT } from "../../chat/cards/SecureCard";
 import { useStore } from "../../state/store";
 import { rereadApps } from "../useConnections";
+import { late, useLate } from "../vault/late";
 import { looksLike } from "../vault/vault";
 import { FormEnd, off, SecretField } from "../vault/VaultView";
 import { appFailed, appSite, inNetwork, nameFits, WHY } from "./apps";
@@ -30,6 +31,17 @@ export function AppKeysView({ bot, botName, onBack }: { bot: string; botName: st
     reread: () => rereadApps(bot),
   });
   const { rows, open, has, busy, said, asking, blocked, field, close, leave, show } = list;
+  // an app that was not added, told after this view had been left: its form again, with what was typed but the key
+  const mine = useLate().items.find((x) => x.bot === bot && x.about === "apps" && x.form);
+  useEffect(() => {
+    if (!mine?.form || !rows || open || busy || blocked) return;
+    late.drop(mine); // said in the form from here on
+    show({ on: "set", id: "", isNew: true });
+    setDraft({ name: mine.form.app ?? "", address: mine.form.address ?? "" });
+    list.setSaid({ text: mine.text, bad: true });
+  }, [mine, rows, open, busy]);
+  /** The old key of an app whose header names another variable. */
+  const leaves = (r: AppKey) => (r.old.length ? t("ak.leaves", { bot: botName, names: r.old.join(", ") }) : "");
   const site = appSite(draft.address);
   const lookalike = site && looksLike(draft.address, site.host);
   const leads = (x: NonNullable<AppKey["site"]>) => [t("ak.to", { site: siteText(x) }), inNetwork(x.origin) ? t("ak.local") : ""].filter(Boolean).join(" ");
@@ -58,6 +70,7 @@ export function AppKeysView({ bot, botName, onBack }: { bot: string; botName: st
         return { kind, text: t(text, names) };
       },
       cleared: key ? t("kv.cleared") : "",
+      form: { app: name, address: draft.address.trim(), cleared: "" },
       now: (fresh) => {
         const there = fresh.some((r) => r.name === name);
         return { close: there, text: t(there ? "ak.now.there" : "ak.now.not", names) };
@@ -73,7 +86,7 @@ export function AppKeysView({ bot, botName, onBack }: { bot: string; botName: st
     const names = { bot: botName, name: r.name };
     void list.act({
       work: () => s.vault("apps.key_set", { bot, name: r.name, key, seen: r.seen }),
-      done: t("ak.didSet", names),
+      done: [t("ak.didSet", names), leaves(r)].filter(Boolean).join("\n"),
       failed: (code) => {
         const { kind, text } = appFailed(code);
         return { kind, text: t(text, names) };
@@ -142,18 +155,18 @@ export function AppKeysView({ bot, botName, onBack }: { bot: string; botName: st
                             {leads(r.site)}
                           </span>
                         )}
-                        {r.saved && <span>{t("kv.replaces")}</span>}
+                        {leaves(r) ? <span className="vl-warn" data-testid="ak-leaves">{leaves(r)}</span> : r.saved && <span>{t("kv.replaces")}</span>}
                       </>
                     }
                     disabled={busy}
                     onFill={list.setHas}
                   />
-                  {end(t(r.saved ? "kv.replace" : "vl.save", { bot: botName }), has)}
+                  {end(t(r.old.length ? "kv.another" : r.saved ? "kv.replace" : "vl.save", { bot: botName }), has)}
                 </form>
               ) : (
                 !r.why && (
                   <button type="button" className="st-btn" {...off(busy)} disabled={!!blocked} aria-label={t("ak.setFor", { name: r.name })} onClick={() => show({ on: "set", id: r.name, isNew: false })} data-from={`set:${r.name}`} data-testid="ak-set">
-                    {t(r.saved ? "kv.replace" : "ak.set")}
+                    {t(r.old.length ? "kv.another" : r.saved ? "kv.replace" : "ak.set")}
                   </button>
                 )
               )}

@@ -11,6 +11,7 @@ import logging
 import subprocess
 import sys
 import textwrap
+import time
 import unittest
 from unittest import mock
 
@@ -34,6 +35,7 @@ class AppKeys(Page):
         self.said = {"rows": [app()], "new": dict(FREE)}
         self.probe = mock.Mock(side_effect=lambda *a: self.said)
         self.bridge.apps_probe = self.probe
+        self.lookup = self.bridge.app_lookup = mock.Mock(return_value=["203.0.113.7"])
         self.writes = (".env", "config.yaml")
         real = self.own.rpc
 
@@ -98,16 +100,42 @@ class AppKeys(Page):
         good = {"mcp.example.com/a?b=c": "https://mcp.example.com/a?b=c", "https://x.example:8443/": "https://x.example:8443/",
                 "https://x.example/a#frag": "https://x.example/a", "http://localhost:3000/mcp": "http://localhost:3000/mcp",
                 "http://127.0.0.1:1/": "http://127.0.0.1:1/", "http://[::1]:9/x": "http://[::1]:9/x",
-                "https://192.168.0.4/m": "https://192.168.0.4/m", "https://nas.local/m": "https://nas.local/m"}
+                "https://192.168.0.4/m": "https://192.168.0.4/m", "https://100.100.100.201/": "https://100.100.100.201/", "https://[fd00::1]/": "https://[fd00::1]/",
+                "https://[64:ff9b::808:808]/": "https://[64:ff9b::808:808]/", "https://nas.local/m": "https://nas.local/m"}
         for typed, url in good.items():
             self.assertEqual((ob.app_address(typed) or {}).get("url"), url, typed)
         for bad in ("", None, 5, "http://x.example/", "ftp://x.example/", "file:///etc/passwd", "https://me:pw@x.example/", "https://me@x.example/",
                     "https://x.example\\@evil.example/", "https://x.example/a b", "https://x.example/a\nb", "https://x.example/\u00e9",
                     "https://169.254.169.254/", "https://169.254.1.1:80/", "https://2852039166/", "https://0xa9fea9fe/", "https://0xa9.0xfe.0xa9.0xfe/",
                     "https://0251.0376.0251.0376/", "https://169.254.43518/", "https://169.254.169.254./", "https://[fe80::1]/", "https://[::ffff:169.254.169.254]/",
-                    "https://[::ffff:a9fe:a9fe]/", "https://0.0.0.0/", "http://0.0.0.0:80/", "https://0/", "https://[::]/", "https://x%2eexample/", "x" * 2049):
+                    "https://[::ffff:a9fe:a9fe]/", "https://0.0.0.0/", "http://0.0.0.0:80/", "https://0/", "https://[::]/", "https://x%2eexample/", "x" * 2049,
+                    # a cloud machine's own settings elsewhere, and IPv4 inside IPv6
+                    "https://[fd00:ec2::254]/", "https://[fd00:0ec2:0:0:0:0:0:0254]/", "https://[fd20:ce::254]/", "https://100.100.100.200/", "https://1684301000/",
+                    "https://0x64.0144.25800/", "https://168.63.129.16/", "https://[64:ff9b::a9fe:a9fe]/", "https://[64:ff9b::169.254.169.254]/",
+                    "https://[64:ff9b::6464:64c8]/", "https://[2002:a9fe:a9fe::]/", "https://[::169.254.169.254]/", "https://[::ffff:100.100.100.200]/",
+                    "https://metadata.google.internal/", "https://METADATA.google.internal./x", "https://metadata.goog/"):
             self.assertIsNone(ob.app_address(bad), repr(bad))
         self.assertEqual(ob.app_address("https://\u0430pple.com/")["reads_as"], "\u0430pple.com")
+
+    async def test_a_host_name_is_looked_up_once_right_before_the_change(self):
+        for inside in (["169.254.169.254"], ["203.0.113.7", "fd00:ec2::254"], ["::ffff:a9fe:a9fe"], ["fe80::1%en0"], ["100.100.100.200"]):
+            self.lookup.return_value = inside
+            self.assertEqual((await self.add(), await self.key_set()), ("leads_inside", "leads_inside"), inside)
+        self.assertEqual(self.own.asked, [])
+        self.assertEqual({c.args for c in self.lookup.call_args_list}, {("mcp.notion.com",), ("mcp.linear.app",)})
+        self.lookup.reset_mock()
+        self.lookup.return_value = []  # not known here: maybe in another network, and Hermes looks it up itself
+        self.assertEqual((await self.add(), await self.key_set()), ({}, {}))
+        self.assertEqual(self.lookup.call_count, 2)
+        self.lookup.side_effect = lambda host: time.sleep(0.3) or ["169.254.169.254"]
+        with mock.patch.object(ob, "APP_LOOKUP_TIMEOUT", 0.05):
+            self.assertEqual(await self.add(name="late"), {})
+
+    def test_a_lookup_that_fails_finds_nothing(self):
+        with mock.patch("socket.getaddrinfo", side_effect=OSError):
+            self.assertEqual(ob.host_addresses("x.example"), [])
+        with mock.patch("socket.getaddrinfo", return_value=[(0, 0, 0, "", ("203.0.113.7", 0))]):
+            self.assertEqual(ob.host_addresses("x.example"), ["203.0.113.7"])
 
     async def test_a_name_must_be_plain_and_its_variable_free(self):
         for bad in ("", "Notion", "a b", "-x", "../x", "a.b", "x" * 65, None):
@@ -187,7 +215,7 @@ class AppKeys(Page):
         self.said["rows"] = [app(saved=True), {**app("odd name")}, "x", app("b", "https://\u0430pple.com")]
         said = await self.ask("apps.keys")
         self.assertEqual([r["name"] for r in said["rows"]], ["b", "linear"])
-        self.assertEqual(said["rows"][1], {"name": "linear", "saved": True, "why": "", "seen": "h-linear",
+        self.assertEqual(said["rows"][1], {"name": "linear", "saved": True, "old": [], "why": "", "seen": "h-linear",
                                            "site": {"origin": "https://mcp.linear.app", "host": "mcp.linear.app"}})
         self.said = None
         self.assertEqual(await self.ask("apps.keys"), "unread")
@@ -230,7 +258,13 @@ class AppKeys(Page):
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertNotIn(KEY, run.stdout + run.stderr)
             row = json.loads(run.stdout.splitlines()[-1].removeprefix("OMHER-APPS "))["rows"][0]
-            self.assertEqual((row["taken"], row["saved"]), (taken, True), more or env)
+            self.assertEqual((row["taken"], row["saved"], row["old"]), (taken, True, []), more or env)
+        (bot / "config.yaml").write_text("mcp_servers: {x: {url: 'https://x.example', headers: {Authorization: 'Bearer ${SHARED}'}}}")
+        (bot / ".env").write_text(f"SHARED={KEY}\n")
+        run = subprocess.run([sys.executable, "-c", ob.APPS_PROBE, str(src), "salt", ""], capture_output=True, text=True, timeout=60,
+                             env={"HERMES_HOME": str(bot), "PATH": "/usr/bin:/bin"})
+        said = json.loads(run.stdout.splitlines()[-1].removeprefix("OMHER-APPS "))["rows"]
+        self.assertEqual(ob.app_rows(said)[0]["old"], ["SHARED"])  # what a new key leaves in `.env`
 
 
 del Page  # its own tests run in test_logins

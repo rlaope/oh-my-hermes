@@ -620,6 +620,8 @@ export interface AppKey {
   name: string;
   /** It has a key, or a header that stands for one. Nobody tried it here. */
   saved: boolean;
+  /** Variables its header names instead of its own. A new key leaves them in the bot's `.env`. */
+  old: string[];
   /** Why no key can be set here; empty when one can. `program`: it starts a program; `address`: one omher sends no key to;
    *  `oauth`: it signs in; `headers`: Hermes would drop its other headers; `taken`: another setting uses its variable. */
   why: "" | "program" | "locked" | "address" | "oauth" | "headers" | "taken";

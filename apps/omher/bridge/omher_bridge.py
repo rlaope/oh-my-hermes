@@ -20186,6 +20186,7 @@ for name, x in mine.items():
     row["headers"] = bool(heads) or bearer is not None and not (isinstance(bearer, str) and bearer.lower().startswith("bearer "))
     row["oauth"] = str(x.get("auth") or "").lower() == "oauth" or bool(x.get("oauth"))
     at = refs(bearer)
+    row["old"] = sorted(k for k in at if k != env_key(name) and env.get(k))
     row["saved"] = bearer is not None and all(env.get(k) or os.environ.get(k) for k in at)
     row["managed"] = name in theirs or name in plugins
     rows.append({**row, **var(name)})
@@ -20206,12 +20207,44 @@ def run_apps_probe(profile_dir: Path, salt: str, new: str, timeout: float) -> di
     return said if isinstance(said, dict) and isinstance(said.get("rows"), list) else None
 
 
+APP_LOOKUP_TIMEOUT = 5.0
+# where a cloud machine reads its own settings and sign-ins, besides the link-local 169.254.169.254: AWS and Google over
+# IPv6, Alibaba, Azure
+APP_REFUSED_IPS = frozenset({"fd00:ec2::254", "fd20:ce::254", "100.100.100.200", "168.63.129.16"})
+APP_REFUSED_HOSTS = frozenset({"metadata.google.internal", "metadata.goog"})
+
+
+def app_ip_refused(text: str) -> bool:
+    """Whether an IP address is one no app is reached at. It is compared as a number, so its spelling does not matter, and
+    so is the IPv4 address that an IPv6 one can hold (mapped, compatible, 6to4, Teredo, NAT64)."""
+    import ipaddress
+    try:
+        at = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    every = [at]
+    if at.version == 6:
+        low = ipaddress.ip_address(int(at) & 0xFFFFFFFF)
+        nat = any(at in ipaddress.ip_network(n) for n in ("64:ff9b::/96", "64:ff9b:1::/48"))
+        every += [at.ipv4_mapped, at.sixtofour, (at.teredo or (None, None))[1], low if nat or int(at) >> 32 == 0 and int(at) > 1 else None]
+    return any(x.is_link_local or x.is_unspecified or x.is_multicast or x == ipaddress.ip_address("255.255.255.255")
+               or x in map(ipaddress.ip_address, APP_REFUSED_IPS) for x in every if x is not None)
+
+
+def host_addresses(host: str) -> list[str]:
+    """The addresses a host name has right now; none when it cannot be looked up."""
+    import socket
+    try:
+        return [str(x[4][0]) for x in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
+    except (OSError, UnicodeError):
+        return []
+
+
 def app_address(text) -> dict | None:
     """The address of an app as Hermes may have it: ``{url, origin, host, reads_as?}``, or None. Never one with `$`, `{`
     or `}`: Hermes fills ${NAME} in when it connects, so it could send a stored key to whoever wrote the address. https,
-    or http on this computer; no sign-in in it; and no address that reaches a cloud machine's own settings, in any of the
-    number forms a resolver takes."""
-    import ipaddress
+    or http on this computer; no sign-in in it; and none `app_ip_refused` names, in any of the number forms a resolver takes.
+    What a host name stands for is looked up only when it is sent (`_app_host`)."""
     import socket
     if not isinstance(text, str) or set(text) & set("${}\\"):
         return None
@@ -20223,16 +20256,12 @@ def app_address(text) -> dict | None:
     rest = (parts.path or "") + (f"?{parts.query}" if parts.query else "")
     if re.search(r"[^!-~]", rest):
         return None
-    host = urlsplit(site["origin"]).hostname or ""
+    host = (urlsplit(site["origin"]).hostname or "").rstrip(".")
     try:
-        at = ipaddress.ip_address(host)
-    except ValueError:
-        try:
-            at = ipaddress.ip_address(socket.inet_aton(host.rstrip(".")))
-        except OSError:
-            at = None
-    at = getattr(at, "ipv4_mapped", None) or at
-    if at is not None and (at.is_link_local or at.is_unspecified or at.is_multicast or at == ipaddress.ip_address("255.255.255.255")):
+        number = socket.inet_ntoa(socket.inet_aton(host))
+    except OSError:
+        number = host
+    if host in APP_REFUSED_HOSTS or app_ip_refused(number):
         return None
     return {**site, "url": site["origin"] + rest}
 
@@ -20246,7 +20275,8 @@ def app_rows(said: list) -> list[dict]:
         site = None if r.get("url") is None else app_address(r["url"])
         why = ("program" if r.get("program") else "locked" if r.get("managed") or r.get("locked") else "address" if site is None or r.get("odd")
                else "oauth" if r.get("oauth") else "headers" if r.get("headers") else "taken" if r.get("taken") else "")
-        out.append({"name": r["name"], "saved": r.get("saved") is True, "why": why, "seen": str(r.get("hash") or ""),
+        old = [x for x in r.get("old") or [] if isinstance(x, str) and re.fullmatch(r"\w{1,128}", x, re.ASCII)][:8]
+        out.append({"name": r["name"], "saved": r.get("saved") is True, "old": old, "why": why, "seen": str(r.get("hash") or ""),
                     "site": site and {k: site[k] for k in ("origin", "host", "reads_as") if k in site}})
     return sorted(out, key=lambda x: x["name"].lower())
 
@@ -21123,6 +21153,7 @@ class Bridge:
         self._logins_busy: dict[tuple[str, str], asyncio.Task] = {}  # one list per bot, one unlock per bot and manager
         self.keys_probe = run_keys_probe
         self.apps_probe = run_apps_probe
+        self.app_lookup = host_addresses
         self._apps_salt = uuid.uuid4().hex  # a page compares an app's address by its hash with this, never by its text
         self._logins_locking: list[tuple[str, str]] = []  # the Locks on their way, so an unlock knows one overtook it
         self._auto_switched: dict[str, float] = {}  # CLI -> when a page last switched its account by itself
@@ -25212,6 +25243,7 @@ class Bridge:
                 raise BridgeError("name_taken", "Another setting uses the variable of this name.")
             if key is not None and new.get("locked") is not False:
                 raise BridgeError("locked", "This key is set by whoever manages this computer.")
+            await self._app_host(site)
         return await self._app_change(conn, check, "mcp.servers.add", key is not None, name=name, config={"url": site["url"]},
                                       **({} if key is None else {"bearer_token": key}))
 
@@ -25227,7 +25259,18 @@ class Bridge:
                 raise BridgeError("not_found", "Read the list again.")
             if row["why"] or not row["seen"] or p.get("seen") != row["seen"]:
                 raise BridgeError("changed", "The settings of this app changed.")
+            await self._app_host(row["site"])
         return await self._app_change(conn, check, "mcp.servers.set_api_key", True, name=name, value=key)
+
+    async def _app_host(self, site: dict) -> None:
+        """Looks the host name up once, right before the change. What it stands for can change afterwards, and Hermes looks
+        it up itself; a name that is not found now is let through, as it may be known only in another network."""
+        try:
+            found = await asyncio.wait_for(asyncio.to_thread(self.app_lookup, urlsplit(site["origin"]).hostname or ""), APP_LOOKUP_TIMEOUT)
+        except TimeoutError:
+            return
+        if any(app_ip_refused(x) for x in found):
+            raise BridgeError("leads_inside", "This name leads to an address no app is reached at.")
 
     @staticmethod
     def _app_key(key) -> None:

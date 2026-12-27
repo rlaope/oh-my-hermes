@@ -1958,6 +1958,7 @@ const vaultOf = (bot) =>
   });
 const vault = (p, op) => {
   const v = vaultOf(needBotAny(p).name);
+  for (const r of v.apps) r.old ??= [];
   for (const r of v.keys) Object.assign(r, { store: false, others: [], pointed: [], also: [], unclear: "", ...r });
   if (v.off) throw new OpError("bot_offline", "the bot is off");
   if (v.fail?.[op]) throw new OpError(v.fail[op], "It failed.");
@@ -2737,14 +2738,14 @@ const OPS = {
     const v = vault(p, "apps.add");
     if (v.apps.some((x) => x.name === p.name)) throw new OpError("exists", "The bot has an app with this name.");
     const u = new URL(p.address.includes("://") ? p.address : `https://${p.address}`);
-    v.apps.push({ name: p.name, saved: !!p.key, why: "", seen: `h${v.apps.length + 1}`, site: { origin: u.origin, host: u.host } });
+    v.apps.push({ name: p.name, saved: !!p.key, old: [], why: "", seen: `h${v.apps.length + 1}`, site: { origin: u.origin, host: u.host } });
     return {};
   },
   "apps.key_set": (p) => {
     const r = vault(p, "apps.key_set").apps.find((x) => x.name === p.name);
     if (!r) throw new OpError("not_found", "Read the list again.");
     if (r.why || r.seen !== p.seen) throw new OpError("changed", "The settings of this app changed.");
-    r.saved = true;
+    Object.assign(r, { saved: true, old: [] });
     return {};
   },
   "connections.status": (p) => {
