@@ -292,7 +292,6 @@ class JournalProjectionTests(unittest.TestCase):
     def test_an_unknown_outcome_is_not_replay_safe(self) -> None:
         unknown = {"unit_id": "core", "run_ref": "run-core", "owner": "codex", "status": "cancelled_outcome_unknown"}
         journal = build_fanout_run_journal(_summary(unknown))
-        self.assertFalse(_rows(journal)["core"]["replay_safe"])
         # Up to 7.0.0 the row said that no process had started.
         released = {**_rows(journal)["core"], "replay_safe": True, "replay_verdict": "replay_safe", "side_effect": "no_spawn_observed"}
         for name, row in (("new row", _rows(journal)["core"]), ("row of 7.0.0", released)):

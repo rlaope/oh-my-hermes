@@ -6144,9 +6144,9 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
 
         summary = self._dispatch()
 
-        self._assert_a_holds_b(summary)
-        self.assertEqual(self._row(summary)["status"], "worktree_failed")
         self.assertEqual(self._row(self._stored()), first)
+        self.assertEqual(self._row(summary)["status"], "worktree_failed")
+        self._assert_a_holds_b(summary)
         self.assertEqual(summary["recovery_available_units"], ["a"])
 
     def test_only_an_attempt_replaces_the_row_of_an_attempt(self) -> None:

@@ -324,10 +324,10 @@ class UnitVerdictTests(unittest.TestCase):
             with self.subTest(report=report):
                 summary, unit, runner = self._dispatch([_PASSING], run_verification=True, report=report)
 
-                self.assertEqual(runner.checks, [])
+                self.assertEqual(_fanout_dispatch_exit_code(summary), 1)
                 self.assertEqual((unit["exit_code"], unit["unit_state"]), (0, UNIT_STATE_FAILED))
                 self.assertEqual(unit["unit_state_reason"], report["process_status"])
-                self.assertEqual(_fanout_dispatch_exit_code(summary), 1)
+                self.assertEqual(runner.checks, [])
 
     def test_a_previously_frozen_shell_check_is_refused_unrun_not_misreported(self) -> None:
         # An old contract still carries the reporter's line. Running it would
