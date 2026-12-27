@@ -2809,6 +2809,7 @@ export const zh: Record<Key, string> = {
   "termpanel.ended": "shell 已结束",
   "termpanel.endedCode": "shell 已结束，代码 {code}",
   "termpanel.couldNotStart": "无法启动 shell：{error}",
+  "termpanel.driveNotMounted": "{folder} 所在的驱动器尚未挂载。挂载后按 Enter 重试。",
   "termpanel.divider": "调整分屏大小（双击：均分）",
   "termpanel.rang": "响铃了",
   "termpanel.splitRight": "向右拆分（{keys}）",
@@ -3057,6 +3058,7 @@ export const zh: Record<Key, string> = {
   "term.git.noUpstream": "没有 upstream",
   "term.folderGoneRan": "{folder} 已不存在，已在 {at} 中打开",
   "term.folderGoneNothing": "{folder} 已不存在，未启动任何程序",
+  "term.driveNotMounted": "{folder} 所在的驱动器尚未挂载",
   // spacing: the BOTS | TERMINALS divider and the sidebar's right edge
   "side.split": "调整机器人和终端的高度",
   "side.splitTip": "拖动为机器人或终端留出更多空间。双击恢复自动。",

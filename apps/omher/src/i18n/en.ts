@@ -2813,6 +2813,7 @@ export const en = {
   "termpanel.ended": "shell ended",
   "termpanel.endedCode": "shell ended with code {code}",
   "termpanel.couldNotStart": "The shell could not start: {error}",
+  "termpanel.driveNotMounted": "Drive for {folder} is not mounted. Mount the drive and press Enter to retry.",
   "termpanel.divider": "Resize panes (double-click: even)",
   "termpanel.rang": "Rang its bell",
   "termpanel.splitRight": "Split right ({keys})",
@@ -3062,6 +3063,7 @@ export const en = {
   "term.git.noUpstream": "No upstream",
   "term.folderGoneRan": "{folder} no longer exists, opened {at} instead",
   "term.folderGoneNothing": "{folder} no longer exists: nothing was started",
+  "term.driveNotMounted": "Drive for {folder} is not mounted",
   // spacing: the BOTS | TERMINALS divider and the sidebar's right edge
   "side.split": "Resize bots and terminals",
   "side.splitTip": "Drag to give bots or terminals more room. Double-click: back to automatic.",
