@@ -10,6 +10,10 @@ stdout, dispatch summaries, and in-flight markers are NOT evidence inputs for
 any lifecycle rung -- `lifecycle_state` still advances on journal events alone,
 and nothing below can move it.
 
+The dispatcher's stored verdict can take a rung back, never add one: a unit
+whose report says it failed or declined, and a pass made for another contract
+or base, are not ready here either (`fanout_journal.stored_rows`).
+
 One narrowly-scoped exception, added for the supervisor poll loop: the
 `unit_state` / `terminal` / `progress` fields answer "is this unit's WORK
 moving, and is it over?", which the journal cannot answer while a unit is still
@@ -64,6 +68,7 @@ from .fanout_executor_sessions import (
 )
 from .executor_readiness import observe_session_binary
 from .fanout_capacity import read_capacity_fields
+from .fanout_journal import PASS_TAKEN_BACK, gave_up, stored_rows
 from .fanout_confinement import prepare_dispatcher_git_fence
 from .fanout_artifacts import fanout_contract_digest, fanout_dispatch_summary_path
 from ..system.local_store import read_json_object_result
@@ -138,11 +143,6 @@ def project_fanout_status(
         if event_unit_id:
             events_by_unit.setdefault(event_unit_id, []).append(dict(event))
 
-    units = [
-        _unit_row(unit_id, events_by_unit[unit_id], validated_id)
-        for unit_id in sorted(events_by_unit)
-    ]
-    _apply_merge_order_position(units)
     duplicates = duplicate_session_references(event.get('executor_session') for event in events)
     contract: object = None
     contract_path = fanout_dispatch_summary_path(paths, validated_id).with_name(FANOUT_CONTRACT_FILE)
@@ -155,6 +155,12 @@ def project_fanout_status(
                 contract = decode(raw)
     except (OSError, ValueError, RecursionError):
         contract = None  # Legacy journal-only status stays readable; resume is unavailable.
+    rows = stored_rows(paths, contract) if is_string_map(contract) and contract.get('fanout_id') == validated_id else {}
+    units = [
+        _unit_row(unit_id, events_by_unit[unit_id], validated_id, rows.get(unit_id, {}))
+        for unit_id in sorted(events_by_unit)
+    ]
+    _apply_merge_order_position(units)
     for unit in units:
         request = read_clarification(clarification_path(paths, validated_id, str(unit['unit_id'])))
         clarification = clarification_evidence(request, events_by_unit[str(unit['unit_id'])])
@@ -180,7 +186,7 @@ def project_fanout_status(
             if attempt == current and event.get('event') == 'capacity_admission_observed':
                 capacity = read_capacity_fields(event)
         unit.update(capacity)
-    _apply_unit_progress(paths, validated_id, units)
+    _apply_unit_progress(paths, validated_id, units, rows)
     if unit_id is not None:
         units = [unit for unit in units if unit['unit_id'] == unit_id]
         if not units:
@@ -356,7 +362,9 @@ _UNIT_STATE_UNKNOWN = "unknown"
 # is still the live source: its state is `unknown`, never a summary's word.
 
 
-def _apply_unit_progress(paths: OmhPaths, fanout_id: str, units: list[dict[str, Any]]) -> None:
+def _apply_unit_progress(
+    paths: OmhPaths, fanout_id: str, units: list[dict[str, Any]], stored: Mapping[str, dict[str, Any]],
+) -> None:
     """Attach `unit_state`, `terminal`, and `progress` to every roster row.
 
     The supervisor poll loop (`omh coding fanout status --json`, driven by the
@@ -379,7 +387,7 @@ def _apply_unit_progress(paths: OmhPaths, fanout_id: str, units: list[dict[str, 
     concluding the work finished.
     """
     from_markers, unassessed = _marker_progress(paths, fanout_id)
-    from_summary, summary_recorded_at = _summary_progress(paths, fanout_id)
+    from_summary, summary_recorded_at = _summary_progress(paths, fanout_id, stored)
     for unit in units:
         row_id = str(unit.get("unit_id", ""))
         observed = from_markers.get(row_id)
@@ -463,7 +471,7 @@ def _marker_progress(
 
 
 def _summary_progress(
-    paths: OmhPaths, fanout_id: str,
+    paths: OmhPaths, fanout_id: str, stored: Mapping[str, dict[str, Any]],
 ) -> tuple[dict[str, tuple[str, str, int | None, str]], dict[str, datetime | None]]:
     """Post-exit progress readings, keyed by unit id, from the dispatch summary.
 
@@ -477,7 +485,7 @@ def _summary_progress(
     summary, error = read_json_object_result(summary_path)
     if error is not None or not isinstance(summary, Mapping):
         return {}, {}
-    entries = summary.get("units")
+    entries = list(stored.values()) or summary.get("units")
     if not isinstance(entries, list):
         return {}, {}
     file_time = _file_mtime(summary_path)
@@ -570,9 +578,14 @@ def _unit_id_for_event(event: Mapping[str, Any], fanout_id: str) -> str:
     return run_id[len(prefix):] if run_id.startswith(prefix) else ""
 
 
-def _unit_row(unit_id: str, events: list[dict[str, Any]], fanout_id: str) -> dict[str, Any]:
+def _unit_row(unit_id: str, events: list[dict[str, Any]], fanout_id: str, stored: Mapping[str, Any]) -> dict[str, Any]:
     ordered = sorted(events, key=lambda event: str(event.get("observed_at", "")))
     projection = project_run_lifecycle(ordered, run_id=f"{fanout_id}-{unit_id}")
+    results = [event.get("attempt_id") for event in ordered
+               if canonical_observation_event(str(event.get("event", ""))) == "executor_result_observed"]
+    if (stored.get("unit_state_reason") == PASS_TAKEN_BACK or gave_up(stored)) and results[-1:] == [stored.get("attempt_id")]:
+        projection = {**projection, "unit_verification_observed": False,
+                      "execution_observed": projection.get("execution_observed") and stored.get("process_succeeded")}
     latest = ordered[-1]
     return {
         "unit_id": unit_id,

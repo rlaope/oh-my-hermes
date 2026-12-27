@@ -5964,12 +5964,14 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
         self.on_check = None
         self._prepare()
 
-    def _prepare(self, check: str = _PASS, *, depends: bool = True, **extra: object) -> None:
+    def _prepare(self, check: str = _PASS, *, depends: bool = True, more: str = "", **extra: object) -> None:
         units = [
             {"unit_id": "a", "title": "A", "owner": "codex", "file_scope": ["a/"], "verification_commands": [check], **extra},
-            {"unit_id": "b", "title": "B", "owner": "codex", "file_scope": ["b/"], "verification_commands": [self._PASS],
-             **({"depends_on": ["a"]} if depends else {})},
         ]
+        for unit_id in "b" + more:
+            units.append(
+                {"unit_id": unit_id, "title": unit_id.upper(), "owner": "codex", "file_scope": [f"{unit_id}/"],
+                 "verification_commands": [self._PASS], **({"depends_on": [units[-1]["unit_id"]]} if depends else {})})
         self.contract = write_fanout_contract(self.paths, build_fanout_contract(_GOAL, units))
 
     def _works(self, unit_id: str, worktree: Path) -> tuple[int, dict[str, object] | None]:
@@ -6020,6 +6022,19 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
 
     def _run_journal(self) -> dict[str, object]:
         return json.loads(self._summary_path().with_name("run_journal.json").read_text(encoding="utf-8"))
+
+    def _status(self, *extra: str) -> tuple[int, list[str]]:
+        """`omh coding fanout status`: its exit code and the units it calls ready."""
+        code, stdout, _stderr = run_cli([
+            "--omh-home", str(self.paths.omh_home), "--hermes-home", str(self.paths.hermes_home),
+            "coding", "fanout", "status", "--fanout-id", str(self.contract["fanout_id"]), *extra])
+        return code, json.loads(stdout)["integration_ready_units"]
+
+    def _commit(self, *how: str) -> str:
+        """One more commit in the operator's checkout, as the next `--base-ref HEAD`."""
+        _git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", *(how or ("commit", "-q", "--allow-empty", "-m", "next")))
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True, text=True, check=True).stdout.strip()
 
     @staticmethod
     def _row(summary, unit_id: str = "a") -> dict[str, object]:
@@ -6091,6 +6106,7 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
                     old = self._run_journal()
                     self.assertEqual((self._row(self._stored())["unit_state"], self._row(old)["terminal_state"]),
                                      ("verified", "succeeded"))
+                    self.assertEqual(self._status("--wait"), (1, []))
                     self.spawned.clear()
 
                     summary = self._dispatch(**({"resume_journal": old} if resumed else {"only_units": ["b"]}))
@@ -6103,29 +6119,57 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
                     if resumed:
                         self.assertEqual(_fanout_dispatch_exit_code(summary), 1)
 
-    def test_a_pass_counts_only_for_the_contract_and_the_commit_it_was_made_for(self) -> None:
-        for changed in ("check", "base commit"):
+    def test_a_pass_counts_only_for_its_contract_and_a_commit_that_builds_on_its_base(self) -> None:
+        for changed in ("check", "older base", "no answer from git"):
             with self.subTest(changed=changed):
                 self.setUp()
                 self._prepare(depends=False)
-                self.assertEqual(self._dispatch(only_units=["a"])["integration_ready_units"], ["a"])
-                base = self.sha
+                base = self._commit()
+                self.assertEqual(self._dispatch(only_units=["a"], base_sha=base)["integration_ready_units"], ["a"])
+                self.assertEqual(self._status(), (0, ["a"]))
                 if changed == "check":
                     self._prepare(self._FAIL, depends=False)
+                elif changed == "older base":
+                    base = self.sha
                 else:
-                    base = self._new_base()
+                    stored = self._stored()
+                    self._row(stored)["unit_result"]["base_sha"] = "0" * 40
+                    self._summary_path().write_text(json.dumps(stored), encoding="utf-8")
 
                 summary = self._dispatch(base_sha=base)
 
                 self.assertEqual(self.spawned, ["a", "b"])
-                self.assertEqual(summary["integration_ready_units"], [])
-                self.assertEqual(self._stored()["integration_ready_units"], [])
                 self.assertEqual(self._row(self._stored())["unit_state"], "unverified")
+                self.assertEqual(self._stored()["integration_ready_units"], [])
+                self.assertEqual(summary["integration_ready_units"], [])
+                self.assertEqual(self._status("--wait"), (1, []))
 
-    def _new_base(self) -> str:
-        _git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "next")
-        return subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True, text=True, check=True).stdout.strip()
+    def test_status_takes_a_pass_back_once_its_contract_changed(self) -> None:
+        self._dispatch(only_units=["a"])
+        self.assertEqual(self._status(), (0, ["a"]))
+        self._prepare(self._FAIL)
+        self.assertEqual(self._status("--wait"), (1, []))
+
+    def test_a_pass_survives_the_merge_of_its_unit(self) -> None:
+        for resumed in (False, True):
+            with self.subTest(resumed=resumed):
+                self.setUp()
+                self._prepare(more="c")
+                base, journal = self.sha, None
+                for unit_id, done in (("a", ["a"]), ("b", ["a", "b"]), ("c", ["a", "b", "c"])):
+                    summary = self._dispatch(only_units=[unit_id], base_sha=base, resume_journal=journal)
+                    self.assertEqual([self._row(self._stored(), name)["unit_state"] for name in done], ["verified"] * len(done))
+                    self.assertEqual(summary["integration_ready_units"], done)
+                    self.assertEqual(self._status("--wait"), (0, done))
+                    journal = self._run_journal() if resumed else None
+                    base = self._commit(
+                        "merge", "-q", "--no-ff", "-m", unit_id, str(self._row(self.contract, unit_id)["branch_suggestion"]))
+
+                again = self._dispatch(base_sha=base, resume_journal=journal)
+
+                self.assertEqual(self.spawned, ["a", "b", "c"])
+                self.assertEqual(again["integration_ready_units"], ["a", "b", "c"])
+                self.assertEqual((_fanout_dispatch_exit_code(again), self._status("--wait")[0]), (0, 0))
 
     def test_a_partial_dispatch_keeps_the_failure_of_the_other_unit(self) -> None:
         self._prepare(depends=False)
@@ -6148,6 +6192,10 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
         self.assertEqual(self._row(summary)["status"], "worktree_failed")
         self._assert_a_holds_b(summary)
         self.assertEqual(summary["recovery_available_units"], ["a"])
+        # The run's own history says the same, not only the printed row.
+        events = json.dumps(show_run(self.paths, str(first["run_ref"]))["journal_events"])
+        self.assertIn("look at it before you run this unit again", events)
+        self.assertNotIn("remove it", events)
 
     def test_only_an_attempt_replaces_the_row_of_an_attempt(self) -> None:
         ran = {"unit_id": "a", "status": "failed", "exit_code": 1}

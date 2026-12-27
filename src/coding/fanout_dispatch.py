@@ -179,6 +179,7 @@ from .fanout_journal import (
     never_started,
     plan_fanout_resume,
     resume_counts,
+    stored_rows,
     write_fanout_run_journal,
 )
 from .fanout_review_budget import (
@@ -2722,7 +2723,12 @@ def dispatch_fanout(
         else _owner_skill_discoveries(capability_valid_units, project_root=repo_root)
     )
     results: dict[str, dict[str, Any]] = {}
-    prior_rows = _stored_rows(paths, contract, base_sha)
+
+    def _builds_on(base: str) -> bool:
+        return base == base_sha or _git_text(
+            runner, repo_root, ["git", "merge-base", "--is-ancestor", base, base_sha]) is not None
+
+    prior_rows = stored_rows(paths, contract, base_sha, _builds_on)
     # Read once, before any unit is considered: the plan is a pure function of
     # the prior journal and the contract's own dependency edges, so it is the
     # same plan on every machine and can be printed before anything spawns.
@@ -3347,7 +3353,7 @@ def dispatch_fanout(
         # has nothing to say here and should not carry an empty section.
         summary["cancellation"] = _cancellation_rollup(summary_units)
     persisted = not dry_run and bool(fanout_id)
-    rows = _merged_rows(_stored_rows(paths, contract, base_sha), summary_units) if persisted else summary_units
+    rows = _merged_rows(stored_rows(paths, contract, base_sha, _builds_on), summary_units) if persisted else summary_units
     _apply_integration_readiness(rows)
     summary["integration_ready_units"] = [str(row["unit_id"]) for row in rows if row["integration_ready"]]
     # The counterpart to process success: units that failed but left work worth
@@ -5679,9 +5685,6 @@ def _dispatch_unit(
         contract_digest=session_contract_digest,
         confinement=probe_fence,
     ))
-    if worktree_record.get("refusal") == "worktree_path_already_exists":
-        worktree_record["reason"] = (
-            f"worktree path already exists: {worktree}; it may hold work, so look at it before you run this unit again")
     if not worktree_record.get("created") and not worktree_record.get('reused'):
         return {
             "unit_id": unit_id,
@@ -7603,28 +7606,6 @@ def _ensure_unit_run(paths: OmhPaths, unit: Mapping[str, Any], owner: str) -> No
             "verification_summary": "observed via journal worker_dispatch/worker_result events",
         },
     )
-
-
-def _stored_rows(paths: OmhPaths, contract: Mapping[str, Any], base_sha: str) -> dict[str, dict[str, Any]]:
-    """The stored row of each unit's newest attempt, which is its verdict under this contract and base."""
-    from .fanout_artifacts import fanout_dispatch_summary_path
-
-    if not contract.get("fanout_id"):
-        return {}
-    summary = read_json_object_result(fanout_dispatch_summary_path(paths, str(contract["fanout_id"])))[0] or {}
-    made_for = (summary.get("contract_digest"), summary.get("base_sha"))
-    rows = {str(row.get("unit_id", "")): row for row in summary.get("units", []) if isinstance(row, dict)}
-    for row in rows.values():
-        if row.get("process_succeeded") and gave_up(row):  # Up to 7.0.0 exit 0 outranked the unit's own word.
-            row.update(_dispatch_status_ladder(result_schema_valid=True), status="failed",
-                       unit_state=UNIT_STATE_FAILED, unit_state_reason=gave_up(row))
-        if made_for != (fanout_contract_digest(contract), base_sha):
-            row.pop("executor_session", None)
-            row.pop("session_recovery_snapshot", None)
-            if row.get("unit_verification_observed"):
-                row.update(unit_verification_observed=False, unit_state=UNIT_STATE_UNVERIFIED,
-                           unit_state_reason="verification_not_observed")
-    return rows
 
 
 def _already_completed(paths: OmhPaths, unit: Mapping[str, Any], row: Mapping[str, Any], *, blocked: bool) -> bool:

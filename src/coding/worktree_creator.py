@@ -280,7 +280,7 @@ def _pre_add_refusal(
     if worktree_path.exists() or str(worktree_path) in _registered_worktree_paths(runner, repo_root):
         return (
             "worktree_path_already_exists",
-            f"worktree path already exists: {worktree_path}; remove it or dispatch --unit selectively",
+            f"worktree path already exists: {worktree_path}; it may hold work, so look at it before you run this unit again",
         )
     code, _stdout, _stderr = _git(runner, repo_root, ["git", "check-ref-format", f"refs/heads/{branch}"], failure=failure)
     if code != 0:

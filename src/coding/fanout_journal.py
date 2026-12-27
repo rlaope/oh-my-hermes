@@ -65,8 +65,10 @@ import re
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-from ..system.local_store import atomic_write_json, utc_now
+from ..system.local_store import atomic_write_json, read_json_object_result, utc_now
+from ..system.paths import OmhPaths
 from ..workflows.observation_journal import project_bound_failure_diagnostic
+from .fanout_artifacts import fanout_contract_digest, fanout_dispatch_summary_path
 from .fanout_failure_diagnostics import is_object_list, is_string_map
 from .fanout_executor_sessions import bound_session_fields
 from .fanout_capacity import CAPACITY_STATUSES, read_capacity_fields
@@ -78,6 +80,7 @@ from .fanout_retry import (
     classify_unit_failure,
     replay_safety,
 )
+from .unit_execution_state import UNIT_STATE_FAILED, UNIT_STATE_UNVERIFIED
 
 FANOUT_RUN_JOURNAL_SCHEMA_VERSION = "fanout_run_journal/v1"
 FANOUT_RESUME_PLAN_SCHEMA_VERSION = "fanout_resume_plan/v1"
@@ -678,6 +681,40 @@ def gave_up(entry: Mapping[str, Any]) -> str:
     unit_result = entry.get("unit_result")
     word = str(unit_result.get("process_status", "")) if entry.get("result_schema_valid") and isinstance(unit_result, Mapping) else ""
     return word if word in ("process_failed", "process_declined") else ""
+
+
+# `unit_state_reason` of a pass that was observed, and no longer counts.
+PASS_TAKEN_BACK = "verified_for_another_contract_or_base"
+
+
+def stored_rows(
+    paths: OmhPaths, contract: Mapping[str, Any], base_sha: str = "", builds_on: Callable[[str], bool] = lambda _base: True,
+) -> dict[str, dict[str, Any]]:
+    """The stored row of each unit's newest attempt, which is its verdict under this contract.
+
+    A pass is taken back when the contract is another one, or when the commit to build on does not build on the one
+    the pass was made for (`builds_on`). Merging a verified unit moves the base and takes nothing back.
+    """
+    if not contract.get("fanout_id"):
+        return {}
+    summary = read_json_object_result(fanout_dispatch_summary_path(paths, str(contract["fanout_id"])))[0] or {}
+    same_contract = summary.get("contract_digest") == fanout_contract_digest(contract)
+    units = summary.get("units")
+    rows = {str(row.get("unit_id", "")): row for row in (units if isinstance(units, list) else []) if isinstance(row, dict)}
+    for row in rows.values():
+        report = row.get("unit_result")
+        made_on = str(report.get("base_sha") or "") if isinstance(report, Mapping) else ""
+        lost = {"unit_verification_observed": False, "integration_ready": False}
+        if row.get("process_succeeded") and gave_up(row):  # Up to 7.0.0 exit 0 outranked the unit's own word.
+            row.update(lost, process_succeeded=False, status="failed",
+                       unit_state=UNIT_STATE_FAILED, unit_state_reason=gave_up(row))
+        elif row.get("unit_verification_observed") and not (
+                same_contract and builds_on(made_on or str(summary.get("base_sha", "")))):
+            row.update(lost, unit_state=UNIT_STATE_UNVERIFIED, unit_state_reason=PASS_TAKEN_BACK)
+        if not same_contract or summary.get("base_sha") != base_sha:
+            row.pop("executor_session", None)
+            row.pop("session_recovery_snapshot", None)
+    return rows
 
 
 def _decline_reason(entry: Mapping[str, Any]) -> str:
