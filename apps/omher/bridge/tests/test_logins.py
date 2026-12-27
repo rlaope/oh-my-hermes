@@ -467,6 +467,8 @@ class RecentUse(Page):
 
     async def test_a_file_that_cannot_be_read_is_no_empty_list_and_leaves_no_word_in_a_log(self):
         self.turn({"action": "fill", "handle": ITEM}, filled())
+        # a test loop runs in debug mode, where asyncio warns of each step over 0.1 s: a slow computer is no finding here
+        asyncio.get_running_loop().slow_callback_duration = float("inf")
         with self.assertNoLogs(level="WARNING"):
             with contextlib.closing(sqlite3.connect(self.db, isolation_level=None)) as con:
                 con.execute("BEGIN EXCLUSIVE")
