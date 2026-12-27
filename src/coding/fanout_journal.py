@@ -528,7 +528,7 @@ def _unit_resume_decision(
             action = "hold_input_stale"
         return _decision(unit_id, prior_state=prior_state, action=action,
             reason="parent decision " + state + "; original workspace must remain unchanged", row=row)
-    if row.get("status") == "cancelled_outcome_unknown":  # Up to 1.0.12 it was stored as safe.
+    if row.get("status") == "cancelled_outcome_unknown":  # Up to 7.0.0 it was stored as safe.
         row = {**row, **replay_safety(None)}
     if not bool(row.get("replay_safe")):
         return _decision(
