@@ -254,6 +254,39 @@ describe("picks of an open question", () => {
     expect([card().draft!.picks.q0, k.of("q0").answer]).toEqual([pick(["Team"]), "Team"]);
   });
 
+  it("stay, marked as not saved, when the bridge has forgotten them", async () => {
+    const { store, emit, calls, card } = await open(keeper().answer);
+    emit({ ...ASK, ...saves } as BridgeEvent);
+    store.actions.draftClarify("srq-1", { picks: { q0: pick(["Users"]) }, done: [] }, "kami");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(card().kept!.q0).toEqual({ answer: "Users", rev: 1 });
+    emit({ ...ASK, ...saves, revs: {} } as BridgeEvent); // the bridge started again
+    expect(card().draft!.picks.q0).toEqual(pick(["Users"]));
+    expect([card().unsaved, card().kept!.q0]).toEqual([["q0"], { answer: null, rev: 0 }]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls).toHaveLength(1);
+    store.actions.draftClarify("srq-1", { picks: { q0: pick(["Team"]) }, done: [] }, "kami");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls[1].params).toMatchObject({ answer: "Team", rev: 0 });
+    // one taken back before has nothing to mark
+    store.actions.draftClarify("srq-1", { picks: { q0: pick([]) }, done: [] }, "kami");
+    await vi.advanceTimersByTimeAsync(500);
+    emit({ ...ASK, ...saves, revs: {} } as BridgeEvent);
+    expect(card().unsaved).toEqual([]);
+  });
+
+  it("a field that is left saves its text and keeps what else changed since", async () => {
+    const { store, emit, calls, card } = await open(keeper().answer);
+    emit({ ...ASK, ...saves } as BridgeEvent);
+    store.actions.draftClarify("srq-1", { picks: { q1: pick([], "the beta") }, done: ["q0"], typing: "q1" }, "kami");
+    store.actions.leaveClarify("srq-1", "q0", "kami"); // another field
+    expect(card().draft!.typing).toBe("q1");
+    store.actions.leaveClarify("srq-1", "q1", "kami");
+    expect(card().draft).toEqual({ picks: { q1: pick([], "the beta") }, done: ["q0"], typing: undefined });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(calls.map((c) => c.params.answer)).toEqual(["the beta"]);
+  });
+
   it("typed text is saved only once the person left its field", async () => {
     const { store, emit, calls, card } = await open(keeper().answer);
     emit({ ...ASK, ...saves } as BridgeEvent);

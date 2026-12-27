@@ -1003,6 +1003,9 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.card-got + .card {
+  margin-top: 7px;
+}
 .card-got .none {
   color: var(--quiet);
 }

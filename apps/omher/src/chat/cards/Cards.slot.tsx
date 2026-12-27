@@ -6,7 +6,7 @@
 // of a numbered choice picks it ("Other…" is the last number, never while typing in a field or composing) and Enter
 // picks the focused choice or sends the text. The sidebar's Needs-you strip and ⌘J scroll a card into view and focus it.
 import "./cards.css";
-import { useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type ComponentProps, type KeyboardEvent, type Ref, type RefObject } from "react";
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, ApprovalJob, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
 import { jobNames } from "../../lib/notify";
@@ -286,6 +286,35 @@ export interface QuestionKeys {
   key: (e: KeyboardEvent<HTMLElement>) => void;
 }
 
+/** The text field of an answer. Its text counts once the person leaves the field, not when another window comes to the
+ *  front; a field that goes away with the text just typed (another chat, the phone's Back) was left too. */
+export function AnswerInput({ onText, onLeave, onBlur, ...rest }: Omit<ComponentProps<"input">, "onChange"> & { onText: (text: string) => void; onLeave: () => void }) {
+  const typed = useRef(false);
+  const leave = () => {
+    if (!typed.current) return;
+    typed.current = false;
+    onLeave();
+  };
+  const last = useRef(leave);
+  useEffect(() => {
+    last.current = leave;
+  });
+  useEffect(() => () => last.current(), []);
+  return (
+    <input
+      {...rest}
+      onChange={(e) => {
+        typed.current = true;
+        onText(e.target.value);
+      }}
+      onBlur={(e) => {
+        if (document.activeElement !== e.currentTarget) leave();
+        onBlur?.(e);
+      }}
+    />
+  );
+}
+
 /** One question's choices as numbered rows, one per line (gray when selected), plus a free-text "Other" as the
  *  last number, or just the text field. A row shows the choice without a trailing "(Recommended)" / "(권장)" (a
  *  badge instead) and splits a " — " into a title and a dimmer description; the answer is still the choice as
@@ -296,6 +325,7 @@ export function QuestionInput({
   pick,
   disabled,
   onChange,
+  onLeave = () => undefined,
   index,
   onPickOne,
   onSubmitOther,
@@ -308,6 +338,8 @@ export function QuestionInput({
   disabled: boolean;
   /** `typing`: the person is in a text field, so what stands there is not an answer yet. */
   onChange: (p: Pick, typing?: boolean) => void;
+  /** The person left the text field, or it went away with text just typed. */
+  onLeave?: () => void;
   index: number;
   onPickOne?: (c: string) => void;
   onSubmitOther?: () => void;
@@ -320,17 +352,6 @@ export function QuestionInput({
   const multi = !!q.multi_select && choices.length > 0;
   const [otherOpen, setOtherOpen] = useState(false);
   const otherRef = useRef<HTMLInputElement>(null);
-  // text counts when the person leaves its field, not when another window comes to the front
-  const typed = useRef(false);
-  const type = (p: Pick) => {
-    typed.current = true;
-    onChange(p, true);
-  };
-  const leave = (field: HTMLInputElement) => {
-    if (!typed.current || document.activeElement === field) return;
-    typed.current = false;
-    onChange(pick);
-  };
   const toggle = (c: string) => {
     if (onPickOne && !multi) return onPickOne(c);
     const on = pick.chosen.includes(c);
@@ -352,14 +373,14 @@ export function QuestionInput({
   useImperativeHandle(keys, () => ({ key: onKey }));
   if (!choices.length) {
     return (
-      <input
+      <AnswerInput
         className="card-in iv-in"
         value={pick.other}
         disabled={disabled}
         placeholder={t("card.answerOpt")}
         aria-label={t("card.answerN", { n: index + 1 })}
-        onChange={(e) => type({ chosen: [], other: e.target.value })}
-        onBlur={(e) => leave(e.currentTarget)}
+        onText={(other) => onChange({ chosen: [], other }, true)}
+        onLeave={onLeave}
       />
     );
   }
@@ -421,7 +442,7 @@ export function QuestionInput({
         </span>
       </button>
       {showOther && (
-        <input
+        <AnswerInput
           ref={otherRef}
           className="card-in iv-in iv-other"
           value={pick.other}
@@ -429,9 +450,9 @@ export function QuestionInput({
           autoFocus={otherOpen && !pick.other}
           placeholder={multi ? t("card.otherMulti") : t("card.otherOne")}
           aria-label={t("card.otherN", { n: index + 1 })}
-          onChange={(e) => type({ chosen: multi ? pick.chosen : [], other: e.target.value })}
-          onBlur={(e) => {
-            leave(e.currentTarget);
+          onText={(other) => onChange({ chosen: multi ? pick.chosen : [], other }, true)}
+          onLeave={onLeave}
+          onBlur={() => {
             if (!pick.other.trim()) setOtherOpen(false);
           }}
           onKeyDown={(e) => {
@@ -507,6 +528,7 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
               pick={picks[q.qid] ?? EMPTY}
               disabled={busy}
               onChange={(p, typing) => s.draftClarify(item.request_id, { ...draft, picks: { ...picks, [q.qid]: p }, typing: typing ? q.qid : undefined }, bot)}
+              onLeave={() => s.leaveClarify(item.request_id, q.qid, bot)}
             />
           </li>
         ))}
@@ -551,6 +573,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   const draft = item.draft ?? { picks: {}, done: [] };
   const pick = draft.picks.q ?? EMPTY;
   const setPick = (p: Pick, typing?: boolean) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, q: p }, typing: typing ? "q" : undefined }, bot);
+  const leavePick = () => s.leaveClarify(item.request_id, "q", bot);
   const keys = useRef<QuestionKeys>(null);
   const ref = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -600,6 +623,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
           pick={pick}
           disabled={busy}
           onChange={setPick}
+          onLeave={leavePick}
           onPickOne={(c) => void answer(c)}
           onSubmitOther={() => void answer(multi ? given ?? "" : pick.other)}
           flat
@@ -622,13 +646,14 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
               void answer(pick.other);
             }}
           >
-            <input
+            <AnswerInput
               className="card-in"
               value={pick.other}
               disabled={busy}
               placeholder={t("card.yourAnswer")}
               aria-label={t("card.yourAnswer")}
-              onChange={(e) => setPick({ chosen: [], other: e.target.value })}
+              onText={(other) => setPick({ chosen: [], other }, true)}
+              onLeave={leavePick}
             />
             <button type="submit" className="card-btn soft" disabled={busy || !pick.other.trim()}>
               {t("card.answer")}
@@ -649,8 +674,8 @@ const multiPick = (q: { choices?: string[] | null; multi_select?: boolean }) => 
 function TimedOut({ bot, item, detail }: { bot: string; item: ClarifyItem; detail: string }) {
   const s = useStore();
   const draft = item.draft ?? { picks: {}, done: [] };
-  // time ran out while the person was typing: the field opens again at once, with the text and the cursor
-  const typing = useRef(draft.typing);
+  // time ran out while the person was in the field: it opens again at once, with the text and the cursor
+  const typing = useRef(document.activeElement?.matches("input.card-in") ? draft.typing : undefined);
   const [open, setOpen] = useState(!!typing.current);
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -722,6 +747,7 @@ function TimedOut({ bot, item, detail }: { bot: string; item: ClarifyItem; detai
                   pick={draft.picks[q.qid] ?? EMPTY}
                   disabled={false}
                   onChange={(p, typing) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, [q.qid]: p }, typing: typing ? q.qid : undefined }, bot)}
+              onLeave={() => s.leaveClarify(item.request_id, q.qid, bot)}
                 />
               </li>
             ))}

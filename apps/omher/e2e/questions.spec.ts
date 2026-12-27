@@ -183,12 +183,51 @@ test("half-typed text is not sent when time runs out: the field opens again with
   expect(sent.map((m) => [m.op, m.answer])).toEqual([["clarify.save", "Developers"]]);
   await expect(timeline.getByTestId("card-line")).toContainText("the bot got 1 of 3 answers");
   await expect(timeline.getByTestId("card-got").locator("li")).toHaveText([/→ Developers$/, /→ no answer$/, /→ no answer$/]);
+  const [list, box] = [await timeline.getByTestId("card-got").boundingBox(), await form.boundingBox()];
+  expect(Math.round(box!.y - (list!.y + list!.height))).toBe(7);
   if (process.env.QUESTION_SHOTS) await page.screenshot({ path: `${process.env.QUESTION_SHOTS}/late-got-some.png` });
   await expect(page.getByTestId("stop")).toHaveCount(0);
   await form.getByRole("button", { name: "Send as a message" }).click();
   await expect.poll(() => sent.at(-1)?.op).toBe("chat.send");
   expect(sent.at(-1).text).toMatch(/^My answers to your questions:\n- .+\n  → the beta$/);
 });
+
+test("a text field left by a change of chat counts as left, and the end takes nothing from the message box", async ({ page }) => {
+  const sent = saved(page);
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 8_000 });
+  const timeline = page.getByTestId("timeline");
+  await timeline.getByTestId("card-interview").locator("input.card-in").last().fill("the beta");
+  await page.keyboard.press("ControlOrMeta+2"); // by keyboard: the field goes away without losing the focus first
+  await expect(page.getByTestId("bot-kami")).not.toHaveAttribute("aria-current", "true");
+  await expect.poll(() => sent.map((m) => [m.op, m.answer])).toEqual([["clarify.save", "the beta"]]);
+  await page.keyboard.press("ControlOrMeta+1");
+  const box = page.getByTestId("composer");
+  await box.click();
+  await page.keyboard.type("check the build");
+  await expect(timeline.getByTestId("card-line")).toContainText("the bot got 1 of 3 answers", { timeout: 12_000 });
+  await page.keyboard.type(" and the docs");
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue("check the build and the docs");
+  await expect(timeline.getByTestId("card-late-form")).toHaveCount(0);
+});
+
+for (const where of ["chat", "Needs you"])
+  test(`one question with only a text field keeps half-typed text to itself (${where})`, async ({ page }) => {
+    const sent = saved(page);
+    await page.goto("/");
+    await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+    if (where === "Needs you") await page.getByTestId("places").click(); // the open panel turns to the question
+    await mock("mock.emit", { held: true, events: [{ event: "clarify.request", bot: "kami", request_id: "one", question: "What is the title?", qid: "q0", saves: "timeout", left_s: 90 }] });
+    const field = (where === "chat" ? page.getByTestId("card-clarify") : page.locator(".nd-line")).locator("input.card-in");
+    await field.fill("Half a ti");
+    await page.waitForTimeout(1200);
+    expect(sent).toEqual([]);
+    await page.keyboard.type("tle");
+    await page.keyboard.press("Tab");
+    await expect.poll(() => sent.map((m) => [m.op, m.question_id, m.answer])).toEqual([["clarify.save", "q0", "Half a title"]]);
+  });
 
 test("with every answer picked the time ending is a Submit: answered, and nothing left to send again", async ({ page }) => {
   await page.goto("/");

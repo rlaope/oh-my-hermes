@@ -26,7 +26,7 @@ import { composing } from "../lib/ime";
 import { answerOf, EMPTY, pickText } from "../chat/cards/answers";
 import { respond } from "../chat/cards/respond";
 import { asksSecret } from "../chat/cards/asksSecret";
-import { AtEnd, foldedRows, NotHere, QuestionInput, type QuestionKeys } from "../chat/cards/Cards.slot";
+import { AtEnd, foldedRows, NotHere, AnswerInput, QuestionInput, type QuestionKeys } from "../chat/cards/Cards.slot";
 import { answerLine, changeLine, EMPTY_DRAFT, multiOf, openLine, questionsOf, recommendedAt, selectAnswered, selectNeeds, stepAnswers, type NeedAsk } from "./asks";
 import { blockedKey, useBlockedAsks, useBoardNow, type BlockedAsk } from "../items/blocked";
 import { age } from "../sidebar/Needs";
@@ -256,13 +256,13 @@ function NeedCard({ ask, bot, now, onError }: { ask: NeedAsk; bot: Bot; now: num
             }
             return (
               <li key={q.qid} className="nd-open" data-testid="needs-open">
-                <Line q={q} index={i} pick={draft.picks[q.qid] ?? EMPTY} busy={busy} keys={keys} onPick={(p, typing) => save({ ...draft, picks: { ...draft.picks, [q.qid]: p } }, typing ? q.qid : undefined)} onAnswer={(p) => answerStep(q, p)} />
+                <Line q={q} index={i} pick={draft.picks[q.qid] ?? EMPTY} busy={busy} keys={keys} onPick={(p, typing) => save({ ...draft, picks: { ...draft.picks, [q.qid]: p } }, typing ? q.qid : undefined)} onLeave={() => s.leaveClarify(item.request_id, q.qid, key)} onAnswer={(p) => answerStep(q, p)} />
               </li>
             );
           })}
         </ol>
       ) : (
-        <Line q={qs[0]} index={0} pick={draft.picks.q ?? EMPTY} busy={busy} keys={keys} onPick={(p, typing) => save({ ...draft, picks: { ...draft.picks, q: p } }, typing ? "q" : undefined)} onAnswer={answerOne} />
+        <Line q={qs[0]} index={0} pick={draft.picks.q ?? EMPTY} busy={busy} keys={keys} onPick={(p, typing) => save({ ...draft, picks: { ...draft.picks, q: p } }, typing ? "q" : undefined)} onLeave={() => s.leaveClarify(item.request_id, "q", key)} onAnswer={answerOne} />
       )}
       {(several || err) && (
         <div className="nd-acts">
@@ -293,6 +293,7 @@ function Line({
   busy,
   keys,
   onPick,
+  onLeave,
   onAnswer,
 }: {
   q: ClarifyQuestion;
@@ -301,6 +302,7 @@ function Line({
   busy: boolean;
   keys: React.RefObject<QuestionKeys | null>;
   onPick: (p: ClarifyPick, typing?: boolean) => void;
+  onLeave: () => void;
   onAnswer: (p: ClarifyPick) => void;
 }) {
   const choices = q.choices?.filter((c) => c.trim()) ?? [];
@@ -321,6 +323,7 @@ function Line({
             pick={pick}
             disabled={busy}
             onChange={onPick}
+            onLeave={onLeave}
             onPickOne={(c) => onAnswer({ chosen: [c], other: "" })}
             onSubmitOther={() => given !== null && onAnswer(multi ? pick : { chosen: [], other: pick.other })}
             flat
@@ -344,19 +347,17 @@ function Line({
             if (e.key === "Enter" && composing(e)) e.preventDefault();
           }}
         >
-          <input
+          <AnswerInput
             className="card-in"
             value={text}
             disabled={busy}
             placeholder={t("card.yourAnswer")}
             aria-label={t("card.answerN", { n: index + 1 })}
-            onChange={(e) => {
-              setText(e.target.value);
-              onPick({ chosen: [], other: e.target.value }, true);
+            onText={(other) => {
+              setText(other);
+              onPick({ chosen: [], other }, true);
             }}
-            onBlur={(e) => {
-              if (document.activeElement !== e.currentTarget && text !== "") onPick({ chosen: [], other: text });
-            }}
+            onLeave={onLeave}
           />
           <button type="submit" className="card-btn soft" disabled={busy || !text.trim()}>
             {t("card.answer")}

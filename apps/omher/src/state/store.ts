@@ -2262,7 +2262,10 @@ function keptPicks(ev: Extract<BridgeEvent, { event: "clarify.request" }>, was: 
     kept[q.key] = { answer, rev: ev.revs?.[q.id] ?? 0 };
     const here = answerIn(mine, q);
     if (mine?.typing === q.key || asksSecret(q.question)) continue;
-    if (here !== before && here !== answer && answer === before) unsaved.push(q.key);
+    // a lower count: the bridge started again or forgot its picks, and nobody took this one back
+    const forgot = kept[q.key].rev < (was?.kept?.[q.key]?.rev ?? 0);
+    if (here !== null && here !== answer && forgot) unsaved.push(q.key);
+    else if (here !== before && here !== answer && answer === before) unsaved.push(q.key);
     else if (here !== answer) picks[q.key] = pickOf(answer, q.choices, q.multi);
   }
   const draft = Object.keys(picks).length ? { ...mine, picks, done: mine?.done ?? Object.keys(picks) } : mine;
@@ -4207,6 +4210,8 @@ export interface Actions {
   respondSecure(requestId: string, answer: SecureAnswer, bot?: string): Promise<SecureFail | null>;
   /** An interview's picks so far (shared by the chat card and the Needs-you panel). */
   draftClarify(requestId: string, draft: ClarifyDraft, bot: string): void;
+  /** The person left the text field of question `key`, or it went away: what stands there now counts as an answer. */
+  leaveClarify(requestId: string, key: string, bot: string): void;
   /** Sends the picks of a question whose time ran out as an ordinary message of its chat, once, on the person's press. */
   answerLate(requestId: string, bot: string): Promise<void>;
   loadElsewhere(bot?: string): Promise<void>;
@@ -6458,6 +6463,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const before = openAsk(bot, requestId)?.draft;
       dispatch({ type: "clarify.draft", bot, request_id: requestId, draft });
       savePicks(bot, requestId, before);
+    },
+    leaveClarify(requestId, key, bot) {
+      const it = state.chats[bot]?.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === requestId);
+      if (it?.draft?.typing !== key) return;
+      dispatch({ type: "clarify.draft", bot, request_id: requestId, draft: { ...it.draft, typing: undefined } });
+      savePicks(bot, requestId, it.draft);
     },
     loadElsewhere,    loadRoutines,
     loadAutomations,

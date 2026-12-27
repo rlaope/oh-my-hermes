@@ -265,6 +265,20 @@ test("picks on a phone's question card are back after a reload, every row takes 
   await page.context().close();
 });
 
+test("the phone's Back leaves an answer's text field: its text is kept, and the end takes no focus later", async ({ browser }) => {
+  const page = await open(browser);
+  await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 9_000 });
+  await page.getByTestId("phone-bot-kami").tap();
+  await page.locator(".thread").getByTestId("card-interview").locator("input.card-in").last().fill("the beta");
+  await page.goBack();
+  await expect(page.getByTestId("phone")).toHaveAttribute("data-view", "home");
+  await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save").map((c: any) => c.params.answer)).toEqual(["the beta"]);
+  await page.getByTestId("phone-bot-kami").tap();
+  await expect(page.getByTestId("card-line")).toContainText("the bot got 1 of 3 answers", { timeout: 12_000 });
+  await expect(page.getByTestId("card-late-form")).toHaveCount(0);
+  await page.context().close();
+});
+
 test("a pick the bridge refuses from a phone is said to be not saved", async ({ browser }) => {
   const page = await open(browser, { slow: [], refuse: { "clarify.save": { ok: false, error: { code: "forbidden", message: "clarify.save is not available from a phone" } } } });
   page.late.letGo();
