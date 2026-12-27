@@ -366,9 +366,15 @@ _RUN_STATUS: Final = _lazy_compile(
 )
 
 
+_LONG_GAP: Final = re.compile(r"\s{9,}")
+
+
 @message_cache(maxsize=0)
 def _folded(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).casefold().strip()
+    """Folded for the patterns here. Many of them try each place of a run of spaces, which takes seconds on a pasted run
+    of thousands, so a long run is read as a short one; one with line breaks keeps up to two."""
+    folded = unicodedata.normalize("NFKC", text).casefold().strip()
+    return _LONG_GAP.sub(lambda gap: "\n" * min(gap[0].count("\n"), 2) or "  ", folded)
 
 
 def stops_the_run(rest: str, *, names: tuple[str, ...] = (), nouns: tuple[str, ...] = ()) -> bool:

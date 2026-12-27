@@ -1522,6 +1522,280 @@ class NeedsYou(BridgeCase):
             bad = await s.req("clarify.respond", bot="kami", request_id="x", answers={"q1": 3})
             self.assertEqual(bad["error"]["code"], "bad_request")
 
+    async def test_an_answer_hermes_no_longer_waits_for_is_refused_and_closes_the_card(self):
+        # Hermes 1.0.6 answers a lock after the wait's end with {"status": "expired"}, as a result
+        for cancel_first in (False, True):
+            async with Env(answers={"clarify.lock": {"status": "expired"}}) as env:
+                s = await self.open(env)
+                await s.req("chat.open", bot="kami")
+                c = env.clients["kami"]
+                self.ask(c)
+                await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+                if cancel_first:
+                    def lock(_params, conn=env.bridge.conns["kami"]):
+                        conn.batches.pop("srq-abc123")  # its request.cancel was read while the lock was out
+                        return {"status": "expired"}
+                    c.answers["clarify.lock"] = lock
+                r = await s.req("clarify.respond", bot="kami", request_id="srq-abc123", answers={"q1": "Users"})
+                self.assertEqual(r["error"]["code"], "already_resolved")
+                self.assertEqual(len(c.find("clarify.lock")), 1)  # nothing is sent after the first refusal
+                self.assertEqual([e["reason"] for e in s.events if e["event"] == "prompt.expired"],
+                                 [] if cancel_first else ["cancelled"])
+
+    async def interview(self, env, config=None, **ask):
+        if config is not None:
+            (env.home / "profiles" / "kami" / "config.yaml").write_text(config)
+        s = await self.open(env)
+        await s.req("chat.open", bot="kami")
+        self.ask(env.clients["kami"], **ask)
+        await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+        return s, env.clients["kami"]
+
+    async def save(self, s, *, question_id, rev=None, **p):
+        """clarify.save as a page sends it: with the newest revision it was told of, unless the test names one."""
+        if rev is None:
+            rev = max([e["rev"] for e in s.events if e["event"] == "clarify.saved" and e["question_id"] == question_id]
+                      + [e.get("revs", {}).get(question_id, 0) for e in s.events if e["event"] == "clarify.request"] + [0])
+        return await s.req("clarify.save", bot="kami", question_id=question_id, rev=rev, **p)
+
+    @staticmethod
+    def locks(c):
+        return [(p["question_id"], p["answer"]) for p in c.find("clarify.lock")]
+
+    async def test_picks_are_saved_one_by_one_and_never_submit_the_set(self):
+        async with Env() as env:
+            t = [1000.0]
+            env.bridge.clock = lambda: t[0]
+            s, c = await self.interview(env, "agent:\n  clarify_timeout: 300\n")
+            card = [e for e in s.events if e["event"] == "clarify.request"][0]
+            self.assertEqual((card["left_s"], card["saves"], card.get("answers")), (300.0, "timeout", None))
+
+            async def save(qid, answer, rid="srq-abc123"):
+                return await self.save(s, request_id=rid, question_id=qid, answer=answer)
+            for qid, answer in (("q1", "Users"), ("q1", "Devs"), ("q3", None), ("q2", '["Fixes"]'), ("q3", "the beta")):
+                self.assertTrue((await save(qid, answer))["ok"])
+            # a changed pick is locked again; the last open question stays here, as its lock would submit
+            self.assertEqual(self.locks(c), [("q1", "Users"), ("q1", "Devs"), ("q2", '["Fixes"]')])
+            for bad, code in ((("q9", "x"), "bad_request"), (("q1", 3), "bad_request"), (("q1", "x", "srq-other"), "already_resolved")):
+                self.assertEqual((await save(*bad))["error"]["code"], code)
+            # the chat is read again (a reload): every pick is back, with the time that is really left
+            c.answers["session.resume"] = lambda p: {"session_id": MAIN_RUNTIME, "messages": [], "open_requests": [
+                {"id": "srq-abc123", "method": "clarify", "params": {"session_id": MAIN_RUNTIME, "questions": self.QUESTIONS,
+                                                                     "answers": {"q1": "Devs", "q2": '["Fixes"]'}}}]}
+            t[0] += 60
+            s.events.clear()
+            await s.req("chat.open", bot="kami")
+            await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+            card = [e for e in s.events if e["event"] == "clarify.request"][0]
+            self.assertEqual(card["answers"], {"q1": "Devs", "q2": '["Fixes"]', "q3": "the beta"})
+            self.assertEqual((card["left_s"], card["saves"]), (240.0, "timeout"))
+            # Submit locks what is new or changed, the open question last
+            r = await s.req("clarify.respond", bot="kami", request_id="srq-abc123",
+                            answers={"q1": "Devs", "q2": None, "q3": "the beta"})
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(self.locks(c)[3:], [("q2", None), ("q3", "the beta")])
+            self.assertEqual(env.bridge._interviews, {})
+
+    async def test_submit_sends_the_open_question_last_wherever_it_stands(self):
+        async with Env() as env:
+            s, c = await self.interview(env)
+            for qid, answer in (("q2", '["Fixes"]'), ("q3", "the beta")):
+                await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer)
+            r = await s.req("clarify.respond", bot="kami", request_id="srq-abc123",
+                            answers={"q1": "Users", "q2": '["Fixes"]', "q3": "changed"})
+            self.assertTrue(r["ok"], r)
+            # q1 first would have ended the ask before the change to q3 arrived
+            self.assertEqual(self.locks(c)[2:], [("q3", "changed"), ("q1", "Users")])
+
+    async def test_the_last_pick_goes_to_the_bot_just_before_time_runs_out(self):
+        for picked, want in (({"q1": "Users", "q2": '["Fixes"]', "q3": "the beta"},
+                              [("q1", "Users"), ("q2", '["Fixes"]'), ("q3", "the beta")]),
+                             ({"q1": "Users"}, [("q1", "Users")]), ({}, [])):
+            async with Env() as env:
+                with mock.patch.object(ob, "INTERVIEW_LEAD", 0.6):
+                    s, c = await self.interview(env, "clarify:\n  timeout: 1\nagent:\n  clarify_timeout: 300\n")
+                    for qid, answer in picked.items():
+                        self.assertTrue((await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer))["ok"])
+                    await asyncio.sleep(0.7)
+                    self.assertEqual(self.locks(c), want)
+                    # that lock was a Submit: the card is answered, with what went, and nothing is left to send again
+                    self.assertEqual([(e["reason"], e.get("answers")) for e in s.events if e["event"] == "prompt.expired"],
+                                     [("resolved", picked)] if len(want) == 3 else [])
+
+    async def test_a_set_the_bridge_hands_over_says_what_went_a_skipped_question_too(self):
+        for cancel_first in (False, True):
+            with self.subTest(cancel_first=cancel_first):
+                async with Env() as env:
+                    with mock.patch.object(ob, "INTERVIEW_LEAD", 0.6):
+                        s, c = await self.interview(env, "clarify:\n  timeout: 1\n")
+                        for qid, answer in (("q1", "Users"), ("q2", '["Fixes"]'), ("q2", None), ("q3", "the beta")):
+                            await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer)
+                        if cancel_first:  # Hermes' request.cancel is read before the reply to the lock
+                            call = env.bridge._call
+
+                            async def slow(conn, method, **params):
+                                got = await call(conn, method, **params)
+                                if method == "clarify.lock":
+                                    c.events.put_nowait({"jsonrpc": "2.0", "method": "event", "params": {
+                                        "type": "request.cancel", "session_id": MAIN_RUNTIME, "payload": {"id": "srq-abc123", "reason": "resolved"}}})
+                                    await asyncio.sleep(0.05)
+                                return got
+                            env.bridge._call = slow
+                        await asyncio.sleep(0.8)
+                    self.assertEqual([(e["reason"], e.get("answers")) for e in s.events if e["event"] == "prompt.expired"],
+                                     [("resolved", {"q1": "Users", "q2": None, "q3": "the beta"})])
+                    self.assertEqual(env.bridge._interviews, {})
+
+    async def test_an_older_pick_never_replaces_a_newer_one_of_another_page(self):
+        async with Env() as env:
+            a, c = await self.interview(env, "clarify:\n  timeout: 300\n")
+            b = await self.open(env)
+            await b.req("chat.open", bot="kami")
+            to = {"bot": "kami", "request_id": "srq-abc123"}
+            for qid, answer in (("q1", "Users"), ("q2", '["Fixes"]')):
+                self.assertEqual((await a.req("clarify.save", **to, question_id=qid, answer=answer, rev=0))["result"], {"saved": True, "rev": 1})
+            await b.until(lambda ev: sum(e["event"] == "clarify.saved" for e in ev) == 2)  # the other page is told
+            for qid, answer in (("q1", "Devs"), ("q2", None)):
+                self.assertEqual((await b.req("clarify.save", **to, question_id=qid, answer=answer, rev=1))["result"], {"saved": True, "rev": 2})
+            n = len(self.locks(c))
+            # the first page slept through that and sends what it still shows: refused, and told what is newer
+            for qid, old, new in (("q1", "Users", "Devs"), ("q2", '["Fixes"]', None)):
+                r = await a.req("clarify.save", **to, question_id=qid, answer=old, rev=1)
+                self.assertEqual(r["result"], {"saved": False, "rev": 2, "answer": new})
+            self.assertEqual(len(self.locks(c)), n)
+            self.assertEqual((await a.req("clarify.save", **to, question_id="q1", answer="x"))["error"]["code"], "bad_request")
+            b.events.clear()
+            self.replay(c, {"q1": "Devs"})
+            await b.req("chat.open", bot="kami")
+            await b.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+            card = [e for e in b.events if e["event"] == "clarify.request"][0]
+            self.assertEqual((card["answers"], card["revs"]), ({"q1": "Devs"}, {"q1": 2, "q2": 2}))
+
+    async def test_a_timeout_says_what_the_bot_got(self):
+        async with Env() as env:
+            s, c = await self.interview(env, "clarify:\n  timeout: 300\n")
+            for qid, answer in (("q1", "Users"), ("q2", '["Fixes"]'), ("q2", None)):
+                await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer)
+            c.push("request.cancel", {"id": "srq-abc123", "reason": "timeout"})
+            await s.until(lambda ev: any(e["event"] == "prompt.expired" for e in ev))
+            end = [e for e in s.events if e["event"] == "prompt.expired"][0]
+            self.assertEqual((end["reason"], end["got"], end.get("answers")), ("timeout", {"q1": "Users"}, None))
+
+    async def test_a_last_pick_hermes_no_longer_takes_is_a_timeout(self):
+        async with Env() as env:
+            with mock.patch.object(ob, "INTERVIEW_LEAD", 0.6):
+                s, c = await self.interview(env, "clarify:\n  timeout: 1\n", questions=self.QUESTIONS[2:])
+                await self.save(s, request_id="srq-abc123", question_id="q3", answer="the beta")
+                c.answers["clarify.lock"] = {"status": "expired"}
+                await asyncio.sleep(0.7)
+            self.assertEqual([(e["reason"], e.get("answers")) for e in s.events if e["event"] == "prompt.expired"], [("timeout", None)])
+
+    def replay(self, c, answers, questions=None):
+        """The next read of the main chat hands the ask over again, as Hermes does."""
+        c.answers["session.resume"] = lambda p: {"session_id": MAIN_RUNTIME, "messages": [], "open_requests": [
+            {"id": "srq-abc123", "method": "clarify", "params": {"session_id": MAIN_RUNTIME, "questions": questions or self.QUESTIONS, "answers": answers}}]}
+
+    async def test_an_ask_from_before_this_bridge_promises_nothing_and_holds_the_picks(self):
+        async with Env() as env:
+            s = await self.open(env)
+            await s.req("chat.open", bot="kami")
+            c = env.clients["kami"]
+            self.replay(c, {"q1": "Devs"})
+            await s.req("chat.open", bot="kami")
+            await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+            card = [e for e in s.events if e["event"] == "clarify.request"][0]
+            self.assertEqual((card.get("left_s"), card["saves"], card["answers"]), (None, "submit", {"q1": "Devs"}))
+            for qid, answer in (("q2", '["Fixes"]'), ("q3", "the beta"), ("q1", "Users")):
+                self.assertTrue((await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer))["ok"])
+            # only the one Hermes has already is brought up to date: it would hand over the old pick
+            self.assertEqual(self.locks(c), [("q1", "Users")])
+
+    async def test_a_question_that_asks_for_a_secret_is_not_kept(self):
+        async with Env() as env:
+            asks = [self.QUESTIONS[0], {"qid": "q2", "question": "What is the API key?", "choices": None}]
+            s, c = await self.interview(env, "clarify:\n  timeout: 300\n", questions=asks)
+            r = await self.save(s, request_id="srq-abc123", question_id="q2", answer="made-up")
+            self.assertEqual(r["error"]["code"], "bad_request")
+            self.assertNotIn("made-up", json.dumps(r))
+            iv = env.bridge._interviews[("kami", "srq-abc123")]
+            self.assertEqual((iv.held, iv.locked, self.locks(c)), ({}, {}, []))
+
+    def test_the_bridge_and_the_page_know_a_secret_by_the_same_words(self):
+        cards = Path(ob.__file__).parents[1] / "src" / "chat" / "cards"
+        words = json.loads((cards / "secretWords.json").read_text(encoding="utf-8"))
+        self.assertEqual(words, {"any_case": list(ob.SECRET_WORDS), "exact_case": list(ob.SECRET_NAMES)})
+        for q, want in json.loads((cards / "secretWords.cases.json").read_text(encoding="utf-8")).items():
+            self.assertEqual(ob.asks_secret(q), want, q)
+
+    async def test_picks_go_with_their_ask(self):
+        for how in ("drop", "turn", "cancel"):
+            with self.subTest(how=how):
+                async with Env() as env:
+                    s, c = await self.interview(env, "clarify:\n  timeout: 300\n", questions=self.QUESTIONS[2:])
+                    await self.save(s, request_id="srq-abc123", question_id="q3", answer="the beta")
+                    iv, conn = env.bridge._interviews[("kami", "srq-abc123")], env.bridge.conns["kami"]
+                    self.assertEqual(iv.held, {"q3": "the beta"})
+                    if how == "drop":
+                        await env.bridge._drop(conn)
+                    elif how == "turn":
+                        await env.bridge._end_turn(conn, "done")
+                    else:
+                        c.push("request.cancel", {"id": "srq-abc123", "reason": "cancelled"})
+                        await s.until(lambda ev: any(e["event"] == "prompt.expired" for e in ev))
+                    self.assertEqual((env.bridge._interviews, iv.held, iv.locked), ({}, {}, {}))
+
+    async def test_picks_of_a_folder_chat_go_when_it_is_closed_or_the_link_drops(self):
+        for how in ("close", "drop"):
+            with self.subTest(how=how), tempfile.TemporaryDirectory() as folder:
+                async with Env() as env:
+                    s = await self.open(env)
+                    await s.req("chat.open", bot="kami")
+                    fid = (await s.req("folder.open", bot="kami", cwd=folder))["result"]["session"]
+                    conn = env.bridge.conns["kami"]
+                    self.ask(env.clients["kami"], sid=conn.folders[fid].runtime_id, questions=self.QUESTIONS[2:])
+                    await s.until(lambda ev: any(e["event"] == "clarify.request" for e in ev))
+                    self.assertTrue((await self.save(s, session=fid, request_id="srq-abc123", question_id="q3", answer="x"))["ok"])
+                    iv = env.bridge._interviews[("kami", "srq-abc123")]
+                    if how == "close":
+                        await s.req("folder.close", bot="kami", session=fid)
+                    else:
+                        await env.bridge._drop(conn)
+                    self.assertEqual((env.bridge._interviews, iv.held), ({}, {}))
+
+    async def test_a_full_store_never_drops_the_picks_of_an_open_ask(self):
+        async with Env() as env:
+            with mock.patch.object(ob, "INTERVIEWS_MAX", 2):
+                old = env.bridge._interviews[("kami", "gone")] = ob.Interview(["q1"], None)
+                s, c = await self.interview(env, "clarify:\n  timeout: 300\n")
+                for rid in ("srq-2", "srq-3"):
+                    self.ask(c, rid=rid)
+                    await s.until(lambda ev, rid=rid: any(e.get("request_id") == rid for e in ev))
+                self.assertEqual(sorted(r for _, r in env.bridge._interviews), ["srq-2", "srq-abc123"])
+                self.assertIsNot(env.bridge._interviews.get(("kami", "gone")), old)
+                # the one there is no room for says nothing about keeping picks; it is answered with Submit as before
+                card = [e for e in s.events if e.get("request_id") == "srq-3"][0]
+                self.assertEqual((card.get("saves"), card.get("left_s")), (None, 300.0))
+                self.assertTrue((await s.req("clarify.respond", bot="kami", request_id="srq-3", answers={"q1": "Users"}))["ok"])
+
+    async def test_without_a_known_end_nothing_goes_to_the_bot_before_submit(self):
+        async with Env() as env:
+            s, c = await self.interview(env, "agent:\n  clarify_timeout: 0\n")
+            card = [e for e in s.events if e["event"] == "clarify.request"][0]
+            self.assertEqual((card.get("left_s"), card["saves"]), (None, "submit"))
+            for qid, answer in (("q1", "Users"), ("q3", "the beta")):
+                self.assertTrue((await self.save(s, request_id="srq-abc123", question_id=qid, answer=answer))["ok"])
+            self.assertEqual(self.locks(c), [])
+
+    def test_the_waiting_time_is_read_as_hermes_reads_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            for text, want in ((None, 90.0), ("agent:\n  clarify_timeout: 300\n", 300.0), ("agent:\n  clarify_timeout: x\n", 90.0),
+                               ("clarify:\n  timeout: 20\nagent:\n  clarify_timeout: 300\n", 20.0),
+                               ("agent:\n  clarify_timeout: -1\n", None), ("a: [", None),
+                               ("agent:\n  clarify_timeout: .inf\n", 90.0), ("clarify:\n  timeout: .nan\n", 90.0)):
+                if text is not None:
+                    (Path(d) / "config.yaml").write_text(text)
+                self.assertEqual(ob.clarify_limit(Path(d)), want, text)
+
     async def test_a_single_question_batch_keeps_its_choices(self):
         async with Env() as env:
             s = await self.open(env)
@@ -2691,6 +2965,39 @@ class HermesPath(unittest.TestCase):
             finally:
                 sys.executable = real
 
+    def test_default_root_comes_from_the_hermes_app_whose_python_runs_the_bridge(self):
+        import omher_bridge
+        with tempfile.TemporaryDirectory() as d:
+            payload = Path(d) / "Hermes Agent.app" / "Contents" / "Resources" / "agent-payload"
+            root = payload / "hermes-agent"
+            (root / "hermes_cli").mkdir(parents=True)
+            exe = payload / "tools" / "python-3.14.9" / "bin" / "python3"
+            manifest = payload / "manifest.json"
+            home = Path(d) / "home"
+            with mock.patch.object(sys, "executable", str(exe)), \
+                    mock.patch.dict(os.environ, {"HERMES_HOME": str(home)}):
+                manifest.write_text(json.dumps({"repo": "hermes-agent"}), encoding="utf-8")
+                self.assertEqual(omher_bridge._default_hermes_root(), root)
+                # a manifest that is damaged or names a folder outside the app is not followed
+                for bad in ("{", "[]", "{}", '{"repo": 3}', '{"repo": ".."}', '{"repo": "/tmp"}', '{"repo": "a/b"}',
+                            '{"repo": "gone"}'):
+                    manifest.write_text(bad, encoding="utf-8")
+                    self.assertEqual(omher_bridge._default_hermes_root(), home / "hermes-agent", bad)
+
+    @unittest.skipIf(os.name == "nt", "the app's launcher is a POSIX script")
+    def test_the_hermes_command_of_the_app_is_found_without_a_path(self):
+        import omher_bridge
+        with tempfile.TemporaryDirectory() as d:
+            for parent, found in (("agent-payload", True), ("elsewhere", False)):
+                root = Path(d) / parent / "hermes-agent"
+                root.mkdir(parents=True)
+                launcher = root.parent / "bin" / "hermes"
+                launcher.parent.mkdir()
+                launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+                launcher.chmod(0o755)
+                got = omher_bridge.hermes_path(which=lambda _: None, root=root)
+                self.assertEqual(got, str(launcher) if found else None)
+
     def test_default_root_comes_from_the_interpreter_venv(self):
         import omher_bridge
         with tempfile.TemporaryDirectory() as d:
@@ -3467,7 +3774,8 @@ class SidePanel(unittest.TestCase):
         repo.mkdir()
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        for args in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "first"]):
+        # no maintenance in the background: it writes into .git while a test checks that nothing did
+        for args in (["init", "-q", "-b", "main"], ["config", "maintenance.auto", "false"], ["config", "gc.auto", "0"], ["commit", "-q", "--allow-empty", "-m", "first"]):
             subprocess.run(["git", *args], cwd=repo, check=True, env=env)
         (repo / "a.txt").write_text("one\n", encoding="utf-8")
         subprocess.run(["git", "add", "a.txt"], cwd=repo, check=True, env=env)

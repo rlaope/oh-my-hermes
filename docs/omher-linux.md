@@ -25,8 +25,9 @@ By hand: download the AppImage from the release, `chmod +x` it and run it.
   Ubuntu 22.04+, Debian 12+, Fedora 37+ and Arch have it.
 - **FUSE 2** to mount the AppImage (`libfuse2`, or `libfuse2t64` on Ubuntu 24.04). Without it, run
   `./omher --appimage-extract-and-run`.
-- Hermes Agent on the same machine. omher looks for Hermes' Python at `~/.hermes/hermes-agent/venv/bin/python`
-  (or `HERMES_HOME`, or `OMHER_HERMES_PYTHON`), exactly as on macOS.
+- Hermes Agent on the same machine. omher uses the Hermes desktop app that `~/.local/bin/hermes` links to, else
+  Hermes' Python at `~/.hermes/hermes-agent/venv/bin/python` (or `HERMES_HOME`, or `OMHER_HERMES_PYTHON`), exactly
+  as on macOS.
 
 ## Updates
 

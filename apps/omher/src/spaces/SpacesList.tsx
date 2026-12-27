@@ -33,6 +33,7 @@ import {
   defaultSpaceBot,
   formatSpaceSummary,
   newThreadBots,
+  spaceThreadOptions,
   type SpaceSummaryLabels,
 } from "./spaceModel";
 import "./spaces.css";
@@ -203,7 +204,7 @@ export function SpacesList({ needle = "", query = "" }: { needle?: string; query
                     aria-label={t("space.newThreadIn", { name: sp.name })}
                     title={t("space.newThreadIn", { name: sp.name })}
                     data-testid="space-new-thread"
-                    onClick={() => void s.newThread(targetBot, sp.cwd ? { cwd: sp.cwd } : undefined)}
+                    onClick={() => void s.newThread(targetBot, spaceThreadOptions(sp, targetBot, server))}
                   >
                     <PlusIcon size={12} />
                   </button>

@@ -10,7 +10,7 @@ import { askOpen, secureTitle, useStore, type SecureAnswer, type SecureFail, typ
 import { composing } from "../../lib/ime";
 import { t, type Key } from "../../i18n";
 import { useAskGate } from "./askGate";
-import { EXPIRED_LABEL, Line, useFocusRequest } from "./cardParts";
+import { clock, EXPIRED_LABEL, Line, useFocusRequest, useLeft } from "./cardParts";
 import { written } from "./written";
 
 const TEXT: Record<SecureKind, { fields: Key[]; go: Key; about: Key }> = {
@@ -45,20 +45,6 @@ export const loopback = (host: string) => /^(?:localhost|127(?:\.\d{1,3}){3}|\[:
 /** Open cards that went off the screen with something typed (another chat, a scroll away): they say so when they are back. */
 const cleared = new Set<string>();
 
-/** Whole seconds Hermes still waits, for the eye only: the card closes when the bridge says so, since this page's clock can
- *  jump (sleep, a corrected time). Undefined when the bridge does not know. */
-function useLeft(until: number | undefined, open: boolean): number | undefined {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (until === undefined || !open) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [until, open]);
-  return until === undefined ? undefined : Math.max(0, Math.ceil((until - now) / 1000));
-}
-
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
   const s = useStore();
