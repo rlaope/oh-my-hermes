@@ -1671,15 +1671,13 @@ def _verification_unit_state(verification_status: object, verification_observed:
 
 
 def _unit_verification_is_observed(paths: OmhPaths, run_ref: str) -> bool:
-    """Project the complete journal so an old receipt cannot fall off a tail."""
-    from ..workflows.observation_journal import project_run_lifecycle, read_observation_events
+    """Read the complete journal so an old receipt cannot fall off a tail."""
+    from ..workflows.observation_journal import last_attempt_is_verified, read_observation_events
 
     try:
-        events = read_observation_events(paths, run_id=run_ref, limit=None)
+        return last_attempt_is_verified(read_observation_events(paths, run_id=run_ref, limit=None))
     except (OSError, ValueError, KeyError):
         return False
-    projection = project_run_lifecycle(events, run_id=run_ref)
-    return bool(projection.get("unit_verification_observed"))
 
 
 def _reproduction_receipt(

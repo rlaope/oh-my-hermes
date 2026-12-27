@@ -3434,6 +3434,7 @@ def _query_state_db(
         # The delegating chat's title, where Hermes named it: a global row says which chat it works for.
         "parent_titles": {},
         "owners": frozenset(),
+        "ledgers": set(),
         "scope": "global",
         # How the read went, so a caller that lists children can say a read
         # failed instead of rendering it as no children: `absent` (no file),
@@ -3521,6 +3522,8 @@ def _query_state_db(
 
         title_column = "title" if "title" in session_columns else "NULL"
         for parent_id in parents_needed:
+            # A compacted parent's later calls are filed under its later segment.
+            result["ledgers"] |= {parent_id, *_conversation_session_ids(connection, parent_id)}
             cursor = connection.execute(
                 f"SELECT model, {title_column} FROM sessions WHERE id = ?", (parent_id,)
             )
@@ -3692,7 +3695,7 @@ def read_hermes_native_subagents(
         return payload
     # A ledger is filed under the conversation's first session. These parents
     # hold it for a nested child too, whose own parent is one of the children.
-    ledger_child = _ledger_children(omh_home, {child["parent_id"] for child in children} | state["owners"])
+    ledger_child = _ledger_children(omh_home, state["ledgers"] | state["owners"])
     # The host manifests carry neither parent nor child session identity.
     # Timestamp/task-order matching cannot establish ownership when dispatches
     # overlap. Keep legacy global context, but never borrow it for a session.

@@ -183,6 +183,11 @@ class ResumeTests(unittest.TestCase):
             children = read_ledger(home.omh, PARENT)["children"]
         self.assertEqual([(c["child_session_id"], "resumed_at" in c) for c in children], [("child-a", False)])
 
+    def test_a_clock_set_back_does_not_drop_the_stop_of_a_child_that_ran_once(self) -> None:
+        """Mutation: want every stop to be later than the start: the failure is gone, and the child can be accepted."""
+        stops = [{"child_session_id": "child-0", "status": "error", "observed_at": NOW - 50}]
+        self.assertEqual(with_unjoined_stop({"child_session_id": "child-0", "started_at": NOW}, stops)["stop"]["status"], "error")
+
     def test_a_resumed_child_takes_only_a_stop_from_its_resumed_run(self) -> None:
         """Mutation: let an unjoined stop older than the resume answer for the resumed run."""
         child = {"child_session_id": "child-0", "started_at": NOW, "resumed_at": NOW + 100}

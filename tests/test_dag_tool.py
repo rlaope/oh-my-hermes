@@ -3017,6 +3017,24 @@ class AutoResumeTests(unittest.TestCase):
                 own = call(action="settle", run="feat", node="api", outcome="accepted")
         self.assertEqual((left.get("reason"), own["status"]), ("handoff_missing", "ok"), left)
 
+    def test_a_late_not_running_does_not_outrank_the_other_helpers_failure(self) -> None:
+        """Mutation: take the time of that answer for the helper's end. One that began after the failure replaced it."""
+        moment = time.time()
+        for began, reason in ((moment + 2, "child_reported_failure"), (moment + 40, None)):
+            with self.subTest(replaced=reason is None), homes() as home:
+                self.out(home, moment, probes=hermes_process(1000))
+                with patch_modules(hermes_process(1000)):
+                    if reason:
+                        start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=began)
+                    stop(home, "child-api", "error", now=moment + 30)
+                    if not reason:
+                        start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=began)
+                    ask_stop(home, "sa-b", NOT_LIVE, now=moment + 50)
+                    handoff(home, "feat", "api", "half of it")
+                    with patch.object(dag_tool.time, "time", return_value=moment + 60):
+                        reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual(reply.get("reason"), reason, reply)
+
     def test_a_clock_set_back_does_not_hide_a_continued_helper(self) -> None:
         """Mutation: bind a numbered helper by its start: the step is accepted while it runs, or after it failed."""
         moment = time.time()

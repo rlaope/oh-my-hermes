@@ -6144,6 +6144,22 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
                 self.assertEqual(summary["integration_ready_units"], [])
                 self.assertEqual(self._status("--wait"), (1, []))
 
+    def test_a_new_attempt_needs_a_pass_of_its_own(self) -> None:
+        """Up to 7.0.0 a unit that declined could hold a pass. Mutation: take any pass in the run's journal."""
+        with mock.patch.object(fanout_dispatch, "gave_up", return_value=""), \
+                mock.patch.object(fanout_journal, "gave_up", return_value=""):
+            self._dispatch(lambda *_unit: (0, self._DECLINED), only_units=["a"])
+        self._prepare(self._FAIL)
+        _git(self.repo, "worktree", "remove", "--force", str(self.root / "repo-fanout-a"))
+        _git(self.repo, "branch", "-D", str(self._row(self.contract)["branch_suggestion"]))
+
+        summary = self._dispatch(only_units=["a"], run_verification=False)
+
+        self.assertEqual(self.spawned, ["a", "a"])
+        row = self._row(self._stored())
+        self.assertEqual((row["unit_state"], row["unit_verification_observed"]), ("unverified", False))
+        self.assertEqual((summary["integration_ready_units"], self._status("--wait")), ([], (1, [])))
+
     def test_status_takes_a_pass_back_once_its_contract_changed(self) -> None:
         self._dispatch(only_units=["a"])
         self.assertEqual(self._status(), (0, ["a"]))

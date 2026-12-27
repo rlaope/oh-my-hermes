@@ -2267,8 +2267,9 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                         home.execute("INSERT INTO async_delegations VALUES (?, ?, ?, ?, '{}')",
                                      (delegation, PARENT, now_in, NOW - 80))
                     home.usage(child, "m1", last_seen=NOW - 5)
-                    payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=parent)
-                    self.assertEqual({row["task_id"]: row["state"] for row in payload["rows"]}[child], "running")
+                    for scope in (parent, None):
+                        payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=scope)
+                        self.assertEqual({row["task_id"]: row["state"] for row in payload["rows"]}[child], "running", scope)
 
     def test_an_ended_child_reads_done_inside_the_recent_window_with_elapsed_to_its_end(self):
         # The live row: started 1791946029.16, ended 1791946032.19 with

@@ -117,6 +117,18 @@ def canonical_observation_event(event: str) -> str:
     return OBSERVATION_EVENT_ALIASES.get(value, value)
 
 
+def last_attempt_is_verified(events: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether a unit's checks passed after its newest result: a pass before it is an earlier attempt's."""
+    verified = False
+    for event in events:
+        name = canonical_observation_event(str(event.get("event", "")))
+        if name == "executor_result_observed":
+            verified = False
+        elif name == "unit_verification_observed":
+            verified = str(event.get("status", "observed")) == "observed"
+    return verified
+
+
 def _diagnostic_identity(value: object) -> str | None:
     if (isinstance(value, str) and 0 < len(value) <= 2048
             and not any(unicodedata.category(ch).startswith("C") for ch in value)):
