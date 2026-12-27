@@ -91,7 +91,7 @@ test("a login that moves needs its password again and loses its 2FA key; one tha
   await expect(page.getByTestId("vl-form")).toHaveCount(0);
   await expect(page.getByTestId("vl-said")).toHaveText("Saved for Kami. The old 2FA key was removed.");
   await expect(page.getByTestId("vl-row").first()).not.toContainText("2FA key saved");
-  expect(await asked("logins.update")).toEqual([{ bot, login: ROW.id, revision: 2, address: "gitlab.com", password: PASSWORD }]);
+  expect(await asked("logins.update")).toEqual([{ bot, login: ROW.id, revision: 2, site: ROW.origin, address: "gitlab.com", password: PASSWORD }]);
 });
 
 test("a login changed elsewhere: what was typed stays, the rest follows, and the next save works", async ({ page }) => {
@@ -121,6 +121,65 @@ test("a login changed elsewhere: what was typed stays, the rest follows, and the
   await expect(page.getByTestId("vl-user")).toHaveValue("again@example.com");
   await expect(page.getByTestId("vl-address")).toHaveValue("https://gitlab.com");
   expect(await kept(page)).not.toContain(PASSWORD);
+});
+
+test("Check again under a filled form: a login that is gone or moved is told, and no typed password stays for it", async ({ page }) => {
+  const bot = await open(page, { rows: [ROW] });
+  const again = async (rows: unknown[]) => {
+    await mock("mock.vault", { bot, set: { rows } });
+    await page.getByTestId("vl-again").click();
+  };
+  const moved = { ...ROW, revision: 5, origin: "https://gitlab.com", host: "gitlab.com" };
+  await page.getByTestId("vl-edit").click();
+  await page.getByTestId("vl-password").fill(PASSWORD);
+  await page.getByTestId("vl-otp").fill("JBSWY3DPEHPK3PXPMADEUP");
+  await expect(page.getByTestId("vl-save")).toBeEnabled();
+  await again([moved]);
+  await expect(page.getByTestId("vl-said")).toHaveText("This login was changed somewhere else meanwhile: it is now https://gitlab.com with me@example.com. Check it before you save. The password and 2FA key fields were emptied, so type them again.");
+  await expect(page.getByTestId("vl-address")).toHaveValue("https://gitlab.com");
+  await expect(page.getByTestId("vl-password")).toHaveValue("");
+  await expect(page.getByTestId("vl-otp")).toHaveValue("");
+  await expect(page.getByTestId("vl-save")).toBeDisabled();
+  expect(await asked("logins.update")).toEqual([]);
+
+  // gone, with only a password typed: the form goes on as a new login and says which fields it lost
+  await page.getByTestId("vl-password").fill(PASSWORD);
+  await again([]);
+  await expect(page.getByTestId("vl-said")).toContainText("no longer in the list");
+  await expect(page.getByTestId("vl-said")).toContainText("fields were emptied");
+  await expect(page.getByTestId("vl-address")).toHaveValue("https://gitlab.com");
+  await expect(page.getByTestId("vl-user")).toHaveValue(ROW.identifier);
+  await expect(page.getByTestId("vl-password")).toHaveValue("");
+  await page.getByTestId("vl-cancel").click();
+
+  // and with a typed username; an untouched form just closes, and nothing asks about a form that is gone
+  await again([ROW]);
+  await page.getByTestId("vl-edit").click();
+  await page.getByTestId("vl-user").fill("typed");
+  await again([]);
+  await expect(page.getByTestId("vl-user")).toHaveValue("typed");
+  await expect(page.getByTestId("vl-said")).not.toContainText("emptied");
+  await page.getByTestId("vl-cancel").click();
+  await again([ROW]);
+  await page.getByTestId("vl-edit").click();
+  await again([]);
+  await expect(page.getByTestId("vl-form")).toHaveCount(0);
+  await again([ROW]);
+  await page.getByTestId("vl-remove").click();
+  await page.getByTestId("vl-back").click();
+  await expect(page.getByTestId("vault-view")).toHaveCount(0);
+});
+
+test("a 2FA key can be typed after its removal was ticked and the address changed", async ({ page }) => {
+  await open(page, { rows: [ROW] });
+  await page.getByTestId("vl-edit").click();
+  await page.getByTestId("vl-otp-drop").check();
+  await expect(page.getByTestId("vl-otp")).not.toBeEditable();
+  await page.getByTestId("vl-address").fill("gitlab.com");
+  await page.getByTestId("vl-otp").fill("JBSWY3DPEHPK3PXPMADEUP");
+  await page.getByTestId("vl-address").fill(ROW.origin);
+  await expect(page.getByTestId("vl-otp")).toBeEditable();
+  await expect(page.getByTestId("vl-otp-drop")).not.toBeChecked();
 });
 
 test("no answer: it says that nobody knows, what the fresh list shows, and never that nothing was saved", async ({ page }) => {
@@ -238,7 +297,7 @@ test("a login kept for a plain http address can get a new password", async ({ pa
   await page.getByTestId("vl-password").fill(PASSWORD);
   await page.getByTestId("vl-save").click();
   await expect(page.getByTestId("vl-said")).toHaveText("Saved for Kami.");
-  expect(await asked("logins.update")).toEqual([{ bot, login: ROW.id, revision: 2, password: PASSWORD }]);
+  expect(await asked("logins.update")).toEqual([{ bot, login: ROW.id, revision: 2, site: "http://nas.example", password: PASSWORD }]);
 });
 
 test("a refused save keeps the address and username, clears the password and sends nothing again", async ({ page }) => {
@@ -311,9 +370,18 @@ test("a manager: a wrong password, unlock with how long it lasts, Lock on the sa
 const botLabel = async (page: Page) => (await page.locator(".vl h2").innerText()).replace("Site logins of ", "");
 
 test("a manager that opens with a service token says that Lock did not close it", async ({ page }) => {
-  await open(page, { managers: [{ id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: true, token: true, count: 1 }] });
+  const bot = await open(page, { managers: [{ id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: true, token: true, count: 1 }] });
   await page.getByTestId("vl-lock").click();
   await expect(page.getByTestId("vl-said")).toContainText("1Password is still open for Kami. It gets in with a saved access key");
+  // nothing is said before the list was read, and without a list nobody knows
+  await mock("mock.vault", { bot, set: { slowList: 900 } });
+  await page.getByTestId("vl-lock").click();
+  await expect(page.getByTestId("vl-again")).toHaveText("Checking…");
+  await expect(page.getByTestId("vl-said")).toHaveCount(0);
+  await expect(page.getByTestId("vl-said")).toContainText("still open");
+  await mock("mock.vault", { bot, set: { slowList: 0, fail: { "logins.list": "timeout" } } });
+  await page.getByTestId("vl-lock").click();
+  await expect(page.getByTestId("vl-said")).toHaveText("Lock was sent, but the list could not be read again. It is not known whether Kami can still use the logins in 1Password.");
 });
 
 test("a read that can open Chrome waits for a yes, each time the view is opened", async ({ page }) => {

@@ -20477,7 +20477,7 @@ class Bridge:
         self._connections_busy: dict[tuple[str, str], asyncio.Task] = {}
         self._connections_next: dict[tuple[str, str], asyncio.Task] = {}  # the read a `fresh` ask waits for meanwhile
         self._connections_slots = asyncio.Semaphore(CONNECTIONS_SLOTS)
-        self._login_ids: dict[str, set[str]] = {}  # bot -> the logins it listed: the only ids an edit may name
+        self._login_ids: dict[str, dict[str, str]] = {}  # bot -> the logins it listed, the only ids an edit may name -> site
         self._logins_busy: dict[tuple[str, str], asyncio.Task] = {}  # one list per bot, one unlock per bot and manager
         self._logins_locking: list[tuple[str, str]] = []  # the Locks on their way, so an unlock knows one overtook it
         self._auto_switched: dict[str, float] = {}  # CLI -> when a page last switched its account by itself
@@ -23866,7 +23866,7 @@ class Bridge:
         rows = [login_row(i) for i in items if i.get("backend") == "local" and i.get("kind") == "login"
                 and isinstance(i.get("id"), str) and LOGIN_ID.fullmatch(i["id"])]
         if read:
-            self._login_ids[conn.name] = {r["id"] for r in rows}
+            self._login_ids[conn.name] = {r["id"]: r["origin"] for r in rows}
         count: dict[str, int] = {}
         for i in items:
             count[str(i.get("backend"))] = count.get(str(i.get("backend")), 0) + 1
@@ -23925,7 +23925,7 @@ class Bridge:
         conn = self._login_conn(p, ws, secret=True)
         res = await self._login_rpc(conn, "vault.add", LOGIN_WRITE_TIMEOUT, kind="login", **self._login_fields(p, new=True))
         if isinstance(res.get("id"), str):
-            self._login_ids.setdefault(conn.name, set()).add(res["id"])
+            self._login_ids.setdefault(conn.name, {})[res["id"]] = ""  # no list has shown it yet
         return {}
 
     async def op_logins_update(self, p, ws) -> dict:
@@ -23933,6 +23933,10 @@ class Bridge:
         item, revision = self._login_known(conn, p), p.get("revision")
         if type(revision) is not int:
             raise BridgeError("bad_request", "revision is missing")
+        # `site`: where the login was for when the person typed. A password for one site never lands on a login that is for
+        # another by now; `expected_revision` says the same of a change no list has shown yet.
+        if p.get("site") != self._login_ids[conn.name][item]:
+            raise BridgeError("changed", "This login changed meanwhile.")
         fields = self._login_fields(p, new=False)
         if fields:
             await self._login_rpc(conn, "vault.update", LOGIN_WRITE_TIMEOUT, id=item, expected_revision=revision, **fields)

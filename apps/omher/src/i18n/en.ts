@@ -515,6 +515,8 @@ export const en = {
   "vl.now.same": "The list, read again just now, shows it as it was: {site} with {user}.",
   "vl.now.other": "The list, read again just now, shows it changed: {site} with {user}.",
   "vl.now.shows": "It is now {site} with {user}. Check what you typed, then save again.",
+  "vl.m.lockSent": "Lock was sent, but the list could not be read again. It is not known whether {bot} can still use the logins in {name}.",
+  "vl.now.moved": "This login was changed somewhere else meanwhile: it is now {site} with {user}. Check it before you save.",
   "vl.now.gone": "The login is no longer in the list. What you typed is kept here; saving adds it as a new login.",
   "vl.now.still": "The list, read again just now, still has the login for {site}.",
   "vl.now.noMore": "The list, read again just now, no longer has the login for {site}.",

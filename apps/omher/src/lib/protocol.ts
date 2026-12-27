@@ -1430,7 +1430,7 @@ export interface OpMap {
   "logins.add": { params: { bot: string; address: string; identifier: string; password: string; otp?: string; label?: string }; result: Record<string, never> };
   /** Only what changes. A changed address or username needs `password` too and drops the 2FA key; `otp: ""` removes it. */
   "logins.update": {
-    params: { bot: string; login: string; revision: number; address?: string; identifier?: string; password?: string; otp?: string; label?: string };
+    params: { bot: string; login: string; revision: number; site: string; address?: string; identifier?: string; password?: string; otp?: string; label?: string };
     result: Record<string, never>;
   };
   "logins.remove": { params: { bot: string; login: string }; result: { removed: boolean } };

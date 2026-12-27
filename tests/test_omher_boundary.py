@@ -10865,7 +10865,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
                     "none forwards a method or a parameter the page names", "never start a bot",
                     "never the key, a note or another field", "refuses a changed address or username without the password typed again",
                     "the person is asked each time the view is opened", "omher installs nothing",
-                    "it lasts until Lock or until the bot stops"):
+                    "it lasts until Lock or until the bot stops",
+                    "a password typed for one site never reaches a login that is for another by then"):
             self.assertIn(pin, doc)
         bridge = (ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
         ops = {"logins.list", "logins.add", "logins.update", "logins.remove", "managers.set", "managers.unlock", "managers.lock"}

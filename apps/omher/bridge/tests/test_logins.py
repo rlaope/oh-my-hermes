@@ -137,7 +137,7 @@ class Logins(unittest.IsolatedAsyncioTestCase):
 
     async def test_who_may_ask(self):
         params = {"logins.add": {"address": "github.com", "identifier": "me", "password": PASSWORD},
-                  "logins.update": {"login": ITEM, "revision": 3, "label": "x"}, "logins.remove": {"login": ITEM},
+                  "logins.update": {"login": ITEM, "revision": 3, "site": "https://github.com", "label": "x"}, "logins.remove": {"login": ITEM},
                   "managers.set": {"name": "onepassword", "enabled": True}, "managers.lock": {"name": "onepassword"},
                   "managers.unlock": {"name": "onepassword", "password": MASTER}, "logins.list": {}}
         self.assertEqual(set(params), set(OPS))
@@ -171,7 +171,7 @@ class Logins(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_login_moves_only_with_its_password_and_leaves_its_2fa_key(self):
         await self.ask("logins.list")
-        ask = {"login": ITEM, "revision": 3}
+        ask = {"login": ITEM, "revision": 3, "site": "https://github.com"}
         for moved in ({"address": "evil.example.com"}, {"identifier": "someone"}, {"address": "https://github.com"}):
             for password in ({}, {"password": ""}, {"password": "  "}, {"password": None}):
                 self.assertEqual(await self.ask("logins.update", **ask, **moved, **password), "needs_password")
@@ -190,6 +190,17 @@ class Logins(unittest.IsolatedAsyncioTestCase):
         for otp, ok in (("jbsw y3dp-ehpk 3pxp", True), ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP", True), ("123456", False), ("234567", False), ("JBSWY3DPEHPK3PX", False), ("JBSW" * 13, True),
                         ("otpauth://hotp/x?secret=JBSW", False)):
             self.assertEqual(await self.ask("logins.update", **ask, otp=otp), {} if ok else "bad_otp")
+
+    async def test_a_password_typed_for_one_site_never_reaches_a_login_that_is_for_another_now(self):
+        await self.ask("logins.list")
+        self.client.answers["vault.list"] = {"items": [
+            {**i, "origin": "https://gitlab.com", "revision": 4} if i["id"] == ITEM else i for i in self.client.answers["vault.list"]["items"]]}
+        await self.ask("logins.list")  # another page read it
+        for revision in (3, 4):  # also with the new version, as only the site tells what the person saw
+            for site in ({"site": "https://github.com"}, {"site": None}, {}):
+                self.assertEqual(await self.ask("logins.update", login=ITEM, revision=revision, password=PASSWORD, **site), "changed")
+        self.assertEqual(self.client.sent("vault.update"), [])
+        self.assertEqual(await self.ask("logins.update", login=ITEM, revision=4, password=PASSWORD, site="https://gitlab.com"), {})
 
     async def test_only_a_login_this_bot_listed_can_be_changed(self):
         self.assertEqual(await self.ask("logins.remove", login=ITEM), "not_found")
@@ -210,7 +221,7 @@ class Logins(unittest.IsolatedAsyncioTestCase):
                                 (GatewayClientError(PASSWORD), "unknown")):
                 self.client.answers["vault.update"] = error
                 self.client.asked.clear()
-                self.assertEqual(await self.ask("logins.update", login=ITEM, revision=3, password=PASSWORD), code)
+                self.assertEqual(await self.ask("logins.update", login=ITEM, revision=3, site="https://github.com", password=PASSWORD), code)
                 self.assertEqual(len(self.client.asked), 1)
         self.assertTrue(self.bridge.conns[BOT].connected)
 

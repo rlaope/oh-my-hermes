@@ -3104,6 +3104,10 @@
         "revision": {
           "optional": false,
           "type": "number"
+        },
+        "site": {
+          "optional": false,
+          "type": "string"
         }
       },
       "result": "Record<string, never>"

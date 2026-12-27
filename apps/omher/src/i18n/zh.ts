@@ -513,6 +513,8 @@ export const zh: Record<Key, string> = {
   "vl.now.same": "刚刚重新读取的列表显示它没有变化：{site}，{user}",
   "vl.now.other": "刚刚重新读取的列表显示它已更改：{site}，{user}",
   "vl.now.shows": "现在是 {site}，{user}。请检查已输入的内容，然后重新保存。",
+  "vl.m.lockSent": "已发送锁定，但未能重新读取列表。目前不清楚 {bot} 是否仍能使用 {name} 中的登录信息。",
+  "vl.now.moved": "期间此登录信息在别处被更改，现在是 {site}，{user}。请确认后再保存。",
   "vl.now.gone": "该登录信息已不在列表中。你输入的内容保留在这里，保存后会添加为新的登录信息。",
   "vl.now.still": "刚刚重新读取的列表中仍有 {site} 的登录信息。",
   "vl.now.noMore": "刚刚重新读取的列表中已没有 {site} 的登录信息。",

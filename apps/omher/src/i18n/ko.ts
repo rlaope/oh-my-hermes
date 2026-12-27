@@ -513,6 +513,8 @@ export const ko: Record<Key, string> = {
   "vl.now.same": "방금 다시 읽은 목록에는 이전 그대로예요: {site}, {user}",
   "vl.now.other": "방금 다시 읽은 목록에는 바뀌어 있어요: {site}, {user}",
   "vl.now.shows": "지금은 {site}, {user} 로그인이에요. 입력한 내용을 확인하고 다시 저장해 주세요.",
+  "vl.m.lockSent": "잠그기는 보냈지만 목록을 다시 읽지 못했어요. {bot}에서 {name} 로그인을 아직 쓸 수 있는지는 알 수 없어요.",
+  "vl.now.moved": "그사이 다른 곳에서 이 로그인이 바뀌었어요. 지금은 {site}, {user} 로그인이에요. 확인하고 저장해 주세요.",
   "vl.now.gone": "이 로그인은 이제 목록에 없어요. 입력한 내용은 여기 남겨 뒀고, 저장하면 새 로그인으로 추가돼요.",
   "vl.now.still": "방금 다시 읽은 목록에 {site} 로그인이 아직 있어요.",
   "vl.now.noMore": "방금 다시 읽은 목록에 {site} 로그인이 이제 없어요.",

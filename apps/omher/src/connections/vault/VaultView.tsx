@@ -1,7 +1,7 @@
 // Settings › Connections › a bot's site logins and password managers (BOUNDARY rule 123). A password, master password or
 // 2FA key stays in its input until Save: it is read once, the input is emptied, and it goes to the bridge in that one
 // call. State here holds only whether the field has something. Nothing is sent again by itself.
-import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { LoginManager, LoginsAnswer, SavedLogin } from "../../lib/protocol";
 import { t, type Key } from "../../i18n";
 import { composing } from "../../lib/ime";
@@ -21,8 +21,9 @@ type Typed = { address?: string; identifier?: string; password?: string; otp?: s
 type Place = "add" | `row:${string}` | `m:${string}` | `gone:${number}`;
 type Said = { at: Place; text: string; bad: boolean } | null;
 
-/** `cleared`: what was emptied. `refused`: better words for a refusal. `not`: what the fresh list says against a success. */
-type More = { cleared?: string; refused?: string; manager?: boolean; not?: (got: LoginsAnswer) => string };
+/** `cleared`: what was emptied. `refused`: better words for a refusal. `after`: what a success
+ *  comes to, said only once the list was read again, or could not be. */
+type More = { cleared?: string; refused?: string; manager?: boolean; after?: (got: LoginsAnswer | null) => { text: string; bad: boolean } };
 
 /** Off for now, without dropping the focus as `disabled` does. */
 const off = (busy: boolean) => ({ "aria-disabled": busy || undefined });
@@ -52,15 +53,13 @@ interface FormProps {
   bot: string;
   busy: boolean;
   end: { result: ReactNode; asking: boolean; onKeep: () => void; onDrop: () => void };
-  /** Whether the form holds something the person typed. */
-  filled: RefObject<boolean>;
+  /** What the form holds of the person's own, if anything. */
+  filled: RefObject<Filled>;
   onClose: () => void;
 }
-const useFilled = (ref: RefObject<boolean>, now: boolean) =>
-  useEffect(() => {
-    ref.current = now;
-    return () => void (ref.current = false);
-  }, [now]);
+type Filled = "" | "text" | "secret";
+/** Not taken back when the form goes: the view still has to know what a form held whose login left the list. */
+const useFilled = (ref: RefObject<Filled>, now: Filled) => useEffect(() => void (ref.current = now), [now]);
 
 function SecretField({ id, label, input, hint, onFill, disabled }: {
   id: string;
@@ -122,15 +121,23 @@ function LoginForm({ bot, row, rows, busy, end, filled, draft, onDraft, onSave, 
   const like = origin && looksLike(address, origin);
   const ready = !!origin && !!who.trim() && (hasPw || !moved) && (moved || hasPw || hasOtp || drop);
   const same = twin(rows, address, who, row?.id);
-  useFilled(filled, hasPw || hasOtp || drop || (row ? moved : !!(address.trim() || who.trim())));
+  useFilled(filled, hasPw || hasOtp ? "secret" : drop || (row ? moved : address.trim() || who.trim()) ? "text" : "");
+  const empty = () => {
+    for (const el of [pw.current, otp.current]) if (el) el.value = "";
+    setHasPw(false);
+    setHasOtp(false);
+  };
+  // typed for the login as it was: before the next paint, so Save can never take it to another site or person
+  useLayoutEffect(() => {
+    empty();
+    setDrop(false);
+  }, [row?.origin, row?.identifier]);
   const save = (e: FormEvent) => {
     e.preventDefault();
     if (!ready || busy || end.asking) return;
     const password = pw.current?.value ?? "";
     const key = otp.current?.value ?? "";
-    for (const el of [pw.current, otp.current]) if (el) el.value = "";
-    setHasPw(false);
-    setHasOtp(false);
+    empty();
     onSave({ ...out, ...(password.trim() ? { password } : {}), ...(key.trim() ? { otp: key } : drop ? { otp: "" } : {}) });
   };
   return (
@@ -150,7 +157,7 @@ function LoginForm({ bot, row, rows, busy, end, filled, draft, onDraft, onSave, 
       </div>
       <SecretField id="vl-password" label={t("secure.password")} input={pw} disabled={busy} onFill={setHasPw} hint={row ? t(moved ? "vl.pwAgain" : "vl.pwKeep") : undefined} />
       <div>
-        <SecretField id="vl-otp" label={t("vl.otp")} input={otp} disabled={busy || drop} onFill={setHasOtp} hint={`${t("vl.otpHint")}${row?.has_otp && !moved ? ` ${t("vl.otpKeep")}` : ""}`} />
+        <SecretField id="vl-otp" label={t("vl.otp")} input={otp} disabled={busy || (drop && !moved)} onFill={(has) => (setHasOtp(has), has && setDrop(false))} hint={`${t("vl.otpHint")}${row?.has_otp && !moved ? ` ${t("vl.otpKeep")}` : ""}`} />
         <p className="vl-warn" role="status" data-testid="vl-otp-goes">{row?.has_otp && moved && !hasOtp ? t("vl.otpGoes") : ""}</p>
       </div>
       {row?.has_otp && !moved && (
@@ -175,7 +182,7 @@ function UnlockForm({ bot, m, busy, end, filled, onUnlock, onClose }: FormProps 
   const [has, setHas] = useState(false);
   const pw = useRef<HTMLInputElement>(null);
   useEffect(() => pw.current?.focus(), []);
-  useFilled(filled, has);
+  useFilled(filled, has ? "secret" : "");
   return (
     <form
       className="vl-form"
@@ -219,7 +226,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
   const yes = useRef(false); // the person's yes to a read that can start Chrome: for this opening of the view only
   const latest = useRef(0);
   const from = useRef<HTMLElement | null>(null);
-  const filled = useRef(false);
+  const filled = useRef<Filled>("");
   const blocked: Key | null = phonePage() ? "vl.phone" : globalThis.isSecureContext ? null : "secure.insecure";
   const rows = data?.rows ?? [];
 
@@ -246,6 +253,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
   }, [bot]);
 
   const close = () => {
+    filled.current = "";
     setOpen(null);
     setDraft({});
     setAsking(null);
@@ -272,6 +280,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     setOpen({ on: "add" });
   };
   const last = useRef<readonly SavedLogin[]>([]);
+  const told = useRef<LoginsAnswer | null>(null); // the list `act` read, and speaks about itself
   useEffect(() => {
     if (!data) return;
     const was = last.current;
@@ -282,11 +291,14 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
       if (!m?.enabled || m.unlocked) close();
       return;
     }
-    if (data.rows.some((r) => r.id === open.id)) return;
     const row = was.find((r) => r.id === open.id);
-    if (open.on === "edit" && filled.current && row) {
+    const now = data.rows.find((r) => r.id === open.id);
+    const tell = (at: Place, text: string) => !busy && told.current !== data && setSaid({ at, bad: true, text: filled.current === "secret" ? `${text} ${t("vl.e.cleared")}` : text });
+    if (now) {
+      if (open.on === "edit" && row && (row.origin !== now.origin || row.identifier !== now.identifier)) tell(`row:${now.id}`, t("vl.now.moved", { site: now.origin, user: now.identifier }));
+    } else if (open.on === "edit" && filled.current && row) {
+      tell("add", t("vl.now.gone"));
       orphan(row);
-      setSaid((x) => x ?? { at: "add", text: t("vl.now.gone"), bad: true });
     } else close();
   }, [data]);
 
@@ -318,7 +330,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     work: () => Promise<R>,
     done: (r: R) => { at?: Place; text: string },
     now: (got: LoginsAnswer, kind: "changed" | "unknown") => { at?: Place; text: string },
-    { cleared = "", refused, manager = false, not }: More = {},
+    { cleared = "", refused, manager = false, after }: More = {},
   ): Promise<void> => {
     if (busy) return;
     const say = (where: Place, bad: boolean, ...text: string[]) => setSaid({ at: where, bad, text: text.filter(Boolean).join(" ") });
@@ -327,17 +339,17 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     try {
       const ok = done(await work());
       close();
-      say(ok.at ?? at, false, ok.text);
-      const got = await read();
-      if (!got) say(ok.at ?? at, false, ok.text, t("vl.now.unread"));
-      else if (not?.(got)) say(ok.at ?? at, true, not(got));
+      if (!after) say(ok.at ?? at, false, ok.text);
+      const got = (told.current = await read());
+      if (after) say(ok.at ?? at, after(got).bad, after(got).text);
+      else if (!got) say(ok.at ?? at, false, ok.text, t("vl.now.unread"));
     } catch (e) {
       const code = e instanceof VaultFail ? e.code : "failed";
       const { kind, text } = failed(code);
       const first = code === "refused" && refused ? refused : t(text, { bot: botName });
       say(at, true, first, cleared);
       if (kind !== "nothing") {
-        const got = await read();
+        const got = (told.current = await read());
         const then = got && now(got, kind);
         say(then?.at ?? at, true, first, then ? then.text : t("vl.now.unread"), cleared);
       }
@@ -363,7 +375,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
   const update = (row: SavedLogin, x: Typed) =>
     void act(
       `row:${row.id}`,
-      () => s.vault("logins.update", { bot, login: row.id, revision: row.revision, ...x }),
+      () => s.vault("logins.update", { bot, login: row.id, revision: row.revision, site: row.origin, ...x }),
       () => ({ text: t(row.has_otp && !x.otp && (x.address !== undefined || x.identifier !== undefined) ? "vl.didSaveNoOtp" : "vl.didSave", { bot: botName }) }),
       (got, kind) => {
         const fresh = got.rows.find((r) => r.id === row.id);
@@ -402,7 +414,6 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     onKeep: () => setAsking(null),
     onDrop: () => {
       const then = asking;
-      filled.current = false;
       close();
       then?.();
     },
@@ -538,7 +549,12 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
               const at: Place = `m:${m.id}`;
               const unlocking = open?.on === "unlock" && open.id === m.id;
               // one button for both, so the focus stays on it when the state turns
-              const lock = () => (m.unlocked ? leave(() => manager(m, () => s.vault("managers.lock", { bot, name: m.id }), "vl.m.didLock", { not: (got) => (got.managers.find((x) => x.id === m.id)?.unlocked ? t("vl.m.kept", { name: m.name, bot: botName }) : "") })) : !unlocking && show({ on: "unlock", id: m.id }));
+              // a manager with a saved access key stays open: only the list tells whether Lock closed it
+              const locked = (got: LoginsAnswer | null) => {
+                const open = got?.managers.find((x) => x.id === m.id)?.unlocked;
+                return { bad: !got || !!open, text: t(!got ? "vl.m.lockSent" : open ? "vl.m.kept" : "vl.m.didLock", { name: m.name, bot: botName }) };
+              };
+              const lock = () => (m.unlocked ? leave(() => manager(m, () => s.vault("managers.lock", { bot, name: m.id }), "vl.m.didLock", { after: locked })) : !unlocking && show({ on: "unlock", id: m.id }));
               return (
                 <div key={m.id} className="vl-row" data-testid="vl-manager" data-manager={m.id}>
                   <span className="svc-name">

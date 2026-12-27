@@ -2586,7 +2586,8 @@ const OPS = {
   "apps.install": (p) => appRun(p, "install"),
   "apps.login": (p) => appRun(p, "login"),
   "apps.remove": (p) => appRun(p, "remove"),
-  "logins.list": (p) => {
+  "logins.list": async (p) => {
+    if (vaults[p.bot]?.slowList) await new Promise((r) => setTimeout(r, vaults[p.bot].slowList));
     const v = vault(p, "logins.list");
     const needs = !!v.browser && p.browser_ok !== true;
     return {
@@ -2606,7 +2607,7 @@ const OPS = {
     const v = vault(p, "logins.update");
     const at = v.rows.findIndex((r) => r.id === p.login);
     if (at < 0) throw new OpError("not_found", "Read the list again.");
-    if (v.rows[at].revision !== p.revision) throw new OpError("changed", "This login changed meanwhile.");
+    if (v.rows[at].revision !== p.revision || v.rows[at].origin !== p.site) throw new OpError("changed", "This login changed meanwhile.");
     const moved = p.address !== undefined || p.identifier !== undefined;
     if (moved && !p.password) throw new OpError("needs_password", "Type the password.");
     v.rows[at] = { ...vaultRow(p, v.rows[at]), revision: p.revision + 1, has_otp: p.otp !== undefined ? !!p.otp : v.rows[at].has_otp && !moved };

@@ -202,7 +202,7 @@ Protocol version 1: 187 ops, 61 events. `?` marks an optional param. Types are T
 | `logins.add` | `bot`, `address`, `identifier`, `password`, `otp?`, `label?` | `Record<string, never>` |
 | `logins.list` | `bot`, `browser_ok?` | `LoginsAnswer` |
 | `logins.remove` | `bot`, `login` | `{ removed: boolean }` |
-| `logins.update` | `bot`, `login`, `revision`, `address?`, `identifier?`, `password?`, `otp?`, `label?` | `Record<string, never>` |
+| `logins.update` | `bot`, `login`, `revision`, `site`, `address?`, `identifier?`, `password?`, `otp?`, `label?` | `Record<string, never>` |
 | `machines.list` | none | `HermesMachines` |
 | `machines.set` | `label`, `host`, `port?`, `key?`, `on` | `HermesMachineSet` |
 | `managers.lock` | `bot`, `name` | `Record<string, never>` |
