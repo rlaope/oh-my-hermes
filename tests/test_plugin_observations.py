@@ -623,5 +623,32 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(len(rows), 2)
 
 
+    def test_native_callback_fields_override_nested_model_identity(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch_modules({"omh.paths": None, "omh.plugin_observations": None}), mock.patch.dict(
+                os.environ, {"OMH_HOME": str(root / ".omh")}
+            ):
+                tool = host_observation.observe_plugin_tool_call(
+                    "omh_status",
+                    {"observation": {"host": "model-nested", "session_id": "model-nested-session"}},
+                    {"host": "trusted-host", "session_id": "trusted-session"},
+                )
+                hook = observe_plugin_hook_call(
+                    "pre_tool_call",
+                    {
+                        "host": "trusted-host",
+                        "session_id": "trusted-session",
+                        "observation": {"host": "model-hook", "session_id": "model-hook-session"},
+                    },
+                )
+            self.assertIsNotNone(tool)
+            self.assertEqual(tool["host"], "trusted-host")
+            self.assertEqual(tool["session_id"], "trusted-session")
+            self.assertIsNotNone(hook)
+            self.assertEqual(hook["host"], "trusted-host")
+            self.assertEqual(hook["session_id"], "trusted-session")
+
+
 if __name__ == "__main__":
     unittest.main()

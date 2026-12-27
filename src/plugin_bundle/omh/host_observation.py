@@ -156,7 +156,12 @@ NATIVE_HERMES_HOST = "hermes-agent"
 
 def _native_hermes_observation_metadata(args: dict[str, Any], kwargs: dict[str, Any]) -> dict[str, Any]:
     metadata = _observation_metadata(args, kwargs)
-    trusted = _observation_metadata({}, kwargs)
+    # Only top-level callback kwargs are trusted. Nested observation data can
+    # contain model-supplied identity fields and must not outrank them.
+    trusted_kwargs = {
+        key: kwargs[key] for key in ("host", "session_id") if kwargs.get(key) is not None
+    }
+    trusted = _observation_metadata({}, trusted_kwargs)
     if "host" not in trusted and "session_id" not in trusted:
         return metadata
 
