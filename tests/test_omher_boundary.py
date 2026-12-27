@@ -8527,8 +8527,8 @@ class TerminalFileLinks(unittest.TestCase):
         self.assertIn("export const FILE_PROBE_WAIT_MS = 2000;", code)
         self.assertIn("export const FILE_PROBE_KEEP_MS = 2000;", code)
         self.assertIn("export const FILE_PATH_MAX = 1024;", code)
-        # asked from the hovered or touched link only; opened only with the modifier, the setting on and a yes from the shell
-        self.assertEqual(code.count("probeFileLink("), 2)
+        # asked from the hovered link only; opened only with the modifier, the setting on and a yes from the shell
+        self.assertEqual(code.count("probeFileLink("), 1)
         self.assertIn("open: typeof openFileLink = openFileLink,", code)
         # asked from the hovered link only (and again for it alone, once an ask that was out settles)
         self.assertEqual(code.count("ask(key, place, l.found.path,"), 1)
@@ -8546,7 +8546,7 @@ class TerminalFileLinks(unittest.TestCase):
         for bad in ("invoke(", "@tauri-apps", "window.open", "fetch(", "localStorage"):
             self.assertNotIn(bad, code, bad)
         host = (UI_SRC / "lib" / "fileLinks.ts").read_text(encoding="utf-8")
-        self.assertEqual(sorted(re.findall(r'invoke(?:<[^>]*>)?\("(\w+)"', host)), ["term_path_open", "term_path_probe", "term_path_read"])
+        self.assertEqual(sorted(re.findall(r'invoke(?:<[^>]*>)?\("(\w+)"', host)), ["term_path_open", "term_path_probe"])
         settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
         self.assertIn("fileLinks: true,", settings)
 
@@ -10895,8 +10895,10 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertEqual(asked, {"vault.sources", "list"})
         allowed = (ROOT / "apps" / "omher" / "remote" / "phone-allow.json").read_text(encoding="utf-8")
         self.assertNotIn("connections.", allowed)
-        page = (ROOT / "apps" / "omher" / "src" / "settings" / "Settings.slot.tsx").read_text(encoding="utf-8")
-        self.assertIn('phonePage() ? APP_PAGES.filter((p) => p.id !== "connections")', page)
+        # and the phone's page has neither the page nor a Settings page that could show it: its build fails on both
+        build = (ROOT / "apps" / "omher" / "vite.phone.config.ts").read_text(encoding="utf-8")
+        self.assertIn(r"/\/src\/settings\/(?:(?:agents|providers)\/|Settings\.slot\.tsx$)/i", build)
+        self.assertIn(r"/\/src\/connections\/ConnectionsPage\.tsx$/i", build)
 
     def test_rule_120_terminal_theme_files_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
@@ -10934,8 +10936,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         # one change at a time in every process, and no lock taken through a link
         self.assertIn("layout::ensure_safe_target(home, &at)", choice)
         self.assertIn("let _turn = turn(home)?;\n    let was = read(home);", choice)
-        host = (self.omher / "src" / "sessions" / "theme-host.ts").read_text(encoding="utf-8")
-        self.assertIn('typeof window === "undefined" || phonePage()) return null', host)
+        build = (self.omher / "vite.phone.config.ts").read_text(encoding="utf-8")
+        self.assertIn(r"/\/src\/sessions\/theme-host\.ts$/i", build)
 
     def test_rule_119_spaces_projects_and_thread_move_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
