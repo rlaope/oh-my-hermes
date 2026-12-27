@@ -82,7 +82,7 @@ import json
 import re
 import secrets
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -676,7 +676,7 @@ def bind_recurring_intent_cron(
     if bound_at is None:
         # Runs before `bound_at` do not count: the same link again must not move it past a failure.
         stored = _dict_at(record, "cron_binding")
-        bound_at = stored["bound_at"] if stored == link | {"bound_at": stored.get("bound_at")} else utc_now()
+        bound_at = stored["bound_at"] if stored == link | {"bound_at": stored.get("bound_at")} else _instant_now()
     updated["cron_binding"] = link | {"bound_at": bound_at}
     return _valid(updated)
 
@@ -727,7 +727,7 @@ def activate_recurring_intent(
         )
     if str(record["lifecycle"]["state"]) == "activated":
         raise ValueError("recurring intent is already activated")
-    observed = observed_at or utc_now()
+    observed = observed_at or _instant_now()
     updated = _clone(record)
     updated["lifecycle"]["state"] = "activated"
     updated["lifecycle"]["transitions"] = [
@@ -1988,6 +1988,11 @@ def _clone(record: dict[str, Any]) -> dict[str, Any]:
 
 def _default_title(text: str) -> str:
     return f"Recurring intent: {_preview(text, limit=72)}"
+
+
+def _instant_now() -> str:
+    """Now to the microsecond: a run that started earlier in the same second is not one of this activation or link."""
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _stamp(value: datetime | str | None) -> str:

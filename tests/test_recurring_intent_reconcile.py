@@ -4,6 +4,7 @@ import json
 import sqlite3
 import unittest
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
@@ -20,6 +21,7 @@ from omh.workflows.recurring_intents import (
     activate_recurring_intent,
     bind_recurring_intent_cron,
     build_recurring_intent,
+    revise_recurring_intent,
     show_recurring_intent,
     unbind_recurring_intent_cron,
     update_recurring_intent,
@@ -177,6 +179,29 @@ class RecurringIntentReconcileTests(unittest.TestCase):
                 self.assertEqual((row["state"], row["recorded_run_refs"]), (state, []))
                 self.assertEqual(show_recurring_intent(self.paths, intent["intent_id"])["occurrences"], [])
                 (self.paths.recurring_intents_dir / f"{intent['intent_id']}.json").unlink()
+
+    def test_a_run_of_the_revision_before_is_no_failure_of_the_new_one(self) -> None:
+        """Mutations: ask for the revision under the lock alone; keep the time of an activation to the second."""
+        intent = self.intent(threshold=1)
+        write = recurring_intent_reconcile.update_recurring_intent
+        weekly = revise_recurring_intent(intent, schedule="weekly", revised_at="2026-01-01T00:02:00Z")
+        weekly = activate_recurring_intent(weekly, observer="ann", approval_ref="approval-2", activation_surface="hermes",
+                                           observed_at="2026-01-01T00:02:00Z")
+
+        def approved_first(paths: OmhPaths, intent_id: str, change: object) -> dict:
+            write(paths, intent_id, lambda _: weekly)
+            return write(paths, intent_id, change)
+
+        with mock.patch.object(recurring_intent_reconcile, "update_recurring_intent", approved_first):
+            row = reconcile_recurring_intents(
+                self.paths, cron_proof_payload(self.home), record_observed=True, observer="operator")["intents"][0]
+        self.assertEqual((row["recorded_run_refs"], show_recurring_intent(self.paths, intent["intent_id"])), ([], weekly))
+
+        started = datetime.now(timezone.utc).isoformat()
+        activated = activate_recurring_intent(self.intent(active=False), observer="ann", approval_ref="approval-3", activation_surface="hermes")
+        linked = bind_recurring_intent_cron(unbind_recurring_intent_cron(activated), profile="default", job_id="watch", bound_by="ann", binding_surface="cli")
+        self.assertLess(started, activated["lifecycle"]["transitions"][-1]["recorded_at"].replace("Z", "+00:00"))
+        self.assertLess(started, linked["cron_binding"]["bound_at"].replace("Z", "+00:00"))
 
     def test_a_job_linked_twice_between_list_and_write_takes_no_runs(self) -> None:
         """Mutation: count the links from the list: one Hermes run can become the receipt of two intents."""

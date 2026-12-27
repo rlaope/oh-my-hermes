@@ -169,6 +169,8 @@ def reconcile_recurring_intents(
     recorded: list[str] = []
 
     def record_pending(updated: dict[str, Any]) -> dict[str, Any] | None:
+        if updated["revision"] != record["revision"]:
+            return None  # the runs of the proof were looked up for the revision before
         # The list may be older than the lock: links and runs are looked up again.
         _, pending = _reconcile_record(updated, cron_proof, observed, list_recurring_intents_for_reconcile(paths))
         for run_id, (_, outcome) in pending.items():

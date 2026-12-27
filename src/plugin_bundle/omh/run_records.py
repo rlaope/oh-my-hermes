@@ -7,13 +7,24 @@ from here. Before this module each tree spelled every file name and schema
 version itself and parity tests caught drift after the fact; now
 `tests/test_run_record_format_policy.py` fails on a second spelling instead.
 
-Names and versions only. No IO lives here: locking, journaling, and every write
-stay with the writers.
+Names, versions and how records that belong together are read. No IO lives here:
+locking, journaling, and every write stay with the writers.
 """
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Callable, Final, TypeVar
+
+_Read = TypeVar("_Read")
+
+
+def read_together(read: Callable[[], _Read]) -> _Read:
+    """What ``read`` gives when nothing changed while it read: a result and its proof are files of their own, and a reader
+    that waits for no lock could take the proof of another result. Compared as text, for a NaN never equals itself."""
+    seen = read()
+    while repr(now := read()) != repr(seen):
+        seen = now
+    return now
 
 
 # --- File names --------------------------------------------------------------

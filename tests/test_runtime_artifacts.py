@@ -55,7 +55,7 @@ from omh.runtime_artifacts import (
     write_runtime_observation,
     write_wrapper_contract,
 )
-from omh.runtime import records as runtime_records
+from omh.runtime import artifacts, records as runtime_records
 from omh.wrapper import lifecycle
 from omh.runtime.records import (
     OPTIONAL_RUNTIME_STORE_VALIDATORS,
@@ -307,6 +307,29 @@ class RunGateTests(unittest.TestCase):
 
                 self.assertEqual(self.runtime("wrapper", run_id, "--verification-observed"), 0)
                 self.assertNotEqual(self.next_action(run_id), "record_verification_evidence")
+
+    def test_a_reader_takes_no_proof_of_the_result_that_came_after(self) -> None:
+        """Mutation: read each file once: A, whose check failed, is shown as passed by the check of B."""
+        read, left = artifacts.read_runtime_record, []
+
+        def replaced_meanwhile(path: Path) -> dict | None:
+            if path.name == "wrapper.json" and left:
+                run_id = left.pop()
+                artifacts.write_delegation(path.parent, {"observed": False, "result": "not_observed"})
+                lifecycle.record_codex_result(self.paths, run_id, result="completed", evidence_refs=["log:2"])
+                lifecycle.record_codex_verification(self.paths, run_id, postcondition_exit_statuses={"tests": 0})
+            return read(path)
+
+        for name, reader in (("show", lambda run_id: show_run(self.paths, run_id)["delegation"]["evidence_refs"]),
+                             ("status", lambda run_id: summarize_delegated_coding_status(self.paths, run_id)["execution"]["evidence_refs"])):
+            with self.subTest(reader=name):
+                run_id = self.contract_run()
+                lifecycle.record_codex_verification(self.paths, run_id, postcondition_exit_statuses={"tests": 1})
+                self.assertEqual((self.next_action(run_id), reader(run_id)), ("record_verification_evidence", ["log:1"]))
+                left.append(run_id)
+                with mock.patch.object(artifacts, "read_runtime_record", replaced_meanwhile):
+                    self.assertEqual(reader(run_id), ["log:2"])
+                self.assertEqual(left, [])
 
     def test_a_verification_given_with_the_completed_answer_counts_in_either_order(self) -> None:
         """Mutations: end it with the first result whatever was said; let a completed answer keep a verification from before."""

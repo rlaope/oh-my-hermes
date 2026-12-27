@@ -87,6 +87,7 @@ from .run_records import (
     RUN_FILE,
     TERMINAL_JOURNAL_STATUSES,
     WRAPPER_FILE,
+    read_together,
 )
 from .todo_evidence import valid_evidence
 # Moved to `hud_text`, which formats without importing this reader; still importable from here.
@@ -854,11 +855,8 @@ def _summarize_run(
     coding_reader: Callable[[Path], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     coding = (coding_reader or json_reader)(run_dir / CODING_DELEGATION_FILE)
-    delegation = json_reader(run_dir / DELEGATION_FILE)
-    wrapper = json_reader(run_dir / WRAPPER_FILE)
-    review = json_reader(run_dir / REVIEW_FILE)
-    ci = json_reader(run_dir / CI_FILE)
-    merge = json_reader(run_dir / MERGE_FILE)
+    delegation, wrapper, review, ci, merge = read_together(lambda: [
+        json_reader(run_dir / name) for name in (DELEGATION_FILE, WRAPPER_FILE, REVIEW_FILE, CI_FILE, MERGE_FILE)])
     legacy = {
         "run_id": str(run.get("run_id", run_dir.name)),
         "workflow": str(coding.get("recommended_workflow") or run.get("skill", "unknown")),

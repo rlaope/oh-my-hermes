@@ -2161,12 +2161,6 @@ def omh_recall_status_parts(text: str) -> tuple[str, str] | None:
     return glyph, match.group("text")
 
 
-def omh_recall_status_text(text: str) -> str | None:
-    """Return ``'OMH — recalled …'`` when `text` is an OMH recall status line, else None."""
-    parts = omh_recall_status_parts(text)
-    return parts[1] if parts else None
-
-
 def working_verb(text: str) -> str:
     """Hermes' activity text as the working row's verb, its first letter capitalised; "" when no words are left.
 

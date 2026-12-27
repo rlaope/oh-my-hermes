@@ -25,6 +25,7 @@ from ..plugin_bundle.omh.run_records import (
     REVIEW_FILE,
     RUN_FILE,
     WRAPPER_FILE,
+    read_together,
 )
 from ..context_safety import MAX_RUN_HISTORY_EVENTS, build_coding_progress_reporting_policy
 from ..coding.executor_local_workflow import validate_executor_local_workflow
@@ -770,11 +771,7 @@ def show_run(
         "executor_progress": _show_executor_progress(run_dir),
         "routing": read_json_object(run_dir / "routing.json"),
         "coding_delegation": read_runtime_record(run_dir / CODING_DELEGATION_FILE),
-        "delegation": read_runtime_record(run_dir / DELEGATION_FILE),
-        "wrapper": read_runtime_record(run_dir / WRAPPER_FILE),
-        "review": read_json_object(run_dir / REVIEW_FILE),
-        "ci": read_json_object(run_dir / CI_FILE),
-        "merge": read_json_object(run_dir / MERGE_FILE),
+        **_result_and_proof(run_dir)[0],
         "evidence": sorted(path.name for path in evidence_dir.iterdir()) if evidence_dir.exists() else [],
     }
     if event_errors:
@@ -786,6 +783,17 @@ def show_run(
     # Lifecycle flags must never depend on how much history was emitted.
     result["lifecycle"] = _lifecycle_projection_from_shown({**result, "journal_events": all_journal_events})
     return result
+
+
+def _result_and_proof(run_dir: Path) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """The result of a run with the records that judge it, and the exit-status receipt, all of one moment."""
+    return read_together(lambda: ({
+        "delegation": read_runtime_record(run_dir / DELEGATION_FILE),
+        "wrapper": read_runtime_record(run_dir / WRAPPER_FILE),
+        "review": read_json_object(run_dir / REVIEW_FILE),
+        "ci": read_json_object(run_dir / CI_FILE),
+        "merge": read_json_object(run_dir / MERGE_FILE),
+    }, read_handoff_contract_receipt(run_dir)))
 
 
 def list_wrapper_session_records(paths: OmhPaths, *, limit: int | None = None) -> list[dict[str, Any]]:
@@ -906,11 +914,9 @@ def summarize_delegated_coding_status(paths: OmhPaths, run_id: str) -> dict[str,
     shown = show_run(paths, run_id, history_limit=None)
     run = _object_or_empty(shown.get("run"))
     coding = _object_or_empty(shown.get("coding_delegation"))
-    delegation = _object_or_empty(shown.get("delegation"))
-    wrapper = _object_or_empty(shown.get("wrapper"))
-    review_record = _object_or_empty(shown.get("review"))
-    ci_record = _object_or_empty(shown.get("ci"))
-    merge_record = _object_or_empty(shown.get("merge"))
+    run_dir = paths.runtime_runs_dir / run_id
+    records, contract_receipt = _result_and_proof(run_dir)
+    delegation, wrapper, review_record, ci_record, merge_record = map(_object_or_empty, records.values())
     runtime_observations = runtime_observations_for_target(_list_or_empty(shown.get("runtime_observations")), "run", run_id)
     lifecycle = _object_or_empty(shown.get("lifecycle"))
     legacy_runtime_observation = summarize_runtime_observation_status(runtime_observations)
@@ -932,11 +938,9 @@ def summarize_delegated_coding_status(paths: OmhPaths, run_id: str) -> dict[str,
     # A handoff that declared a contract is verified by its receipt, never by
     # a flag: the wrapper/lifecycle booleans above can be written from a
     # report's wording, so with a contract they are necessary but not enough.
-    run_dir = paths.runtime_runs_dir / run_id
     handoff_contract = stored_handoff_contract(run_dir)
     handoff_contract_summary: dict[str, Any] | None = None
     if handoff_contract is not None:
-        contract_receipt = read_handoff_contract_receipt(run_dir)
         verification_observed = verification_observed and contract_verification_observed(
             handoff_contract, contract_receipt
         )
@@ -2178,11 +2182,8 @@ def _validate_run_status_gate_consistency(run_dir: Path, receipts: list[dict[str
     errors: list[str] = []
     run = _read_json_object_or_empty(run_dir / RUN_FILE)
     coding = _read_json_object_or_empty(run_dir / CODING_DELEGATION_FILE)
-    delegation = _read_json_object_or_empty(run_dir / DELEGATION_FILE)
-    wrapper = _read_json_object_or_empty(run_dir / WRAPPER_FILE)
-    review_record = _read_json_object_or_empty(run_dir / REVIEW_FILE)
-    ci_record = _read_json_object_or_empty(run_dir / CI_FILE)
-    merge_record = _read_json_object_or_empty(run_dir / MERGE_FILE)
+    delegation, wrapper, review_record, ci_record, merge_record = read_together(lambda: [
+        _read_json_object_or_empty(run_dir / name) for name in (DELEGATION_FILE, WRAPPER_FILE, REVIEW_FILE, CI_FILE, MERGE_FILE)])
     if not run:
         return errors
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from functools import lru_cache
 import re
-from typing import Any, Iterable
+from typing import Iterable
 
 from ..plugin_bundle.omh.text_fold import message_cache
 from ..routing.missed_route import is_missed_omh_workflow_feedback
@@ -436,26 +436,6 @@ def build_copy_ready_learn_prompt(sanitized_observed_facts: str) -> dict[str, ob
         "copy_text": copy_text,
         "claim_boundary": "Copy-ready prompt only; Hermes Agent /learn owns any skill creation evidence.",
     }
-
-
-def validate_learning_candidate_card(card: dict[str, Any]) -> list[str]:
-    errors: list[str] = []
-    if card.get("schema_version") != LEARNING_CANDIDATE_CARD_SCHEMA_VERSION:
-        errors.append("schema_version must be learning_candidate_card/v1")
-    if card.get("status") != LEARNING_CANDIDATE_STATUS:
-        errors.append("status must be prepared_not_observed")
-    if card.get("persistence_target") not in LEARNING_CANDIDATE_TARGETS:
-        errors.append("persistence_target is unsupported")
-    scope = card.get("scope")
-    if not isinstance(scope, dict) or scope.get("schema_version") != LEARNING_CANDIDATE_SCOPE_SCHEMA_VERSION:
-        errors.append("scope must be learning_candidate_scope/v1")
-    if card.get("persistence_target") == "skill_candidate":
-        prompt = card.get("learn_prompt")
-        if not isinstance(prompt, dict) or prompt.get("command") != "/learn":
-            errors.append("skill_candidate must include a /learn prompt")
-    if "prepared_not_observed" not in str(card.get("claim_boundary", "")):
-        errors.append("claim_boundary must preserve prepared_not_observed")
-    return errors
 
 
 def _recommended_workflow(target: str) -> str:
