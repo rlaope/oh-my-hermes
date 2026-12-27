@@ -1,6 +1,7 @@
 // Settings › Connections › site logins (src/connections/vault, BOUNDARY rule 124), against the mock bridge: a login is
 // added, moved and removed, a password manager unlocked and locked, and what was typed stays nowhere in the page.
 import { expect, test, type Page } from "@playwright/test";
+import { closeFromSidebar } from "./split-drag-helpers";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const PASSWORD = "MADEUP-pass-0123456789";
@@ -549,6 +550,76 @@ test("a late failure never holds the person where its form is not drawn: a bot t
   await expect(late).toHaveCount(0);
   await page.getByTestId("settings-nav-general").click();
   await expect(page.getByTestId("vl-drop")).toBeVisible(); // now there is a form to ask in
+});
+
+test("the notice covers nothing in Settings: every page scrolls clear of it, and a closed terminal's Undo is above it", async ({ page }) => {
+  const bot = await open(page, { browser: true, slow: 600, fail: { "logins.add": "refused" } });
+  type W = { __omherCloseGraceMs: number; __omherSessions: { startTerminal(a: string, cwd: string): string } };
+  const term = await page.evaluate(() => {
+    const w = window as unknown as W;
+    w.__omherCloseGraceMs = 60_000;
+    return w.__omherSessions.startTerminal("shell", "/home/you/code/web-app");
+  });
+  await expect(page.locator(`[data-testid="terminal"][data-session="${term}"] .xterm-rows`)).toContainText("login shell in");
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-connections").click();
+  await page.locator(`[data-service="logins:${bot}"]`).click();
+  await page.getByTestId("vl-browser-yes").click();
+  await page.getByTestId("vl-add").click();
+  await saveAndLeave(page, { "vl-address": "gitlab.com", "vl-user": "me", "vl-password": PASSWORD });
+  const late = page.getByTestId("vl-late");
+  await expect(late).toContainText("It was not accepted.");
+  const before = page.viewportSize()!;
+  const under: string[] = [];
+  for (const [width, height] of [[1024, 700], [1280, 720]]) {
+    await page.setViewportSize({ width, height });
+    const navs = await page.locator('[data-testid^="settings-nav-"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid!));
+    expect(navs.length).toBeGreaterThan(8);
+    for (const nav of navs) {
+      await page.getByTestId(nav).click();
+      await page.waitForTimeout(150);
+      under.push(
+        ...(await page.locator(".st-body").evaluate((body, at) => {
+          body.scrollTop = body.scrollHeight;
+          const n = document.querySelector("[data-testid=vl-late]")!.getBoundingClientRect();
+          return [...body.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href]")]
+            .filter((b) => {
+              const r = b.getBoundingClientRect();
+              return r.width > 0 && r.right > n.left && r.left < n.right && r.bottom > n.top;
+            })
+            .map((b) => `${at}: ${b.dataset.testid || b.textContent}`);
+        }, `${nav} ${width}x${height}`)),
+      );
+    }
+  }
+  expect(under).toEqual([]);
+  await page.setViewportSize(before);
+  await closeFromSidebar(page, term);
+  const undo = page.getByTestId("close-toast-undo");
+  await expect(undo).toBeVisible();
+  const [n, u] = [(await late.boundingBox())!, (await page.getByTestId(`close-toast-${term}`).boundingBox())!];
+  expect(u.y + u.height).toBeLessThanOrEqual(n.y);
+  await undo.click({ timeout: 2000 });
+  await expect(page.getByTestId(`session-${term}`)).toBeVisible();
+  await page.getByTestId("vl-late-close").click({ timeout: 2000 });
+  await expect(late).toHaveCount(0);
+});
+
+test("Enter held down on Show does not go on to say yes to Chrome", async ({ page }) => {
+  await open(page, { browser: true, slow: 600, fail: { "logins.add": "refused" } });
+  await page.getByTestId("vl-browser-yes").click();
+  await page.getByTestId("vl-add").click();
+  await saveAndLeave(page, { "vl-address": "gitlab.com", "vl-user": "me", "vl-password": PASSWORD });
+  await page.getByTestId("vl-late-show").focus();
+  await page.keyboard.down("Enter");
+  await expect(page.getByTestId("vl-browser-yes")).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.down("Enter"); // the key repeats
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId("vl-browser")).toBeVisible();
+  await expect(page.getByTestId("vl-browser-yes")).toBeFocused();
+  await page.keyboard.up("Enter");
+  await page.keyboard.press("Enter"); // a press of its own
+  await expect(page.getByTestId("vl-address")).toHaveValue("gitlab.com");
 });
 
 test("a late failure for a login that is gone meanwhile opens as a new one, also when the list cannot be read again", async ({ page }) => {

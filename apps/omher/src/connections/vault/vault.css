@@ -153,11 +153,17 @@
   opacity: 0.6;
 }
 /* outside Settings, under the top bar: at the bottom it would lie over a chat's Send button. In Settings it is at the
-   bottom, clear of the page's own buttons, and the page can be scrolled out from under it */
-body:has(.vl-late) .svc {
-  padding-bottom: 180px;
+   bottom, clear of the page's own buttons: every page can be scrolled out from under it, and the undo toasts of
+   closed terminals stand above it (--late-h: LateNotice.tsx) */
+.st-body::after {
+  content: "";
+  display: block;
+  height: var(--late-h, 0px);
 }
-.vl-lates {
+.ss-toasts:not(.vl-lates) {
+  bottom: calc(16px + var(--late-h, 0px));
+}
+.vl-lates:not(.low) {
   top: 56px;
   right: 16px;
   bottom: auto;

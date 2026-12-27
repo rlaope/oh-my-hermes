@@ -507,6 +507,10 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
       ref={root}
       className="vl"
       data-testid="vault-view"
+      onKeyDownCapture={(e) => {
+        // Enter still held from the button that brought the focus here is no answer to what has the focus now
+        if (e.key === "Enter" && e.repeat) e.preventDefault();
+      }}
       onKeyDown={(e) => {
         if (e.key !== "Escape" || composing(e)) return;
         e.preventDefault();
