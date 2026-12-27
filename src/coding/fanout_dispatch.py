@@ -173,6 +173,8 @@ from .fanout_journal import (
     RESUME_HOLD_ACTIONS,
     RESUME_HOLD_SUCCEEDED,
     build_fanout_run_journal,
+    gave_up,
+    never_started,
     plan_fanout_resume,
     resume_counts,
     write_fanout_run_journal,
@@ -1636,7 +1638,7 @@ def _apply_integration_readiness(units: Sequence[dict[str, Any]]) -> None:
     merge_order_position_satisfied = True
     for entry in units:
         ladder = _dispatch_status_ladder(
-            process_succeeded=bool(entry.get("process_succeeded")),
+            process_succeeded=bool(entry.get("process_succeeded")) and not gave_up(entry),
             result_schema_valid=bool(entry.get("result_schema_valid")),
             unit_verification_observed=bool(entry.get("unit_verification_observed")),
             merge_order_position_satisfied=merge_order_position_satisfied,
@@ -2755,9 +2757,7 @@ def dispatch_fanout(
                                          if resume_decisions[uid]['action'] not in RESUME_HOLD_ACTIONS]
         resume_plan['held_units'] = [uid for uid in order if resume_decisions[uid]['action'] in RESUME_HOLD_ACTIONS]
 
-    # The stored summary carries the terminal verdict, including checks run
-    # after worker_result. A later worktree refusal cannot erase a failure.
-    prior_failures = _prior_failed_runs(paths, fanout_id)
+    prior_rows = _stored_rows(paths, fanout_id)
     if selected_capability_invalid:
         invalid_reason = (
             "selected batch refused because capability evidence is invalid for "
@@ -2769,7 +2769,7 @@ def dispatch_fanout(
             if held is not None:
                 results[unit_id] = held
                 continue
-            if _already_completed(paths, unit, prior_failures):
+            if _already_completed(paths, unit, prior_rows):
                 results[unit_id] = _skipped(
                     unit,
                     "already_completed",
@@ -2826,7 +2826,7 @@ def dispatch_fanout(
         held = _resume_hold(paths, unit, resume_decisions.get(unit_id))
         if held is not None:
             results[unit_id] = held
-        elif _already_completed(paths, unit, prior_failures):
+        elif _already_completed(paths, unit, prior_rows):
             # Completed units satisfy dependencies whether or not they are in
             # the current selection, so partial re-dispatch of downstream
             # units works after an earlier run (or manual recovery) finished
@@ -3365,20 +3365,14 @@ def dispatch_fanout(
         summary['contract_digest'] = fanout_contract_digest(contract)
         stored = _merged_dispatch_summary(summary_path, summary)
         atomic_write_json(summary_path, stored, private=True)
-        # The CLI prints what this returns, so the rollups it carries have to
-        # agree with the file just written — an operator who re-ran one unit
-        # was being told nothing was salvageable while the stored summary said
-        # otherwise. Only the rollups and the carried-forward `recovery` are
-        # taken from the merged view: per-unit `status` stays THIS run's answer,
-        # so `already_completed` still means "I did not re-run this".
-        summary["units"] = _with_carried_recovery(summary["units"], stored.get("units", []))
-        summary["recovery_available_units"] = _recovery_available(summary["units"])
-        # Written last, from the carried-forward view: the replay-safety
-        # verdict a later resume reads is the recovery record's own answer,
-        # and a unit whose recovery was carried rather than re-captured must
-        # not be journalled as unmeasured. The write is temp-then-rename, so
-        # an interrupted resume still leaves the previous journal intact.
-        journal = build_fanout_run_journal(summary)
+        # What is printed agrees with what is stored; only `status` stays this run's own answer, so
+        # `already_completed` still means "I did not re-run this". The journal is a view of the stored rows, except
+        # for a unit held by an explicit journal, whose verdict rides on this run's row.
+        held = {str(entry["unit_id"]): entry for entry in summary["units"] if (entry.get("resume") or {}).get("carry_forward")}
+        summary["units"] = _with_carried_recovery(summary["units"], stored["units"])
+        summary.update({key: stored[key] for key in ("integration_ready_units", "recovery_available_units")})
+        journal = build_fanout_run_journal(
+            {**summary, "units": [held.get(str(row.get("unit_id")), row) for row in stored["units"]]})
         summary["run_journal_path"] = str(
             write_fanout_run_journal(fanout_run_journal_path(paths, fanout_id), journal)
         )
@@ -4217,6 +4211,8 @@ def _with_carried_recovery(
     carried: list[dict[str, Any]] = []
     for entry in units:
         merged = merged_by_id.get(str(entry.get("unit_id", "")))
+        if isinstance(merged, Mapping):
+            entry = {**entry, "integration_ready": merged["integration_ready"]}
         if isinstance(merged, Mapping) and entry.get('status') in _DISPATCH_SKIP_STATUSES:
             read = read_session_receipt(merged.get('executor_session')).receipt
             if read is not None and all(entry.get(key) == merged.get(key) for key in ('unit_id', 'run_ref', 'owner')):
@@ -4289,9 +4285,9 @@ def _merged_dispatch_summary(summary_path: Path, summary: dict[str, Any]) -> dic
             continue
         unit_id = str(entry.get("unit_id", ""))
         earlier = previous_units.get(unit_id)
-        if entry.get("status") in _DISPATCH_SKIP_STATUSES and isinstance(earlier, dict):
-            # A skipped unit carries no telemetry; the earlier observed entry
-            # is the richer record and stays.
+        if isinstance(earlier, dict) and (
+                entry.get("status") in _DISPATCH_SKIP_STATUSES or never_started(entry) and not never_started(earlier)):
+            # Only an attempt replaces an attempt: a skip or a refusal before the process says nothing about the earlier one.
             preserved = dict(earlier)
             receipt = read_session_receipt(preserved.get('executor_session')).receipt
             if receipt is not None and (
@@ -4303,20 +4299,6 @@ def _merged_dispatch_summary(summary_path: Path, summary: dict[str, Any]) -> dic
                 preserved.pop('executor_session', None)
                 preserved.pop('session_recovery_snapshot', None)
             merged_units.append(preserved)
-        elif (
-            isinstance(earlier, dict)
-            and "recovery" in earlier
-            and "recovery" not in entry
-            and "exit_code" not in entry
-        ):
-            # The unit did not actually re-run: no exit code means no spawn, so
-            # statuses like `worktree_failed` or `executor_not_ready` say
-            # nothing about what the earlier attempt left behind. Carrying the
-            # earlier recovery forward keeps a salvageable unit from vanishing
-            # from the rollup while its record is still on disk. A unit that
-            # DID run replaces the answer, which is how a later success clears
-            # a stale one.
-            merged_units.append({**entry, "recovery": earlier["recovery"]})
         else:
             merged_units.append(entry)
     _apply_integration_readiness(merged_units)
@@ -5026,15 +5008,17 @@ def _dispatch_unit_until_repaired(
     it and a later dispatch resumes the pending loop.
     """
     limit = declared_max_repair_attempts(unit)
-    if not limit or dispatch_kwargs.get("dry_run") or not dispatch_kwargs.get("run_verification"):
+    if dispatch_kwargs.get("dry_run"):
         return _dispatch_unit(paths, unit, **dispatch_kwargs)
     with ExitStack() as stack:
         try:
             stack.enter_context(file_lock(_repair_lock_path(paths, unit), timeout_seconds=0, private=True))
         except FileLockTimeout:
             entry = _skipped(unit, REPAIR_IN_FLIGHT_STATUS)
-            entry["reason"] = "another dispatch holds this unit's repair loop; nothing was spawned"
-            return _with_repair_record(paths, unit, entry, sets_exit_code=False)
+            entry["reason"] = "another dispatch is running this unit; nothing was spawned"
+            return _with_repair_record(paths, unit, entry, sets_exit_code=False) if limit else entry
+        if not limit or not dispatch_kwargs.get("run_verification"):
+            return _dispatch_unit(paths, unit, **dispatch_kwargs)
         return _repair_loop(paths, unit, resume=resume, limit=limit, **dispatch_kwargs)
 
 
@@ -6504,6 +6488,7 @@ def _dispatch_unit(
     )
     input_required = (unit_result.get("result_schema_valid")
                       and unit_result.get("unit_result", {}).get("process_status") == "input_required")
+    reported = gave_up(unit_result)
     if input_required:
         bind_clarification(paths, unit_result["unit_result"], {
             "fanout_id": fanout_id, "unit_id": unit_id, "run_ref": run_ref,
@@ -6541,7 +6526,7 @@ def _dispatch_unit(
         verification = _unresolved_task_verification(unresolved_task_linked_postcondition(
             test_runner, "the committed diff did not pass the file scope check"
         ))
-    elif run_verification and exit_code == 0 and unit_result.get("result_schema_valid") and not input_required:
+    elif run_verification and exit_code == 0 and unit_result.get("result_schema_valid") and not input_required and not reported:
         verification_task = f"{unit_id}:verification"
         producer_revision = str(unit_result["producer_head_sha"])
         if health_events is not None:
@@ -6633,7 +6618,7 @@ def _dispatch_unit(
         reproduction = _observe_reproduction(
             paths,
             unit,
-            ready=bool(run_verification and exit_code == 0 and unit_result.get("result_schema_valid") and not input_required),
+            ready=bool(run_verification and exit_code == 0 and unit_result.get("result_schema_valid") and not input_required and not reported),
             run_verification=run_verification,
             run_ref=run_ref,
             unit_id=unit_id,
@@ -6702,6 +6687,8 @@ def _dispatch_unit(
     # as success everywhere.
     if input_required:
         unit_state, unit_state_reason = UNIT_STATE_AWAITING_INPUT, "parent_decision_required"
+    elif reported:
+        unit_state, unit_state_reason = UNIT_STATE_FAILED, reported
     elif result_schema_valid and verification_observed:
         unit_state, unit_state_reason = UNIT_STATE_VERIFIED, ""
     elif unit_result.get("scope_failed"):
@@ -6722,7 +6709,7 @@ def _dispatch_unit(
         "reasoning_effort": routed_effort,
         "status": (
             "input_required" if input_required
-            else "failed" if (exit_code != 0 or external_no_commit or unit_result.get("scope_failed"))
+            else "failed" if (exit_code != 0 or reported or external_no_commit or unit_result.get("scope_failed"))
             else "completed"
         ),
         **((
@@ -6755,7 +6742,7 @@ def _dispatch_unit(
         "verification_environment_policy": verification_environment.receipt,
         "shared_artifacts": shared_artifacts,
         **_dispatch_status_ladder(
-            process_succeeded=exit_code == 0 and not input_required and not external_no_commit and not unit_result.get("scope_failed"),
+            process_succeeded=exit_code == 0 and not input_required and not reported and not external_no_commit and not unit_result.get("scope_failed"),
             result_schema_valid=result_schema_valid,
             unit_verification_observed=verification_observed,
         ),
@@ -7658,26 +7645,20 @@ def _ensure_unit_run(paths: OmhPaths, unit: Mapping[str, Any], owner: str) -> No
     )
 
 
-def _prior_failed_runs(paths: OmhPaths, fanout_id: str) -> set[str]:
+def _stored_rows(paths: OmhPaths, fanout_id: str) -> dict[str, dict[str, Any]]:
     from .fanout_artifacts import fanout_dispatch_summary_path
 
-    if not fanout_id:
-        return set()
-    summary, _error = read_json_object_result(fanout_dispatch_summary_path(paths, fanout_id))
-    return {
-        str(row.get("run_ref", ""))
-        for row in (summary or {}).get("units", []) if isinstance(row, dict)
-        if row.get("unit_state") == UNIT_STATE_FAILED or row.get("status") in {"failed", "worktree_failed"}
-    }
+    summary = read_json_object_result(fanout_dispatch_summary_path(paths, fanout_id))[0] if fanout_id else None
+    return {str(row.get("run_ref", "")): row for row in (summary or {}).get("units", []) if isinstance(row, dict)}
 
 
-def _already_completed(paths: OmhPaths, unit: Mapping[str, Any], prior_failures: set[str]) -> bool:
+def _already_completed(paths: OmhPaths, unit: Mapping[str, Any], stored: Mapping[str, Mapping[str, Any]]) -> bool:
+    """Whether the unit's newest attempt ended, and not in a failure (#3978).
+
+    The journal says an attempt ran; its verdict is the stored row of that attempt, so one cut off before it is not done.
+    """
     run_ref = str(unit.get("run_ref", ""))
-    if run_ref in prior_failures:
-        # A blocked repair loop already spent its budget. Keep its existing
-        # hold and nonzero exit instead of starting a new attempt.
-        if not declared_max_repair_attempts(unit) or _journaled_unit_repair(paths, unit)["state"] != REPAIR_STATE_BLOCKED:
-            return False
+    row = stored.get(run_ref)
     try:
         shown = show_run(paths, run_ref, history_limit=None)
     except (OSError, ValueError, KeyError):
@@ -7688,7 +7669,13 @@ def _already_completed(paths: OmhPaths, unit: Mapping[str, Any], prior_failures:
         if not isinstance(event, dict):
             continue
         if event.get("event") in {"worker_result", "executor_result_observed"}:
-            return event.get("status") == "observed"
+            attempt = event.get("attempt_id")
+            if event.get("status") != "observed" or (attempt and (row or {}).get("attempt_id") != attempt):
+                return False
+            # A blocked repair loop spent its budget: its hold and nonzero exit stay, and no new attempt starts.
+            failed = row is not None and (
+                gave_up(row) or row.get("unit_state") == UNIT_STATE_FAILED or row.get("status") in {"failed", "worktree_failed"})
+            return not failed or (row.get("repair") or {}).get("status") == REPAIR_STATE_BLOCKED
         if event.get("event") in {"worker_dispatch", "executor_dispatch_observed"}:
             return False
     return False
