@@ -210,6 +210,15 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
   };
 }
 
+// SSH attaches independently of the first local roster. Recognise possible
+// peer keys for retention only. Routing still requires the live bot and host.
+export function peerRecoveryBot(key: string): string | undefined {
+  const [peer, name, ...rest] = (key.startsWith("fold:") ? key.slice(5) : key).split(":");
+  if (key.startsWith("fold:") ? !rest.join(":") : rest.length) return;
+  if (peer === "agent" || peer === "fold" || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(peer)) return;
+  if (name && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) return `${peer}:${name}`;
+}
+
 /** True when draft key `k` belongs to one of `bots` (main chat `<bot>` or thread chat `fold:<bot>:<thread>`). */
 export function isBotDraftKey(k: string, bots: readonly string[]): boolean {
   if (bots.includes(k)) return true;
