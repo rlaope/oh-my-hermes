@@ -74,6 +74,7 @@ test("adds an app by keyboard, says where it leads, sends it once and keeps noth
 test("an address that Hermes would fill in, or that is not allowed, is never sent; a local one is named", async ({ page }) => {
   await open(page);
   await page.getByTestId("ak-add").click();
+  await expect(page.getByTestId("ak-may")).toContainText("Hermes, its plugins and programs can use this key in other places too");
   await page.getByTestId("ak-name").fill("bad");
   for (const bad of ["https://x.example/?k=${OPENAI_API_KEY}", "https://x.example/$HOME", "http://x.example", "https://me:pw@x.example", "https://0xa9fea9fe/"]) {
     await page.getByTestId("ak-address").fill(bad);
@@ -97,6 +98,7 @@ test("an address that Hermes would fill in, or that is not allowed, is never sen
 test("a key for an app whose settings changed: nothing is sent, the new address is shown, the second Save works", async ({ page }) => {
   const bot = await open(page);
   await page.getByTestId("ak-set").click();
+  await expect(page.getByTestId("ak-may")).toContainText("Hermes, its plugins and programs can use this key in other places too");
   await expect(page.getByTestId("ak-key")).toBeFocused();
   await expect(page.getByTestId("ak-where")).toHaveText("Hermes connects to mcp.linear.app.");
   await page.getByTestId("ak-key").fill(KEY);

@@ -22,7 +22,7 @@ describe("model keys", () => {
     const also = [{ origin: "https://b.example", host: "b.example" }, { origin: "http://127.0.0.1:9", host: "127.0.0.1" }];
     expect(plainWay(row({}))).toBe(true);
     expect(plainWay(row({ also }))).toBe(false);
-    expect(goesText(row({ also }), "Kami")).toMatch(/the address of Prov\.\nIt can also be sent to b\.example, http:\/\/127\.0\.0\.1:9:/);
+    expect(goesText(row({ also }), "Kami")).toMatch(/the address of Prov\.\nomher also found that the key can go to b\.example, http:\/\/127\.0\.0\.1:9\./);
     expect(seenOf(row({ also }))).toEqual(["default", "https://a.example", "https://b.example", "http://127.0.0.1:9"]);
     expect(plainWay(row({ unclear: "terminal.env_passthrough" }))).toBe(false);
     expect(goesText(row({ unclear: "terminal.env_passthrough" }), "Kami")).toMatch(/“terminal\.env_passthrough” in the settings of Kami.*saves no key here/s);
@@ -34,10 +34,10 @@ describe("model keys", () => {
     for (const has of [{ saved: true }, { store: true }]) expect(wayText(row({ unclear, ...has }), "kami")).toMatch(/--type api-key\nRemove the saved key here first/);
   });
   it("names the keys a save leaves in place", () => {
-    expect(staysText(row({ saved: true }), "Kami")).toBe("");
-    expect(staysText(row({ others: ["A_TOKEN", "B_TOKEN"] }), "Kami")).toMatch(/A_TOKEN, B_TOKEN.*may use it instead.*Remove takes all of them away/);
-    expect(staysText(row({ pointed: ["FOO"] }), "Kami")).toMatch(/Kami name FOO/);
-    expect(staysText(row({ store: true }), "Kami")).toContain("sign-in store");
+    expect(staysText(row({ saved: true }))).toBe("");
+    expect(staysText(row({ others: ["A_TOKEN", "B_TOKEN"] }))).toMatch(/A_TOKEN, B_TOKEN.*may use it instead.*Remove takes all of them away/);
+    expect(staysText(row({ pointed: ["FOO"] }))).toMatch(/FOO is also set for Prov/);
+    expect(staysText(row({ store: true }))).toContain("sign-in store");
     expect([row({}), row({ store: true }), row({ saved: true }), row({ pointed: ["FOO"] })].map(hasKey)).toEqual([false, true, true, false]);
   });
   it("says that nothing changed only for the failures it knows", () => {

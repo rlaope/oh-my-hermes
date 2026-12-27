@@ -19977,12 +19977,15 @@ KEYS_WRITE_TIMEOUT = 60.0      # Hermes asks the provider for its models before 
 # addresses get this key) and of rule 127's probe (is this variable free). It reads the bot's config.yaml and the one an
 # administrator puts over it. A setting uses a variable when it is its name (key_env and the like, a list of what a program
 # may see), refers to it (${NAME}, $NAME), or is an address whose host Hermes derives the name from (api.deepseek.example:
-# DEEPSEEK_API_KEY). A variable of `.env` that refers to another one counts as that one.
+# DEEPSEEK_API_KEY; *.openai.azure.com: OPENAI_API_KEY). So does an address in a speech, voice, image or video section with a provider's name (Hermes
+# picks the key of tts.openai by that name) and one in a variable of `.env` with it (XAI_STT_BASE_URL). An OpenRouter
+# address of another host can get OPENAI_API_KEY. A variable of `.env` that refers to another one counts as that one, and a
+# row of the sign-in store can name a variable for another provider (`readers`).
 KEY_USES = r"""
 import json, os, re, sys
 from urllib.parse import urlsplit
 sys.path.insert(0, sys.argv[1])
-from hermes_cli.auth import PROVIDER_REGISTRY
+from hermes_cli.auth import PROVIDER_REGISTRY, read_credential_pool
 from hermes_cli import managed_scope
 from hermes_cli.config import env_write_refusal, load_env
 from hermes_cli.models import normalize_provider
@@ -20027,16 +20030,23 @@ def refers(text, name):
     return re.search(r"\$\{[^}]*(?<!\w)" + name + r"(?!\w)|\$" + name + r"(?!\w)", text) is not None
 def program(above):
     return any(isinstance(n, dict) and n.get("command") for n, _, _ in above)
+def whole(url):
+    return url if "://" in url else "https://" + url
 def derived(url):
     try:
-        host = urlsplit(re.sub(r"\$\{([^}]+)\}", lambda m: env.get(m[1]) or os.environ.get(m[1], ""), url)).hostname or ""
+        host = urlsplit(whole(re.sub(r"\$\{([^}]+)\}", lambda m: env.get(m[1]) or os.environ.get(m[1], ""), url))).hostname or ""
     except ValueError:
         return ""
+    if ("." + host).endswith(".openai.azure.com"):
+        return "OPENAI_API_KEY"
     labels = [x for x in host.split(".") if x]
     while labels and labels[0] in ("api", "www"):
         labels.pop(0)
     name = re.sub(r"\W", "_", labels[-2]).upper() if len(labels) > 1 else ""
     return "" if name in ("", "OPENAI", "OPENROUTER", "OLLAMA") else name + "_API_KEY"
+def section(name):
+    # the variables of the provider that a section is named after
+    return {"OPENAI_API_KEY"} if name == "gpt_live" else {re.sub(r"\W", "_", name).upper() + "_API_KEY"}.union(*(c.api_key_env_vars for p, c in keyed.items() if normalize_provider(p) == known(name)))
 def search(var, value="", skip=None, keys=False):
     # the names that stand for the variable, and each use: (which of them, what is around it, its way, its address when
     # that is the use). `value`: copies of it count too. `skip`: the way of one entry to leave out. `keys`: so do names of
@@ -20049,18 +20059,29 @@ def search(var, value="", skip=None, keys=False):
     for text, above, at, key in leaves:
         if key and not keys or skip and at[:len(skip)] == skip:
             continue
-        hit = {n for n in names if text == n or refers(text, n) or (program(above) and re.search(r"(?<!\w)" + n + r"(?!\w)", text))}
+        hit = {n for n in names if text == n or refers(text, n) or ((program(above) or at[-1] in ("key_cmd", "docker_extra_args")) and re.search(r"(?<!\w)" + n + r"(?!\w)", text))}
         if hit or (value and text == value):
             out.append((hit, above, at, None))
-    for _, _, found, at in nodes:
+    for _, who, found, at in nodes:
         if at[1:2] != ("mcp_servers",):
-            out.extend(({derived(x)}, None, at, x) for x in found if derived(x) in names)
-    custom = env.get("CUSTOM_BASE_URL") or ""  # a custom endpoint that only `.env` names
-    if derived(custom) in names:
-        out.append(({derived(custom)}, None, (0, "CUSTOM_BASE_URL"), custom))
+            by_name = section(at[-1]) & names if len(at) > 2 and at[1] in ("tts", "stt", "image_gen", "video_gen", "voice") else set()
+            if by_name and who and not found:  # image_gen.openai.provider: the address of that entry
+                found = [x for _, w, more, _ in nodes if w == who for x in more]
+            for x in found:
+                hit = by_name | {derived(x), *(["OPENAI_API_KEY"] if who == "openrouter" and "openrouter.ai" not in x else [])} & names
+                if hit:
+                    out.append((hit, None, at, whole(x)))
+    for n, x in env.items():
+        if (n.endswith("BASE_URL") or n == "HF_ENDPOINT") and x and n not in {c.base_url_env_var for c in keyed.values()}:
+            # a custom endpoint can be named here only (CUSTOM_BASE_URL); a provider's own variable is its address, read there
+            also = {derived(x), {"OPENROUTER_BASE_URL": "OPENAI_API_KEY", "HF_ENDPOINT": "HF_TOKEN"}.get(n)}
+            hit = {v for v in names if v in also or "_" + v.removesuffix("API_KEY") in "_" + n}
+            if hit:
+                out.append((hit, None, (0, n), whole(x)))
     return names, out
 def readers(names):
-    return [pid for pid, c in keyed.items() if names & set(c.api_key_env_vars)]
+    rows = {pid: {str(x.get("source") or "").removeprefix("env:") for x in read_credential_pool(pid) if isinstance(x, dict)} for pid in keyed}
+    return [pid for pid, c in keyed.items() if names & {*c.api_key_env_vars, *rows[pid]}]
 """
 
 # Rule 126: what Hermes' own tables and the bot's settings say about the providers that take a key, read by Hermes' Python in
@@ -20069,11 +20090,11 @@ def readers(names):
 # in it is printed as null. It never prints a key. It writes nothing itself; Hermes' own code can put its usual backup of
 # config.yaml aside, as at each start.
 #
-# `also` is every other address a saved key can reach: each use KEY_USES finds, a copy of the old key, which Hermes rewrites
+# `also` is each other address found, never a full list: each use KEY_USES finds, a copy of the old key, which Hermes rewrites
 # on a save, and each provider that reads the same variable. The address of a use is the nearest one around it, else its
 # provider's. `unclear` names the places with none to read: a program that gets the key, or a variable in the address.
 KEYS_PROBE = KEY_USES + r"""
-from hermes_cli.auth import _credential_profile, read_credential_pool
+from hermes_cli.auth import _credential_profile
 from hermes_cli.config import get_env_value_prefer_dotenv
 from hermes_cli.models import CANONICAL_PROVIDERS
 from providers import bundled_profile
@@ -20111,6 +20132,11 @@ def uses(var):
     for hit, above, at, url in found:
         met |= hit
         out += [(cut(url), place(at))] if url else reach(above, at)
+    for text, above, at, key in leaves:
+        if at[-1:] == ("key_cmd",) and text and not key:  # Hermes gives this command every key, and sends what it prints to that entry's address
+            way = reach(above, at)
+            if any(found for _, _, found in above) or any(u for u, _ in way):
+                out += way
     for pid in readers(names):
         met |= names & set(keyed[pid].api_key_env_vars)
         out += home(pid)
@@ -20133,7 +20159,8 @@ for pid, c in sorted(keyed.items(), key=lambda kv: order.get(kv[0], len(order)))
                  "urls": [u for u, _ in at], "by_key": by_key(pid), "also": [u for u, _ in every if u],
                  "unclear": [*(["config.yaml"] if broken else []), *(p for u, p in [*at, *every] if not u and p not in keyed)],
                  "others": [v for v in c.api_key_env_vars[1:] if env.get(v)], "store": store(pid),
-                 "pointed": [n for who, n in pointers if who == normalize_provider(pid) and n not in c.api_key_env_vars and env.get(n)]})
+                 "pointed": [*(n for who, n in pointers if who == normalize_provider(pid) and n not in c.api_key_env_vars and env.get(n)),
+                             *(n for n in sorted(env) if env[n] and re.fullmatch("(" + "|".join(c.api_key_env_vars) + r")_\d+", n))]})
 print("\nOMHER-KEYS " + json.dumps(rows))
 """
 
@@ -20308,7 +20335,7 @@ def key_site(url) -> dict | None:
 
 def key_rows(said: list[dict]) -> list[dict]:
     """The page's rows. `address`: `default`, the provider's own; `other`, one the bot's settings name, which `sites`
-    lists; `unknown`, when Hermes picks it by the key or there is none. `also`: every further address a saved key can
+    lists; `unknown`, when Hermes picks it by the key or there is none. `also`: each further address found that a saved key can
     reach. `unclear`: a place that uses the key and whose address cannot be read, so no key is saved. `others`, `pointed`
     and `store`: keys for the provider that a save leaves (variables, one the settings name, Hermes' sign-in store)."""
     said = [r for r in said if isinstance(r, dict) and isinstance(r.get("id"), str) and KEY_PROVIDER.fullmatch(r["id"])

@@ -155,6 +155,7 @@ export function AppKeysView({ bot, botName, onBack }: { bot: string; botName: st
                             {leads(r.site)}
                           </span>
                         )}
+                        <span className="vl-kept" data-testid="ak-may">{t("kv.may")}</span>
                         {leaves(r) ? <span className="vl-warn" data-testid="ak-leaves">{leaves(r)}</span> : r.saved && <span>{t("kv.replaces")}</span>}
                       </>
                     }
@@ -194,7 +195,7 @@ export function AppKeysView({ bot, botName, onBack }: { bot: string; botName: st
               <span>{t("ak.addressHint")}</span>
             </p>
           </div>
-          <SecretField input={field} id="ak-key" label={t("ak.key")} disabled={busy} onFill={list.setHas} />
+          <SecretField input={field} id="ak-key" label={t("ak.key")} hint={<span className="vl-kept" data-testid="ak-may">{t("kv.may")}</span>} disabled={busy} onFill={list.setHas} />
           {end(t("ak.addFor", { bot: botName }), !!draft.name.trim() && !!draft.address.trim())}
         </form>
       ) : (

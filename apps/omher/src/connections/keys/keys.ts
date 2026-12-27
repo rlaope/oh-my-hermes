@@ -30,11 +30,13 @@ export const wayText = (r: KeyProvider, bot: string): string =>
 /** Nothing about it needs a warning. */
 export const plainWay = (r: KeyProvider): boolean => r.address === "default" && !r.also.length && !r.unclear;
 
+/** The other keys that neither a save nor a removal takes away: a numbered one, or one the settings name. */
+export const leftText = (r: KeyProvider): string => (r.pointed.length ? t("kv.stays.pointed", { names: r.pointed.join(", "), name: r.name }) : "");
 /** The provider's other keys, which a save leaves and Hermes may use instead of the new one; "" when there are none. */
-export const staysText = (r: KeyProvider, bot: string): string =>
+export const staysText = (r: KeyProvider): string =>
   [
     r.others.length ? t("kv.stays.names", { names: r.others.join(", "), name: r.name }) : "",
-    r.pointed.length ? t("kv.stays.pointed", { names: r.pointed.join(", "), name: r.name, bot }) : "",
+    leftText(r),
     r.store ? t("kv.stays.store", { name: r.name }) : "",
   ].filter(Boolean).join("\n"); // one statement to a line
 

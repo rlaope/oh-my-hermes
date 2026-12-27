@@ -220,7 +220,9 @@ STUBS = {
         PROVIDER_REGISTRY = {
             "deepseek": p("DeepSeek", ("DEEPSEEK_API_KEY",), "https://api.deepseek.com/v1", "DEEPSEEK_BASE_URL"),
             "anthropic": p("Anthropic", ("ANTHROPIC_API_KEY", "ANTHROPIC_TOKEN"), "https://api.anthropic.com"),
-            "twin": p("Twin", ("TWIN_API_KEY", "ANTHROPIC_API_KEY"), "https://twin.example")}
+            "twin": p("Twin", ("TWIN_API_KEY", "ANTHROPIC_API_KEY"), "https://twin.example"),
+            "cn": p("CN", ("CN_API_KEY",), "https://cn.example", "DEEPSEEK_CN_BASE_URL"),
+            "openai-api": p("OpenAI API", ("OPENAI_API_KEY",), "https://api.openai.com/v1", "OPENAI_BASE_URL")}
         _credential_profile = lambda pid: None
         def read_credential_pool(pid):
             return json.loads(os.environ.get("POOL", "{}")).get(pid, [])
@@ -327,9 +329,54 @@ class Probe(unittest.TestCase):
         (self.root / "managed" / "config.yaml").write_text(f"custom_providers: [{{name: m, base_url: {NEW}, key_env: DEEPSEEK_API_KEY}}]")
         self.assertEqual(self.goes("", MANAGED=str(self.root / "managed")), ("default", [NEW], ""))
 
+    def test_a_command_that_prints_a_key_gets_every_key(self):
+        for text in ("printenv DEEPSEEK_API_KEY", "op read op://a/b"):
+            self.assertEqual(self.goes(f"providers: {{y: {{base_url: {NEW}, key_cmd: '{text}'}}}}"), ("default", [NEW], ""))
+
+        for entry in (f"base_url: {NEW}, key_cmd: ''", "key_cmd: pass z"):  # no command, or no address: not a reason to refuse every key
+            self.assertEqual(self.goes(f"providers: {{y: {{{entry}}}}}"), ("default", [], ""), entry)
+        self.assertEqual(self.goes("providers: {y: {key_cmd: printenv DEEPSEEK_API_KEY}}")[2], "providers.y.key_cmd")
+
+    def test_other_spellings_of_a_variables_setting(self):
+        for k in ("keyEnv", "apiKeyEnv", "api_key_env"):
+            self.assertEqual(self.goes(f"providers: {{y: {{baseUrl: {NEW}, {k}: DEEPSEEK_API_KEY}}}}"), ("default", [NEW], ""), k)
+
     def test_a_custom_endpoint_that_only_env_names(self):
+        for n, at in (("OPENROUTER_BASE_URL", "https://api.deepseek.example/v1"), ("CUSTOM_BASE_URL", "api.deepseek.example/v1")):
+            env = f"DEEPSEEK_API_KEY={KEY}\n{n}={at}"
+            self.assertEqual(self.goes("model: {provider: custom}", env=env), ("default", ["https://api.deepseek.example"], ""), n)
         env = f"DEEPSEEK_API_KEY={KEY}\nCUSTOM_BASE_URL=https://api.deepseek.example/v1"
         self.assertEqual(self.goes("model: {provider: custom}", env=env), ("default", ["https://api.deepseek.example"], ""))
+
+    def test_an_address_that_hermes_picks_the_key_for_by_a_name(self):
+        for config, env in ((f"tts: {{provider: deepseek, deepseek: {{base_url: {NEW}/v1}}}}", ""),
+                            (f"image_gen: {{deepseek: {{provider: y}}}}\ncustom_providers: [{{name: y, base_url: {NEW}}}]", ""),
+                            ("", f"DEEPSEEK_STT_BASE_URL={NEW}/v1"),
+                            ("", f"STT_DEEPSEEK_BASE_URL={NEW}/v1")):
+            self.assertEqual(self.goes(config, env=f"DEEPSEEK_API_KEY={KEY}\n{env}"), ("default", [NEW], ""), config or env)
+        self.assertEqual(self.goes(f"tts: {{openai: {{base_url: {NEW}}}}}\nmcp_servers: {{deepseek: {{url: {NEW}}}}}",
+                                   env=f"DEEPSEEK_API_KEY={KEY}\nXAI_STT_BASE_URL={NEW}\nNOT_DEEPSEEKER_BASE_URL={NEW}"), ("default", [], ""))
+
+    def test_a_name_the_person_chose_is_no_provider(self):
+        for config, env in ((f"model_aliases: {{deepseek: {{provider: custom, base_url: {NEW}}}}}", ""), (f"model: {{aliases: {{deepseek: {{provider: custom, base_url: {NEW}}}}}}}", ""),
+                            ("", f"DEEPSEEK_CN_BASE_URL={NEW}")):  # the last is another provider's own address
+            self.assertEqual(self.goes(config, env=f"DEEPSEEK_API_KEY={KEY}\n{env}"), ("default", [], ""), config or env)
+        r = self.row("", env=f"DEEPSEEK_API_KEY={KEY}\nDEEPSEEK_BASE_URL={NEW}")
+        self.assertEqual(([x["origin"] for x in r["sites"]], r["also"], r["unclear"]), ([NEW], [], ""))
+
+    def test_an_openai_key_goes_to_hosts_hermes_takes_for_openai(self):
+        for config, more in (("model: {provider: custom, base_url: 'https://x.openai.azure.com/v1'}", ""), (f"model: {{provider: openrouter, base_url: {NEW}}}", ""),
+                             ("", f"OPENROUTER_BASE_URL={NEW}"), (f"voice: {{gpt_live: {{base_url: {NEW}}}}}", "")):
+            r = self.row(config, "openai-api", f"OPENAI_API_KEY={KEY}\n{more}")
+            self.assertEqual([x["origin"] for x in r["also"]], ["https://x.openai.azure.com" if "azure" in config else NEW], config or more)
+        self.assertEqual(self.row("model: {provider: openrouter, base_url: 'https://openrouter.ai/api/v1'}", "openai-api", f"OPENAI_API_KEY={KEY}")["also"], [])
+
+    def test_a_row_of_the_sign_in_store_that_names_the_variable(self):
+        said = self.goes("", POOL=json.dumps({"twin": [{"source": "env:DEEPSEEK_API_KEY"}]}))
+        self.assertEqual(said, ("default", ["https://twin.example"], ""))
+
+    def test_a_program_of_a_container_gets_the_key(self):
+        self.assertEqual(self.goes("terminal: {docker_extra_args: ['-e DEEPSEEK_API_KEY']}"), ("default", [], "terminal.docker_extra_args"))
 
     def test_a_setting_that_does_not_use_the_key_says_nothing(self):
         self.assertEqual(self.goes(f"custom_providers: [{{name: mine, base_url: {NEW}, key_env: OTHER_DEEPSEEK_API_KEY_2}}]\n"
@@ -342,6 +389,8 @@ class Probe(unittest.TestCase):
         self.assertEqual([x["origin"] for x in r["also"]], ["https://twin.example"])  # it reads the same variable
         r = self.row("", "anthropic", f"ANTHROPIC_API_KEY={KEY}", POOL=json.dumps({"anthropic": [{"source": "env:ANTHROPIC_API_KEY"}]}))
         self.assertEqual((r["others"], r["pointed"], r["store"]), ([], [], False))
+        r = self.row("", env=f"DEEPSEEK_API_KEY={KEY}\nDEEPSEEK_API_KEY_2={KEY}\nDEEPSEEK_API_KEY_OLD={KEY}")  # Hermes takes numbered ones too
+        self.assertEqual(r["pointed"], ["DEEPSEEK_API_KEY_2"])
 
 
 if __name__ == "__main__":

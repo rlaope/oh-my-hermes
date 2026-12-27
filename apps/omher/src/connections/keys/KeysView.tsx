@@ -7,7 +7,7 @@ import { useStore } from "../../state/store";
 import { rereadModels } from "../useConnections";
 import { FormEnd, off, SecretField } from "../vault/VaultView";
 import { KeyFrame, Result } from "./KeyFrame";
-import { goesText, hasKey, keyFailed, keyFits, plainWay, seenOf, staysText, wayText } from "./keys";
+import { goesText, hasKey, keyFailed, keyFits, leftText, plainWay, seenOf, staysText, wayText } from "./keys";
 import { useKeyList } from "./useKeyList";
 
 export function KeysView({ bot, botName, onBack }: { bot: string; botName: string; onBack: () => void }) {
@@ -29,7 +29,7 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
       work,
       done: (fresh) => {
         const x = fresh?.find((y) => y.id === r.id) ?? (fresh && removing ? undefined : r);
-        const then = removing ? (fresh && x && hasKey(x) ? t("kv.now.saved", names) : "") : staysText(x ?? r, botName);
+        const then = removing ? [leftText(r), fresh && x && hasKey(x) ? t("kv.now.saved", names) : ""].filter(Boolean).join("\n") : staysText(x ?? r);
         return [t(removing ? "kv.didRemove" : "kv.didSave", names), then].filter(Boolean).join("\n");
       },
       failed: (code) => {
@@ -60,7 +60,7 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
 
   const mine = (rows ?? []).filter(hasKey);
   /** "Replace" only where the new key takes the place of the one in use. */
-  const label = (r: KeyProvider, of?: true): string => t(staysText(r, botName) ? (of ? "kv.anotherFor" : "kv.another") : of ? "kv.replaceFor" : "kv.replace", { name: r.name });
+  const label = (r: KeyProvider, of?: true): string => t(staysText(r) ? (of ? "kv.anotherFor" : "kv.another") : of ? "kv.replaceFor" : "kv.replace", { name: r.name });
   const editing = (r: KeyProvider) => open?.on === "set" && !open.isNew && open.id === r.id;
   const free = (rows ?? []).filter((r) => !hasKey(r) && !r.locked).sort((a, b) => a.name.localeCompare(b.name));
   const result = <Result said={said} />;
@@ -91,9 +91,10 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
               <span className={plainWay(r) ? "vl-kept" : "vl-warn"} data-testid="kv-where">
                 {goesText(r, botName)}
               </span>
+              <span className="vl-kept" data-testid="kv-may">{t("kv.may")}</span>
               {r.unclear && <span className="vl-kept" data-testid="kv-way">{wayText(r, bot)}</span>}
-              {staysText(r, botName) ? (
-                <span className="vl-warn" data-testid="kv-stays">{staysText(r, botName)}</span>
+              {staysText(r) ? (
+                <span className="vl-warn" data-testid="kv-stays">{staysText(r)}</span>
               ) : (
                 !isNew && <span>{t("kv.replaces")} </span>
               )}
@@ -140,7 +141,7 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
             ) : open?.on === "remove" && open.id === r.id ? (
               <div className="acc-confirm" role="alertdialog" aria-label={t("kv.removeAsk", { name: r.name, bot: botName })} data-testid="kv-confirm">
                 <span>
-                  {[t("kv.removeAsk", { name: r.name, bot: botName }), r.shared.length ? t("kv.removeShared", { names: r.shared.join(", ") }) : ""].filter(Boolean).join(" ")}
+                  {[t("kv.removeAsk", { name: r.name, bot: botName }), r.shared.length ? t("kv.removeShared", { names: r.shared.join(", ") }) : "", leftText(r)].filter(Boolean).join(" ")}
                 </span>
                 {result}
                 <button type="button" className="st-btn" {...off(busy)} onClick={() => !busy && close()} data-testid="kv-remove-cancel">
