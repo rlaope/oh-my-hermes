@@ -3175,7 +3175,7 @@ class ExportTests(unittest.TestCase):
                 exported = call(action="export", run="feat", owner="codex")
                 self.assertEqual(exported["status"], "ok", exported)
                 goal = Path(exported["fanout"]["goal_file"]).read_text(encoding="utf-8")
-                self.assertRegex(goal, rf"Report in \S+/feat/{re.escape(name)}\n")
+                self.assertRegex(goal, rf"Report in \S+[\\/]feat[\\/]{re.escape(name)}\n")
                 if not number:
                     call(action="settle", run="feat", node="api", outcome="escalated", reason="which store?")
             self.assertEqual(handoff(home, "feat", "api").name, "api.2.md")
