@@ -173,20 +173,27 @@ describe("a view opened while the app is starting", () => {
 
   // the open bot is gone: its chat closes to Home by itself, and the store picks another one behind it
   it("Home shown because an automatically picked bot is gone does not keep the last thread or terminal away", async () => {
-    for (const lists of [[["kami"], ["friren"]], [["friren"], [], ["friren", "kami"]]]) {
-      const t = starting({ thread: "t-last" });
-      for (const l of lists) await t.list(...l);
-      expect(t.ui().view).toBe("home");
-      await t.finish();
-      expect(t.store.getState().selectedBot).toBe("friren");
-      expect(t.ui()).toMatchObject({ view: "chat", thread: "t-last" });
-    }
+    const t = starting({ thread: "t-last" });
+    await t.list("kami");
+    await t.list("friren");
+    expect(t.ui().view).toBe("home");
+    await t.finish();
+    expect(t.store.getState().selectedBot).toBe("friren");
+    expect(t.ui()).toMatchObject({ view: "chat", thread: "t-last" });
     const s = starting({ session: "s-last" });
     await s.list("friren");
     await s.list("kami");
     expect(s.ui().view).toBe("home");
     await s.finish();
     expect(s.ui()).toMatchObject({ view: "session", session: "s-last" });
+  });
+
+  it("a bot list that reads empty for a moment is still a plain start", async () => {
+    const t = starting({ thread: "t-last" });
+    for (const l of [["friren"], [], ["friren", "kami"]]) await t.list(...l);
+    await t.finish();
+    expect(t.store.getState().selectedBot).toBe("friren");
+    expect(t.ui()).toMatchObject({ view: "chat", thread: "t-last" });
   });
 
   it("Home stays when the last bot is gone for good, or when the person had picked the bot that is gone", async () => {

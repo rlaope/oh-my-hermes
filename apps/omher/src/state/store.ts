@@ -3076,15 +3076,17 @@ function reduceAction(state: AppState, a: Action): AppState {
     }
     case "her.session":
       return state.herSession[a.bot] === a.session ? state : { ...state, herSession: { ...state.herSession, [a.bot]: a.session } };
-    case "ui.thread":
+    case "ui.thread": {
+      const kanbanBoard = !!a.uninvited && state.ui.kanbanBoard; // a board the person has open stays over it
       return {
         ...state,
         selectedBot: a.bot,
         uninvited: !!a.uninvited,
         // the chat opened is read: the thread's own key (`fold:<bot>:<thread>`, in the Dock count), or the main chat
-        unread: { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
-        ui: { ...state.ui, view: "chat", thread: a.thread, kanbanBoard: false },
+        unread: kanbanBoard ? state.unread : { ...state.unread, [a.thread ? threadKey(a.bot, a.thread) : a.bot]: 0 },
+        ui: { ...state.ui, view: "chat", thread: a.thread, kanbanBoard },
       };
+    }
     case "threads": {
       const had = new Map((state.threads[a.bot] ?? []).map((r) => [r.thread, r]));
       let chats = state.chats;
@@ -5694,21 +5696,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const cur = state.selectedBot;
     if (cur && state.bots.some((b) => b.name === cur)) return null;
     if (!cur && opts.startAtHome) return null;
-    const own = !!cur && autoPick?.bot === cur && autoPick.nav === navigation;
-    const close = !!cur && state.ui.view === "chat" && !state.ui.kanbanBoard;
-    const home = own && (close || !!autoPick?.home);
-    if (close) dispatch({ type: "ui.home", computerGone: removed });
-    if (own) autoPick = { bot: cur, nav: navigation, home };
-    if (cur && phonePage()) return null; // a phone's list has no bot selected behind it
     const listed = selectSidebarBots(state).map((b) => b.name);
     const next =
       (resumeBot && listed.includes(resumeBot) ? resumeBot : undefined) ??
       listed[0] ??
       state.bots.find((b) => b.is_default)?.name ??
       state.bots[0]?.name;
-    if (!next) return null;
+    if (!next) return null; // an empty list is a read that failed for a moment, not a bot that is gone
+    const own = !!cur && autoPick?.bot === cur && autoPick.nav === navigation;
+    const close = !!cur && state.ui.view === "chat" && !state.ui.kanbanBoard;
+    if (close) dispatch({ type: "ui.home", computerGone: removed });
+    if (cur && phonePage()) return null; // a phone's list has no bot selected behind it
     const job = selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard);
-    autoPick = { bot: next, nav: navigation, home }; // after the select, which counts as a navigation itself
+    // after the select, which counts as a navigation itself
+    autoPick = { bot: next, nav: navigation, home: own && (close || !!autoPick?.home) };
     return { bot: next, job };
   }
 

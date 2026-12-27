@@ -3,7 +3,7 @@ import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, 
 import { threadKey } from "../threads/types";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import { chatScrollKey, getScroll, saveScroll } from "../chat/parts/scrollMemory";
-import { setDraft } from "../app/drafts";
+import { getDraft, setDraft } from "../app/drafts";
 import type { BridgeStatus } from "../lib/bridge";
 
 // The recorded Hermes turn (real-turn-events.json), already converted to protocol events.
@@ -1051,6 +1051,41 @@ describe("store", () => {
     deleted = true;
     await store.actions.reloadBots();
     expect(store.getState()).toMatchObject({ selectedBot: "kami", ui: { view: "chat", kanbanBoard: true } });
+  });
+
+  it("thread.removed elsewhere under an open board: the board stays, the typed words move, the unread mark stays", async () => {
+    const f = fakeBridge();
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    await store.actions.selectBot("kami");
+    store.dispatch({ type: "ui.thread", bot: "kami", thread: "t1" });
+    store.dispatch({ type: "ui.kanbanBoard", show: true });
+    setDraft("kami", "");
+    setDraft("fold:kami:t1", "private words");
+    f.emit({ event: "message", bot: "kami", id: "m1", text: "News" });
+    const unread = store.getState().unread.kami;
+    expect(unread).toBeGreaterThan(0);
+    f.emit({ event: "thread.removed", bot: "kami", thread: "t1" } as never);
+    expect(store.getState().ui).toMatchObject({ view: "chat", thread: null, kanbanBoard: true });
+    expect(store.getState().unread.kami).toBe(unread);
+    expect(getDraft("kami")).toBe("private words");
+    setDraft("kami", "");
+  });
+
+  it("reloadBots: an empty list for a moment leaves the open chat where it is", async () => {
+    const f = fakeBridge();
+    let empty = false;
+    const request = f.bridge.request.bind(f.bridge);
+    f.bridge.request = (async (op: string, p: never) => (op === "bots.list" && empty ? { bots: [] } : request(op as never, p))) as never;
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    await store.actions.selectBot("friren");
+    empty = true;
+    await store.actions.reloadBots();
+    expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
+    empty = false;
+    await store.actions.reloadBots();
+    expect(store.getState()).toMatchObject({ selectedBot: "friren", ui: { view: "chat" } });
   });
 
   it("roster: bots hidden before the roster never enter it", async () => {
