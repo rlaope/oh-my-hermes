@@ -4976,7 +4976,8 @@ def _dispatch_unit_until_repaired(
         return _dispatch_unit(paths, unit, **dispatch_kwargs)
     with ExitStack() as stack:
         try:
-            for path in _unit_lock_paths(paths, unit):
+            held = _unit_lock_paths(paths, unit)
+            for path in held:
                 stack.enter_context(file_lock(path, timeout_seconds=0, private=True))
         except FileLockTimeout:
             entry = _skipped(unit, REPAIR_IN_FLIGHT_STATUS)
@@ -4984,11 +4985,12 @@ def _dispatch_unit_until_repaired(
             return _with_repair_record(paths, unit, entry, sets_exit_code=False) if limit else entry
         if not limit or not dispatch_kwargs.get("run_verification"):
             return _dispatch_unit(paths, unit, **dispatch_kwargs)
-        return _repair_loop(paths, unit, resume=resume, limit=limit, **dispatch_kwargs)
+        return _repair_loop(paths, unit, resume=resume, limit=limit, locks=(stack, held), **dispatch_kwargs)
 
 
 def _repair_loop(
-    paths: OmhPaths, unit: Mapping[str, Any], *, resume: Mapping[str, Any] | None, limit: int, **dispatch_kwargs: Any
+    paths: OmhPaths, unit: Mapping[str, Any], *, resume: Mapping[str, Any] | None, limit: int,
+    locks: tuple[ExitStack, list[Path]], **dispatch_kwargs: Any
 ) -> dict[str, Any]:
     """The loop body. The count is re-read under the lock and never reset."""
     journal = _journaled_unit_repair(paths, unit)
@@ -4996,6 +4998,12 @@ def _repair_loop(
     result: dict[str, Any] | None = None
     if resume is None:
         result = _dispatch_unit(paths, unit, **dispatch_kwargs)
+        stack, held = locks
+        try:  # the first dispatch made the folder an older OMH locks in: no failure is told before that lock is held too
+            for path in _unit_lock_paths(paths, unit)[len(held):]:
+                stack.enter_context(file_lock(path, timeout_seconds=0, private=True))
+        except FileLockTimeout:  # the older one has the unit now, and its repairs
+            return _with_repair_record(paths, unit, result)
         failing = _record_repair_verdict(
             paths, unit, result, attempt=attempt, max_repair_attempts=limit, prior_checks=[]
         )

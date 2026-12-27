@@ -2975,9 +2975,9 @@ class AutoResumeTests(unittest.TestCase):
         self.assertEqual(given_up["status"], "ok", given_up)
 
     def test_the_helper_that_ended_last_answers_for_a_shared_report(self) -> None:
-        """Mutation: let the helper that started last answer: a continued one hides that the other cut the report short."""
+        """Mutation: let the helper that started last answer: a continued one hides that the other cut the report short. Or let the last to end hide that the newest failed."""
         moment = time.time()
-        for last, reason in (("error", "child_reported_failure"), ("completed", None), ("max_iterations", "child_budget_exhausted"),
+        for last, reason in (("error", "child_reported_failure"), ("completed", "child_reported_failure"), ("max_iterations", "child_budget_exhausted"),
                              ("interrupted", "child_reported_failure")):
             with self.subTest(last=last), homes() as home:
                 self.out(home, moment, probes=hermes_process(1000))
@@ -3066,10 +3066,11 @@ class AutoResumeTests(unittest.TestCase):
                 self.assertEqual(reply.get("reason"), reason, reply)
 
     def test_a_late_notice_of_a_good_end_does_not_hide_a_newer_failure(self) -> None:
-        """Mutation: order the ends by when Hermes told them: it tells those of a batch when its slowest is done."""
+        """Hermes tells the ends of a batch when its slowest is done, may hold a helper back before it runs and may
+        tell no length. Mutation: let any order of the ends speak for the older helper."""
         moment = time.time()
         for compacted in (False, True):
-            for good_ran, reason in ((10, "child_reported_failure"), (50, None)):
+            for good_ran in (10, 50, None):
                 with self.subTest(compacted=compacted, good_ran=good_ran), homes() as home:
                     self.out(home, moment, probes=hermes_process(1000))
                     with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
@@ -3080,39 +3081,23 @@ class AutoResumeTests(unittest.TestCase):
                             parent = "20261228_010000_later"
                             home.session(PARENT, "claude-opus-5-5")
                             home.rotate(PARENT, parent, at=moment + 60)
-                        stop(home, "child-api", "completed", parent=parent, duration_ms=good_ran * 1000, now=moment + 80)
+                        stop(home, "child-api", "completed", parent=parent, duration_ms=good_ran and good_ran * 1000, now=moment + 80)
                         handoff(home, "feat", "api", "half of it")
                         reply = json.loads(dag_tool.omh_dag_handler(
                             {"action": "settle", "run": "feat", "node": "api", "outcome": "accepted"}, session_id=parent))
-                    self.assertEqual(reply.get("reason"), reason, reply)
-
-    def test_a_failed_helper_that_may_have_waited_keeps_its_word(self) -> None:
-        """Hermes holds a helper of a batch back until the first one has sent its prompt, and tells no time for that.
-        Mutation: take its creation and its length for its end."""
-        moment = time.time()
-        for told_failed, reason in ((80, "child_reported_failure"), (30, None)):
-            with self.subTest(told_failed=told_failed), homes() as home:
-                self.out(home, moment, probes=hermes_process(1000))
-                with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
-                    start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 1)
-                    stop(home, "child-api", "completed", duration_ms=60_000, now=moment + 80)
-                    stop(home, "child-b", "error", duration_ms=20_000, now=moment + told_failed)
-                    handoff(home, "feat", "api", "half of it")
-                    reply = call(action="settle", run="feat", node="api", outcome="accepted")
-                self.assertEqual(reply.get("reason"), reason, reply)
+                    self.assertEqual(reply.get("reason"), "child_reported_failure", reply)
 
     def test_a_check_step_counts_only_a_helper_known_to_have_run_it(self) -> None:
-        """Of the two, `child-api` ends last by its length. Mutation: let it hide what speaks against the newest one, when
-        Hermes tells no tools of it, or tells both ends together and the newest may have waited before it ran."""
+        """Of the two, `child-api` ends last by its length. Mutation: let it hide what speaks against the newest one."""
         moment = time.time()
-        for tools, newest, told, reason in (((), "completed", 9, "verify_never_ran"), ((), "error", 9, "child_reported_failure"),
-                                            (("terminal",), "completed", 60, "verify_never_ran"), (("terminal",), "completed", 9, None)):
-            with self.subTest(tools=tools, newest=newest, told=told), homes() as home:
+        for tools, newest, used, reason in (((), "completed", "read_file", "verify_never_ran"), ((), "error", "terminal", "child_reported_failure"),
+                                            (("terminal",), "completed", "read_file", "verify_never_ran"), ((), "completed", "terminal", None)):
+            with self.subTest(tools=tools, newest=newest, used=used), homes() as home:
                 self.out(home, moment, probes=hermes_process(1000), role="verify")
                 with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
                     start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 1)
-                    stop(home, "child-b", newest, duration_ms=8_000, now=moment + told, tools=("read_file", "write_file"))
-                    stop(home, "child-api", "completed", duration_ms=10_000, now=moment + max(told, 11), tools=tools)
+                    stop(home, "child-b", newest, duration_ms=8_000, now=moment + 9, tools=(used, "write_file"))
+                    stop(home, "child-api", "completed", duration_ms=10_000, now=moment + 11, tools=tools)
                     handoff(home, "feat", "api", "looks fine")
                     reply = call(action="settle", run="feat", node="api", outcome="accepted")
                 self.assertEqual(reply.get("reason"), reason, reply)
@@ -3173,13 +3158,13 @@ class AutoResumeTests(unittest.TestCase):
                 self.assertEqual(reply.get("reason"), "child_running", reply)
 
     def test_a_late_stop_does_not_end_the_run_hermes_resumed(self) -> None:
-        """Mutation: attach every stop: the one of the first run ends the second, and another helper's success is taken."""
+        """Mutation: attach every stop: the one of the first run ends the second."""
         moment = time.time()
         for state, record, timed_out, reason in (
                 ("running", {"run_origin": "auto"}, False, "child_running"),
                 ("claimed", {"auto_claim": PARENT}, False, "child_running"),
-                ("running", {"run_origin": "auto"}, True, None),
-                ("completed", {"run_origin": "auto"}, False, None)):
+                ("running", {"run_origin": "auto"}, True, "child_reported_failure"),
+                ("completed", {"run_origin": "auto"}, False, "child_reported_failure")):
             with self.subTest(state=state, timed_out=timed_out), homes() as home:
                 self.out(home, moment, probes=hermes_process(1000))
                 with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
