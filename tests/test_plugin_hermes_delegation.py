@@ -2200,6 +2200,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
             (None, "completed", "done", False),
             (None, "error", "failed", False),
             (None, "stalled", "failed", False),
+            (None, "unknown", "running", False),
             (None, "running", "running", False),
             ("stalled", "running", "failed", True),
             (None, "stalled", "failed", True),

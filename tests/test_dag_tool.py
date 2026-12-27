@@ -2947,8 +2947,10 @@ class AutoResumeTests(unittest.TestCase):
                         before = call(action="settle", run="feat", node="api", outcome=outcome, reason="limit")
                         ask_stop(home, "sa-api", answer, now=moment + 50)
                         refused = call(action="settle", run="feat", node="api", outcome="accepted")
+                        # A provider error offers the node again at once, beside the helper Hermes is about to resume.
+                        again = call(action="settle", run="feat", node="api", outcome="failed", provider_error=True, reason="limit")
                         given_up = call(action="settle", run="feat", node="api", outcome=outcome, reason="limit")
-                    for reply in (before, refused):
+                    for reply in (before, refused, again):
                         self.assertEqual((reply["status"], reply.get("reason")), ("refused", "child_resume_pending"), reply)
                     self.assertEqual(given_up["status"], "ok", given_up)
 

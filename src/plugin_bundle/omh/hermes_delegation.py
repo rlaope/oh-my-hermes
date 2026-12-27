@@ -2760,7 +2760,7 @@ def _service_tier_price_multiplier(service_tier: str) -> float:
 COMPLETED_LINGER_SECONDS = 15 * 60
 # The words Hermes ends a child or its delegation with, and OMH's `cancelled`.
 _FAILED_ENDS = frozenset({"failed", "error", "timeout", "stalled"})
-_OTHER_ENDS = frozenset({"completed", "cancelled", "interrupted", "unknown"})
+_OTHER_ENDS = frozenset({"completed", "cancelled", "interrupted"})
 # Children older than this are history, not HUD material, regardless of state.
 _SESSION_WINDOW_SECONDS = 6 * 3600
 _ACTION_LIMIT = 140
