@@ -3041,6 +3041,25 @@ class AutoResumeTests(unittest.TestCase):
                     if second is None:  # it can still be given up
                         self.assertEqual(call(action="settle", run="feat", node="api", outcome="failed", reason="stuck")["status"], "ok")
 
+    def test_a_stored_end_counts_when_a_crash_took_its_notice(self) -> None:
+        """Mutation: read Hermes' stored result only of a helper that has a stop: the one that ended last reads as lost."""
+        moment = time.time()
+        for first, second, reason in (("error", "completed", None), ("completed", "error", "child_reported_failure")):
+            with self.subTest(first=first, second=second), homes() as home:
+                self.out(home, moment, probes=hermes_process(1000))
+                home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+                told = [{"task_index": 0, "status": second, "exit_reason": second, "duration_seconds": 20.0}]
+                home.execute("INSERT INTO async_delegations VALUES ('deleg-1', ?, 'unknown', 0, '{}', 1000, ?)",
+                             (PARENT, json.dumps({"partial": True, "results": told})))
+                with patch_modules(hermes_process(1000)):
+                    start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 10)
+                    dispatched(home, ["sa-b"], now=moment + 10)
+                    stop(home, "child-api", first, duration_ms=19_000, now=moment + 20)
+                    handoff(home, "feat", "api", "half of it")
+                with patch_modules(hermes_process(5000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
+                    reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual(reply.get("reason"), reason, reply)
+
     def test_a_late_notice_of_a_good_end_does_not_hide_a_newer_failure(self) -> None:
         """Mutation: order the ends by when Hermes told them: it tells those of a batch when its slowest is done."""
         moment = time.time()

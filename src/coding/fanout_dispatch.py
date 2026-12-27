@@ -4210,7 +4210,7 @@ def _printed_rows(
     """
     printed: list[dict[str, Any]] = []
     for entry, row in zip(units, rows, strict=True):
-        carried = {key: row[key] for key in ("integration_ready", "recovery") if key in row}
+        carried = {key: row[key] for key in (*_dispatch_status_ladder(), "recovery") if key in row}
         if entry.get("status") in _DISPATCH_SKIP_STATUSES:
             session = bound_session_fields(
                 row, fanout_id=fanout_id, unit_id=str(entry["unit_id"]), run_ref=str(entry["run_ref"]))

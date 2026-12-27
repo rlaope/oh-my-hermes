@@ -1020,13 +1020,13 @@ def _call_end(entry: Mapping[str, Any], moment: float) -> dict[str, Any]:
 
 def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """The children of a conversation's ledgers, each once as its newest start has it, with what Hermes' stored result
-    of a background call (`state.db` ``async_delegations``) says of them: how a dag child that stopped ended, and that
-    a child this call continued is over (`observe_subagent_stop` leaves it open). Read-only and bounded; a store this
+    of a background call (`state.db` ``async_delegations``) says of them: how a dag child ended, before its batch tells
+    it or when a crash took the notice, and that a child this call continued is over (`observe_subagent_stop` leaves it open). Read-only and bounded; a store this
     cannot read, or a row Hermes pruned, adds nothing."""
     newest = {child["subagent_id"]: child for child in sorted(children, key=lambda child: child["started_at"])}
     current = sorted(({**child} for child in newest.values()), key=lambda child: child["started_at"])
     unread = [child for child in current if child.get("delegation_id") and "waiting_resume" not in child and (
-        "dag" in child and "stop" in child and "exit" not in child or was_continued(child) and not has_own_stop(child))]
+        "dag" in child and "exit" not in child or was_continued(child) and not has_own_stop(child))]
     ids = sorted({child["delegation_id"] for child in unread})
     if state_db is None or not ids or not state_db.is_file():
         return current

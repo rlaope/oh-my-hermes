@@ -6,7 +6,8 @@ All notable changes will be documented here.
 
 - **Each attempt answers for itself.** A retry could pass on what the attempt before it
   had left behind. Now every attempt has its own report, its own result and its own end:
-  - **DAG runs:** a check that runs again needs a new report. No step is accepted or built
+  - **DAG runs:** a check that runs again needs a new report (except one already sent out
+    by an older OMH on a Docker or SSH terminal). No step is accepted or built
     on while a helper of it still runs, and a repair starts only once every running helper
     of the step was asked to stop. If Hermes never reports a helper's end, the refusal
     names the helper and the stop to ask for; then the step can be closed as failed or

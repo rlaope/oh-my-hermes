@@ -6186,10 +6186,17 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
         self.assertEqual((summary["integration_ready_units"], self._status("--wait")), ([], (1, [])))
 
     def test_status_takes_a_pass_back_once_its_contract_changed(self) -> None:
+        """Mutation: print the flags of a unit that was skipped from the journal, not from its stored row."""
+        flags = ("result_schema_valid", "unit_verification_observed", "integration_ready")
         self._dispatch(only_units=["a"])
         self.assertEqual(self._status(), (0, ["a"]))
+        again = self._dispatch(only_units=["a"])
+        self.assertEqual([self._row(again)[flag] for flag in flags], [True, True, True])
         self._prepare(self._FAIL)
         self.assertEqual(self._status("--wait"), (1, []))
+        again = self._dispatch(only_units=["a"], run_verification=False)
+        self.assertEqual(self.spawned, ["a"])
+        self.assertEqual([self._row(again)[flag] for flag in flags], [True, False, False])
 
     def test_a_pass_survives_the_merge_of_its_unit(self) -> None:
         for resumed in (False, True):
