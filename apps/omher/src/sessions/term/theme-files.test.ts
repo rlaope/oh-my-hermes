@@ -294,15 +294,24 @@ describe("a theme that comes with omher", () => {
     expect([...disk.keys()]).toEqual(["ridge", "my-ridge"]);
     expect(disk.get("my-ridge")!.theme!.background).toEqual({ ...image, file: "p.jpg", veil: 0.7 });
     expect(readTermSettings().themeDark).toBe("file:my-ridge");
-    // a half-made one that got a background from the person is theirs
+    // a half-made one that the person picked is theirs, as it is
+    writeTermSettings({ themeDark: "file:ridge" });
+    host.putPicture.mockRejectedValueOnce("theme unavailable");
+    expect(await edit(0.4)).toBe(false);
+    writeTermSettings({ themeDark: "file:my-ridge-2" });
+    writeTermSettings({ themeDark: "file:ridge" });
+    expect(await edit(0.4)).toBe(true);
+    expect(disk.get("my-ridge-2")!.theme!.background).toEqual({ type: "none" });
+    expect(readTermSettings().themeDark).toBe("file:my-ridge-3");
+    // and so is one that got a background from the person
     writeTermSettings({ themeDark: "file:ridge" });
     host.putPicture.mockRejectedValueOnce("theme unavailable");
     expect(await edit(0.4)).toBe(false);
     const theirs = { type: "gradient", from: "#000000", to: "#111111", angle: 90, veil: 0.5 } as const;
-    await outside("my-ridge-2", base("my-ridge-2", { background: theirs }));
+    await outside("my-ridge-4", base("my-ridge-4", { background: theirs }));
     expect(await edit(0.4)).toBe(true);
-    expect(disk.get("my-ridge-2")!.theme!.background).toEqual(theirs);
-    expect(readTermSettings().themeDark).toBe("file:my-ridge-3");
+    expect(disk.get("my-ridge-4")!.theme!.background).toEqual(theirs);
+    expect(readTermSettings().themeDark).toBe("file:my-ridge-5");
   });
 
   it("gives up the picture by the name it has in the copy", async () => {

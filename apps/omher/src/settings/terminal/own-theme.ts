@@ -2,7 +2,7 @@
 // changed: the person's own copy is made first and picked, and the change goes there.
 import { t } from "../../i18n";
 import { themeHost } from "../../sessions/theme-host";
-import { readTermSettings, writeTermSettings, type TermSettings } from "../../sessions/term/settings";
+import { onTermSettings, readTermSettings, writeTermSettings, type TermSettings } from "../../sessions/term/settings";
 import { addThemeFile, editThemeFile, themeFile, type ThemeFile, type ThemePatch } from "../../sessions/term/theme-files";
 import { CUSTOM_THEME_ID, fileThemeId, pickedFile, themeForFile, type TermTheme } from "../../sessions/term/themes";
 
@@ -22,6 +22,10 @@ async function copyBackground(from: ThemeFile, id: string): Promise<void> {
 /** The copies on their way, by app theme and the theme they are of: a slider that is dragged asks for one many times.
  *  One that failed half-way keeps its folder, and the next change goes on with it. */
 const copies = new Map<string, { id?: string; ready?: Promise<string> }>();
+// a half-made one that is picked is the person's from then on
+onTermSettings((s) => {
+  for (const [of, { id }] of copies) if (id && [s.themeDark, s.themeLight].includes(fileThemeId(id))) copies.delete(of);
+});
 
 /** The folder a change to the picked theme goes to. */
 export function ownThemeFile(mode: Mode, picked: TermTheme, settings: TermSettings): Promise<string> {
