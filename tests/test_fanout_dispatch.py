@@ -826,6 +826,31 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             self.assertEqual(second_by_unit["docs"]["reason_code"], "review_dispatch_no_progress")
             self.assertEqual(second_runner.spawned, [])
 
+    def test_a_broken_review_budget_stops_the_review_only(self) -> None:
+        """Mutation: let the refusal of the store out of `reserve`: the dispatcher ends and takes `core` with it."""
+        from omh.coding.fanout_artifacts import fanout_review_dispatch_budget_path
+
+        for broken in ("{,}", '{"schema_version": "of a later release"}'):
+            with self.subTest(broken=broken), TemporaryDirectory() as tmp:
+                paths, repo, sha, contract = self._setup(tmp)
+                by_unit = {entry["unit_id"]: entry for entry in contract["units"]}
+                by_unit["docs"]["handoff"]["model_route"] = {
+                    "status": "routed", "role": "code-review", "selected_model": "", "selected_reasoning_effort": "",
+                }
+                budget = fanout_review_dispatch_budget_path(paths, contract["fanout_id"])
+                budget.parent.mkdir(parents=True, exist_ok=True)
+                budget.write_text(broken, encoding="utf-8")
+                summary = dispatch_fanout(
+                    paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha, concurrency=1,
+                    only_units=["core", "docs"], runner=_agent_runner(), readiness=_ready,
+                    goal_attempt_id="attempt-1", review_dispatch_budget=1,
+                )
+                done = {entry["unit_id"]: entry for entry in summary["units"]}
+                self.assertEqual(done["core"]["status"], "completed")
+                self.assertEqual(done["docs"]["reason_code"], "review_dispatch_budget_unusable")
+                self.assertIn(str(budget), done["docs"]["reason"])
+                self.assertEqual(budget.read_text(encoding="utf-8"), broken)
+
     def test_review_dispatch_budget_reservation_is_atomic(self) -> None:
         import threading as _threading
 

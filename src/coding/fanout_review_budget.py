@@ -139,7 +139,10 @@ class ReviewDispatchBudget:
             )
             return state
 
-        locked_json_update(self.path, _reserve, default={}, private=True)
+        try:
+            locked_json_update(self.path, _reserve, default={}, private=True)
+        except ValueError:  # broken, or of another release: no review, and the units beside it go on
+            return ReviewDispatchReservation("unusable", self.attempt_id, normalized_role, self.limit, 0)
         if outcome is None:
             raise ReviewDispatchBudgetError("review dispatch reservation produced no outcome")
         return outcome

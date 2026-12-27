@@ -5567,28 +5567,27 @@ def _dispatch_unit(
         if not reservation.granted:
             if spawn_ledger is not None:
                 spawn_ledger.release()
-            reason_codes = {
-                "attempt_not_progressed": "review_dispatch_attempt_not_progressed",
-                "configuration_mismatch": "review_dispatch_budget_configuration_mismatch",
-                "exhausted": "review_dispatch_no_progress",
-            }
-            reason_code = reason_codes.get(reservation.status, "review_dispatch_no_progress")
-            reasons = {
+            reason_code, reason = {
                 "attempt_not_progressed": (
-                    "a new goal attempt was named without explicitly confirming concrete progress"
-                ),
+                    "review_dispatch_attempt_not_progressed",
+                    "a new goal attempt was named without explicitly confirming concrete progress"),
                 "configuration_mismatch": (
-                    "the requested review dispatch budget differs from the durable attempt budget"
-                ),
-                "exhausted": "the normalized reviewer role has no dispatch allowance left in this goal attempt",
-            }
+                    "review_dispatch_budget_configuration_mismatch",
+                    "the requested review dispatch budget differs from the durable attempt budget"),
+                "exhausted": (
+                    "review_dispatch_no_progress",
+                    "the normalized reviewer role has no dispatch allowance left in this goal attempt"),
+                "unusable": (
+                    "review_dispatch_budget_unusable",
+                    f"{review_budget.path} cannot be used. Move it away and dispatch this unit again"),
+            }[reservation.status]
             return {
                 "unit_id": unit_id,
                 "run_ref": run_ref,
                 "owner": owner,
                 "status": "review_dispatch_budget_exhausted",
                 "reason_code": reason_code,
-                "reason": reasons.get(reservation.status, "review dispatch made no progress"),
+                "reason": reason,
                 "review_dispatch_budget": reservation.as_dict(),
                 **_dispatch_status_ladder(),
             }
