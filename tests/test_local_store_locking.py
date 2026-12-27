@@ -112,19 +112,20 @@ class LocalStoreLockingTests(unittest.TestCase):
             self.assertEqual(locked_json_update(path, lambda current: None), {"kept": 1})
             self.assertEqual(path.read_text(encoding="utf-8"), '{"kept":1}')
 
-    def test_a_dispatch_goes_on_over_a_broken_signal_file(self) -> None:
-        """Mutation: raise an error that is no OSError: a hint for the ranking ends the dispatch."""
+    def test_a_broken_signal_file_starts_afresh(self) -> None:
+        """Mutation: refuse a hint like a record: no limit or failed sign-in of any owner is ever noted again."""
         from omh.coding import dispatch_failure_recovery as recovery, fanout_dispatch as dispatch
 
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "signals.json"
-            path.write_text("{,}", encoding="utf-8")
             paths = SimpleNamespace(executor_auth_failure_signals_path=path, executor_limit_signals_path=path)
-            recovery.record_auth_failure_signal(paths, "codex", run_ref="r", unit_id="u", pattern_label="p")
-            recovery.clear_auth_failure_signal(paths, "codex")
-            dispatch._record_limit_signal(paths, "codex", run_ref="r", unit_id="u", pattern_label="p")
-            dispatch._clear_limit_signal(paths, "codex")
-            self.assertEqual(path.read_text(encoding="utf-8"), "{,}")
+            for record, clear in ((recovery.record_auth_failure_signal, recovery.clear_auth_failure_signal),
+                                  (dispatch._record_limit_signal, dispatch._clear_limit_signal)):
+                path.write_text("{,}", encoding="utf-8")
+                clear(paths, "codex")
+                path.write_text("{,}", encoding="utf-8")
+                record(paths, "codex", run_ref="r", unit_id="u", pattern_label="p")
+                self.assertEqual(list(read_json_object(path)["profiles"]), ["codex"])
 
     def test_concurrent_atomic_writes_do_not_collide_on_temp_file(self) -> None:
         writer_count = 24

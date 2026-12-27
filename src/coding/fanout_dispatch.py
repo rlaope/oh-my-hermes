@@ -7853,7 +7853,7 @@ def _record_limit_signal(
         return state
 
     try:
-        locked_json_update(paths.executor_limit_signals_path, _update, private=True)
+        locked_json_update(paths.executor_limit_signals_path, _update, private=True, hint=True)
     except (OSError, TimeoutError):
         # An advisory that cannot be written must never abort the dispatch —
         # losing the whole summary over a lock timeout would be worse than
@@ -7872,6 +7872,6 @@ def _clear_limit_signal(paths: OmhPaths, owner: str) -> None:
         return state
 
     try:
-        locked_json_update(paths.executor_limit_signals_path, _update, private=True)
+        locked_json_update(paths.executor_limit_signals_path, _update, private=True, hint=True)
     except (OSError, TimeoutError):
         pass

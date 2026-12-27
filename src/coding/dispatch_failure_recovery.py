@@ -265,7 +265,7 @@ def record_auth_failure_signal(
         return state
 
     try:
-        locked_json_update(paths.executor_auth_failure_signals_path, _update, private=True)
+        locked_json_update(paths.executor_auth_failure_signals_path, _update, private=True, hint=True)
     except (OSError, TimeoutError):
         # Same rule the limit signal holds: an advisory that cannot be written
         # must never abort the dispatch it describes.
@@ -284,7 +284,7 @@ def clear_auth_failure_signal(paths: OmhPaths, owner: str) -> None:
         return state
 
     try:
-        locked_json_update(paths.executor_auth_failure_signals_path, _update, private=True)
+        locked_json_update(paths.executor_auth_failure_signals_path, _update, private=True, hint=True)
     except (OSError, TimeoutError):
         pass
 

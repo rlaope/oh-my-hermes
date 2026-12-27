@@ -219,6 +219,7 @@ def record_context_emission(
                 "updated_at": "",
                 "runs": {},
             },
+            hint=True,
         )
     except (OSError, ValueError, RecursionError):
         return run_context_budget(paths, run_id, surface=surface)

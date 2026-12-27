@@ -518,10 +518,12 @@ def locked_json_update(
     default: dict[str, Any] | None = None,
     private: bool = False,
     timeout_seconds: float = 10.0,
+    hint: bool = False,
 ) -> dict[str, Any]:
-    """``mutate_fn`` gets what is stored now and returns the new record, or None to write nothing."""
+    """``mutate_fn`` gets what is stored now and returns the new record, or None to write nothing. A broken ``hint``
+    (a counter, an advisory) starts afresh: refused, it would never count again, and nobody would see it."""
     with file_lock(path, timeout_seconds=timeout_seconds, private=private):
-        current = read_stored(path)
+        current = read_json_object_result(path)[0] if hint else read_stored(path)
         if current is None:
             current = dict(default or {})
         updated = mutate_fn(current)
