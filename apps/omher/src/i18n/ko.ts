@@ -2809,6 +2809,7 @@ export const ko: Record<Key, string> = {
   "termpanel.ended": "셸이 종료됐어요",
   "termpanel.endedCode": "셸이 종료됐어요 (exit {code})",
   "termpanel.couldNotStart": "셸을 시작하지 못했어요: {error}",
+  "termpanel.driveNotMounted": "{folder} 드라이브가 마운트되지 않았어요. 드라이브를 마운트한 뒤 Enter를 눌러 다시 시도해 주세요.",
   "termpanel.divider": "창 크기 조절 (더블클릭: 같은 크기로)",
   "termpanel.rang": "벨이 울렸어요",
   "termpanel.splitRight": "오른쪽으로 나누기 ({keys})",
@@ -3057,6 +3058,7 @@ export const ko: Record<Key, string> = {
   "term.git.noUpstream": "upstream 없음",
   "term.folderGoneRan": "{folder} 폴더가 더 이상 없어서 {at}에서 열었어요",
   "term.folderGoneNothing": "{folder} 폴더가 더 이상 없어 아무것도 시작하지 않았어요",
+  "term.driveNotMounted": "{folder} 드라이브가 마운트되지 않았어요",
   // spacing: the BOTS | TERMINALS divider and the sidebar's right edge
   "side.split": "봇과 터미널 높이 조절",
   "side.splitTip": "끌어서 봇이나 터미널 영역을 넓혀요. 더블클릭하면 자동 크기로 돌아가요.",

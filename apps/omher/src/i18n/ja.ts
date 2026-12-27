@@ -2809,6 +2809,7 @@ export const ja: Record<Key, string> = {
   "termpanel.ended": "シェルが終了しました",
   "termpanel.endedCode": "シェルがコード {code} で終了しました",
   "termpanel.couldNotStart": "シェルを起動できませんでした: {error}",
+  "termpanel.driveNotMounted": "{folder} のドライブがマウントされていません。マウント後に Enter キーで再試行してください。",
   "termpanel.divider": "ペインのサイズ変更（ダブルクリックで均等）",
   "termpanel.rang": "ベルが鳴りました",
   "termpanel.splitRight": "右に分割（{keys}）",
@@ -3057,6 +3058,7 @@ export const ja: Record<Key, string> = {
   "term.git.noUpstream": "upstream なし",
   "term.folderGoneRan": "{folder} はもうないため、{at} で開きました",
   "term.folderGoneNothing": "{folder} はもうないため、何も開始しませんでした",
+  "term.driveNotMounted": "{folder} のドライブがマウントされていません",
   // spacing: the BOTS | TERMINALS divider and the sidebar's right edge
   "side.split": "ボットとターミナルの高さを変える",
   "side.splitTip": "ドラッグでボットかターミナルを広げます。ダブルクリックで自動に戻ります。",
