@@ -18,6 +18,7 @@ from omh.goal_ledger import (
     GOAL_LEDGER_SCHEMA,
     GOAL_STATUS_CARD_SCHEMA,
     GOAL_TERMINAL_STATUSES,
+    arm_slop_cleanup_obligation,
     build_goal_completion_gate,
     build_goal_continuation,
     build_goal_status_card,
@@ -30,6 +31,7 @@ from omh.goal_ledger import (
     record_goal_blocker,
     record_goal_checkpoint,
     record_goal_quality_gate,
+    slop_cleanup_obligation_criterion,
     validate_goal_ledger,
 )
 from omh.paths import resolve_paths
@@ -418,6 +420,40 @@ class GoalLedgerTests(unittest.TestCase):
                 create_goal_ledger(paths, f"Goal for {reason}", ["AC"], goal_id="goal-reason")
                 failed = fail_goal_ledger(paths, "goal-reason", "because", reason_code=reason)
                 self.assertEqual(failed["failure_reason_code"], reason)
+
+    def test_the_same_create_again_keeps_the_progress_of_the_goal(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            command = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "goal", "create",
+                       "--goal-id", "again", "--objective", "Ship it", "--criterion", "Shipped", "--linked-runtime-run", "run-1"]
+            self.assertEqual(run_cli(command)[0], 0)
+            record_goal_checkpoint(paths, "again", "shipped", criteria_refs=["AC001"], evidence_refs=["log:1"], linked_runtime_run_id="run-2")
+            arm_slop_cleanup_obligation(paths, "again")
+            stored = goal_ledger_path(paths, "again").read_bytes()
+            status, stdout, stderr = run_cli(command)
+            self.assertEqual(status, 0, stderr)
+            self.assertEqual(json.loads(stdout)["goal"], json.loads(stored))
+            self.assertEqual(goal_ledger_path(paths, "again").read_bytes(), stored)
+
+    def test_another_create_under_a_used_goal_id_is_refused(self) -> None:
+        first = {"objective": "Ship it", "acceptance_criteria": ["Shipped", {"id": "AC2", "summary": "Fast", "required": False}]}
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            create_goal_ledger(paths, **first, goal_id="used")
+            stored = goal_ledger_path(paths, "used").read_bytes()
+            for other in (
+                {"objective": "Ship something else"},
+                {"acceptance_criteria": ["Shipped"]},
+                {"acceptance_criteria": ["Shipped", {"id": "AC2", "summary": "Slow", "required": False}]},
+                {"acceptance_criteria": ["Shipped", {"id": "AC2", "summary": "Fast"}]},
+                {"acceptance_criteria": [*first["acceptance_criteria"], slop_cleanup_obligation_criterion()]},
+                {"source": "elsewhere"},
+                {"objective_summary": "Another line for people"},
+                {"linked_runtime_runs": ["run-1"]},
+            ):
+                with self.subTest(other=other), self.assertRaisesRegex(ValueError, "used"):
+                    create_goal_ledger(paths, **{**first, **other}, goal_id="used")
+                self.assertEqual(goal_ledger_path(paths, "used").read_bytes(), stored)
 
     def test_validation_flags_raw_objective_and_bad_shape(self) -> None:
         validation = validate_goal_ledger(

@@ -21,6 +21,7 @@ from omh.coding.routing_observation import (
     authenticate_child_observation,
     build_routing_observation,
 )
+from omh.system import local_store
 from paired_run_support import resign_observation, write_observed_receipt
 
 # The two files the released 7.0.0 wrote for one completed child, signed with the key b"k" * 32.
@@ -299,8 +300,43 @@ class OneReceiptTests(unittest.TestCase):
         )
         write_signed_observation(self.run_dir, build_routing_observation(child_dispatch=child, run_id="run-1"), event)
 
+    def test_a_run_that_began_is_not_prepared_again(self) -> None:
+        self.write("prepared")
+        self.write("prepared")
+        for status in ("running", "completed"):
+            self.write(status)
+            stored = (self.run_dir / "observation.json").read_bytes()
+            with self.subTest(status=status):
+                with self.assertRaisesRegex(ReceiptVerificationError, "run-1"):
+                    self.write("prepared")
+                self.assertEqual((self.run_dir / "observation.json").read_bytes(), stored)
+
+    def test_prepare_after_the_end_of_a_run_is_refused_and_its_result_stays(self) -> None:
+        def child(action: str, *more: str) -> tuple[int, str, str]:
+            return run_cli(["--omh-home", str(self.omh_home), "coding", "hermes-child", action, *more, "--run-id", "child-1"], stdin_text="work")
+
+        meta = ("--model", "m", "--provider", "p", "--reasoning", "high", "--parent-run-id", "parent-1")
+        hermes = self.omh_home.parent / "hermes.py"
+        hermes.write_text("#!/usr/bin/env python3\nimport sys\nsys.stdin.read()\nprint('done')\n", encoding="utf-8")
+        hermes.chmod(0o755)
+        self.assertEqual(child("prepare", *meta)[0], 0)
+        self.assertEqual(child("dispatch", *meta, "--confirm-dispatch", "--hermes", str(hermes), "--timeout", "20")[0], 0)
+        code, _, stderr = child("prepare", *meta)
+        self.assertEqual(code, 2)
+        self.assertIn("child-1", stderr)
+        self.assertEqual(json.loads(child("status")[1])["status"], "completed")
+
+    def test_a_receipt_that_cannot_be_read_is_refused_and_left_alone(self) -> None:
+        (self.run_dir / "observation.json").write_text('{"claim": ', encoding="utf-8")
+        code, stdout, stderr = run_cli(
+            ["--omh-home", str(self.omh_home), "coding", "hermes-child", "prepare", "--run-id", "run-1",
+             "--model", "m", "--provider", "p", "--reasoning", "high", "--parent-run-id", "parent-1"], stdin_text="work")
+        self.assertEqual((code, stdout), (2, ""))
+        self.assertIn(str(self.run_dir / "observation.json"), stderr)
+        self.assertEqual((self.run_dir / "observation.json").read_text(encoding="utf-8"), '{"claim": ')
+
     def test_a_crash_while_a_receipt_is_replaced_leaves_a_valid_one(self) -> None:
-        replace_file = hermes_child_receipts.atomic_write_json
+        replace_file = local_store.atomic_write_json
         for files_replaced, expected in ((0, "failed"), (1, "completed")):
             with self.subTest(files_replaced=files_replaced):
                 self.write("failed")
@@ -314,12 +350,12 @@ class OneReceiptTests(unittest.TestCase):
                     if not left:
                         raise KeyboardInterrupt
 
-                with patch.object(hermes_child_receipts, "atomic_write_json", dying), self.assertRaises(KeyboardInterrupt):
+                with patch.object(local_store, "atomic_write_json", dying), self.assertRaises(KeyboardInterrupt):
                     self.write("completed")
                 self.assertEqual(load_hermes_child_receipt(self.omh_home, "run-1").status, expected)
 
     def test_a_status_read_between_two_writes_is_valid(self) -> None:
-        replace_file = hermes_child_receipts.atomic_write_json
+        replace_file = local_store.atomic_write_json
         seen = []
 
         def then_read(path: Path, data: dict[str, object], **options: bool) -> None:
@@ -329,7 +365,7 @@ class OneReceiptTests(unittest.TestCase):
             )
             seen.append(stderr if code else json.loads(stdout)["status"])
 
-        with patch.object(hermes_child_receipts, "atomic_write_json", then_read):
+        with patch.object(local_store, "atomic_write_json", then_read):
             for status in ("prepared", "running", "completed"):
                 self.write(status)
         self.assertEqual(seen, ["prepared", "running", "completed"])

@@ -1095,6 +1095,8 @@ def _persist_and_return_receipt(
     }
     if refusal_reason:
         receipt["refusal_reason"] = refusal_reason
+    if not checks:  # nothing was checked, so what an earlier check proved stands
+        return receipt
     envelope = {
         "schema_version": RECEIPT_LEDGER_SCHEMA_VERSION,
         "board": board,
@@ -1294,15 +1296,15 @@ def evaluate_completion_gate(
     if target_run_id is None:
         return False, "missing_active_run", f"task {clean_tid} has no active or reviewed run to bind verification"
 
-    oldest = 0
+    oldest, receipt = 0, None
     if contract.get("reads"):  # what passed may be gone since: no commit holds a file outside, not even behind a link
         try:
-            verify_kanban_task(omh_home=omh_home, hermes_home=hermes_home, board=board_name, task_id=clean_tid, limit=_CLOSE_LOOK_SECONDS)
+            receipt = verify_kanban_task(omh_home=omh_home, hermes_home=hermes_home, board=board_name, task_id=clean_tid, limit=_CLOSE_LOOK_SECONDS)
         except TimeoutError:  # that look says nothing, so what OMH saw earlier in this run decides
             oldest = snapshot.get("work_run_id") or target_run_id
         except (OSError, ValueError) as exc:
             return False, "check_not_run", str(exc)
-    receipt = load_task_receipt(omh_home=omh_home, board=board_name, task_id=clean_tid, hermes_home=hermes_home)
+    receipt = receipt or load_task_receipt(omh_home=omh_home, board=board_name, task_id=clean_tid, hermes_home=hermes_home)
     if receipt is None:
         return (
             False,

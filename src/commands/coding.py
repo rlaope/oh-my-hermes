@@ -617,36 +617,30 @@ def _record_delegation_continuity(paths: OmhPaths, payload: dict[str, object]) -
     if not goal_id:
         return {"recorded": False, "reason": "no_goal_id"}
     target = continuity_write_target(paths)
+    outcome: dict[str, object] = {"replayed": True}
     try:
         path = goal_ledger_path(paths, goal_id)
-        if path.exists():
-            return {
-                "recorded": True,
-                "created": False,
-                "linked": True,
-                "goal_id": goal_id,
-                "goal_ledger_path": str(path),
-                "state_root": target["state_root"],
-            }
-        create_goal_ledger(
-            paths,
-            f"coding-delegation:{obligation}:{goal_id}",
-            [merge_obligation_criterion(obligation)],
-            goal_id=goal_id,
-            source="coding_delegation",
-            objective_summary=(
-                f"Outstanding {obligation} obligation from a coding delegation; a delegated "
-                "subtask completing is not this obligation being met."
-            ),
-        )
+        if not path.exists():  # a goal made by hand under this id is linked too, whatever it was made from
+            create_goal_ledger(
+                paths,
+                f"coding-delegation:{obligation}:{goal_id}",
+                [merge_obligation_criterion(obligation)],
+                goal_id=goal_id,
+                source="coding_delegation",
+                objective_summary=(
+                    f"Outstanding {obligation} obligation from a coding delegation; a delegated "
+                    "subtask completing is not this obligation being met."
+                ),
+                outcome=outcome,
+            )
     except (OSError, ValueError) as exc:
         return {"recorded": False, "reason": "goal_ledger_write_failed", "error": str(exc)}
     return {
         "recorded": True,
-        "created": True,
-        "linked": False,
+        "created": not outcome["replayed"],
+        "linked": outcome["replayed"],
         "goal_id": goal_id,
-        "goal_ledger_path": str(goal_ledger_path(paths, goal_id)),
+        "goal_ledger_path": str(path),
         "state_root": target["state_root"],
     }
 
