@@ -176,10 +176,14 @@
 .msg-speak.on {
   color: var(--accent);
 }
+.window.narrow .msg-speak,
 [data-bubbles="open"] .msg-speak {
   left: auto;
   right: 26px;
   bottom: -22px;
+}
+.window.narrow .msg-speak {
+  right: 36px; /* its neighbour is 32px wide there */
 }
 .msg-col > .voice-line,
 .msg-col > .voice-notice {

@@ -189,4 +189,4 @@ class TurnRaces(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.events("prompt.expired"))
         self.assertEqual(client.calls, [("clarify.lock", {"request_id": "batch", "question_id": "one", "answer": "blue"})])
         await self.bridge._main_event(conn, "request.cancel", {}, {"id": "batch", "reason": "timeout"})
-        self.assertEqual(self.events("prompt.expired"), [{"request_id": "batch", "reason": "timeout"}])
+        self.assertEqual(self.events("prompt.expired"), [{"request_id": "batch", "reason": "timeout", "got": {}}])

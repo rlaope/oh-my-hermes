@@ -7,7 +7,7 @@ import copy
 import hashlib
 import json
 import pathlib
-import tempfile
+from _test_temp_root import make_test_tempdir
 from omh.workflows.repro_audit.core import template_case
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -25,7 +25,7 @@ def digest(data):
 class SyntheticCase:
     """Concrete on-disk case, explicitly labeled synthetic in every source."""
     def __init__(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='core-synthetic-', dir=str(ROOT / 'tests'))
+        self.temp = make_test_tempdir('core-synthetic-')
         self.path = pathlib.Path(self.temp.name)
         (self.path / 'artifacts').mkdir()
         t = template_case('SYNTHETIC-NOT-PAPER-DATA')

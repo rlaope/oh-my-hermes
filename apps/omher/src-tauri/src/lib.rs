@@ -1322,6 +1322,45 @@ async fn term_path_read(shell: State<'_, Shell>, id: u32, path: String, cwd: Opt
         .map_err(|e| e.to_string())?
 }
 
+/// Save downloaded attachment bytes through the system Save dialog under a sanitized filename (BOUNDARY rule 87).
+/// The body is the file's bytes; the suggested name comes percent-encoded in `x-name`. The page never names a path.
+/// Returns `Ok(true)` when saved, `Ok(false)` when cancelled, and `Err(...)` when the payload or write fails.
+#[tauri::command]
+async fn save_download(window: tauri::Window, request: tauri::ipc::Request<'_>) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let raw_name = request
+        .headers()
+        .get("x-name")
+        .and_then(|v| v.to_str().ok())
+        .map(session_files::percent_decode)
+        .unwrap_or_default();
+    let safe_name = session_files::safe_name(&raw_name);
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("expected the file's bytes".into());
+    };
+    if data.is_empty() {
+        return Err("file is empty".into());
+    }
+    if (data.len() as u64) > file_download::MAX_BYTES {
+        return Err(format!("file is larger than {} MiB", file_download::MAX_BYTES / (1024 * 1024)));
+    }
+    let data = data.clone();
+    let mut dialog = window.dialog().file().set_parent(&window).set_file_name(&safe_name);
+    if let Some(dir) = window.app_handle().path().download_dir().ok().filter(|p| p.is_dir()) {
+        dialog = dialog.set_directory(dir);
+    }
+    tauri::async_runtime::spawn_blocking(move || match dialog.blocking_save_file() {
+        None => Ok(false),
+        Some(file) => {
+            let dest = file.into_path().map_err(|_| "unsupported save destination".to_string())?;
+            file_download::save_bytes_to_path(&dest, &data)?;
+            Ok(true)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Read an allow-listed local media file (image, animated GIF, or video) referenced in terminal session `id`, after
 /// repeating the local-only foreground and trusted-folder checks, bounded size cap, and magic-header verification.
 #[tauri::command]
@@ -1919,6 +1958,7 @@ pub fn run() {
             term_path_probe,
             term_path_open,
             term_path_read,
+            save_download,
             term_media_read,
             host_name,
             asks_badge,

@@ -11,7 +11,7 @@
 //! shows instead. A bridge the app stopped (quit, Retry, an install in progress) is never started again here.
 
 use std::collections::HashSet;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
@@ -410,8 +410,9 @@ pub fn resolve_script<X: Fn(&Path) -> bool>(
     Err(format!("omher bridge script not found (looked in: {})", list.join(", ")))
 }
 
-/// The bridge's argv. The launch token is not in it: it rides `OMHER_BRIDGE_TOKEN` in the child's environment
-/// (`BRIDGE_TOKEN_ENV`), so another process of this user cannot read it off the process list. `--app` tells the
+/// The bridge's argv. The launch token is in neither the argv nor the environment, which other processes of this user
+/// can read (`ps`, and `ps eww` on macOS): it is the first line on the child's stdin (`--token-stdin`). This is
+/// hardening, not a boundary: a process of this user has other ways to reach what omher holds. `--app` tells the
 /// bridge the omher app started it, the one launch allowed to change the person's own Hermes (BOUNDARY rule 97).
 pub fn bridge_args(script: &Path) -> Vec<String> {
     vec![
@@ -420,11 +421,10 @@ pub fn bridge_args(script: &Path) -> Vec<String> {
         "0".into(),
         "--app".into(),
         "--local-desktop".into(),
+        "--token-stdin".into(),
         "--exit-on-stdin-eof".into(),
     ]
 }
-
-pub const BRIDGE_TOKEN_ENV: &str = "OMHER_BRIDGE_TOKEN";
 
 pub fn bridge_ws_url(port: u16, token: &str) -> String {
     format!("ws://127.0.0.1:{port}/?token={token}")
@@ -730,7 +730,6 @@ impl Bridge {
 
         let mut cmd = Command::new(&python);
         cmd.args(bridge_args(&script))
-            .env(BRIDGE_TOKEN_ENV, &token) // never on the argv: `ps` would show it to any process of this user
             .env("PYTHONUTF8", "1") // the bridge's stdio stays UTF-8 on Windows code pages too
             .env_remove("OMHER_REMOTE_RELAY")
             .env_remove("OMHER_REMOTE_COEXIST")
@@ -749,7 +748,11 @@ impl Bridge {
             .map_err(|e| format!("could not start the bridge ({}): {e}", python.display()))?;
         eprintln!("omher: bridge pid {} started with {}", child.id(), python.display());
 
-        let stdin = child.stdin.take();
+        let mut stdin = child.stdin.take();
+        // One short line fits in the pipe, so this never waits. A bridge that already ended says why on stderr below.
+        if let Some(Err(e)) = stdin.as_mut().map(|pipe| pipe.write_all(format!("{token}\n").as_bytes())) {
+            eprintln!("omher: could not hand the bridge its token: {e}");
+        }
         let stdout = child.stdout.take().ok_or("bridge stdout unavailable")?;
         let stderr = child.stderr.take().ok_or("bridge stderr unavailable")?;
 
@@ -1436,9 +1439,8 @@ mod tests {
     #[test]
     fn child_args_ask_for_a_free_port_and_stdin_eof_exit() {
         let a = bridge_args(Path::new("/b/omher_bridge.py"));
-        assert_eq!(a, ["/b/omher_bridge.py", "--port", "0", "--app", "--local-desktop", "--exit-on-stdin-eof"]);
-        assert!(!a.iter().any(|w| w == "--token"), "the token rides the environment, never the argv");
-        assert_eq!(BRIDGE_TOKEN_ENV, "OMHER_BRIDGE_TOKEN");
+        assert_eq!(a, ["/b/omher_bridge.py", "--port", "0", "--app", "--local-desktop", "--token-stdin", "--exit-on-stdin-eof"]);
+        assert!(!a.iter().any(|w| w == "--token"), "the token goes over stdin, never the argv");
     }
 
     #[test]
@@ -1694,6 +1696,7 @@ mod tests {
         let script = r#"#!/bin/sh
 d=$(dirname "$0")
 n=$(cat "$d/count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$d/count"
+IFS= read -r token; echo "$token" > "$d/token-$n"; { echo "$*"; env; } > "$d/seen-$n"
 echo "OMHER_BRIDGE_READY {\"port\": $((40000+n))}"
 if [ $n -eq 1 ]; then sleep 0.3; exit 7; fi
 cat >/dev/null
@@ -1714,6 +1717,12 @@ cat >/dev/null
             }
         };
         assert_ne!(first.split("token=").nth(1), second.split("token=").nth(1), "a new token with the new port");
+        for (n, url) in [(1, &first), (2, &second)] {
+            let token = url.split("token=").nth(1).unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join(format!("token-{n}"))).unwrap().trim(), token, "handed over on stdin");
+            let seen = std::fs::read_to_string(dir.join(format!("seen-{n}"))).unwrap();
+            assert!(seen.contains("--token-stdin") && !seen.contains(token), "not in the argv or the environment");
+        }
         assert_eq!(b.status().state, "ready");
         assert_eq!(b.inner.lock().unwrap().streak, 1);
         b.stop();

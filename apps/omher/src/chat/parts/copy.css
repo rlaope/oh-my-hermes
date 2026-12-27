@@ -36,6 +36,8 @@
 .msg.a:hover .msg-copy {
   opacity: 1;
 }
+/* in a narrow window the bubble reaches the edge: under it, or the chat would slide sideways */
+.window.narrow .msg-copy,
 [data-bubbles="open"] .msg-copy {
   left: auto;
   right: 0;

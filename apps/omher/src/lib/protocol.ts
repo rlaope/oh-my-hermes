@@ -903,6 +903,15 @@ export interface BackupChain {
 /** `fallback.set`: `ok`, or `failed` with Hermes' own words; either way the chain as read back from the file. */
 export type BackupSet = BackupChain & { outcome: "ok" | "failed"; line?: string };
 
+/** How long a bot's question waits for an answer (`clarify.limit`, BOUNDARY rule 123): `seconds`, 0 for no limit.
+ *  `old`: the older `clarify.timeout` in its config is the one that counts, so omher changes nothing. */
+export interface ClarifyLimit {
+  seconds: number;
+  old: boolean;
+}
+/** `clarify.limit_set`: `ok`, or `failed` with Hermes' own words; either way the time as read back from the file. */
+export type ClarifyLimitSet = ClarifyLimit & { outcome: "ok" | "failed"; line?: string };
+
 /** One check of the computer-use driver (Hermes' `cua-driver doctor`): its label, state and Hermes' own message. */
 export interface ComputerCheck {
   label: string;
@@ -1393,6 +1402,12 @@ export interface OpMap {
     params: { bot: string; request_id: string; answer?: string; answers?: ClarifyAnswers; session?: string };
     result: Record<string, never>;
   };
+  /** Keep one picked answer of an open ask before Submit (null: taken back). It never submits the ask. `rev` is the
+   *  revision of the pick the page has; not `saved`: another page changed it since, and `answer` is that newer pick. */
+  "clarify.save": {
+    params: { bot: string; request_id: string; question_id: string; answer: string | null; rev: number; session?: string };
+    result: { saved: boolean; rev: number; answer?: string | null };
+  };
   /** Rule 92: declare (or withdraw with mode "off" / null) this computer on Hermes v1.0.0 gateways. */
   "device.declare": {
     params: { bot?: string; device: DeviceDeclaration | null };
@@ -1773,6 +1788,11 @@ export interface OpMap {
    *  `base`: the list the page read and built `chain` from; when the bot's config holds another one now (changed
    *  elsewhere) the bridge refuses with `changed` and runs nothing. */
   "fallback.set": { params: { bot: string; chain: { provider: string; model: string }[]; base: { provider: string; model: string }[] }; result: BackupSet };
+  /** How long a bot's question waits for an answer (BOUNDARY rule 123), read from its config.yaml. */
+  "clarify.limit": { params: { bot: string }; result: ClarifyLimit };
+  /** `hermes -p <bot> config set agent.clarify_timeout <seconds>`, then read back. 0: no limit. Refused (`older_key`)
+   *  while the older `clarify.timeout` counts. */
+  "clarify.limit_set": { params: { bot: string; seconds: 90 | 300 | 900 | 0 }; result: ClarifyLimitSet };
   "models.options": { params: { bot: string }; result: ModelOptions };
   /** Can the bot answer (read-only)? With `provider` (openai-codex, anthropic or nous) the strict check for it. */
   "bots.ready": { params: { bot: string; provider?: string }; result: BotReady };
@@ -2386,12 +2406,27 @@ export type BridgeEvent =
       multi_select?: boolean;
       /** Set when the bot asks several questions at once (an interview); `question` is then the first. */
       questions?: ClarifyQuestion[];
+      /** The id of the one question, for `clarify.save`; an interview's are in `questions`. */
+      qid?: string;
       timeout_s?: number;
+      /** Seconds until Hermes stops waiting; absent when that is not known or there is no limit. */
+      left_s?: number;
+      /** `clarify.save` keeps picks of this ask. "timeout": the bot also gets them when time runs out; "submit": only on Submit. */
+      saves?: "timeout" | "submit";
+      /** How often each question's pick changed, by question id; one that never did is left out. */
+      revs?: Record<string, number>;
+      /** Picks saved so far, when a chat is opened again. */
+      answers?: ClarifyAnswers;
     })
   /** Rule 121: Hermes asks the person for a login, a code, a manager's password, a skill's key or the sudo password. */
   | (EventBase & SecureAskFields & { event: "secure.request"; request_id: string })
-  /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). */
-  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved" })
+  /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `answers`: the
+   *  bridge handed over the kept picks and Hermes took them as the answer; null for a question left out. */
+  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; answers?: ClarifyAnswers;
+      /** With `timeout`: the picks the bot got, by question id. Absent when the bridge does not know. */
+      got?: Record<string, string> })
+  /** A pick on an open question card was kept (null: taken back), here or on another page. `rev` counts its changes. */
+  | (EventBase & { event: "clarify.saved"; request_id: string; question_id: string; answer: string | null; rev: number })
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. */
   | (EventBase & { event: "steer.leftover"; text?: string; unknown?: boolean })
   | (EventBase & {
