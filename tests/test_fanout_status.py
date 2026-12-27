@@ -175,6 +175,17 @@ class FanoutStatusProjectionTests(unittest.TestCase):
         again = [*events, {**events[1], "observed_at": "2026-12-28T00:00:12Z", "attempt_id": "two"}]
         self.assertFalse(fanout_status_module._unit_row("a", again, _FANOUT_ID, {})["unit_verification_observed"])
 
+    def test_a_recoverys_pass_is_not_the_units(self) -> None:
+        """The recovery's events name the unit's worker. Mutation: count them, and a failed unit is ready once its contract changed."""
+        unit = [_event("core", event, minutes_ago=ago, status=status) for event, ago, status in (
+            ("executor_dispatch_observed", 9, "observed"), ("executor_result_observed", 8, "observed"),
+            ("executor_result_schema_validated", 7, "observed"), ("unit_verification_observed", 6, "failed"))]
+        run = f"{_FANOUT_ID}-core-hermes-recovery"
+        recovery = [{**_event("core", event, minutes_ago=ago), "run_id": run, "target_id": run} for event, ago in (
+            ("executor_dispatch_observed", 5), ("executor_result_observed", 4), ("unit_verification_observed", 3))]
+        row = fanout_status_module._unit_row("core", unit + recovery, _FANOUT_ID, {})
+        self.assertEqual((row["unit_verification_observed"], row["process_succeeded"]), (False, True))
+
     def test_roster_projects_units_from_journal_events(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

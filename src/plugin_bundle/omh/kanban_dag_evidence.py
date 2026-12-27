@@ -329,9 +329,11 @@ def record_observed_receipt(
         "source": source,
         "exit_code": exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else None,
         "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "replaces": _mark(path.with_name(f"{criterion}.json")),
     }
-    _write_json_atomic(path, receipt)
+    shared = path.with_name(f"{criterion}.json")
+    if status != "passed":  # an OMH up to 7.0.0 reads only that file: it must not find an earlier pass there
+        _write_json_atomic(shared, receipt)
+    _write_json_atomic(path, {**receipt, "replaces": _mark(shared)})
     return receipt
 
 

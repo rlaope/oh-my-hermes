@@ -581,9 +581,11 @@ def _unit_id_for_event(event: Mapping[str, Any], fanout_id: str) -> str:
 
 def _unit_row(unit_id: str, events: list[dict[str, Any]], fanout_id: str, stored: Mapping[str, Any]) -> dict[str, Any]:
     ordered = sorted(events, key=lambda event: str(event.get("observed_at", "")))
-    projection = {**project_run_lifecycle(ordered, run_id=f"{fanout_id}-{unit_id}"),
-                  "unit_verification_observed": last_attempt_is_verified(events)}  # as appended: a clock can be set back
-    results = [event.get("attempt_id") for event in events
+    run_ref = f"{fanout_id}-{unit_id}"
+    own = [event for event in events if (event.get("run_id") or event.get("target_id")) == run_ref]  # not its recovery's
+    projection = {**project_run_lifecycle(ordered, run_id=run_ref),
+                  "unit_verification_observed": last_attempt_is_verified(own)}  # as appended: a clock can be set back
+    results = [event.get("attempt_id") for event in own
                if canonical_observation_event(str(event.get("event", ""))) == "executor_result_observed"]
     if (stored.get("unit_state_reason") == PASS_TAKEN_BACK or gave_up(stored)) and results[-1:] == [stored.get("attempt_id")]:
         projection = {**projection, "unit_verification_observed": False,
@@ -591,7 +593,7 @@ def _unit_row(unit_id: str, events: list[dict[str, Any]], fanout_id: str, stored
     latest = ordered[-1]
     return {
         "unit_id": unit_id,
-        "run_ref": f"{fanout_id}-{unit_id}",
+        "run_ref": run_ref,
         "lifecycle_state": _lifecycle_state(ordered, projection),
         "process_succeeded": bool(projection.get("execution_observed")),
         "result_schema_valid": _has_observed_event(ordered, _RESULT_VALIDATED_EVENT),
@@ -610,8 +612,8 @@ def _unit_row(unit_id: str, events: list[dict[str, Any]], fanout_id: str, stored
         "last_event_age_seconds": _age_seconds(str(latest.get("observed_at", ""))),
         "evidence_ref_count": _evidence_ref_count(ordered),
         "journal_event_count": len(ordered),
-        **project_run_failure_diagnostic(events, run_id=f"{fanout_id}-{unit_id}"),
-        **project_run_executor_session(events, run_id=f"{fanout_id}-{unit_id}"),
+        **project_run_failure_diagnostic(events, run_id=run_ref),
+        **project_run_executor_session(events, run_id=run_ref),
     }
 
 
