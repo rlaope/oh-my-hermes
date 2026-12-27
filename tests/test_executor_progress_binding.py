@@ -25,6 +25,13 @@ from omh.executor_progress import (
     write_progress_binding,
 )
 from omh.paths import resolve_paths
+from omh.wrapper.executor_sessions import attach_executor_session, open_executor_session
+from omh.wrapper.sessions import (
+    create_or_resume_wrapper_session,
+    prepare_wrapper_session_handoff,
+    record_plan_decision,
+    select_wrapper_session_executor,
+)
 
 
 class ExecutorProgressBindingTests(unittest.TestCase):
@@ -390,6 +397,27 @@ class EndedBindingTests(unittest.TestCase):
                 self.assertEqual(self.look(**dispatch)["binding"]["state"], "active")
                 self.assertEqual(self.active(), 1)
                 self.assertEqual(self.look(process_status="running")["binding"]["state"], "active")
+
+    def test_an_attach_with_a_log_opens_the_row_a_block_closed(self) -> None:
+        # The attach hands over the log it saw and not that it dispatched.
+        paths = resolve_paths(self.root / "wrapper" / ".omh", self.root / "wrapper" / ".hermes")
+        session_id = str(create_or_resume_wrapper_session(paths, "risky refactor", source="discord")["session"]["session_id"])
+        record_plan_decision(paths, session_id, "accept")
+        select_wrapper_session_executor(paths, session_id, "codex")
+        prepare_wrapper_session_handoff(paths, session_id, "risky refactor")
+        open_executor_session(paths, session_id, observed=True, external_session_ref="thread-1", evidence_refs=["button"])
+        for end in ({"explicit_event_type": "executor_blocked"},):
+            with self.subTest(end=end):
+                binding = read_progress_binding(paths, "wrapper_session", session_id)
+                closed = observe_executor_progress(
+                    paths, binding, build_safe_progress_signal(executor_profile="codex", **end)
+                )
+                self.assertEqual(closed["binding"]["state"], "closed")
+                attach_executor_session(
+                    paths, session_id, external_session_ref="thread-2", codex_progress_summary=_codex_log("Running pytest now")
+                )
+                rows = project_active_executor_status(paths)["active_executors"]
+                self.assertIn("wrapper_session", [row["target_type"] for row in rows])
 
     def test_a_block_or_a_sentence_is_no_end(self) -> None:
         """Both close the row, and work that goes on opens it again without a dispatch."""
