@@ -124,6 +124,19 @@
   min-width: 44px;
   min-height: 44px;
 }
+/* a closed card's line: no pointer to read a cut one with, so it takes up to three lines */
+.window.phone div.card-line {
+  height: auto;
+  min-height: 24px;
+  align-items: baseline;
+}
+.window.phone div.card-line .line-t {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* a message's hover buttons stand past its edge: the chat never moves sideways */
 .window.phone .thread {
   overflow-x: hidden;
