@@ -141,6 +141,7 @@ class HermesChildCliTests(unittest.TestCase):
         )
         self.addCleanup(process.wait, 60)
         self.addCleanup(self.end_children)
+        self.addCleanup(process.kill)
         process.stdin.write(b"work")
         process.stdin.close()
         return process
