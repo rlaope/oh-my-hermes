@@ -7,24 +7,37 @@ from here. Before this module each tree spelled every file name and schema
 version itself and parity tests caught drift after the fact; now
 `tests/test_run_record_format_policy.py` fails on a second spelling instead.
 
-Names, versions and how records that belong together are read. No IO lives here:
+Names, versions and how records that belong together are read. No other IO lives here:
 locking, journaling, and every write stay with the writers.
 """
 
 from __future__ import annotations
 
-from typing import Callable, Final, TypeVar
+from pathlib import Path
+from typing import Callable, Final, Iterable, TypeVar
 
 _Read = TypeVar("_Read")
 
 
-def read_together(read: Callable[[], _Read]) -> _Read:
-    """What ``read`` gives when nothing changed while it read: a result and its proof are files of their own, and a reader
-    that waits for no lock could take the proof of another result. Compared as text, for a NaN never equals itself."""
-    seen = read()
-    while repr(now := read()) != repr(seen):
-        seen = now
-    return now
+def read_together(folder: Path, names: Iterable[str], read: Callable[[], _Read]) -> _Read:
+    """What ``read`` gives while none of these files was replaced: a result and its proof are files of their own, and a
+    reader that waits for no lock could take the proof of another result."""
+    def stamps() -> list[tuple[int, int, int] | None]:
+        found: list[tuple[int, int, int] | None] = []
+        for name in names:
+            try:
+                at = (folder / name).stat()
+                found.append((at.st_ino, at.st_mtime_ns, at.st_size))
+            except OSError:
+                found.append(None)
+        return found
+
+    before = stamps()
+    while True:
+        value, after = read(), stamps()
+        if after == before:
+            return value
+        before = after
 
 
 # --- File names --------------------------------------------------------------
@@ -38,6 +51,8 @@ WRAPPER_FILE: Final[str] = "wrapper.json"
 REVIEW_FILE: Final[str] = "review.json"
 CI_FILE: Final[str] = "ci.json"
 MERGE_FILE: Final[str] = "merge.json"
+# A run's result and what judges it, in the order readers unpack them.
+RESULT_FILES: Final[tuple[str, ...]] = (DELEGATION_FILE, WRAPPER_FILE, REVIEW_FILE, CI_FILE, MERGE_FILE)
 # The basename of every append-only event stream: a run's events, the runtime
 # observation journal, an executor-progress binding's events, and a wrapper
 # session's events. One basename, several directories.

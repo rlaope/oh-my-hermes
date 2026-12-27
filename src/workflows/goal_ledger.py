@@ -188,7 +188,7 @@ def _safe_summary(value: str, *, limit: int = 240) -> str:
 
 
 def _kept_summary(key: str, text: str, *, limit: int = 240) -> dict[str, str]:
-    return kept_text(key, _safe_summary(text, limit=len(text)), _safe_summary(text, limit=limit))
+    return kept_text(key, text, _safe_summary(text, limit=limit))
 
 
 def _criteria_objects(criteria: Iterable[str | dict[str, Any]]) -> list[dict[str, Any]]:

@@ -473,10 +473,17 @@ class GoalLedgerTests(unittest.TestCase):
                 {"acceptance_criteria": [{"id": "AC001", "summary": f"{long} within 1 second"}]},
                 {"objective_summary": f"{long} later"},
                 {"source": f"{long} by mail"},
+                {"acceptance_criteria": [f"{long}  within 10 seconds"]},
             ):
                 with self.subTest(other=other), self.assertRaisesRegex(ValueError, "long"):
                     create_goal_ledger(paths, **{**first, **other}, goal_id="long")
                 self.assertEqual(path.read_bytes(), stored)
+
+            tab = {**first, "acceptance_criteria": ["The header is exactly 'a\tb'"]}
+            create_goal_ledger(paths, **tab, goal_id="tab")
+            self.assertEqual(create_goal_ledger(paths, **tab, goal_id="tab")["status"], "active")
+            with self.assertRaisesRegex(ValueError, "tab"):
+                create_goal_ledger(paths, **{**tab, "acceptance_criteria": ["The header is exactly 'a b'"]}, goal_id="tab")
 
             # A goal of an older OMH kept the short text only, so nothing can say that it is the same.
             goal = json.loads(stored)

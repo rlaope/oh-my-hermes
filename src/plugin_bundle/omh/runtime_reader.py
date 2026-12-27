@@ -58,7 +58,6 @@ from .metadata import (
     TOOLS_REQUIRING_ROLE_CATALOG,
 )
 from .run_records import (
-    CI_FILE,
     CODING_DELEGATION_FILE,
     CONTRACT_PROVENANCE_FILE,
     DELEGATION_FILE,
@@ -80,13 +79,11 @@ from .run_records import (
     FANOUT_DISPATCH_SCHEMA_VERSION as _FANOUT_DISPATCH_SCHEMA_VERSION,
     INFLIGHT_MARKER_SCHEMA_VERSION as _INFLIGHT_MARKER_SCHEMA_VERSION,
     LIFECYCLE_PROJECTION_SCHEMA_VERSION,
-    MERGE_FILE,
     OBSERVATION_EVENT_SCHEMA_VERSION,
     RECEIPT_BACKED_RUN_CLAIMS,
-    REVIEW_FILE,
+    RESULT_FILES,
     RUN_FILE,
     TERMINAL_JOURNAL_STATUSES,
-    WRAPPER_FILE,
     read_together,
 )
 from .todo_evidence import valid_evidence
@@ -855,8 +852,8 @@ def _summarize_run(
     coding_reader: Callable[[Path], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     coding = (coding_reader or json_reader)(run_dir / CODING_DELEGATION_FILE)
-    delegation, wrapper, review, ci, merge = read_together(lambda: [
-        json_reader(run_dir / name) for name in (DELEGATION_FILE, WRAPPER_FILE, REVIEW_FILE, CI_FILE, MERGE_FILE)])
+    delegation, wrapper, review, ci, merge = read_together(run_dir, RESULT_FILES, lambda: [
+        json_reader(run_dir / name) for name in RESULT_FILES])
     legacy = {
         "run_id": str(run.get("run_id", run_dir.name)),
         "workflow": str(coding.get("recommended_workflow") or run.get("skill", "unknown")),

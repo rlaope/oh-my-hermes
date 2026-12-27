@@ -331,6 +331,54 @@ class RunGateTests(unittest.TestCase):
                     self.assertEqual(reader(run_id), ["log:2"])
                 self.assertEqual(left, [])
 
+    def test_a_status_takes_the_result_and_its_check_from_one_moment(self) -> None:
+        """Mutations: read the result a second time beside the lifecycle; take two equal reads for one moment."""
+        run_id = self.contract_run()
+        run_dir, receipt = self.paths.runtime_runs_dir / run_id, artifacts.read_handoff_contract_receipt
+        left = [True]
+
+        def replaced_after(path: Path) -> dict | None:
+            found = receipt(path)
+            if left and left.pop():
+                artifacts.write_delegation(run_dir, {"observed": False, "result": "not_observed"})
+                lifecycle.record_codex_result(self.paths, run_id, result="completed", evidence_refs=["log:2"])
+            return found
+
+        with mock.patch.object(artifacts, "read_handoff_contract_receipt", replaced_after):
+            status = summarize_delegated_coding_status(self.paths, run_id)
+        self.assertEqual((status["execution"]["evidence_refs"], status["verification"]["observed"]), (["log:2"], False))
+
+        lifecycle.record_codex_verification(self.paths, run_id, postcondition_exit_statuses={"tests": 0})
+        passed = {path: path.read_bytes() for path in run_dir.glob("*.json")}
+        lifecycle.record_codex_verification(self.paths, run_id, postcondition_exit_statuses={"tests": 1})
+        failed = {path: path.read_bytes() for path in run_dir.glob("*.json")}
+        record, rounds, swap = artifacts.read_runtime_record, [1, 2], [True]
+
+        def put(files: dict[Path, bytes]) -> None:
+            for path, content in files.items():
+                new = path.with_suffix(".new")
+                new.write_bytes(content)
+                new.replace(path)
+
+        def passed_meanwhile(path: Path) -> dict | None:
+            if path.name == "wrapper.json" and rounds and swap:
+                swap.clear()
+                put(passed)
+            return record(path)
+
+        def failed_again(path: Path) -> dict | None:
+            found = receipt(path)
+            if rounds:
+                rounds.pop()
+                put(failed)
+                swap.append(True)
+            return found
+
+        with mock.patch.object(artifacts, "read_runtime_record", passed_meanwhile), \
+                mock.patch.object(artifacts, "read_handoff_contract_receipt", failed_again):
+            self.assertFalse(summarize_delegated_coding_status(self.paths, run_id)["verification"]["observed"])
+        self.assertEqual(rounds, [])
+
     def test_a_verification_given_with_the_completed_answer_counts_in_either_order(self) -> None:
         """Mutations: end it with the first result whatever was said; let a completed answer keep a verification from before."""
         answer, result = ("wrapper", "--completion-status", "completed"), ("delegate", "--requested", "--observed")
