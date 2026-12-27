@@ -4,6 +4,64 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher keeps your answers to a bot's questions as you pick them.** You no longer lose
+  them when you are called away before Submit: they are there again after a reload, and
+  the bot gets them when time runs out. The card shows the time left.
+  - A question whose time ran out names the answers the bot got. "Answer anyway" sends
+    the rest as a message; before, a late Submit looked as if it had worked.
+  - With two pages open, the newest pick counts and shows on both. Text you have not
+    finished typing never goes by itself, and neither does an answer to a question that
+    seems to ask for a password or key.
+  - To skip every question you press "Skip all". While kept answers wait, the message
+    box says that the bot reads a typed message only after the questions.
+  - On a phone you see one question at a time, with Back and Next, and check all answers
+    before Submit.
+- **omher: choose how long a bot waits for your answer.** Settings › Bots › your bot ›
+  Work has "Waiting time for questions": 90 seconds, 5 minutes, 15 minutes or no limit.
+  It is Hermes' own setting, so it counts in every app that uses Hermes, from the bot's
+  next question. For a bot on another computer, set it there.
+- **omher: secure cards for logins, codes, keys and passwords.** When Hermes asks for a
+  site's login, a one-time code, a password manager's master password, a skill's key or
+  the sudo password, a card in the chat takes it. Before, omher could not ask you, so the
+  bot was told no. What you type goes to Hermes once, and omher keeps no copy.
+  - A phone can take a login and a one-time code. The other three are for the computer.
+    A bot on another computer still cannot ask you.
+  - A login card shows the address of the site. A shown password hides again when you
+    leave the field or the window.
+  - A question card that seems to ask for a password or key tells you not to type it there.
+- **omher tells you what is new after an update.** The first start of a new version shows
+  its main changes once. Settings › General › What's new opens the list again. The list
+  comes with the app, so it needs no connection.
+- **omher asks before it changes your Discord bot.** It uploaded the Star Codex emoji and
+  changed the bot's `config.yaml` on its own when the bot connected. Now it does so only
+  when you press Sync now in Settings › Memory, and keeps the file's line endings.
+- **omher keeps your place through a lost connection or a slow bot.**
+  - When Hermes drops part of a running answer, omher reads the chat again. Before, the
+    bot could look busy for ever and later messages did not appear.
+  - After a short break the side panel's tabs load again by themselves, and a bot is
+    selected even when the first try to list the bots failed.
+  - A Stop that failed now says so in the main chat.
+  - One bot that does not answer no longer keeps omher from saving your drafts and open
+    chats for the next start.
+  - The message box keeps the keyboard while Hermes is away, and takes text again when
+    the link is back.
+- **omher terminals wait for an external drive.** If the drive of a terminal's folder is
+  not there at launch, omher keeps the folder and says so. Connect the drive and press
+  Resume, or Enter in the bottom terminal. Before, the terminal opened in your home
+  folder and forgot the old one.
+- **omher: threads start in the right project.** Connected to a server, New thread in a
+  Hermes project starts there. When a bot splits your request into threads, a part that
+  names a project opens in it.
+- **More fixes in omher.**
+  - Download on a file in a Room works in the macOS app; it opens the Save dialog.
+  - An answer that arrives while Settings, Tasks or another page covers the chat now
+    counts as unread.
+  - The Diff tab counts changed lines that start with `++` or `--`.
+  - On Windows, omher finds coding agents that npm installed as `.cmd` files.
+  - Worktrees are checked and removed in the repository they belong to.
+  - The folder of a thread on another computer is no longer used as a folder on this one.
+  - omher gives its bridge the start token through a pipe, so it no longer stands in the
+    list of running programs or in the bridge's environment.
 - **A paired run no longer loses a cell to its own git calls.** The two arms added and
   removed their worktrees at the same moment, and now and then git refused one: the cell
   crashed, or its worktree stayed behind. These git calls now take turns.
