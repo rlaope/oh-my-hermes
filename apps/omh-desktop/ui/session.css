@@ -619,50 +619,62 @@ button small.modeltype {
   margin: 6px 4px 10px;
 }
 
-/* A fixed grouping switch keeps either inventory within a single scroll area. */
 nav .groupTools {
-  margin: 17px 2px 4px;
-  gap: 6px;
+  margin: 19px 0 1px;
+  position: relative;
   flex: none;
 }
-.groupSwitch {
-  flex: 1;
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 10px;
-  background: #0e0f13;
-  border: 1px solid #26272e;
-}
-.groupSwitch button {
-  padding: 4px 5px;
-  gap: 6px;
-  flex: 1;
-  font-size: 12px;
-  font-weight: 530;
+.groupTools > button {
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-weight: 560;
   color: var(--dim);
-  border-radius: 6px;
 }
-.groupSwitch [aria-pressed="true"] {
+.groupTools > button:hover,
+.groupTools > button[aria-expanded="true"] {
+  background: #ffffff08;
   color: var(--ink);
-  background: #2b2c35;
-  box-shadow:
-    inset 0 1px #ffffff09,
-    0 1px 4px #0003;
 }
-.groupSwitch [aria-pressed="true"] svg {
-  color: #ef9cca;
+.groupTools > button svg.i {
+  width: 16px;
+  height: 16px;
 }
-.groupTools svg.i,
+nav .groupOptions {
+  top: calc(100% + 3px);
+  left: auto;
+  right: 2px;
+  bottom: auto;
+  width: min(220px, 100%);
+  padding: 5px;
+  border-radius: 10px;
+  border-color: #363842;
+  box-shadow: 0 8px 24px #0005;
+}
+nav .groupOptions .caption {
+  margin: 5px 10px;
+  font-weight: 500;
+  font-size: 11.5px;
+}
+nav .groupOptions .wide {
+  height: 32px;
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.groupOptions .wide .i:not(.pink) {
+  color: var(--dim);
+}
+.groupOptions hr {
+  border: 0;
+  height: 1px;
+  background: var(--line);
+}
 .groupRow svg.i {
   width: 14px;
   height: 14px;
 }
-.groupTools > .icon {
-  padding: 7px;
-}
 nav .groupRow {
-  margin: 10px 1px 2px;
+  margin: 5px 1px 2px;
   gap: 2px;
 }
 .groupHead {

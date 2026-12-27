@@ -4,121 +4,160 @@ import { body } from "../ui/views.js"
 import { conversation } from "../ui/state.js"
 import { attachSnow, snowSpark, sendWave } from "../ui/snow.js"
 
-test("snow follows the message box in fresh and resumed chats and the preference is reversible", () => {
+test("fresh and resumed composers honor the particle setting", () => {
   const s = { connected: true, c: conversation(), profile: "personal", open: [], sessions: [] }
   assert.match(body(s), /class="snowfall" aria-hidden="true"/)
   s.c = conversation({ session_id: "x", history: [{ role: "user", content: "test" }] })
   assert.match(body(s), /class="snowfall"/)
   s.snow = false
-  assert.doesNotMatch(body(s), /class="snowfall"|composer winter/)
+  assert.doesNotMatch(body(s), /class="snowfall"/)
+  s.snow = true
+  assert.match(body(s), /class="snowfall"/)
 })
 
-test("the OMH composer preserves frost, reuses its sprite cache and animates only the top strip", (t) => {
-  const surfaces = [],
-    timers = new Map()
-  let timerId = 0
-  let time = 0
-  t.mock.method(performance, "now", () => time)
-  const surface = () => {
-    const clears = [],
-      images = [],
-      colors = [],
-      lines = []
-    const gradient = () => ({
-      addColorStop(_offset, color) {
-        colors.push(color)
-      },
-    })
-    const ctx = new Proxy(
-      {
-        createRadialGradient: gradient,
-        createLinearGradient: gradient,
-        clearRect(...args) {
-          clears.push(args)
-        },
-        drawImage(...args) {
-          images.push(args)
-        },
-        lineTo(...args) {
-          lines.push(args)
-        },
-      },
-      { get: (obj, key) => obj[key] ?? (() => {}) },
-    )
-    return { width: 0, height: 0, clears, images, colors, lines, getContext: () => ctx }
-  }
+function fixture(t) {
+  const frames = new Map()
+  const dots = []
   const motion = Object.assign(new EventTarget(), { matches: false })
-  const canvas = { ...surface(), clientWidth: 960, clientHeight: 120, parentElement: { clientHeight: 105 } }
+  let now = 0
+  let next = 0
+  let report
+  let focused = true
+  t.mock.method(performance, "now", () => now)
+  const ctx = {
+    setTransform() {},
+    clearRect(...rect) {
+      assert.deepEqual(rect, [0, 34, 960, 32])
+      dots.length = 0
+    },
+    beginPath() {},
+    arc(x, y, radius) {
+      dots.push({ x, y, radius, opacity: this.globalAlpha })
+    },
+    fill() {},
+  }
+  const canvas = { width: 0, height: 0, clientWidth: 960, clientHeight: 120, getContext: () => ctx }
   let slot = canvas
+  globalThis.window = Object.assign(new EventTarget(), { devicePixelRatio: 3 })
   globalThis.document = Object.assign(new EventTarget(), {
     hidden: false,
-    hasFocus: () => true,
+    hasFocus: () => focused,
     querySelector: () => slot,
-    createElement() {
-      const s = surface()
-      surfaces.push(s)
-      return s
-    },
   })
-  globalThis.window = Object.assign(new EventTarget(), { devicePixelRatio: 2 })
   globalThis.matchMedia = () => motion
-  t.mock.method(globalThis, "setTimeout", (fn) => {
-    timers.set(++timerId, fn)
-    return timerId
-  })
-  t.mock.method(globalThis, "clearTimeout", (id) => timers.delete(id))
-  const tick = () => {
-    assert.equal(timers.size, 1)
-    const [id, fn] = [...timers][0]
-    timers.delete(id)
-    time += 34
-    fn()
+  globalThis.IntersectionObserver = class {
+    constructor(fn) {
+      report = (isIntersecting) => fn([{ isIntersecting }])
+    }
+    observe(el) {
+      assert.equal(el, canvas)
+    }
+    disconnect() {
+      report = null
+    }
   }
-  attachSnow()
-  const cache = surfaces[0]
-  assert.deepEqual([canvas.width, canvas.height, cache.width, cache.height], [1920, 240, 1920, 148])
-  assert.equal(surfaces.length, 5)
-  assert.equal(cache.images.length, 1)
-  assert.ok(canvas.colors.some((c) => c.startsWith("rgba(196,50,128,")))
-  assert.ok(canvas.lines.length > 100)
-  canvas.clears.length = 0
-  const initialGradients = canvas.colors.length
-  tick()
-  assert.equal(canvas.colors.length, initialGradients)
-  slot = {
-    replaceWith(el) {
-      slot = el
+  globalThis.requestAnimationFrame = (callback) => {
+    frames.set(++next, callback)
+    return next
+  }
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id)
+  function detach() {
+    slot = null
+    attachSnow()
+    assert.equal(report, null)
+    assert.equal(frames.size, 0)
+  }
+  t.after(detach)
+  attachSnow(true, true)
+  report(true)
+  return {
+    frames,
+    dots,
+    canvas,
+    motion,
+    detach,
+    visible: (value) => report(value),
+    focus(value) {
+      focused = value
+      window.dispatchEvent(new Event(value ? "focus" : "blur"))
+    },
+    render() {
+      slot = { replaceWith: (node) => (slot = node) }
+      attachSnow(true, true)
+      assert.equal(slot, canvas)
+    },
+    advance(ms) {
+      assert.equal(frames.size, 1)
+      const [id, fn] = [...frames][0]
+      frames.delete(id)
+      now += ms
+      fn(now)
     },
   }
-  attachSnow(false, true)
-  assert.equal(slot, canvas)
-  snowSpark({ value: "안녕하세요", selectionStart: 5 })
-  tick()
-  assert.ok(canvas.colors.length > initialGradients)
-  const typing = canvas.colors.length
-  sendWave()
-  tick()
-  assert.ok(canvas.colors.length > typing)
-  assert.equal(cache.images.length, 1)
-  for (const clear of canvas.clears) assert.deepEqual(clear, [0, 0, 1920, 148])
-  window.dispatchEvent(new Event("blur"))
-  assert.equal(timers.size, 0)
-  assert.equal(canvas.width, 1920)
-  assert.equal(cache.width, 0)
-  window.dispatchEvent(new Event("focus"))
-  assert.equal(timers.size, 1)
-  document.hidden = true
-  document.dispatchEvent(new Event("visibilitychange"))
-  assert.equal(timers.size, 0)
+}
+
+const field = { value: "안녕하세요", selectionStart: 5 }
+
+test("input and send briefly draw only small dots above the rim, with no idle frames", (t) => {
+  const { frames, dots, canvas, advance, render } = fixture(t)
+  render()
+  assert.equal(frames.size, 0)
   assert.equal(canvas.width, 0)
-  document.hidden = false
-  motion.matches = true
-  motion.dispatchEvent(new Event("change"))
-  assert.equal(timers.size, 0)
-  motion.matches = false
-  motion.dispatchEvent(new Event("change"))
-  assert.equal(timers.size, 1)
-  slot = null
-  attachSnow()
-  assert.equal(timers.size, 0)
+  snowSpark(field)
+  advance(16)
+  assert.deepEqual([canvas.width, canvas.height], [1920, 240])
+  assert.equal(dots.length, 2)
+  const first = dots[0]
+  render()
+  advance(110)
+  assert.ok(dots[0].y < first.y)
+  assert.ok(dots[0].opacity < first.opacity)
+  advance(400)
+  assert.equal(frames.size, 0)
+  assert.equal(canvas.width, 0)
+  sendWave()
+  advance(190)
+  assert.equal(dots.length, 8)
+  assert.ok(dots.every((p) => p.y > 34 && p.y < 66 && p.radius <= 1.2 && p.opacity < 0.8))
+  advance(300)
+  assert.equal(frames.size, 0)
+  assert.equal(canvas.width, 0)
+})
+
+test("rapid typing shares a single bounded burst and detaching cancels it", (t) => {
+  const { frames, dots, advance, detach } = fixture(t)
+  for (let i = 0; i < 60; i++) snowSpark(field)
+  sendWave()
+  advance(16)
+  assert.equal(dots.length, 16)
+  detach()
+  sendWave()
+  assert.equal(frames.size, 0)
+})
+
+test("offscreen, hidden, unfocused and reduced-motion states stop particles without replaying", (t) => {
+  const { frames, canvas, motion, visible, focus, advance } = fixture(t)
+  for (const suspend of [
+    (value) => visible(!value),
+    (value) => focus(!value),
+    (value) => {
+      document.hidden = value
+      document.dispatchEvent(new Event("visibilitychange"))
+    },
+    (value) => {
+      motion.matches = value
+      motion.dispatchEvent(new Event("change"))
+    },
+  ]) {
+    snowSpark(field)
+    advance(16)
+    suspend(true)
+    assert.equal(canvas.width, 0)
+    assert.equal(frames.size, 0)
+    snowSpark(field)
+    sendWave()
+    suspend(false)
+    assert.equal(canvas.width, 0)
+    assert.equal(frames.size, 0)
+  }
 })

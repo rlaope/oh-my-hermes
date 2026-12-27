@@ -132,22 +132,36 @@ function groupView(s, { key, label, rows }) {
   )
 }
 
-function switcher(s) {
+function groupingControl(s) {
+  const open = s.menu === "grouping"
+  const current = s.groupBy === "projects" ? "Project" : "Status"
   const choice = (mode, symbol, label) =>
     '<button type="button" data-action="groupBy:' +
     mode +
     '" aria-pressed="' +
-    ((s.groupBy || "status") === mode) +
-    '">' +
+    (current === label) +
+    '" class="wide">' +
     icon(symbol) +
     label +
+    (current === label ? icon("tick", "end pink") : "") +
     "</button>"
   return (
-    '<div class="row groupTools"><div class="groupSwitch" role="group" aria-label="Group conversations by">' +
-    choice("status", "switch", "Status") +
-    choice("projects", "folder", "Projects") +
-    "</div>" +
-    ic("refresh", "refresh", "Refresh sessions") +
+    '<div class="groupTools"><button type="button" data-action="grouping" aria-expanded="' +
+    open +
+    '" aria-label="Conversations, grouped by ' +
+    current.toLowerCase() +
+    '" title="Group conversations by status or project">Conversations' +
+    icon("switch", "end") +
+    "</button>" +
+    (open
+      ? '<div class="pop groupOptions" role="group" aria-label="Group conversations by">' +
+        '<div class="caption">Group by</div>' +
+        choice("status", "clock", "Status") +
+        choice("projects", "folder", "Project") +
+        "<hr>" +
+        btn("refresh", icon("refresh") + "Refresh conversations", "wide") +
+        "</div>"
+      : "") +
     "</div>"
   )
 }
@@ -174,7 +188,7 @@ function draw(s) {
         ),
       )
       .join("") +
-    switcher(s) +
+    groupingControl(s) +
     '<div class="scroll">' +
     sessionGroups(s)
       .map((group) => groupView(s, group))
@@ -213,6 +227,7 @@ export function sidebar(s) {
     s.inbox,
     s.inbox?.revision,
     s.groupBy,
+    s.menu === "grouping",
     s.folded,
     s.c,
     s.c.id,

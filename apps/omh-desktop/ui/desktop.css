@@ -421,7 +421,6 @@ main {
   width: 7px;
   height: 19px;
   background: currentColor;
-  box-shadow: 0 0 15px #df8cff99;
   border-radius: 40%;
   animation: blink 6s infinite;
 }

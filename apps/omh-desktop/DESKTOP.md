@@ -31,8 +31,9 @@ eight recent folder paths per profile and never automatically selects one for a 
 
 ## Organize conversations
 
-Use **Status** or **Projects** in the sidebar. The app remembers this choice per profile.
-Status orders the groups by **Needs you**, **Working**, **Unread** and **Idle**. Projects
+Open **Conversations** in the sidebar to group by **Status** or **Project**. The app remembers
+this choice per profile. The same menu lets you refresh the list.
+Status orders the groups by **Needs you**, **Working**, **Unread** and **Idle**. Project
 groups conversations by their recorded working directory. Equal folder names include
 enough parent directories to tell them apart. **No project** collects chats created in
 the app's separate directories. **Unknown folder** is for older or incomplete records
@@ -51,9 +52,9 @@ Hermes** for live work. No prompts are queued offline or replayed after an ambig
 
 ## Appearance
 
-Select the gear next to the active profile to toggle **Snow effects** on the composer.
-The desktop ports the OMH palette, frost, typing ripples and send wave from omher's
-ComposerAura. Flakes pause outside the active window. Reduced motion disables the effect.
+Select the gear next to the active profile to toggle **Typing particles**. Small dots
+appear briefly above the composer as you type or send a message. The effect stays
+idle between inputs and respects reduced motion.
 The app icon joins the wordmark’s three-feather wings to a geometric H and uses its violet,
 pink and rose gradient on the desktop’s charcoal background. Regenerate the tracked icon sizes
 from `icon.svg` with `pnpm tauri icon icon.svg --output <temporary-directory>`, then

@@ -78,10 +78,12 @@ function modal(title, content, options = {}) {
   return s.modal
 }
 function close() {
+  const groupingOpen = s.menu === "grouping"
   s.menu = ""
   s.modal = null
   render()
-  $("#draft")?.focus()
+  if (groupingOpen) $('[data-action="grouping"]')?.focus({ preventScroll: true })
+  else $("#draft")?.focus()
 }
 function confirmAction(title, text, accept, fn) {
   modal(
@@ -941,7 +943,7 @@ async function act(element) {
   }
   if (s.busy || loading) return
   if (m && key !== "file") s.modal = null
-  if (!["models", "add", "project"].includes(key)) s.menu = ""
+  if (!["models", "add", "project", "grouping"].includes(key)) s.menu = ""
   switch (key) {
     case "retry":
       return discover()
@@ -993,7 +995,7 @@ async function act(element) {
         "Settings",
         btn(
           "toggleSnow",
-          icon("spark") + 'Snow effects<span class="end pink">' + (s.snow ? "On" : "Off") + "</span>",
+          icon("spark") + 'Typing particles<span class="end pink">' + (s.snow ? "On" : "Off") + "</span>",
           "wide soft",
         ) +
           caption("Connection") +
@@ -1007,13 +1009,19 @@ async function act(element) {
             features: s.connection.capabilities,
           }),
       )
+    case "grouping":
+      if (s.menu === "grouping") return close()
+      s.menu = "grouping"
+      render()
+      $('.groupOptions [aria-pressed="true"]')?.focus({ preventScroll: true })
+      return
     case "groupBy": {
-      if (idx === s.groupBy) break
+      const changed = idx !== s.groupBy
       s.groupBy = grouping(s.profileKey, idx)
       render()
       const scroll = $("nav .scroll")
-      if (scroll) scroll.scrollTop = 0
-      $('nav [aria-pressed="true"]')?.focus({ preventScroll: true })
+      if (changed && scroll) scroll.scrollTop = 0
+      $('[data-action="grouping"]')?.focus({ preventScroll: true })
       return
     }
     case "fold": {
@@ -1061,7 +1069,9 @@ async function act(element) {
       break
     }
     case "refresh":
-      return refresh()
+      await refresh()
+      $('[data-action="grouping"]')?.focus({ preventScroll: true })
+      return
     case "older":
       return refresh(true)
     case "search":
@@ -1320,6 +1330,22 @@ document.addEventListener("keydown", (e) => {
     return
   }
   if (!s.connected || s.busy) return
+  if (s.menu === "grouping" && e.target instanceof HTMLButtonElement && e.target.closest(".groupOptions")) {
+    const options = Array.from(document.querySelectorAll(".groupOptions button")).filter(
+      (el) => el instanceof HTMLButtonElement,
+    )
+    const index = options.indexOf(e.target)
+    if (key === "arrowdown" || key === "arrowup") {
+      e.preventDefault()
+      options[(index + (key === "arrowdown" ? 1 : -1) + options.length) % options.length]?.focus()
+      return
+    }
+    if (key === "tab" && index === (e.shiftKey ? 0 : options.length - 1)) {
+      e.preventDefault()
+      close()
+      return
+    }
+  }
   if (command && key === "enter" && e.target instanceof HTMLElement && e.target.closest(".interview")) {
     e.preventDefault()
     if (!e.repeat) action(() => decide(s.c, undefined, e.target))

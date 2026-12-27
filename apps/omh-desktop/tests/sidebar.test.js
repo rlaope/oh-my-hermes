@@ -38,7 +38,16 @@ test("same-named folders get unique suffixes and projectless sessions share a se
   const html = sidebar(s)
   assert.doesNotMatch(html, /Workspaces|chat-a|data-action="newHere:5"/)
   assert.match(html, /data-action="newHere:3"/)
-  assert.match(html, /data-action="groupBy:projects" aria-pressed="true"/)
+  assert.match(html, /data-action="grouping" aria-expanded="false"/)
+  assert.doesNotMatch(html, /groupBy:|groupSwitch/)
+  s.menu = "grouping"
+  const expanded = sidebar(s)
+  assert.match(expanded, /data-action="grouping" aria-expanded="true"/)
+  assert.match(expanded, /data-action="groupBy:projects" aria-pressed="true"/)
+  assert.match(expanded, /data-action="groupBy:status" aria-pressed="false"/)
+  assert.match(expanded, /data-action="refresh"/)
+  s.menu = ""
+  assert.equal(sidebar(s), html)
   s.offline = true
   assert.doesNotMatch(sidebar(s), /newHere/)
 })

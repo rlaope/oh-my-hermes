@@ -91,13 +91,13 @@ function aura() {
   let g = cv.getContext("2d"),
     seed = 62
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  let pts = Array.from({ length: 1710 }, (_, j) => [
+  let pts = Array.from({ length: 1040 }, (_, j) => [
     rnd() * 2 - 1,
     rnd(),
     rnd() * Math.PI * 2,
     rnd(),
     rnd(),
-    j % 5,
+    j % 4,
   ])
   let last = -100,
     reduce = matchMedia("(prefers-reduced-motion:reduce)").matches
@@ -108,11 +108,6 @@ function aura() {
     t /= 1350
     g.setTransform(2, 0, 0, 2, 820, 210)
     g.clearRect(-410, -105, 820, 210)
-    let gr = g.createRadialGradient(0, 0, 7, 0, 0, 100)
-    gr.addColorStop(0, "#c165ff24")
-    gr.addColorStop(1, "#9b38f000")
-    g.fillStyle = gr
-    g.fillRect(-100, -100, 200, 200)
     for (const [u, v, p, a, b, k] of pts) {
       let x, y, o, size
       if (k < 3) {
@@ -124,12 +119,6 @@ function aura() {
           Math.sin(p + t) * 4
         o = (1 - z * z) * Math.min(1, z * 7) * (0.08 + 0.52 * b) * (0.56 + 0.4 * Math.cos(t * 0.9 + p))
         size = 0.72 + 1.1 * v
-      } else if (k === 3) {
-        let r = (31 + v * 24 + 8 * Math.cos(3 * p + t)) * (1 + 0.06 * Math.cos(t * 2))
-        x = Math.cos(p + 0.09 * t) * r
-        y = Math.sin(p + 0.09 * t) * r * 0.95 - 1.3
-        o = (0.25 + b * 0.56) * (0.76 + 0.23 * Math.sin(t * 1.8 + p * 7))
-        size = 0.8 + 1.25 * a
       } else {
         x = u * 350 + Math.sin(p + t) * 5
         y = (v - 0.5) * 182 + 5 * Math.sin(p + t * 0.6)
@@ -138,7 +127,7 @@ function aura() {
       }
       g.globalAlpha = o
       g.fillStyle = b > 0.84 ? "#ffe2f3" : x > 0 ? "#fa86c5" : "#c392ff"
-      if (k === 4 && a > 0.73) {
+      if (k === 3 && a > 0.73) {
         g.font = "10px monospace"
         g.fillText("·+*:⠄⠂"[Math.floor(6 * b)], x, y)
       } else {
