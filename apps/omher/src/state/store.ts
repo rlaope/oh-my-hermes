@@ -4998,12 +4998,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** Per chat: the re-read in flight (one at a time; a second ask joins it) and the number of the newest one started. */
   const reading = new Map<string, { job: Promise<void>; n: number; retire: () => void }>();
   const newestRead = new Map<string, number>();
+  const rereadPending = new Set<string>();
   const chatEpochs = new Map<string, symbol>();
   const peeking = new Map<string, symbol>();
   const invalidateChat = (bot: string, offline: boolean) => {
     chatEpochs.set(bot, Symbol());
     peeking.delete(bot);
     newestRead.delete(bot);
+    rereadPending.delete(bot);
+    herResyncPending.delete(bot);
+    for (const k of [...threadResyncPending]) {
+      if (k.startsWith(`fold:${bot}:`)) threadResyncPending.delete(k);
+    }
     const pending = reading.get(bot);
     if (!pending) return false;
     reading.delete(bot);
@@ -5044,7 +5050,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       work.then(resolve, reject);
     }).finally(() => {
       clearTimeout(timer);
-      if (reading.get(key)?.n === n) reading.delete(key);
+      if (reading.get(key)?.n === n) {
+        reading.delete(key);
+        if (rereadPending.delete(key) && state.chats[key]?.loaded) {
+          void readChat(key).catch(() => {});
+        }
+      }
     });
     reading.set(key, { job, n, retire });
     return job;
@@ -5414,6 +5425,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
 
   /** Per bot: an in-flight `her.open` request so concurrent callers share one open instead of racing. */
   const herOpens = new Map<string, Promise<string | null>>();
+  const herResyncPending = new Set<string>();
   const herRoute = (bot: string, session: string) => {
     const key = folderKey(bot, session);
     setChatRoute(key, {
@@ -5498,6 +5510,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** A thread's open (thread.open) in flight, per chat key: a click while the automatic open runs waits for it,
    *  never a second open (two session.resume of one thread at once). */
   const threadOpens = new Map<string, Promise<void>>();
+  const threadResyncPending = new Set<string>();
   /** Per thread chat: the number of the open whose answer still counts (a given-up open's late answer is dropped). */
   const threadOpenGen = new Map<string, number>();
   let threadOpenSeq = 0;
@@ -5523,7 +5536,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         loadThread(bot, thread, current).then(resolve, resolve);
       }).finally(() => {
         clearTimeout(timer);
-        if (threadOpens.get(key) === job) threadOpens.delete(key);
+        if (threadOpens.get(key) === job) {
+          threadOpens.delete(key);
+          if (threadResyncPending.delete(key) && state.chats[key]?.loaded) {
+            void openOnce(bot, thread).catch(() => {});
+          }
+        }
       });
       run = job;
       threadOpens.set(key, run);
@@ -5780,6 +5798,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (status !== "open") {
           modelWrites.clear();
           elsewhereReads.clear();
+          rereadPending.clear();
+          threadResyncPending.clear();
+          herResyncPending.clear();
           for (const bot of new Set([...reading.keys(), ...peeking.keys(), ...Object.keys(state.chats)])) {
             if (!bot.startsWith("fold:")) invalidateChat(bot, true);
           }
@@ -5807,11 +5828,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         if (ev.event === "chat.resync") {
           if (!ev.session) {
-            if (state.chats[ev.bot]?.loaded) void readChat(ev.bot).catch(() => {});
+            if (state.chats[ev.bot]?.loaded) {
+              if (reading.has(ev.bot)) rereadPending.add(ev.bot);
+              else void readChat(ev.bot).catch(() => {});
+            }
           } else if (state.herSession[ev.bot] === ev.session) {
-            if (state.chats[folderKey(ev.bot, ev.session)]?.loaded) void actions.openHer(ev.bot).catch(() => {});
+            if (state.chats[folderKey(ev.bot, ev.session)]?.loaded) {
+              if (herOpens.has(ev.bot)) herResyncPending.add(ev.bot);
+              else void actions.openHer(ev.bot).catch(() => {});
+            }
           } else if (state.threads[ev.bot]?.some((r) => r.thread === ev.session)) {
-            if (state.chats[threadKey(ev.bot, ev.session)]?.loaded) void openOnce(ev.bot, ev.session).catch(() => {});
+            const key = threadKey(ev.bot, ev.session);
+            if (state.chats[key]?.loaded) {
+              if (threadOpens.has(key)) threadResyncPending.add(key);
+              else void openOnce(ev.bot, ev.session).catch(() => {});
+            }
           }
         }
         if (ev.event === "chat.reset") {
@@ -6785,7 +6816,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           return null;
         }
       })().finally(() => {
-        if (herOpens.get(bot) === job) herOpens.delete(bot);
+        if (herOpens.get(bot) === job) {
+          herOpens.delete(bot);
+          if (herResyncPending.delete(bot)) {
+            const ses = state.herSession[bot];
+            if (ses && state.chats[folderKey(bot, ses)]?.loaded) void actions.openHer(bot).catch(() => {});
+          }
+        }
       });
       herOpens.set(bot, job);
       return job;

@@ -21372,9 +21372,14 @@ class Bridge:
             if chat is not None:
                 chat.revision_known = True
         if typ == "message.start":
-            t.gap_cut = False
             # Hermes sends a turn's start again on a reconnect or a second socket: what it says is said once
             aid = _event_admission(params, p)
+            duplicate_start = t.in_turn and (
+                (t.resume_admission and aid == t.resume_admission)
+                or (isinstance(aid, str) and aid in t.woken)
+            )
+            if not duplicate_start:
+                t.gap_cut = False
             if t.resume_admission and aid and aid != t.resume_admission:
                 t.resume_admission = None
                 t.prompt_replay.clear()
@@ -21607,6 +21612,9 @@ class Bridge:
                 t.last_answer_id = str(mid)
                 await out("message", id=str(mid), text=text, **({"watch": watch} if watch else {}),
                           **({"settles_progress": True} if settles_progress else {}))
+            final_id = turn.get("final_assistant_row_id")
+            if status not in ("interrupted", "error") and not quiet and type(final_id) is int and final_id > 0:
+                t.last_answer_id = str(final_id)
             if status == "interrupted":
                 await self._end_turn(conn, "interrupted", chat=chat)
             elif status == "error":
@@ -21621,7 +21629,7 @@ class Bridge:
                 finally:
                     await self._end_turn(conn, "done", chat=chat, quiet=quiet, suggestion=suggestion,
                                          answer_id=turn.get("final_assistant_row_id"))
-            if was_gap_cut and raw is None and status not in ("interrupted", "error"):
+            if was_gap_cut:
                 await out("chat.resync")
         elif typ == "error":
             if t.in_turn:
@@ -21698,7 +21706,7 @@ class Bridge:
         if not stored or not conn.connected:
             return
         dropped, client = conn.dropped, conn.client
-        was_in_turn, prev_answer_id = t.in_turn, t.last_answer_id
+        was_in_turn, prev_answer_id, reset_target = t.in_turn, t.last_answer_id, t.last_reset_target
 
         async def out(event, **fields):
             await self._chat_emit(conn, chat, event, **fields)
@@ -21710,15 +21718,22 @@ class Bridge:
                 return
             if chat is not None and conn.folders.get(chat.id) is not chat:
                 return
+            if t.last_reset_target != reset_target:
+                return
             log.warning("session.replay_gap reattach failed bot=%s session=%s: %s", conn.name, stored, exc)
             await self._expire_stale_asks(conn, chat, keep_prompts=frozenset(), keep_batches=frozenset(), keep_secure=frozenset())
             if t.in_turn:
+                if t.steered:
+                    t.steered = False
+                    await out("steer.leftover", unknown=True)
                 await self._end_turn(conn, "interrupted", "lost live event stream", chat=chat)
             return
 
         if conn.dropped is not dropped or dropped.is_set() or conn.client is not client:
             return
         if chat is not None and conn.folders.get(chat.id) is not chat:
+            return
+        if t.last_reset_target != reset_target:
             return
 
         info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
@@ -21789,6 +21804,9 @@ class Bridge:
             last_id = str(last["id"]) if last is not None and last.get("id") is not None else ""
             has_new_answer = bool(last is not None and last_id and last_id != (prev_answer_id or ""))
             if was_in_turn:
+                if t.steered:
+                    t.steered = False
+                    await out("steer.leftover", unknown=True)
                 if has_new_answer and last is not None:
                     if chat is not None:
                         chat.last = (str(last["text"]).strip().splitlines() or [""])[-1]
@@ -21796,6 +21814,8 @@ class Bridge:
                     await out("message", id=last_id, text=last["text"], **({"watch": last["watch"]} if last.get("watch") else {}))
                     await self._end_turn(conn, "done", chat=chat, answer_id=int(last_id) if last_id.isdigit() else None)
                 else:
+                    if chat is not None:
+                        chat.last = ""
                     await self._end_turn(conn, "interrupted", chat=chat)
             else:
                 if has_new_answer and last is not None and prev_answer_id is not None:
@@ -21810,7 +21830,7 @@ class Bridge:
                     await out("chat.bg", bg_waiting=bg_res)
                     if bg_res > 0:
                         self._ensure_bg_watch(conn)
-            t.last_answer_id = last_id
+            t.last_answer_id = _latest_answer_id(msgs)
             replay = self._resume_prompts(conn, snap, chat)
             if replay is not None:
                 await replay()
@@ -22804,7 +22824,7 @@ class Bridge:
         t.batches.clear()
         t.lost_turns.clear()
         t.queued_seen.clear()
-        t.last_answer_id = None
+        t.last_answer_id = ""
         t.gap_cut = False
         t.pending_inputs.clear()
         t.acked.clear()
@@ -23958,6 +23978,7 @@ class Bridge:
             fid = "f" + uuid.uuid4().hex[:10]
             chat = FolderChat(fid, cwd, str(snap["session_id"]), str(snap.get("stored_session_id") or snap["session_id"]),
                               str(snap.get("subscription_id") or ""))
+            chat.last_answer_id = ""
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
             chat.cli_turns = _cli_viewer(snap)
@@ -24294,6 +24315,7 @@ class Bridge:
             known = thread_name((conn.threads.get(stored) or {}).get("title") or "")
             chat = FolderChat(stored, str(info.get("cwd") or cwd or ""), str(snap["session_id"]), stored,
                               str(snap.get("subscription_id") or ""), kind="thread", title=known)
+            chat.last_answer_id = ""
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
             chat.cli_turns = _cli_viewer(snap)

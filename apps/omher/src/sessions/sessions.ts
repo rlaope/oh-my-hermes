@@ -1125,9 +1125,17 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   });
 
   // A Hermes folder chat re-reads its transcript after the bridge recovers from a replay gap.
+  const folderResyncing = new Set<string>();
+  const folderResyncAgain = new Set<string>();
   const resyncFolder = async (id: string, proc: ChatProc) => {
+    if (folderResyncing.has(id)) {
+      folderResyncAgain.add(id);
+      return;
+    }
     const r = rec(id);
     if (!r || !proc.bot || !r.agentSession || proc.stopping || remoteOnly()) return;
+    folderResyncing.add(id);
+    const since = Date.now();
     try {
       const res = await store().actions.folderResume(proc.bot, r.cwd, r.agentSession);
       if (procs.get(id) !== proc || proc.stopping) return;
@@ -1145,9 +1153,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         bot: key,
         res: { session_id: key, messages: res.messages ?? [], running: !!res.running, lost: res.lost ?? [], model: res.model, provider: res.provider, reasoning: res.reasoning },
         now: Date.now(),
+        since,
       });
     } catch {
       /* the bridge already ended the turn and expired asks if reattach failed */
+    } finally {
+      folderResyncing.delete(id);
+      if (folderResyncAgain.delete(id) && procs.get(id) === proc && !proc.stopping) {
+        void resyncFolder(id, proc);
+      }
     }
   };
   onBridgeEvent((ev) => {

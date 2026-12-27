@@ -128,3 +128,75 @@ it("reloads a loaded thread and oh-my-her chat on scoped chat.resync", async () 
   expect(f.calls).toContain("her.open:kami:");
   expect(texts(f, folderKey("kami", "her-1"))).toEqual(["her hi", "her hello", "her recovered"]);
 });
+
+it("schedules a follow-up reload when a second chat.resync arrives while a reload is in flight", async () => {
+  let event!: (e: BridgeEvent) => void;
+  let openCount = 0;
+  let releaseFirst!: () => void;
+  const firstPending = new Promise<void>((r) => {
+    releaseFirst = r;
+  });
+  let firstStarted!: () => void;
+  const sawFirst = new Promise<void>((r) => {
+    firstStarted = r;
+  });
+  const bridge: BridgeLike = {
+    connect: async () => {},
+    onAny: (h) => {
+      event = h;
+      return () => {};
+    },
+    onStatus: () => () => {},
+    request: (async (op: string, params: Record<string, unknown>) => {
+      if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
+      if (op === "bots.list") {
+        return {
+          bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }],
+        };
+      }
+      if (op === "chat.open" && params.bot === "kami") {
+        openCount += 1;
+        if (openCount === 1) {
+          return { session_id: "s-kami", messages: [{ id: "m1", role: "user", text: "hi", ts: 100 }], running: false, model: "m", provider: "p", reasoning: "high" };
+        }
+        if (openCount === 2) {
+          firstStarted();
+          await firstPending;
+          return { session_id: "s-kami", messages: [{ id: "m1", role: "user", text: "hi", ts: 100 }], running: true, model: "m", provider: "p", reasoning: "high" };
+        }
+        return {
+          session_id: "s-kami",
+          messages: [
+            { id: "m1", role: "user", text: "hi", ts: 100 },
+            { id: "m2", role: "assistant", text: "final after second resync", ts: 105 },
+          ],
+          running: false,
+          model: "m",
+          provider: "p",
+          reasoning: "high",
+        };
+      }
+      if (op === "thread.list") return { threads: [] };
+      if (op === "elsewhere.list") return { sessions: [] };
+      if (op === "routines.list") return { routines: [] };
+      if (op === "automations.list") return { automations: [] };
+      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "high" }, reasoning_levels: [] };
+      return {};
+    }) as BridgeLike["request"],
+  };
+
+  const store = createStore(bridge);
+  await store.actions.init();
+  await settle();
+  expect(openCount).toBe(1);
+
+  event({ event: "chat.resync", bot: "kami" });
+  await sawFirst;
+  event({ event: "chat.resync", bot: "kami" });
+  releaseFirst();
+  await settle();
+
+  expect(openCount).toBe(3);
+  const items = selectTimeline(store.getState(), "kami").flatMap((i) => (i.kind === "user" || i.kind === "assistant" ? [i.text] : []));
+  expect(items).toEqual(["hi", "final after second resync"]);
+});

@@ -65,7 +65,7 @@ class ReplayGapTests(BridgeCase):
             s.events.clear()
             c.push("message.start", {"execution_generation": 5})
             c.push("message.delta", {"text": "next"})
-            c.push("message.complete", {"text": "next done", "final_assistant_row_id": 7})
+            c.push("message.complete", {"text": "next done", "persisted_turn": {"final_assistant_row_id": 7}})
             await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
             self.assertTrue(any(e["event"] == "delta" and e.get("text") == "next" for e in s.events))
             self.assertTrue(any(e["event"] == "message" and e.get("text") == "next done" for e in s.events))
@@ -108,7 +108,7 @@ class ReplayGapTests(BridgeCase):
             self.assertTrue(conn.gap_cut)
 
             s.events.clear()
-            c.push("message.complete", {"final_assistant_row_id": 6})
+            c.push("message.complete", {"persisted_turn": {"final_assistant_row_id": 6}})
             await s.until(lambda ev: any(e["event"] == "chat.resync" for e in ev))
             self.assertTrue(any(e["event"] == "turn.end" and e.get("outcome") == "done" for e in s.events))
             self.assertFalse(conn.in_turn)
@@ -226,7 +226,7 @@ class ReplayGapTests(BridgeCase):
 
                 s.events.clear()
                 c.push("message.start", {"execution_generation": 2}, sid="rt-folder-new")
-                c.push("message.complete", {"text": "folder live again", "final_assistant_row_id": 4}, sid="rt-folder-new")
+                c.push("message.complete", {"text": "folder live again", "persisted_turn": {"final_assistant_row_id": 4}}, sid="rt-folder-new")
                 await s.until(lambda ev: any(e["event"] == "turn.end" and e.get("session") == fid for e in ev))
                 self.assertTrue(any(e["event"] == "message" and e.get("session") == fid
                                     and e.get("text") == "folder live again" for e in s.events))
@@ -277,7 +277,7 @@ class ReplayGapTests(BridgeCase):
 
             s.events.clear()
             c.push("message.start", {"execution_generation": 2}, sid="rt-thread-new")
-            c.push("message.complete", {"text": "thread live again", "final_assistant_row_id": 4}, sid="rt-thread-new")
+            c.push("message.complete", {"text": "thread live again", "persisted_turn": {"final_assistant_row_id": 4}}, sid="rt-thread-new")
             await s.until(lambda ev: any(e["event"] == "turn.end" and e.get("session") == tid for e in ev))
             self.assertTrue(any(e["event"] == "message" and e.get("session") == tid
                                 and e.get("text") == "thread live again" for e in s.events))
@@ -301,3 +301,101 @@ class ReplayGapTests(BridgeCase):
             self.assertFalse(conn.prompts)
             self.assertTrue(any(e["event"] == "prompt.expired" and e.get("request_id") == "stale" for e in s.events))
             self.assertTrue(any(e["event"] == "turn.end" and e.get("outcome") == "interrupted" for e in s.events))
+
+    async def test_streamed_null_text_complete_updates_last_answer_id_before_idle_gap(self):
+        async with Env() as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            c = env.clients["kami"]
+            c.push("message.start", {"execution_generation": 4, "admission_id": "a-stream"})
+            c.push("message.delta", {"text": "streamed answer"})
+            c.push("message.complete", {"text": None, "persisted_turn": {"final_assistant_row_id": 9}})
+            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+            self.assertEqual(env.bridge.conns["kami"].last_answer_id, "9")
+
+            s.events.clear()
+            c.answers["session.resume"] = {
+                "session_id": MAIN_RUNTIME,
+                "stored_session_id": MAIN_STORED,
+                "running": False,
+                "execution_generation": 4,
+                "revision": 9,
+                "messages": [
+                    {"role": "user", "text": "q", "timestamp": 110.0, "row_id": 8},
+                    {"role": "assistant", "text": "streamed answer", "timestamp": 111.0, "row_id": 9},
+                ],
+                "prompts": [],
+                "info": dict(c.model_info),
+            }
+            c.push("session.replay_gap", {"replay_epoch": 2, "latest_seq": 88})
+            await s.until(lambda ev: any(e["event"] == "chat.resync" for e in ev))
+            self.assertFalse(any(e["event"] == "message" for e in s.events))
+
+    async def test_duplicate_message_start_keeps_gap_cut_and_non_null_complete_resyncs(self):
+        async with Env() as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            c = env.clients["kami"]
+            c.push("message.start", {"execution_generation": 5, "admission_id": "a-dup"})
+            await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+            s.events.clear()
+
+            c.answers["session.resume"] = {
+                "session_id": MAIN_RUNTIME,
+                "stored_session_id": MAIN_STORED,
+                "running": True,
+                "execution_generation": 5,
+                "revision": 10,
+                "messages": [{"role": "user", "text": "go", "timestamp": 110.0, "row_id": 4}],
+                "pending": [{"status": "started", "admission_id": "a-dup", "text": "go"}],
+                "prompts": [],
+                "info": dict(c.model_info),
+            }
+            c.push("session.replay_gap", {"replay_epoch": 2, "latest_seq": 102})
+            await s.until(lambda ev: any(e["event"] == "chat.resync" for e in ev))
+            conn = env.bridge.conns["kami"]
+            self.assertTrue(conn.gap_cut)
+
+            # Re-sent message.start for the same active turn must not clear gap_cut.
+            c.push("message.start", {"execution_generation": 5, "admission_id": "a-dup"})
+            await s.until(lambda _ev: True)
+            self.assertTrue(conn.gap_cut)
+
+            # Even a non-null final text must trigger chat.resync so missed pre-gap steps are restored.
+            s.events.clear()
+            c.push("message.complete", {"text": "done after gap", "persisted_turn": {"final_assistant_row_id": 11}})
+            await s.until(lambda ev: any(e["event"] == "chat.resync" for e in ev))
+            self.assertFalse(conn.gap_cut)
+            self.assertEqual(conn.last_answer_id, "11")
+
+    async def test_replay_gap_turn_end_clears_steered_and_preserves_prior_answer_id_when_user_is_last(self):
+        async with Env() as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            c = env.clients["kami"]
+            conn = env.bridge.conns["kami"]
+            c.push("message.start", {"execution_generation": 4})
+            await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+            conn.steered = True
+            s.events.clear()
+
+            c.answers["session.resume"] = {
+                "session_id": MAIN_RUNTIME,
+                "stored_session_id": MAIN_STORED,
+                "running": False,
+                "execution_generation": 4,
+                "revision": 8,
+                "messages": [
+                    {"role": "user", "text": "hi", "timestamp": 100.5, "row_id": 1},
+                    {"role": "assistant", "text": "hello", "timestamp": 102.0, "row_id": 3},
+                    {"role": "user", "text": "aborted prompt", "timestamp": 110.0, "row_id": 4},
+                ],
+                "prompts": [],
+                "info": dict(c.model_info),
+            }
+            c.push("session.replay_gap", {"replay_epoch": 2, "latest_seq": 103})
+            await s.until(lambda ev: any(e["event"] == "chat.resync" for e in ev))
+
+            self.assertFalse(conn.steered)
+            self.assertTrue(any(e["event"] == "steer.leftover" and e.get("unknown") is True for e in s.events))
+            self.assertEqual(conn.last_answer_id, "3")
