@@ -1,0 +1,1208 @@
+import { followPointer } from "./gaze.js"
+import { $, btn, ic, esc, icon, aura, spin } from "./art.js"
+import { body, menu, commands, workflows, item, caption, ref, title, base } from "./views.js"
+import { details, markdown } from "./render.js"
+import { conversation, observe, textOf } from "./state.js"
+import { rpc, listen, pick } from "./rpc.js"
+
+const app = $("#app")
+const s = {
+  env: null,
+  profile: "",
+  cwd: "",
+  connected: false,
+  busy: "Finding Hermes",
+  error: "",
+  open: [],
+  sessions: [],
+  c: conversation(),
+  page: "",
+  items: null,
+  defaults: {},
+  catalog: workflows,
+  collapsed: false,
+  drawer: false,
+  modal: null,
+  menu: "",
+  models: null,
+  epoch: 0,
+}
+const call = (c, method, params = {}) => rpc(method, { ...params, session_id: c.id })
+const action = (handler) => Promise.resolve().then(handler).catch(report)
+const valid = (c) => s.connected && c === s.c
+let painted,
+  timer,
+  refreshTimer,
+  loading = false,
+  composing = false
+
+function report(e) {
+  const message = e?.message || String(e)
+  if (!s.connected) {
+    s.error = message
+    s.busy = ""
+    render()
+    return
+  }
+  notify(message, 8500)
+}
+function notify(text, delay = 4200) {
+  clearTimeout(timer)
+  $("#toast")?.remove()
+  const el = document.createElement("div")
+  el.id = "toast"
+  el.className = "notice"
+  el.setAttribute("role", "status")
+  el.textContent = text
+  document.body.append(el)
+  timer = setTimeout(() => el.remove(), delay)
+}
+
+function modal(title, content, options = {}) {
+  s.modal = { title, content, ...options }
+  s.menu = ""
+  render()
+  const field = $(".dialog input") || $(".dialog button")
+  field?.focus()
+  return s.modal
+}
+function close() {
+  s.menu = ""
+  s.modal = null
+  render()
+  $("#draft")?.focus()
+}
+function confirmAction(title, text, accept, fn) {
+  modal(
+    title,
+    "<pre>" +
+      esc(text) +
+      '</pre><div class="row">' +
+      btn("close", "Cancel", "soft end") +
+      btn("confirm", esc(accept), "primary") +
+      "</div>",
+    { confirm: fn },
+  )
+}
+function dialog() {
+  const m = s.modal
+  if (!m) return ""
+  return (
+    '<div class="shade"><section role="dialog" aria-modal="true" aria-label="' +
+    esc(m.title) +
+    '" class="dialog scroll ' +
+    (m.wide ? "palette" : "") +
+    '"><div class="row dialogTitle"><h2 class="clip">' +
+    esc(m.title) +
+    "</h2>" +
+    ic("close", "x", "Close", "end") +
+    "</div>" +
+    m.content +
+    "</section></div>"
+  )
+}
+
+// Preserve scroll anchors, open tool disclosures and text selection across updates.
+// Never replace a composer in the middle of IME composition.
+function render() {
+  if (composing) return
+  const controls = () =>
+    Array.from(document.querySelectorAll(".decision input,.dialog input,.dialog textarea")).filter(
+      (field) => field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement,
+    )
+  const savedInputs = controls().map((field) => ({
+    id: field.id,
+    name: field.name,
+    checked: field instanceof HTMLInputElement && field.checked,
+    value: field.value,
+  }))
+  const priorDecision = $(".decision")?.dataset.key
+  const el = document.activeElement,
+    id = el?.id
+  const focus = id && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
+  const sel = focus ? { start: el.selectionStart, end: el.selectionEnd } : null
+  const old = $(".content")
+  const bottom = painted !== s.c || !old || old.scrollHeight - old.clientHeight - old.scrollTop < 72
+  const opened =
+    painted === s.c
+      ? Array.from(document.querySelectorAll("details[open]"), (e) => e.getAttribute("data-row"))
+      : []
+  const scroll = [
+    "nav .scroll",
+    ".content",
+    ".pop",
+    ".todoitems",
+    ".graphScroll",
+    ".dialog",
+    "aside",
+    ".newpanel",
+  ].map((k) => [k, $(k)?.scrollTop || 0, $(k)?.scrollLeft || 0])
+  const fields = ["answer", "modelQuery", "query", "draft"].map((k) => [k, $("#" + k)?.value])
+  const canvas = $("canvas")
+  app.innerHTML = body(s) + dialog()
+  if (canvas && $("canvas")) $("canvas").replaceWith(canvas)
+  else aura()
+  for (const [key, value] of fields) {
+    const field = $("#" + key)
+    if (field && value != null && painted === s.c && key !== "draft") field.value = value
+  }
+  if (painted === s.c && s.c.decisions[0])
+    $(".decision")?.setAttribute("data-key", String(s.c.decisions[0].request_id))
+  if (painted === s.c)
+    for (const [i, field] of controls().entries()) {
+      const saved = savedInputs[i]
+      if (!saved || saved.id !== field.id || saved.name !== field.name) continue
+      if (field.closest(".decision") && priorDecision !== String(s.c.decisions[0]?.request_id)) continue
+      if (field instanceof HTMLInputElement) field.checked = saved.checked
+      field.value = saved.value
+    }
+  for (const index of opened) {
+    const detail = $('details[data-row="' + index + '"]')
+    if (detail) detail.open = true
+  }
+  fit()
+  if (focus && painted === s.c) {
+    const field = document.getElementById(id)
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+      field.focus({ preventScroll: true })
+      field.setSelectionRange(sel.start, sel.end)
+    }
+  }
+  for (const [key, top, left] of scroll) {
+    const node = $(key)
+    if (node && (painted === s.c || key.startsWith("nav"))) {
+      node.scrollTop = top
+      node.scrollLeft = left
+    }
+  }
+  painted = s.c
+  if (bottom && $(".content")) $(".content").scrollTop = $(".content").scrollHeight
+  if ($("#query") || $("#modelQuery")) filter()
+}
+function fit() {
+  const el = $("#draft")
+  if (!el) return
+  el.style.height = "auto"
+  el.style.height = Math.min(el.scrollHeight, Math.min(200, innerHeight * 0.22)) + "px"
+}
+function filter() {
+  const input = $("#query") || $("#modelQuery")
+  if (!input) return
+  const value = input.value.trim().toLowerCase()
+  const root = input.closest(".dialog,.pop")
+  root.querySelectorAll(".listitem,.choice").forEach((node) => {
+    node.hidden = !(node.textContent + " " + node.title).toLowerCase().includes(value)
+  })
+  root.querySelectorAll(".section").forEach((group) => {
+    group.hidden = !group.querySelector(".listitem:not([hidden])")
+  })
+}
+
+function syncSessions(list) {
+  s.sessions = list.filter((row) => row.id)
+  for (const c of s.open) {
+    if (!s.sessions.some((t) => t.id === c.stored || t.id === c.id) && !c.readOnly)
+      s.sessions.unshift({ id: c.stored, title: title(c), resumable: true })
+  }
+}
+async function refresh(more = false) {
+  const epoch = s.epoch
+  const serial = (s.listing = Symbol())
+  try {
+    const result = await rpc("session.list", more ? { page: s.nextPage } : {})
+    if (epoch !== s.epoch || serial !== s.listing) return
+    const all = more ? [...s.sessions, ...result.sessions] : result.sessions || []
+    s.nextPage = result.next_page
+    syncSessions([...new Map(all.map((t) => [t.id, t])).values()])
+  } finally {
+    if (s.listing === serial) {
+      s.listing = null
+      render()
+    }
+  }
+}
+function laterRefresh() {
+  clearTimeout(refreshTimer)
+  refreshTimer = setTimeout(() => {
+    if (s.connected) action(refresh)
+  }, 900)
+}
+async function discover() {
+  s.busy = "Finding Hermes"
+  s.error = ""
+  render()
+  s.env = await rpc("environment")
+  s.profile = s.env.profile
+  s.cwd = localStorage.getItem("omh.desktop.cwd." + s.profile) || s.env.cwd
+  s.busy = ""
+  render()
+}
+async function connect(offline = false) {
+  if (loading) return
+  loading = true
+  try {
+    s.error = ""
+    s.busy = offline ? "Opening local history…" : "Connecting to Hermes…"
+    render()
+    const current = await rpc(offline ? "offline" : "connect", { profile: s.profile, cwd: s.cwd })
+    s.epoch++
+    s.connection = current
+    s.offline = !!current.offline
+    s.defaults = { model: current.model, provider: current.provider, cwd: current.cwd }
+    s.cwd = current.cwd
+    localStorage.setItem("omh.desktop.cwd." + s.profile, s.cwd)
+    s.connected = true
+    s.open = []
+    s.sessions = []
+    s.models = null
+    s.page = ""
+    s.drawer = false
+    s.catalog = workflows
+    s.nextPage = null
+    s.c = conversation({ info: s.defaults, readOnly: s.offline })
+    action(refresh)
+  } finally {
+    loading = false
+    s.busy = ""
+    render()
+    $("#draft")?.focus()
+  }
+}
+async function leave() {
+  const c = s.c
+  if (c.id && !c.readOnly) await call(c, "tasks.leave")
+  s.page = ""
+  s.menu = ""
+  s.modal = null
+}
+async function resetWorkspace(profile, cwd) {
+  if (s.connected) {
+    if (s.open.some((c) => c.running || c.pending || c.decisions.length))
+      throw Error("Finish the active turns and decisions before switching workspaces.")
+    await leave()
+  }
+  s.epoch++
+  s.connected = false
+  s.profile = profile
+  s.cwd = cwd
+  s.error = ""
+  s.modal = null
+  s.menu = ""
+  s.c = conversation()
+  render()
+}
+async function workspace(profile, cwd) {
+  if (s.connected && (s.open.some((c) => c.draft || c.files.length) || s.c.draft || s.c.files.length)) {
+    return confirmAction("Switch workspace?", "Unsent drafts will be discarded.", "Switch", () =>
+      resetWorkspace(profile, cwd),
+    )
+  }
+  await resetWorkspace(profile, cwd)
+}
+async function fresh() {
+  if (loading || s.c.pending) return
+  if (!s.c.id && (s.c.draft || s.c.files.length))
+    return confirmAction("Start a new conversation?", "Discard the current draft?", "Discard", () => {
+      s.c.draft = ""
+      s.c.files = []
+      return fresh()
+    })
+  await leave()
+  s.c = conversation({ info: s.defaults })
+  render()
+  $("#draft")?.focus()
+}
+
+async function activate(session) {
+  if (loading) return
+  loading = true
+  const epoch = s.epoch
+  try {
+    await leave()
+    const live = ref(s, session)
+    if (live) {
+      s.c = live
+      live.unread = false
+      if (!live.readOnly)
+        action(async () => {
+          live.tasks = await call(live, "tasks.get")
+          if (valid(live)) render()
+        })
+    } else {
+      const readOnly = session.resumable === false
+      s.busy = readOnly ? "Opening transcript" : "Resuming session"
+      render()
+      const result = await rpc(readOnly ? "session.transcript" : "session.resume", {
+        session_id: session.id,
+      })
+      if (epoch !== s.epoch) return
+      s.c = conversation({
+        ...result,
+        readOnly,
+        session_id: result.session_id || session.id,
+        stored_id: result.stored_id || session.id,
+        title: title(session),
+      })
+      s.open.push(s.c)
+      if (!readOnly) context(s.c)
+    }
+    if (s.drawer) activity(s.c)
+  } finally {
+    loading = false
+    s.busy = ""
+    render()
+    $("#draft")?.focus()
+  }
+}
+function context(c) {
+  const epoch = s.epoch
+  call(c, "commands.catalog")
+    .then((data) => {
+      if (epoch !== s.epoch) return
+      const pairs = data.pairs || data.commands?.map((cmd) => [cmd.name, cmd.description]) || []
+      s.catalog = Array.from(
+        new Map([...pairs.map(([key, val]) => ["/" + key.replace(/^\//, ""), val]), ...workflows]),
+      ).sort((a, b) => a[0].localeCompare(b[0]))
+    })
+    .catch(() => {})
+  call(c, "approval.pending")
+    .then((data) => {
+      for (const d of data.requests || []) if (d.request_id) observe(c, "decision", d)
+      if (valid(c) && c.decisions.length) render()
+    })
+    .catch(() => {})
+}
+async function ensure(c) {
+  if (c.readOnly) throw Error("This transcript is read-only.")
+  if (c.id) return
+  if (!c.creating)
+    c.creating = rpc("session.create", { cwd: s.cwd })
+      .then((data) => {
+        if (!valid(c)) throw Error("The workspace changed while opening the session.")
+        if (!data.session_id) throw Error("Hermes did not return a session handle.")
+        Object.assign(c, {
+          id: data.session_id,
+          stored: data.stored_id || data.session_id,
+          info: data.info || s.defaults,
+          tasks: data.tasks || {},
+        })
+        s.open.push(c)
+        context(c)
+      })
+      .finally(() => {
+        c.creating = null
+      })
+  return c.creating
+}
+
+function onDisconnect() {
+  s.epoch++
+  s.connected = false
+  s.env = null
+  s.busy = ""
+  s.modal = null
+  s.menu = ""
+  s.error = "The local adapter disconnected. Reconnect and check history before retrying."
+  render()
+}
+let frame
+function event(name, p) {
+  if (name === "disconnected" || name === "gateway.disconnected") return onDisconnect()
+  if (name === "notification.show" || (name === "error" && !p.session_id))
+    return notify(p.message || p.text || "Hermes reported an error.")
+  if (name === "sessions.changed") return laterRefresh()
+  if (name === "cron.changed" && s.page === "automations") return action(() => integrations("automations"))
+  const c = s.open.find((t) => t.id === p.session_id && !t.readOnly)
+  if (!c) return
+  if (name === "request.cancel") {
+    for (const id of p.request_ids || [p.id || p.request_id])
+      observe(c, "decision.resolved", { request_id: id })
+    return render()
+  }
+  if (name === "session.info" && p.stored_session_id) c.stored = p.stored_session_id
+  if (name === "session.replay_gap") notify("Hermes paused delivery. Reopen the session to refresh it.")
+  if (name === "btw.complete" || name === "background.complete") c.unread = !valid(c) || !!s.page
+  if (name.startsWith("subagent.") || name.startsWith("process.")) {
+    if (s.drawer && valid(c) && !c.activityTimer)
+      c.activityTimer = setTimeout(() => {
+        c.activityTimer = null
+        if (valid(c)) activity(c)
+      }, 650)
+    return
+  }
+  if (!observe(c, name, p)) return
+  if (name === "message.delta" && !valid(c)) return
+  if (name === "message.complete" || name === "error") {
+    c.unread = s.c !== c || !!s.page
+    laterRefresh()
+    call(c, "session.info")
+      .then((info) => {
+        c.info = info
+        if (valid(c)) render()
+      })
+      .catch(() => {})
+    if (s.drawer && valid(c)) activity(c)
+  }
+  if (name === "message.delta" && !frame && $(".threadCanvas .answer.streaming") && !s.page && valid(c)) {
+    frame = setTimeout(() => {
+      frame = null
+      const block = $(".threadCanvas .answer.streaming .prose"),
+        row = c.messages.at(-1)
+      if (!valid(c) || !block || !row?.streaming || !c.running) return render()
+      const scroll = $(".content")
+      const follow = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 72
+      block.innerHTML = markdown(row.text)
+      if (follow) scroll.scrollTop = scroll.scrollHeight
+    }, 55)
+    return
+  }
+  if (name !== "message.delta" && frame) {
+    clearTimeout(frame)
+    frame = null
+  }
+  if (!frame)
+    frame = setTimeout(() => {
+      frame = null
+      render()
+    }, 70)
+}
+
+async function activity(c) {
+  if (!c.id || c.readOnly) return
+  const [agents, jobs] = await Promise.allSettled([call(c, "subagent.list"), call(c, "process.list")])
+  for (const [key, res] of Object.entries({ agents, jobs })) {
+    if (res.status !== "fulfilled") continue
+    const list = res.value
+    const rows = [list, list.subagents, list.agents, list.processes, list.items, list.jobs].find(
+      Array.isArray,
+    )
+    if (rows) c[key] = rows
+  }
+  if (valid(c)) render()
+}
+async function integrations(key) {
+  if (!s.page) await leave()
+  s.page = key
+  s.items = null
+  s.drawer = false
+  s.modal = null
+  render()
+  try {
+    const cron = key === "automations"
+    const data = await rpc(cron ? "cron.list" : "plugins.list")
+    if (s.page === key) s.items = cron ? data.jobs || [] : data.plugins || []
+  } catch (e) {
+    s.items = []
+    throw e
+  } finally {
+    render()
+  }
+}
+
+async function models(refresh = false) {
+  const c = s.c
+  if (c.readOnly) return
+  s.menu = "models"
+  s.modal = null
+  s.page = ""
+  s.models = null
+  render()
+  $("#modelQuery")?.focus()
+  try {
+    const data = await call(c, "model.options", { refresh })
+    if (!valid(c)) return
+    s.models = data.models || []
+    if (!c.info.model && data.model) c.info = { ...c.info, model: data.model, provider: data.provider }
+  } catch (e) {
+    s.models = []
+    throw e
+  } finally {
+    render()
+  }
+}
+async function switchModel(choice, confirm = false) {
+  const c = s.c
+  if (!choice || c.pending) return
+  s.menu = ""
+  s.busy = "Updating session model"
+  render()
+  try {
+    await ensure(c)
+    const result = await call(c, choice.effort ? "model.reasoning" : "model.switch", { ...choice, confirm })
+    if (!valid(c)) return
+    if (result.confirm_required)
+      return confirmAction("Confirm model switch", result.confirm_message, "Switch", () =>
+        switchModel(choice, true),
+      )
+    if (result.info) c.info = result.info
+    if (result.deferred) notify("Model change pending. The current turn keeps its model.")
+    else if (result.message) notify(result.message)
+  } finally {
+    s.busy = ""
+    render()
+  }
+}
+
+async function submit(override, confirmed = false) {
+  const c = s.c
+  const raw = override ?? c.draft.trim()
+  if (!raw || c.pending || loading || c.readOnly || c.gap) return
+  if (c.decisions.length && !override) throw Error("Answer the pending request first.")
+  const armed = c.tasks.persistent?.status === "armed"
+  const text = armed && !raw.startsWith("/") ? "/persistent start " + raw : raw
+  const task = /^\/(dag(?:-ulw)?|todos|persistent|agents)(?:\s|$)/i.test(text)
+  const slash = text.startsWith("/")
+  const btw = /^\/btw(?:\s|$)/i.test(text)
+  if (c.files.length && !override && (slash || c.running))
+    throw Error("Attachments require a regular message on an idle session.")
+  if (c.running && !slash && c.files.length) return
+  if (!override && (text === "/todos" || text === "/dag")) {
+    c.tab = text.slice(1)
+    c.collapsed = false
+  }
+  const draft = c.draft
+  const attachments = [...c.files]
+  const steering = c.running && !slash
+  const method = task
+    ? "tasks.command"
+    : btw
+      ? "prompt.btw"
+      : slash
+        ? "slash"
+        : steering
+          ? "session.steer"
+          : "prompt.submit"
+  const params = task
+    ? { text, confirmed, from_draft: !override }
+    : btw
+      ? { text: raw.slice(4).trim() }
+      : slash || steering
+        ? { text }
+        : { text, attachments }
+  s.menu = ""
+  c.pending = true
+  const entry = {
+    role: "user",
+    text: raw + (attachments.length && !override ? "\n" + attachments.map(base).join(", ") : ""),
+  }
+  const visible =
+    !override && !btw && (!slash || /^\/(dag|agents|dag-ulw|persistent start)\s+\S/.test(text))
+  if (visible) c.messages.push(entry)
+  render()
+  try {
+    await ensure(c)
+    if (!valid(c)) throw Error("Return to the original conversation before submitting.")
+    const result = await call(c, method, params)
+    if (result.error || result.success === false)
+      throw Error(result.error?.message || result.error || result.message || "Hermes declined this action.")
+    if (result.confirmation) {
+      if (visible) c.messages = c.messages.filter((m) => m !== entry)
+      return confirmAction("Start background work?", result.confirmation, "Start", () =>
+        submit(raw, true).then((ok) => {
+          if (ok && c.draft === draft) {
+            c.draft = ""
+            updateDraft(c)
+            render()
+          }
+        }),
+      )
+    }
+    if (!override && draft === c.draft) {
+      c.draft = ""
+      c.files = []
+      updateDraft(c)
+    }
+    if (!c.title && visible) c.title = raw.slice(0, 80)
+    if (task) {
+      c.tasks = result
+      if (text.startsWith("/dag")) {
+        c.tab = "dag"
+        c.collapsed = false
+      }
+      if (result.message) notify(result.message)
+      else if (text === "/todos" && !result.todos?.length) notify("No todos in this session.")
+      else if (text === "/dag" && !result.dag) notify("No DAG recorded in this session.")
+      else if (text.startsWith("/persistent status ")) modal("Background tasks", details(result.background))
+    }
+    if (btw) {
+      if (result.task_id) notify("Side question sent. The answer will appear in the thread.")
+      else modal("Side question", details(result), { wide: true })
+    } else if (!task && slash && (result.output || result.message))
+      c.messages.push({ role: "notice", text: textOf(result.output || result.message) })
+    syncSessions(s.sessions)
+    return true
+  } catch (error) {
+    if (visible) c.messages = c.messages.filter((m) => m !== entry)
+    throw error
+  } finally {
+    c.pending = false
+    render()
+    if (!s.modal) $("#draft")?.focus()
+  }
+}
+function updateDraft(c) {
+  const active = !!(c.draft || c.files.length)
+  if (c.id && c.drafting !== active && c.tasks.persistent) {
+    c.drafting = active
+    action(() => call(c, "tasks.draft", { active }))
+  }
+}
+function filesAdded(paths) {
+  const c = s.c
+  if (!s.connected || s.page || c.readOnly || !paths?.length) return
+  c.files = Array.from(new Set([...c.files, ...paths]))
+  s.menu = ""
+  updateDraft(c)
+  render()
+  $("#draft")?.focus()
+}
+
+function finder(label, groups, options = {}) {
+  const header =
+    '<div class="finder row">' +
+    icon("search") +
+    '<input id="query" aria-label="Search" placeholder="' +
+    esc(label) +
+    '" autocomplete="off"></div>'
+  return modal(
+    label,
+    header +
+      groups
+        .filter(([, body]) => body)
+        .map(([name, body]) => '<div class="section">' + caption(name) + body + "</div>")
+        .join(""),
+    { wide: true, ...options },
+  )
+}
+function palette(onlyCommands = false) {
+  const rows = commands.filter(([key]) => !["usage", "fork"].includes(key) || (s.c.id && !s.c.readOnly))
+  const actions = rows
+    .map(([key, i, n, shortcut]) => item(key, i, n, "", shortcut ? "<kbd>" + shortcut + "</kbd>" : ""))
+    .join("")
+  const sessions = s.sessions
+    .map((t, i) => item("session:" + i, "chat", title(t), t.cwd || t.source))
+    .join("")
+  const commandsList = s.catalog.map(([name, desc], i) => item("insert:" + i, "term", name, desc)).join("")
+  if (s.offline) return finder("Search local history", [["Conversations", sessions]])
+  finder(onlyCommands ? "Find a command" : "Search conversations and actions", [
+    ["Actions", actions],
+    ["Conversations", onlyCommands ? "" : sessions],
+    ["Commands", commandsList],
+  ])
+}
+function inspectTools(type) {
+  const pattern = {
+    review: /patch|write|edit|replace|create_file/,
+    terminal: /terminal|shell|exec|process/,
+    browser: /browser|web_|navigate|browse/,
+  }[type]
+  const rows = s.c.messages.filter((t) => t.role === "tool" && pattern.test(t.name))
+  const label = { review: "Review changes", terminal: "Terminal activity", browser: "Browser activity" }[
+    type
+  ]
+  modal(
+    label,
+    rows.length
+      ? rows
+          .map(
+            (r) =>
+              '<details class="toolDetail"><summary>' +
+              esc(r.name) +
+              "</summary><pre>" +
+              esc(r.args || "") +
+              "</pre><pre>" +
+              esc(r.text) +
+              "</pre></details>",
+          )
+          .join("")
+      : "<p>No matching tool calls in this conversation.</p>",
+    { wide: true },
+  )
+}
+let fileTimeout
+function searchWorkspace(value) {
+  clearTimeout(fileTimeout)
+  const dialog = s.modal,
+    c = s.c
+  fileTimeout = setTimeout(
+    () =>
+      action(async () => {
+        if (!valid(c) || dialog !== s.modal) return
+        const result = await call(c, "workspace.files", { query: value })
+        if (!valid(c) || dialog !== s.modal || $("#query")?.value !== value) return
+        const files = result.files || []
+        dialog.files = files
+        dialog.content =
+          dialog.content.split('<div class="fileResults">')[0] +
+          '<div class="fileResults">' +
+          fileResults(files, result.truncated) +
+          "</div>"
+        render()
+      }),
+    220,
+  )
+}
+function fileResults(files, truncated) {
+  return (
+    files.map((file, i) => item("file:" + i, "file", file.path)).join("") +
+    (truncated
+      ? "<p>First 200 matches. Type more to narrow the search.</p>"
+      : !files.length
+        ? "<p>No visible files found.</p>"
+        : "")
+  )
+}
+async function findFiles(value = "") {
+  const c = s.c
+  const d = modal("Workspace files", '<div class="waiting">' + spin + "Reading workspace</div>")
+  const result = await call(c, "workspace.files", { query: value })
+  if (s.modal !== d || !valid(c)) return
+  const files = result.files || []
+  modal(
+    "Find a file",
+    '<div class="finder row">' +
+      icon("search") +
+      '<input id="query" aria-label="Find a file" placeholder="Search workspace"></div><div class="fileResults">' +
+      fileResults(files, result.truncated) +
+      "</div>",
+    { wide: true, files },
+  )
+  $("#query").value = value
+  $("#query").focus()
+}
+function edit(value) {
+  s.page = ""
+  s.modal = null
+  s.menu = ""
+  s.c.draft = value
+  updateDraft(s.c)
+  render()
+  $("#draft")?.focus()
+  $("#draft")?.setSelectionRange(value.length, value.length)
+}
+function threadItems(key, c) {
+  return key === "agents" ? c.agents : [...(c.tasks.background || []), ...c.jobs]
+}
+async function decide(c, index) {
+  const card = c.decisions[0]
+  if (!card || card.sending) return
+  let answer = index === undefined ? $("#answer")?.value : card.choices[index]
+  if (card.questions) {
+    answer = {}
+    for (const [i, q] of card.questions.entries()) {
+      const root = $("#q" + i)
+      const custom = root.querySelector("input[type=text]")?.value.trim()
+      const choices = [...root.querySelectorAll("input:checked")].map((el) => q.choices[Number(el.value)])
+      const response = custom ? [custom] : choices
+      if (!response.length) throw Error("Answer each question before replying.")
+      answer[q.qid] = q.multi_select ? response : response[0]
+    }
+  }
+  card.sending = true
+  try {
+    await call(c, "decision", { request_id: card.request_id, answer })
+    c.decisions = c.decisions.filter((d) => d !== card)
+  } finally {
+    card.sending = false
+    render()
+  }
+}
+async function act(element) {
+  const raw = element.dataset.action
+  const [key, idx] = raw.split(":")
+  const c = s.c
+  const m = s.modal
+  if (
+    c.pending &&
+    ["session", "new", "profile", "project", "models", "plugins", "automations", "fork"].includes(key)
+  )
+    return notify("Wait for Hermes to acknowledge this message.")
+  if (key === "close") return close()
+  if (key === "confirm" && m?.confirm) {
+    close()
+    return m.confirm()
+  }
+  if (s.busy || loading) return
+  if (m && key !== "file") s.modal = null
+  if (!["models", "add"].includes(key)) s.menu = ""
+  switch (key) {
+    case "retry":
+      return discover()
+    case "offline":
+      return connect(true)
+    case "reconnect":
+      return resetWorkspace(s.profile, s.cwd)
+    case "connect":
+      return connect()
+    case "project": {
+      const [folder] = await pick(true)
+      if (folder) return workspace(s.profile, folder)
+      break
+    }
+    case "profiles":
+      return modal(
+        "Hermes profiles",
+        s.env.profiles
+          .map((p, i) =>
+            item(
+              "profile:" + i,
+              "agents",
+              p.name,
+              p.home,
+              p.name === s.profile ? icon("tick", "pink") : "",
+            ),
+          )
+          .join(""),
+      )
+    case "profile": {
+      const profile = s.env.profiles[idx].name
+      if (profile === s.profile) return close()
+      return workspace(profile, localStorage.getItem("omh.desktop.cwd." + profile) || s.env.cwd)
+    }
+    case "settings":
+      return modal(
+        "Connection",
+        details({
+          profile: s.profile,
+          workspace: s.cwd,
+          omh_version: s.env.version,
+          model: c.info.model,
+          provider: c.info.provider,
+          features: s.connection.capabilities,
+        }),
+      )
+    case "collapse":
+      s.collapsed = !s.collapsed
+      break
+    case "new":
+      return fresh()
+    case "session":
+      return activate(s.sessions[idx])
+    case "reloadSession": {
+      const saved = c.draft,
+        files = c.files
+      if (s.open.some((t) => t !== c && (t.draft || t.files.length)))
+        throw Error("Save drafts in the other open sessions before reconnecting.")
+      await resetWorkspace(s.profile, s.cwd)
+      if (s.connected) return
+      await connect()
+      if (!s.connected) return
+      await refresh()
+      const row = s.sessions.find((row) => row.id === c.stored)
+      if (!row) throw Error("Check the session list for your most recent conversation.")
+      await activate(row)
+      s.c.draft = saved
+      s.c.files = files
+      break
+    }
+    case "refresh":
+      return refresh()
+    case "older":
+      return refresh(true)
+    case "search":
+      return palette()
+    case "commands":
+      return palette(true)
+    case "overview":
+      s.drawer = !s.drawer
+      if (s.drawer) activity(c)
+      break
+    case "activityRefresh":
+      return activity(c)
+    case "automations":
+    case "plugins":
+      return integrations(key)
+    case "item":
+      return modal(s.items[idx].name || "Details", details(s.items[idx]))
+    case "addJob":
+      return modal(
+        "New automation",
+        '<label>Name<input id="jobName" type="text" maxlength="120"></label><label>Schedule<input id="schedule" type="text" placeholder="0 9 * * 1-5" maxlength="200"></label><label>Prompt<textarea id="jobPrompt" maxlength="8000"></textarea></label>' +
+          btn("createJob", "Review automation", "primary"),
+      )
+    case "createJob": {
+      const name = $("#jobName").value.trim(),
+        schedule = $("#schedule").value.trim(),
+        prompt = $("#jobPrompt").value.trim()
+      if (!name || !schedule || !prompt) {
+        s.modal = m
+        throw Error("Enter a name, schedule and prompt.")
+      }
+      return confirmAction(
+        "Create automation?",
+        [s.profile, name, schedule, prompt].join("\n"),
+        "Create",
+        async () => {
+          await rpc("cron.manage", { action: "add", name, schedule, prompt, confirmed: true })
+          await integrations("automations")
+        },
+      )
+    }
+    case "cron": {
+      const job = s.items[idx]
+      const op = job.enabled ? "pause" : "resume"
+      return confirmAction(
+        job.enabled ? "Pause automation?" : "Resume automation?",
+        job.name || job.job_id,
+        job.enabled ? "Pause" : "Resume",
+        async () => {
+          await rpc("cron.manage", { action: op, name: job.job_id })
+          await integrations("automations")
+        },
+      )
+    }
+    case "agents":
+    case "jobs": {
+      const list = threadItems(key, c),
+        t = list[idx]
+      if (!t)
+        return modal(
+          key === "agents" ? "Subagents" : "Background tasks",
+          list
+            .map((a, i) =>
+              item(
+                key + ":" + i,
+                key === "agents" ? "agents" : "term",
+                a.title || a.name || a.task_id || a.command || a.id,
+                a.status,
+              ),
+            )
+            .join(""),
+        )
+      return modal(
+        t.name || t.title || "Details",
+        details(t) + (t.task_id && t.board ? btn("status:" + idx, "Refresh status", "soft") : ""),
+        { wide: true },
+      )
+    }
+    case "status": {
+      const t = threadItems("jobs", c)[idx]
+      return submit("/persistent status " + t.task_id + " " + t.board)
+    }
+    case "models":
+      return s.menu === "models" ? close() : models()
+    case "refreshModels":
+      return models(true)
+    case "model": {
+      const t = s.models[idx]
+      if (t.unavailable) {
+        s.menu = "models"
+        return notify("This model is currently unavailable.")
+      }
+      return switchModel({ model: t.model, provider: t.provider })
+    }
+    case "effort":
+      return modal(
+        "Reasoning effort",
+        (c.info.reasoning_options || s.connection.reasoning_options || ["none", "low", "medium", "high"])
+          .filter((t) => typeof t === "string")
+          .map((effort, i) =>
+            item(
+              "effortChoice:" + i,
+              "spark",
+              effort,
+              "",
+              effort === c.info.reasoning_effort ? icon("tick", "pink") : "",
+            ),
+          )
+          .join(""),
+      )
+    case "effortChoice":
+      return switchModel({ effort: element.querySelector("span").textContent })
+    case "usage": {
+      await ensure(c)
+      const usage = await call(c, "session.usage")
+      if (valid(c))
+        return modal("Session usage", details(usage) + btn("usage", icon("refresh") + "Refresh", "soft"))
+      break
+    }
+    case "fork":
+      if (!c.id || c.running || c.readOnly) throw Error("Open an idle local conversation to fork it.")
+      return confirmAction("Fork this conversation?", title(c), "Fork", async () => {
+        const result = await call(c, "session.fork")
+        if (result.branched_session_id)
+          await activate({ id: result.branched_session_id, title: "Fork · " + title(c) })
+        else notify(result.output || "Check your sessions for the new branch.")
+        laterRefresh()
+      })
+    case "review":
+    case "terminal":
+    case "browser":
+      return inspectTools(key)
+    case "files":
+      return findFiles()
+    case "file": {
+      const result = await call(c, "workspace.preview", { path: m.files[idx].path })
+      if (s.modal === m)
+        return modal(
+          result.path,
+          "<pre>" +
+            esc(result.text) +
+            "</pre>" +
+            (result.truncated ? "<p>Preview truncated.</p>" : "") +
+            btn("mention", "Add path to message", "soft"),
+          { wide: true, path: result.path },
+        )
+      break
+    }
+    case "mention":
+      return edit(c.draft + (c.draft ? " " : "") + m.path + " ")
+    case "btw":
+      return edit("/btw " + c.draft.replace(/^\/btw\s*/, ""))
+    case "insert":
+      return edit(s.catalog[idx][0] + " ")
+    case "add":
+      s.menu = s.menu === "add" ? "" : "add"
+      break
+    case "attach": {
+      close()
+      const paths = await pick(false)
+      if (valid(c)) filesAdded(paths)
+      return
+    }
+    case "remove":
+      c.files.splice(idx, 1)
+      updateDraft(c)
+      break
+    case "send":
+      return submit()
+    case "interrupt":
+      await call(c, "session.interrupt")
+      notify("Interruption requested")
+      break
+    case "decision":
+      return decide(c, idx)
+    case "collapseTasks":
+      c.collapsed = !c.collapsed
+      break
+    case "todos":
+    case "dag":
+      c.tab = key
+      break
+    case "node": {
+      const node = c.tasks.dag.nodes[idx]
+      return modal(node.title || node.id, details(node))
+    }
+    case "persistentInfo":
+      return modal("Persistent", details(c.tasks.persistent))
+    case "pause":
+    case "resume":
+    case "stopPersistent":
+      return submit("/persistent " + (key === "stopPersistent" ? "stop" : key))
+    case "url":
+      return modal(
+        "Link",
+        "<pre>" + esc(element.dataset.url) + "</pre>" + btn("copyLink", "Copy URL", "soft"),
+        { url: element.dataset.url },
+      )
+    case "copyLink":
+    case "copy":
+    case "copyCode": {
+      const value =
+        key === "copyLink"
+          ? m.url
+          : key === "copy"
+            ? c.messages[idx].text
+            : element.closest(".codeblock").querySelector("code").textContent
+      await navigator.clipboard.writeText(value)
+      notify("Copied")
+      break
+    }
+    default:
+      return
+  }
+  render()
+}
+
+app.addEventListener("click", (e) => {
+  const el = e.target.closest("button[data-action]")
+  if (el) action(() => act(el))
+  else if (e.target.matches(".shade") || (s.menu && !e.target.closest(".pop"))) close()
+})
+app.addEventListener("input", (e) => {
+  if (e.target.id === "draft") {
+    s.c.draft = e.target.value
+    updateDraft(s.c)
+    fit()
+    s.menu = /^\/[^\s]*$/.test(s.c.draft) ? "slash" : ""
+    $("#popup").innerHTML = menu(s)
+  } else if (e.target.matches("#query,#modelQuery")) {
+    filter()
+    if (s.modal?.files) searchWorkspace(e.target.value)
+  }
+})
+app.addEventListener("compositionstart", () => {
+  composing = true
+})
+app.addEventListener("compositionend", () => {
+  composing = false
+})
+document.addEventListener("keydown", (e) => {
+  if (e.isComposing || composing || e.keyCode === 229) return
+  const key = e.key.toLowerCase()
+  const command = e.metaKey || e.ctrlKey
+  if (key === "escape") {
+    if (s.modal || s.menu) close()
+    else if (s.drawer) {
+      s.drawer = false
+      render()
+    }
+    return
+  }
+  if (!s.connected || s.busy) return
+  if (s.offline && command && !["k", "b"].includes(key)) return
+  if (command && !s.modal) {
+    const shortcut =
+      key === "n"
+        ? "new"
+        : key === "k"
+          ? "search"
+          : key === "p"
+            ? e.shiftKey
+              ? "commands"
+              : "files"
+            : key === "o" && e.altKey
+              ? "overview"
+              : key === "b"
+                ? "collapse"
+                : ""
+    if (shortcut) {
+      e.preventDefault()
+      action(() => act({ dataset: { action: shortcut } }))
+      return
+    }
+  }
+  if (!(e.target instanceof HTMLElement)) return
+  if (e.target.id === "draft" && key === "enter" && !e.shiftKey) {
+    e.preventDefault()
+    if (!e.repeat) action(() => submit())
+    return
+  }
+  if (key === "enter" && e.target.matches("#query,#modelQuery")) {
+    e.preventDefault()
+    const first = e.target
+      .closest(".dialog,.pop")
+      .querySelector(".choice:not([hidden]),.listitem:not([hidden])")
+    if (first instanceof HTMLButtonElement) first.click()
+  }
+  if (key === "tab" && s.modal) {
+    const els = Array.from(document.querySelectorAll(".dialog input,.dialog button")).filter(
+      (el) => el instanceof HTMLElement,
+    )
+    const shown = els.filter((el) => el.offsetParent)
+    if (e.shiftKey && e.target === shown[0]) {
+      e.preventDefault()
+      shown.at(-1)?.focus()
+    }
+    if (!e.shiftKey && e.target === shown.at(-1)) {
+      e.preventDefault()
+      shown[0]?.focus()
+    }
+  }
+})
+followPointer()
+render()
+action(async () => {
+  await listen(event, onDisconnect, filesAdded)
+  await discover()
+})

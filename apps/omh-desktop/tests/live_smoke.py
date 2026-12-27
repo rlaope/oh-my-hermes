@@ -1,0 +1,200 @@
+"""Opt-in integration test: real Hermes gateway and OMH, synthetic local model only.
+
+Run from the checkout on macOS with the project's OMH interpreter:
+.venv/bin/python apps/omh-desktop/tests/live_smoke.py --hermes-source ~/.hermes/hermes-agent
+No model provider credentials, network access beyond loopback, or user sessions are used.
+"""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+import json
+from pathlib import Path
+from queue import Empty, Queue
+import subprocess
+import sys
+from threading import Thread
+import time
+
+from smoke_support import MODELS, POLICY, PROVIDER, isolated
+
+BRIDGE = Path(__file__).resolve().parents[1] / "adapter/bridge.py"
+
+
+def require(condition, detail):
+    if not condition:
+        raise AssertionError(detail)
+
+
+class Client:
+    def __init__(self, process):
+        self.process = process
+        self.inbox = Queue()
+        self.events = []
+        self.seq = 0
+        Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        try:
+            for line in self.process.stdout:
+                self.inbox.put(json.loads(line))
+        finally:
+            self.inbox.put(None)
+
+    def take(self, deadline):
+        try:
+            frame = self.inbox.get(timeout=max(0, deadline - time.monotonic()))
+        except Empty as error:
+            raise TimeoutError(f"No reply. Last events: {[e['event'] for e in self.events[-10:]]}") from error
+        require(frame is not None, "The bridge exited unexpectedly.")
+        if frame.get("event"):
+            self.events.append(frame)
+            require(frame["event"] not in {"error", "disconnected", "decision"}, frame)
+        return frame
+
+    def call(self, method, **params):
+        self.seq += 1
+        line = json.dumps({"id": self.seq, "method": method, "params": params})
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
+        deadline = time.monotonic() + 130
+        while True:
+            frame = self.take(deadline)
+            if "event" not in frame:
+                require(frame.get("id") == self.seq and "result" in frame, (method, frame))
+                return frame["result"]
+
+    def wait(self, name, sid, check=lambda p: True):
+        deadline = time.monotonic() + 90
+        while True:
+            for i, frame in enumerate(self.events):
+                p = frame["params"]
+                if frame["event"] == name and p.get("session_id") == sid and check(p):
+                    self.events.pop(i)
+                    return p
+            self.take(deadline)
+
+    def turn(self, sid):
+        done = self.wait("message.complete", sid)
+        require(done.get("status") == "complete", done)
+        require(self.wait("message.delta", sid).get("text"), "No streamed content.")
+        return done
+
+
+@contextmanager
+def attached(env):
+    with subprocess.Popen(
+        ["/usr/bin/sandbox-exec", "-p", POLICY, sys.executable, "-I", "-B", "-u", str(BRIDGE)],
+        cwd=env["HERMES_CWD"],
+        env=env,
+        text=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as child:
+        try:
+            client = Client(child)
+            profiles = client.call("environment")["profiles"]
+            require(len(profiles) == 1 and profiles[0]["home"] == env["HERMES_HOME"], profiles)
+            info = client.call("connect", profile="default", cwd=env["HERMES_CWD"])
+            require(info["omh"], "OMH not detected.")
+            yield client
+        finally:
+            child.stdin.close()
+            try:
+                child.wait(timeout=12)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+                raise
+            require(child.returncode == 0, f"Adapter exited with code {child.returncode}")
+
+
+def exercise(env, model):
+    config = Path(env["HERMES_HOME"]) / "config.yaml"
+    before = config.read_bytes()
+    with attached(env) as client:
+        require(not client.call("session.list")["sessions"], "Expected a new empty profile.")
+        session = client.call("session.create", cwd=env["HERMES_CWD"])
+        sid, stored = session["session_id"], session["stored_id"]
+        require(session["info"].get("model") == MODELS[0], session["info"])
+        print("PASS  Profile discovery, attach and create")
+        require(client.call("cron.list")["jobs"] == [], "Unexpected existing automation.")
+        require(
+            any(p["name"] == "omh" and p["enabled"] for p in client.call("plugins.list")["plugins"]),
+            "The gateway did not load OMH.",
+        )
+        commands = client.call("commands.catalog", session_id=sid)["commands"]
+        require(any(c["name"] == "/dag-ulw" for c in commands), "Missing DAG skill.")
+        workspace = Path(env["HERMES_CWD"])
+        (workspace / "fixture.txt").write_text("Desktop smoke")
+        files = client.call("workspace.files", session_id=sid, query="fixture")["files"]
+        require(files[0]["path"] == "fixture.txt", files)
+        preview = client.call("workspace.preview", session_id=sid, path="fixture.txt")
+        require(preview["text"] == "Desktop smoke", preview)
+        print("PASS  Plugins, automations, skills, workspace files and preview")
+        rows = client.call("model.options", session_id=sid)["models"]
+        require(any(r["model"] == MODELS[1] and r["provider"] == PROVIDER for r in rows), rows[:3])
+        reasoning = client.call("model.reasoning", session_id=sid, effort="medium")
+        require(reasoning["info"]["reasoning_effort"] == "medium", reasoning)
+        change = client.call("model.switch", session_id=sid, provider=PROVIDER, model=MODELS[1])
+        require(change["info"]["model"] == MODELS[1], change)
+        client.call("prompt.submit", session_id=sid, text="desktop-smoke-todo")
+        client.turn(sid)
+        require(MODELS[1] in model.calls, "The selected model never received a request.")
+        require(config.read_bytes() == before, "A session-scoped change modified the profile configuration.")
+        require(client.call("session.usage", session_id=sid), "Missing usage data.")
+        print("PASS  Session-scoped model and reasoning, usage and streamed reply")
+        update = client.wait("tasks.updated", sid, lambda x: bool(x["todos"]))
+        require(update["todos"][0]["status"] == "in_progress", update)
+        print("PASS  Hermes todo_list tool and live Todo")
+        client.call("tasks.command", session_id=sid, text="/dag desktop-smoke-graph")
+        client.turn(sid)
+        graph = client.call("tasks.get", session_id=sid)["dag"]
+        require(graph and graph["run_id"] == "desktop-check", graph)
+        require(any(n["id"] == "verify" and n["depends_on"] == ["inspect"] for n in graph["nodes"]), graph)
+        print("PASS  /dag, real OMH graph definition and dependency")
+        client.call("tasks.command", session_id=sid, text="/persistent start desktop-smoke-loop")
+        client.turn(sid)
+        client.turn(sid)
+        snapshot = client.call("tasks.get", session_id=sid)["persistent"]
+        require(snapshot["status"] == "completed" and snapshot["turns"] == 2, snapshot)
+        print("PASS  Persistent follow-up and completion")
+        client.call("tasks.leave", session_id=sid)
+    # No cached bridge state may satisfy the resume assertion.
+    with attached(env) as client:
+        sessions = client.call("session.list")["sessions"]
+        require(any(s["id"] == stored and s["resumable"] for s in sessions), sessions)
+        resumed = client.call("session.resume", session_id=stored)
+        require(resumed["stored_id"] == stored and resumed["history"], resumed.keys())
+        require(resumed["tasks"]["todos"][0]["id"] == "check", "No recovered Todo")
+        require(resumed["tasks"]["dag"]["run_id"] == "desktop-check", "No recovered DAG")
+        sid = resumed["session_id"]
+        client.call("prompt.submit", session_id=sid, text="desktop-smoke-resume")
+        client.turn(sid)
+        print("PASS  Restart adapter, list, resume, recover Todo and DAG, and continue")
+        task = client.call("prompt.btw", session_id=sid, text="desktop-smoke-note")
+        answer = client.wait("btw.complete", sid, lambda x: x["task_id"] == task["task_id"])
+        require("acknowledged" in answer["text"], answer)
+        fork = client.call("session.fork", session_id=sid, title="Desktop smoke fork")
+        require(fork["branched_session_id"] != stored, fork)
+        print("PASS  Side question with async response and conversation fork")
+        command = "/persistent background desktop-smoke-background"
+        plan = client.call("tasks.command", session_id=sid, text=command)
+        require(plan.get("confirmation") and not plan["background"], plan)
+        submitted = client.call("tasks.command", session_id=sid, text=command, confirmed=True)
+        require(len(submitted["background"]) == 1, submitted)
+        ticket = submitted["background"][0]
+        lookup = f"/persistent status {ticket['task_id']} {ticket['board']}"
+        check = client.call("tasks.command", session_id=sid, text=lookup)
+        require(check["background"][0].get("kanban_status"), check)
+        print("PASS  Background Persistent confirmation, Kanban receipt and board lookup")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hermes-source", required=True, type=Path)
+    args = parser.parse_args()
+    print("Real local Hermes + OMH. Scripted loopback model. Disposable data only.")
+    with isolated(args.hermes_source.expanduser().resolve()) as (environment, provider):
+        exercise(environment, provider)

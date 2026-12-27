@@ -1,0 +1,233 @@
+"""Desktop projections and the small extension to the TUI's gateway vocabulary."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+import json
+from pathlib import Path
+
+from omh.tui import gateway_contract as contract
+from omh.tui.gateway import GatewayClient, GatewayCallError, GatewayUnavailable
+from omh.tui.model_picker import model_rows, provider_entries
+from omh.tui.session_picker import session_rows
+from omh.tui.slash import catalog_pairs, catalog_skill_names
+
+SESSION_READS = frozenset({
+    "session.info", "session.usage", "session.context_breakdown", "process.list",
+    "approval.pending", "subagent.list", "session.control.read",
+})
+EXTRA = {
+    **{method: {"session_id"} for method in SESSION_READS},
+    "session.stats": {"session_id"}, "plugins.list": set(), "plugins.manage": {"action"},
+    "cron.manage": {"action", "include_disabled", "name", "schedule", "prompt"},
+    "prompt.btw": {"session_id", "text"},
+}
+
+
+class DesktopClient(GatewayClient):
+    """Keep OMH's transport and its strict core contract unchanged.
+
+    The TUI rejects additional desktop read verbs before writing the frame.
+    Register only these calls with the same serialized writer and reader.
+    """
+
+    def _send_call(self, method, params, waiting):
+        if method not in EXTRA:
+            return super()._send_call(method, params, waiting)
+        if set(params) - EXTRA[method]:
+            raise ValueError("Unsupported parameters for this desktop action.")
+        if "session_id" in EXTRA[method] and not params.get("session_id"):
+            raise ValueError("A live session is required.")
+        if method == "plugins.manage" and params.get("action") != "list":
+            raise ValueError("Plugin management is read-only.")
+        if method == "cron.manage" and params.get("action") not in {"list", "pause", "resume", "add"}:
+            raise ValueError("Unsupported automation action.")
+        with self._inbox_ready:
+            request_id = self._next_id
+            self._next_id += 1
+            waiting.add(request_id)
+        try:
+            self._write({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        except GatewayUnavailable:
+            with self._inbox_ready:
+                waiting.discard(request_id)
+            raise
+        return request_id
+
+
+def text(value, limit=200000):
+    if not isinstance(value, str) or not value.strip() or "\x00" in value or len(value) > limit:
+        raise ValueError("Provide nonempty text within the size limit.")
+    return value
+
+
+def rows(value):
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def pick(data, keys):
+    return {key: data[key] for key in keys.split() if key in data}
+
+
+def history(data):
+    result = []
+    for row in rows(data.get("messages") or data.get("rows")):
+        if row.get("role") not in ("assistant", "user", "tool", "function"):
+            continue
+        shown = pick(row, "role name tool_name tool_call_id row_id timestamp model provider status tool_calls")
+        content = row.get("text")
+        if content is None:
+            content = row.get("content", "")
+        if isinstance(content, list):
+            content = "\n".join(item.get("text") for item in rows(content) if isinstance(item.get("text"), str))
+        shown["content"] = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+        result.append(shown)
+    return result
+
+
+def session_list(call, profile, page=""):
+    params = {"page": text(page, 512)} if page else {"limit": 60, "incremental": True}
+    try:
+        answer = call("session.list", params)
+    except (GatewayCallError, ValueError) as exc:
+        if page or (isinstance(exc, GatewayCallError) and not exc.drift):
+            raise
+        answer = call("session.list", {"limit": 60})
+    try:
+        active = call("session.active_list", {"profile": profile})
+    except (GatewayCallError, ValueError):
+        active = {}
+    statuses = {row.get(k): row.get("status") for row in rows(active.get("sessions"))
+                for k in ("id", "session_key") if isinstance(row.get(k), str)}
+    raw = {row["id"]: row for row in rows(answer.get("sessions")) if isinstance(row.get("id"), str)}
+    sessions = []
+    for row in session_rows(answer):
+        status = statuses.get(row.id, "working" if row.running else "idle")
+        sessions.append({
+            "id": row.id, "title": row.title, "preview": row.preview, "updated": row.activity_at,
+            "message_count": row.message_count, "cwd": raw[row.id].get("cwd", ""),
+            "source": row.source, "status": status, "active": status in ("working", "starting", "waiting"),
+            "running": status in ("working", "starting"), "needs_you": status == "waiting",
+            "resumable": not row.read_only and row.source.lower() in ("", "cli", "tui", "desktop", "local"),
+        })
+    return {"sessions": sessions, "next_page": answer.get("next_page")}
+
+
+def models(call, sid, refresh):
+    params = {"session_id": sid} if sid else {}
+    if refresh:
+        params["refresh"] = True
+    try:
+        answer = call("model.options", {**params, "include_unconfigured": True})
+    except (GatewayCallError, ValueError) as exc:
+        if isinstance(exc, GatewayCallError) and exc.code != contract.PARAM_REJECTED:
+            raise
+        answer = call("model.options", params)
+    available = model_rows(answer)
+    return {
+        **pick(answer, "model provider"),
+        "models": [{**asdict(row), "name": row.model, "context": row.context_length,
+                    "configured": True} for row in available],
+        "providers": [pick(asdict(entry), "slug name authenticated model_count is_current local usage_summary")
+                      for entry in provider_entries(answer, available)],
+    }
+
+
+def catalog(call, sid, allowed):
+    result = call("commands.catalog", {"session_id": sid})
+    pairs = catalog_pairs(result)
+    skills = catalog_skill_names(result)
+    pairs = [(name, desc) for name, desc in pairs if name.lstrip("/").lower() in allowed | skills]
+    return {"pairs": pairs, "commands": [{"name": name, "description": desc, "skill": name.lstrip("/").lower() in skills}
+                                         for name, desc in pairs]}
+
+
+def plugins(call):
+    try:
+        answer = call("plugins.list", {})
+    except GatewayCallError as exc:
+        if not exc.drift:
+            raise
+        answer = call("plugins.manage", {"action": "list"})
+    return {"plugins": [pick(row, "name key enabled description version tools hooks commands error")
+                        for row in rows(answer.get("plugins"))]}
+
+
+def automations(call):
+    try:
+        answer = call("cron.manage", {"action": "list", "include_disabled": True})
+    except GatewayCallError as exc:
+        if exc.code != contract.PARAM_REJECTED:
+            raise
+        answer = call("cron.manage", {"action": "list"})
+    jobs = []
+    for item in rows(answer.get("jobs")):
+        job = pick(item, "name schedule enabled state next_run_at last_run_at last_status prompt_preview")
+        job["job_id"] = item.get("job_id") or item.get("id")
+        jobs.append(job)
+    return {"jobs": jobs}
+
+
+def decision(request):
+    p = request.params
+    if request.method == "approval":
+        command = p.get("command") or p.get("description")
+        if not isinstance(command, str) or not command.strip():
+            return None
+        offered = p.get("choices") or ["once", "session"]
+        choices = ["deny", *(c for c in ("once", "session") if isinstance(offered, list) and c in offered)]
+        return {"prompt": command, "choices": choices, **pick(p, "command description")}
+    if request.method == "clarify":
+        questions = [pick(q, "qid question choices multi_select omh_closed_choices")
+                     for q in rows(p.get("questions")) if q.get("qid") and q.get("question")]
+        if questions:
+            first = questions[0]
+            return {"prompt": first["question"], "choices": first.get("choices") or [], "questions": questions}
+    return None
+
+
+def response(card, answer):
+    if answer is None:
+        return contract.server_request_treatment(card["kind"]).decline
+    if card["kind"] == "approval":
+        if answer not in card["choices"]:
+            raise ValueError("Choose an offered approval action.")
+        return {"result": {"choice": answer}}
+    questions = card["questions"]
+    if not isinstance(answer, dict):
+        answer = {questions[0]["qid"]: answer}
+    answers = {}
+    for question in questions:
+        qid = question["qid"]
+        value = answer.get(qid)
+        if question.get("multi_select"):
+            values = value if isinstance(value, list) else [value]
+            value = json.dumps([text(v) for v in values], ensure_ascii=False)
+        elif question.get("omh_closed_choices") and value not in question.get("choices", []):
+            raise ValueError("Choose an offered response.")
+        answers[qid] = text(value)
+    return {"result": {"answers": answers}}
+
+
+def send(call, sid, prompt, queued, paths):
+    if not isinstance(paths, list) or len(paths) > 12:
+        raise ValueError("Attach up to twelve images.")
+    staged = []
+    try:
+        for value in paths:
+            path = Path(text(value, 4096))
+            if not path.is_absolute() or not path.is_file() or path.is_symlink():
+                raise ValueError("Select an image file on this computer.")
+            result = call("image.attach", {"session_id": sid, "path": str(path)})
+            staged.append(text(result.get("path"), 4096))
+        params = {"session_id": sid, "text": text(prompt)}
+        if queued:
+            params["queued"] = True
+        return call("prompt.submit", params)
+    except Exception:
+        for path in staged:
+            try:
+                call("image.detach", {"session_id": sid, "path": path})
+            except (RuntimeError, OSError):
+                pass
+        raise
