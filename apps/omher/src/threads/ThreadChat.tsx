@@ -108,8 +108,9 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           skillsOf={bot.name}
           // one control per thread: a request still out for another thread never holds or notes on this one
           modelControl={Picker ? <Picker key={thread} bot={bot} chat={chat} thread={thread} /> : undefined}
-          // a thread still being created takes no message until its real id arrives
+          // a thread still being created, or a link that is coming back, takes text and no message yet
           offline={bot.status === "offline" || away || !!row?.pending}
+          mayType={away || !!row?.pending || !!bot.host}
           offlineText={row?.pending ? t("thread.starting") : away ? t("chat.connecting") : undefined}
           onSend={(text) => void s.threadSend(bot.name, thread, text)}
           onQueue={(text) => void s.threadSend(bot.name, thread, text, { queue: true })}
