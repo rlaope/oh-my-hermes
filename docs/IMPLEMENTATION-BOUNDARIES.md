@@ -561,14 +561,16 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   imports it. `docs/OMHER-BOUNDARY.md` states it and
   `tests/test_omher_boundary.py` pins it.
 - omh-mobile, the phone app under `apps/omh-mobile/`: not core. Over the
-  person's own SSH it runs `omh mobile status` (local reads and fixed
-  read-only host probes) and `omh mobile chat` (bytes to and from the
-  owner-only Unix socket of the running omher); `docs/OMH-MOBILE.md` states
-  both. `omh mobile pair` adds the app's key to `~/.ssh/authorized_keys` as
-  one tagged line. The phone gets no terminal. `omh mobile unpair` takes
-  only tagged lines back out, then reads the process list once (`ps`) and ends
-  (`SIGTERM`) only this account's sshd connection processes that run the
-  forced command; it names every other SSH connection it leaves open.
+  person's own SSH it runs `omh mobile status` (local reads and fixed read-only
+  host probes) and `omh mobile chat` (bytes to and from the owner-only Unix
+  socket of the running omher); `docs/OMH-MOBILE.md` states both. `omh mobile
+  code` prints this computer's address and host key fingerprints as links for
+  the app (local reads, no secret). `omh mobile pair` adds the app's key to
+  `~/.ssh/authorized_keys` as one tagged line. The phone gets no terminal. `omh
+  mobile unpair` takes only tagged lines back out, then reads the process list
+  once (`ps`) and ends (`SIGTERM`) only this account's sshd connection
+  processes that run the forced command; it names every other SSH connection it
+  leaves open.
 
 ## Maintenance procedure files
 

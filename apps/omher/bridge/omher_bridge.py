@@ -3910,7 +3910,8 @@ PLATFORMS_TTL_MISS = 120.0
 # This table is the whole list: an entry needs a boundary rule of its own (`platforms`: rule 43; `bot_templates`:
 # rule 44; `kanban_board`: rule 77; `cron_proof`: rule 95).
 OMH_READS = {"platforms": ("hermes", "platforms"), "bot_templates": ("profile", "bot-templates", "--json"),
-             "kanban_board": ("hermes", "kanban"), "cron_proof": ("hermes", "cron-proof")}
+             "kanban_board": ("hermes", "kanban"), "cron_proof": ("hermes", "cron-proof"),
+             "phone_code": ("mobile", "code", "--json")}
 OMH_READ_TIMEOUT = 20.0  # a read still running then is stopped (`_stop_run`)
 OMH_APPLY_TIMEOUT = 120.0  # rule 44's `omh apply` for the bot just made: it copies OMH's plugin into the new profile
 OMH_READ_OUTPUT_MAX = 1 << 20  # what it prints, at most; a longer answer is refused, not cut
@@ -4139,6 +4140,21 @@ def run_omh_apply(omh: str, home: Path, name: str) -> bool:
     if not PROFILE_ID.fullmatch(name):
         raise ValueError(f"not a profile name: {name!r}")
     return _run_omh([omh, "--hermes-home", str(home), "apply", "--profile", name, "--json"], OMH_APPLY_TIMEOUT) is not None
+
+
+def phone_codes(text: str | None) -> dict | None:
+    """`omh_mobile_code/v1` as Settings shows it, or None when it is not that."""
+    try:
+        d = json.loads(text or "")
+        if d["schema_version"] != "omh_mobile_code/v1":
+            return None
+        codes = [{"host": str(c["host"]), "link": str(c["link"])} for c in d["codes"][:8]]
+        if any(not c["link"].startswith("omhmobile://add?") for c in codes):
+            return None
+        return {"codes": codes, "fingerprints": [str(f) for f in d["host_key_fingerprints"][:3]],
+                "ssh": d["remote_login_on"] if isinstance(d["remote_login_on"], bool) else None}
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def _run_omh(argv: list[str], timeout: float) -> str | None:
@@ -20610,6 +20626,7 @@ class Bridge:
         self.ops = {
             "updates.component": self.op_component_update,
             "phone_app.get": self.op_phone_app_get, "phone_app.set": self.op_phone_app_set,
+            "phone_app.codes": self.op_phone_app_codes,
             "hello": self.op_hello, "bots.list": self.op_bots_list, "chat.open": self.op_chat_open,
             "chat.persistent": self.op_chat_persistent,
             "chat.send": self.op_chat_send, "chat.interrupt": self.op_chat_interrupt,
@@ -26195,6 +26212,18 @@ class Bridge:
             self.phone_door.want(False)
             await self.phone_door.close()
         return await self.op_phone_app_get({})
+
+    async def op_phone_app_codes(self, p) -> dict:
+        """The links a phone scans to find this computer (rule 125): OMH's `omh mobile code` through rule 43's runner, its
+        `phone_code` read. Takes nothing from the page. `omh` is `missing` when it is not on this computer, `unavailable`
+        when it gave no answer (an `omh` without it)."""
+        if not self._has_phone_door():
+            raise BridgeError("unsupported", "The phone app cannot connect to this omher")
+        omh = omh_path()
+        if not omh:
+            return {"omh": "missing", "codes": [], "fingerprints": [], "ssh": None}
+        found = phone_codes(await asyncio.to_thread(run_omh_read, omh, self.home, "phone_code"))
+        return {"omh": "ok", **found} if found else {"omh": "unavailable", "codes": [], "fingerprints": [], "ssh": None}
 
     async def op_hello(self, p) -> dict:
         hermes = {"home": str(self.home)}

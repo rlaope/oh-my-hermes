@@ -227,6 +227,54 @@
 .st-row:has(.st-range) {
   flex-wrap: wrap;
 }
+.st-row.phone-app {
+  flex-wrap: wrap;
+}
+.st-row.phone-app > .st-v {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.st-row.phone-app > .st-k {
+  flex: 1 1 200px;
+}
+.phone-code {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  color: var(--muted);
+}
+.phone-code > svg {
+  width: 200px;
+  height: 200px;
+  flex: none;
+  border-radius: var(--r-sm);
+}
+.phone-code > div {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.phone-code code {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.phone-code-warn {
+  color: var(--warn-text);
+}
+.phone-code-hosts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.phone-code-hosts .on {
+  border-color: var(--accent);
+  color: var(--ink);
+}
 .st-row:has(.st-range) .st-k {
   flex: 1 1 168px;
 }

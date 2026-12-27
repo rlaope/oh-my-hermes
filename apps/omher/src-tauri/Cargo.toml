@@ -42,6 +42,8 @@ icu_normalizer = { version = "2", default-features = false, features = ["compile
 png = "0.18"
 zune-core = { version = "0.5", default-features = false, features = ["std"] }
 zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+# Settings › General › Phone app: the connection link as a QR code (qr.rs); no dependencies of its own
+qrcodegen = "=1.8.0"
 # Cancel stops the update download task (updates.rs: its abort handle); already in the tree via tauri
 tokio = { version = "1", default-features = false }
 

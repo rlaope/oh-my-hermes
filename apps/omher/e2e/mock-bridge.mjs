@@ -1933,6 +1933,12 @@ function nodeSessionOp(p) {
 
 const PHONE_APP = { supported: true, on: false, open: false, phones: [], fail: "" };
 let phoneApp = { ...PHONE_APP };
+let phoneCodes = {
+  omh: "ok",
+  ssh: true,
+  fingerprints: ["SHA256:q2V0dGhlbW9ja2ZpbmdlcnByaW50bm90cmVhbDA"],
+  codes: ["studio.local", "192.168.0.9", "studio.tail1234.ts.net"].map((host) => ({ host, link: `omhmobile://add?v=1&n=Studio&h=${host}&p=22&u=me&k=q2V0dGhlbW9ja2ZpbmdlcnByaW50bm90cmVhbDA` })),
+};
 
 const OPS = {
   "updates.component": ({ component, mode }) => ({
@@ -2885,7 +2891,9 @@ const OPS = {
     phoneApp = { ...phoneApp, on: p.on === true, open: p.on === true, phones: p.on === true ? phoneApp.phones : [] };
     return structuredClone(phoneApp);
   },
+  "phone_app.codes": () => phoneCodes,
   "mock.phone_app": (p) => {
+    if (p.codes) phoneCodes = { ...phoneCodes, ...p.codes };
     phoneApp = { ...phoneApp, ...p.state };
     return {};
   },

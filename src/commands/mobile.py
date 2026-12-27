@@ -104,6 +104,23 @@ def cmd_mobile_pair(args: argparse.Namespace) -> int:
     return code
 
 
+def cmd_mobile_code(args: argparse.Namespace) -> int:
+    facts = mobile_pair.connect_facts(
+        platform=sys.platform, run=run_probe, read=read_probe_file, node_name=_node_name(),
+        user=mobile_pair.account_name(),
+    )
+    payload = mobile_pair.connection_codes(facts, name=_node_name().removesuffix(".local"))
+    _print_payload(args, payload, format_codes)
+    return 0 if payload["codes"] or _wants_json(args) else 1
+
+
+def format_codes(payload: dict[str, Any]) -> str:
+    if not payload["codes"]:
+        return "omh mobile code: this computer has no SSH host key or no address yet. Turn on its SSH server first."
+    lines = ["Open one of these links on the phone, or paste it into Host in the app:"]
+    return "\n".join(lines + [f"  {row['link']}" for row in payload["codes"]])
+
+
 def cmd_mobile_unpair(args: argparse.Namespace) -> int:
     payload, code = mobile_pair.unpair(args.key, home=Path.home(), remove_all=args.all, dry_run=args.dry_run)
     # Also when no phone is left in the file, so that a second run ends what an interrupted first one left open.
@@ -355,6 +372,13 @@ def _add_mobile_commands(sub) -> None:
     )
     pair.add_argument("--allow-interactive", action="store_true", help=argparse.SUPPRESS)
     pair.set_defaults(func=cmd_mobile_pair)
+
+    code = mobile_sub.add_parser(
+        "code",
+        help="Print links that fill in this computer's address and host key fingerprint in the app. Local reads only.",
+    )
+    code.add_argument("--json", action="store_true", help="Print one omh_mobile_code/v1 payload (one line).")
+    code.set_defaults(func=cmd_mobile_code)
 
     unpair = mobile_sub.add_parser(
         "unpair",

@@ -38,6 +38,7 @@ mod process_tree;
 mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
+mod qr;
 mod reading_positions;
 mod remote;
 mod remote_web;
@@ -1879,6 +1880,7 @@ pub fn run() {
             autostart_get,
             autostart_set,
             open_external,
+            qr::phone_code_qr,
             install_engine,
             install_engine_command,
             account_env,

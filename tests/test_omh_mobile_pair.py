@@ -374,6 +374,23 @@ class UnpairAndListTests(_Home):
             self.assertEqual((code, payload["status"]), (2, "invalid_target"))
 
 
+class ConnectionCodeTests(unittest.TestCase):
+    def test_a_link_for_each_host_says_what_the_app_reads(self) -> None:
+        key = "q2V0dGhlbW9ja2ZpbmdlcnByaW50bm90+mVhbDA/abc"  # as in apps/omh-mobile/src-tauri/src/code.rs
+        facts = dict(FACTS, port=22, user="me@example.com", host_key_fingerprints=[
+            {"type": "ssh-ed25519", "fingerprint": f"SHA256:{key}", "path": "x"}] * 4,
+            host_candidates=[{"host": "studio.local", "kind": "local_name"}, {"host": "10.0.0.4", "kind": "lan"}])
+        payload = mobile_pair.connection_codes(facts, name="Studio Mac")
+        k = key.replace("+", "-").replace("/", "_")
+        self.assertEqual(payload["codes"][0]["link"],
+                         "omhmobile://add?v=1&n=Studio%20Mac&h=studio.local&p=22&u=me%40example.com" + f"&k={k}" * 3)
+        self.assertIn("&h=10.0.0.4&", payload["codes"][1]["link"])
+
+    def test_no_host_key_means_no_code(self) -> None:
+        payload = mobile_pair.connection_codes(dict(FACTS, host_key_fingerprints=[]), name="")
+        self.assertEqual(payload["codes"], [])
+
+
 class HostFactTests(unittest.TestCase):
     def _run(self, table):
         return lambda argv: table.get(tuple(argv))

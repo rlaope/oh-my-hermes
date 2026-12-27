@@ -1225,6 +1225,15 @@ export interface PhoneAppState {
   phones: { id: string; name: string; since: number }[];
 }
 
+/** What a phone scans to find this computer (`omh mobile code`): a link for each address it has. `ssh`: whether the SSH
+ *  server is on, null when omh could not tell. */
+export interface PhoneCodes {
+  omh: "ok" | "missing" | "unavailable";
+  codes: { host: string; link: string }[];
+  fingerprints: string[];
+  ssh: boolean | null;
+}
+
 /** op name -> { params, result }. `bot` is always the profile name. `session` (optional) names a folder chat
  *  the bridge created with `folder.open`; without it an op acts on the bot's main chat. `id` is the frame's
  *  own request id, so no op takes a param named `id` (accounts use `account`). */
@@ -1723,6 +1732,7 @@ export interface OpMap {
   /** Whether a phone paired over SSH may join this omher's bot chat, and the phones on it now. Desktop only. */
   "phone_app.get": { params: Record<string, never>; result: PhoneAppState };
   "phone_app.set": { params: { on: boolean }; result: PhoneAppState };
+  "phone_app.codes": { params: Record<string, never>; result: PhoneCodes };
   "computer.status": { params: Record<string, never>; result: ComputerStatus };
   /** A bot's `computer_use` switch as a new session gets it: its gateway's `profiles.describe` (a gateway omher is
    *  attached to only), off with why `disabled` when the profile's `agent.disabled_toolsets` names it. */

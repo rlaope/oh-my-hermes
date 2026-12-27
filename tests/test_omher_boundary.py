@@ -7073,7 +7073,8 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
         self.assertEqual(ast.literal_eval(table), {"platforms": ("hermes", "platforms"),
                                                    "bot_templates": ("profile", "bot-templates", "--json"),  # rule 44
                                                    "kanban_board": ("hermes", "kanban"),  # rule 77
-                                                   "cron_proof": ("hermes", "cron-proof")})  # rule 95
+                                                   "cron_proof": ("hermes", "cron-proof"),  # rule 95
+                                                   "phone_code": ("mobile", "code", "--json")})  # rule 125
         argv = ast.unparse(self.fns["omh_read_argv"].body[-1])
         self.assertEqual(argv, "return [omh, '--hermes-home', str(home), *OMH_READS[read]]")
         self.assertEqual(ast.unparse(self.fns["run_omh_read"].body[-1]), "return _run_omh(omh_read_argv(omh, home, read), timeout)")
@@ -7096,18 +7097,19 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
         self.assertIn("PLATFORMS_TTL = 30.0", self.source)
         self.assertIn("PLATFORMS_TTL_MISS = 120.0", self.source)
         # only run_omh_read builds an `omh` argv; PlatformStates runs it (its default runner) for `platforms`, rule
-        # 44's op_bots_templates for `bot_templates`, rule 77's op_bots_kanban_board for `kanban_board`, and rule 95's
-        # op_automations_proof for `cron_proof`, nothing else
+        # 44's op_bots_templates for `bot_templates`, rule 77's op_bots_kanban_board for `kanban_board`, rule 95's
+        # op_automations_proof for `cron_proof`, and rule 125's op_phone_app_codes for `phone_code`, nothing else
         builders = [n for n, f in self.fns.items() if n != "omh_read_argv"
                     and any(isinstance(c, ast.Name) and c.id == "omh_read_argv" for c in ast.walk(f))]
         self.assertEqual(builders, ["run_omh_read"])
         states = next(c for c in ast.walk(self.tree) if isinstance(c, ast.ClassDef) and c.name == "PlatformStates")
         refs = [c for c in ast.walk(self.tree) if isinstance(c, ast.Name) and c.id == "run_omh_read"]
-        self.assertEqual(len(refs), 4)
+        self.assertEqual(len(refs), 5)
         self.assertIn(refs[0], list(ast.walk(states)))
-        self.assertIn(refs[1], list(ast.walk(self.fns["op_bots_templates"])))
-        self.assertIn(refs[2], list(ast.walk(self.fns["op_bots_kanban_board"])))
-        self.assertIn(refs[3], list(ast.walk(self.fns["op_automations_proof"])))
+        self.assertIn(refs[1], list(ast.walk(self.fns["op_phone_app_codes"])))
+        self.assertIn(refs[2], list(ast.walk(self.fns["op_bots_templates"])))
+        self.assertIn(refs[3], list(ast.walk(self.fns["op_bots_kanban_board"])))
+        self.assertIn(refs[4], list(ast.walk(self.fns["op_automations_proof"])))
         self.assertIn("asyncio.to_thread(run_omh_read, omh, self.home, 'bot_templates')",
                       ast.unparse(self.fns["op_bots_templates"]))
         self.assertIn("self._run(omh, self.home, 'platforms')", ast.unparse(states))

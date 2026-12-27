@@ -74,10 +74,15 @@ card.
    `~/.ssh/authorized_keys` and prints the SSH server status, host names,
    port, user and fingerprints. You can also ask a coding agent on that
    computer to do it.
-3. Enter a name, a printed host, the port and the user on the phone.
+3. In omher on the computer, open Settings > General > Phone app and press
+   "Show code". Scan the code with the phone's camera, compare the address and
+   the fingerprint on both screens, and tap "Connect". If the camera does not
+   open the app, press "Copy link" in omher, send it to the phone and paste it
+   into Host. That is all; steps 4 and 5 are for entering it by hand.
+4. Enter a name, a printed host, the port and the user on the phone.
    Tap "Check the computer". A failed check or a cancelled setup leaves the
    previously saved computer in place.
-4. Compare the fingerprint on your phone with the one printed by the
+5. Compare the fingerprint on your phone with the one printed by the
    computer. If they match, tap "Pin and continue" or, for a known key,
    "Continue". The app saves the computer and its key together on confirmation.
    The app never asks for a password.
@@ -150,9 +155,23 @@ itself, because sshd blocks an address that keeps failing to sign in.
 | `omh mobile status --json` | the computer | Prints one `omh_mobile_status/v1` payload: the host, its CPU, memory, disk and battery, OMH's HUD summary, the menu bar status summary and the newest DAG runs. Reads local state only; no network call. |
 | `omh mobile chat` | the computer | Joins the bot chat of the running omher (Chat, below). It is a request the paired key may make, not a command to type. |
 | `omh mobile pair '<key line>'` | the computer, run by the person or their coding agent | Adds the phone's key to `~/.ssh/authorized_keys` for the status and the chat, and prints what to type into the app. `omh mobile unpair` takes it back out. |
+| `omh mobile code` | the computer, run by omher or the person | Prints the links behind omher's QR code: address, user and host key fingerprints. Local reads only. |
 | SSH client | the phone | Connects over SSH with the app's own key and runs the two commands above through the login shell, without a terminal. |
 | Chat page | the phone | omher's own phone page (`apps/omher/src/phone`), built into the app from the same commit. It has no terminal code in it. |
 | Home-screen widget | the phone | Android AppWidget (iOS WidgetKit is planned). It draws the last status snapshot the app saved and opens the chat when tapped. |
+
+### The code
+
+`omh mobile code` prints one `omhmobile://add` link for each address this
+computer has: name, host, port, user and up to three SSH host key
+fingerprints. omher draws it as a QR code. It holds no secret and lets no phone
+in: only `omh mobile pair` does.
+
+Any page can make such a link, so the app reads it strictly, shows what it says
+and asks. It then connects only to a computer that shows a fingerprint from
+the code, and never offers to trust another one. A code adds a computer. It
+cannot change one: while the phone is linked to another computer the code is
+refused, and so is a key that differs from the one the app has pinned.
 
 ## The link
 

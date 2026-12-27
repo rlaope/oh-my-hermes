@@ -327,6 +327,22 @@ test("Phone app: off by default, on and off from one switch, the phones on it na
     await page.emulateMedia({ colorScheme });
     await row.screenshot({ path: join(SHOTS, `phone-app-${colorScheme}.png`) });
   }
+  // the code a phone scans: another address is another code (the picture is a stand-in: qr.rs draws the real one)
+  await page.evaluate(() => Object.assign(window as any, { __TAURI_INTERNALS__: { invoke: async (c: string, a: any) => (c === "phone_code_qr" ? { size: 21, path: `M0 0h${a.link.includes("192.168") ? 2 : 1}v1h-1z` } : null) } }));
+  await page.getByTestId("phone-code-toggle").click();
+  const code = page.getByTestId("phone-code");
+  await expect(code.getByRole("img", { name: "Code for studio.local" })).toBeVisible();
+  await expect(code).toContainText("SHA256:q2V0dGhlbW9ja2ZpbmdlcnByaW50bm90cmVhbDA");
+  await code.getByRole("radio", { name: "192.168.0.9" }).click();
+  await expect(code.getByRole("img", { name: "Code for 192.168.0.9" })).toBeVisible();
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await row.screenshot({ path: join(SHOTS, `phone-code-${colorScheme}.png`) });
+  }
+  await page.getByTestId("phone-code-toggle").click();
+  await mock("mock.phone_app", { state: {}, codes: { omh: "unavailable", codes: [] } });
+  await page.getByTestId("phone-code-toggle").click();
+  await expect(page.getByTestId("phone-code-none")).toHaveText("Update oh-my-hermes on this computer to show the code.");
   await toggle.click();
   await expect(state).toHaveText("Off. No phone can connect.");
   await mock("mock.phone_app", { state: { fail: "Could not open the socket" } });

@@ -3565,6 +3565,10 @@
       },
       "result": "PeerProbe"
     },
+    "phone_app.codes": {
+      "params": {},
+      "result": "PhoneCodes"
+    },
     "phone_app.get": {
       "params": {},
       "result": "PhoneAppState"

@@ -81,6 +81,20 @@ class Door(PhoneAppCase):
         self.assertFalse(self.path.exists())
         self.assertEqual(await asyncio.wait_for(reader.read(), 10), b"")
 
+    async def test_the_code_a_phone_scans_comes_from_omh(self) -> None:
+        link = "omhmobile://add?v=1&n=S&h=studio.local&p=22&u=me&k=x"
+        good = {"schema_version": "omh_mobile_code/v1", "remote_login_on": True, "host_key_fingerprints": ["SHA256:x"],
+                "codes": [{"host": "studio.local", "kind": "local_name", "link": link}]}
+        with mock.patch.object(ob, "omh_path", return_value="/x/omh"), \
+                mock.patch.object(ob, "run_omh_read", return_value=json.dumps(good)) as run:
+            self.assertEqual(await self.bridge.op_phone_app_codes({}), {
+                "omh": "ok", "ssh": True, "fingerprints": ["SHA256:x"], "codes": [{"host": "studio.local", "link": link}]})
+            for bad in (None, "", "{}", json.dumps({**good, "codes": [{"host": "x", "link": "https://example.com"}]})):
+                run.return_value = bad
+                self.assertEqual((await self.bridge.op_phone_app_codes({}))["omh"], "unavailable")
+        with mock.patch.object(ob, "omh_path", return_value=None):
+            self.assertEqual((await self.bridge.op_phone_app_codes({}))["omh"], "missing")
+
     async def test_it_opens_again_with_omher_and_over_a_socket_a_crash_left(self) -> None:
         await self.on()
         with socket.socket(socket.AF_UNIX) as left:

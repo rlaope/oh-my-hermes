@@ -6,6 +6,7 @@ import type { PhoneAppState } from "../lib/protocol";
 import { t } from "../i18n";
 import { Toggle } from "../pages/kit";
 import { useBridgeOpen, useStore } from "../state/store";
+import { PhoneCode } from "./PhoneCode";
 
 /** How often the row reads again while it is shown, so that a phone that comes or goes is seen. */
 const READ_MS = 5000;
@@ -24,6 +25,7 @@ export function PhoneAppRow() {
   const [state, setState] = useState<PhoneAppState | null>(null);
   const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState(false);
   const asked = useRef(0);
 
   useEffect(() => {
@@ -55,7 +57,7 @@ export function PhoneAppRow() {
       });
   };
   return (
-    <div className="st-row" data-testid="phone-app-row">
+    <div className="st-row phone-app" data-testid="phone-app-row">
       <div className="st-k">
         <b>{t("phoneApp.title")}</b>
         <span id="phone-app-hint">{t("phoneApp.hint")}</span>
@@ -69,8 +71,14 @@ export function PhoneAppRow() {
         )}
       </div>
       <div className="st-v">
+        {state.on && state.open && (
+          <button type="button" className="st-btn" aria-expanded={code} onClick={() => setCode(!code)} data-testid="phone-code-toggle">
+            {t(code ? "phoneApp.codeHide" : "phoneApp.codeShow")}
+          </button>
+        )}
         <Toggle on={state.on} label={t("phoneApp.title")} onChange={flip} disabled={busy || !online} describedBy="phone-app-hint" testId="phone-app-toggle" />
       </div>
+      {code && state.on && state.open && <PhoneCode />}
     </div>
   );
 }

@@ -43,6 +43,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlencode
 
 from ..plugin_bundle.omh.net_scope import is_tailscale_address
 from .mobile_status import Reader, Runner
@@ -50,6 +51,7 @@ from .mobile_status import Reader, Runner
 PAIR_SCHEMA_VERSION = "omh_mobile_pair/v1"
 PAIRS_SCHEMA_VERSION = "omh_mobile_pairs/v1"
 UNPAIR_SCHEMA_VERSION = "omh_mobile_unpair/v1"
+CODE_SCHEMA_VERSION = "omh_mobile_code/v1"
 
 # The comment the app gives its key (`KEY_COMMENT` in apps/omh-mobile/src-tauri/src/keys.rs), and the tag that marks
 # a line as the app's: `unpair` removes only lines whose comment starts with it.
@@ -644,6 +646,30 @@ def next_steps(*, platform: str, facts: dict[str, Any], status: str, warnings: l
             )
     return steps
 
+
+
+def connection_codes(facts: dict[str, Any], *, name: str) -> dict[str, Any]:
+    """The `omh_mobile_code/v1` payload: one `omhmobile://add` link for each host the phone may use.
+
+    The app reads the link (`apps/omh-mobile/src-tauri/src/code.rs`), shows what it says and pins only a host key it
+    names. Nothing in it is secret, and it lets no phone in: that takes `omh mobile pair`.
+    """
+    keys = [row["fingerprint"].removeprefix("SHA256:").translate(str.maketrans("+/", "-_"))
+            for row in facts["host_key_fingerprints"][:3]]
+    codes = []
+    for row in facts["host_candidates"] if keys else []:
+        query = [("v", "1"), ("n", name[:MAX_NAME] or row["host"][:MAX_NAME]), ("h", row["host"]),
+                 ("p", str(facts["port"])), ("u", facts["user"]), *(("k", key) for key in keys)]
+        codes.append({**row, "link": "omhmobile://add?" + urlencode(query, quote_via=quote)})
+    return {
+        "schema_version": CODE_SCHEMA_VERSION,
+        "name": name,
+        "user": facts["user"],
+        "port": facts["port"],
+        "remote_login_on": facts["remote_login_on"],
+        "host_key_fingerprints": [row["fingerprint"] for row in facts["host_key_fingerprints"][:3]],
+        "codes": codes,
+    }
 
 
 # ---------------------------------------------------------------------------

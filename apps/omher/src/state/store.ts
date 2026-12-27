@@ -84,6 +84,7 @@ import type {
   ComputerDriverRun,
   ComputerStatus,
   PhoneAppState,
+  PhoneCodes,
   ComputerToggle,
   BackupChain,
   BackupSet,
@@ -4359,6 +4360,7 @@ export interface Actions {
   computerStatus(): Promise<ComputerStatus>;
   phoneApp(): Promise<PhoneAppState>;
   setPhoneApp(on: boolean): Promise<PhoneAppState>;
+  phoneCodes(): Promise<PhoneCodes>;
   computerBot(bot: string): Promise<OpMap["computer.bot"]["result"]>;
   computerToggle(bot: string, on: boolean): Promise<ComputerToggle>;
   computerDriver(verb: "install" | "grant"): Promise<ComputerDriverRun>;
@@ -6805,6 +6807,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     computerStatus: () => bridge.request("computer.status", {}),
     phoneApp: () => bridge.request("phone_app.get", {}),
     setPhoneApp: (on) => bridge.request("phone_app.set", { on }),
+    phoneCodes: () => bridge.request("phone_app.codes", {}),
     computerBot: (bot) => bridge.request("computer.bot", { bot }),
     computerToggle: (bot, on) => bridge.request("computer.toggle", { bot, on }),
     computerDriver: (verb) => (verb === "install" ? bridge.request("computer.install", {}) : bridge.request("computer.grant", {})),
