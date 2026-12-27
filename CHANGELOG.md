@@ -31,15 +31,17 @@ All notable changes will be documented here.
   read a record, decided, and wrote it back later. What another command saved in between was
   gone. Now these records are read, decided on and written in one step:
   - **Goals:** creating the same goal again keeps its progress; with other criteria it is
-    refused. Before, it said ok and started the goal over.
+    refused. Before, it said ok and started the goal over. A goal an older OMH made is not
+    created again either, because it did not keep the exact text; its progress stays.
   - **Coding runs:** a note no longer takes back a verification, a verification counts only
-    for the result it was made for, and a red CI result does not disappear under an older
-    green one.
+    for the result it was made for, also when another one is saved meanwhile, and a red CI
+    result does not disappear under an older green one.
   - **Watches, drafts and lessons:** a pause after three failures stays, recording a draft or
     lesson again keeps its review, and an approval or an outcome goes only to the version the
     command read.
   - **Stop:** a stopped session stays stopped after a restart, also when another terminal
-    was saving at that moment. If the stop cannot be saved, the terminal says so.
+    was saving at that moment or tells later how the stopped turn ended. If the stop cannot
+    be saved, the terminal says so.
   - **Settings:** two choices saved at once are both kept, and a settings pack is applied
     whole or not at all.
   - **Phone pairing:** two `omh mobile pair` or `unpair` at the same moment both count. If the

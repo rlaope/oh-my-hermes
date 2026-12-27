@@ -446,11 +446,12 @@ class TurnEndRecordTests(Home):
     @requires_enforced_file_lock
     def test_a_stop_stands_until_another_turn_starts_whatever_another_window_says(self) -> None:
         """Mutations: let the end of the stopped turn, or its start told late, take the stop back; let nothing do it."""
-        start = Event("message.start", SID, {"turn_id": "turn-1"})
         end = Event("message.complete", SID, dict(HERMES_STOPPED))
         for beside in (False, True):
-            for late in (False, True):
-                with self.subTest(beside=beside, late=late), mock.patch.object(self, "home", self.home / f"{beside}{late}"):
+            for named, late in ((True, False), (True, True), (False, False)):  # an older Hermes names no turn
+                with (self.subTest(beside=beside, named=named, late=late),
+                      mock.patch.object(self, "home", self.home / f"{beside}{named}{late}")):
+                    start, later = (Event("message.start", SID, {"turn_id": turn} if named else {}) for turn in ("turn-1", "turn-2"))
                     (app, _client, _now), (other, _client, _now) = self.app(), self.app()
                     app._on_event(start)
                     if not late:
@@ -464,7 +465,7 @@ class TurnEndRecordTests(Home):
                     wait_out(resumed, now)
                     self.assertEqual(sent(client), [])
 
-                    other._on_event(Event("message.start", SID, {"turn_id": "turn-2"}))
+                    other._on_event(later)
                     self.assertEqual(read_turn_end(self.home, STORED), TURN_OPEN)
                     other._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
                     self.assertEqual(read_turn_end(self.home, STORED), TURN_DONE)
