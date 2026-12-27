@@ -1089,7 +1089,8 @@ def _own_report(record: Mapping[str, Any], node: str, path: Path) -> bool:
     attempt = (next(item for item in record["nodes"] if item["id"] == node).get("attempts") or [{}])[-1]
     return path.is_file() and not path.is_symlink() and (
         attempt.get("n", 1) == 1 or "report" in attempt
-        or path.lstat().st_mtime >= attempt.get("opened_at", attempt["handed_out_at"]))
+        # A file system may keep only whole seconds.
+        or (at := path.lstat().st_mtime) >= (out := attempt.get("opened_at", attempt["handed_out_at"])) or at == int(out))
 
 
 def read_handoff(record: Mapping[str, Any], omh_home: Path, node: str, task_id: str) -> tuple[bool, str]:

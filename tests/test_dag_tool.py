@@ -3000,7 +3000,7 @@ class AutoResumeTests(unittest.TestCase):
 
     def test_a_retry_of_an_older_omh_does_not_take_the_report_left_before_it(self) -> None:
         """Mutation: drop the date: a retry that was out during the update is accepted on the stopped attempt's file."""
-        moment = time.time()
+        moment = int(time.time()) + 0.7
         with homes() as home:
             self.out(home, moment - 100, probes=hermes_process(1000))
             path = dag_run.record_path(home.omh, PARENT, "feat")
@@ -3015,7 +3015,7 @@ class AutoResumeTests(unittest.TestCase):
                 report = handoff(home, "feat", "api", "half of it")
                 os.utime(report, (moment - 60, moment - 60))
                 left = call(action="settle", run="feat", node="api", outcome="accepted")
-                os.utime(report, (moment - 20, moment - 20))
+                os.utime(report, (int(moment - 40), int(moment - 40)))  # written since, by a file system of whole seconds
                 own = call(action="settle", run="feat", node="api", outcome="accepted")
         self.assertEqual((left.get("reason"), own["status"]), ("handoff_missing", "ok"), left)
 
