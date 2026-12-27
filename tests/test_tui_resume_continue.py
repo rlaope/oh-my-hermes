@@ -146,6 +146,26 @@ class LaunchResumeTests(Home):
         self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
         self.assertEqual(read_turn_end(self.home, "another"), TURN_DONE)
 
+    @requires_enforced_file_lock
+    def test_a_stop_outlives_an_older_write_of_its_own_session(self) -> None:
+        """Mutation: drop every stop kept beside the record once an end is written: the stop is gone and it goes on."""
+        write = local_store.atomic_write_json
+        for before in (0, 2):
+            with self.subTest(before=before), mock.patch.object(self, "home", self.home / str(before)):
+                for _ in range(before):
+                    with file_lock(turn_ends_path(self.home)):
+                        record_turn_end(self.home, STORED, TURN_STOPPED, 0.5)
+
+                def stopped_right_after(path, value, **kwargs):
+                    write(path, value, **kwargs)  # the record says open; its writer still holds the lock
+                    self.assertTrue(record_turn_end(self.home, STORED, TURN_STOPPED, 2.0))
+
+                with mock.patch.object(local_store, "atomic_write_json", stopped_right_after):
+                    record_turn_end(self.home, STORED, TURN_OPEN, 1.0)
+                app, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
+                wait_out(app, now)
+                self.assertEqual((sent(client), len(list(self.home.rglob("stopped-*")))), ([], 1))
+
     def test_nothing_left_is_never_resumed(self) -> None:
         for end in (TURN_DONE, TURN_OPEN, None):
             with self.subTest(end=end):
