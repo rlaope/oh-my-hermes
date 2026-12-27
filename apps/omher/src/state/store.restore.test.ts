@@ -1,0 +1,175 @@
+// A restored checkpoint takes messages out of the history: the chat on screen shows what is left.
+import { describe, expect, it } from "vitest";
+import type { Bot, BridgeEvent } from "../lib/protocol";
+import { createStore, type BridgeLike } from "./store";
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const kami: Bot = { name: "kami", display_name: "Kami", is_default: true, model: "m", provider: "p", description: "", status: "online", running: false };
+const TURNS = [
+  { id: "1", role: "user", text: "first ask", ts: 100 },
+  { id: "2", role: "assistant", text: "first answer", ts: 110 },
+  { id: "3", role: "user", text: "second ask", ts: 200 },
+  { id: "4", role: "assistant", text: "second answer", ts: 210 },
+];
+
+/** kami's main chat and its thread `t-1`, both holding two turns until a checkpoint is restored. */
+async function started() {
+  const left: Record<string, typeof TURNS> = { main: TURNS, "t-1": TURNS };
+  const reads: string[] = [];
+  let emit!: (ev: BridgeEvent) => void;
+  let hold: Promise<void> | null = null; // the next read of a chat has its answer, which arrives only after this
+  const opened = (of: string) => ({ messages: left[of], running: false, lost: [], model: "m", provider: "p", reasoning: "" });
+  const bridge: BridgeLike = {
+    connect: async () => {},
+    onStatus: () => () => {},
+    onAny: (h) => ((emit = h), () => {}),
+    request: (async (op: string, params: Record<string, unknown> = {}) => {
+      if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/tmp/demo" } };
+      if (op === "bots.list") return { bots: [kami] };
+      if (op === "chat.open" || op === "thread.open") {
+        const of = op === "chat.open" ? "main" : "t-1";
+        reads.push(of);
+        const res = { session_id: "s-kami", thread: "t-1", ...opened(of) };
+        const wait = hold;
+        hold = null;
+        await wait;
+        return res;
+      }
+      if (op === "chat.send") {
+        if (params.text === "never got there") throw { code: "gateway", message: "refused" };
+        return {};
+      }
+      if (op === "thread.list") return { threads: [{ thread: "t-1", title: "t-1", cwd: "", started_at: 1, running: false, needs: false, message_count: 4, last: 1 }] };
+      if (op === "rollback.restore") {
+        if (params.hash === "none") return { success: true, restored_to: "none", reason: "", restored_files: ["a.txt"], history_removed: 0, error: "" };
+        left[(params.session as string) ?? "main"] = TURNS.slice(0, 2);
+        return { success: true, restored_to: params.hash, reason: "", restored_files: [], history_removed: 2, error: "" };
+      }
+      if (op === "elsewhere.list") return { sessions: [] };
+      if (op === "routines.list") return { routines: [] };
+      if (op === "automations.list") return { automations: [] };
+      if (op === "models.options") return { providers: [], current: { model: "m", provider: "p", reasoning: "" }, reasoning_levels: [] };
+      return {};
+    }) as unknown as BridgeLike["request"],
+  };
+  const store = createStore(bridge);
+  await store.actions.init();
+  await tick();
+  const texts = (key: string) =>
+    (store.getState().chats[key]?.items ?? []).flatMap((i) => (i.kind === "user" || i.kind === "assistant" ? [i.text] : []));
+  return {
+    a: store.actions,
+    ui: () => store.getState().ui,
+    chat: (key: string) => store.getState().chats[key],
+    reads,
+    texts,
+    emit: (ev: object) => emit(ev as BridgeEvent),
+    /** Holds the answer of the next read until the returned function is called. */
+    holdRead: () => {
+      let go!: () => void;
+      hold = new Promise<void>((r) => (go = r));
+      return go;
+    },
+    /** The history as it is on the server now. */
+    history: (of: string, rows: typeof TURNS) => void (left[of] = rows),
+  };
+}
+
+describe("a restored checkpoint", () => {
+  it("in the main chat: the removed messages go", async () => {
+    const t = await started();
+    expect(t.texts("kami")).toHaveLength(4);
+    await t.a.rollbackRestore("kami", "abc");
+    await tick();
+    expect(t.reads.filter((r) => r === "main")).toHaveLength(2);
+    expect(t.texts("kami")).toEqual(["first ask", "first answer"]);
+  });
+
+  it("in an open thread: the removed messages go", async () => {
+    const t = await started();
+    await t.a.openThread("kami", "t-1");
+    expect(t.texts("fold:kami:t-1")).toHaveLength(4);
+    await t.a.rollbackRestore("kami", "abc", { session: "t-1" });
+    await tick();
+    expect(t.reads.filter((r) => r === "t-1")).toHaveLength(2);
+    expect(t.texts("fold:kami:t-1")).toEqual(["first ask", "first answer"]);
+  });
+
+  it("a turn sent and answered in this run goes too, with its steps; the one before it stays whole", async () => {
+    for (const [key, session] of [["kami", undefined], ["fold:kami:t-1", "t-1"]] as const) {
+      const t = await started();
+      if (session) await t.a.openThread("kami", session);
+      t.history(session ?? "main", TURNS.slice(0, 2));
+      const say = session ? (x: string) => t.a.threadSend("kami", session, x) : (x: string) => t.a.send(x);
+      const on = session ? { bot: "kami", session } : { bot: "kami" };
+      await say("third ask");
+      t.emit({ event: "turn.start", ...on });
+      t.emit({ event: "tool.start", ...on, tool_id: "c-1", name: "terminal", detail: "ls" });
+      t.emit({ event: "message", ...on, id: "6", text: "third answer" });
+      t.emit({ event: "turn.end", ...on, outcome: "done" });
+      expect(t.texts(key)).toContain("third answer");
+      expect(t.chat(key).items.some((i) => i.kind === "activity")).toBe(true);
+      await tick();
+      await t.a.rollbackRestore("kami", "abc", session ? { session } : undefined);
+      await tick();
+      expect(t.texts(key)).toEqual(["first ask", "first answer"]);
+      expect(t.chat(key).items.some((i) => i.kind === "activity")).toBe(false);
+      expect(t.chat(key).lastTurn).toBeNull();
+    }
+  });
+
+  it("a read that was already out brings the old history: the chat is read once more", async () => {
+    for (const [key, session] of [["kami", undefined], ["fold:kami:t-1", "t-1"]] as const) {
+      const t = await started();
+      if (session) await t.a.openThread("kami", session);
+      const go = t.holdRead();
+      t.emit({ event: "bot.restarted", bot: "kami", ok: true }); // reads every loaded chat of the bot again
+      await tick();
+      await t.a.rollbackRestore("kami", "abc", session ? { session } : undefined);
+      go();
+      await tick();
+      await tick();
+      expect(t.texts(key)).toEqual(["first ask", "first answer"]);
+    }
+  });
+
+  it("with the person in Settings by then: the thread is read, and Settings stays", async () => {
+    const t = await started();
+    await t.a.openThread("kami", "t-1");
+    const done = t.a.rollbackRestore("kami", "abc", { session: "t-1" });
+    t.a.openSettings();
+    await done;
+    await tick();
+    expect(t.ui().view).toBe("settings");
+    expect(t.texts("fold:kami:t-1")).toEqual(["first ask", "first answer"]);
+  });
+
+  it("what is sent before the new history arrives stays", async () => {
+    const t = await started();
+    const go = t.holdRead();
+    await t.a.rollbackRestore("kami", "abc");
+    await new Promise((r) => setTimeout(r, 5));
+    void t.a.send("try it another way");
+    await tick();
+    go();
+    await tick();
+    expect(t.texts("kami")).toEqual(["first ask", "first answer", "try it another way"]);
+  });
+
+  it("a message Hermes never took stays, to be sent again", async () => {
+    const t = await started();
+    await t.a.send("never got there");
+    await t.a.rollbackRestore("kami", "abc");
+    await tick();
+    expect(t.texts("kami")).toEqual(["first ask", "first answer", "never got there"]);
+  });
+
+  it("a restore that took nothing out reads nothing", async () => {
+    const t = await started();
+    const before = t.reads.length;
+    await t.a.rollbackRestore("kami", "none");
+    await tick();
+    expect(t.reads).toHaveLength(before);
+    expect(t.texts("kami")).toHaveLength(4);
+  });
+});
