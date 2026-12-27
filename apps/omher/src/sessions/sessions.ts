@@ -389,8 +389,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  next start types once its shell is ready (once; fgResume.ts `restoreLine`). */
   const fgBack = new Map<string, string>();
   /** Paused Shell rows whose program asked to be started again (Program Resume): their next start (Resume) asks the
-   *  shell to bring that program back, once. */
-  const progBack = new Set<string>();
+   *  shell to bring that program back, once. Keeps the program name so an unmounted drive can restore the notice. */
+  const progBack = new Map<string, string>();
   /** TERMINALS sessions put back after a restart whose kept history goes into their terminal before their program's
    *  first output (once). */
   const histBack = new Set<string>();
@@ -1842,7 +1842,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     if (t.run !== run) return;
     // what this terminal showed before omher restarted comes first, dimmed, under a divider (once)
-    if (!ofChat && histBack.delete(id)) {
+    const hadHist = !ofChat && histBack.delete(id);
+    if (hadHist) {
       const back = await restoredText(host, id);
       if (t.run !== run) return;
       // it stays selectable with a plain drag, whatever the new program does with the mouse (engine-restored.ts)
@@ -1866,7 +1867,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // brings it back (typeRestore) once it is ready: its output stopped for RESTORE_QUIET_MS after it began, or for
     // PROMPT_SETTLE_MS after a prompt mark (OSC 133 `A`) with nothing printed since
     t.restore = shell && !kept ? fgBack.get(id) : undefined;
-    fgBack.delete(id);
+    if (!shell || kept) fgBack.delete(id);
     if (!kept) keptFallback.delete(id);
     let quiet: ReturnType<typeof setTimeout> | null = null;
     // once typeRestore runs, no later output or prompt mark starts the wait again (its await can see more output)
@@ -2007,6 +2008,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // when this program was asked for: a CLI continuing its conversation that ends soon after could not continue it
     const began = Date.now();
     termActs.patch(id, { runAt: began }, true);
+    let progName: string | undefined;
     try {
       const onExit = (code: number | null) => {
         // a program omher stopped (the row closed, Restart) or one already replaced says nothing more
@@ -2115,13 +2117,27 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       } else if (shell) {
         // Program Resume (Settings › Terminal, on by default): a Shell row's shell may let its program ask to be started
         // again; a paused row whose program asked brings it back on Resume, once (the shell takes the record out first)
-        const prog = link && readTermSettings().programResume ? progBack.has(id) : undefined;
+        progName = progBack.get(id);
         progBack.delete(id);
+        const prog = link && readTermSettings().programResume ? progName !== undefined : undefined;
         const got = await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell, link, prog);
+        fgBack.delete(id);
         hostId = got.id;
+        // the folder it was asked to start in is gone (the host starts it in home, `shell_cwd`): never type a restore
+        // line into a shell that is not in the row's folder; list the row under the folder it runs in and say so
+        const at = ranElsewhere(r.cwd, got.cwd);
+        if (at && t.run === run) {
+          if (quiet !== null) {
+            clearTimeout(quiet);
+            quiet = null;
+          }
+          stopPrompt?.();
+          stopPrompt = null;
+          if (t.restore !== undefined) dropRestore(id, t);
+        }
         // the line the shell made (omher's own program and a one-use file: never the command) is typed once the shell
         // is at its first prompt, as a CLI put back after a restart is (typeRestore)
-        if (got.resumeLine && t.run === run && !t.restore) {
+        if (!at && got.resumeLine && t.run === run && !t.restore) {
           t.restore = got.resumeLine;
           stopPrompt = onPrompt(t.el, () => readyIn(PROMPT_SETTLE_MS));
           readyIn(RESTORE_QUIET_MS);
@@ -2131,10 +2147,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           feed(t.term, `\x1b[33m${tr("term.shellMissing", { shell: got.missing })}\x1b[0m\r\n`);
           patchRec(id, { shell: undefined });
         }
-        // the folder it was asked to start in is gone (the host starts it in home, `shell_cwd`): the row is listed
-        // under the folder it runs in, never under the dead folder's header, and both the terminal and that header
-        // say so
-        const at = ranElsewhere(r.cwd, got.cwd);
         if (t.run === run && rec(id)) {
           if (at) {
             feed(t.term, `\x1b[33m${tr("term.folderGoneRan", { folder: r.cwd, at })}\x1b[0m\r\n`);
@@ -2192,6 +2204,30 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (!ofChat && tracksId(r.agent)) findTermId(id, t, run, hostId, ID_ASK_FIRST_MS);
     } catch (e) {
       if (t.run !== run) return;
+      if (quiet !== null) {
+        clearTimeout(quiet);
+        quiet = null;
+      }
+      stopPrompt?.();
+      stopPrompt = null;
+      t.restore = undefined;
+      // The folder lives on an external/network drive that is not mounted yet: pause the row while keeping its
+      // original folder, foreground CLI restore state (`fgBack`), conversation id, history, and Program Resume notice
+      // intact so quitting saves the original folder and pressing Resume after the drive mounts continues there.
+      if (!ofChat && /^drive not mounted: /.test(errText(e))) {
+        if (hadHist) histBack.add(id);
+        disposeTerm(id);
+        termRuns.set(id, (termRuns.get(id) ?? 0) + 1);
+        patchRec(id, {
+          status: "exited",
+          exitCode: null,
+          paused: true,
+          error: tr("term.driveNotMounted", { folder: r.cwd }),
+          ...(progName ? { resumeProgram: progName } : {}),
+        });
+        return;
+      }
+      fgBack.delete(id);
       t.closed = true;
       // the shell starts nothing in a folder that is gone (`not a folder`): the row and its folder's header say so in
       // the person's words (a conversation continued from the + menu names the folder it ran in, which may be gone)
@@ -3004,7 +3040,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         return;
       }
       // a Shell row whose program asked to be started again: this start brings it back (once)
-      if (r.resumeProgram) progBack.add(id);
+      if (r.resumeProgram) progBack.set(id, r.resumeProgram);
       // the terminal view starts the program when it mounts
       patchRec(id, { paused: undefined, status: "starting", error: undefined, exitCode: null, resumeProgram: undefined });
       return;

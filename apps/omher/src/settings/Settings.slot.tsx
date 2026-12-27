@@ -41,6 +41,7 @@ import { UsagePage } from "./UsagePage";
 import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
 import { BotSections } from "./BotSections";
 import { BackupModel } from "./BackupModel";
+import { WaitTime } from "./WaitTime";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 import { useShells } from "../sessions/newMenu";
 import { SHORTCUTS } from "./shortcuts";
@@ -447,6 +448,7 @@ function BotPage({ bot }: { bot: Bot }) {
         <Row title={t("set.askBefore")} hint={t("set.askBeforeHint")}>
           <Value>{t("set.inHermes")}</Value>
         </Row>
+        <WaitTime key={bot.name} bot={bot} />
         <Row title={t("set.useComputer")} hint={t("set.useComputerHint")}>
           <button type="button" className="st-btn" onClick={() => s.openSettings("computer")} data-testid="bot-computer">
             {t("set.computerOpen")}
