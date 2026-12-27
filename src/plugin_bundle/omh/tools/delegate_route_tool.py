@@ -641,8 +641,8 @@ def _configured_providers(hermes_home: Any, omh_home: Any) -> frozenset[str]:
     A delegated child sends its whole task context to the provider a route
     names, so a route may only name one of these: the providers counted by
     `effective_provider_entitlements` (linked in auth.json, config.yaml, an
-    installed provider plugin, or `.env`, plus the recorded document, minus
-    is excluded), every `providers.<id>` block and
+    installed provider plugin, or `.env`, plus the recorded document), every
+    `providers.<id>` block and
     `model.provider` in config.yaml (a loopback block is configured even
     though entitlements skip it), the
     `custom:<name>` identities of `providers.<id>` blocks with a `base_url`
