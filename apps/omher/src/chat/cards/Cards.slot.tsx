@@ -340,7 +340,7 @@ export function QuestionInput({
   disabled: boolean;
   /** `typing`: the person is in a text field, so what stands there is not an answer yet. */
   onChange: (p: Pick, typing?: boolean) => void;
-  /** The person left the text field, or it went away with text just typed. */
+  /** The person left the text field with text just typed. */
   onLeave?: () => void;
   onGone?: (gone: boolean) => void;
   index: number;
@@ -456,7 +456,7 @@ export function QuestionInput({
           aria-label={t("card.otherN", { n: index + 1 })}
           onText={(other) => onChange({ chosen: multi ? pick.chosen : [], other }, true)}
           onLeave={onLeave}
-        onGone={onGone}
+          onGone={onGone}
           onBlur={() => {
             if (!pick.other.trim()) setOtherOpen(false);
           }}
@@ -662,7 +662,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
               aria-label={t("card.yourAnswer")}
               onText={(other) => setPick({ chosen: [], other }, true)}
               onLeave={leavePick}
-          onGone={pickGone}
+              onGone={pickGone}
             />
             <button type="submit" className="card-btn soft" disabled={busy || !pick.other.trim()}>
               {t("card.answer")}

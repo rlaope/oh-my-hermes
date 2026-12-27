@@ -3334,12 +3334,16 @@ function reduceAction(state: AppState, a: Action): AppState {
         };
       })));
     case "clarify.unsaved":
-      return touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) =>
-        {
-          if (i.kind !== "clarify" || i.request_id !== a.request_id || i.answer !== undefined) return i;
-          const { [a.key]: _, ...from } = i.from ?? {};
-          return { ...i, from, draft: i.draft && { ...i.draft, typing: i.draft.typing === a.key ? undefined : i.draft.typing }, unsaved: i.unsaved?.includes(a.key) ? i.unsaved : [...(i.unsaved ?? []), a.key] };
-        })));
+      return touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => {
+        if (i.kind !== "clarify" || i.request_id !== a.request_id || i.answer !== undefined) return i;
+        const { [a.key]: _, ...from } = i.from ?? {};
+        return {
+          ...i,
+          from,
+          draft: i.draft && { ...i.draft, typing: i.draft.typing === a.key ? undefined : i.draft.typing },
+          unsaved: i.unsaved?.includes(a.key) ? i.unsaved : [...(i.unsaved ?? []), a.key],
+        };
+      })));
     case "clarify.late":
       return touchChat(state, a.bot, (c) =>
         withItems(c, c.items.map((i) => (i.kind === "clarify" && i.request_id === a.request_id ? { ...i, late: true } : i))));
@@ -4239,7 +4243,7 @@ export interface Actions {
   respondSecure(requestId: string, answer: SecureAnswer, bot?: string): Promise<SecureFail | null>;
   /** An interview's picks so far (shared by the chat card and the Needs-you panel). */
   draftClarify(requestId: string, draft: ClarifyDraft, bot: string): void;
-  /** The person left the text field of question `key`, or it went away: what stands there now counts as an answer. */
+  /** The person left the text field of question `key`: what stands there now counts as an answer. */
   leaveClarify(requestId: string, key: string, bot: string): void;
   /** The text field of question `key` went away (`true`) or was drawn (`false`). Drawn again at once, or gone with the
    *  card (the link is down, the chat is read again): the person did not leave it, and its text is not sent. */
