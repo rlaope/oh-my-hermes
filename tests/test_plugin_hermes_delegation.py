@@ -2239,7 +2239,8 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
     def test_each_helper_of_a_batch_shows_its_own_stored_end(self):
         """Mutation: take the state of the batch for each of them: the one that finished shows as failed. Or call an
         interrupted one done."""
-        from _delegation_state import PARENT, dispatched, homes, start
+        from _delegation_state import PARENT, dispatched, homes, start, stop
+        from omh.plugin_bundle.omh.delegation_graph import build_delegation_graph
 
         with homes() as home:
             for column in ("input_tokens", "output_tokens", "cache_read_tokens", "actual_cost_usd", "estimated_cost_usd"):
@@ -2247,22 +2248,34 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
             for column in ("cost_status", "cost_source"):
                 home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column}")
             home.session(PARENT, "main-model", started=NOW - 90)
-            for number in (0, 1, 2):
+            for number in range(5):
                 home.session(f"child-{number}", "m1", parent=PARENT, started=NOW - 80)
                 start(home, f"child-{number}", f"sa-{number}", "Run the suite", now=NOW - 80)
                 home.usage(f"child-{number}", "m1", last_seen=NOW - 40)
-            dispatched(home, ["sa-0", "sa-1", "sa-2"], now=NOW - 79)
-            home.delegation("deleg-1", ["Run the suite"] * 3)
+            dispatched(home, [f"sa-{number}" for number in range(5)], now=NOW - 79)
+            home.delegation("deleg-1", ["Run the suite"] * 5)
             home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
             results = [{"task_index": 0, "status": "completed", "exit_reason": "completed", "duration_seconds": 30.0},
                        {"task_index": 1, "status": "stalled", "error": "no progress"},
-                       {"task_index": 2, "status": "interrupted", "duration_seconds": 0}]
+                       {"task_index": 2, "status": "interrupted", "duration_seconds": 0},
+                       {"task_index": 3, "status": "completed", "exit_reason": "max_iterations", "truncated": True, "duration_seconds": 30.0},
+                       {"task_index": 4, "status": "completed", "exit_reason": "completed", "schema_valid": False, "duration_seconds": 30.0}]
             home.execute("UPDATE async_delegations SET state = 'stalled', dispatched_at = ?, result_json = ?",
                          (NOW - 79, json.dumps({"results": results})))
-            payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=PARENT)
-        self.assertEqual({row["task_id"]: row["state"] for row in payload["rows"]},
-                         {"child-0": "done", "child-1": "failed", "child-2": "failed"})
-        self.assertEqual((payload["completed"], payload["blocked"]), (1, 2))
+            for told in (False, True):  # before and after the notice, which says "completed" of the last two as well
+                if told:
+                    for number in (3, 4):
+                        stop(home, f"child-{number}", now=NOW - 20)
+                with self.subTest(told=told):
+                    payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=PARENT)
+                    self.assertEqual({row["task_id"]: (row["state"], row.get("failure_hint")) for row in payload["rows"]}, {
+                        "child-0": ("done", None), "child-1": ("failed", "stalled"), "child-2": ("failed", "interrupted"),
+                        "child-3": ("failed", "out of steps"), "child-4": ("failed", "wrong form")})
+                    self.assertEqual((payload["completed"], payload["blocked"]), (1, 4))
+                    graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=NOW)
+                    self.assertEqual(sorted((node["state"], node["status"]) for node in graph["nodes"][1:]), [
+                        ("done", "done"), ("failed", "out of steps"), ("failed", "stalled"), ("failed", "wrong form"),
+                        ("interrupted", "interrupted")])
 
     def test_a_child_that_waits_for_its_turn_is_not_done_because_no_live_one_was_found(self):
         """Mutation: take the moment somebody asked to stop it for its end."""
@@ -2289,7 +2302,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         from _delegation_state import PARENT, homes, start
         from omh.plugin_bundle.omh.delegation_ledger import observe_delegate_call
 
-        for reason, state in (("completed", "done"), ("max_iterations", "done"), ("error", "failed")):
+        for reason, state in (("completed", "done"), ("max_iterations", "failed"), ("error", "failed")):
             with self.subTest(reason=reason), homes() as home:
                 for column in ("input_tokens", "output_tokens", "cache_read_tokens", "actual_cost_usd", "estimated_cost_usd"):
                     home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")

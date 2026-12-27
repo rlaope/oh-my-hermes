@@ -3237,7 +3237,7 @@ class AutoResumeTests(unittest.TestCase):
         self.assertEqual(reply.get("reason"), "child_reported_failure", reply)
 
     def test_a_helper_a_restart_cut_off_does_not_hide_the_other_ones_failure(self) -> None:
-        """Mutation: let the one cut off answer whatever the other did. Over a good end it does: half a report is there."""
+        """Mutation: let the one cut off answer whatever the other did: a failure is accepted, finished work sent out again."""
         moment = time.time()
         for ended, reason in (("error", "child_reported_failure"), ("completed", None)):
             with self.subTest(ended=ended), homes() as home:
@@ -3245,11 +3245,11 @@ class AutoResumeTests(unittest.TestCase):
                 with patch_modules(hermes_process(1000)):
                     start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 2)
                     stop(home, "child-b", ended, now=moment + 30)
-                    handoff(home, "feat", "api", "half of it")
                 with patch_modules(hermes_process(5000)), patch.object(dag_tool.time, "time", return_value=moment + 60):
-                    held = call(action="status", run="feat")["nodes"][0]
+                    again = call(action="ready", run="feat")
+                    handoff(home, "feat", "api", "half of it")
                     reply = call(action="settle", run="feat", node="api", outcome="accepted")
-                self.assertEqual((reply.get("reason"), "lost_handoff" in held), (reason, reason is None), reply)
+                self.assertEqual((again["calls"], again["nodes"][0]["state"], reply.get("reason")), ([], "returned", reason), reply)
 
     def test_a_restart_does_not_hide_that_the_check_never_ran(self) -> None:
         """Mutation: let the helper a restart cut off answer for a check step whose other helper only read and wrote."""

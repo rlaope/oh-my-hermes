@@ -531,6 +531,31 @@ def exit_of(entry: object) -> dict[str, Any]:
     return ended
 
 
+# Hermes' `subagent_stop` words that say the child did not finish.
+CHILD_FAILURE_STOPS: Final = frozenset({"failed", "error", "timeout", "stalled", "interrupted"})
+
+
+def child_exit(child: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """How Hermes said the child ended (`exit_of`), or None when not known."""
+    value = child.get("exit") if isinstance(child, Mapping) else None
+    return dict(value) if isinstance(value, Mapping) and value else None
+
+
+def child_failure(child: Mapping[str, Any] | None) -> str:
+    """The word Hermes ended this child with if it is a failure, else "". Its stop says so, or without one its exit."""
+    status = ((child or {}).get("stop") or {}).get("status", NOT_RUNNING)
+    word = (child_exit(child) or {}).get("exit_reason") if status == NOT_RUNNING else status
+    return word if word in CHILD_FAILURE_STOPS else ""
+
+
+def cut_short(child: Mapping[str, Any]) -> str:
+    """Why this child's end is no finished work, in a word or two; "" when nothing says so. `settle` refuses ``accepted`` for each."""
+    ended = child_exit(child) or {}
+    if ended.get("truncated") is True or ended.get("exit_reason") == "max_iterations":
+        return child_failure(child) or "out of steps"
+    return child_failure(child) or ("wrong form" if ended.get("schema_valid") is False else "")
+
+
 def _duration(value: object) -> int | None:
     """Milliseconds as Hermes reports them: a non-negative int under `DURATION_MS_LIMIT`, else None."""
     if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < DURATION_MS_LIMIT:
@@ -1033,7 +1058,7 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
     newest = {child["subagent_id"]: child for child in sorted(children, key=lambda child: child["started_at"])}
     current = sorted(({**child} for child in newest.values()), key=lambda child: child["started_at"])
     unread = [child for child in current if child.get("delegation_id") and "waiting_resume" not in child and (
-        not has_own_stop(child) or ("dag" in child or child.get("review")) and "exit" not in child)]
+        not has_own_stop(child) or "exit" not in child)]
     ids = sorted({child["delegation_id"] for child in unread})
     columns = {str(row[1]) for row in ids and read_rows(state_db, 'PRAGMA table_info("async_delegations")') or ()}
     result = f"CASE WHEN length(result_json) <= {RESULT_JSON_LIMIT} THEN result_json END" if "result_json" in columns else "NULL"
