@@ -377,6 +377,7 @@ class WatchRemediationTests(unittest.TestCase):
 
             fake_hermes = Path(tmp) / "bin" / "hermes"
             captured: dict[str, Any] = {}
+            filed_before: list[str] = []
 
             def _fake_run(argv, **kwargs):
                 captured["argv"] = argv
@@ -395,6 +396,8 @@ class WatchRemediationTests(unittest.TestCase):
                             "branch_name": "wt/omh-t_1234abcd",
                             "project_id": "proj_1",
                             "assignee": "ops-bot",
+                            # Hermes answers with the card's own author: the older card keeps the one it was filed with.
+                            "created_by": filed_before[0] if filed_before else argv[argv.index("--created-by") + 1],
                         }
                     ),
                     stderr="",
@@ -435,6 +438,7 @@ class WatchRemediationTests(unittest.TestCase):
                 self.assertNotIn(marker, captured["env"])
 
             # Now seed the existing task with the same idempotency_key to verify deduplication reporting.
+            filed_before.append("user")
             _create_kanban_db(
                 root / "kanban.db",
                 existing_id="t_1234abcd",

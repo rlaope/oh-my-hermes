@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import os
+import sqlite3
 import subprocess
 from types import SimpleNamespace as NS
 import unittest
@@ -43,7 +45,8 @@ ORIGINS = (
     ("the terminal", "cli", None, "owner"),
     ("the full-screen terminal", "tui", None, "owner"),
     ("a terminal through the gateway", "local", LOCAL, "owner", "cli"),
-    ("the desktop app through the gateway", "local", LOCAL, "owner", "desktop"),
+    ("the desktop app through the gateway", "local", LOCAL, "nothing", "desktop"),
+    ("the desktop app", "desktop", None, "nothing"),
     ("an editor", "local", LOCAL, "nothing", "acp"),
     ("a relay that says local", "local", {**LOCAL, "chat_id": "room-7"}, "nothing", "local"),
     ("a gateway session nobody says who created", "local", LOCAL, "nothing"),
@@ -103,12 +106,12 @@ class WorkerMemoryOriginTests(_Messenger):
                 self.assert_gets(card, expected)
 
     def test_a_session_named_by_the_chat_decides_nothing(self) -> None:
-        """Hermes stores the `session_id` a chat passes to `kanban_create`: filed from the channel in the name of the terminal, it is nobody's."""
+        """Hermes stores the `session_id` a chat passes to `kanban_create`: filed from the channel in the name of the terminal, it is the channel's."""
         store_session(self.hermes, "console", "cli")
         store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
         store_card(self.hermes, "t_00000001", stamped="console")
         created(self.home, self.hermes, "t_00000001", "chat-b", session_id="console")
-        self.assert_gets("t_00000001", "nothing")
+        self.assert_gets("t_00000001", "channel")
 
     def test_only_the_first_filing_counts(self) -> None:
         store_session(self.hermes, "console", "cli")
@@ -116,17 +119,46 @@ class WorkerMemoryOriginTests(_Messenger):
         file_card(self.home, self.hermes, "t_00000001", "chat-b")
         created(self.home, self.hermes, "t_00000001", "console", idempotency_key="k")
         self.assert_gets("t_00000001", "channel")
-        # Filed where OMH saw nothing, then returned for the same key: by another profile a moment ago, and from this chat long ago.
-        for card, stamped, age in (("t_00000002", "their-chat", 0), ("t_00000003", None, 0), ("t_00000004", "console", 30)):
-            store_card(self.hermes, card, stamped=stamped, age=age, key=card)
-            created(self.home, self.hermes, card, "console", idempotency_key=card, took=0.2)
+
+    def test_a_create_with_a_key_is_nobodys(self) -> None:
+        """Hermes may answer it with the card another channel filed a moment ago, even in this chat's name, and does not say so."""
+        store_session(self.hermes, "console", "cli")
+        store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
+        for card, session in (("t_00000001", "chat-b"), ("t_00000002", "console")):
+            store_card(self.hermes, card, stamped=session, key="shared")
+            created(self.home, self.hermes, card, session, idempotency_key="shared")
             self.assert_gets(card, "nothing")
 
-    def test_a_late_hook_still_notes_a_fresh_card(self) -> None:
+    def test_a_card_without_a_key_is_noted_however_late_the_hook_runs(self) -> None:
         store_session(self.hermes, "console", "cli")
-        store_card(self.hermes, "t_00000001", stamped="console", age=2)
-        created(self.home, self.hermes, "t_00000001", "console", took=0)
+        store_card(self.hermes, "t_00000001", stamped="console", age=60)
+        created(self.home, self.hermes, "t_00000001", "console")
         self.assert_gets("t_00000001", "owner")
+
+    def test_a_bot_chat_hands_nothing_on(self) -> None:
+        """A peer bot, a relay and a cron job write into it: by its name on any segment, or as it was made when somebody renamed it."""
+        store_session(self.hermes, "named", "cli", title="Bot Chat")
+        store_session(self.hermes, "segment", "local", LOCAL, "tui", parent="named")
+        store_session(self.hermes, "before", "cli")
+        store_session(self.hermes, "head", "cli", title="Bot Chat", parent="before")
+        store_session(self.hermes, "renamed", "local", LOCAL, "cli", title="Plans", made_as_bot_chat=True)
+        store_session(self.hermes, "aside", "cli", title="Bot Chat (cli aside)")
+        store_session(self.hermes, "desktop", "local", LOCAL, "desktop", title="Bot Chat")
+        store_session(self.hermes, "handed-off", "slack", SLACK_CHAT, "cli", title="Bot Chat")
+        store_session(self.hermes, "plain", "local", LOCAL, "cli", title="Plans for the bot")
+        for number, (session, expected) in enumerate((
+                ("named", "nothing"), ("segment", "nothing"), ("before", "nothing"), ("renamed", "nothing"), ("aside", "nothing"),
+                ("desktop", "nothing"), ("handed-off", "nothing"), ("plain", "owner"))):
+            with self.subTest(session=session):
+                file_card(self.home, self.hermes, f"t_{number:08x}", session)
+                self.assert_gets(f"t_{number:08x}", expected)
+
+    def test_a_title_that_cannot_be_read_is_nothing(self) -> None:
+        store_session(self.hermes, "console", "cli")
+        with closing(sqlite3.connect(self.hermes / "state.db")) as db, db:
+            db.execute("ALTER TABLE sessions DROP COLUMN title")
+        file_card(self.home, self.hermes, "t_00000001", "console")
+        self.assert_gets("t_00000001", "nothing")
 
     def test_a_session_that_moves_later_changes_nothing(self) -> None:
         """`/resume` and `/handoff` rewrite the row of the session: here a channel's becomes the owner's, and a terminal's a channel's."""
@@ -200,45 +232,48 @@ class WorkerMemoryOriginTests(_Messenger):
         with patch.dict(os.environ, {"HERMES_KANBAN_TASK": "t_00000001"}):
             self.assertEqual(rendered_ids(self.turn(live, 2, "release checklist")), [])
 
-    def from_the_terminal(self, cards: tuple[str, ...], *, there: bool = False) -> None:
-        """One card by each way the terminal has; with `there` another profile filed it a moment ago, under the same key."""
+    def from_the_terminal(self, cards: tuple[str, ...], *, there: str = "") -> None:
+        """One card by each way the terminal has; with `there` somebody else files it under the same key, before OMH looks or while Hermes starts."""
         store_session(self.hermes, "console", "cli")
         env = {"HERMES_HOME": str(self.hermes), "OMH_HOME": str(self.home), "PATH": ""}
 
         def hermes(card: str, status: str):
-            def run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
-                if not there:
+            def run(*args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                argv = args[0] if isinstance(args[0], list) else args
+                if there != "before":
                     store_card(self.hermes, card)  # `hermes kanban create` names no session
-                answer = {"id": card, "status": status, "assignee": "default", "workspace_kind": "worktree"}
+                author = argv[argv.index("--created-by") + 1] if "--created-by" in argv and not there else "user"
+                answer = {"id": card, "status": status, "assignee": "default", "workspace_kind": "worktree", "created_by": author}
                 return subprocess.CompletedProcess([], 0, stdout=json.dumps(answer), stderr="")
             return run
 
         def key(card: str, value: str) -> None:
-            if there:
+            if there == "before":
                 store_card(self.hermes, card, key=value)
 
         with patch.dict(os.environ, {"HERMES_KANBAN_HOME": "", "HERMES_KANBAN_BOARD": ""}), \
                 patch("omh.tui.kanban_actions.shutil.which", return_value="/bin/hermes"):
             guarded = GuardedHermesClient(env, kanban_home=str(self.hermes), hermes_cmd=["hermes-fake"])
             board, client = create_ticket_integration(env, root=self.hermes, guarded_client=guarded, session=lambda: "console").mutator, KanbanClient(env)
-            key(cards[0], "k0")
+            objective = f"Check the docs {there}"
+            key(cards[0], f"k0{there}")
             with patch.object(board.guarded, "probe_capabilities", return_value=CapabilityProbe(supported=True)), \
                     patch.object(board.guarded, "_run_raw", side_effect=hermes(cards[0], "triage")):
-                self.assertTrue(board.capture_triage("default", "captured", idempotency_key="k0").ok)
-            key(cards[1], "k1")
+                self.assertTrue(board.capture_triage("default", "captured", idempotency_key=f"k0{there}").ok)
+            key(cards[1], f"k1{there}")
             with patch.object(board.guarded, "_run_raw", side_effect=hermes(cards[1], "ready")):
                 queued = board.queue_for_hermes(
-                    "default", "queued", preview=board.preview_queue_for_hermes("default", "queued", idempotency_key="k1"))
+                    "default", "queued", preview=board.preview_queue_for_hermes("default", "queued", idempotency_key=f"k1{there}"))
                 self.assertTrue(queued.ok, queued)
-            argv, _ = persistent_background.prepare(self.hermes, "default", "console", "Check the docs", board="default")
+            argv, _ = persistent_background.prepare(self.hermes, "default", "console", objective, board="default")
             key(cards[2], argv[argv.index("--idempotency-key") + 1])
             with patch("omh.tui.kanban_actions.subprocess.run", side_effect=hermes(cards[2], "ready")):
-                said = client.create_persistent_task("default", "console", "Check the docs")
+                said = client.create_persistent_task("default", "console", objective)
             self.assertTrue(said.startswith(persistent_background.RECEIPT), said)
-            key(cards[3], "k3")
+            key(cards[3], f"k3{there}")
             with patch.object(client, "validate_worktree_board_and_project", return_value={"project_id": None, "repo_path": ""}), \
                     patch("omh.tui.kanban_actions.subprocess.run", side_effect=hermes(cards[3], "triage")):
-                client.create_triage_worktree_ticket(board="default", title="x", body="y", idempotency_key="k3", session="console")
+                client.create_triage_worktree_ticket(board="default", title="x", body="y", idempotency_key=f"k3{there}", session="console")
 
     def test_a_card_from_the_terminals_board_or_persistent_is_its_sessions(self) -> None:
         cards = ("t_00000001", "t_00000002", "t_00000003", "t_00000004")
@@ -247,10 +282,12 @@ class WorkerMemoryOriginTests(_Messenger):
             self.assert_gets(card, "owner")
 
     def test_a_card_the_terminal_was_only_handed_back_is_not_its_own(self) -> None:
-        cards = ("t_00000001", "t_00000002", "t_00000003", "t_00000004")
-        self.from_the_terminal(cards, there=True)
-        for card in cards:
-            self.assert_gets(card, "nothing")
+        for number, there in enumerate(("before", "between")):
+            with self.subTest(there=there):
+                cards = tuple(f"t_{number}000000{way}" for way in range(4))
+                self.from_the_terminal(cards, there=there)
+                for card in cards:
+                    self.assert_gets(card, "nothing")
 
     def test_a_note_is_no_contract(self) -> None:
         """A card that has only this note reads as one OMH knows nothing of, as before."""

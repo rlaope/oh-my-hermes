@@ -48,7 +48,6 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import closing
 from pathlib import Path
 from typing import Any, Final
 
@@ -91,7 +90,6 @@ _COMMIT_FIRST: Final = "commit the work there (`git init` first in a new folder)
 _GIT_READ_TIMEOUT_SECONDS: Final = 15
 _FIRST_LOOK_SECONDS: Final = 10  # a worker's first turn waits for it, and Hermes gives all plugin work of a turn 30
 _CLOSE_LOOK_SECONDS: Final = 20
-_JUST_FILED_SECONDS: Final = 10  # rough: the hook can run late, and `created_at` has whole seconds
 _MAX_OUTPUT_EXCERPT_CHARS: Final = 1_200
 _SECRET_LINE_RE: Final = re.compile(
     r"(?i)(bearer\s+[a-z0-9._\-+/=]{8,}|(?:api[_-]?key|token|secret|password)\s*[:=]\s*\S+|gh[pousr]_[A-Za-z0-9_]{12,}|sk-[A-Za-z0-9_-]{12,})"
@@ -471,11 +469,11 @@ def pinned_board_db(hermes_home: str | Path, board: object = "") -> Path | None:
     return Path(pin).expanduser() if pin and (fenced or not slug) else kanban_db_path(hermes_home, slug)
 
 
-def note_filing(*, omh_home: str | Path, hermes_home: str | Path, board_db: Path | None, task_id: object, session_id: str, stamped: str | None = None) -> None:
+def note_filing(*, omh_home: str | Path, hermes_home: str | Path, board_db: Path | None, task_id: object, session_id: str) -> None:
     """Note once where the session that filed a card stood then: a worker's memory follows it, wherever the session moves later.
 
-    `stamped` is the session Hermes stores on the card of such a create, for a worker its own card's. Another one there means
-    that the create returned somebody's card, or named a session itself. It never proves who filed: a chat can write it.
+    Only for a card the caller knows it made: Hermes answers a create under a used idempotency key with somebody's older card.
+    A chat can write any `session_id` on a card, so that is not read. A worker files for whoever filed its own card.
     Without a note a worker gets nothing personal."""
     task_id, own = _clean_task_id(task_id), os.environ.get("HERMES_KANBAN_TASK", "")
     if own:
@@ -489,17 +487,11 @@ def note_filing(*, omh_home: str | Path, hermes_home: str | Path, board_db: Path
         return
     path = _filed_path(omh_home, board_db, task_id)
     try:
-        with closing(connect_readonly(board_db, timeout=0.25)) as board:
-            made = board.execute(
-                "SELECT 1 FROM tasks WHERE id = ? AND created_at >= ? AND session_id IS COALESCE((SELECT session_id FROM tasks WHERE id = ?), ?)",
-                (task_id, time.time() - _JUST_FILED_SECONDS, own, stamped)).fetchone()
-        if made is None:
-            return
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.parent.is_symlink():
             with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
                 json.dump(note, handle)
-    except (OSError, TypeError, sqlite3.Error):
+    except OSError:
         return  # noted before, or no note
 
 
@@ -525,8 +517,9 @@ def bind_created_task_from_tool_result(
     if not task_id:
         return None
     board_name = _board_slug(tool_args.get("board"), hermes_home)
-    note_filing(omh_home=omh_home, hermes_home=hermes_home, board_db=pinned_board_db(hermes_home, tool_args.get("board")),
-                task_id=task_id, session_id=session_id, stamped=session_id)
+    if not tool_args.get("idempotency_key"):  # with one, Hermes does not say whether this call made the card
+        note_filing(omh_home=omh_home, hermes_home=hermes_home, board_db=pinned_board_db(hermes_home, tool_args.get("board")),
+                    task_id=task_id, session_id=session_id)
     idempotency_key = str(tool_args.get("idempotency_key") or "").strip()
     contract = _read_json(_contract_path(omh_home, board_name, idempotency_key, hermes_home)) if idempotency_key else None
     raw_parents = tool_args.get("parents")

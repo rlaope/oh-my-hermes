@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 import subprocess
 from typing import Any
+import uuid
 
 from ..plugin_bundle.omh.kanban_board_reader import (
     _evaluate_verification_event,
@@ -113,6 +114,11 @@ def actions(ticket: Ticket) -> tuple[Action, ...]:
         assign = replace(ASSIGN, label="Reassign bot") if ticket.assignee else ASSIGN
         return (assign, MODEL, COMMENT)
     return (COMMENT,)
+
+
+def filing_mark() -> str:
+    """A one-time author for one `hermes kanban create`."""
+    return f"omh-{uuid.uuid4().hex[:12]}"
 
 
 class KanbanClient:
@@ -435,19 +441,15 @@ class KanbanClient:
                 return "Check the selected Kanban board or specify its name after the task ID."
         return persistent_background.task_status(home, profile or owner, reference, board_root=self.root)
 
-    def already_there(self, board: str, key: str) -> bool:
-        """Whether a create with this key would return an older card, which this terminal did not file. On doubt yes."""
-        try:
-            return self.find_task_by_idempotency_key(board, key) is not None
-        except (KanbanError, sqlite3.Error):
-            return True
+    def note_filed(self, board: str, card: Mapping[str, Any], mark: str, session: str) -> None:
+        """This terminal's session filed the card: its worker's memory follows that session.
 
-    def note_filed(self, board: str, task_id: str, session: str) -> None:
-        """This terminal's session filed the card: its worker's memory follows that session."""
+        `mark` went along as the author. Hermes answers with the card's own author, so another one is an older card's."""
         from ..plugin_bundle.omh.kanban_lifecycle import note_filing
 
-        note_filing(omh_home=self.omh_home, hermes_home=self.env.get("HERMES_HOME") or self.home,
-                    board_db=read_board_info(self.root, board, board).path, task_id=task_id, session_id=session)
+        if card.get("created_by") == mark:
+            note_filing(omh_home=self.omh_home, hermes_home=self.env.get("HERMES_HOME") or self.home,
+                        board_db=read_board_info(self.root, board, board).path, task_id=card.get("id"), session_id=session)
 
     def create_persistent_task(self, profile: str, session: str, objective: str) -> str:
         """Submit just the explicitly requested objective to the current board. Never start a worker."""
@@ -477,18 +479,18 @@ class KanbanClient:
         env["HERMES_HOME"] = str(self.home)
         env["HERMES_KANBAN_HOME"] = str(self.root)
         env["HERMES_DISABLE_LAZY_INSTALLS"] = "1"  # submitting a local card must not bootstrap optional plugins
-        there = self.already_there(board, args[args.index("--idempotency-key") + 1])
+        mark = filing_mark()
         try:
             result = subprocess.run(
-                [binary, "-p", owner, "kanban", "--board", board, *args],
+                [binary, "-p", owner, "kanban", "--board", board, *args, "--created-by", mark],
                 env=env, input=body, capture_output=True, encoding="utf-8", errors="replace",
                 timeout=30, check=False,
             )
         except (OSError, subprocess.SubprocessError):
             return persistent_background.describe("", None, profile=owner, board=board)
         said = persistent_background.describe(result.stdout, result.returncode, profile=owner, board=board)
-        if said.startswith(persistent_background.RECEIPT) and not there:
-            self.note_filed(board, said[len(persistent_background.RECEIPT):].split()[0], session)
+        if said.startswith(persistent_background.RECEIPT):
+            self.note_filed(board, json.loads(result.stdout), mark, session)
         return said
 
     def profiles(self) -> tuple[str, ...]:
@@ -548,35 +550,6 @@ class KanbanClient:
             return self.state(ref)
         except (OSError, sqlite3.Error, KanbanError):
             raise RefreshRequired("Hermes accepted the action, but the new state could not be read. Refresh before retrying.") from None
-
-    def find_task_by_idempotency_key(self, board: str, idempotency_key: str) -> str | None:
-        if self.fenced:
-            raise KanbanError("Kanban is unavailable in a fenced worker environment.")
-        if not SLUG.fullmatch(board):
-            raise KanbanError("Invalid board name.")
-        key = idempotency_key.strip()
-        if not key:
-            return None
-        path = self._path(board)
-        if path.is_symlink() or path.parent.is_symlink():
-            raise KanbanError("This board's database is a symlink.")
-        if not path.is_file():
-            return None
-        db = connect_readonly(path, timeout=0.25)
-        try:
-            columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
-            if "idempotency_key" not in columns:
-                return None
-            row = db.execute(
-                "SELECT id FROM tasks WHERE idempotency_key = ? AND status != 'archived' "
-                "ORDER BY created_at DESC LIMIT 1",
-                (key,),
-            ).fetchone()
-            if row and TASK_ID.fullmatch(str(row[0])):
-                return str(row[0])
-            return None
-        finally:
-            db.close()
 
     def validate_worktree_board_and_project(
         self,
@@ -712,7 +685,6 @@ class KanbanClient:
 
         try:
             validated = self.validate_worktree_board_and_project(board, project=project)
-            existing_id = self.find_task_by_idempotency_key(board, clean_key)
         except sqlite3.Error as exc:
             # A corrupt or locked projects.db / kanban.db: refuse with a message, never a traceback.
             raise KanbanError(f"Could not read Hermes project or board metadata: {exc}") from None
@@ -735,6 +707,8 @@ class KanbanClient:
             "--triage",
             "--idempotency-key",
             clean_key,
+            "--created-by",
+            mark := filing_mark(),
             "--json",
         ]
         project_id = validated["project_id"]
@@ -775,8 +749,7 @@ class KanbanClient:
             raise KanbanError("Hermes created a non-worktree ticket; expected workspace_kind='worktree'.")
 
         task_id = str(payload["id"])
-        if existing_id is None:
-            self.note_filed(board, task_id, session)
+        self.note_filed(board, payload, mark, session)
         return {
             "task_id": task_id,
             "board": board,
@@ -788,5 +761,5 @@ class KanbanClient:
             "repo_path": validated["repo_path"],
             "assignee": str(payload.get("assignee") or ""),
             "idempotency_key": clean_key,
-            "deduplicated": bool(existing_id and existing_id == task_id),
+            "deduplicated": payload.get("created_by") != mark,
         }

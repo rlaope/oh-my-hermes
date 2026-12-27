@@ -27,6 +27,7 @@ from .kanban_actions import (
     KanbanError,
     Ticket,
     TicketRef,
+    filing_mark,
 )
 from .kanban_guards import (
     CapabilityProbe,
@@ -768,6 +769,7 @@ class TicketMutator:
             "--triage",
             "--priority", str(int(priority)),
             "--idempotency-key", idem,
+            "--created-by", mark := filing_mark(),
             "--json",
         ]
         if body.strip():
@@ -776,8 +778,6 @@ class TicketMutator:
             if parent.strip():
                 args.append(f"--parent={parent.strip()}")
         args.extend(["--", clean_title])
-        client = KanbanClient(self.environ)
-        there = client.already_there(board, idem)
         try:
             proc = self.guarded._run_raw(*args)
         except FileNotFoundError as exc:
@@ -809,8 +809,7 @@ class TicketMutator:
                 message=f"Expected triage status, got {status!r}.",
                 preview=preview,
             )
-        if not there:
-            client.note_filed(board, tid, self.session())
+        KanbanClient(self.environ).note_filed(board, payload, mark, self.session())
         return CaptureResult(
             ok=True,
             outcome="applied",
@@ -1274,6 +1273,7 @@ class TicketMutator:
             "--board", board, "create",
             "--priority", str(int(priority)),
             "--idempotency-key", preview.idempotency_key,
+            "--created-by", mark := filing_mark(),
             "--json",
         ]
         target_owner = assignee.strip() or preview.effective_assignee
@@ -1351,8 +1351,7 @@ class TicketMutator:
                 preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
             )
 
-        if not fresh.idempotent_replay:
-            KanbanClient(self.environ).note_filed(board, task_id, self.session())
+        KanbanClient(self.environ).note_filed(board, parsed, mark, self.session())
         replay = bool(fresh.idempotent_replay and fresh.existing_task_id == task_id)
         outcome = "idempotent_replay" if replay else "applied"
         receipt = TypedReceipt(

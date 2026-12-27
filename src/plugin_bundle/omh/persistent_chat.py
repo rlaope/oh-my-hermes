@@ -355,10 +355,12 @@ def execute(home: Path, source: object, scope: str, action: str, objective: str,
         _write_delivery_record(path, {"schema": _SCHEMA, "scope": scope, "board": board,
                                       "key": key, "objective_hash": digest})
         with db.connect_closing(board=board) as conn:
+            written = conn.total_changes
             task_id = _create(kb, conn, profile, board, args, body, key)
-            kanban_lifecycle.note_filing(
-                omh_home=runtime_paths.resolve_homes(hermes_home=home)[0], hermes_home=home, board_db=kanban_lifecycle.pinned_board_db(home, board),
-                task_id=task_id, session_id=session)
+            if conn.total_changes > written:  # else Hermes returned a card somebody had filed under this key
+                kanban_lifecycle.note_filing(
+                    omh_home=runtime_paths.resolve_homes(hermes_home=home)[0], hermes_home=home,
+                    board_db=kanban_lifecycle.pinned_board_db(home, board), task_id=task_id, session_id=session)
             record = persistent_objectives.snapshot(home, board, key)
             if not record or record["task_id"] not in ("", task_id):
                 raise ValueError("Unconfirmed persistent binding")

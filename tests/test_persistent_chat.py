@@ -114,6 +114,16 @@ class ChatWorker(unittest.TestCase):
         self.assertEqual({key: note.call_args.kwargs[key] for key in ("hermes_home", "task_id", "session_id")},
                          {"hermes_home": self.home, "task_id": "t_00000001", "session_id": "chat-1"})
 
+    def test_a_card_somebody_else_filed_under_the_key_is_not_noted(self):
+        def handed_back(conn, **kwargs):
+            with self.connect(board=kwargs["board"]) as other:
+                return self.create(other, **kwargs)
+
+        self.host.create_task = handed_back
+        with patch.object(chat.kanban_lifecycle, "note_filing") as note:
+            self.assertIn("queued", chat.execute(self.home, self.source, self.scope, "start", "Check the build", session="chat-1"))
+        note.assert_not_called()
+
     def test_sender_mismatch_and_foreign_board_changes_never_authorize_a_control(self):
         self.send("start", "Check the build")
         self.assertIn("No persistent task", self.send("stop", scope=ledger.digest("other sender")))

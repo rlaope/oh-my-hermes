@@ -32,9 +32,16 @@ from .sqlite_readonly import connect_readonly
 _SAFE_SESSION_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _DISCORD_SNOWFLAKE = re.compile(r"[1-9][0-9]{16,19}")
 _BUSY_TIMEOUT_SECONDS = 0.2
+# Peer bots, relays and cron jobs write into the "Bot Chat". Hermes finds it by that title, which can stand on another segment
+# of the chat; a rename leaves only the request that made it (`follow_profile_config`, which no other terminal chat has).
+_NOT_THE_BOT_CHAT = """ AND NOT EXISTS (
+    WITH RECURSIVE kin(id) AS (SELECT ?1 UNION SELECT CASE WHEN s.id = kin.id THEN s.parent_session_id ELSE s.id END
+        FROM kin JOIN sessions s ON s.id = kin.id OR s.parent_session_id = kin.id)
+    SELECT 1 FROM kin LEFT JOIN sessions s ON s.id = kin.id LEFT JOIN state_meta m ON m.key = 'gateway.local_policy.v1:' || kin.id
+    WHERE s.title LIKE 'Bot Chat%' OR json_extract(json_extract(m.value, '$.policy.request_json'), '$.follow_profile_config'))"""
 
 
-def session_origin(hermes_home: str | Path, session_id: object) -> dict[str, object]:
+def session_origin(hermes_home: str | Path, session_id: object, only: str = "") -> dict[str, object]:
     """Where a session was opened, as Hermes stored it, its `source` and what created it; empty on doubt."""
     if not isinstance(session_id, str) or not _SAFE_SESSION_ID.fullmatch(session_id):
         return {}
@@ -54,7 +61,7 @@ def session_origin(hermes_home: str | Path, session_id: object) -> dict[str, obj
                 return {}
         connection = connect_readonly(path, timeout=_BUSY_TIMEOUT_SECONDS)
         try:
-            found = connection.execute("SELECT * FROM sessions WHERE id = ?", (session_id,))
+            found = connection.execute("SELECT * FROM sessions WHERE id = ?1" + only, (session_id,))
             row = dict(zip((column[0] for column in found.description), found.fetchone() or ()))
         finally:
             connection.close()
@@ -66,11 +73,15 @@ def session_origin(hermes_home: str | Path, session_id: object) -> dict[str, obj
 
 
 def filing_origin(hermes_home: str | Path, session_id: object) -> dict[str, object]:
-    """What decides whose memory a card filed from this session may see; an auto-created thread stands in its parent channel."""
-    origin = session_origin(hermes_home, session_id)
-    fields = ("source", "created_source", "platform", "chat_type", "chat_id", "user_id", "thread_id", "chat_name")
+    """Whose memory a card filed from this session may see; an auto-created thread stands in its parent channel. Empty for the Bot Chat.
+
+    Hermes relabels a terminal's session `local` after a turn, and the desktop's and an editor's too: what created it tells them apart."""
+    origin = session_origin(hermes_home, session_id, _NOT_THE_BOT_CHAT)
+    terminal = ((origin.get("created_source") or origin.get("source")) in ("cli", "tui") and origin.get("source") in ("cli", "tui", "local")
+                and origin.get("platform") in (None, "local"))
+    fields = ("platform", "chat_type", "chat_id", "user_id", "thread_id", "chat_name")
     return {**{field: origin.get(field) for field in fields}, "chat_id": _parent_channel(origin) or origin.get("chat_id"),
-            "hermes_home": os.path.realpath(hermes_home)} if origin else {}
+            "terminal": terminal, "hermes_home": os.path.realpath(hermes_home)} if origin else {}
 
 
 def auto_thread_parent_channel(hermes_home: str | Path, session_id: object) -> str | None:

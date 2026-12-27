@@ -225,12 +225,15 @@ dispatcher starts it through the gateway with `platform="kanban"`
 
 - **the channel's records,** for a card filed in a channel OMH can verify, a Discord
   direct message or thread included, however many people write there;
-- **the owner's memory,** for a card filed in a session that `cli`, `tui` or the desktop
-  app opened and that still stood there, or in a direct message that is
-  the owner's (see [Messenger conversations](#messenger-conversations));
+- **the owner's memory,** for a card filed in a session that `cli` or `tui` opened and
+  that still stood there, or in a direct message that is the owner's (see [Messenger conversations](#messenger-conversations));
 - **nothing personal** for any other card: a shared or unknown chat, somebody else's direct
   message, a webhook, the API, a cron job, an editor (`acp`), a relay, a one-shot
   `hermes chat -q`, a session of another profile, or an origin that cannot be read.
+
+Desktop chats and the "Bot Chat" hand nothing personal to a worker. Peer bots, relays and
+cron jobs write into the Bot Chat, and a desktop session does not show who typed. OMH knows
+the Bot Chat by its title on any segment of the chat, or by the request that made it.
 
 OMH notes where that session stood itself, once, when `kanban_create`, `/persistent` or
 the terminal's board made the card. The note is a private file that holds the chat's ids,
@@ -239,14 +242,15 @@ moves loses its notes. A later `/resume` or `/handoff` changes nothing for the c
 the owner is, is still read when the worker starts. A card a worker files takes over the
 note of the worker's own card.
 
-A create with an idempotency key can return a card that somebody else filed. So
-`kanban_create` leaves a note only when the card is at most ten seconds old and Hermes
-stored the calling session on it (for a worker, the session on its own card). That
-`session_id` never decides whose memory it is, because a chat can write it: a call that
-names another session gets no note. The terminal looks for the key before it files, and
-notes nothing when a card is there. A card without a note gives its worker nothing
-personal: one from `hermes kanban create` in a shell, from Hermes' dashboard, from
-omher's `/persistent background`, from a profile without OMH, one Hermes split off by
+Hermes answers a create under a used idempotency key with the older card, whoever filed
+it. So OMH notes a card only when it knows that this call made it: `kanban_create` without
+a key, and `/persistent` and the terminal's board, where Hermes' answer shows it. The
+terminal files under a one-time author (`omh-...`) for that. Hermes' `session_id` on the
+card is not read, because a chat can write it.
+
+A card without a note gives its worker nothing personal: one the model files with a key, as
+OMH's board plans do, one from `hermes kanban create` in a shell, from Hermes' dashboard,
+from omher's `/persistent background`, from a profile without OMH, one Hermes split off by
 itself, one older than this rule, one from `/persistent` before the chat's first message,
 or one filed while Hermes' `state.db` is in WAL mode without its `-wal` and `-shm` files.
 
@@ -255,10 +259,10 @@ moves no counter and records no session close: a question asked or a digest
 served there would count as delivered to the operator, and the brief would ask
 an unattended run to remove Hermes entries. Its default workspace is a
 scratch directory outside any repository, where the outside-repository rule below
-applies. Its memory is searched for the card's title and then its body, within the
-250 characters any query has; a fact that shares no word with them stays out of the
-request. Pinned records of the owner or of that channel need no match, nor do the
-owner's memory blocks.
+applies. Its first turn searches memory for the card's title and then its body, within
+the 250 characters any query has; a later turn searches its own text. Pinned records, the
+owner's memory blocks, what the worker saved itself, and semantic or graph matches need no
+shared word.
 
 One session id can have two providers. Hermes' session-hygiene agent and its
 `/compress` agent load the provider as `platform="cli"` under the live gateway

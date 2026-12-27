@@ -902,10 +902,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         origin = kanban_lifecycle.filing_note(self._omh_home, home, os.environ.get(KANBAN_WORKER_ENV_TASK)) if home is not None else {}
         if home is None or origin.get("hermes_home") != os.path.realpath(home):  # no note, or another profile's session
             return SURFACE_SHARED, None
-        # Hermes' gateway relabels a terminal's session `local`, and an editor's or a relay's too: what created it tells them apart.
-        source, creator = origin.get("source"), origin.get("created_source")
-        creator = source if creator in (None, "", "local", "unknown") else creator
-        if source in OPERATOR_CONSOLE_PLATFORMS | {"local"} and creator in OPERATOR_CONSOLE_PLATFORMS and origin.get("platform") in (None, "local"):
+        if origin.get("terminal"):
             return SURFACE_OPERATOR_CONSOLE, None
         chat = classify_conversation(origin.get("platform"), hermes_home=home, **{field: origin.get(field) for field in _MESSENGER_IDENTITY_KWARGS})
         if chat is not None and chat.kind == CHANNEL and (scope := self._derive_channel_scope(chat)) is not None:
