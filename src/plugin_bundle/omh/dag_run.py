@@ -332,7 +332,9 @@ _REVIEW_WORDS: Final = re.compile(r"(?<![a-z])review")
 # Read only for a new node's guess (``role_guess``), not for a node stored before nodes carried a role (`node_role`).
 _DOUBLE_CHECK: Final = re.compile(r"(?<![a-z])double[- ]check")
 # A write scope entry with one of these suffixes is docs, not code (`writes_code`).
-DOC_SUFFIXES: Final = frozenset({".md", ".markdown", ".rst", ".adoc", ".txt"})
+DOC_SUFFIXES: Final = frozenset({".md", ".markdown", ".rst", ".adoc"})
+# Docs only below a ``docs`` directory; other files there can be source or build files.
+_DOC_PICTURES: Final = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf"})
 # A write scope entry named exactly one of these (casefolded, no suffix) is docs, not code (`writes_code`).
 DOC_NAMES: Final = frozenset({"readme", "changelog", "license", "notice", "authors", "contributing", "copying"})
 # `CRITERION <id> #<token>: met|unmet|unobserved` at a line's start (after spaces, list bullets or backticks), then
@@ -1344,24 +1346,25 @@ def build_chain(nodes: Sequence[Mapping[str, Any]]) -> tuple[int, int]:
 def writes_code(node: Mapping[str, Any]) -> bool:
     """Whether a node's write scope may touch code (`no_review_node`): any entry that is not docs.
 
-    An entry is docs when it ends in a docs suffix (``DOC_SUFFIXES``), sits
-    under a ``docs`` directory anywhere in its path, or is named one of ``DOC_NAMES``
-    (README, CHANGELOG, LICENSE, ...). Any other directory, glob or file
-    counts as code. Advice only, so it errs toward naming the missing review.
+    An entry is docs when it ends in a docs suffix (``DOC_SUFFIXES``), is named one of
+    ``DOC_NAMES`` (README, CHANGELOG, LICENSE, ...), also with ``.txt``, or is a picture or a
+    directory under ``docs``. Any other directory, glob or file counts as code, ``CMakeLists.txt``
+    and ``docs/conf.py`` too: a card's review rests on it (`kanban_lifecycle.code_state`), so it errs toward code.
     """
     return not all(_is_docs_entry(str(entry)) for entry in node["write_scope"])
 
 
 def _is_docs_entry(entry: str) -> bool:
-    """Docs: a docs suffix or name, or a ``docs`` directory anywhere in the path (``/repo/docs/``, ``../wt/docs/x``).
-    An entry ending in ``/`` is all directories, and so is a bare ``docs``; otherwise its last segment is the file, so
-    ``src/docs`` is code."""
+    """An entry ending in ``/`` is all directories (``/repo/docs/``), and so is a bare ``docs``; otherwise its last segment
+    is the file, so ``src/docs`` is code."""
     segments = [segment for segment in entry.casefold().split("/") if segment not in ("", ".")]
     if not segments:
         return False
-    directories = segments if entry.endswith("/") or segments == ["docs"] else segments[:-1]
-    return (posixpath.splitext(segments[-1])[1] in DOC_SUFFIXES or "docs" in directories
-            or segments[-1] in DOC_NAMES)
+    if entry.endswith("/") or segments == ["docs"]:
+        return "docs" in segments
+    stem, suffix = posixpath.splitext(segments[-1])
+    return (suffix in DOC_SUFFIXES or segments[-1] in DOC_NAMES or suffix == ".txt" and stem in DOC_NAMES | {"notes"}
+            or suffix in _DOC_PICTURES and "docs" in segments[:-1])
 
 
 def guessed_role(node: Mapping[str, Any]) -> str:

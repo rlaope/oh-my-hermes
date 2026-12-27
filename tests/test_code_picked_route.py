@@ -28,7 +28,7 @@ from _delegation_state import PARENT, route, start  # noqa: E402
 from test_card_review import GEMINI, OPUS, run  # noqa: E402
 from test_local_session_status import _Host  # noqa: E402
 
-from omh.plugin_bundle.omh import dag_run, delegation_ledger, delegation_provider, register  # noqa: E402
+from omh.plugin_bundle.omh import card_review, dag_run, delegation_ledger, delegation_provider, register  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import read_ledger  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, PROVIDER_ENTITLEMENTS_SCHEMA_VERSION  # noqa: E402
 
@@ -299,6 +299,34 @@ class ReviewerTest(_Routes):
             self.routes({"goal": cards.REVIEW})
         self.home.execute("UPDATE session_model_usage SET billing_provider = 'openrouter'")  # this chat runs on one that is allowed
         self.assertEqual(self.routes({"goal": cards.REVIEW})[0]["label"], "omh:review-deep (caller's model: none of its own is left)")
+
+    def test_an_excluded_provider_is_inherited_on_no_path(self) -> None:
+        """A review without a model, plain work, a tier without a provider, and any of them when OMH cannot read what the chat runs on."""
+        self.serve()
+        self.exclude("house", "other")
+        plain, tier = {"goal": "Count the lines"}, {"goal": "Count the lines", "omh_tier": "fast"}
+        for task in ({"goal": cards.REVIEW}, plain, tier):
+            with self.subTest(task=task), self.assertRaisesRegex(delegation_provider.DelegationRouteError, "you excluded house"):
+                self.routes(task, settings={"tiers": {"fast": {"reasoning_effort": "low"}}})
+        self.exclude("openrouter")
+        self.assertEqual(self.routes(plain), [{}])
+        self.home.execute("DROP TABLE session_model_usage")
+        for task in ({"goal": cards.REVIEW}, plain):
+            with self.subTest(task=task, unreadable=True), self.assertRaisesRegex(delegation_provider.DelegationRouteError, "cannot read which provider"):
+                self.routes(task)
+
+    def test_a_retry_takes_a_maker_that_wrote_in_no_run_of_the_card(self) -> None:
+        self.worked("run-1", GPT, tools=("patch",))
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": cards.CARD}):
+            with self.board((run(1, "run-1"),)):
+                self.assertEqual(self.model(cards.REVIEW), GEMINI)
+            with self.board((run(1, "run-1", outcome="completed"),), reviews=(1,)):
+                self.assertEqual(self.model(cards.REVIEW), GEMINI, "a run claimed as the review that wrote")
+            with self.board((run(1, ""),)):
+                self.assertEqual(self.model(cards.REVIEW), GPT, "a run that crashed left no session to look at")
+            with mock.patch.object(card_review, "_card_runs", side_effect=OSError), self.board(()), self.assertLogs("omh.card_review", "WARNING"):
+                self.assertEqual(self.model(cards.REVIEW), GPT)
+        self.assertEqual(self.model(cards.REVIEW), GPT, "outside a card")
 
     def test_without_another_maker_the_route_and_the_card_both_say_so(self) -> None:
         self.serve()

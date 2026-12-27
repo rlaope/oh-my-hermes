@@ -23,7 +23,7 @@ from typing import Any
 
 from . import card_review, runtime_paths
 from .delegation_ledger import asks_for_review, bound_node, current_call, root_session
-from .hermes_delegation import canonical_mixture_category, effective_mixture_category_chains, load_mixture_chain_overrides
+from .hermes_delegation import canonical_mixture_category, effective_mixture_category_chains, load_mixture_chain_overrides, load_provider_entitlements
 from .delegation_routing import read_session_provider
 from .sqlite_readonly import connect_readonly
 from .tools.delegate_route_tool import is_excluded, reachable_positions
@@ -119,22 +119,10 @@ def _sanitize_route(raw: Mapping[str, Any], *, label: str) -> dict[str, Any]:
         value = raw[key]
         if value is None:
             continue
-        if key == "service_tier":
-            tier = str(value).strip().casefold()
-            if tier not in _VALID_SERVICE_TIERS:
-                raise DelegationRouteError(
-                    f"OMH delegation route has invalid service_tier {value!r}; "
-                    f"expected one of {sorted(_VALID_SERVICE_TIERS)}."
-                )
-            route[key] = tier
-        elif key == "reasoning_effort":
-            effort = str(value).strip().casefold()
-            if effort not in _VALID_REASONING_EFFORTS:
-                raise DelegationRouteError(
-                    f"OMH delegation route has invalid reasoning_effort {value!r}; "
-                    f"expected one of {sorted(_VALID_REASONING_EFFORTS)}."
-                )
-            route[key] = effort
+        if known := {"service_tier": _VALID_SERVICE_TIERS, "reasoning_effort": _VALID_REASONING_EFFORTS}.get(key):
+            route[key] = str(value).strip().casefold()
+            if route[key] not in known:
+                raise DelegationRouteError(f"OMH delegation route has invalid {key} {value!r}; expected one of {sorted(known)}.")
         elif key in {"model", "provider", "base_url", "api_key", "api_mode", "label"}:
             text = str(value).strip()
             if text:
@@ -166,7 +154,7 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
     own = [name for name in ("review-deep", "review-wide") if name in map(canonical_mixture_category, load_mixture_chain_overrides(omh_home)[0])]
     if review:
         chain = tuple(pair for name in sorted(own or ("review-deep", "review-wide"), key=lambda name: name != category) for pair in chains.get(name, ()))
-        authors |= card_review.author_makers(hermes_home / "state.db", root_session(call["session"], hermes_home), omh_home)
+        authors |= card_review.author_makers(hermes_home, root_session(call["session"], hermes_home), omh_home)
     tried = {attempt.get("model") for attempt in node["attempts"]} if node else set()
 
     def reachable(chain: Iterable[tuple[str, str]], but: Iterable[str]) -> list[tuple[str, str, str, str]]:
@@ -180,12 +168,6 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
     if review:  # an empty list too: without one Hermes takes the profile's fallbacks
         route["fallback_providers"] = [{"provider": item[2], "model": item[3]} for item in others[1:]]
     if not (left or others):
-        with closing(connect_readonly(hermes_home / "state.db", timeout=2.0)) as db:
-            used = db.execute("SELECT billing_provider FROM session_model_usage WHERE session_id = ? AND COALESCE(task, '') = '' "
-                              "ORDER BY last_seen DESC LIMIT 1", (call["session"],)).fetchone()
-        own_provider = used[0] if used and used[0] not in ("", "custom") else read_session_provider(hermes_home)  # `custom`: Hermes keeps no name
-        if is_excluded(own_provider, omh_home):
-            raise DelegationRouteError(f"no model is left for this {category} task: you excluded {own_provider}, the caller's own provider.")
         return {**route, "label": f"{route['label']} (caller's model: none of its own is left)"}
     if not others:
         route["label"] += " (no other maker left)"
@@ -194,6 +176,34 @@ def _picked_route(task: Mapping[str, Any]) -> dict[str, Any]:
         "category": category, "alias": alias, "wire_model": model, "reasoning_effort": effort,
         "origin": OMH_DELEGATION_BACKEND_NAME}
     return {**route, "provider": provider, "model": model, "reasoning_effort": effort}
+
+
+def _named(task: Mapping[str, Any], key: str, known: tuple[str, ...]) -> str:
+    """The role or tier a task names, "" for none."""
+    raw = task.get(key)
+    named = "" if raw is None else str(raw).strip().casefold()
+    if named and named not in known:
+        raise DelegationRouteError(f"Unknown {key} {raw!r}; choose one of {', '.join(known)}.")
+    return named
+
+
+def _refuse_excluded_caller() -> None:
+    """Refuse a child that would run on its caller's own provider when the person excluded that one, or OMH cannot read which it is."""
+    try:
+        omh_home, hermes_home = runtime_paths.plugin_home(), runtime_paths.plugin_home(hermes=True)
+    except RuntimeError:  # no OMH home, so nobody excluded anything
+        return
+    if not (load_provider_entitlements(omh_home)[0] or {}).get("excluded_providers"):
+        return
+    try:
+        with closing(connect_readonly(hermes_home / "state.db", timeout=2.0)) as db:
+            used = db.execute("SELECT billing_provider FROM session_model_usage WHERE session_id = ? AND COALESCE(task, '') = '' "
+                              "ORDER BY last_seen DESC LIMIT 1", (current_call().get("session"),)).fetchone()
+    except (OSError, sqlite3.Error) as error:
+        raise DelegationRouteError("OMH cannot read which provider this chat runs on, and you excluded some. Nothing was started.") from error
+    own = used[0] if used and used[0] not in ("", "custom") else read_session_provider(hermes_home)  # `custom`: Hermes keeps no name
+    if is_excluded(own, omh_home):
+        raise DelegationRouteError(f"no model is left for this task: you excluded {own}, the caller's own provider.")
 
 
 class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
@@ -248,28 +258,16 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
 
     def route_task(self, task: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
         """Resolve one delegated task into a Hermes route dict."""
+        route = self._chosen(task, config)
+        if not route.keys() & {"provider", "profile", "base_url"}:  # however it came to that, the child runs where its caller does
+            _refuse_excluded_caller()
+        return route
+
+    def _chosen(self, task: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(task, Mapping):
             raise DelegationRouteError("Delegated task payload must be a JSON object.")
 
-        raw_role = task.get("omh_role")
-        raw_tier = task.get("omh_tier")
-
-        omh_role = ""
-        if raw_role is not None:
-            omh_role = str(raw_role).strip().casefold()
-            if omh_role and omh_role not in OMH_ROLES:
-                raise DelegationRouteError(
-                    f"Unknown omh_role {raw_role!r}; choose one of {', '.join(OMH_ROLES)}."
-                )
-
-        omh_tier = ""
-        if raw_tier is not None:
-            omh_tier = str(raw_tier).strip().casefold()
-            if omh_tier and omh_tier not in OMH_TIERS:
-                raise DelegationRouteError(
-                    f"Unknown omh_tier {raw_tier!r}; choose one of {', '.join(OMH_TIERS)}."
-                )
-
+        omh_role, omh_tier = _named(task, "omh_role", OMH_ROLES), _named(task, "omh_tier", OMH_TIERS)
         if not omh_tier and omh_role:
             omh_tier = _DEFAULT_ROLE_TIERS.get(omh_role, "balanced")
 
@@ -284,8 +282,6 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
             try:
                 if picked := _picked_route(task):
                     return picked
-            except DelegationRouteError:
-                raise
             except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error) as error:
                 _LOG.warning("no route picked, the child runs on its caller's model: %s", type(error).__name__)
         merged: dict[str, Any] = {}
@@ -300,12 +296,7 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
                 merged.pop("profile", None)
             merged.update(layer)
 
-        label_parts = ["omh"]
-        if omh_role:
-            label_parts.append(omh_role)
-        if omh_tier:
-            label_parts.append(omh_tier)
-        label = ":".join(label_parts)
+        label = ":".join(filter(None, ("omh", omh_role, omh_tier)))
 
         if not merged:
             # Inherit parent's route while preserving a readable label when role/tier was supplied.

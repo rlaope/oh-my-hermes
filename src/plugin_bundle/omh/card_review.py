@@ -20,10 +20,11 @@ on record. A review counts for the committed code its reader started on
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import replace
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -40,6 +41,7 @@ from .sqlite_readonly import connect_readonly
 SETTING: Final = "card_review"
 _LOG = logging.getLogger("omh.card_review")
 _UNKNOWN: Final = "an unknown model"
+_BOARD_ERRORS: Final = (AttributeError, ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error)
 # Makers, not models: a dated, regional or `-latest` id needs no rule, and an id that names none or two is a gap.
 _MAKERS: Final = re.compile(r"(?<![a-z])(claude|gpt|gemini|grok|glm|deepseek|qwen|kimi|minimax)(?![a-z])")
 _LOOKS: Final = frozenset({"read_file", "search_files", "terminal", "web_extract", "vision_analyze"})  # what can show a reviewer the change
@@ -89,11 +91,20 @@ def _showed(result: object) -> bool:
 
 
 def _parsed(content: object) -> object:
-    text = str(content or "")
-    try:
-        return json.loads(text[text.index("{"):text.rindex("}") + 1] if text.startswith("<untrusted") else text)
-    except (ValueError, RecursionError):
-        return "" if text.startswith(("Error", "[Tool execution")) else text
+    """A stored result as its tool gave it. All that Hermes adds (loop warnings, folder hints, notices) stands behind it, and only the
+    untrusted wrapper's one paragraph before it, so the value at the start decides. A result too large to keep starts with its short fields;
+    one without them tells nobody whether it failed. These tools answer in JSON: text in brackets is Hermes' own, for a call it skipped or
+    a result it cleared away."""
+    text, decode = str(content or ""), json.JSONDecoder().raw_decode
+    if text.startswith("<untrusted"):
+        text = text.partition("\n\n")[2] or text.partition("\n")[2]
+    with suppress(ValueError, RecursionError):
+        if text.startswith("<"):
+            return {"output": text, **decode(text, text.index("{"))[0]}
+        if text.startswith("{"):
+            return decode(text)[0]
+    text = text.partition("\n\n")[0]
+    return "" if text.startswith(("Error", "[", "<")) else text
 
 
 def same_code(closed: str, read: str) -> bool | None:
@@ -148,10 +159,33 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
     return judged
 
 
-def author_makers(state_db: Path, session: str, omh_home: Path) -> set[str]:
-    """Whose models wrote in ``session``'s conversation so far, its children included; "" for one that is unknown."""
-    return {maker(model) for models, reading, _clean, _code in _judged(state_db, session, omh_home, False, "")
-            if not reading for model in models}
+def _card_runs(kanban_db: Any, connection: Any, task_id: str) -> tuple[list[Any], set[int | None]]:
+    """A card's runs, and the ids of those claimed as the review."""
+    return kanban_db.list_runs(connection, task_id), {
+        event.run_id for event in kanban_db.list_events(connection, task_id)
+        if event.kind == "claimed" and (event.payload or {}).get("source_status") == "review"}
+
+
+def _judged_run(run: Any, review_runs: set[int | None], hermes_home: Path, omh_home: Path, code: str = "") -> list[tuple[set[str], bool, bool, str]]:
+    session, state_db = (run.metadata or {}).get("worker_session_id"), _worker_state_db(hermes_root(hermes_home), run.profile or "")
+    if not session or state_db is None:
+        return [({_UNKNOWN}, False, False, "")]
+    return _judged(state_db, session, omh_home, run.id in review_runs, run.outcome, code)
+
+
+def author_makers(hermes_home: Path, session: str, omh_home: Path) -> set[str]:
+    """Whose models wrote in ``session``'s conversation so far, its children included, and in the runs of the card it works on;
+    "" for one that is unknown."""
+    judged = _judged(hermes_home / "state.db", session, omh_home, False, "")
+    if card := os.environ.get("HERMES_KANBAN_TASK"):
+        try:
+            from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
+            with kanban_db_connect.connect_closing(board=None) as connection:  # the worker's own board
+                runs, review_runs = _card_runs(kanban_db, connection, card)
+            judged += [item for run in runs for item in _judged_run(run, review_runs, hermes_home, omh_home)]
+        except _BOARD_ERRORS as error:
+            _LOG.warning("the earlier runs of card %s are not counted: %s", card, type(error).__name__)
+    return {maker(model) for models, reading, _clean, _code in judged if not reading for model in models}
 
 
 def was_read(code: str, state_db: Path, session: str, omh_home: Path) -> bool:
@@ -169,13 +203,7 @@ def review_line(runs: Iterable[Any], review_runs: set[int | None], hermes_home: 
     writers: list[set[str]] = []  # the models of each conversation
     reviews: list[tuple[set[str], bool | None]] = []  # and whether it read what the card closed with
     for run in runs:
-        session = (run.metadata or {}).get("worker_session_id")
-        state_db = _worker_state_db(hermes_root(hermes_home), run.profile or "")
-        if not session or state_db is None:
-            writers.append({_UNKNOWN})
-            continue
-        for models, _reading, clean, read in _judged(
-                state_db, session, omh_home, run.id in review_runs, run.outcome, (run_codes or {}).get(str(run.id), "")):
+        for models, _reading, clean, read in _judged_run(run, review_runs, hermes_home, omh_home, (run_codes or {}).get(str(run.id), "")):
             if clean:
                 reviews.append((models, same_code(code, read)))
             else:
@@ -205,14 +233,12 @@ def note_finished_card(task_id: str, board: str, sessions: Mapping[str, int] | N
             task = kanban_db.get_task(connection, task_id)
             if task is None or task.status != "done":
                 return
-            review_runs = {event.run_id for event in kanban_db.list_events(connection, task_id)
-                           if event.kind == "claimed" and (event.payload or {}).get("source_status") == "review"}
-            runs = kanban_db.list_runs(connection, task_id)
+            runs, review_runs = _card_runs(kanban_db, connection, task_id)
             if sessions is not None:
                 runs = [replace(run, metadata={"worker_session_id": name}) for name, number in sessions.items() for run in runs if run.id == number]
             line = review_line(runs, review_runs, hermes_home, omh_home,
                                kanban_lifecycle.code_state(getattr(task, "workspace_path", "")) or note.get("card_code", ""),  # a scratch one is gone by now
                                note.get("card_codes"))
             kanban_db.add_comment(connection, task_id, "omh", line)
-    except (AttributeError, ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error) as error:
+    except _BOARD_ERRORS as error:
         _LOG.warning("no review line for card %s: %s", task_id, type(error).__name__)

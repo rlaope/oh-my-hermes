@@ -1196,7 +1196,8 @@ class ReviewLintTests(unittest.TestCase):
 
     def test_a_code_writing_run_with_no_review_node_is_linted_and_still_verified(self) -> None:
         for scope in (("src/api.py",), ("src/",), ("docs/api.md", "src/api.py"), ("src/docs_parser.py",),
-                      ("src/docs",), ("/repo/docsite/app.py",), ("changelog.py",)):
+                      ("src/docs",), ("/repo/docsite/app.py",), ("changelog.py",), ("CMakeLists.txt",), ("requirements.txt",),
+                      ("src/docs/render.py",), ("docs/conf.py",), ("docs/Makefile",), ("docs/requirements.txt",)):
             with self.subTest(scope=scope):
                 record = dag_run.new_record(PARENT, "feat", "", "", [
                     node("api", scope=scope), node("check", depends_on=("api",), role="verify"),
@@ -1217,7 +1218,7 @@ class ReviewLintTests(unittest.TestCase):
                                node("check", depends_on=("docs",), role="verify")],
             "absolute and worktree docs": [node("docs", scope=("/repo/docs/", "../wt/docs/x.md", "../wt/docs/img.png")),
                                            node("check", depends_on=("docs",), role="verify")],
-            "extensionless docs": [node("docs", scope=("CHANGELOG", "README", "pkg/LICENSE")),
+            "extensionless docs": [node("docs", scope=("CHANGELOG", "README", "pkg/LICENSE", "license.txt")),
                                    node("check", depends_on=("docs",), role="verify")],
             "review guessed from a label": [node("api", scope=("src/api.py",)),
                                             node("diff", label="Review the diff", depends_on=("api",))],

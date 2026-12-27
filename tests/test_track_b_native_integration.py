@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from _module_patch import patch_module_stubs
 
@@ -118,6 +120,13 @@ class _FakeFullHermesCtx:
 
 
 class DelegationProviderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        home = TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        environ = patch.dict(os.environ, {"OMH_HOME": str(Path(home.name) / "omh"), "HERMES_HOME": str(Path(home.name) / "hermes")})
+        environ.start()
+        self.addCleanup(environ.stop)
+
     @staticmethod
     def _host_types(source: str | None):
         # A real package search distinguishes an absent provider from a

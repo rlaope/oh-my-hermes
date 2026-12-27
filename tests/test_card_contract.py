@@ -357,6 +357,17 @@ class CardGateTests(CardBoard):
         _commit_file(self.repo, "docs/notes.md", "text\n", "notes")
         self.assertEqual(self.close_hears(), "")
 
+    def test_build_files_and_source_below_docs_are_code_that_somebody_else_reads(self) -> None:
+        self.fix()
+        self.claim()
+        self.worker_turn()
+        for path in ("CMakeLists.txt", "src/docs/render.py"):
+            with self.subTest(path=path):
+                before = kanban_lifecycle.code_state(str(self.repo))
+                _commit_file(self.repo, path, "x\n", "more")
+                self.assertNotEqual(kanban_lifecycle.code_state(str(self.repo)), before)
+        self.assertIn(f"`Review {TASK}", self.close_hears())
+
     def test_without_a_known_start_the_commit_times_decide_as_before(self) -> None:
         self.claim()
         self.fix()

@@ -885,106 +885,32 @@ class TicketMutator:
         idempotency_key: str | None = None,
     ) -> QueueAdmissionPreview:
         """Read-only OMH Queue for Hermes preview (zero writes, works on stock Hermes)."""
+        def refused(outcome: str, summary: str, **more: Any) -> QueueAdmissionPreview:
+            return QueueAdmissionPreview(**{"board": board, "mode": "queue", "would_status": "", "effective_assignee": "", "dispatch_enabled": None,
+                                            "would_dispatch": False, "summary": summary, "ok": False, "outcome": outcome, **more})
+
         clean_title = title.strip()
         if not clean_title:
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee="",
-                dispatch_enabled=None,
-                would_dispatch=False,
-                summary="Title is required to preview Queue for Hermes.",
-                ok=False,
-                outcome="invalid_argument",
-                conflict_code="invalid_argument",
-            )
+            return refused("invalid_argument", "Title is required to preview Queue for Hermes.", conflict_code="invalid_argument")
         if not SLUG.fullmatch(board):
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee="",
-                dispatch_enabled=None,
-                would_dispatch=False,
-                summary=f"Invalid board slug: {board!r}",
-                ok=False,
-                outcome="invalid_argument",
-                conflict_code="invalid_argument",
-            )
+            return refused("invalid_argument", f"Invalid board slug: {board!r}", conflict_code="invalid_argument")
         if _is_fenced_worker_env(self.environ):
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee="",
-                dispatch_enabled=None,
-                would_dispatch=False,
-                summary="Inside a running Kanban worker; Queue for Hermes is disabled.",
-                ok=False,
-                outcome="unsupported",
-                conflict_code="fenced_worker",
-            )
+            return refused("unsupported", "Inside a running Kanban worker; Queue for Hermes is disabled.", conflict_code="fenced_worker")
         probe = self.guarded.probe_capabilities()
         refusal = probe.refusal_reason("queue-admission")
         if refusal is not None:
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee="",
-                dispatch_enabled=None,
-                would_dispatch=False,
-                summary=refusal,
-                ok=False,
-                outcome="unsupported",
-                conflict_code="unsupported",
-            )
+            return refused("unsupported", refusal, conflict_code="unsupported")
         clean_parents = tuple(p.strip() for p in parents if p.strip())
         for pid in clean_parents:
             if not TASK_ID.fullmatch(pid):
-                return QueueAdmissionPreview(
-                    board=board,
-                    mode="queue",
-                    would_status="",
-                    effective_assignee="",
-                    dispatch_enabled=None,
-                    would_dispatch=False,
-                    summary=f"Invalid parent task ID: {pid!r}",
-                    ok=False,
-                    outcome="invalid_argument",
-                    conflict_code="invalid_argument",
-                )
+                return refused("invalid_argument", f"Invalid parent task ID: {pid!r}", conflict_code="invalid_argument")
         idem = idempotency_key or f"omh-queue-{uuid.uuid4().hex[:12]}"
         if not self._board_exists_for_queue(board):
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee="",
-                dispatch_enabled=None,
-                would_dispatch=False,
-                summary=f"Board {board!r} does not exist.",
-                ok=False,
-                outcome="conflict",
-                conflict_code="board_not_found",
-                idempotency_key=idem,
-            )
+            return refused("conflict", f"Board {board!r} does not exist.", conflict_code="board_not_found", idempotency_key=idem)
         info = read_board_info(self.root, board, current_slug=board)
         if info.is_archived:
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee="",
-                dispatch_enabled=info.dispatch_enabled,
-                would_dispatch=False,
-                summary=f"Board {board!r} is archived; cannot queue new tickets.",
-                ok=False,
-                outcome="conflict",
-                conflict_code="board_archived",
-                idempotency_key=idem,
-            )
+            return refused(
+                "conflict", f"Board {board!r} is archived; cannot queue new tickets.", dispatch_enabled=info.dispatch_enabled, conflict_code="board_archived", idempotency_key=idem)
 
         explicit_owner = assignee.strip()
         if explicit_owner:
@@ -1029,51 +955,17 @@ class TicketMutator:
                                 (pid,),
                             ).fetchone()
                             if prow is None:
-                                return QueueAdmissionPreview(
-                                    board=board,
-                                    mode="queue",
-                                    would_status="",
-                                    effective_assignee=eff_owner,
-                                    dispatch_enabled=info.dispatch_enabled,
-                                    would_dispatch=False,
-                                    summary=f"Parent task {pid} was not found on board {board!r}.",
-                                    ok=False,
-                                    outcome="conflict",
-                                    conflict_code="missing_parent",
-                                    owner_source=owner_source,
-                                    idempotency_key=idem,
-                                )
+                                return refused(
+                                    "conflict", f"Parent task {pid} was not found on board {board!r}.", effective_assignee=eff_owner, dispatch_enabled=info.dispatch_enabled, conflict_code="missing_parent", owner_source=owner_source, idempotency_key=idem)
                             parent_statuses[pid] = str(prow[0] or "unknown")
                 finally:
                     conn.close()
             except (OSError, sqlite3.Error) as exc:
-                return QueueAdmissionPreview(
-                    board=board,
-                    mode="queue",
-                    would_status="",
-                    effective_assignee=eff_owner,
-                    dispatch_enabled=info.dispatch_enabled,
-                    would_dispatch=False,
-                    summary=f"Could not read board {board!r}: {exc}",
-                    ok=False,
-                    outcome="unknown",
-                    idempotency_key=idem,
-                )
+                return refused(
+                    "unknown", f"Could not read board {board!r}: {exc}", effective_assignee=eff_owner, dispatch_enabled=info.dispatch_enabled, idempotency_key=idem)
         elif clean_parents:
-            return QueueAdmissionPreview(
-                board=board,
-                mode="queue",
-                would_status="",
-                effective_assignee=eff_owner,
-                dispatch_enabled=info.dispatch_enabled,
-                would_dispatch=False,
-                summary=f"Parent task {clean_parents[0]} was not found on board {board!r}.",
-                ok=False,
-                outcome="conflict",
-                conflict_code="missing_parent",
-                owner_source=owner_source,
-                idempotency_key=idem,
-            )
+            return refused(
+                "conflict", f"Parent task {clean_parents[0]} was not found on board {board!r}.", effective_assignee=eff_owner, dispatch_enabled=info.dispatch_enabled, conflict_code="missing_parent", owner_source=owner_source, idempotency_key=idem)
 
         if idempotent_replay:
             predicted_status = existing_status or "ready"
