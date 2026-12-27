@@ -1144,8 +1144,8 @@ def _valid(record: dict[str, Any]) -> dict[str, Any]:
 def write_recurring_intent(paths: OmhPaths, record: dict[str, Any]) -> dict[str, Any]:
     intent_id = str(_valid(record)["intent_id"])
 
-    def create(_stored: dict[str, Any]) -> dict[str, Any]:
-        if recurring_intent_exists(paths, intent_id):
+    def create(stored: dict[str, Any]) -> dict[str, Any]:
+        if stored:
             raise ValueError(f"recurring intent already exists: {intent_id}")
         return record
 
