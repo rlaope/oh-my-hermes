@@ -5093,7 +5093,7 @@ chats, but not Hermes' own terminal chat (`hermes`).
   did. What a worker commits after the review is checked, not reviewed again.
   `plugins.entries.omh.settings.card_review` set to `off` leaves that line out, and
   `on` puts it on every finished card, also without the hand-over.
-- On a bot that only you may write to, a worker also knows what OMH remembered in the
+- On a bot that [only you may write to](MEMORY.md), a worker also knows what OMH remembered in the
   channel or direct message its task came from. As soon as a second person may write,
   or for a task from another channel, it does not.
 - Change your mind in one line, at any time: the task gets your new wish and a new

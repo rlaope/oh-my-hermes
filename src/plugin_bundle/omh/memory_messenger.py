@@ -54,10 +54,9 @@ entry counts for a platform only when it has that platform's id shape
 platforms. Every reading that could admit someone OMH cannot list makes the
 set unknown, and an unknown or open set has no owner: an allow-all flag, a
 `*` entry, an unreadable pairing file, or an authorization key in
-`config.yaml` (an adapter allowlist or DM policy there is consulted only when
-no env allowlist exists, and its members cannot be listed without a YAML
-parser). Every file -- `.env`, `config.yaml`, the pairing files and WhatsApp's
-lid-mapping files -- is re-read only when its stat changes, so the set can be
+`config.yaml` (its members cannot be listed without a YAML parser). A board
+worker's profile is read more strictly: `single_operator_profile`. Every file
+-- `.env`, `config.yaml`, the pairing files and WhatsApp's lid-mapping files -- is re-read only when its stat changes, so the set can be
 re-evaluated at every turn start: pairing a second person mid-session turns
 the owner's DM into that person's own DM at the next turn.
 
@@ -106,14 +105,21 @@ _DIGITS = re.compile(r"^[1-9][0-9]{3,24}$")
 _SIGNAL_PERSON = re.compile(r"^(?:\+[1-9][0-9]{5,15}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
 _SIGNAL_GROUP = re.compile(r"^group:[A-Za-z0-9+/=_-]{8,128}$")
 _SAFE_ALIAS = re.compile(r"^[A-Za-z0-9@.+\-]+$")
-# A config.yaml line that can admit someone OMH cannot list. Only the key is
-# matched; a value that disables it is the only thing that does not count.
-_CONFIG_GRANT_LINE = re.compile(r"^\s*(allow_from|allowed_users|allow_all_users|allowed_roles|dm_policy)\s*:(.*)$")
-# One that lets a group in. It says nothing about a DM, so only a worker's profile is judged by it.
-_CONFIG_GROUP_LINE = re.compile(r"^\s*group_(?:allow_from|allowed\w*|policy)\s*:(?!\s*(?:\[\]|disabled)\s*$)", re.MULTILINE)
+# A value that shuts a way in. A bare key has its list below it, so it is not shut; a comma ends a value only before the next key.
+_SHUT = r"""\s*:[ \t]*(?P<q>["']?)(?:\[\s*\]|\{\s*\}|null|~|false|no|off|0|none|disabled|pairing|(?<=["'])\s*)(?P=q)[ \t]*(?:$|[ \t]#|\}|,\s*["']?\w+["']?\s*:)"""
+
+
+def _way_in(names: str) -> re.Pattern[str]:
+    """A setting of one of these names that is not shut, at any depth, quoted or inside `{...}`."""
+    return re.compile(rf"""(?:{names})["']?(?!{_SHUT})\s*:""", re.IGNORECASE | re.MULTILINE)
+
+
+# What lets in people whose ids OMH does not count: any list in config.yaml, a policy, a role. The second also knows groups, bots, peers and a
+# relay: they say nothing about a DM, but may file a card. The names are those Hermes reads; a list of channels or rooms only narrows there.
+_DM_WAY_IN = _way_in(r"(?<!group)(?<!group_)(?:allow_?from|allow_all_users|allowed_users|allowed_roles|dm_policy)")
+_ANY_WAY_IN = _way_in(r"allow_?from|allow_all(?:_users)?|allow_bots|allowed_(?:users|roles|groups)|(?<!matrix_)allowed_rooms|group_allowed(?:_chats)?"
+                      r"|(?:dm|group)_?policy|trusted_(?:peers|signers)|relay_url")
 _QUOTED = re.compile(r"""(["'])((?:\\.|(?!\1).)*)\1\s*(?:#.*)?""")
-_CONFIG_ABSENT_VALUES = frozenset({"[]", "null", "~", '""', "''", "false", "no", "off"})
-_CONFIG_SAFE_DM_POLICIES = frozenset({"pairing", "disabled"})
 
 
 def _whatsapp_shaped(entry: str) -> bool:
@@ -133,6 +139,11 @@ _GLOBAL_ENTRY_SHAPES: dict[str, Callable[[str], bool]] = {
     "whatsapp_cloud": _whatsapp_shaped,
     "signal": lambda entry: bool(_SIGNAL_PERSON.fullmatch(entry)),
 }
+
+
+def _shaped_for_others(entry: str) -> bool:
+    """Whether a platform OMH has no shape for may know this global entry: a Matrix id, an address or a phone, not a bare number or a Slack id."""
+    return not any(_GLOBAL_ENTRY_SHAPES[name](entry) for name in ("discord", "telegram", "slack"))
 
 
 @dataclass(frozen=True)
@@ -285,8 +296,8 @@ class HermesAuthorization:
         self._files = _StatCache()
 
     def authorized(self, platform: str) -> AuthorizedSet:
-        env_var = ALLOWLIST_ENV.get(platform)
-        if env_var is None or self._home is None:
+        env_var = ALLOWLIST_ENV.get(platform) or {"qqbot": "QQ"}.get(platform, platform.upper().replace("-", "_")) + "_ALLOWED_USERS"
+        if self._home is None:
             return AuthorizedSet(AUTH_UNKNOWN)
         environ = os.environ if self._environ is None else self._environ
         dotenv = self._files.read(self._home / ".env", _parse_dotenv)
@@ -299,10 +310,11 @@ class HermesAuthorization:
         allow_all = (env_var.replace("_ALLOWED_USERS", "_ALLOW_ALL_USERS"), GLOBAL_ALLOW_ALL_ENV)
         if any(value.strip().lower() in _TRUTHY for name in allow_all for value in values(name)):
             return AuthorizedSet(AUTH_OPEN)
-        if self._files.read(self._home / "config.yaml", _config_grants_unlisted) is not False:
+        config = self._files.read(self._home / "config.yaml", _uncommented)
+        if config is None or _DM_WAY_IN.search(config):
             return AuthorizedSet(AUTH_UNKNOWN)
         ids = {entry for value in values(env_var) for entry in _split(value)}
-        shaped = _GLOBAL_ENTRY_SHAPES[platform]
+        shaped = _GLOBAL_ENTRY_SHAPES.get(platform, _shaped_for_others)
         ids.update(entry for value in values(GLOBAL_ALLOWLIST_ENV) for entry in _split(value) if entry == "*" or shaped(entry))
         for path in (self._home / "platforms" / "pairing" / f"{platform}-approved.json", self._home / "pairing" / f"{platform}-approved.json"):
             approved = self._files.read(path, _parse_approved)
@@ -323,30 +335,26 @@ class HermesAuthorization:
         return any(same_person(conversation.platform, conversation.partner, alias, self._home) for alias in authorized.people[0])
 
     def single_operator_profile(self) -> bool:
-        """True when Hermes authorizes at most one messenger person per platform on this profile.
+        """True when at most one person per platform can reach this profile, so that a card is the operator's own request.
 
-        A Kanban worker runs on the profile's behalf without a live console login;
-        when multiple messenger users, an allow-all flag, or an unlisted config
-        grant can submit `/persistent` or `/kanban` work to the same profile, a
-        card is not guaranteed to be the operator's own request and fails closed.
+        Whoever is listed by id is counted, platform by platform. Any other way in (`_ANY_WAY_IN`) has to be shut, wherever Hermes reads it.
         """
-        sets = [self.authorized(platform) for platform in ALLOWLIST_ENV]
-        if (self._home is None or any(found.state != AUTH_CLOSED or len(found.people) > 1 for found in sets)
-                or _StatCache().read(self._home / "config.yaml", lambda text: bool(_CONFIG_GROUP_LINE.search(text or ""))) is not False):
+        if self._home is None:
             return False
-        # Any other platform the environment, `.env` or a pairing file names. A role, a group or a group's own list lets in people nobody can count here.
-        others: list[object] = []
-        for key, value in (*(os.environ if self._environ is None else self._environ).items(), *self._files.read(self._home / ".env", _parse_dotenv).items()):
-            if (key.endswith("_ALLOW_ALL_USERS") and value.strip().lower() in _TRUTHY
-                    or key.endswith(("_ALLOWED_ROLES", "_GROUP_ALLOWED", "_GROUP_ALLOWED_CHATS", "_GROUP_ALLOWED_USERS")) and value.strip()):
-                return False
-            if key.endswith("_ALLOWED_USERS") and key not in {*ALLOWLIST_ENV.values(), GLOBAL_ALLOWLIST_ENV}:
-                others.append(set(_split(value)))
+        dotenv = self._files.read(self._home / ".env", _parse_dotenv)
+        ways = [self._files.read(self._home / name, _uncommented) for name in ("config.yaml", "gateway.json")]
+        if dotenv is None or None in ways:
+            return False
+        platforms = {*ALLOWLIST_ENV, ""}  # "" holds what the global list says of no platform OMH knows
+        for name, value in (*(os.environ if self._environ is None else self._environ).items(), *dotenv.items()):
+            if name.endswith("_ALLOWED_USERS") and not name.endswith("_GROUP_ALLOWED_USERS"):
+                platforms.add(name.removesuffix("_ALLOWED_USERS").lower())
+            else:
+                ways.append(f"{name}: {json.dumps(value.strip())}")
         for folder in (self._home / "platforms" / "pairing", self._home / "pairing"):
-            if not folder.is_symlink():
-                others += [self._files.read(path, _parse_approved) for path in folder.glob("*-approved.json")
-                           if path.name.removesuffix("-approved.json") not in ALLOWLIST_ENV]
-        return all(ids is not None and "*" not in ids and len(ids) <= 1 for ids in others)
+            platforms.update(path.name.removesuffix("-approved.json") for path in folder.glob("*-approved.json"))
+        return not _ANY_WAY_IN.search("\n".join(ways)) and all(
+            found.state == AUTH_CLOSED and len(found.people) <= 1 for found in map(self.authorized, platforms - {"gateway"}))
 
     def _people(self, platform: str, ids: set[str]) -> tuple[frozenset[str], ...]:
         """One alias set per person: WhatsApp's phone, LID and "+"/device spellings of one person merge."""
@@ -400,20 +408,8 @@ def _parse_approved(text: str | None) -> set[str] | None:
     return {str(key).strip() for key in data if str(key).strip()}
 
 
-def _config_grants_unlisted(text: str | None) -> bool:
-    """True when config.yaml holds an authorization key whose members OMH cannot list."""
-    for raw in (text or "").splitlines():
-        match = _CONFIG_GRANT_LINE.match(raw)
-        if match is None:
-            continue
-        key, value = match.group(1), match.group(2).split("#", 1)[0].strip()
-        if key == "dm_policy" and value.strip("'\"").lower() in _CONFIG_SAFE_DM_POLICIES:
-            continue
-        if value.lower() in _CONFIG_ABSENT_VALUES:
-            continue
-        # A bare key with a block list below it counts like any other value.
-        return True
-    return False
+def _uncommented(text: str | None) -> str:
+    return re.sub(r"(?m)^[ \t]*#.*", "", text or "")
 
 
 def _parse_lid_mapping(text: str | None) -> str:

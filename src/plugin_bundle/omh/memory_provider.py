@@ -538,9 +538,10 @@ class OmhMemoryProvider(_MemoryProviderBase):
             or bool(os.environ.get(KANBAN_WORKER_ENV_TASK))
             or os.environ.get(KANBAN_WORKER_ENV_SOURCE[0]) == KANBAN_WORKER_ENV_SOURCE[1]
         )
-        # The gateway names a worker's own session as its chat (`agent/managed_worker.py`): nobody writes there.
-        self._kanban_has_chat_kwargs = (kwargs.get("chat_id") or None) != self._session_id and any(
-            str(kwargs.get(field) or "").strip() for field in _MESSENGER_IDENTITY_KWARGS)
+        # The gateway names a worker's own session as its chat and its account as the user, and nothing else (`agent/managed_worker.py`).
+        chat_type, chat_id, user_id, *place = (str(kwargs.get(field) or "").strip() for field in _MESSENGER_IDENTITY_KWARGS)
+        self._kanban_has_chat_kwargs = any((chat_type, chat_id, user_id, *place)) and (
+            chat_id != self._session_id or not user_id.startswith(("uid:", "sid:")) or any((chat_type, *place)))
         if self._conversation is not None or self._unattended:
             self._authorization = HermesAuthorization(self._hermes_home)
         if self._conversation is not None and self._conversation.kind == CHANNEL:

@@ -228,13 +228,27 @@ moves no counter and records no session close: a question asked or a digest
 served there would count as delivered to the operator, and the brief would ask
 an unattended run to remove Hermes entries. A worker's default workspace is a
 scratch directory outside any repository, so the outside-repository rule below
-gives it user-global records, and still no project's. When at most one person
-per platform may write to the profile, Discord included, a worker also reads the
-records of the channel its card was filed in: the card names the session that
-filed it, and that session's `origin_json` names the channel. A Discord direct
-message is such a channel of its own, so what was said there reaches only the
-worker of a card filed there. A card from anywhere else, or a profile a second
-person, a role or a group may write to, adds nothing. A worker's memory is
+gives it user-global records, and still no project's. It gets them, and those of
+the channel its card was filed in, only while at most one person per platform can
+write to the profile. OMH decides that by one rule:
+
+- **Ids are counted, platform by platform:** `<PLATFORM>_ALLOWED_USERS` in the
+  environment and in `.env`, and both pairing folders, for every platform. An entry
+  of `GATEWAY_ALLOWED_USERS` that is no Discord, Telegram or Slack id counts for
+  every platform OMH has no id shape for, such as Matrix, email or SMS. One person
+  spelled in two ways is two.
+- **Any other way in has to be shut:** an allow-all flag, a DM or group policy, an
+  allowed role, group or LINE room, a list in `config.yaml` or `gateway.json`,
+  allowed bots, A2A peers, a relay. Shut means empty, `false`, `none`, `disabled` or
+  `pairing`; a policy of `allowlist` is not. A list of channels only narrows and does
+  not count.
+
+A platform plugin of a third party that names its list differently is not seen, and
+a board shared with another profile is judged by the worker's profile alone.
+The card names the session that filed it, and that session's `origin_json` names
+the channel. A Discord direct message is such a channel of its own, so what was said
+there reaches only the worker of a card filed there. A card from anywhere else adds
+nothing of a channel. A worker's memory is
 searched for the card's title and then its body, within the 250 characters any
 query has; a fact that shares no word with them stays out of the request.
 

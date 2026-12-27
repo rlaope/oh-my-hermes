@@ -165,7 +165,9 @@ All notable changes will be documented here.
   with a chat id of its own, and OMH took that for a messenger and showed the worker
   nothing. It also searched your memory for the line `work kanban task t_…` instead of
   what the card asks. On a bot that only you write to, a worker now gets what a terminal
-  session gets, chosen by the card's title and body.
+  session gets, chosen by the card's title and body. A second person on any platform, or
+  a policy, role, group, bot or relay that may let one in, and it gets nothing
+  (`docs/MEMORY.md` has the rule).
 
 - **After `omh setup` a chat gets two messages for a request, and code a second
   reader.** Discord, WhatsApp, Matrix, Mattermost, Telegram and Slack show the
