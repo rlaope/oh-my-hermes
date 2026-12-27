@@ -49,7 +49,7 @@ export function rpc(method, params = {}) {
     window.__TAURI__.core.invoke("send", { request: { id, method, params } }).catch((error) => {
       pending.delete(id)
       clearTimeout(timer)
-      reject(new Error(String(error)))
+      reject(error instanceof Error ? error : new Error(String(error)))
     })
   })
 }

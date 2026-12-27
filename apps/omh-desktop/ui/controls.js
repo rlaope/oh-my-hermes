@@ -44,17 +44,16 @@ export function modelEffort(s) {
   const keep = !requested || options.includes(requested)
   const selected = model?.name || model?.model || s.c.info.model || ""
   const locked = s.c.running && isNew
-  return '<section class="effortPane"><div class="row"><span class="clip space">' +
-    esc(selected) + '</span>' +
+  return '<section class="effortPane"><div class="effortLegend row">' + icon("spark") +
+    'Reasoning<span class="clip space" title="' + esc(selected) + '">' + esc(selected) + '</span>' +
     (isNew && (keep || locked) ? btn("useModel", locked ? "Queue model" : "Use model", "useModel") : "") +
-    '</div><div class="effortLegend row">' + icon("spark") + 'Reasoning effort' +
-    (locked ? '<span class="end">Available after this turn</span>' : "") +
     '</div><div class="levelChoices" role="group" aria-label="Reasoning effort">' +
     options.map((v, i) => '<button type="button" data-action="effortChoice:' + i +
       '" aria-pressed="' + (v === requested) + '"' + (locked ? " disabled" : "") +
       ' title="' + esc("Use " + selected + " · " + levelName(v)) + '">' + esc(levelName(v)) + "</button>").join("") +
-    '</div>' + (changed && !isNew ? '<p class="effortHint">' + esc(hint) + '</p>' :
-      !keep && !locked ? '<p class="effortHint">Choose an available level to switch.</p>' : "") + "</section>"
+    '</div>' + (locked ? '<p class="effortHint">Available after this turn</p>' :
+      changed && !isNew ? '<p class="effortHint">' + esc(hint) + '</p>' :
+      !keep ? '<p class="effortHint">Choose an available level to switch.</p>' : "") + "</section>"
 }
 
 export function autoAccept(c) {

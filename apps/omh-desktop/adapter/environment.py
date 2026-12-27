@@ -8,6 +8,7 @@ import os
 import json
 from pathlib import Path
 import re
+import shlex
 import shutil
 import tempfile
 
@@ -68,6 +69,27 @@ def project_directory(env, params, *, create=False) -> Path:
     raise ValueError("Choose a project folder or select No project first.")
 
 
+def _packaged_python(source: Path) -> Path | None:
+    # Current Hermes installs can have no venv. Its generated Unix launcher
+    # starts with "exec /absolute/python3 -I -c ...". Read the first token
+    # without evaluating the script or its arguments, even for quoted paths.
+    launcher = source / ".hermes" / "bin" / "hermes"
+    try:
+        if not launcher.is_file():
+            return None
+        with launcher.open("rb") as stream:
+            header = stream.read(8192).decode("utf-8", errors="ignore")
+        line = next(row[5:] for row in header.splitlines() if row.startswith("exec "))
+        lexer = shlex.shlex(line, posix=True)
+        lexer.whitespace_split = True
+        path = Path(next(lexer))
+        if path.is_absolute() and re.fullmatch(r"python(?:3(?:\.\d+)?t?)?", path.name):
+            return path
+    except (OSError, ValueError, StopIteration):
+        pass
+    return None
+
+
 def _install(env, root):
     # Do not run shell wrappers, guess an interpreter from a project or import
     # Hermes in this process. Preserve virtualenv symlinks when passing argv.
@@ -87,6 +109,9 @@ def _install(env, root):
         options = []
         if env.get("HERMES_PYTHON"):
             options.append(Path(env["HERMES_PYTHON"]).expanduser())
+        packaged = _packaged_python(source)
+        if packaged:
+            options.append(packaged)
         for venv in (".venv", "venv"):
             options.append(source / venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
         for python in options:

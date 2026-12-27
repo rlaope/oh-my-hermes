@@ -76,12 +76,26 @@ def history(data):
     for row in rows(data.get("messages") or data.get("rows")):
         if row.get("role") not in ("assistant", "user", "tool", "function"):
             continue
-        shown = pick(row, "role name tool_name tool_call_id row_id timestamp model provider status tool_calls")
+        shown = pick(row, "role name tool_name tool_call_id tool_id row_id timestamp model provider status "
+                     "tool_calls duration_s")
+        # Compact Hermes history can omit the assistant call and result entirely.
+        # Only a tool may supply the projected arguments and preview.
+        if row["role"] in ("tool", "function"):
+            if isinstance(row.get("args"), (dict, str)):
+                shown["args"] = row["args"]
+            if isinstance(row.get("context"), str):
+                shown["context"] = row["context"]
         content = row.get("text")
         if content is None:
-            content = row.get("content", "")
+            content = row.get("content")
+        if content is None:
+            content = ""
         if isinstance(content, list):
-            content = "\n".join(item.get("text") for item in rows(content) if isinstance(item.get("text"), str))
+            # Providers can mix private reasoning and visible text in a single assistant row.
+            content = "\n".join(
+                item["text"] for item in rows(content) if isinstance(item.get("text"), str)
+                and item.get("type") in (None, "text", "input_text", "output_text", "markdown")
+            )
         shown["content"] = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
         result.append(shown)
     return result

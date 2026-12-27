@@ -20,6 +20,7 @@ export function conversation(data = {}) {
     tab: "todos",
     collapsed: false,
     activity: "",
+    activeAgents: new Set(),
     agents: [],
     jobs: [],
     ...(data.readOnly && { readOnly: true }),
@@ -30,7 +31,8 @@ export const textOf = (content) =>
   Array.isArray(content)
     ? content
         .map((part) =>
-          typeof part === "string" ? part : part?.text || (part?.type?.includes("image") ? "[Image]" : ""),
+          typeof part === "string" ? part : /thinking|reasoning/i.test(part?.type) ? "" :
+            part?.text || (part?.type?.includes("image") ? "[Image]" : ""),
         )
         .join("\n")
     : typeof content === "object"
@@ -41,18 +43,21 @@ function historyRows(history = []) {
   const rows = []
   for (const m of history) {
     const text = textOf(m.content ?? m.text)
-    if (m.role === "tool") {
-      const old = m.tool_call_id && rows.findLast((r) => r.call && r.call === m.tool_call_id)
-      if (old) {
-        old.text = text
-        old.finished = true
-      } else rows.push({ role: "tool", name: m.name || m.tool_name || "Tool", text, finished: true })
+    if (m.role === "tool" || m.role === "function") {
+      const key = m.tool_call_id || m.tool_id
+      const old = key && rows.findLast(r => r.call === key && r.missing)
+      const args = old?.args?.trim() && old.args !== "{}" ? old.args : textOf(m.args ?? "")
+      const result = { text, args, context: m.context, duration: m.duration_s, missing: false,
+        projected: !text.trim(), status: m.status }
+      if (old) Object.assign(old, result)
+      else rows.push({ role: "tool", name: m.name || m.tool_name || "Tool", ...result, finished: true })
     } else if (m.role === "assistant" || m.role === "user") {
       if (text) rows.push({ role: m.role, text, history: true })
       for (const call of Array.isArray(m.tool_calls) ? m.tool_calls : []) {
         rows.push({
           role: "tool",
-          call: call.id,
+          call: call.id || call.call_id,
+          missing: true,
           name: call.function?.name || call.name || "Tool",
           args: textOf(call.function?.arguments ?? call.args),
           text: "",
@@ -64,11 +69,23 @@ function historyRows(history = []) {
   return rows
 }
 
+// A stopped turn can lack a tool completion. Never show those calls as successful.
+function endTools(c) {
+  for (let i = c.turnStart || 0; i < c.messages.length; i++) {
+    const tool = c.messages[i]
+    if (tool.role === "tool" && !tool.finished) {
+      tool.finished = true
+      tool.missing = true
+    }
+  }
+}
+
 export function observe(c, event, p) {
   const rows = c.messages
   const row = rows.at(-1)
   const turn = p.admission_id
-  const stale = turn && c.turn && turn !== c.turn
+  const stale = (turn && c.turn && turn !== c.turn) ||
+    (p.turn_id && c.streamId && p.turn_id !== c.streamId)
   switch (event) {
     case "tasks.updated":
       c.tasks = p
@@ -80,54 +97,86 @@ export function observe(c, event, p) {
       c.decisions = c.decisions.filter((d) => d.request_id !== p.request_id)
       break
     case "message.start":
+      if ((turn && turn === c.turn) || (p.turn_id && p.turn_id === c.streamId)) return false
+      c.streamId = p.turn_id
+      c.sealed = -1
+      endTools(c)
+      c.turnStart = rows.length
       c.turn = turn
       c.running = true
       c.activity = ""
       break
     case "message.delta":
-      if (stale) return
+      if (stale || !p.text || (Number.isInteger(p.segment) && p.segment <= c.sealed)) return false
+      // Newer gateways stamp offsets in UTF-16 code units, including on replay.
+      if (p.turn_id && row?.streaming && Number.isInteger(p.offset) && p.offset < row.text.length)
+        return false
+      c.activity = ""
       c.running = true
       if (row?.streaming) row.text += p.text || ""
       else rows.push({ role: "assistant", streaming: true, text: p.text || "" })
       break
     case "message.interim":
-      if (stale) return
+      if (stale || (Number.isInteger(p.segment) && p.segment <= c.sealed)) return false
+      if (Number.isInteger(p.segment)) c.sealed = p.segment
+      c.activity = ""
       if (row?.streaming) row.streaming = false
       else if (!p.already_streamed && p.text) rows.push({ role: "assistant", text: p.text })
       break
     case "message.complete":
     case "error":
-      if (stale) return
+      if (stale) return false
+      endTools(c)
       c.activity = ""
       c.running = false
       c.turn = null
       if (row?.streaming) {
         row.streaming = false
-        if (p.text) row.text = p.text
-      } else if (p.text && event !== "error") rows.push({ role: "assistant", text: p.text })
+        if (p.text && !p.response_reused) row.text = textOf(p.text)
+      } else if (p.text && !p.response_reused && event !== "error" &&
+                 !(row?.role === "assistant" && row.text === p.text))
+        rows.push({ role: "assistant", text: textOf(p.text) })
       if (event === "error" || p.error || p.status === "error")
         rows.push({ role: "notice", text: textOf(p.error || p.message || p.text || "The turn failed.") })
       if (p.status === "interrupted") rows.push({ role: "notice", text: "Interrupted" })
       break
     case "tool.start":
     case "tool.complete": {
-      if (stale) return
-      if (row?.streaming) row.streaming = false
-      const key = p.tool_call_id || p.call_id || p.id
+      if (stale) return false
+      // Hermes identifies concurrent calls by tool_id, even through tool_call.
+      // Older peers can lack an ID. Only pair those by name within this turn.
+      const key = p.tool_id || p.tool_call_id || p.call_id || p.id
       const name = p.name || p.tool_name || "Tool"
-      const matched =
-        event === "tool.complete" &&
-        rows.findLast(
-          (r) => r.role === "tool" && !r.finished && (key && r.call ? r.call === key : r.name === name),
-        )
-      const tool = matched || { role: "tool", name, call: key, args: textOf(p.args), text: "" }
+      const complete = event === "tool.complete"
+      const matched = rows.findLast((r, i) => i >= (c.turnStart || 0) && r.role === "tool" &&
+        (key && r.call ? r.call === key : complete && !r.finished && r.name === name))
+      if (matched?.finished && !matched.missing) return false
+      if (row?.streaming) row.streaming = false
+      const tool = matched || { role: "tool", name, call: key, args: "", text: "" }
       if (!matched) rows.push(tool)
-      tool.finished = event === "tool.complete"
-      if (tool.finished) tool.text = textOf(p.result ?? p.error)
-      c.activity = tool.finished ? "" : name
+      if (!tool.args || (p.args && Object.keys(p.args).length))
+        tool.args = textOf(p.args ?? p.args_text ?? p.context ?? p.preview ?? "")
+      tool.finished = complete
+      if (complete) {
+        tool.missing = false
+        tool.text = textOf(p.result ?? p.error ?? p.result_text ?? p.summary ?? "")
+        tool.status = p.error ? "error" : p.status
+        tool.duration = p.duration_s
+      }
+      c.activity = ""
+      break
+    }
+    case "subagent.start":
+    case "subagent.complete": {
+      const key = p.subagent_id || p.child_session_id
+      if (!key) return false
+      if (event === "subagent.start") c.activeAgents.add(key)
+      else c.activeAgents.delete(key)
       break
     }
     case "session.replay_gap":
+      endTools(c)
+      c.activeAgents.clear()
       c.gap = true
       c.running = false
       break
@@ -144,8 +193,16 @@ export function observe(c, event, p) {
     case "status":
     case "agent.status":
     case "tool.generating":
-      c.activity = p.text || p.name || ""
+    case "thinking.delta":
+    case "reasoning.delta": {
+      // Only use reasoning events as phase signals, never store their text.
+      if (stale || !c.running) return false
+      const next = event === "tool.generating" ? "Preparing a tool" :
+        event.endsWith(".delta") ? "Thinking" : String(p.text || "").split("\n")[0]
+      if (c.activity === next) return false
+      c.activity = next
       break
+    }
     case "session.info":
     case "model.changed":
       c.info = { ...c.info, ...(p.info || p) }

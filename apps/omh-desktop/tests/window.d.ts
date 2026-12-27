@@ -3,6 +3,7 @@ interface Window {
   __TAURI__: {
     core: {
       invoke(name: "send", params: { request: { id: number, method: string, params: object } }): Promise<void>
+      invoke(name: "desktop_setup", params: {mode: string, profile: string}): Promise<void>
       invoke(name: "release_selection", params: {paths: string[]}): Promise<void>
       invoke(name: "paste_png", data: Uint8Array): Promise<string>
       invoke(name: "select_paths", params: { folder: boolean }): Promise<string[]>

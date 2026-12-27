@@ -4,7 +4,9 @@ import { projectArgs, chooseProject, recentProjects, stageRoute } from "./projec
 import { attachSnow, snowSpark, sendWave } from "./snow.js"
 import { followPointer } from "./gaze.js"
 import { interviewAnswers, interviewInput } from "./interview.js"
-import { $, btn, ic, esc, icon, aura, spin } from "./art.js"
+import { $, btn, ic, esc, icon, spin } from "./art.js"
+import { animateBrand } from "./flight.js"
+import { setupStep } from "./welcome.js"
 import { body, menu, projectMenu, commands, workflows, item, caption, ref, title, base } from "./views.js"
 import { details, markdown, nodeDetails, persistentDetails, dagInspector } from "./render.js"
 import { conversation, observe, textOf } from "./state.js"
@@ -24,6 +26,9 @@ const s = {
   draftChat: null,
   connected: false,
   busy: "Finding Hermes",
+  setupAvailable: /^Mac/.test(globalThis.navigator?.platform || ""),
+  missingRuntime: false,
+  setupOpened: "",
   error: "",
   open: [],
   sessions: [],
@@ -181,7 +186,7 @@ function render() {
     paintedNav = navigation
   }
   if (canvas && $(".art canvas")) $(".art canvas").replaceWith(canvas)
-  else aura()
+  animateBrand()
   attachSnow(s.c.running, !!s.c.draft)
   for (const [key, value] of fields) {
     const field = $("#" + key)
@@ -299,11 +304,23 @@ async function discover() {
   s.busy = "Finding Hermes"
   s.error = ""
   render()
-  s.env = await rpc("environment")
-  s.profile = s.env.profile
+  s.missingRuntime = false
+  try {
+    s.env = await rpc("environment")
+  } catch (error) {
+    s.env = null
+    if (!s.setupAvailable || !String(error?.message).startsWith("OMH was not found.")) throw error
+    s.busy = ""
+    s.missingRuntime = true
+    return render()
+  }
+  if (!s.env.profiles.some(p => p.name === s.profile)) s.profile = s.env.profile
   s.busy = ""
   const profile = s.env.profiles.find((p) => p.name === s.profile)
-  if (s.env.hermes && profile?.configured && profile.omh) return connect()
+  if (s.env.hermes && profile?.configured && profile.omh) {
+    s.setupOpened = ""
+    return connect()
+  }
   render()
 }
 async function connect(offline = false) {
@@ -372,6 +389,7 @@ async function resetProfile(profile) {
   s.memory = null
   s.routing = null
   s.profile = profile
+  s.setupOpened = ""
   s.error = ""
   s.modal = null
   s.menu = ""
@@ -382,7 +400,7 @@ async function switchProfile(profile) {
   const change = async () => {
     const connected = s.connected
     await resetProfile(profile)
-    if (connected) await connect()
+    if (connected && !setupStep(s)) await connect()
   }
   if (
     s.connected &&
@@ -560,7 +578,7 @@ function event(name, p) {
         c.activityTimer = null
         if (valid(c)) activity(c)
       }, 650)
-    return
+    if (name !== "subagent.start" && name !== "subagent.complete") return
   }
   if (!observe(c, name, p)) return
   if (name === "message.delta" && !valid(c)) return
@@ -1059,6 +1077,24 @@ async function act(element) {
   if (key.startsWith("memory") && key !== "memory" && s.page === "memory")
     return memoryAction(s, key, idx, { rpc, render, notify })
   switch (key) {
+    case "setup": {
+      const step = setupStep(s)
+      if (!step) return
+      const profile = s.profile || "default"
+      return confirmAction(step.action + "?", step.consent, "Open Terminal", async () => {
+        if (step.mode !== setupStep(s)?.mode || profile !== (s.profile || "default")) return
+        s.error = ""
+        s.busy = "Opening Terminal…"
+        render()
+        try {
+          await window.__TAURI__.core.invoke("desktop_setup", { mode: step.mode, profile })
+          s.setupOpened = step.mode
+        } finally {
+          s.busy = ""
+          render()
+        }
+      })
+    }
     case "retry":
       return discover()
     case "offline":

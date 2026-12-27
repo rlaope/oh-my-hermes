@@ -6,12 +6,17 @@ omher's build products, terminal emulator, chat history, profiles or process man
 
 ## Start or resume a conversation
 
-1. Install and configure Hermes Agent and OMH first. Check the profile in `omh` and run
-   `omh doctor` if necessary. The desktop client does not install a model, change the
-   active CLI profile or collect credentials.
-2. Launch Oh-My-Hermes. A configured active Hermes profile with the OMH plugin opens
-   directly. Otherwise, review the detected profile and choose **Continue**. The profile
-   menu at the bottom of the sidebar lets you switch accounts.
+1. Launch Oh-My-Hermes. An existing configured Hermes profile with the OMH plugin
+   opens directly. On a new Mac, choose **Install Oh-My-Hermes** and confirm **Open
+   Terminal**. Terminal runs the official installer bundled at build time. It needs
+   network access to install or update OMH and install Hermes Agent if missing. It
+   skips the separate omher app and model test. Finish any provider sign-in there
+   and select **Check again** in Desktop. Closing the confirmation starts nothing.
+2. When only a profile needs setup, choose it and select **Set up Hermes Agent** to
+   configure it or **Enable Oh-My-Hermes** to add the OMH plugin and skills. The
+   app does not switch the active CLI profile or collect credentials. The profile
+   menu at the bottom of the sidebar lets you switch accounts. On other platforms,
+   install both tools separately and run `omh setup` before opening Desktop.
 3. Resume a conversation from the sidebar to keep its working directory, or start a new
    one. In a new conversation select **Choose project** (Cmd/Ctrl+O) in the top bar. Pick a
    recent project, select **Open folder…**, or explicitly choose **No project**. You can
@@ -131,6 +136,11 @@ DOCX, XLSX, PPTX, MP3, WAV, M4A, MP4 and MOV use Hermes file references. Reading
 their contents depends on the installed gateway, model and tools. Older Hermes
 versions may lack file attachments. The desktop does not upload files independently.
 
+The chat shows **Thinking** while Hermes is preparing its response and names active
+file, command and delegation work as events arrive. Open a command to inspect available
+output, elapsed time and exit status. Long runs fold earlier successful steps. A failed
+or interrupted step remains distinct. A missing result stays unconfirmed.
+
 The overview groups session tool output, subagents and background jobs when returned.
 Review, Terminal activity and Browser activity show recorded tool calls. They do not
 execute a shell or embed a browser. The file view previews bounded, visible UTF-8 files
@@ -145,13 +155,14 @@ jobs including paused ones and offers confirmed creation, pause and resume.
   `-I -B -u` and the bundled adapter on private JSON-line pipes.
 - The default interpreter comes from the installed `omh` entry point or the managed
   OMH environment. Set `OMH_DESKTOP_PYTHON` to an absolute interpreter path to select
-  another installation. Hermes discovery uses its existing source and virtualenv,
+  another installation. Hermes discovery uses its packaged Python launcher or virtualenv,
   including `HERMES_PYTHON_SRC_ROOT` and `HERMES_PYTHON` overrides.
 - The adapter uses the OMH TUI gateway transport. A busy attach may retry before
   any session request. There is no new network listener, model client, shell RPC or
   modification to Hermes core. Hermes owns its shared gateway, prompts, history,
   model execution, tool approvals and automation scheduling.
-- The renderer only sees the permitted operations in `adapter/bridge.py`. The adapter
+- Native setup accepts only install, plugin activation and account setup actions for
+  validated profile names. These operations open Terminal after confirmation. The adapter
   restricts session operations to the connected profile and live handles. Approval
   and clarification choices must match a live request. Secret requests are declined.
   Execution still uses the person's actual Hermes tool permissions.
@@ -163,7 +174,8 @@ jobs including paused ones and offers confirmed creation, pause and resume.
 ## Build and verify
 
 The UI uses native ES modules without a bundler. Use Rust, platform Tauri 2 prerequisites,
-Node 22.12 or later and pnpm. From this directory run the following commands.
+Node 22.12 or later and pnpm. Keep the repository's `install.sh` two levels above this
+directory for the macOS build. From this directory run the following commands.
 
 ```sh
 pnpm install --frozen-lockfile

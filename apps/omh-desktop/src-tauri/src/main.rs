@@ -2,6 +2,7 @@
 
 mod attachments;
 mod dictation;
+mod setup;
 
 use serde_json::Value;
 use std::{
@@ -49,6 +50,11 @@ fn interpreter(home: &Path) -> Result<PathBuf, String> {
     dirs.extend(
         env::split_paths(&env::var_os("PATH").unwrap_or_default()).filter(|p| p.is_absolute()),
     );
+    #[cfg(unix)]
+    dirs.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ]);
     for dir in dirs {
         if let Ok(entry) = fs::canonicalize(dir.join(omh)) {
             if let Some(folder) = entry.parent() {
@@ -81,8 +87,10 @@ fn interpreter(home: &Path) -> Result<PathBuf, String> {
             }
         }
     }
-    let python = home.join(".local/share/omh/current/venv").join(bin);
-    python.is_file().then_some(python).ok_or_else(||
+    // The official installer uses venv directly before its first managed update.
+    ["current/venv", "venv"].iter()
+        .map(|dir| home.join(".local/share/omh").join(dir).join(bin))
+        .find(|python| python.is_file()).ok_or_else(||
         "OMH was not found. Install OMH, or launch with OMH_DESKTOP_PYTHON set to its Python interpreter.".into())
 }
 
@@ -203,6 +211,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             send,
             select_paths,
+            setup::desktop_setup,
             attachments::paste_png,
             attachments::release_selection,
             dictation::start_dictation,

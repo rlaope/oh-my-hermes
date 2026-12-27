@@ -189,7 +189,10 @@ test("Run details preserve observed attribution and the separate Persistent revi
   assert.match(node, />0s</)
   assert.doesNotMatch(node, /Depends on|Reason/)
   assert.doesNotMatch(nodeDetails({ status: "pending" }), /modelmark/)
-  const goal = persistentDetails({ status: "completed", review: "unverified", rounds: 2, max_rounds: 4 })
+  const goal = persistentDetails({ status: "completed", review: "unverified", rounds: 2, max_rounds: 4,
+    elapsed_seconds: 2102, max_seconds: 600 })
+  assert.doesNotMatch(goal, /Elapsed|2102s/)
+  assert.match(persistentDetails({ status: "running", elapsed_seconds: 8 }), /Elapsed.*8s/)
   assert.match(goal, /2 of 4/)
   assert.match(goal, />unverified</)
 })

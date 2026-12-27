@@ -1,6 +1,7 @@
 import { approvalControl, modelButton, modelEffort, pickedModel, settingsPage } from "./controls.js"
 import { filePrompt, imagePath } from "./uploads.js"
 import { dictating, dictationControls } from "./dictation.js"
+import { intro } from "./welcome.js"
 import { routingPage } from "./routing.js"
 import { projectArgs } from "./project.js"
 import { sidebar, title } from "./sidebar.js"
@@ -60,51 +61,6 @@ export const workflows = [
   ["/persistent background", "Request a background goal"],
   ["/btw", "Ask a side question"],
 ]
-
-function intro(s) {
-  const p = s.env?.profiles.find((p) => p.name === s.profile)
-  const row = (i, n, v, ok) =>
-    '<div class="row">' +
-    icon(i) +
-    n +
-    '<span class="end clip ' +
-    (ok ? "green" : "amber") +
-    '">' +
-    esc(v) +
-    "</span></div>"
-  return (
-    '<div class="intro scroll"><div class="drag" data-tauri-drag-region></div>' +
-    brand() +
-    '<div class="introbox"><h1>Open Oh-My-Hermes</h1><p>Use the profiles and models already set up on this computer.</p>' +
-    (s.env
-      ? '<div class="introcard line">' +
-        row("stack", "Hermes Agent", s.env.hermes ? "Detected" : "Not found", s.env.hermes) +
-        row("spark", "Oh-My-Hermes", p?.omh ? "Plugin detected" : "Check OMH setup", p?.omh) +
-        btn(
-          "profiles",
-          icon("agents") + 'Profile<span class="end clip">' + esc(s.profile) + "</span>" + mini(),
-          "row",
-        ) +
-        (p?.model
-          ? '<div class="row">' +
-            icon("box") +
-            'Default model<span class="end row clip">' +
-            mark(p.model, p.provider) +
-            esc(p.model) +
-            "</span></div>"
-          : "") +
-        "</div>"
-      : "") +
-    (s.error ? '<p class="error" role="alert">' + esc(s.error) + "</p>" : "") +
-    (s.busy
-      ? '<div class="waiting">' + spin + esc(s.busy) + "</div>"
-      : s.env
-        ? btn("connect", "Continue " + icon("right"), "primary") +
-          btn("offline", "Browse local history", "historyLink")
-        : btn("retry", "Check again", "primary")) +
-    "</div></div>"
-  )
-}
 
 function projectButton(c) {
   const selection = projectArgs(c)
@@ -244,11 +200,10 @@ function menu(s) {
     const models = s.models
     const selected = pickedModel(s)
     return (
-      '<div class="pop modelPicker scroll" role="dialog" aria-label="Model and reasoning"><div class="caption row">Model &amp; reasoning' +
-      ic("refreshModels", "refresh", "Refresh models", "end") +
-      '</div><div class="row modelsearch">' +
-      icon("search") +
-      '<input id="modelQuery" autocorrect="off" autocapitalize="off" spellcheck="false" autocomplete="off" aria-label="Find a model" placeholder="Search models or providers"></div>' +
+      '<div class="pop modelPicker scroll" role="dialog" aria-label="Model &amp; reasoning">' +
+      '<div class="row modelsearch">' + icon("search") +
+      '<input id="modelQuery" autocorrect="off" autocapitalize="off" spellcheck="false" autocomplete="off" aria-label="Find a model" placeholder="Search models or providers">' +
+      ic("refreshModels", "refresh", "Refresh models") + '</div>' +
       '<div class="modelRows scroll">' + (!models
         ? '<div class="waiting">' + spin + "Loading models</div>"
         : models.length
@@ -266,7 +221,7 @@ function menu(s) {
                         ? icon("view", "modeltype")
                         : "") +
                     '</span><small class="clip">' +
-                    esc(m.provider_name || m.provider || "") +
+                    esc((m.provider_name || m.provider || "").replace(/ \(subscription\)$/i, "")) +
                     "</small>" +
                     (current
                       ? icon("tick", "pink")
@@ -274,10 +229,10 @@ function menu(s) {
                         ? icon("shield")
                         : ""),
                   "wide choice" + (current ? " sel" : ""),
-                  [m.provider, m.model, ...modelFeatures(m)].filter(Boolean).join(" · "),
+                  [m.provider_name, m.provider, m.model, ...modelFeatures(m)].filter(Boolean).join(" · "), false, current,
                 )
               })
-              .join("")
+              .join("") + '<p class="modelEmpty" role="status">No matching models</p>'
           : '<p class="inset">No available models reported by Hermes.</p>') +
       '</div>' + (models ? modelEffort(s) : "") +
       "</div>"

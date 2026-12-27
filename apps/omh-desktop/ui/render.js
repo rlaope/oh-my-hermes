@@ -1,5 +1,6 @@
-import { icon, btn, ic, esc, eyes, spin } from "./art.js"
+import { icon, btn, ic, esc, spin } from "./art.js"
 import { layers, textOf } from "./state.js"
+import { activityLine, toolFlow } from "./activity.js"
 
 /** @type {Array<[RegExp, string]>} */
 const logos = [
@@ -153,21 +154,12 @@ export function transcript(c) {
         markdown(r.text) +
         "</section></details>"
       )
-    if (r.role === "tool")
-      return (
-        '<details class="log" data-row="' +
-        i +
-        '"><summary>' +
-        (r.finished ? icon("right") : spin) +
-        esc(r.name) +
-        '<span class="clip dim">' +
-        esc((r.args || "").replace(/\s+/g, " ").slice(0, 96)) +
-        "</span></summary><pre>" +
-        esc(r.args || "") +
-        "</pre><pre>" +
-        esc(r.text) +
-        "</pre></details>"
-      )
+    if (r.role === "tool") {
+      if (c.messages[i - 1]?.role === "tool") return ""
+      let end = i + 1
+      while (c.messages[end]?.role === "tool") end++
+      return toolFlow(c.messages, i, end, c.info?.cwd)
+    }
     return (
       '<div class="answer' +
       (r.streaming ? " streaming" : "") +
@@ -191,15 +183,7 @@ export function transcript(c) {
         btn("review", "Review", "soft") +
         "</div>",
     )
-  if (c.running || c.pending)
-    rows.push(
-      '<div class="row activity" role="status">' +
-        eyes(true) +
-        spin +
-        '<span class="shimmer clip">' +
-        esc(c.activity || (c.running ? "Working" : "Sending")) +
-        "</span></div>",
-    )
+  rows.push(activityLine(c))
   return rows.join("")
 }
 
@@ -443,7 +427,9 @@ export function persistentDetails(goal) {
     ["Objective", goal.objective || goal.title],
     ["Rounds", rounds == null ? "" : rounds + (limit ? " of " + limit : "")],
     ["Review", goal.review], ["Reason", goal.reason],
-    ["Progress", goal.progress], ["Elapsed", seconds(goal.elapsed_seconds)],
+    ["Progress", goal.progress],
+    // The foreground controller reports age since start, even after completion.
+    ["Elapsed", goal.status === "running" ? seconds(goal.elapsed_seconds) : ""],
     ["Time limit", seconds(goal.max_seconds)], ["Wait", goal.wait_seconds > 0 ? seconds(goal.wait_seconds) : ""],
   ])
 }
