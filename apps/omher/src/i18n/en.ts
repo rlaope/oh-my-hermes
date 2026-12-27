@@ -588,7 +588,7 @@ export const en = {
   "kv.now.saved": "The list, read again just now, shows a key for {name}.",
   "kv.now.either": "The list, read again just now, shows a key for {name}. It can be the old one.",
   "kv.e.refused": "Hermes did not accept it. Nothing changed.",
-  "kv.e.busy": "Another key of {bot} is being changed. Wait for that to finish.",
+  "kv.e.busy": "Another key or app of {bot} is being changed. Wait for that to finish.",
   "kv.e.unread": "Hermes did not say where the key goes, so nothing was changed.",
   "kv.e.changed": "Nothing was sent: the address changed while this page was open. Check the new one.",
   "kv.e.gone": "Nothing was sent: Hermes no longer has this provider.",

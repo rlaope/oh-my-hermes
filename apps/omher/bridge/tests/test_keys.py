@@ -151,6 +151,22 @@ class Keys(Page):
             await asyncio.sleep(0.01)
         self.assertEqual(len(self.own.asked), 1)
 
+    async def test_a_key_and_a_run_of_hermes_mcp_never_overlap(self):
+        self.bridge._apps_busy.add(BOT)
+        self.assertEqual((await self.save(), await self.remove()), ("busy", "busy"))
+        self.bridge._apps_busy.clear()
+        gate = self.own.answers["model.save_key"] = asyncio.Event()
+        first = asyncio.create_task(self.save())
+        while not self.own.asked:
+            await asyncio.sleep(0.01)
+        self.assertIn(BOT, self.bridge._apps_busy)  # what rule 41's op looks at
+        gate.set()
+        await first
+        self.assertEqual(self.bridge._apps_busy, set())
+        self.probe.return_value = None
+        self.assertEqual(await self.save(), "unread")
+        self.assertEqual(self.bridge._apps_busy, set())  # also after a failure
+
     async def test_the_list_needs_no_running_bot_and_says_when_it_cannot_be_read(self):
         self.bridge.conns.clear()
         got = await self.ask("keys.models")
@@ -285,6 +301,26 @@ class Probe(unittest.TestCase):
         ):
             self.assertEqual(self.goes(config)[2], place, config)
         self.assertEqual(self.goes("", env=f"DEEPSEEK_API_KEY={KEY}\nFOO=${{DEEPSEEK_API_KEY}}")[2], "FOO")
+
+    def test_the_search_that_the_app_keys_share(self):
+        (self.root / "managed").mkdir()
+        (self.root / "managed" / "config.yaml").write_text("fallback_providers: [{base_url: https://m.example, api_key_env: MCP_X_API_KEY}]")
+        mine = "mcp_servers: {x: {url: 'https://x.example', headers: {Authorization: 'Bearer ${MCP_X_API_KEY}'}}, y: {command: npx, env: {MCP_X_API_KEY: a}}}"
+
+        def places(config: str, managed: str = "", **how) -> list[str]:
+            (self.root / "bot" / "config.yaml").write_text(config)
+            (self.root / "bot" / ".env").write_text("")
+            code = ob.KEY_USES + f"\nprint(json.dumps([[*map(str, u[2])] for u in search('MCP_X_API_KEY', **{how!r})[1]]))"
+            run = subprocess.run([sys.executable, "-c", code, str(self.root / "src")], capture_output=True, text=True, timeout=60,
+                                 env={"HERMES_HOME": str(self.root / "bot"), "PATH": "/usr/bin:/bin", **({"MANAGED": managed} if managed else {})})
+            self.assertEqual(run.returncode, 0, run.stderr)
+            return [".".join(at) for at in json.loads(run.stdout)]
+        self.assertEqual(places(mine), ["0.mcp_servers.x.headers.Authorization"])
+        skip = (0, "mcp_servers", "x")
+        self.assertEqual(places(mine, skip=skip), [])
+        self.assertEqual(places(mine, skip=skip, keys=True), ["0.mcp_servers.y.env.MCP_X_API_KEY"])
+        self.assertEqual(places(mine, str(self.root / "managed"), skip=skip), ["1.fallback_providers.api_key_env"])
+        self.assertEqual(places("custom_providers: [{base_url: https://mcp-x.example}]", skip=skip), ["0.custom_providers"])
 
     def test_a_use_in_the_config_an_administrator_adds(self):
         (self.root / "managed").mkdir()

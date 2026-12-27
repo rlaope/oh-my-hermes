@@ -586,7 +586,7 @@ export const zh: Record<Key, string> = {
   "kv.now.saved": "刚刚重新读取的列表中有 {name} 的密钥。",
   "kv.now.either": "刚刚重新读取的列表中有 {name} 的密钥，可能还是旧的。",
   "kv.e.refused": "Hermes 没有接受。没有任何更改。",
-  "kv.e.busy": "正在更改 {bot} 的另一个密钥。请等它完成。",
+  "kv.e.busy": "正在更改 {bot} 的另一个密钥或应用。请等它完成。",
   "kv.e.unread": "无法从 Hermes 读取密钥的去向，因此没有任何更改。",
   "kv.e.changed": "此页面打开期间地址已更改，因此没有发送任何内容。请检查新地址。",
   "kv.e.gone": "Hermes 中已没有这个服务商，因此没有发送任何内容。",

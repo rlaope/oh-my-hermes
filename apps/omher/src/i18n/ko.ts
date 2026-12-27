@@ -586,7 +586,7 @@ export const ko: Record<Key, string> = {
   "kv.now.saved": "방금 다시 읽은 목록에는 {name} 키가 있어요.",
   "kv.now.either": "방금 다시 읽은 목록에는 {name} 키가 있어요. 예전 키일 수도 있어요.",
   "kv.e.refused": "Hermes가 받아들이지 않았어요. 바뀐 것은 없어요.",
-  "kv.e.busy": "봇({bot})의 다른 키를 바꾸는 중이에요. 끝난 뒤에 다시 하세요.",
+  "kv.e.busy": "봇({bot})의 다른 키나 앱을 바꾸는 중이에요. 끝난 뒤에 다시 하세요.",
   "kv.e.unread": "키를 어디로 보내는지 Hermes에서 읽지 못해서 아무것도 바꾸지 않았어요.",
   "kv.e.changed": "이 페이지가 열려 있는 동안 주소가 바뀌어서 아무것도 보내지 않았어요. 새 주소를 확인하세요.",
   "kv.e.gone": "Hermes에 이 프로바이더가 더는 없어서 아무것도 보내지 않았어요.",
