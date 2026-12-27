@@ -3,7 +3,7 @@ import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, 
 import { threadKey } from "../threads/types";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import { chatScrollKey, getScroll, saveScroll } from "../chat/parts/scrollMemory";
-import { setDraft } from "../app/drafts";
+import { getDraft, setDraft } from "../app/drafts";
 import type { BridgeStatus } from "../lib/bridge";
 
 // The recorded Hermes turn (real-turn-events.json), already converted to protocol events.
@@ -1043,6 +1043,25 @@ describe("store", () => {
     await store.actions.reloadBots();
     expect(store.getState().bots.some((b) => b.name === "friren")).toBe(false);
     expect(store.getState()).toMatchObject({ computerGone: null, ui: { view: "home" } });
+  });
+
+  it("thread.removed elsewhere under an open board: the board stays, the typed words move, the unread mark stays", async () => {
+    const f = fakeBridge();
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    await store.actions.selectBot("kami");
+    store.dispatch({ type: "ui.thread", bot: "kami", thread: "t1" });
+    store.dispatch({ type: "ui.kanbanBoard", show: true });
+    setDraft("kami", "");
+    setDraft("fold:kami:t1", "private words");
+    f.emit({ event: "message", bot: "kami", id: "m1", text: "News" });
+    const unread = store.getState().unread.kami;
+    expect(unread).toBeGreaterThan(0);
+    f.emit({ event: "thread.removed", bot: "kami", thread: "t1" } as never);
+    expect(store.getState().ui).toMatchObject({ view: "chat", thread: null, kanbanBoard: true });
+    expect(store.getState().unread.kami).toBe(unread);
+    expect(getDraft("kami")).toBe("private words");
+    setDraft("kami", "");
   });
 
   it("roster: bots hidden before the roster never enter it", async () => {
