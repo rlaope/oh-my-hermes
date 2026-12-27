@@ -1139,3 +1139,16 @@ for (const width of [390, 320])
     await expect.poll(over).toBe(writing);
     await page.context().close();
   });
+
+test("a message from another bot has no copy button and no room for one", async ({ browser }) => {
+  const page = await open(browser);
+  await page.getByTestId("phone-bot-omh-tui").tap();
+  const { delivery_id } = await mock("mock.botAsk", { bot: "default", to: "omh-tui", message: "Is the build green?", expecting: "yes or no" });
+  await mock("mock.botDeliver", { delivery_id });
+  const text = page.getByTestId("bot-in-text").last();
+  await expect(text).toBeVisible();
+  const under = (await page.getByTestId("bot-in-expect").last().boundingBox())!.y;
+  const box = (await text.boundingBox())!;
+  expect(under - box.y - box.height).toBeLessThan(10);
+  await page.context().close();
+});
