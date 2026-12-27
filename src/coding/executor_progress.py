@@ -1268,18 +1268,13 @@ def should_report_event(binding: dict[str, Any], event: dict[str, Any], *, now: 
 
 
 def _recorded_end_holds(binding: dict[str, Any], event: dict[str, Any]) -> bool:
-    """The binding ended on record, and this observation is no new dispatch.
-
-    The dispatch is read from what the caller or the process said, not from the
-    event type that won: a restart in a dirty tree reads as `diff_started`, and
-    an old `system` line of Claude Code as `executor_dispatched`.
-    """
+    """The binding ended on record, and neither the caller nor the process says that it was dispatched again."""
     signal = event.get("signal") or {}
-    dispatched = (
+    # Not the event type: a restart in a dirty tree reads as `diff_started`.
+    return binding.get("state") == "closed" and binding.get("ended") is True and not (
         signal.get("explicit_event_type") == "executor_dispatched"
         or str(signal.get("process_status", "")).casefold() in _DISPATCHED_PROCESS_STATUSES
     )
-    return binding.get("state") == "closed" and binding.get("ended") is True and not dispatched
 
 
 def update_binding_reporter_state(

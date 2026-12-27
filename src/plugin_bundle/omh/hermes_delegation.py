@@ -3472,7 +3472,7 @@ def _query_state_db(
                 parameters.extend(sorted(owners))
         # `ended_at` is what Hermes' `end_session` stamps when the child's
         # agent closes; a state.db from before the column reads every child
-        # as unended, which leaves the age rule below to decide.
+        # as unended, which leaves the end to the delegation ledger.
         session_columns = {
             str(row[1]) for row in connection.execute('PRAGMA table_info("sessions")').fetchall()
         }
@@ -3637,12 +3637,10 @@ def _iso_utc(epoch: float) -> str:
 
 
 def _ledger_children(omh_home: str | Path | None, parents: set[str]) -> Any:
-    """``child session -> its entry in OMH's delegation ledger``, from the ledgers of these parents.
+    """``child session -> its entry in OMH's delegation ledger``: its observed route, its delegation and its stop.
 
-    The entry holds the ``route`` Hermes' own `delegate_task` result reported
-    for a backend-routed child, its delegation, and its ``stop``, joined by the
-    rule the delegation graph reads it through. No OMH home, or an unreadable
-    ledger, reports none.
+    The stop is joined by the rule the delegation graph reads it through. No
+    OMH home, or an unreadable ledger, reports none.
     """
     home = Path(omh_home).expanduser() if omh_home is not None else None
     ledgers = [_delegation_ledger.read_ledger(home, parent) or {} for parent in parents] if home else []
