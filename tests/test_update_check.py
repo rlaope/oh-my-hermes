@@ -20,7 +20,9 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
+from _cli_harness import run_cli
 from omh.local_store import FileLockTimeout, atomic_write_json, read_json_object
 from omh.maintenance.update_check import (
     DEFAULT_UPDATE_CHECK_INTERVAL_HOURS,
@@ -44,6 +46,7 @@ from omh.maintenance.update_check import (
 )
 from omh.maintenance.update_check_state import write_update_check_cache
 from omh.paths import OmhPaths
+from omh.system import local_store
 
 
 def _paths(root: Path) -> OmhPaths:
@@ -529,6 +532,23 @@ class CorruptDiskStateNeverRaisesTests(unittest.TestCase):
             policy = read_update_check_policy(paths)
             self.assertEqual(policy["mode"], DEFAULT_UPDATE_CHECK_MODE)
             self.assertEqual(policy["interval_hours"], DEFAULT_UPDATE_CHECK_INTERVAL_HOURS)
+
+    def test_set_names_a_broken_profile_and_leaves_it_alone(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = _paths(Path(tmp))
+            paths.omh_home.mkdir(parents=True, exist_ok=True)
+            paths.setup_profile_path.write_text('{"x": 1,}', encoding="utf-8")
+            status, _out, err = run_cli(["--omh-home", str(paths.omh_home), "update-check", "set", "--mode", "auto"])
+            self.assertEqual(status, 2)
+            self.assertIn(str(paths.setup_profile_path), err)
+            self.assertEqual(paths.setup_profile_path.read_text(encoding="utf-8"), '{"x": 1,}')
+
+    def test_set_says_when_another_command_holds_the_profile(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = _paths(Path(tmp))
+            with mock.patch.object(local_store, "_acquire_os_file_lock", side_effect=FileLockTimeout("held")):
+                status, _out, err = run_cli(["--omh-home", str(paths.omh_home), "update-check", "set", "--mode", "auto"])
+            self.assertEqual((status, err), (2, "omh: held\n"))
 
     def test_corrupt_cache_reads_as_empty(self) -> None:
         with TemporaryDirectory() as tmp:

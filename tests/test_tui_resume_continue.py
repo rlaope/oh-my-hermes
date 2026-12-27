@@ -20,12 +20,15 @@ import unittest
 from pathlib import Path
 
 from _delegation_state import PARENT, homes
+from _platform_support import requires_enforced_file_lock
+from test_capability_toggles import save_while_another_saves
 from test_dag_open_run_nudge import stored
 from test_dag_tool import node
 from test_tui_app import FakePoller, ScriptedTerminal
 from test_tui_gateway_recovery import HERMES_STOPPED, sent, streaming, wait_out
 from test_tui_modes import SID, RecordingClient, answer, make_app, notices, type_text
 from omh.plugin_bundle.omh.dag_open_run_nudge import RESUMABLE_REASONS, waiting_run
+from omh.system.local_store import file_lock
 from omh.tui.app import (
     AUTO_CONTINUE_ESCAPED,
     AUTO_CONTINUE_HELD_NOTICE,
@@ -127,6 +130,18 @@ class LaunchResumeTests(Home):
         self.assertFalse([line for line in notices(app) if line.startswith("Resuming")])
         wait_out(app, now)
         self.assertEqual(sent(client), [])
+
+    @requires_enforced_file_lock
+    def test_a_stop_outlives_another_sessions_turn_end_in_the_same_moment(self) -> None:
+        """Mutation: read turn-ends.json before the lock: the stopped session sends `continue`."""
+        record_turn_end(self.home, STORED, TURN_OPEN, 1.0)
+        save_while_another_saves(lambda: record_turn_end(self.home, "another", TURN_DONE, 2.0),
+                                 lambda: record_turn_end(self.home, STORED, TURN_STOPPED, 2.0))
+        app, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
+        wait_out(app, now)
+        self.assertEqual(sent(client), [])
+        self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
+        self.assertEqual(read_turn_end(self.home, "another"), TURN_DONE)
 
     def test_nothing_left_is_never_resumed(self) -> None:
         for end in (TURN_DONE, TURN_OPEN, None):
@@ -315,11 +330,30 @@ class TurnEndsStoreTests(Home):
         path.parent.mkdir(parents=True)
         for text in ('{"schema_version": "other/v9", "sessions": [{"id": "x", "end": "interrupted"}]}',
                      '{"schema_version": "omh_tui_turn_ends/v1", "sessions": [{"id": "x", "end": "elsewhere"}]}',
-                     '{"schema_version": "omh_tui_turn_ends/v1", "sessions": {"x": {"end": "interrupted"}}}',
-                     "not json"):
+                     '{"schema_version": "omh_tui_turn_ends/v1", "sessions": {"x": {"end": "interrupted"}}}'):
             with self.subTest(text=text):
                 path.write_text(text, encoding="utf-8")
                 self.assertIsNone(read_turn_end(self.home, "x"))
+
+    def test_a_broken_record_is_left_alone_and_no_session_goes_on_over_it(self) -> None:
+        """The stop could not be written. Mutation: read a broken record as an absent one."""
+        path = turn_ends_path(self.home)
+        path.parent.mkdir(parents=True)
+        for broken in ("{,}", "not json", "[]"):
+            with self.subTest(broken=broken):
+                path.write_text(broken, encoding="utf-8")
+                self.assertFalse(record_turn_end(self.home, STORED, TURN_STOPPED, 0.0))
+                self.assertEqual(path.read_text(encoding="utf-8"), broken)
+                app, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
+                wait_out(app, now)
+                self.assertEqual(sent(client), [])
+
+    @requires_enforced_file_lock
+    def test_a_stop_does_not_wait_ten_seconds_for_a_held_record(self) -> None:
+        with file_lock(turn_ends_path(self.home)):
+            began = time.monotonic()
+            self.assertFalse(record_turn_end(self.home, STORED, TURN_STOPPED, 0.0))
+            self.assertLess(time.monotonic() - began, 5.0)
 
     def test_an_unknown_end_or_no_id_is_not_written(self) -> None:
         self.assertFalse(record_turn_end(self.home, STORED, "elsewhere", 0.0))

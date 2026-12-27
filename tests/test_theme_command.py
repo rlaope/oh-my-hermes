@@ -18,7 +18,10 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _cli_harness import run_cli
+from _platform_support import requires_enforced_file_lock
+from test_capability_toggles import save_while_another_saves
 
+from omh import skin_pack
 from omh.skin_pack import THEME_STORE_SCHEMA, theme_names, theme_store_path
 
 
@@ -175,6 +178,35 @@ class ThemeCommandTests(unittest.TestCase):
             run_cli([*homes, "theme", "use", "amber"])
             self.assertEqual(json.loads(self._store(tmp).read_text(encoding="utf-8")),
                              {"schema_version": THEME_STORE_SCHEMA, "theme": "amber"})
+
+    @requires_enforced_file_lock
+    def test_two_choices_saved_at_once_both_hold(self) -> None:
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            skin_pack.write_runtime_choice(home, "own")
+            save_while_another_saves(lambda: skin_pack.write_relaunch_on_update_choice(home, "never"),
+                                     lambda: skin_pack.write_runtime_choice(home, "shared"))
+            self.assertEqual(skin_pack.read_relaunch_on_update_choice(home), "never")
+            self.assertEqual(skin_pack.read_runtime_choice(home), "shared")
+
+    def test_a_choice_of_a_newer_omh_survives_a_save(self) -> None:
+        with TemporaryDirectory() as tmp:
+            homes = self._homes(tmp)
+            newer = {"schema_version": THEME_STORE_SCHEMA, "theme": "mono", "font": "large", "rail": {"width": 30}}
+            self._store(tmp).parent.mkdir(parents=True)
+            self._store(tmp).write_text(json.dumps(newer), encoding="utf-8")
+            run_cli([*homes, "theme", "use", "amber"])
+            self.assertEqual(json.loads(self._store(tmp).read_text(encoding="utf-8")), {**newer, "theme": "amber"})
+
+    def test_a_broken_record_is_named_and_left_alone(self) -> None:
+        with TemporaryDirectory() as tmp:
+            homes = self._homes(tmp)
+            self._store(tmp).parent.mkdir(parents=True)
+            self._store(tmp).write_text('{"theme": "mono",}', encoding="utf-8")
+            status, _out, err = run_cli([*homes, "theme", "use", "amber"])
+            self.assertEqual(status, 2)
+            self.assertIn(str(self._store(tmp)), err)
+            self.assertEqual(self._store(tmp).read_text(encoding="utf-8"), '{"theme": "mono",}')
 
     def test_wallpaper_off_is_saved_beside_the_theme_and_bare_wallpaper_reports_it(self) -> None:
         with TemporaryDirectory() as tmp:

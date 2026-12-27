@@ -110,6 +110,15 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 write_auto_resume_mode(home, "auto")
 
+    def test_set_names_a_broken_profile_and_leaves_it_alone(self) -> None:
+        with TemporaryDirectory() as tmp:
+            profile = Path(tmp).resolve() / "setup-profile.json"
+            profile.write_text('{"x": 1,}', encoding="utf-8")
+            status, _out, err = run_cli(["--omh-home", tmp, "auto-resume", "set", "--mode", "off"])
+            self.assertEqual(status, 2)
+            self.assertIn(str(profile), err)
+            self.assertEqual(profile.read_text(encoding="utf-8"), '{"x": 1,}')
+
     def test_the_environment_turns_it_off_for_one_process(self) -> None:
         with TemporaryDirectory() as tmp:
             home = Path(tmp)

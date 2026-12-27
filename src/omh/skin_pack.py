@@ -27,7 +27,7 @@ import os
 from pathlib import Path
 import secrets
 
-from .system.local_store import atomic_write_json
+from .system.local_store import locked_json_update, read_json_object_result
 
 SKIN_NAME = "omh"
 SKIN_FILENAME = "omh.yaml"
@@ -128,13 +128,8 @@ def theme_store_path(omh_home: Path) -> Path:
 
 def _theme_store_record(omh_home: Path) -> dict[str, object]:
     """The saved record under the OMH home, or {} when there is none this module wrote (unreadable, another schema)."""
-    try:
-        record = json.loads(theme_store_path(omh_home).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
-        return {}
-    if not isinstance(record, dict) or record.get("schema_version") != THEME_STORE_SCHEMA:
-        return {}
-    return record
+    record, _error = read_json_object_result(theme_store_path(omh_home))
+    return record if record and record.get("schema_version") == THEME_STORE_SCHEMA else {}
 
 
 def read_theme_choice(omh_home: Path) -> SkinTheme | None:
@@ -255,16 +250,14 @@ def write_relaunch_on_update_choice(omh_home: Path, mode: str) -> Path:
     return _write_theme_store(omh_home, "relaunch_on_update", mode)
 
 
-# The keys the one writer (`_write_theme_store`) keeps: every write carries the others over.
-THEME_STORE_KEYS = ("theme", "launch", "wallpaper", "update_check", "runtime", "suggest", "relaunch_on_update")
-
-
 def _write_theme_store(omh_home: Path, key: str, value: str) -> Path:
-    path = theme_store_path(omh_home)
-    kept = {name: _theme_store_record(omh_home).get(name) for name in THEME_STORE_KEYS if name != key}
-    record = {"schema_version": THEME_STORE_SCHEMA, **{name: v for name, v in kept.items() if isinstance(v, str)}}
-    atomic_write_json(path, {**record, key: value})
-    return path
+    def change(record: dict[str, object]) -> dict[str, object]:
+        kept = record if record.get("schema_version") == THEME_STORE_SCHEMA else {"schema_version": THEME_STORE_SCHEMA}
+        kept.pop("glow", None)  # a removed choice; any other unknown key is a newer OMH's
+        return {**kept, key: value}
+
+    locked_json_update(theme_store_path(omh_home), change)
+    return theme_store_path(omh_home)
 
 
 def effective_theme(omh_home: Path | None, hermes_skin: str) -> tuple[SkinTheme, str]:

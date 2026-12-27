@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..local_store import atomic_write_json, read_json_object_result
+from ..local_store import locked_json_update, read_json_object_result
 from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
 
 AUTO_RESUME_POLICY_SCHEMA_VERSION = "omh_auto_resume_policy/v1"
@@ -44,11 +44,7 @@ def write_auto_resume_mode(omh_home: str | Path, mode: str) -> dict[str, Any]:
     """Store `mode` beside the other setup answers, keeping every other key; the stored policy."""
     if mode not in AUTO_RESUME_MODES:
         raise ValueError(f"unsupported auto-resume mode: {mode!r}; expected one of {', '.join(AUTO_RESUME_MODES)}")
-    path = _profile_path(omh_home)
-    profile, _error = read_json_object_result(path)
-    profile = profile or {}
-    profile["auto_resume"] = {"mode": mode}
-    atomic_write_json(path, profile, private=True)
+    locked_json_update(_profile_path(omh_home), lambda profile: {**profile, "auto_resume": {"mode": mode}}, private=True)
     return {"schema_version": AUTO_RESUME_POLICY_SCHEMA_VERSION, "mode": mode}
 
 
