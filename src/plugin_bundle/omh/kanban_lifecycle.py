@@ -1410,9 +1410,10 @@ def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) ->
             or task.get("claimed_source_status") == "review"):
         return ""
     where, since = str(task.get("workspace_path") or ""), task.get("first_started_at")
-    log = ["git", "-C", where, "log", f"--since=@{int(since or 0)}"]
-    code, files = _git_read(Path(where), [*log, "--format=", "--name-only"]) if where and since else (None, "")
-    if code == 0 and not dag_run.writes_code({"write_scope": list(filter(None, files.splitlines()))}):
+    since = since and f"--since=@{int(since)}"
+    code, files = _git_read(Path(where), [
+        "git", "-c", "core.fsmonitor=false", "log", "--no-show-signature", "--format=", "--name-only", "-z", since]) if where and since else (None, "")
+    if code == 0 and not dag_run.writes_code({"write_scope": list(filter(None, files.split("\0")))}):
         return ""
     try:
         _atomic_write_json(path, {**card, "card_read_asked": run})
@@ -1421,7 +1422,7 @@ def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) ->
     if code != 0:
         return ""
     return (f"The check of {task_id} passed. Before OMH closes it, somebody else reads the change: start one delegate_task helper with the goal "
-            f"`Review {task_id}: read {shlex.join([*log, '-p'])} against the card, change nothing, name each fault with its line`. Settle what it "
+            f"`Review {task_id}: read git -C {shlex.quote(where)} log {since} -p against the card, change nothing, name each fault with its line`. Settle what it "
             "finds, then call kanban_complete again. Without a helper that closes the card too, and OMH writes on it that nobody reviewed it.")
 
 

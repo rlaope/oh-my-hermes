@@ -28,7 +28,7 @@ import re
 import sqlite3
 from typing import Any, Final
 
-from . import card_contract, runtime_paths
+from . import card_contract, kanban_lifecycle, runtime_paths
 from .dag_run import handoff_path
 from .delegation_backend_mode import OMH_BACKEND, read_backend_mode
 from .delegation_ledger import read_ledger
@@ -154,7 +154,6 @@ def note_finished_card(task_id: str, board: str, sessions: Mapping[str, int] | N
         hermes_home, omh_home = runtime_paths.plugin_home(hermes=True), runtime_paths.plugin_home()
         said = card_contract.setting(hermes_home, SETTING)
         if said not in {"1", "true", "on", "yes"}:
-            from . import kanban_lifecycle  # its own imports lead back here
             note = kanban_lifecycle._read_json(kanban_lifecycle._binding_path(omh_home, board, task_id, hermes_home)) or {}
             if said in {"0", "false", "off", "no"} or "card_read_asked" not in note and read_backend_mode(hermes_home)["backend"] != OMH_BACKEND:
                 return

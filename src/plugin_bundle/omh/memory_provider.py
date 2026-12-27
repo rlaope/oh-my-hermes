@@ -29,7 +29,7 @@ provider reads OMH's own store, renders it, and records what it saw.
 
 from __future__ import annotations
 
-from . import runtime_paths
+from . import kanban_lifecycle, runtime_paths
 from .memory_recall_settings import (
     DEFAULT_RECALL_GLYPH as DEFAULT_RECALL_GLYPH,
     configured_recall_glyph,
@@ -913,8 +913,6 @@ class OmhMemoryProvider(_MemoryProviderBase):
 
     def _card_channel(self) -> dict[str, str] | None:
         """The channel the worker's card was filed in: on a bot with one person, what they said there is meant for the work too."""
-        from . import kanban_lifecycle
-
         card = kanban_lifecycle._read_hermes_task_snapshot(
             self._hermes_home, kanban_lifecycle._board_slug("", self._hermes_home), os.environ.get(KANBAN_WORKER_ENV_TASK, "")) or {}
         origin = session_origin(self._hermes_home, card.get("session_id"))
