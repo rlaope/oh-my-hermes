@@ -163,6 +163,23 @@ class ReviewLineTest(_Card):
         self.child("failed", GPT, goal=REVIEW, status="failed")
         self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · no clean review · not independent")
 
+    def test_a_review_that_ran_out_of_steps_is_no_clean_review(self) -> None:
+        """Mutation: ask only for the word Hermes ended it with, which is "completed" for these too."""
+        from _delegation_state import dispatched
+        self.home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+        self.child("review", GPT, goal=REVIEW, status="")
+        dispatched(self.home, ["sa-review"], now=time.time())
+        self.home.delegation("deleg-1", [REVIEW])
+        for told in (False, True):  # first only Hermes' stored result says how it ended, then its notice came
+            if told:
+                self.stopped("review")
+            for ended, clean in (({"exit_reason": "completed"}, True), ({"exit_reason": "max_iterations", "truncated": True}, False),
+                                 ({"exit_reason": "completed", "schema_valid": False}, False)):
+                with self.subTest(told=told, ended=ended):
+                    self.home.execute("UPDATE async_delegations SET result_json = ?", (json.dumps(
+                        {"results": [{"task_index": 0, "status": "completed", "duration_seconds": 3.0, **ended}]}),))
+                    self.assertEqual("no clean review" not in self.line(), clean)
+
     def test_a_dag_check_that_edited_counts_as_writing_whatever_its_role(self) -> None:
         dag_tests.slots_table(self.home)
         nodes = [dag_tests.node("review", category="review-deep", role="review", scope=("b.py",)),

@@ -2759,8 +2759,8 @@ def _service_tier_price_multiplier(service_tier: str) -> float:
 # what just completed — same shape as the todo panel's finished-plan linger.
 COMPLETED_LINGER_SECONDS = 15 * 60
 # The words Hermes ends a child or its delegation with, and OMH's `cancelled`.
-_FAILED_ENDS = frozenset({"failed", "error", "timeout", "stalled"})
-_OTHER_ENDS = frozenset({"completed", "cancelled", "interrupted"})
+_FAILED_ENDS = frozenset({"failed", "error", "timeout", "stalled", "interrupted"})
+_OTHER_ENDS = frozenset({"completed", "cancelled"})
 # Children older than this are history, not HUD material, regardless of state.
 _SESSION_WINDOW_SECONDS = 6 * 3600
 _ACTION_LIMIT = 140
@@ -3808,7 +3808,7 @@ def read_hermes_native_subagents(
         # live: HTTP 400 "model is not supported when using Codex with a
         # ChatGPT account" rendering as a ✓ done row). No usage means no
         # work happened: project the row as failed, never done.
-        failure_hint = ""
+        failure_hint = "interrupted" if delegation_state == "interrupted" else ""
         if row_state == "done" and not usage:
             row_state = "failed"
             failure_hint = "no model usage observed"

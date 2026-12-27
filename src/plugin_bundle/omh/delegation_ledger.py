@@ -1033,7 +1033,7 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
     newest = {child["subagent_id"]: child for child in sorted(children, key=lambda child: child["started_at"])}
     current = sorted(({**child} for child in newest.values()), key=lambda child: child["started_at"])
     unread = [child for child in current if child.get("delegation_id") and "waiting_resume" not in child and (
-        not has_own_stop(child) or "dag" in child and "exit" not in child)]
+        not has_own_stop(child) or ("dag" in child or child.get("review")) and "exit" not in child)]
     ids = sorted({child["delegation_id"] for child in unread})
     columns = {str(row[1]) for row in ids and read_rows(state_db, 'PRAGMA table_info("async_delegations")') or ()}
     result = f"CASE WHEN length(result_json) <= {RESULT_JSON_LIMIT} THEN result_json END" if "result_json" in columns else "NULL"
