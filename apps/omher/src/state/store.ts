@@ -3081,7 +3081,8 @@ function reduceAction(state: AppState, a: Action): AppState {
         computerGone: a.keepView ? state.computerGone : null,
         uninvited: false,
         unread: shown ? { ...state.unread, [a.bot]: 0 } : state.unread,
-        ui: { ...state.ui, view, thread: null, kanbanBoard },
+        // a view kept for the same bot keeps the thread open in it (one opened while the app was still starting)
+        ui: { ...state.ui, view, thread: a.keepView && a.bot === state.selectedBot ? state.ui.thread : null, kanbanBoard },
       };
     }
     case "her.session":
@@ -5698,6 +5699,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
   };
 
+  /** The bot `selectMissingBot` picked last, and `navigation` right after: while both hold, nobody picked one since.
+   *  `home`: it also closed such a pick's chat to Home, so the person did not open that Home either. */
+  let autoPick: { bot: string; nav: number; home: boolean } | null = null;
+
   /** No bot is selected yet (the first bots.list failed or was empty), or the open one is gone: the first listed bot takes
    *  its place. An open chat of a gone bot closes to Home, never to that bot's chat, which would take the words being
    *  typed; any other view, and an open board, stays. `removed` is the computer it was on, when that was removed. */
@@ -5712,12 +5717,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       state.bots.find((b) => b.is_default)?.name ??
       state.bots[0]?.name;
     if (!next) return null; // an empty list is a read that failed for a moment, not a bot that is gone
-    if (cur && state.ui.view === "chat" && !state.ui.kanbanBoard) dispatch({ type: "ui.home", computerGone: removed });
+    const own = !!cur && autoPick?.bot === cur && autoPick.nav === navigation;
+    const close = !!cur && state.ui.view === "chat" && !state.ui.kanbanBoard;
+    if (close) dispatch({ type: "ui.home", computerGone: removed });
     if (cur && phonePage()) return null; // a phone's list has no bot selected behind it
-    return {
-      bot: next,
-      job: selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard),
-    };
+    const job = selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard);
+    // after the select, which counts as a navigation itself
+    autoPick = { bot: next, nav: navigation, home: own && (close || !!autoPick?.home) };
+    return { bot: next, job };
   }
 
   /** After a reconnect: events were missed, so re-read the lists and every loaded chat, and ask the bots outside
@@ -6444,18 +6451,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
         const threadJob = first && !threadsListed.has(first) && !threadsInFlight.has(first) ? loadThreads(first) : undefined;
-        const loading = first ? selectBot(first, false, true, threadJob) : Promise.resolve();
+        // the person already went somewhere while the bots were not known (Settings, a page, a bot, a session link):
+        // the last bot and its panel come back behind that view, which stays. A bot the store picked by itself (a
+        // bots.update or a reconnect answered before this) is not the person's choice.
+        const own = !!first && autoPick?.bot === first && autoPick.nav === navigation;
+        const picked = !!first && first === state.selectedBot && !own;
+        // Home that closed over such a pick gives way to the last bot or session, not to the chat of another bot
+        const closed = own && !!autoPick?.home && (back?.bot === first || !!back?.session);
+        const moved = (state.ui.view !== (opts.startAtHome ? "home" : "chat") && !closed) || picked;
+        const loading = first ? selectBot(first, moved, true, threadJob) : Promise.resolve();
         // Restore a cached selection now. Its first listing opens it if it is still selected.
-        const thread = !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
+        const thread = !moved && !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
         const has = () => !!thread && !!first && (state.threads[first] ?? []).some((r) => r.thread === thread);
         const cachedSelection = has();
         if (thread && first && cachedSelection) dispatch({ type: "ui.thread", bot: first, thread });
         if (back?.bot && back.bot === first) {
           const { panelOpen, panelTab, runsFull, runId } = back;
           // a TERMINALS session comes back open (sessions/entry.ts)
-          const session = SESSIONS_ENTRY ? back.session : null;
+          const session = SESSIONS_ENTRY && !moved ? back.session : null;
           dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } });
-        } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session });
+        } else if (back?.session && SESSIONS_ENTRY && !moved) dispatch({ type: "ui.session", id: back.session });
         if (!cachedSelection && thread && first) pendingThreadRestore = { bot: first, thread, nav: navigation };
         // Saved store state (bots, roster, selected bot, cached threads, panel, session, pending held queues,
         // and any pending uncached thread) is back now: let resume saving and startup consumers proceed without
