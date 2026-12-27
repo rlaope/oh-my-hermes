@@ -5661,7 +5661,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // still on screen. A busy thread shares the open above; a removed one returns to main.
       if (selected && !state.chats[threadKey(bot, selected)]?.loaded) {
         if (liveThreads.has(threadKey(bot, selected))) await openOnce(bot, selected);
-        else dispatch({ type: "ui.thread", bot, thread: null });
+        else openThreadLost(bot, selected);
       }
     } catch {
       /* an offline bot, or a bridge without threads: the rows held stay (none when there were none) */
@@ -5753,6 +5753,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const newThreads = new Map<string, Promise<string | null>>();
   // A thread action that failed says so where the person acted: the open chat of that bot (its main chat or the open
   // thread); from anywhere else the bot's chat opens with the line, since the sidebar + gives no room for one.
+  /** The open thread is gone and the person did not do it: the main chat takes its place without the focus, says why, and
+   *  has what they typed. */
+  const openThreadLost = (bot: string, thread: string) => {
+    const typed = getDraft(threadKey(bot, thread));
+    if (typed) setDraft(bot, [getDraft(bot), typed].filter(Boolean).join("\n"));
+    dispatch({ type: "ui.thread", bot, thread: null, uninvited: true });
+    threadNote(bot, tr("thread.goneElsewhere"));
+  };
+
   const threadNote = (bot: string, text: string, mayNavigate = true) => {
     const here = state.selectedBot === bot && state.ui.view === "chat";
     const key = here && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
@@ -5918,6 +5927,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (tev.event === "thread.removed") {
             // removed elsewhere (another window, the bot): its held rows go with it, as for the x here
             const key = threadKey(tev.bot, tev.thread);
+            const open = state.ui.view === "chat" && state.selectedBot === tev.bot && state.ui.thread === tev.thread;
+            if (open && !goneThreads.has(key)) openThreadLost(tev.bot, tev.thread); // not this window's own x
             goneThreads.add(key);
             for (const [id, p] of held) if (p.bot === key) held.delete(id);
             dispatch({ type: "thread.gone", bot: tev.bot, thread: tev.thread });

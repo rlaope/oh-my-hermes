@@ -782,6 +782,7 @@ let bots, history, models, profiles, turns, pending, idSeq, queues, avatars, fol
 let automations, automationsProof, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
+let attachDelay = 0; // mock.attachDelay {ms}: peers.attach takes ms to answer, as a computer that is slow to connect
 let threadCreateRule = null; // mock.threadCreate: {delay_ms, line}
 let threadOpenDelay = 0; // mock.threadOpen: ms a thread.open takes to answer
 let threadListRule = { delay_ms: 0, fails: 0, bot: "" }; // mock.threadList: thread.list's delay and failures still to come
@@ -1486,6 +1487,7 @@ function reset() {
   stagedPictures = new Map();
   userPictures = new Map();
   peers = new Map(); // SSH peer id -> { label, host }
+  attachDelay = 0;
   peerBots = null; // the mock other computer's bots (null: PEER_BOTS_SEED)
 }
 reset();
@@ -1941,7 +1943,17 @@ const OPS = {
       bots: (peerBots ?? PEER_BOTS_SEED).map(({ name, display_name, model, provider, status }) => ({ name, display_name, model, provider, status })),
     };
   },
+  "mock.attachDelay": (p) => {
+    attachDelay = p.ms;
+    return {};
+  },
   "peers.attach": (p) => {
+    if (!attachDelay) return OPS["peers.attach.now"](p);
+    return new Promise((resolve, reject) => setTimeout(() => {
+      try { resolve(OPS["peers.attach.now"](p)); } catch (e) { reject(e); }
+    }, attachDelay));
+  },
+  "peers.attach.now": (p) => {
     if (typeof p.peer !== "string" || !PEER_ID.test(p.peer)) throw new OpError("bad_request", "peer must be a peer id");
     if (typeof p.label !== "string" || !p.label.trim() || p.label.length > 40) throw new OpError("bad_request", "label must be 1 to 40 characters");
     if (typeof p.host !== "string" || !PEER_HOST.test(p.host)) throw new OpError("bad_request", "host must be an ssh alias or user@host");

@@ -127,6 +127,24 @@ test.describe("shots", () => {
   });
 });
 
+test("the open thread is removed elsewhere while the person types: the words are kept, and Enter sends none of them", async ({ page }) => {
+  await setup(page);
+  await page.getByTestId("composer").fill("old draft");
+  await page.getByTestId("bot-kami").click({ button: "right" });
+  await page.getByTestId("row-menu").getByTestId("row-new-thread").click();
+  const chat = page.getByTestId("thread-chat");
+  await expect(chat).toHaveAttribute("data-thread", /^(?!pending-)/);
+  const id = (await chat.getAttribute("data-thread"))!;
+  await page.keyboard.type("private words");
+  await mock("thread.remove", { bot: "kami", thread: id });
+  await expect(chat).toHaveCount(0);
+  await expect(page.getByText("The thread you had open was removed")).toBeVisible();
+  await page.keyboard.type(" and more");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("composer")).toHaveValue("old draft\nprivate words");
+  expect(((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "chat.send")).toEqual([]);
+});
+
 test("New thread · Kami opens an empty thread under Kami; a send lands on that thread id", async ({ page }) => {
   await setup(page);
   await page.getByTestId("bot-kami").click({ button: "right" });
