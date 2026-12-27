@@ -14,8 +14,11 @@ const paths = {
   folder: "M2 18V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z",
   branch: "M6 3v12m1-1c7 0 11-2 11-6M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
   arrow: "M12 20V4m-7 7 7-7 7 7",
+  paperclip: "M20 11 11 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-8.8 8.7a2 2 0 0 1-2.8-2.8L14 5.7",
+  photo: "M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 8a1 1 0 1 0 2 0 1 1 0 1 0-2 0",
   mic: "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v4",
   shield: "M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5zM12 7v5m0 3v.2",
+  expand: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
   dag: "M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4m-7 4v-4h14v4",
   agents:
     "M14 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0ZM3 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M17 5q5 3 0 6m1 3q4 1 4 6",
@@ -31,6 +34,8 @@ const paths = {
   x: "M6 6l12 12M6 18 18 6",
   refresh: "M20 9a8 8 0 1 0-1 8M20 4v6h-6",
   usage: "M4 19a10 10 0 1 1 16 0zM12 15l4-6",
+  route: "M3 5h4a5 5 0 0 1 5 5v4a5 5 0 0 0 5 5h4m-3-3 3 3-3 3M3 19h4a5 5 0 0 0 5-5v-4a5 5 0 0 1 5-5h4m-3-3 3 3-3 3",
+  memory: "M4 3h16v18H4zM8 3v18M12 8h5M12 12h3",
   gear: "M10 3h4l1 2 2 1 2-1 2 4-2 2v2l2 2-2 4-2-1-2 1-1 2h-4l-1-2-2-1-2 1-2-4 2-2v-2L3 9l2-4 2 1 2-1zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
   spark: "M12 2c1 6 4 9 10 10-6 1-9 4-10 10-1-6-4-9-10-10 6-1 9-4 10-10Z",
   stack: "M12 3l10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5",
@@ -48,13 +53,14 @@ const icon = (n, c = "") =>
   '" stroke-linejoin="round" stroke-linecap="round"><path d="' +
   paths[n] +
   '"/></svg>'
-const btn = (a, t, c = "", label = "", disabled = false) =>
+const btn = (a, t, c = "", label = "", disabled = false, pressed = null) =>
     '<button type="button" data-action="' +
     a +
     '" class="' +
     c +
     '" ' +
     (disabled ? "disabled " : "") +
+    (pressed == null ? "" : 'aria-pressed="' + !!pressed + '" ') +
     (label ? 'aria-label="' + esc(label) + '" title="' + esc(label) + '"' : "") +
     ">" +
     t +

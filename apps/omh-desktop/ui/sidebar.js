@@ -1,4 +1,4 @@
-import { sessionGroup } from "./inbox.js"
+import { liveWorking, sessionGroup } from "./inbox.js"
 import { icon, btn, ic, mini, esc, spin } from "./art.js"
 
 export const title = (s) =>
@@ -178,6 +178,7 @@ function draw(s) {
           ["new", "plus", "New conversation"],
           ["automations", "clock", "Automations"],
           ["plugins", "grid", "Plugins"],
+          ["routing", "route", "Model routing"],
         ]
     )
       .map(([key, i, n]) =>
@@ -212,7 +213,7 @@ function draw(s) {
       "",
       "Choose Hermes profile",
     ) +
-    ic("settings", "gear", "Connection details") +
+    ic("settings", "gear", "Settings and memory", ["memory", "general"].includes(s.page) ? "sel" : "") +
     "</div></nav>"
   )
 }
@@ -248,7 +249,7 @@ export function sidebar(s) {
         l.c === c &&
         l.stored === c.stored &&
         l.title === c.title &&
-        l.running === c.running &&
+        l.running === liveWorking(c) &&
         l.waiting === !!c.decisions?.length &&
         l.cwd === c.info?.cwd &&
         l.project === c.info?.project
@@ -259,7 +260,7 @@ export function sidebar(s) {
     c,
     stored: c.stored,
     title: c.title,
-    running: c.running,
+    running: liveWorking(c),
     waiting: !!c.decisions?.length,
     cwd: c.info?.cwd,
     project: c.info?.project,

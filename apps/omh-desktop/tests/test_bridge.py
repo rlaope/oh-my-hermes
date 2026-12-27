@@ -269,6 +269,40 @@ class TestBridge(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("model.reasoning", session_id=sid, effort="show")
 
+    def test_session_accept_checks_the_actual_handle_confirmation_and_returned_scope(self):
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
+        second = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
+        self.peer.returned["approval.pending"] = {"approvals": []}
+        self.peer.returned["config.set"] = {"value": "1", "scope": "session"}
+        for rejected in (
+            {"enabled": True}, {"enabled": 1, "confirmed": True},
+            {"enabled": True, "confirmed": True, "scope": "global"},
+        ):
+            with self.assertRaises(ValueError):
+                self.call("session.yolo", session_id=sid, **rejected)
+        with self.assertRaises(ValueError):
+            self.call("session.yolo", session_id="stale", enabled=True, confirmed=True)
+        self.peer.returned["approval.pending"] = {"approvals": [{"id": "review-me"}]}
+        with self.assertRaisesRegex(ValueError, "pending"):
+            self.call("session.yolo", session_id=sid, enabled=True, confirmed=True)
+        self.assertFalse(any(m == "config.set" for m, _ in self.peer.calls))
+        self.peer.returned["approval.pending"] = {"approvals": []}
+        result = self.call("session.yolo", session_id=sid, enabled=True, confirmed=True)
+        self.assertTrue(result["info"]["yolo"])
+        self.assertIn(("config.set", {"session_id": sid, "key": "yolo", "value": "on"}), self.peer.calls)
+        self.assertFalse(self.call("session.info", session_id=second).get("yolo"))
+        self.peer.returned["config.set"] = {"value": "0", "scope": "global"}
+        with self.assertRaisesRegex(ValueError, "confirm"):
+            self.call("session.yolo", session_id=sid, enabled=False)
+        self.peer.returned["config.set"] = {"value": "0", "scope": "session"}
+        self.assertFalse(self.call("session.yolo", session_id=sid, enabled=False)["info"]["yolo"])
+
+    def test_default_controls_filter_all_other_profile_data(self):
+        self.peer.returned["config.get"] = {"value": "high", "token": "private"}
+        self.assertEqual(self.call("session.defaults"), {"reasoning_effort": "high"})
+        self.peer.returned["config.get"] = {"value": "off"}
+        self.assertEqual(self.call("session.defaults"), {"approval_mode": "off"})
+
     def test_admission_unknown_is_never_replayed(self):
         sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         self.peer.returned["prompt.submit"] = GatewayTimeout("prompt.submit", 60)
@@ -312,7 +346,7 @@ class TestBridge(unittest.TestCase):
     def test_rejected_images_get_unstaged(self):
         sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         path = self.root / "image.png"
-        path.write_bytes(b"image")
+        path.write_bytes((Path(__file__).resolve().parents[1] / "src-tauri/icons/32x32.png").read_bytes())
         self.peer.returned["image.attach"] = {"path": "/staged/image.png"}
         self.peer.returned["prompt.submit"] = GatewayCallError("prompt.submit", 4000, "refused")
         with self.assertRaises(GatewayCallError):

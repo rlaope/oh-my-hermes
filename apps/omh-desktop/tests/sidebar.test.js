@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { grouping, sessionGroups, sidebar } from "../ui/sidebar.js"
-import { conversation } from "../ui/state.js"
+import { conversation, observe } from "../ui/state.js"
 import { createInbox } from "../ui/inbox.js"
 
 function state() {
@@ -96,4 +96,23 @@ test("a new snapshot invalidates cached sidebar markup without leaking folder te
   const view = sidebar(s)
   assert.doesNotMatch(view, /first · Idle|<img|<a href/)
   assert.match(view, /&lt;img/)
+})
+
+test("task updates invalidate cached working indicators between parent turns", () => {
+  for (const groupBy of ["projects", "status"]) {
+    const s = state()
+    s.groupBy = groupBy
+    const c = conversation({ session_id: "live", stored_id: "a" })
+    s.open.push(c)
+    assert.match(sidebar(s), /first · Idle/)
+    const dag = { status: "running", nodes: [{ status: "running" }] }
+    observe(c, "tasks.updated", { dag })
+    assert.match(sidebar(s), /first · Working/)
+    observe(c, "tasks.updated", { dag: { status: "completed", nodes: [] } })
+    assert.match(sidebar(s), /first · Idle/)
+    observe(c, "tasks.updated", { persistent: { status: "running" } })
+    assert.match(sidebar(s), /first · Working/)
+    observe(c, "session.replay_gap", {})
+    assert.match(sidebar(s), /first · Idle/)
+  }
 })

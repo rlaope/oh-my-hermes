@@ -9,12 +9,14 @@ export function conversation(data = {}) {
     messages: historyRows(data.history),
     decisions: [],
     files: [],
+    pasting: false,
     draft: "",
     running: !!data.info?.running,
     pending: false,
     gap: false,
     nextModel: null,
     nextEffort: null,
+    nextYolo: false,
     tab: "todos",
     collapsed: false,
     activity: "",
@@ -46,7 +48,7 @@ function historyRows(history = []) {
         old.finished = true
       } else rows.push({ role: "tool", name: m.name || m.tool_name || "Tool", text, finished: true })
     } else if (m.role === "assistant" || m.role === "user") {
-      if (text) rows.push({ role: m.role, text })
+      if (text) rows.push({ role: m.role, text, history: true })
       for (const call of Array.isArray(m.tool_calls) ? m.tool_calls : []) {
         rows.push({
           role: "tool",

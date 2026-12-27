@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod attachments;
+mod dictation;
+
 use serde_json::Value;
 use std::{
     env, fs,
@@ -148,6 +151,7 @@ fn launch(app: &tauri::AppHandle) -> Result<Child, String> {
 
 #[tauri::command]
 async fn send(app: tauri::AppHandle, request: Value) -> Result<(), String> {
+    app.state::<attachments::Selections>().authorize(&request)?;
     let mut bytes = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
     if bytes.len() > 4 * 1024 * 1024 {
         return Err("The request exceeds 4 MiB.".into());
@@ -178,23 +182,37 @@ async fn select_paths(app: tauri::AppHandle, folder: bool) -> Vec<String> {
     } else {
         dialog.blocking_pick_files()
     };
-    paths
+    let chosen = paths
         .unwrap_or_default()
         .into_iter()
         .filter_map(|p| p.into_path().ok())
         .map(|p| p.to_string_lossy().into_owned())
-        .collect()
+        .collect::<Vec<_>>();
+    if !folder {
+        app.state::<attachments::Selections>().remember(&chosen);
+    }
+    chosen
 }
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Client::default())
-        .invoke_handler(tauri::generate_handler![send, select_paths])
+        .manage(attachments::Selections::default())
+        .on_window_event(attachments::on_window_event)
+        .invoke_handler(tauri::generate_handler![
+            send,
+            select_paths,
+            attachments::paste_png,
+            attachments::release_selection,
+            dictation::start_dictation,
+            dictation::end_dictation
+        ])
         .build(tauri::generate_context!())
         .expect("Unable to open Oh-My-Hermes")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<attachments::Selections>().cleanup();
                 let child = app.state::<Client>().0.lock().unwrap().take();
                 if let Some(child) = child {
                     detach(child);

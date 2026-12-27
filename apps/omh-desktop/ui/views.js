@@ -1,3 +1,7 @@
+import { approvalControl, modelButton, modelEffort, pickedModel, settingsPage } from "./controls.js"
+import { filePrompt, imagePath } from "./uploads.js"
+import { dictating, dictationControls } from "./dictation.js"
+import { routingPage } from "./routing.js"
 import { projectArgs } from "./project.js"
 import { sidebar, title } from "./sidebar.js"
 export { title }
@@ -39,6 +43,8 @@ export const commands = [
   ["fork", "branch", "Fork conversation"],
   ["automations", "clock", "Automations"],
   ["plugins", "puzzle", "Plugins"],
+  ["routing", "route", "Model routing"],
+  ["settings", "gear", "Settings and memory"],
   ["profiles", "agents", "Switch profile"],
   ["overview", "panel", "Toggle overview", "⌘⌥O"],
 ]
@@ -107,7 +113,7 @@ function projectButton(c) {
   return btn(
     "project",
     icon(none ? "chat" : "folder") + '<span class="clip">' + esc(label) + "</span>" + mini(),
-    c.id ? "crumb" : "projectChoice" + (selection ? "" : " required"),
+    "crumb projectChoice" + (!c.id && !selection ? " required" : ""),
     c.id
       ? (c.info.cwd || label) + " · Start a new conversation elsewhere"
       : c.info.cwd ||
@@ -149,20 +155,18 @@ export function projectMenu(s) {
 function topbar(s) {
   const c = s.c
   const showTasks = c.tasks.todos?.length || c.tasks.dag
-  const name =
-    s.offline && !s.c.id
-      ? "Local history"
-      : s.page === "plugins"
-        ? "Plugins"
-        : s.page === "automations"
-          ? "Automations"
-          : title(c)
+  const pages = { plugins: "Plugins", automations: "Automations", routing: "Model routing",
+    memory: "Settings", general: "Settings" }
+  const name = pages[s.page] || (s.offline && !c.id ? "Local history" : title(c))
   return (
     '<div class="top ' +
     (s.collapsed ? "withLights" : "") +
     '" data-tauri-drag-region>' +
     (s.collapsed ? ic("collapse", "side", "Show sidebar") : "") +
-    (c.id && !s.page && !s.offline ? projectButton(c) + '<span class="slash">/</span>' : "") +
+    (s.page ? ic("backToChat", "left", "Back to conversation") :
+      !s.offline ? projectButton(c) + '<span class="slash">/</span>' +
+        (s.menu === "projects" ? '<div class="pop scroll projectPop" role="dialog" aria-label="Choose project">' +
+          projectMenu(s) + "</div>" : "") : "") +
     '<span class="subject clip">' +
     esc(name) +
     '</span><div class="space" data-tauri-drag-region></div>' +
@@ -236,27 +240,21 @@ function modelFeatures(model) {
 
 function menu(s) {
   const c = s.c
-  if (s.menu === "projects")
-    return (
-      '<div class="pop scroll projectPop" role="dialog" aria-label="Choose project">' +
-      projectMenu(s) +
-      "</div>"
-    )
   if (s.menu === "models") {
     const models = s.models
+    const selected = pickedModel(s)
     return (
-      '<div class="pop scroll" role="dialog" aria-label="Model selection"><div class="caption row">Model' +
+      '<div class="pop modelPicker scroll" role="dialog" aria-label="Model and reasoning"><div class="caption row">Model &amp; reasoning' +
       ic("refreshModels", "refresh", "Refresh models", "end") +
       '</div><div class="row modelsearch">' +
       icon("search") +
       '<input id="modelQuery" autocorrect="off" autocapitalize="off" spellcheck="false" autocomplete="off" aria-label="Find a model" placeholder="Search models or providers"></div>' +
-      (!models
+      '<div class="modelRows scroll">' + (!models
         ? '<div class="waiting">' + spin + "Loading models</div>"
         : models.length
           ? models
               .map((m, i) => {
-                const current =
-                  m.model === c.info.model && (!c.info.provider || c.info.provider === m.provider)
+                const current = m === selected
                 return btn(
                   "model:" + i,
                   mark(m.model, m.provider) +
@@ -268,7 +266,7 @@ function menu(s) {
                         ? icon("view", "modeltype")
                         : "") +
                     '</span><small class="clip">' +
-                    esc(m.provider) +
+                    esc(m.provider_name || m.provider || "") +
                     "</small>" +
                     (current
                       ? icon("tick", "pink")
@@ -281,10 +279,7 @@ function menu(s) {
               })
               .join("")
           : '<p class="inset">No available models reported by Hermes.</p>') +
-      '<div class="modelActions row">' +
-      btn("effort", icon("spark") + "Reasoning effort", "wide") +
-      (c.id ? btn("usage", icon("usage") + "View usage", "wide") : "") +
-      "</div>" +
+      '</div>' + (models ? modelEffort(s) : "") +
       "</div>"
     )
   }
@@ -292,8 +287,8 @@ function menu(s) {
     return (
       '<div class="pop">' +
       [
-        ["attach", "plus", "Attach images"],
-        ["files", "file", "Browse workspace"],
+        ["attach", "paperclip", "Attach images & files"],
+        ["files", "folder", "Browse workspace"],
         ["btw", "chat", "Ask a side question"],
         ["commands", "term", "Commands"],
       ]
@@ -338,8 +333,6 @@ function decision(c) {
 
 function composer(s, home) {
   const c = s.c
-  const model = c.info.model
-  const effort = c.info.reasoning_effort || (c.info.reasoning_effort_wire ? "Reasoning" : "")
   if (c.readOnly) return '<div class="readonly">' + icon("view") + "Read-only transcript</div>"
   if (c.gap)
     return (
@@ -359,12 +352,13 @@ function composer(s, home) {
     (c.files.length
       ? '<div class="attachments">' +
         c.files
-          .map((file, i) => btn("remove:" + i, icon("file") + esc(base(file)) + icon("x"), "soft", file))
+          .map((file, i) => btn("remove:" + i, icon(imagePath(file) ? "photo" : "file") +
+            '<span class="clip">' + esc(base(file)) + '</span>' + icon("x"), "soft", "Remove " + file, c.pending))
           .join("") +
         "</div>"
       : "") +
     '<textarea id="draft" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" aria-label="Message" placeholder="' +
-    (home
+    (c.pasting ? "Adding images…" : c.files.length ? filePrompt : home
       ? "Ask Hermes anything, or type / for commands"
       : c.running
         ? "Steer this turn"
@@ -373,21 +367,12 @@ function composer(s, home) {
     esc(c.draft) +
     '</textarea><div class="row tools">' +
     ic("add", "plus", "Add context") +
-    btn(
-      "models",
-      mark(model, c.info.provider) +
-        '<span class="clip">' +
-        esc(model || "Choose model") +
-        "</span>" +
-        mini(),
-      "model",
-      "Session model",
-    ) +
-    (effort ? btn("effort", esc(effort) + mini(), "eff mini", "Reasoning effort") : "") +
+    modelButton(c) +
     '<span class="space"></span>' +
-    (!c.id ? projectButton(c) : "") +
+    approvalControl(c) +
     (c.running ? ic("interrupt", "close", "Interrupt", "soft") : "") +
-    (c.id ? ic("usage", "usage", "Session usage") : "") +
+    (c.id ? ic("usage", "usage", "Session usage", "usageControl") : "") +
+    dictationControls(s) +
     btn(
       "send",
       icon("arrow"),
@@ -397,7 +382,7 @@ function composer(s, home) {
         : c.running
           ? "Steer this turn"
           : "Send message",
-      c.pending || (!c.id && !projectArgs(c)),
+      dictating() || c.pasting || c.pending || (!c.id && !projectArgs(c)),
     ) +
     '</div><div id="popup">' +
     menu(s) +
@@ -465,7 +450,8 @@ export function body(s, includeSidebar = true) {
         brand() +
         "<h3>Choose a conversation from the sidebar</h3><p>Connect to Hermes to continue a session.</p></div>"
       : s.page
-        ? integrations(s)
+        ? s.page === "routing" ? routingPage(s) :
+            ["memory", "general"].includes(s.page) ? settingsPage(s) : integrations(s)
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"
           : '<div class="content scroll"><div class="threadCanvas">' +

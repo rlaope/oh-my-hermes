@@ -13,7 +13,7 @@ omher's build products, terminal emulator, chat history, profiles or process man
    directly. Otherwise, review the detected profile and choose **Continue**. The profile
    menu at the bottom of the sidebar lets you switch accounts.
 3. Resume a conversation from the sidebar to keep its working directory, or start a new
-   one. In a new conversation select **Choose project** (Cmd/Ctrl+O) beside Send. Pick a
+   one. In a new conversation select **Choose project** (Cmd/Ctrl+O) in the top bar. Pick a
    recent project, select **Open folder…**, or explicitly choose **No project**. You can
    draft and choose a model before making this choice. Enter opens the picker if needed.
    Closing it keeps the draft and sends nothing. Selecting a folder in an existing
@@ -50,9 +50,44 @@ For an unavailable gateway, **Browse local history** uses the local read-only in
 It shows up to 500 eligible conversations and a bounded transcript. Choose **Reconnect to
 Hermes** for live work. No prompts are queued offline or replayed after an ambiguous reply.
 
-## Appearance
+## Model routing and approvals
 
-Select the gear next to the active profile to toggle **Typing particles**. Small dots
+The composer shows the conversation model and reasoning level together. Choose a
+model and click an effort level to apply both, or select **Use model** to keep a
+compatible current level. The picker narrows the available levels for known models.
+Hermes controls what is actually used. If the route clamps the level, hover over the
+model to compare the requested and effective settings.
+
+Open **Model routing** to see the active profile, settings file, provider matches and
+category overrides. Choose a category and select the effort next to a model to save
+that combination. **Apply** keeps the current effort if supported. **Reset to default**
+asks for confirmation for that category. Expand **Routing order** to compare the saved
+order and available routes. Changes affect new delegations. In the DAG, colored lines
+follow the worker models reported for this run. Select a node for the observed model,
+duration, outcome and dependencies. **Expand DAG** opens a larger graph with a model
+legend. Select a node to follow its result alongside the live graph. A missing model
+stays unattributed.
+
+Select the shield next to the microphone and confirm **YOLO** to auto-accept command
+approvals in this conversation. Only enable it for work you trust. Select it again to
+turn it off. An inherited profile setting is identified separately. This control never
+rewrites your profile's approval mode. Clarifications still require an answer.
+
+On macOS, select the microphone to dictate into an editable draft. The first use requests
+microphone and speech recognition access. Dictation requires on-device recognition for
+your language and stops after 55 seconds. Review the text before sending. Switching
+conversations or leaving the app cancels capture.
+
+## Memory and appearance
+
+Select the gear next to the profile to open **Memory**. Choose whether new conversations
+use long-term notes and profile preferences, whether memory writes require review and
+when OMH recalls reviewed context. These settings apply to the active profile. The
+usage counts cover local files only. In **Memory graph**, switch between personal and
+project records, then select a node to explore its recorded connections. Select a project
+first to see project records. Pending candidates contribute a count only.
+
+Under **General**, toggle **Typing particles**. Small dots
 appear briefly above the composer as you type or send a message. The effect stays
 idle between inputs and respects reduced motion.
 The app icon joins the wordmark’s three-feather wings to a geometric H and uses its violet,
@@ -74,7 +109,7 @@ with the pending question in memory when you switch conversations.
 | Action | Behavior |
 | --- | --- |
 | Enter, Shift+Enter | Submit or steer the active turn, or insert a newline. IME composition keeps Enter. |
-| + | Attach up to 12 images, inspect workspace files, ask a side question or find a command. |
+| + | Attach images and files, inspect workspace files, ask a side question or find a command. |
 | /todos | Show the session checklist. Hermes Todo updates replace the list. An OMH projection fills in for older sessions. |
 | /dag, /dag followed by a task | Inspect the latest session graph, or send the installed OMH workflow through Hermes. Select a node for its recorded status and evidence. |
 | /agents followed by a task | Ask Hermes to load the installed delegation workflow. |
@@ -84,6 +119,17 @@ with the pending question in memory when you switch conversations.
 | /btw followed by a question | Show the side answer in a separate disclosure in this conversation. |
 | Fork | Branch via the Hermes session owner. |
 | Cmd/Ctrl+K, P, Shift+P, N, B, Alt+O | Search listed conversations and actions, find files, find commands, start a conversation, toggle the sidebar, toggle overview. |
+
+Choose **+ → Attach images & files**, drop files on the conversation, or paste an image
+into the draft. Send up to 12 files with an ordinary message, up to 20 MiB each and
+40 MiB total. Without text the draft shows the default request to review the files.
+The desktop checks selected paths before sending. Remove an attachment with its ×.
+Check the contents yourself before sharing anything with your model provider.
+
+PNG, JPEG, GIF and WebP use Hermes image input. UTF-8 text and source files, PDF,
+DOCX, XLSX, PPTX, MP3, WAV, M4A, MP4 and MOV use Hermes file references. Reading
+their contents depends on the installed gateway, model and tools. Older Hermes
+versions may lack file attachments. The desktop does not upload files independently.
 
 The overview groups session tool output, subagents and background jobs when returned.
 Review, Terminal activity and Browser activity show recorded tool calls. They do not

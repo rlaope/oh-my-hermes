@@ -143,6 +143,23 @@ def interview(client, model, sid):
     print("PASS  Live Hermes interview, mixed selections, custom text and Korean free response")
 
 
+def attachments(client, model, env, sid):
+    # Use a real out-of-workspace file and a pasted PNG. The original paste is
+    # released on admission, before an asynchronous gateway may run the turn.
+    document = Path(env["HOME"]) / "release notes.txt"
+    document.write_text("desktop-document-body-2890", encoding="utf-8")
+    image = Path(env["HOME"]) / "omh-desktop-test" / "Pasted-1.png"
+    image.parent.mkdir()
+    image.write_bytes((BRIDGE.parents[1] / "src-tauri/icons/32x32.png").read_bytes())
+    client.call("prompt.submit", session_id=sid, text="Check both attachments.",
+                attachments=[str(document), str(image)])
+    image.unlink()
+    client.turn(sid)
+    require(model.document_seen, "Hermes did not expand the attached text for the model.")
+    require(model.image_seen, "Hermes did not deliver the pasted image.")
+    print("PASS  Mixed document and clipboard image reached Hermes and the loopback model")
+
+
 def exercise(env, model):
     config = Path(env["HERMES_HOME"]) / "config.yaml"
     before = config.read_bytes()
@@ -160,6 +177,7 @@ def exercise(env, model):
         client.call("prompt.submit", session_id=scratch["session_id"], text="desktop-smoke-scope")
         client.turn(scratch["session_id"])
         require("private-conversation" in model.scopes[-1], model.scopes)
+        attachments(client, model, env, scratch["session_id"])
         client.call("tasks.leave", session_id=scratch["session_id"])
         print("PASS  No selection refused, No project in a private working directory and real file read")
         workspace = Path(env["HERMES_CWD"]) / "selected"
@@ -185,6 +203,12 @@ def exercise(env, model):
         print("PASS  Plugins, automations, skills, workspace files and preview")
         rows = client.call("model.options", session_id=sid)["models"]
         require(any(r["model"] == MODELS[1] and r["provider"] == PROVIDER for r in rows), rows[:3])
+        enabled = client.call("session.yolo", session_id=sid, enabled=True, confirmed=True)
+        require(enabled["info"]["yolo"] is True, "Hermes did not enable session YOLO.")
+        disabled = client.call("session.yolo", session_id=sid, enabled=False)
+        require(disabled["info"]["yolo"] is False, "Hermes did not turn session YOLO off.")
+        require(config.read_bytes() == before, "The profile changed during a session toggle.")
+        print("PASS  Hermes session auto-accept on and off")
         reasoning = client.call("model.reasoning", session_id=sid, effort="medium")
         require(reasoning["info"]["reasoning_effort"] == "medium", reasoning)
         change = client.call("model.switch", session_id=sid, provider=PROVIDER, model=MODELS[1])

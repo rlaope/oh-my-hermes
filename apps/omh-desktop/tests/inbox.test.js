@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createInbox, sessionGroup } from "../ui/inbox.js"
+import { conversation, observe } from "../ui/state.js"
 
 function memory() {
   const data = new Map()
@@ -104,4 +105,42 @@ test("constant creation dates still detect new messages after restart", () => {
   const reopened = createInbox("work", storage)
   reopened.sync([{ ...session, message_count: 6 }])
   assert.equal(reopened.unread("pin"), true)
+})
+
+test("live child work survives the parent turn and yields to a pending decision", () => {
+  const row = { id: "dag" }
+  const inbox = createInbox("work", memory())
+  const live = conversation({ session_id: row.id })
+  const nodes = [{ status: "pending" }, { status: "running" }]
+  observe(live, "message.start", {})
+  observe(live, "tasks.updated", { dag: { status: "running", nodes } })
+  observe(live, "message.complete", {})
+  inbox.complete(row.id, false)
+  assert.equal(sessionGroup(row, live, inbox), "Working")
+  observe(live, "decision", { request_id: "approval" })
+  assert.equal(sessionGroup(row, live, inbox), "Needs you")
+  observe(live, "decision.resolved", { request_id: "approval" })
+  observe(live, "tasks.updated", { dag: { status: "running", nodes: [{ status: "completed" }] } })
+  assert.equal(sessionGroup(row, live, inbox), "Unread")
+})
+
+test("historical and paused DAG snapshots cannot advertise running work", () => {
+  const tasks = { dag: { status: "running", nodes: [{ status: "running" }] } }
+  const row = { id: "dag", tasks }
+  assert.equal(sessionGroup(row, undefined, null), "Idle")
+  for (const flags of [{ readOnly: true }, { gap: true }])
+    assert.equal(sessionGroup(row, { tasks, ...flags }, null), "Idle")
+  for (const status of ["paused", "failed", "completed", "blocked"]) {
+    const dag = { ...tasks.dag, status }
+    assert.equal(sessionGroup(row, { tasks: { dag } }, null), "Idle")
+  }
+})
+
+test("only a running Persistent goal keeps the session working between turns", () => {
+  const row = { id: "goal" }
+  const live = conversation({ session_id: row.id })
+  for (const status of ["armed", "running", "paused", "running", "completed"]) {
+    observe(live, "tasks.updated", { persistent: { status } })
+    assert.equal(sessionGroup(row, live, null), status === "running" ? "Working" : "Idle")
+  }
 })

@@ -3,10 +3,19 @@ interface Window {
   __TAURI__: {
     core: {
       invoke(name: "send", params: { request: { id: number, method: string, params: object } }): Promise<void>
+      invoke(name: "release_selection", params: {paths: string[]}): Promise<void>
+      invoke(name: "paste_png", data: Uint8Array): Promise<string>
       invoke(name: "select_paths", params: { folder: boolean }): Promise<string[]>
+      Channel: new () => DictationChannel
+      invoke(name: "start_dictation", params: { id: number, events: DictationChannel }): Promise<void>
+      invoke(name: "end_dictation", params: { id: number, cancel: boolean }): Promise<void>
     }
     event: {
       listen(name: string, callback: (data: {payload: Record<string, unknown>}) => void): Promise<() => void>
     }
   }
+}
+
+interface DictationChannel {
+  onmessage: (event: { state: string, text: string }) => void
 }

@@ -12,6 +12,7 @@ export function chooseProject(c, selection) {
     throw Error("Start a new conversation to change the project.")
   const target = projectArgs({ info: selection })
   if (!target) throw Error("Choose a project or select No project.")
+  if (c.info.project && (target.project !== c.info.project || target.cwd !== c.info.cwd)) c.nextYolo = false
   c.info = { ...c.info, cwd: "", ...target }
 }
 
@@ -41,7 +42,7 @@ export function recentProjects(profile, storage, folder = "") {
 export function stageRoute(c, choice) {
   if (choice.effort) {
     c.nextEffort = choice
-    c.info = { ...c.info, reasoning_effort: choice.effort }
+    c.info = { ...c.info, reasoning_effort: choice.effort, reasoning_effort_wire: "" }
   } else {
     c.nextModel = choice
     c.info = { ...c.info, ...choice }

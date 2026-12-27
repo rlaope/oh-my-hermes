@@ -6,9 +6,14 @@ import { followPointer } from "./gaze.js"
 import { interviewAnswers, interviewInput } from "./interview.js"
 import { $, btn, ic, esc, icon, aura, spin } from "./art.js"
 import { body, menu, projectMenu, commands, workflows, item, caption, ref, title, base } from "./views.js"
-import { details, markdown } from "./render.js"
+import { details, markdown, nodeDetails, persistentDetails, dagInspector } from "./render.js"
 import { conversation, observe, textOf } from "./state.js"
 import { rpc, listen, pick } from "./rpc.js"
+import { autoAccept, levels, pickedModel } from "./controls.js"
+import { dictating, syncDictation, dictationAction } from "./dictation.js"
+import { memoryAction } from "./memory.js"
+import { filePrompt, pastedImages, releaseFiles } from "./uploads.js"
+import { routingAction } from "./routing.js"
 
 const app = $("#app")
 const s = {
@@ -35,6 +40,9 @@ const s = {
   modal: null,
   menu: "",
   models: null,
+  modelPick: null,
+  routing: null,
+  memory: null,
   epoch: 0,
 }
 const call = (c, method, params = {}) => rpc(method, { ...params, session_id: c.id })
@@ -78,11 +86,11 @@ function modal(title, content, options = {}) {
   return s.modal
 }
 function close() {
-  const groupingOpen = s.menu === "grouping"
+  const focus = { grouping: "grouping", models: "models", projects: "project" }[s.menu]
   s.menu = ""
   s.modal = null
   render()
-  if (groupingOpen) $('[data-action="grouping"]')?.focus({ preventScroll: true })
+  if (focus) $('[data-action="' + focus + '"]')?.focus({ preventScroll: true })
   else $("#draft")?.focus()
 }
 function confirmAction(title, text, accept, fn) {
@@ -104,13 +112,13 @@ function dialog() {
     '<div class="shade"><section role="dialog" aria-modal="true" aria-label="' +
     esc(m.title) +
     '" class="dialog scroll ' +
-    (m.wide ? "palette" : "") +
+    (m.inspectDag ? "dagInspector" : m.wide ? "palette" : "") +
     '"><div class="row dialogTitle"><h2 class="clip">' +
     esc(m.title) +
     "</h2>" +
     ic("close", "x", "Close", "end") +
     "</div>" +
-    m.content +
+    (m.inspectDag ? dagInspector(s.c.tasks.dag, m.nodeId) : m.content) +
     "</section></div>"
   )
 }
@@ -118,6 +126,8 @@ function dialog() {
 // Preserve scroll anchors, open tool disclosures and text selection across updates.
 // Never replace a composer in the middle of IME composition.
 function render() {
+  syncDictation(s)
+  if (s.page !== "memory") s.memory = null
   if (composing) return
   const controls = () =>
     Array.from(
@@ -133,6 +143,7 @@ function render() {
   const interviewScroll = $(".interviewBody")?.scrollTop || 0
   const el = document.activeElement,
     id = el?.id
+  const dagFocus = el?.closest(".dagInspector") && el instanceof HTMLButtonElement ? el.dataset.action : ""
   const focus = id && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
   const sel = focus ? { start: el.selectionStart, end: el.selectionEnd } : null
   const old = $(".content")
@@ -145,11 +156,18 @@ function render() {
     "nav .scroll",
     ".content",
     ".pop",
+    ".modelRows",
     ".todoitems",
-    ".graphScroll",
+    ".graphlayer .graphScroll",
+    ".dagInspector .graphScroll",
+    ".dagInspector .dagInfo",
     ".dialog",
     "aside",
     ".newpanel",
+    ".memoryPane",
+    ".generalPane",
+    ".routingCategories",
+    ".routingDetails",
   ].map((k) => [k, $(k)?.scrollTop || 0, $(k)?.scrollLeft || 0])
   const fields = ["modelQuery", "query", "draft"].map((k) => [k, $("#" + k)?.value])
   const canvas = $(".art canvas")
@@ -201,6 +219,11 @@ function render() {
       node.scrollTop = top
       node.scrollLeft = left
     }
+  }
+  if (dagFocus && s.modal?.inspectDag) {
+    const button = [...document.querySelectorAll(".dagInspector button")].find(b =>
+      b instanceof HTMLButtonElement && b.dataset.action === dagFocus)
+    if (button instanceof HTMLButtonElement) button.focus({ preventScroll: true })
   }
   painted = s.c
   if (bottom && $(".content")) $(".content").scrollTop = $(".content").scrollHeight
@@ -306,11 +329,23 @@ async function connect(offline = false) {
     s.open = []
     s.sessions = []
     s.models = null
+    s.memory = null
+    s.routing = null
     s.page = ""
     s.drawer = false
     s.catalog = workflows
     s.nextPage = null
     s.c = conversation({ info: s.defaults, readOnly: s.offline })
+    if (!s.offline) {
+      const epoch = s.epoch
+      rpc("session.defaults").then((defaults) => {
+        if (epoch !== s.epoch || !s.connected) return
+        s.defaults = { ...s.defaults, ...defaults }
+        for (const c of [s.c, s.draftChat])
+          if (c && !c.id) c.info = { ...defaults, ...c.info }
+        render()
+      }).catch(() => {}) // Older gateways may have no config read.
+    }
     action(refresh)
   } finally {
     loading = false
@@ -334,6 +369,8 @@ async function resetProfile(profile) {
   }
   s.epoch++
   s.connected = false
+  s.memory = null
+  s.routing = null
   s.profile = profile
   s.error = ""
   s.modal = null
@@ -358,7 +395,7 @@ async function switchProfile(profile) {
 
 function openProjects() {
   if (s.offline || !s.connected || s.c.pending) return
-  if (s.c.id || s.page) return modal("Project", projectMenu(s))
+  if (s.page) return modal("Project", projectMenu(s))
   s.menu = "projects"
   s.modal = null
   render()
@@ -374,7 +411,9 @@ async function selectProject(c, selection) {
         "Discard the unsent new conversation draft?",
         "Discard",
         () => {
+          const old = s.draftChat
           s.draftChat = null
+          if (old?.files.length) releaseFiles(s, old.files)
           return selectProject(c, selection)
         },
       )
@@ -392,7 +431,7 @@ async function fresh() {
   if (!s.c.id && !s.page && (s.c.draft || s.c.files.length))
     return confirmAction("Start a new conversation?", "Discard the current draft?", "Discard", () => {
       s.c.draft = ""
-      s.c.files = []
+      releaseFiles(s, s.c.files.splice(0))
       return fresh()
     })
   const draft = s.page && !s.c.id ? s.c : s.draftChat
@@ -574,6 +613,51 @@ async function activity(c) {
   }
   if (valid(c)) render()
 }
+async function backToChat() {
+  const c = s.c
+  s.page = ""
+  s.menu = ""
+  s.modal = null
+  markRead()
+  render()
+  $("#draft")?.focus()
+  if (c.id && !c.readOnly) {
+    const tasks = await call(c, "tasks.get")
+    if (valid(c) && !s.page) {
+      c.tasks = tasks
+      render()
+    }
+  }
+}
+
+async function changeApproval(c, enabled) {
+  if (!valid(c) || c.readOnly || c.gap) throw Error("Open a connected conversation first.")
+  if (!c.id) {
+    c.nextYolo = enabled
+    render()
+    $("#draft")?.focus()
+    return
+  }
+  s.busy = "Updating command approvals"
+  render()
+  try {
+    const result = await call(c, "session.yolo", { enabled, confirmed: enabled })
+    c.info = { ...c.info, ...result.info }
+    if (!enabled && autoAccept(c)) notify("Hermes is still auto-accepting commands. Check the profile or gateway.")
+  } catch (e) {
+    // Never assume an ambiguous write failed or retry it automatically.
+    try {
+      c.info = { ...c.info, ...await call(c, "session.info") }
+    } catch {
+      c.gap = true
+    }
+    throw e
+  } finally {
+    s.busy = ""
+    render()
+  }
+}
+
 async function integrations(key) {
   if (!s.page) await leave()
   s.page = key
@@ -597,6 +681,7 @@ async function models(refresh = false) {
   const c = s.c
   if (c.readOnly) return
   s.menu = "models"
+  s.modelPick = null
   s.modal = null
   s.page = ""
   s.models = null
@@ -614,12 +699,13 @@ async function models(refresh = false) {
     render()
   }
 }
-async function switchModel(choice, confirm = false) {
+async function switchModel(choice, confirm = false, thenEffort = "") {
   const c = s.c
   if (!choice || c.pending) return
   s.menu = ""
   if (!c.id) {
     stageRoute(c, choice)
+    if (thenEffort) stageRoute(c, { effort: thenEffort })
     render()
     $("#draft")?.focus()
     return
@@ -627,32 +713,35 @@ async function switchModel(choice, confirm = false) {
   s.busy = "Updating session model"
   render()
   try {
-    await applyRoute(c, choice, confirm)
+    if (await applyRoute(c, choice, confirm, thenEffort) && thenEffort)
+      await applyRoute(c, { effort: thenEffort })
   } finally {
     s.busy = ""
     render()
   }
 }
 
-async function applyRoute(c, choice, confirm = false) {
+async function applyRoute(c, choice, confirm = false, thenEffort = "") {
   const result = await call(c, choice.effort ? "model.reasoning" : "model.switch", { ...choice, confirm })
   if (!valid(c)) return false
   if (result.confirm_required) {
-    confirmAction("Confirm model switch", result.confirm_message, "Switch", () => switchModel(choice, true))
+    confirmAction("Confirm model switch", result.confirm_message, "Switch", () => valid(c) && switchModel(choice, true, thenEffort))
     return false
   }
   if (choice.effort) c.nextEffort = null
   else c.nextModel = null
   if (result.info) c.info = { ...c.info, ...result.info }
-  if (result.deferred) notify("Model change pending. The current turn keeps its model.")
+  if (result.deferred) notify(thenEffort
+    ? "Model change queued. Choose reasoning effort after the current turn."
+    : "Model change pending. The current turn keeps its model.")
   else if (result.message) notify(result.message)
   return !result.deferred
 }
 
 async function submit(override, confirmed = false) {
   const c = s.c
-  const raw = override ?? c.draft.trim()
-  if (!raw || c.pending || loading || c.readOnly || c.gap || s.busy || s.modal || s.page) return
+  const raw = override ?? (c.draft.trim() || (c.files.length ? filePrompt : ""))
+  if (c.pasting || dictating() || !raw || c.pending || loading || c.readOnly || c.gap || s.busy || s.modal || s.page) return
   if (!c.id && !projectArgs(c)) return openProjects()
   if (c.decisions.length && !override) throw Error("Answer the pending request first.")
   const armed = c.tasks.persistent?.status === "armed"
@@ -689,7 +778,7 @@ async function submit(override, confirmed = false) {
   s.menu = ""
   c.pending = true
   const entry = {
-    role: "user",
+    role: "user", history: false,
     text: raw + (attachments.length && !override ? "\n" + attachments.map(base).join(", ") : ""),
   }
   const visible =
@@ -700,6 +789,11 @@ async function submit(override, confirmed = false) {
     if (!valid(c)) throw Error("Return to the original conversation before submitting.")
     for (const route of [c.nextModel, c.nextEffort]) {
       if (route && !(await applyRoute(c, route))) return
+    }
+    if (c.nextYolo) {
+      c.nextYolo = false
+      await changeApproval(c, true)
+      if (!valid(c) || !autoAccept(c)) throw Error("Check auto-accept before sending.")
     }
     if (visible) c.messages.push(entry)
     render()
@@ -719,9 +813,10 @@ async function submit(override, confirmed = false) {
       )
     }
     if (!override && valid(c)) sendWave()
-    if (!override && draft === c.draft) {
-      c.draft = ""
-      c.files = []
+    if (!override) {
+      if (draft === c.draft) c.draft = ""
+      c.files = c.files.filter(path => !attachments.includes(path))
+      releaseFiles(s, attachments)
       updateDraft(c)
     }
     if (!c.title && visible) c.title = raw.slice(0, 80)
@@ -731,7 +826,9 @@ async function submit(override, confirmed = false) {
         c.tab = "dag"
         c.collapsed = false
       }
-      if (result.message) notify(result.message)
+      // The live strip owns the round count as soon as Hermes admits the goal.
+      const admittedGoal = result.submitted && /^\/(persistent|ulw-loop)\b/i.test(text)
+      if (result.message && !admittedGoal) notify(result.message)
       else if (text === "/todos" && !result.todos?.length) notify("No todos in this session.")
       else if (text === "/dag" && !result.dag) notify("No DAG recorded in this session.")
       else if (text.startsWith("/persistent status ")) modal("Background tasks", details(result.background))
@@ -740,7 +837,7 @@ async function submit(override, confirmed = false) {
       if (result.task_id) notify("Side question sent. The answer will appear in the thread.")
       else modal("Side question", details(result), { wide: true })
     } else if (!task && slash && (result.output || result.message))
-      c.messages.push({ role: "notice", text: textOf(result.output || result.message) })
+      c.messages.push({ role: "notice", history: false, text: textOf(result.output || result.message) })
     syncSessions(s.sessions)
     return true
   } catch (error) {
@@ -761,8 +858,17 @@ function updateDraft(c) {
 }
 function filesAdded(paths) {
   const c = s.c
-  if (!s.connected || s.page || c.readOnly || !paths?.length) return
-  c.files = Array.from(new Set([...c.files, ...paths]))
+  if (!paths?.length) return
+  if (!s.connected || s.page || s.modal || c.readOnly || c.pending || c.gap || s.busy) {
+    releaseFiles(s, paths)
+    return
+  }
+  const files = Array.from(new Set([...c.files, ...paths]))
+  if (files.length > 12) {
+    releaseFiles(s, paths)
+    return notify("Attach up to 12 files per message.")
+  }
+  c.files = files
   s.menu = ""
   updateDraft(c)
   render()
@@ -933,7 +1039,8 @@ async function act(element) {
   const m = s.modal
   if (
     c.pending &&
-    ["session", "new", "profile", "project", "models", "plugins", "automations", "fork"].includes(key)
+    ["session", "new", "profile", "project", "models", "plugins", "automations", "fork", "yolo",
+      "settings", "routing", "memory", "general", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
   if (key === "close") return close()
@@ -943,7 +1050,14 @@ async function act(element) {
   }
   if (s.busy || loading) return
   if (m && key !== "file") s.modal = null
-  if (!["models", "add", "project", "grouping"].includes(key)) s.menu = ""
+  if (!["models", "add", "project", "grouping", "model"].includes(key)) s.menu = ""
+  if (key === "routing" || key.startsWith("route")) {
+    if (s.offline) return
+    if (key === "routing" && !s.page) await leave()
+    return routingAction(s, key, idx, render)
+  }
+  if (key.startsWith("memory") && key !== "memory" && s.page === "memory")
+    return memoryAction(s, key, idx, { rpc, render, notify })
   switch (key) {
     case "retry":
       return discover()
@@ -989,26 +1103,29 @@ async function act(element) {
     case "toggleSnow":
       s.snow = !s.snow
       localStorage.setItem("omh.desktop.snow", s.snow ? "on" : "off")
-      return act({ dataset: { action: "settings" } })
+      return render()
     case "settings":
-      return modal(
-        "Settings",
-        btn(
-          "toggleSnow",
-          icon("spark") + 'Typing particles<span class="end pink">' + (s.snow ? "On" : "Off") + "</span>",
-          "wide soft",
-        ) +
-          caption("Connection") +
-          details({
-            profile: s.profile,
-            project: c.info.project || (c.id ? "Session" : "Not selected"),
-            workspace: c.info.cwd || "",
-            omh_version: s.env.version,
-            model: c.info.model,
-            provider: c.info.provider,
-            features: s.connection.capabilities,
-          }),
-      )
+    case "general":
+    case "memory":
+      if (!s.page) await leave()
+      s.page = key === "general" || s.offline ? "general" : "memory"
+      s.drawer = false
+      render()
+      if (s.page === "memory") await memoryAction(s, "memoryRefresh", "", { rpc, render, notify })
+      return
+    case "backToChat":
+      return backToChat()
+    case "mic":
+    case "micCancel":
+      return dictationAction(s, key, render, notify)
+    case "yolo":
+      if (c.info.approval_mode === "off")
+        return notify("Your Hermes profile already auto-accepts commands. Change the profile to require approvals.")
+      if (autoAccept(c)) return changeApproval(c, false)
+      if (c.running || c.decisions.length) return notify("Finish this turn and any pending decisions first.")
+      return confirmAction("Enable YOLO for this conversation?",
+        "Hermes will automatically accept command approvals in this conversation, including commands that change files. This can persist when you resume it. Other conversations keep their own settings.",
+        "Enable YOLO", () => changeApproval(c, true))
     case "grouping":
       if (s.menu === "grouping") return close()
       s.menu = "grouping"
@@ -1159,31 +1276,22 @@ async function act(element) {
     case "refreshModels":
       return models(true)
     case "model": {
-      const t = s.models[idx]
-      if (t.unavailable) {
-        s.menu = "models"
-        return notify("This model is currently unavailable.")
-      }
-      return switchModel({ model: t.model, provider: t.provider })
+      const model = s.models?.[idx]
+      if (!model || model.unavailable) return notify("This model is currently unavailable.")
+      s.modelPick = model
+      render()
+      $('.levelChoices [aria-pressed="true"]:not(:disabled),.levelChoices button:not(:disabled)')?.focus({ preventScroll: true })
+      return
     }
-    case "effort":
-      return modal(
-        "Reasoning effort",
-        (c.info.reasoning_options || s.connection.reasoning_options || ["none", "low", "medium", "high"])
-          .filter((t) => typeof t === "string")
-          .map((effort, i) =>
-            item(
-              "effortChoice:" + i,
-              "spark",
-              effort,
-              "",
-              effort === c.info.reasoning_effort ? icon("tick", "pink") : "",
-            ),
-          )
-          .join(""),
-      )
-    case "effortChoice":
-      return switchModel({ effort: element.querySelector("span").textContent })
+    case "useModel":
+    case "effortChoice": {
+      const model = pickedModel(s)
+      const effort = key === "effortChoice" ? levels(s)[idx] : ""
+      if (model && (model.model !== c.info.model || model.provider !== c.info.provider))
+        return switchModel({ model: model.model, provider: model.provider }, false, effort)
+      if (effort) return switchModel({ effort })
+      return close()
+    }
     case "usage": {
       await ensure(c)
       const usage = await call(c, "session.usage")
@@ -1233,10 +1341,12 @@ async function act(element) {
       close()
       const paths = await pick(false)
       if (valid(c)) filesAdded(paths)
+      else releaseFiles(s, paths)
       return
     }
     case "remove":
-      c.files.splice(idx, 1)
+      if (c.pending) return
+      releaseFiles(s, c.files.splice(idx, 1))
       updateDraft(c)
       break
     case "send":
@@ -1254,12 +1364,23 @@ async function act(element) {
     case "dag":
       c.tab = key
       break
+    case "expandDag":
+      modal("DAG", "", { inspectDag: true })
+      $(".dagInspector .inspected")?.scrollIntoView({ block: "nearest", inline: "nearest" })
+      return
     case "node": {
-      const node = c.tasks.dag.nodes[idx]
-      return modal(node.title || node.id, details(node))
+      const node = c.tasks.dag?.nodes?.[idx]
+      if (!node) return render()
+      if (m?.inspectDag) {
+        s.modal = { ...m, nodeId: node.id }
+        render()
+        $(".dagInfo").scrollTop = 0
+        return
+      }
+      return modal(node.title || node.id, nodeDetails(node))
     }
     case "persistentInfo":
-      return modal("Persistent", details(c.tasks.persistent))
+      return modal("Persistent", persistentDetails(c.tasks.persistent))
     case "pause":
     case "resume":
     case "stopPersistent":
@@ -1299,6 +1420,7 @@ app.addEventListener("input", (e) => {
     s.c.draft = e.target.value
     snowSpark(e.target)
     updateDraft(s.c)
+    if (s.menu === "projects") { s.menu = ""; return render() }
     fit()
     s.menu = /^\/[^\s]*$/.test(s.c.draft) ? "slash" : ""
     $("#popup").innerHTML = menu(s)
@@ -1309,20 +1431,44 @@ app.addEventListener("input", (e) => {
     if (s.modal?.files) searchWorkspace(e.target.value)
   }
 })
+app.addEventListener("paste", (e) => {
+  if (e.target.id !== "draft" || !e.clipboardData?.files.length) return
+  e.preventDefault()
+  const files = Array.from(e.clipboardData.files)
+  if (files.some(file => !/^image\/(png|jpeg|gif|webp)$/.test(file.type)))
+    return notify("Use + or drag files into the conversation to attach documents.")
+  const c = s.c
+  if (c.readOnly || c.pending || c.pasting || s.page || s.modal) return
+  if (c.files.length + files.length > 12) return notify("Attach up to 12 files per message.")
+  c.pasting = true
+  action(async () => {
+    try {
+      const paths = await pastedImages(s, files)
+      if (valid(c)) filesAdded(paths)
+      else releaseFiles(s, paths)
+    } finally {
+      c.pasting = false
+      if (valid(c)) render()
+    }
+  })
+})
 app.addEventListener("compositionstart", () => {
   composing = true
+  if (dictating()) action(() => dictationAction(s, "micCancel", render, notify))
 })
 app.addEventListener("compositionend", () => {
   composing = false
   // A cancellation or a new question can arrive while the IME owns the field.
-  if ($(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) render()
+  if ($(".micLive") || $(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) render()
 })
 document.addEventListener("keydown", (e) => {
   if (e.isComposing || composing || e.keyCode === 229) return
   const key = e.key.toLowerCase()
   const command = e.metaKey || e.ctrlKey
   if (key === "escape") {
+    if (dictating()) return action(() => dictationAction(s, "micCancel", render, notify))
     if (s.modal || s.menu) close()
+    else if (s.page) action(backToChat)
     else if (s.drawer) {
       s.drawer = false
       render()
@@ -1330,10 +1476,11 @@ document.addEventListener("keydown", (e) => {
     return
   }
   if (!s.connected || s.busy) return
-  if (s.menu === "grouping" && e.target instanceof HTMLButtonElement && e.target.closest(".groupOptions")) {
-    const options = Array.from(document.querySelectorAll(".groupOptions button")).filter(
+  const popup = { grouping: ".groupOptions", models: ".modelPicker", projects: ".projectPop" }[s.menu]
+  if (popup && e.target instanceof HTMLButtonElement && e.target.closest(popup)) {
+    const options = Array.from(document.querySelectorAll(popup + " button")).filter(
       (el) => el instanceof HTMLButtonElement,
-    )
+    ).filter(el => !el.disabled && !el.hidden)
     const index = options.indexOf(e.target)
     if (key === "arrowdown" || key === "arrowup") {
       e.preventDefault()

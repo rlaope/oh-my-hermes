@@ -1,0 +1,93 @@
+import { btn, esc, icon, mini } from "./art.js"
+import { details, mark } from "./render.js"
+import { memoryPage } from "./memory.js"
+
+export const levelName = (level) =>
+  ({ none: "Off", xhigh: "Extra high" })[level] ||
+  (level ? level.charAt(0).toUpperCase() + level.slice(1) : "Default")
+
+export function pickedModel(s) {
+  const { model, provider } = s.c.info
+  return s.modelPick || s.models?.find(m => m.model === model && (!provider || m.provider === provider))
+}
+
+export function levels(s) {
+  const supported = s.c.info.reasoning_options || s.connection?.reasoning_options || ["none", "low", "medium", "high"]
+  const ladder = pickedModel(s)?.efforts
+  return supported.filter((v) => typeof v === "string" && /^[a-z]+$/.test(v) &&
+    (!Array.isArray(ladder) || ladder.includes(v)))
+}
+
+function reasoning(c) {
+  const requested = c.nextEffort?.effort || c.info.reasoning_effort
+  const active = c.nextEffort ? "" : c.info.reasoning_effort_wire
+  const label = levelName(active || requested)
+  const changed = requested && active && requested !== active
+  return { label, requested, changed, hint: changed
+    ? levelName(requested) + " requested · " + label + " on this route"
+    : "Reasoning effort · " + label }
+}
+
+export function modelButton(c) {
+  const { label, hint } = reasoning(c)
+  const name = c.info.model || "Choose model"
+  return btn("models", mark(name, c.info.provider) + '<span class="clip">' + esc(name) +
+    '</span><span class="inlineEffort">' + esc(label) + '</span>' + mini(),
+    "model", name + " · " + hint, !!c.pending)
+}
+
+export function modelEffort(s) {
+  const { requested, changed, hint } = reasoning(s.c)
+  const options = levels(s)
+  const model = pickedModel(s)
+  const isNew = model && (model.model !== s.c.info.model || model.provider !== s.c.info.provider)
+  const keep = !requested || options.includes(requested)
+  const selected = model?.name || model?.model || s.c.info.model || ""
+  const locked = s.c.running && isNew
+  return '<section class="effortPane"><div class="row"><span class="clip space">' +
+    esc(selected) + '</span>' +
+    (isNew && (keep || locked) ? btn("useModel", locked ? "Queue model" : "Use model", "useModel") : "") +
+    '</div><div class="effortLegend row">' + icon("spark") + 'Reasoning effort' +
+    (locked ? '<span class="end">Available after this turn</span>' : "") +
+    '</div><div class="levelChoices" role="group" aria-label="Reasoning effort">' +
+    options.map((v, i) => '<button type="button" data-action="effortChoice:' + i +
+      '" aria-pressed="' + (v === requested) + '"' + (locked ? " disabled" : "") +
+      ' title="' + esc("Use " + selected + " · " + levelName(v)) + '">' + esc(levelName(v)) + "</button>").join("") +
+    '</div>' + (changed && !isNew ? '<p class="effortHint">' + esc(hint) + '</p>' :
+      !keep && !locked ? '<p class="effortHint">Choose an available level to switch.</p>' : "") + "</section>"
+}
+
+export function autoAccept(c) {
+  return c.nextYolo === true || c.info.yolo === true || c.info.approval_mode === "off"
+}
+
+export function approvalControl(c) {
+  const on = autoAccept(c)
+  const inherited = c.info.approval_mode === "off"
+  const hint = inherited ? "Auto-accept is on in the Hermes profile" : on
+    ? "Disable YOLO for this conversation" : "Enable YOLO · automatically accept command approvals"
+  return btn("yolo", icon("shield") + '<span>' + (on ? "YOLO" : c.info.approval_mode === "smart" ? "Smart" : "Ask") + "</span>",
+    "approvalChoice" + (on ? " enabled" : ""), hint, !!c.pending)
+}
+
+export function settingsPage(s) {
+  const c = s.c
+  const memory = s.page === "memory"
+  const tab = (key, symbol, name) => btn(key, icon(symbol) + name,
+    "settingsTab" + (key === s.page ? " selected" : ""))
+  return '<div class="preferences">' +
+    '<div class="settingsTabs row">' +
+    (!s.offline ? tab("memory", "memory", "Memory") : "") +
+    tab("general", "switch", "General") +
+    (!s.offline ? tab("routing", "route", "Model routing") : "") + "</div>" +
+    (memory ? '<div class="memoryPane scroll">' + memoryPage(s) + "</div>" :
+      '<div class="generalPane scroll"><h2>General</h2>' +
+      '<h3>Appearance</h3>' +
+      btn("toggleSnow", icon("spark") + 'Typing particles<span class="end">' +
+        (s.snow ? "On" : "Off") + '</span><i class="settingSwitch' + (s.snow ? " active" : "") + '"></i>', "wide preferenceAction") +
+      '<h3>Connection</h3>' +
+      details({ profile: s.profile, project: c.info.project || (c.id ? "Session" : "Not selected"),
+        workspace: c.info.cwd || "", omh_version: s.env.version, model: c.info.model,
+        provider: c.info.provider, features: s.connection.capabilities }) +
+      "</div>") + "</div>"
+}

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 from dataclasses import asdict
 import json
-from pathlib import Path
 
+from attachments import IMAGES, file_reference, preflight
 from omh.tui import gateway_contract as contract
 from omh.tui.gateway import GatewayClient, GatewayCallError, GatewayUnavailable
 from omh.tui.model_picker import model_rows, provider_entries
@@ -21,6 +22,7 @@ EXTRA = {
     "session.stats": {"session_id"}, "plugins.list": set(), "plugins.manage": {"action"},
     "cron.manage": {"action", "include_disabled", "name", "schedule", "prompt"},
     "prompt.btw": {"session_id", "text"},
+    "file.attach": {"session_id", "path"},
 }
 
 
@@ -244,17 +246,30 @@ def response(card, answer):
 
 
 def send(call, sid, prompt, queued, paths):
-    if not isinstance(paths, list) or len(paths) > 12:
-        raise ValueError("Attach up to twelve images.")
+    body = text(prompt)
+    files = preflight(paths)
+    refs = []
     staged = []
     try:
-        for value in paths:
-            path = Path(text(value, 4096))
-            if not path.is_absolute() or not path.is_file() or path.is_symlink():
-                raise ValueError("Select an image file on this computer.")
-            result = call("image.attach", {"session_id": sid, "path": str(path)})
-            staged.append(text(result.get("path"), 4096))
-        params = {"session_id": sid, "text": text(prompt)}
+        for path in files:
+            args = {"session_id": sid, "path": str(path)}
+            if path.suffix.lower() in IMAGES:
+                # Direct stdio keeps a path until turn execution. Transfer pasted PNGs
+                # as bytes so that releasing the native clipboard file is always safe.
+                if path.parent.name.startswith("omh-desktop-") and path.name.startswith("Pasted-"):
+                    result = call("image.attach_bytes", {
+                        "session_id": sid, "filename": path.name,
+                        "content_base64": base64.b64encode(path.read_bytes()).decode("ascii"),
+                    })
+                else:
+                    result = call("image.attach", args)
+                staged.append(text(result.get("path"), 4096))
+            else:
+                try:
+                    refs.append(file_reference(call("file.attach", args)))
+                except GatewayCallError:
+                    raise ValueError("Hermes could not stage this file. Check its permissions and gateway version.") from None
+        params = {"session_id": sid, "text": text("\n".join([body, *refs]))}
         if queued:
             params["queued"] = True
         return call("prompt.submit", params)

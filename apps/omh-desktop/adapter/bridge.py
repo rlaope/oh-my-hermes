@@ -19,11 +19,13 @@ from environment import Environment, files, preview, project_directory, project_
 from offline import LocalHistory, stored_folders  # noqa: E402
 import protocol as rpc  # noqa: E402
 from tasks import Tasks  # noqa: E402
+from routing import routing  # noqa: E402
+from memory import memory_request  # noqa: E402
 
-INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode title cwd usage running "
+INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yolo title cwd usage running "
         "stored_session_id profile_name goal plan_mode version pending execution_generation revision")
 READS = rpc.SESSION_READS | {
-    "session.list", "model.options", "commands.catalog", "cron.list", "plugins.list",
+    "session.list", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list",
     "session.history", "session.transcript", "workspace.files", "workspace.preview", "subagent.tail",
 }
 WORKFLOWS = {"/dag", "/dag-ulw", "/agents", "/ulw-work", "/persistent", "/ulw-loop", "/todos"}
@@ -106,6 +108,20 @@ class Connection:
         return {**cached, "history": rpc.history(result), "tasks": tasks}
 
     def read(self, method, p):
+        if method == "session.defaults":
+            # Expose only the two control values, never a whole provider config.
+            defaults = {}
+            for key, field, allowed in (
+                ("reasoning", "reasoning_effort", contract.REASONING_LEVELS),
+                ("approval_mode", "approval_mode", ("manual", "smart", "off")),
+            ):
+                try:
+                    value = self.call("config.get", {"key": key}).get("value")
+                except (GatewayCallError, GatewayTimeout, ValueError):
+                    continue
+                if value in allowed:
+                    defaults[field] = value
+            return defaults
         if method == "session.list":
             result = rpc.session_list(self.call, self.details["profile"], p.get("page"))
             missing = [row["id"] for row in result["sessions"] if not row.get("cwd")
@@ -141,7 +157,15 @@ class Connection:
             return preview(root, rpc.text(p.get("path"), 4096))
         if method == "model.options":
             sid = self._live(p) if p.get("session_id") else ""
+            from omh.coding.model_contracts import contract_effort_option
+
             result = rpc.models(self.call, sid, p.get("refresh") is True)
+            # A model-specific ladder is narrower than the gateway vocabulary.
+            # Leave unknown, local and newly advertised names to Hermes.
+            for row in result["models"]:
+                ladder = contract_effort_option(row["model"])
+                if ladder:
+                    row["efforts"] = [v for v in ladder["efforts"] if v in contract.REASONING_LEVELS]
             self.routes[sid] = {(r["model"], r["provider"]) for r in result["models"] if not r.get("unavailable")}
             return result
         sid = self._live(p)
@@ -184,6 +208,27 @@ class Connection:
             return self.call(method, params)
         raise ValueError("Unsupported desktop query.")
 
+    def _accept(self, sid, p):
+        enabled = p.get("enabled")
+        if type(enabled) is not bool or set(p) - {"enabled", "confirmed", "session_id"}:
+            raise ValueError("Choose a session approval mode.")
+        if enabled:
+            if p.get("confirmed") is not True:
+                raise ValueError("Confirm auto-accept for this conversation.")
+            if self.sessions[sid]["info"].get("running") or any(
+                item["session_id"] == sid for item in self.pending.values()
+            ):
+                raise ValueError("Finish the current turn and any pending decisions first.")
+            if self.call("approval.pending", {"session_id": sid}).get("approvals") != []:
+                raise ValueError("Check pending approvals in this conversation first.")
+        result = self.call("config.set", {"session_id": sid, "key": "yolo", "value": "on" if enabled else "off"})
+        if result.get("scope") != "session" or result.get("value") != ("1" if enabled else "0"):
+            raise ValueError("Hermes did not confirm the session approval mode. Check it before sending.")
+        # A global default can keep approvals off after the session override clears.
+        self._info(sid, {"yolo": enabled})
+        info = self.read("session.info", {"session_id": sid})
+        return {"info": self._info(sid, info)}
+
     def _configure(self, sid, method, p):
         if method == "model.reasoning":
             value = p.get("effort")
@@ -195,7 +240,7 @@ class Connection:
             level = result.get("reasoning_effort") or result.get("value")
             if level not in contract.REASONING_LEVELS:
                 raise ValueError("Hermes did not confirm the reasoning level.")
-            return {"info": self._info(sid, {"reasoning_effort": level})}
+            return {"info": self._info(sid, {"reasoning_effort": level, "reasoning_effort_wire": ""})}
         route = (rpc.text(p.get("model"), 1024), rpc.text(p.get("provider"), 256))
         value = contract.model_switch_value(*route, session=True)
         if not value or route not in self.routes.get(sid, self.routes.get("", set())):
@@ -240,6 +285,11 @@ class Connection:
             return self.read(method, p)
         if method in ("session.create", "session.resume"):
             return self._open(method, p)
+        if method in ("routing.get", "routing.set"):
+            return routing(self.env, method, p)
+        if method in ("memory.get", "memory.set"):
+            session = self.sessions[self._live(p)]["info"] if p.get("session_id") else {}
+            return memory_request(self.env, method, p, session)
         if method == "cron.manage":
             action = p.get("action")
             if action in ("pause", "resume") and p.get("name") in self.jobs:
@@ -255,6 +305,8 @@ class Connection:
             return rpc.pick(result, "success job_id name")
         sid = self._live(p)
         params = {"session_id": sid}
+        if method == "session.yolo":
+            return self._accept(sid, p)
         if method in ("model.switch", "model.reasoning"):
             return self._configure(sid, method, p)
         if method == "decision":

@@ -12,6 +12,7 @@ test("a project choice is required for every new chat, including after selecting
   const app = { addEventListener, innerHTML: "" }
   const popup = {}
   const calls = []
+  const released = []
   const paramsFor = (method) => calls.filter((r) => r.method === method).map((r) => r.params)
   const profile = { name: "default", configured: true, omh: true }
   const model = { model: "selected", provider: "local" }
@@ -22,8 +23,13 @@ test("a project choice is required for every new chat, including after selecting
     core: {
       async invoke(name, args) {
         if (name === "select_paths") {
-          assert.equal(args.folder, true)
+          if (!args.folder) return ["/work/chart.png", "/work/brief.pdf"]
           return picks.shift()
+        }
+        if (name === "release_selection") return released.push(...args.paths)
+        if (name === "paste_png") {
+          assert.ok(args instanceof Uint8Array)
+          return "/tmp/Pasted-1.png"
         }
         const { id, method, params } = args.request
         calls.push(args.request)
@@ -33,6 +39,9 @@ test("a project choice is required for every new chat, including after selecting
           "session.list": { sessions },
           "model.options": { models: [model] },
           "model.switch": { info: model },
+          "session.defaults": { reasoning_effort: "medium" },
+          "model.reasoning": { info: { reasoning_effort: params.effort } },
+          "session.yolo": { info: { yolo: params.enabled } },
         }
         if (method === "session.create") {
           const session_id = "s" + (sessions.length + 1)
@@ -82,8 +91,17 @@ test("a project choice is required for every new chat, including after selecting
   await click("refresh")
   assert.equal(paramsFor("session.list").length, 2)
   assert.doesNotMatch(app.innerHTML, /groupBy:status/)
+  assert.ok(app.innerHTML.indexOf('data-action="project"') < app.innerHTML.indexOf('id="draft"'))
+  assert.match(app.innerHTML, /data-action="mic"/)
+  assert.match(app.innerHTML, /Reasoning effort · Medium/)
+  assert.doesNotMatch(app.innerHTML, /data-action="effort"/)
   await click("models")
+  assert.match(app.innerHTML, /Model &amp; reasoning/)
   await click("model:0")
+  assert.match(app.innerHTML, /Use model/)
+  assert.deepEqual(paramsFor("model.switch"), [])
+  await click("effortChoice:3")
+  assert.match(app.innerHTML, /selected · Reasoning effort · High/)
   type("keep this draft")
   await enter()
   assert.deepEqual(paramsFor("session.create"), [])
@@ -91,8 +109,26 @@ test("a project choice is required for every new chat, including after selecting
   assert.deepEqual(paramsFor("model.switch"), [])
   await click("noProject")
   assert.match(app.innerHTML, /keep this draft/)
+  await click("yolo")
+  await click("close")
+  assert.doesNotMatch(app.innerHTML, /Disable YOLO/)
+  await click("yolo")
+  await click("confirm")
+  assert.match(app.innerHTML, /Disable YOLO/)
+  assert.deepEqual(paramsFor("session.yolo"), [])
   assert.deepEqual(paramsFor("session.create"), [])
   await enter()
+  assert.equal(paramsFor("model.reasoning")[0].effort, "high")
+  assert.deepEqual(paramsFor("session.yolo"), [{ enabled: true, confirmed: true, session_id: "s1" }])
+  assert.ok(calls.findIndex((r) => r.method === "session.yolo") < calls.findIndex((r) => r.method === "prompt.submit"))
+  await click("yolo")
+  assert.equal(paramsFor("session.yolo")[1].enabled, false)
+  await click("settings")
+  assert.match(app.innerHTML, /data-action="memory"/)
+  await click("general")
+  assert.match(app.innerHTML, /Typing particles/)
+  await click("backToChat")
+  assert.match(app.innerHTML, /keep this draft/)
   assert.deepEqual(paramsFor("session.create"), [{ project: "none" }])
   assert.equal(paramsFor("model.switch")[0].model, model.model)
   assert.deepEqual(paramsFor("prompt.submit"), [
@@ -134,4 +170,25 @@ test("a project choice is required for every new chat, including after selecting
   assert.deepEqual(paramsFor("tasks.command"), [])
   assert.equal(paramsFor("session.create").length, 3)
   assert.equal(paramsFor("connect").length, 1)
+  await click("noProject")
+  type("")
+  await click("add")
+  await click("attach")
+  assert.match(app.innerHTML, /chart.png/)
+  assert.match(app.innerHTML, /brief.pdf/)
+  handlers["tauri://drag-drop"]({ payload: { paths: ["/work/chart.png", "/work/readme.md"] } })
+  await click("remove:0")
+  assert.deepEqual(released, ["/work/chart.png"])
+  handlers.paste({ target: draft, preventDefault() {}, clipboardData: {
+    files: [new Blob(["clipboard bytes"], { type: "image/png" })],
+  } })
+  await settle()
+  assert.match(app.innerHTML, /Pasted-1.png/)
+  assert.match(app.innerHTML, /Please review the attached files/)
+  await enter()
+  assert.deepEqual(paramsFor("prompt.submit").at(-1), {
+    session_id: "s4", text: "Please review the attached files.",
+    attachments: ["/work/brief.pdf", "/work/readme.md", "/tmp/Pasted-1.png"],
+  })
+  assert.deepEqual(released, ["/work/chart.png", "/work/brief.pdf", "/work/readme.md", "/tmp/Pasted-1.png"])
 })

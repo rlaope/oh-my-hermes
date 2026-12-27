@@ -567,35 +567,11 @@ button small.modeltype {
   font-size: 12px;
 }
 
-/* Project selection stays next to Send until the first turn binds the conversation. */
-.tools .projectChoice {
-  flex: 0 1 auto;
-  max-width: 39%;
-  gap: 6px;
-  padding-inline: 9px;
-  border-radius: 9px;
-}
-.tools .projectChoice.required {
-  color: #f2bcdd;
-  background: #ef9ed710;
-}
-.tools .projectChoice:hover,
-.tools .projectChoice:focus-visible {
-  color: var(--ink);
-  background: #ffffff12;
-}
 .tools .send:disabled {
   background: #363842;
   color: #9294a2;
   opacity: 1;
   filter: none;
-}
-.home .projectPop,
-.projectPop {
-  left: auto;
-  right: 54px;
-  width: min(344px, calc(100% - 62px));
-  border-radius: 12px;
 }
 .projects .listitem {
   border: 0;

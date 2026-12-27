@@ -76,6 +76,10 @@ class Model(BaseHTTPRequestHandler):
         last_user = next((str(m["content"]) for m in reversed(messages) if m["role"] == "user"), "")
         tools = req.get("tools") or []
         self.server.calls.append(req["model"])
+        if "desktop-document-body-2890" in last_user:
+            self.server.document_seen = True
+        if "image_url" in last_user and "data:image/" in last_user:
+            self.server.image_seen = True
         message = {"role": "assistant", "content": "Desktop test acknowledged."}
         finish = "stop"
         has_tool = messages[-1]["role"] == "tool"
@@ -164,6 +168,7 @@ def isolated(source: Path):
         server.calls = []
         server.scopes = []
         server.interviews = []
+        server.document_seen = server.image_seen = False
         server.continue_loop = False
         config = {
             "model": {"provider": PROVIDER, "default": MODELS[0]},

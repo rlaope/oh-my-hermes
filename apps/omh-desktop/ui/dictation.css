@@ -1,0 +1,38 @@
+.tools .mic,
+.tools .micLive button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  border-radius: 50%;
+}
+
+.micLive {
+  flex: none;
+  gap: 2px;
+  padding: 1px 2px 1px 10px;
+  border: 1px solid #60374f;
+  border-radius: 17px;
+  color: var(--pink);
+  background: #311e2b;
+  font-size: 12px;
+}
+
+.micLive [role="status"] {
+  margin-right: 3px;
+  white-space: nowrap;
+}
+
+.tools .micLive .micStop {
+  color: var(--pink);
+}
+
+.micStop .i {
+  fill: currentColor;
+}
+
+.mic:hover,
+.tools .micLive button:hover {
+  color: var(--ink);
+  background: #ffffff13;
+}
