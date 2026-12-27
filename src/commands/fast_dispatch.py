@@ -592,6 +592,7 @@ def build_fast_parser(registrar) -> argparse.ArgumentParser:
 def run_command(args: argparse.Namespace, raw_argv: list[str]) -> int:
     """Run a parsed subcommand: the tail `omh.commands.main.main` and the fast path share."""
     from ..core.errors import OmhError
+    from ..local_store import FileLockTimeout
     from ..plugin_bundle.omh.runtime_paths import RuntimeBindingError
     from .bare_launch import _TUI_PASSTHROUGH_OPTIONS
     from .common import set_json_output_pretty
@@ -624,6 +625,9 @@ def run_command(args: argparse.Namespace, raw_argv: list[str]) -> int:
         if not (said := _broken(exc)):
             raise
         print(said, file=sys.stderr)
+        return 2
+    except FileLockTimeout as exc:
+        print(f"omh: {exc}; another OMH command is writing it, run this one again", file=sys.stderr)
         return 2
 
 

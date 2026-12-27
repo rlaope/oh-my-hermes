@@ -153,6 +153,7 @@ def write_setup_profile(
     default_executor: str | None = None,
     operating_model: str | None = None,
     memory_mode: str | None = None,
+    disabled_families: list[str] | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Write the profile and return the fields setup knows.
@@ -183,7 +184,10 @@ def write_setup_profile(
             written_at = existing.get("updated_at")
             if isinstance(written_at, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|\+00:00)", written_at) and {**stored, "updated_at": written_at} == existing:
                 profile["updated_at"] = written_at
-                return None
+                if disabled_families is None:
+                    return None
+        if disabled_families is not None:
+            stored["capability_policy"] = profile["capability_policy"] = build_capability_policy(disabled_families)
         return stored
 
     if dry_run:

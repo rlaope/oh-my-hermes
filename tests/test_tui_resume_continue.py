@@ -26,6 +26,7 @@ from test_capability_toggles import save_while_another_saves
 from test_dag_open_run_nudge import stored
 from test_dag_tool import node
 from test_tui_app import FakePoller, ScriptedTerminal
+from test_tui_choice_ui import drawn
 from test_tui_gateway_recovery import HERMES_STOPPED, sent, streaming, wait_out
 from test_tui_modes import SID, RecordingClient, answer, make_app, notices, type_text
 from omh.plugin_bundle.omh.dag_open_run_nudge import RESUMABLE_REASONS, waiting_run
@@ -319,6 +320,25 @@ class TurnEndRecordTests(Home):
                 app._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
                 self.assertEqual(read_turn_end(self.home, STORED), TURN_DONE)
                 self.assertEqual([path.name for path in turn_ends_path(self.home).parent.glob("*stopped*")], [])
+
+    def test_a_stop_is_sent_before_it_is_kept_and_one_that_cannot_be_kept_is_said(self) -> None:
+        """Mutation: keep the stop before the request goes out, or drop the answer of `record_turn_end`."""
+        for typed in ("", "/stop"):
+            with self.subTest(typed=typed):
+                app, client, _now = self.app()
+                streaming(app, ours=True)
+                type_text(app, typed)
+                asked = len(client.calls)
+                sent_first = []
+
+                def refused(_home, _session, end, _at):
+                    sent_first.append((end, len(client.calls) > asked))
+                    return False
+
+                with mock.patch("omh.tui.app.record_turn_end", refused):
+                    app._on_input(Key(ENTER if typed else ESCAPE))
+                self.assertEqual(sent_first, [(TURN_STOPPED, True)])
+                self.assertIn("The stop could not be saved", " ".join(drawn(app)))
 
     def test_a_prompt_sent_during_a_turn_is_no_stop_whatever_the_busy_mode(self) -> None:
         app, _client, _now = self.app()

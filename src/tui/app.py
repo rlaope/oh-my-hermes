@@ -932,6 +932,7 @@ AUTO_CONTINUE_UNSENT = "it did not go out"
 # says why, and after AUTO_CONTINUE_SECONDS, in which Esc cancels, the same `continue` goes (`_offer_resume_continue`).
 RESUME_CONTINUE_NOTICE = "Resuming: {why}; sending `continue` in {seconds} s · Esc cancels"
 RESUME_NOT_SENT_NOTICE = "Reopened for the update: {why}. Nothing was sent; send `continue` to go on."
+STOP_NOT_KEPT_NOTICE = "The stop could not be saved: after a restart this session may go on by itself"
 RESUME_WHY_INTERRUPTED = "Hermes interrupted its last turn"
 RESUME_WHY_RUN = {  # `dag_open_run_nudge.RESUMABLE_REASONS`; {count} nodes of run {run}
     "returned": "DAG run {run} has {count} {nodes} back to settle",
@@ -8722,8 +8723,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.command_cut_in = False  # a stop asked again: the queue waits for the person, the cut-in command with it
         if self.sid:
             self.interrupting = True
-            self._note_turn(TURN_STOPPED)
             self._request("session.interrupt", {"session_id": self.sid}, lambda result: None, self._on_interrupt_refused)
+            self._note_turn(TURN_STOPPED)
 
     def _stop_turn(self) -> None:
         """The person's stop key (Esc, Ctrl+C, the leader's `c`): `_interrupt`, and, the first time it asks Hermes,
@@ -9849,8 +9850,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _note_turn(self, end: str) -> None:
         """Keep how the live session's last turn ended under the OMH home (`turn_ends`), for a later resume."""
         home = self._omh_home()
-        if home is not None and self.stored_id:
-            record_turn_end(home, self.stored_id, end, self.wall_clock())
+        if home is not None and self.stored_id and not record_turn_end(home, self.stored_id, end, self.wall_clock()) \
+                and end == TURN_STOPPED:
+            self.transcript.add_notice(STOP_NOT_KEPT_NOTICE, NOTICE_WARN)
 
     def _resume_evidence(self, result: Mapping[str, Any]) -> str:
         """Why the session a resume just opened has work to go on with, as the resuming row says it; "" for none.
@@ -10661,10 +10663,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             if held and self.shared_gateway:  # the stdio entry refuses a turn-back as busy instead
                 self.transcript.add_notice(COMPRESSION_HELD_NOTICE.format(name=invocation.name))
             echo = self.transcript.command
-            if lowered == "stop" and self._busy():
+            stopping = lowered == "stop" and self._busy()
+            if stopping:
                 self.stop_asked = True  # the turn it interrupts ends `interrupted`: the person's stop
                 self.command_cut_in = False  # the queue waits for the person, a cut-in command with it
-                self._note_turn(TURN_STOPPED)
             sid = self.sid
             session_gen = self._session_generation
             wire = f"{invocation.workflow} {invocation.arg}" if invocation.workflow else invocation.text
@@ -10677,6 +10679,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 seconds=COMPRESS_ANSWER_SECONDS if compressing else None,
                 compressing=compressing and not preview,
             )
+            if stopping:
+                self._note_turn(TURN_STOPPED)
 
     def _compression_left(self) -> float | None:
         """The seconds left on the latest `/compress` this TUI sent and still waits on; None when none is out.

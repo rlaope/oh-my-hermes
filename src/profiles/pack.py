@@ -43,7 +43,6 @@ from ..capabilities.toggles import (
     normalize_family_id,
     read_capability_policy,
     toggleable_family_ids,
-    write_capability_policy,
 )
 from ..coding.executors import CODING_EXECUTOR_TARGETS, canonical_executor_profile
 from ..local_store import read_json_object_result, utc_now
@@ -417,8 +416,8 @@ def apply_setup_profile_pack(
             default_executor=executor or None,
             operating_model=operating_model or None,
             memory_mode=memory_mode or None,
+            disabled_families=list(disabled),
         )
-        write_capability_policy(paths, list(disabled))
         profile_after = read_setup_profile(paths)
 
     fields.append(

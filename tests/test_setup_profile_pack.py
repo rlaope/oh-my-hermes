@@ -14,6 +14,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
@@ -38,6 +39,7 @@ from omh.profiles.pack import (
 )
 from omh.profiles.setup import read_setup_profile, write_setup_profile
 from omh.runtime.artifacts import update_state
+from omh.system import local_store
 
 
 # A platform-token shape, written out: `_PLATFORM_SECRET_PREFIX` in
@@ -589,6 +591,39 @@ class SetupProfilePackCliTests(_PackFixture):
         self.assertFalse(dry["applied"])
         self.assertTrue(applied["applied"])
         self.assertEqual(applied["profile_after"]["default_executor"], "codex")
+
+    def _apply_with_locks(self, root: Path, acquire):
+        """Apply a configured pack to a fresh machine whose locks are taken by `acquire`."""
+        pack = root / "pack.json"
+        write_setup_profile_pack(self._configured_source(root / "source"), pack)
+        target = self._paths(root / "target")
+        with mock.patch.object(local_store, "_acquire_os_file_lock", acquire):
+            said = run_cli(["--omh-home", str(target.omh_home), "--hermes-home", str(target.hermes_home),
+                            "setup-profile", "apply", "--from", str(pack), "--apply"])
+        return target, said
+
+    def test_a_profile_taken_after_the_first_save_does_not_leave_half_a_pack(self) -> None:
+        """Mutation: save the pack's families in a second write."""
+        real, taken = local_store._acquire_os_file_lock, []
+
+        def once(*args, **kwargs):
+            taken.append(args)
+            if len(taken) > 1:
+                raise local_store.FileLockTimeout("held")
+            return real(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target, (status, _out, err) = self._apply_with_locks(Path(tmp), once)
+            self.assertEqual((status, err), (0, ""))
+            self.assertEqual(read_setup_profile(target)["default_executor"], "codex")
+            self.assertEqual(read_capability_policy(target)["disabled_families"], ["retain_knowledge"])
+
+    def test_a_busy_profile_is_a_plain_error_and_nothing_is_applied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target, (status, _out, err) = self._apply_with_locks(
+                Path(tmp), mock.Mock(side_effect=local_store.FileLockTimeout("held")))
+            self.assertEqual((status, err), (2, "omh: held; another OMH command is writing it, run this one again\n"))
+            self.assertFalse(target.setup_profile_path.exists())
 
     def test_apply_refuses_a_newer_pack_at_the_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
