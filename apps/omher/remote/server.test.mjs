@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeFakeBundle, runInstaller, installArgs } from "./installerFixture.mjs";
 import { PHONE_OPS } from "./relay.mjs";
-import { NOT_YET_OPS, REFUSED_OPS } from "./refused.fixture.mjs";
+import { REFUSED_OPS } from "./refused.fixture.mjs";
 import { startServer } from "./server.mjs";
 
 const PHONE = "p".repeat(32);
@@ -48,7 +48,7 @@ async function fakeBridge() {
   const seen = [];
   const server = http.createServer();
   server.on("upgrade", (req, sock) => {
-    seen.push({ url: req.url, origin: req.headers.origin, cookie: req.headers.cookie, client: req.headers["x-omher-client"],
+    seen.push({ url: req.url, origin: req.headers.origin, cookie: req.headers.cookie, client: req.headers["x-omher-client"], push: req.headers["x-omher-push"],
       ext: req.headers["sec-websocket-extensions"], authorization: req.headers.authorization,
       proxy: req.headers["proxy-authorization"], custom: req.headers["x-test-private"] });
     if (new URL(req.url, "http://b").searchParams.get("token") !== BRIDGE_TOKEN) { sock.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
@@ -391,11 +391,11 @@ describe("server hardening regressions", () => {
     const bridge = await fakeBridge();
     const s = await serve({ bridgeOf: async () => bridge.url });
     const privateHeaders = { Authorization: "synthetic", "Proxy-Authorization": "synthetic", "X-Test-Private": "synthetic", "Sec-WebSocket-Extensions": "permessage-deflate" };
-    const b = await ws(`${s.ws}/bridge?token=${PHONE}`, { Origin: ORIGIN, "X-Omher-Client": "desktop", ...privateHeaders });
+    const b = await ws(`${s.ws}/bridge?token=${PHONE}`, { Origin: ORIGIN, "X-Omher-Client": "desktop", "X-Omher-Push": "1", ...privateHeaders });
     expect(b).not.toBeNull();
     b.send(HI);
     expect(await until(() => b.inbox.includes("echo:" + HI))).toBe(true);
-    expect(bridge.seen).toEqual([{ url: `/?token=${BRIDGE_TOKEN}`, origin: undefined, cookie: undefined, client: "phone", ext: undefined }]);
+    expect(bridge.seen).toEqual([{ url: `/?token=${BRIDGE_TOKEN}`, origin: undefined, cookie: undefined, client: "phone", push: undefined, ext: undefined }]);
     expect(bridge.seen[0]).toMatchObject({ authorization: undefined, proxy: undefined, custom: undefined });
   });
 
@@ -409,6 +409,7 @@ describe("server hardening regressions", () => {
     const tries = [
       "", "X-Omher-Client: desktop\r\n", "x-omher-client: \r\nX-OMHER-CLIENT: desktop\r\n", "X-Omher-Client : desktop\r\n",
       "X-Omher-Client: desktop\r\n folded\r\n", "Connection: X-Omher-Client\r\n", "Sec-WebSocket-Protocol: omher, X-Omher-Client\r\n",
+      "X-Omher-Push: 1\r\n", "x-omher-push:1\r\nX-Omher-Client: phone\r\n", "Upgrade: websocket\r\n X-Omher-Push: 1\r\n",
     ];
     for (const extra of tries) for (const query of ["", "&X-Omher-Client=desktop", "&scope=1%0d%0aX-Omher-Client:%20desktop"]) {
       const c = net.connect(new URL(s.ws).port, "127.0.0.1");
@@ -421,13 +422,15 @@ describe("server hardening regressions", () => {
     // Node itself refuses the malformed ones; every one that got through carries the server's own mark and no other
     expect(heads.length).toBeGreaterThanOrEqual(tries.length);
     for (const h of heads) expect(h.split("\r\n").filter((l) => /^\s*x-omher-client/i.test(l)), h).toEqual(["X-Omher-Client: phone"]);
+    // and none passes for the server's own push watcher, which may keep a login prompt open (rule 121)
+    for (const h of heads) expect(h).not.toMatch(/x-omher-push/i);
   });
 
   it("passes only the ops phone-allow.json names, whatever a changed page sends", async () => {
     const bridge = await fakeBridge();
     const s = await serve({ bridgeOf: async () => bridge.url });
     const b = await ws(`${s.ws}/bridge?token=${PHONE}`, { Origin: ORIGIN });
-    const refused = [...REFUSED_OPS, ...NOT_YET_OPS, "an.op_added_tomorrow", "constructor", ""];
+    const refused = [...REFUSED_OPS, "an.op_added_tomorrow", "constructor", ""];
     for (const [i, op] of refused.entries()) b.send(JSON.stringify({ id: `no-${i}`, op }));
     for (const [i, op] of PHONE_OPS.entries()) b.send(JSON.stringify({ id: `yes-${i}`, op }));
     // what Python would read as an op and JavaScript would not, and bytes that are not text

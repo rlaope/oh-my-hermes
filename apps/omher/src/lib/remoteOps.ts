@@ -78,6 +78,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "clarify.save": ok("the person's answers"),
   "secure.ready": ok("no fields"),
   "secure.respond": ok("what the person typed into a secure card of that server's bot (rule 121)"),
+  "secure.hold": { send: "never", key: "remote.notHere", why: "the web server's push watcher sends it, no page does (rule 121)" },
   "device.declare": ok("declares or withdraws this computer via local Tauri authority (rule 92, default off)"),
   "device.respond": ok("answers a pending device.* ask from the remote backend via local Tauri authority (rule 92)"),
   "folder.open": { send: "never", key: FOLDER, why: "cwd is a folder of this computer" },

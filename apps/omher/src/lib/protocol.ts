@@ -1406,6 +1406,12 @@ export interface OpMap {
   };
   /** Rule 121: this page is a secure context and draws the secure cards. Sent on every new socket, before a chat is opened. */
   "secure.ready": { params: Record<string, never>; result: Record<string, never> };
+  /** Rule 121: only the web server's own push watcher may send it, never a page: whether a push service took the notice of
+   *  one login or code prompt, so that the prompt waits for the phone (`accepted`), or is declined when no page is open. */
+  "secure.hold": {
+    params: { bot: string; request_id: string; kind: SecureKind; session?: string; accepted: boolean };
+    result: { held: boolean };
+  };
   /** Rule 121: the one op that carries a login (`identifier` and `password`), or a code, key or password (`value`). It
    *  goes into Hermes' response and nowhere else, and it is never sent again. `decline` alone answers "no". */
   "secure.respond": {
@@ -2406,6 +2412,8 @@ export type BridgeEvent =
     })
   /** Rule 121: Hermes asks the person for a login, a code, a manager's password, a skill's key or the sudo password. */
   | (EventBase & SecureAskFields & { event: "secure.request"; request_id: string })
+  /** Rules 113 and 121: all a phone hears of a secure prompt it cannot answer, and all the push watcher hears of any. */
+  | (EventBase & { event: "secure.waiting"; request_id: string; kind: SecureKind; left_s?: number })
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `answers`: the
    *  bridge handed over the kept picks and Hermes took them as the answer; null for a question left out. */
   | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; answers?: ClarifyAnswers;
