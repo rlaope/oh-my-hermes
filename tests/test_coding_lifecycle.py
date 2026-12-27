@@ -387,14 +387,31 @@ class RedispatchTests(unittest.TestCase):
 
     def test_a_run_stopped_in_the_journal_can_be_dispatched_again(self) -> None:
         for event in ("blocked", "cancelled"):
-            with self.subTest(event=event):
-                run_id = str(start_codex_delegation_lifecycle(self.paths, "diagnose installation health")["run"]["run_id"])
-                record_codex_dispatch(self.paths, run_id)
-                append_journal_observation(self.paths, {"run_id": run_id, "event": event})
+            for finished in (False, True):
+                with self.subTest(event=event, finished_before=finished):
+                    run_id = str(start_codex_delegation_lifecycle(self.paths, "diagnose installation health")["run"]["run_id"])
+                    record_codex_dispatch(self.paths, run_id)
+                    if finished:
+                        self._finish(run_id)
+                    append_journal_observation(self.paths, {"run_id": run_id, "event": event})
 
-                done = self._finish(run_id)
-                self.assertEqual(done["next_action"], "report_completion_with_evidence")
-                self.assertEqual((done["lifecycle"]["observation_status"], done["lifecycle"][event]), ("verification_observed", False))
+                    done = self._finish(run_id)
+                    self.assertEqual(done["next_action"], "report_completion_with_evidence")
+                    self.assertEqual(
+                        (done["lifecycle"]["observation_status"], done["lifecycle"][event]), ("verification_observed", False)
+                    )
+
+    def test_a_run_whose_ci_or_review_failed_can_be_dispatched_again(self) -> None:
+        failed = {"ci": (write_ci_record, {"provider": "gh", "checks": ["tests:failed"]}), "review": (write_review_record, {"reviewer": "kim"})}
+        for gate, (write, details) in failed.items():
+            with self.subTest(gate=gate):
+                run_id = self._start()
+                write(self.paths.runtime_runs_dir / run_id, {"status": "failed", "evidence_refs": ["x:1"], **details})
+
+                self.assertEqual(self._finish(run_id)["next_action"], "record_review_evidence")
+                self._pass_gates(run_id)
+                done = report_codex_delegation_lifecycle(self.paths, run_id)
+                self.assertEqual((done["next_action"], done["lifecycle"]["failed"]), ("record_merge_readiness", False))
 
 
 if __name__ == "__main__":

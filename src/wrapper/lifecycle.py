@@ -43,6 +43,7 @@ from ..runtime.artifacts import (
     write_wrapper_contract,
 )
 from ..runtime.records import OBSERVED_RESULTS
+from ..workflows.observation_journal import RUN_STOPS
 
 
 LIFECYCLE_SCHEMA_VERSION = "coding_lifecycle/v1"
@@ -130,9 +131,8 @@ def record_codex_dispatch(paths: OmhPaths, run_id: str) -> dict[str, object]:
     run_dir = _existing_run_dir(paths, run_id)
     status = summarize_delegated_coding_status(paths, run_id)
     next_action = str(status.get("next_action", ""))
-    if next_action not in {
-        "dispatch_to_executor", "wait_for_executor_evidence", "surface_executor_blocker", "surface_executor_cancellation",
-    }:
+    stopped = any(status["lifecycle"][stop] for stop in RUN_STOPS)
+    if not stopped and next_action not in {"dispatch_to_executor", "wait_for_executor_evidence"}:
         raise CodingLifecycleError(f"cannot dispatch Codex handoff while next_action is {next_action}")
     open_run_attempt(paths, run_id)
     wrapper = write_wrapper_contract(
