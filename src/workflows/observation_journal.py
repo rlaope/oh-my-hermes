@@ -614,11 +614,6 @@ def project_run_lifecycle(
     return projection
 
 
-def observation_status_from_projection(projection: dict[str, Any], fallback: str = "unknown") -> str:
-    status = str(projection.get("observation_status") or "")
-    return status if status and status != "unknown" else fallback
-
-
 def merge_lifecycle_projection(legacy: dict[str, Any], journal: dict[str, Any]) -> dict[str, Any]:
     merged = {**legacy, **journal}
     for key in (

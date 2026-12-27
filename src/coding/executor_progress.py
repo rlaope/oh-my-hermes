@@ -898,11 +898,11 @@ def infer_progress_event_type(signal: dict[str, Any]) -> str:
     # own verdict beside it. Both are blanked only when they would end something
     # on the caller's say-so; a non-terminal word is never withheld, because
     # nothing about it needs corroborating.
-    # While the process runs, its log may report tests or a blocker, never an end, and of tests only the newest result.
+    # While the process runs, its log may report tests or a blocker, never an end. Of Codex' tests only the newest command counts.
     live = process_status in _LIVE_PROCESS_STATUSES
     narrated = "" if self_reported_end_state or (live and normalized_latest in _ENDING_EVENT_TYPES) else normalized_latest
     if live and signal.get("test_result") and narrated != "executor_blocked":
-        narrated = f"tests_{signal['test_result']}"
+        narrated = "" if signal["test_result"] == "none" else f"tests_{signal['test_result']}"
     verdict = "" if (self_reported_end_state or live) and progress_status in _END_STATE_PROGRESS_STATUSES else progress_status
     # Ahead of blocked and failed, because an observed cancellation explains
     # both of the shapes they would otherwise claim. A group-terminated child
@@ -1806,7 +1806,7 @@ def _safe_progress_summary(summary: dict[str, Any] | None, *, codex_profile: boo
         "artifact_sha256": artifact_sha256,
         "artifact_byte_count": _safe_int(raw_artifact.get("byte_count"), 0),
     }
-    if codex_profile and summary.get("test_result") in ("started", "passed", "failed"):
+    if codex_profile and summary.get("test_result") in ("none", "started", "passed", "failed"):
         normalized["test_result"] = summary["test_result"]
     normalized["summary_hash"] = hashlib.sha256(json.dumps(normalized, sort_keys=True).encode("utf-8")).hexdigest()
     return {
