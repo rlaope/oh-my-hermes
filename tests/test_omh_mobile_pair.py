@@ -15,17 +15,20 @@ import signal
 import struct
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from _cli_harness import run_cli
 from _local_package import load_local_package
+from _platform_support import requires_enforced_file_lock
 
 load_local_package()
 
 from omh.commands import mobile as mobile_command  # noqa: E402
 from omh.surfaces import mobile_pair  # noqa: E402
+from omh.system import local_store  # noqa: E402
 
 # A key OpenSSH itself fingerprinted (sshd's "Accepted publickey ... ED25519 SHA256:..." line).
 KNOWN_BLOB = "AAAAC3NzaC1lZDI1NTE5AAAAIAVqbpokFvlDPWfMi2jlYPm/PJRObbPhii7XSYJBbCx4"
@@ -221,7 +224,7 @@ class PairFileTests(_Home):
         self.assertEqual(payload["line_numbers"], [5])
         if os.name == "posix":
             self.assertEqual(self.keys.stat().st_mode & 0o777, 0o644)
-        self.assertEqual([p.name for p in self.keys.parent.iterdir()], ["authorized_keys"])
+        self.assertEqual(sorted(p.name for p in self.keys.parent.iterdir()), [".authorized_keys.lock", "authorized_keys"])
 
     def test_pairing_twice_is_already_paired_and_changes_nothing(self) -> None:
         self.pair(_app_line())
@@ -276,6 +279,62 @@ class PairFileTests(_Home):
         os.chmod(self.keys.parent, 0o775)
         payload, _ = self.pair(_app_line())
         self.assertTrue(any("chmod 700 ~/.ssh" in step for step in payload["next_steps"]))
+
+
+class SameInstantTests(_Home):
+    """Two of pair and unpair at once: each reads the file before the other one has written it."""
+
+    def unpair(self, seed: int):
+        return mobile_pair.unpair(_app_line(seed), home=self.home, remove_all=False, dry_run=False)
+
+    def test_an_answer_without_the_lock_is_an_error_and_changes_nothing(self) -> None:
+        self.pair(_app_line(1))
+        before = self.keys.read_bytes()
+        held = mock.patch.object(local_store, "_acquire_os_file_lock", side_effect=local_store.FileLockTimeout("held"))
+        for why, without_lock in (("held", held), ("none here", mock.patch.multiple(local_store, fcntl=None, msvcrt=None))):
+            for change in (lambda: self.pair(_app_line(2)), lambda: self.unpair(1)):
+                self.keys.write_bytes(before)
+                with self.subTest(why=why), without_lock:
+                    payload, code = change()
+                    self.assertEqual((code, payload["status"], payload["changed"]), (1, "error", False))
+                    self.assertEqual(payload["error"]["code"], "write_failed")
+                    self.assertEqual(self.keys.read_bytes(), before)
+
+    @requires_enforced_file_lock
+    def test_both_keep_their_effect(self) -> None:
+        mine = f"ssh-ed25519 {_blob(9)} me@laptop\n"
+        write = mobile_pair.write_atomic
+        for first, second, left in (
+            (("pair", 3), ("pair", 4), {1, 2, 3, 4}),
+            (("unpair", 1), ("unpair", 2), set()),
+            (("pair", 3), ("unpair", 1), {2, 3}),
+            (("unpair", 1), ("pair", 3), {2, 3}),
+        ):
+            with self.subTest(first=first, second=second):
+                self.keys.parent.mkdir(mode=0o700, exist_ok=True)
+                self.keys.write_text(mine)
+                self.pair(_app_line(1))
+                self.pair(_app_line(2))
+                answers = []
+
+                def run(what, seed):
+                    answers.append((self.pair(_app_line(seed)) if what == "pair" else self.unpair(seed))[0]["status"])
+
+                other = threading.Thread(target=run, args=second)
+
+                def held(path, data):
+                    if other.ident is None:
+                        other.start()
+                        other.join(1)  # it ends here only when nothing holds the file
+                    return write(path, data)
+
+                with mock.patch.object(mobile_pair, "write_atomic", held):
+                    run(*first)
+                    other.join()
+                text = self.keys.read_text()
+                self.assertEqual({seed for seed in range(1, 5) if _blob(seed) in text}, left)
+                self.assertTrue(text.startswith(mine))
+                self.assertEqual(sorted(answers), sorted(f"{what}ed" for what, _seed in (first, second)))
 
 
 class UnpairAndListTests(_Home):

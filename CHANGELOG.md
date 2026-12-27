@@ -40,6 +40,10 @@ All notable changes will be documented here.
     was saving at that moment. If the stop cannot be saved, the terminal says so.
   - **Settings:** two choices saved at once are both kept, and a settings pack is applied
     whole or not at all.
+  - **Phone pairing:** two `omh mobile pair` or `unpair` at the same moment both count. If the
+    key file stays locked, the answer is an error and not "paired". `ssh-copy-id` takes no lock.
+  - **Unsent text on a phone:** with omher open in two tabs, typing in one no longer removes
+    what waits unsent in the other.
   - A record OMH cannot read is named and left as it is. Before, some commands replaced it.
     When another command holds a record for too long, this one says so and exits 2.
 - **omher manages a bot's site logins and password managers.** Settings › Connections has

@@ -37,12 +37,13 @@ import signal
 import struct
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..plugin_bundle.omh.net_scope import is_tailscale_address
+from ..system.local_store import file_lock
 from .mobile_status import Reader, Runner
 
 PAIR_SCHEMA_VERSION = "omh_mobile_pair/v1"
@@ -260,6 +261,7 @@ class Plan:
     status: str
     lines: list[str]
     line_numbers: list[int]
+    removed: Sequence[KeyLine] = ()
 
     @property
     def changes(self) -> bool:
@@ -297,7 +299,7 @@ def plan_pair(lines: list[str], key: PublicKey, line: str) -> Plan:
     return Plan("updated", updated, [first + 1])
 
 
-def plan_unpair(lines: list[str], *, fingerprint: str | None) -> tuple[Plan, list[KeyLine]]:
+def plan_unpair(lines: list[str], *, fingerprint: str | None) -> Plan:
     """Drop the tagged lines for `fingerprint`, or every tagged line when it is None. Untagged lines always stay."""
     kept: list[str] = []
     removed: list[KeyLine] = []
@@ -309,7 +311,7 @@ def plan_unpair(lines: list[str], *, fingerprint: str | None) -> tuple[Plan, lis
             numbers.append(index + 1)
         else:
             kept.append(raw)
-    return Plan("unpaired" if removed else "not_paired", kept, numbers), removed
+    return Plan("unpaired" if removed else "not_paired", kept, numbers, removed)
 
 
 def paired_lines(lines: list[str]) -> list[tuple[int, KeyLine]]:
@@ -599,6 +601,31 @@ def next_steps(*, platform: str, facts: dict[str, Any], status: str, warnings: l
 # the three operations, as payloads
 
 
+def _carry_out(plan_for: Callable[[list[str]], Plan], path: Path, payload: dict[str, Any], *, dry_run: bool) -> Plan | None:
+    """The plan for the file, written unless this is a dry run; None when that failed, with the reason in `payload`.
+
+    A plan that changes something is made again under the file's lock, from what is there then. `ssh-copy-id` and
+    editors take no lock: a line they add between that read and the write is lost.
+    """
+    verb = "read"
+    try:
+        plan = plan_for(_read_lines(path))
+        if plan.changes and not dry_run:
+            verb = "write"
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with file_lock(path) as lock:  # not `private`: that would change the mode of an existing ~/.ssh
+                if not lock["enforced"]:
+                    raise OSError(lock["reason"])
+                plan = plan_for(_read_lines(path))
+                if plan.changes:
+                    write_atomic(path, _encode(plan.lines))
+                payload["changed"] = plan.changes
+        return plan
+    except OSError as error:
+        payload["error"] = {"code": f"{verb}_failed", "message": f"Could not {verb} {path}: {error}"}
+        return None
+
+
 def pair(key_text: str, *, home: Path, invocation: list[str], dry_run: bool, facts: dict[str, Any],
          platform: str, allow_interactive: bool = False) -> tuple[dict[str, Any], int]:
     """Pair the key: the `omh_mobile_pair/v1` payload and the exit code (0 paired, 1 refused or failed, 2 bad key)."""
@@ -627,13 +654,12 @@ def pair(key_text: str, *, home: Path, invocation: list[str], dry_run: bool, fac
             )
         line = authorized_keys_line(key, forced_command(invocation))
         payload["line"] = line
-        plan = plan_pair(_read_lines(path), key, line)
     except PairError as error:
         payload["status"] = error.code
         payload["error"] = {"code": error.code, "message": error.message}
         return payload, 2 if error.code == "invalid_key" else 1
-    except OSError as error:
-        payload["error"] = {"code": "read_failed", "message": f"Could not read {path}: {error}"}
+    plan = _carry_out(lambda lines: plan_pair(lines, key, line), path, payload, dry_run=dry_run)
+    if plan is None:
         return payload, 1
     payload["status"] = plan.status
     payload["line_numbers"] = plan.line_numbers
@@ -645,14 +671,6 @@ def pair(key_text: str, *, home: Path, invocation: list[str], dry_run: bool, fac
                        "yours, so it is left as it is: remove it, then pair again.",
         }
         return payload, 1
-    if plan.changes and not dry_run:
-        try:
-            write_atomic(path, _encode(plan.lines))
-        except OSError as error:
-            payload["status"] = "error"
-            payload["error"] = {"code": "write_failed", "message": f"Could not write {path}: {error}"}
-            return payload, 1
-        payload["changed"] = True
     payload["next_steps"] = next_steps(platform=platform, facts=facts, status=plan.status,
                                        warnings=permission_warnings(path))
     return payload, 0
@@ -706,28 +724,19 @@ def unpair(target: str | None, *, home: Path, remove_all: bool, dry_run: bool) -
         if target:
             text = target.strip()
             fingerprint = text if text.startswith("SHA256:") else parse_public_key(text).fingerprint
-        plan, removed = plan_unpair(_read_lines(path), fingerprint=fingerprint)
     except PairError as error:
         payload["status"] = error.code
         payload["error"] = {"code": error.code, "message": error.message}
         return payload, 2
-    except OSError as error:
-        payload["error"] = {"code": "read_failed", "message": f"Could not read {path}: {error}"}
+    plan = _carry_out(lambda lines: plan_unpair(lines, fingerprint=fingerprint), path, payload, dry_run=dry_run)
+    if plan is None:
         return payload, 1
     payload["status"] = plan.status
     payload["removed"] = [
         {"line_number": number, "key_type": line.key_type, "fingerprint": _fingerprint_of(line)}
-        for number, line in zip(plan.line_numbers, removed)
+        for number, line in zip(plan.line_numbers, plan.removed)
     ]
     payload["paired"] = len(paired_lines(plan.lines))
-    if plan.changes and not dry_run:
-        try:
-            write_atomic(path, _encode(plan.lines))
-        except OSError as error:
-            payload["status"] = "error"
-            payload["error"] = {"code": "write_failed", "message": f"Could not write {path}: {error}"}
-            return payload, 1
-        payload["changed"] = True
     return payload, 0
 
 

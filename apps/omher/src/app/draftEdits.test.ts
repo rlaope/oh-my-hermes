@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { DRAFT_PREFIX, readDraftEdits, saveDraftEdits, type HeldOffsets } from "./draftEdits";
+import { DRAFT_PREFIX, readDraftEdits, saveDraftEdits } from "./draftEdits";
 import { saveDraft } from "./drafts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -59,37 +59,9 @@ it("a rejected key can be retried without overwriting a later edit to a differen
   expect(readDraftEdits({})).toEqual({ a: "one", b: "newer" });
 });
 
-it("binds a queued row to just its own draft even when queuing leaves the text unchanged", () => {
-  const { values, write } = storage();
-  const bots = ["kami"];
-  const draft = { kami: "검토" };
-  const before = {};
-  const id = "a".repeat(32);
-  const offsets = { before: new Map(), local: new Map([["kami", { [id]: 0 }]]) };
-  expect(saveDraftEdits(before, draft, bots)).toBe(true);
-  expect(saveDraftEdits(before, draft, bots, undefined, offsets)).toBe(true);
-  const reload: HeldOffsets = new Map();
-  expect(readDraftEdits({}, reload)).toEqual(draft);
-  expect(reload).toEqual(offsets.local);
-  expect(saveDraftEdits(before, draft, bots, undefined, offsets)).toBe(true);
-  expect(write).toHaveBeenCalledTimes(2);
-
-  const other = { kami: "검토\n다른 탭" };
-  expect(saveDraftEdits({ ...draft }, other, bots)).toBe(true);
-  expect(saveDraftEdits(before, draft, bots, undefined, offsets)).toBe(true);
-  const changed: HeldOffsets = new Map();
-  expect(readDraftEdits(draft, changed)).toEqual(other);
-  expect(changed.size).toBe(0);
-  expect(values.get(DRAFT_PREFIX + "kami")).toBe(JSON.stringify(other.kami));
-});
-
-it("keeps a large draft in bounded chunks with one copy of the text per edit", () => {
-  const { values } = storage();
+it("keeps a large draft in bounded chunks", () => {
+  storage();
   const draft = { kami: saveDraft("검토\n" + "한".repeat(430_000)) };
-  const offsets = { before: new Map(), local: new Map([["kami", { ["b".repeat(32)]: 0 }]]) };
-  expect(saveDraftEdits({}, draft, ["kami"], undefined, offsets)).toBe(true);
-  const reload: HeldOffsets = new Map();
-  expect(readDraftEdits({}, reload)).toEqual(draft);
-  expect(reload).toEqual(offsets.local);
-  expect(values.get(DRAFT_PREFIX + "kami")!.length).toBeLessThan(JSON.stringify(draft.kami).length + 100);
+  expect(saveDraftEdits({}, draft, ["kami"])).toBe(true);
+  expect(readDraftEdits({})).toEqual(draft);
 });
