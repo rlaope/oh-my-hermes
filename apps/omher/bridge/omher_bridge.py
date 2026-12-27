@@ -613,13 +613,35 @@ def hermes_root_of(home: Path) -> Path:
     return home
 
 
+HERMES_PAYLOAD_DIR = "agent-payload"  # Hermes' `bundled_app.PAYLOAD_DIR_NAME`
+
+
+def _payload_hermes_root(exe: Path) -> Path | None:
+    """The Hermes tree of the bundled app whose own Python is *exe* (`<payload>/tools/python-…/bin/python3`), as the
+    payload's `manifest.json` names it (`repo`); None for any other Python."""
+    payload = next((p for p in exe.parents if p.name == HERMES_PAYLOAD_DIR), None)
+    if payload is None:
+        return None
+    try:
+        repo = json.loads((payload / "manifest.json").read_text(encoding="utf-8-sig"))["repo"]
+    except (OSError, ValueError, RecursionError, KeyError, TypeError):
+        return None
+    if not isinstance(repo, str) or repo in ("", ".", "..") or Path(repo).name != repo:
+        return None
+    root = payload / repo
+    return root if (root / "hermes_cli").is_dir() else None
+
+
 def _default_hermes_root() -> Path:
     """The Hermes checkout whose venv runs this bridge (`<root>/venv/bin/python`, or `venv\\Scripts\\python.exe`
-    on Windows), else `<Hermes home>/hermes-agent`."""
+    on Windows), the Hermes tree of the app whose Python runs it, else `<Hermes home>/hermes-agent`."""
     exe = Path(sys.executable)
     for venv in (exe.parent.parent,):
         if venv.name in ("venv", ".venv") and (venv.parent / "hermes_cli").is_dir():
             return venv.parent
+    bundled = _payload_hermes_root(exe)
+    if bundled is not None:
+        return bundled
     return default_hermes_home() / "hermes-agent"
 
 
@@ -7096,8 +7118,8 @@ def gh_pr_view(repo: str, number: int, *, gh: str | None = None, timeout: float 
 
 
 def hermes_path(which=None, root: Path | None = None) -> str | None:
-    """Hermes' own command: on PATH, else the launcher or venv script of the Hermes checkout running this bridge
-    (an app opened from the Dock has a short PATH)."""
+    """Hermes' own command: on PATH, else the launcher or venv script of the Hermes checkout running this bridge, or
+    the launcher of the Hermes app running it (an app opened from the Dock has a short PATH)."""
     import shutil
     which = which or shutil.which
     found = which("hermes")
@@ -7108,8 +7130,10 @@ def hermes_path(which=None, root: Path | None = None) -> str | None:
         rel = (("venv", "Scripts", "hermes.exe"), (".venv", "Scripts", "hermes.exe"))
     else:
         rel = ((".hermes", "bin", "hermes"), ("venv", "bin", "hermes"), (".venv", "bin", "hermes"))
-    for parts in rel:
-        p = Path(root, *parts)
+    found_in = [Path(root, *parts) for parts in rel]
+    if root.parent.name == HERMES_PAYLOAD_DIR and os.name != "nt":
+        found_in.insert(0, root.parent / "bin" / "hermes")
+    for p in found_in:
         if p.is_file() and os.access(p, os.X_OK):
             return str(p)
     return None
@@ -17620,6 +17644,16 @@ def _attach_work_logs(rows: list, answers: dict[int, dict], running: bool, recei
                 can_finish = False  # Only the last substantive row in this turn can be the final answer.
 
 
+def _latest_answer_id(messages: list[dict]) -> str:
+    """Return the id of the newest non-hidden assistant message with visible text, else ''."""
+    for row in reversed(messages):
+        if isinstance(row, dict) and not row.get("kind") and row.get("role") == "assistant" and str(row.get("text") or "").strip():
+            rid = row.get("id")
+            if rid is not None and str(rid):
+                return str(rid)
+    return ""
+
+
 def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), running: bool = False,
                   main: bool = False, bots: dict[str, str] | None = None, senders: dict[str, str] | None = None,
                   acked: dict[str, str] | None = None, sent: dict[str, str] | None = None,
@@ -19758,6 +19792,8 @@ class FolderChat:
         self.pending_model: DeferredModel | None = None
         self.model_lock = asyncio.Lock()  # an outcome can arrive before its mutation RPC returns
         self.last_reset_target: str | None = None  # dedupe chat.reset between RPC return and session.updated
+        self.last_answer_id: str | None = None  # last assistant message id emitted or loaded for this chat
+        self.gap_cut = False  # True while a running turn survived a session.replay_gap mid-stream
 
     @property
     def ids(self) -> set[str]:
@@ -20039,6 +20075,8 @@ class Conn:
         self.pending_model: DeferredModel | None = None
         self.model_lock = asyncio.Lock()  # an outcome can arrive before its mutation RPC returns
         self.last_reset_target: str | None = None  # dedupe chat.reset between RPC return and session.updated
+        self.last_answer_id: str | None = None  # last assistant message id emitted or loaded for this chat
+        self.gap_cut = False  # True while a running turn survived a session.replay_gap mid-stream
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
         self.clarify_batch: bool | None = None  # the gateway asks a multi-question clarify as one request
@@ -20950,6 +20988,8 @@ class Bridge:
         conn.main_pick = None
         conn.pending_model = None
         conn.lost_turns = {}
+        conn.last_answer_id = None
+        conn.gap_cut = False
         # whose turn runs and which sends wait for theirs is not known across a reconnect: a turn whose start the
         # bridge then misses is nobody's (`_split_answer`), and no send from before is handed to a later turn
         conn.split_turn, conn.split_asked, conn.split_sends, conn.split_steers = [], None, [], []
@@ -21399,6 +21439,7 @@ class Bridge:
         """``suggestion``: the next prompt a turn that ended complete offers the composer (rule 96), or None."""
         t = chat or conn
         t.waking = False
+        t.gap_cut = False
         t.next.reset()
         t.turn_seen = self.clock()
         if chat is None:
@@ -21494,6 +21535,9 @@ class Bridge:
                 except Exception:
                     conn.persistent.hold("Persistent Mode could not read this turn")
                     log.warning("Persistent Mode paused after a gateway event", exc_info=True)
+        if typ == "session.replay_gap":
+            await self._handle_replay_gap(conn, chat)
+            return
         if typ == "session.updated" and p.get("operation") == "model":
             # A stale outcome must not move the chat's live mutation fences backwards.
             async with t.model_lock:
@@ -21515,6 +21559,12 @@ class Bridge:
         if typ == "message.start":
             # Hermes sends a turn's start again on a reconnect or a second socket: what it says is said once
             aid = _event_admission(params, p)
+            duplicate_start = t.in_turn and (
+                (t.resume_admission and aid == t.resume_admission)
+                or (isinstance(aid, str) and aid in t.woken)
+            )
+            if not duplicate_start:
+                t.gap_cut = False
             if t.resume_admission and aid and aid != t.resume_admission:
                 t.resume_admission = None
                 t.prompt_replay.clear()
@@ -21692,6 +21742,8 @@ class Bridge:
                         return
                 await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
         elif typ == "message.complete":
+            was_gap_cut = t.gap_cut
+            t.gap_cut = False
             t.prompt_replay.clear()  # the final answer can take several reads before _end_turn
             t.resume_admission = None
             await self._leftover_steer(conn, chat, p)
@@ -21742,8 +21794,12 @@ class Bridge:
             # instead be intentional silence (for example Bot Chat's NO_REPLY), so don't promote it.
             if (text.strip() and not quiet) or (settles_progress and "text" in p and raw is None):
                 watch = await self._watch_tag(conn, turn) if chat is None else None
+                t.last_answer_id = str(mid)
                 await out("message", id=str(mid), text=text, **({"watch": watch} if watch else {}),
                           **({"settles_progress": True} if settles_progress else {}))
+            final_id = turn.get("final_assistant_row_id")
+            if status not in ("interrupted", "error") and not quiet and type(final_id) is int and final_id > 0:
+                t.last_answer_id = str(final_id)
             if status == "interrupted":
                 await self._end_turn(conn, "interrupted", chat=chat)
             elif status == "error":
@@ -21758,8 +21814,11 @@ class Bridge:
                 finally:
                     await self._end_turn(conn, "done", chat=chat, quiet=quiet, suggestion=suggestion,
                                          answer_id=turn.get("final_assistant_row_id"))
+            if was_gap_cut:
+                await out("chat.resync")
         elif typ == "error":
             if t.in_turn:
+                t.gap_cut = False
                 t.prompt_replay.clear()
                 t.resume_admission = None
                 await self._next_segment_end(conn, chat, final=False)  # rule 96: what was held back is still shown
@@ -21802,6 +21861,166 @@ class Bridge:
             if p.get("operation") == "reset":
                 sid = str(p.get("session_id") or (chat.runtime_id if chat is not None else conn.main_id) or "")
                 await self._apply_session_reset(conn, sid, chat, p)
+
+    async def _expire_stale_asks(self, conn: Conn, chat: FolderChat | None, *,
+                                 keep_prompts: frozenset[str], keep_batches: frozenset[str],
+                                 keep_secure: frozenset[str]) -> None:
+        t = chat or conn
+        for pid in list(t.prompts):
+            if pid not in keep_prompts:
+                t.replying.pop(pid, None)
+                t.prompt_replay.pop(("prompt", pid), None)
+                await self._settle_prompt(conn, chat, pid, self.clock())
+        for rid in list(t.batches):
+            if rid not in keep_batches:
+                t.batches.pop(rid, None)
+                t.prompt_replay.pop(("batch", rid), None)
+                await self._emit_expired(conn, rid, "cancelled", chat)
+        session_tag = chat.id if chat is not None else None
+        for rid in list(conn.secure):
+            ask = conn.secure.get(rid)
+            if ask is not None and ask.session == session_tag and rid not in keep_secure:
+                await self._secure_end(conn, rid, "cancelled")
+
+    async def _handle_replay_gap(self, conn: Conn, chat: FolderChat | None) -> None:
+        """Hermes retired this chat's event subscription after buffer overflow (``session.replay_gap``):
+        re-attach with ``session.resume``, reconcile running turn / missed answer / open asks, and ask
+        connected pages to reload so missed intermediate state is restored."""
+        t = chat or conn
+        stored = (chat.stored_id or chat.runtime_id) if chat is not None else (conn.main_stored or conn.main_id)
+        if not stored or not conn.connected:
+            return
+        dropped, client = conn.dropped, conn.client
+        was_in_turn, prev_answer_id, reset_target = t.in_turn, t.last_answer_id, t.last_reset_target
+
+        async def out(event, **fields):
+            await self._chat_emit(conn, chat, event, **fields)
+
+        try:
+            snap = await self._read_call(conn, "session.resume", session_id=stored)
+        except Exception as exc:
+            if conn.dropped is not dropped or dropped.is_set() or conn.client is not client:
+                return
+            if chat is not None and conn.folders.get(chat.id) is not chat:
+                return
+            if t.last_reset_target != reset_target:
+                return
+            log.warning("session.replay_gap reattach failed bot=%s session=%s: %s", conn.name, stored, exc)
+            await self._expire_stale_asks(conn, chat, keep_prompts=frozenset(), keep_batches=frozenset(), keep_secure=frozenset())
+            if t.in_turn:
+                if t.steered:
+                    t.steered = False
+                    await out("steer.leftover", unknown=True)
+                await self._end_turn(conn, "interrupted", "lost live event stream", chat=chat)
+            return
+
+        if conn.dropped is not dropped or dropped.is_set() or conn.client is not client:
+            return
+        if chat is not None and conn.folders.get(chat.id) is not chat:
+            return
+        if t.last_reset_target != reset_target:
+            return
+
+        info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
+        if chat is None:
+            conn.main_id = str(snap.get("session_id") or conn.main_id or stored)
+            conn.main_stored = str(snap.get("stored_session_id") or conn.main_stored or stored)
+            if conn.persistent:
+                conn.persistent_queued = _persistent_queue_blocked(conn.persistent, snap.get("pending") or [])
+                if conn.persistent_queued:
+                    conn.persistent.hold("Another message is waiting")
+        else:
+            chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
+            if snap.get("stored_session_id"):
+                chat.stored_id = str(snap["stored_session_id"])
+            if snap.get("subscription_id"):
+                chat.subscription_id = str(snap["subscription_id"])
+            if not chat.cwd and info.get("cwd"):
+                chat.cwd = str(info["cwd"])
+        if snap.get("execution_generation") is not None:
+            t.generation = snap["execution_generation"]
+        if type(snap.get("revision")) is int:
+            t.revision = snap["revision"]
+            if chat is not None:
+                chat.revision_known = True
+        t.cli_turns = _cli_viewer(snap)
+        t.next.reset()
+        t.waking = False
+
+        watch_names = conn.watch_names if chat is None else frozenset()
+        lost, shown, _ = pending_turns(snap, watch_names, t.queued_seen)
+        if lost != t.lost_turns:
+            t.lost_turns = lost
+            await out("chat.lost", lost=shown)
+        if isinstance(snap.get("pending"), list):
+            t.pending_inputs = dict([
+                (r["admission_id"], r["input_id"]) for r in snap["pending"]
+                if isinstance(r, dict) and isinstance(r.get("admission_id"), str) and isinstance(r.get("input_id"), str)
+            ][:64])
+
+        live_prompts = frozenset(
+            str(x["prompt_id"]) for x in (snap.get("prompts") or [])
+            if isinstance(x, dict) and x.get("prompt_id")
+        )
+        open_asks = self._open_asks(snap)
+        live_batches = frozenset(x["id"] for x in open_asks if x.get("method") == "clarify")
+        live_secure = frozenset(x["id"] for x in open_asks if x.get("method") in SECURE_TIMEOUTS)
+        await self._expire_stale_asks(conn, chat, keep_prompts=live_prompts, keep_batches=live_batches, keep_secure=live_secure)
+
+        running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
+        if running:
+            t.gap_cut = True
+            if not was_in_turn:
+                await self._begin_turn(conn, chat, admission_id=_started_admission(snap))
+            else:
+                t.turn_seen = self.clock()
+            replay = self._resume_prompts(conn, snap, chat)
+            if replay is not None:
+                await replay()
+        else:
+            t.gap_cut = False
+            msgs = chat_messages(snap.get("messages"), watch_names, running=False, main=(chat is None))
+            plain = [m for m in msgs if isinstance(m, dict) and not m.get("kind")]
+            last = (
+                plain[-1]
+                if plain and plain[-1].get("role") == "assistant" and str(plain[-1].get("text") or "").strip()
+                else None
+            )
+            last_id = str(last["id"]) if last is not None and last.get("id") is not None else ""
+            has_new_answer = bool(last is not None and last_id and last_id != (prev_answer_id or ""))
+            if was_in_turn:
+                if t.steered:
+                    t.steered = False
+                    await out("steer.leftover", unknown=True)
+                if has_new_answer and last is not None:
+                    if chat is not None:
+                        chat.last = (str(last["text"]).strip().splitlines() or [""])[-1]
+                    t.last_answer_id = last_id
+                    await out("message", id=last_id, text=last["text"], **({"watch": last["watch"]} if last.get("watch") else {}))
+                    await self._end_turn(conn, "done", chat=chat, answer_id=int(last_id) if last_id.isdigit() else None)
+                else:
+                    if chat is not None:
+                        chat.last = ""
+                    await self._end_turn(conn, "interrupted", chat=chat)
+            else:
+                if has_new_answer and last is not None and prev_answer_id is not None:
+                    if chat is not None:
+                        chat.last = (str(last["text"]).strip().splitlines() or [""])[-1]
+                    t.last_answer_id = last_id
+                    await out("message", id=last_id, text=last["text"], **({"watch": last["watch"]} if last.get("watch") else {}))
+                sid = chat.runtime_id if chat is not None else conn.main_id
+                bg_res = await self._session_bg_waiting(conn, sid)
+                if bg_res is not None and bg_res != t.bg_waiting:
+                    t.bg_waiting = bg_res
+                    await out("chat.bg", bg_waiting=bg_res)
+                    if bg_res > 0:
+                        self._ensure_bg_watch(conn)
+            t.last_answer_id = _latest_answer_id(msgs)
+            replay = self._resume_prompts(conn, snap, chat)
+            if replay is not None:
+                await replay()
+
+        await out("chat.resync")
 
     def _bot_names(self) -> dict[str, str]:
         """This computer's bots, profile name -> display name, as the sidebar names them (rule 59)."""
@@ -22114,6 +22333,8 @@ class Bridge:
         conn.persistent_queued = _persistent_queue_blocked(conn.persistent, snap.get("pending") or [])
         if conn.main_id != snap["session_id"] or conn.main_stored != (snap.get("stored_session_id") or snap["session_id"]):
             conn.last_reset_target = None
+            conn.last_answer_id = None
+            conn.gap_cut = False
         conn.main_id = snap["session_id"]
         conn.main_stored = snap.get("stored_session_id") or conn.main_id
         conn.lost_turns = pending_turns(snap, conn.watch_names, conn.queued_seen)[0]
@@ -22123,6 +22344,7 @@ class Bridge:
             conn.revision = snap["revision"]
         conn.cli_turns = _cli_viewer(snap)
         if "messages" in snap:
+            conn.last_answer_id = _latest_answer_id(chat_messages(snap.get("messages"), conn.watch_names, main=True))
             prior_hint = _thread_hint_state(snap.get("messages"))
             if prior_hint == "on":
                 conn.hint_saw_split = True
@@ -22237,6 +22459,9 @@ class Bridge:
                     messages = chat_messages(snap.get("messages"), conn.watch_names, running, main=True, bots=bots, senders=senders,
                                              acked=acked, sent=sent, work_receipts=receipts, work_timings=timings,
                                              active_steps=len(active.get("active_work", {}).get("steps", ())))
+                    conn.last_answer_id = _latest_answer_id(messages)
+                    if not running:
+                        conn.gap_cut = False
                     conn.acked = {**acked, **conn.acked}
                     await self._own_acks(conn, sent)
             except (asyncio.TimeoutError, TimeoutError):
@@ -22792,6 +23017,8 @@ class Bridge:
         t.batches.clear()
         t.lost_turns.clear()
         t.queued_seen.clear()
+        t.last_answer_id = ""
+        t.gap_cut = False
         t.pending_inputs.clear()
         t.acked.clear()
         t.woken.clear()
@@ -23946,6 +24173,7 @@ class Bridge:
             fid = "f" + uuid.uuid4().hex[:10]
             chat = FolderChat(fid, cwd, str(snap["session_id"]), str(snap.get("stored_session_id") or snap["session_id"]),
                               str(snap.get("subscription_id") or ""))
+            chat.last_answer_id = ""
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
             chat.cli_turns = _cli_viewer(snap)
@@ -24058,6 +24286,8 @@ class Bridge:
             self._keep_chat(conn, chat)
         else:
             chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
+            if snap.get("subscription_id"):
+                chat.subscription_id = str(snap["subscription_id"])
         if snap.get("execution_generation") is not None:
             chat.generation = snap["execution_generation"]
         chat.cli_turns = _cli_viewer(snap)
@@ -24067,11 +24297,15 @@ class Bridge:
         replay = self._resume_prompts(conn, snap, chat)
         chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen)
         waiting = await self._waiting_pictures(conn, snap, waiting, seen=chat.queued_seen)
+        messages = chat_messages(snap.get("messages"), running=running) + waiting
+        chat.last_answer_id = _latest_answer_id(messages)
+        if not running:
+            chat.gap_cut = False
         result = {"session": chat.id, "stored": stored, "cwd": str(info.get("cwd") or cwd),
                   "model": str(info.get("model") or conn.bot["model"]),
                   "provider": str(info.get("provider") or conn.bot["provider"]),
                   "reasoning": str(info.get("reasoning_effort") or conn.bot["reasoning"]),
-                  "messages": chat_messages(snap.get("messages"), running=running) + waiting, "running": running,
+                  "messages": messages, "running": running,
                   "lost": lost}
         return Reply(result, replay)
 
@@ -24276,6 +24510,7 @@ class Bridge:
             known = thread_name((conn.threads.get(stored) or {}).get("title") or "")
             chat = FolderChat(stored, str(info.get("cwd") or cwd or ""), str(snap["session_id"]), stored,
                               str(snap.get("subscription_id") or ""), kind="thread", title=known)
+            chat.last_answer_id = ""
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
             chat.cli_turns = _cli_viewer(snap)
@@ -24548,6 +24783,9 @@ class Bridge:
             active = _resumed_work(snap, receipts, timings) if running else {}
             messages = chat_messages(snap.get("messages"), running=running, split=rec, work_receipts=receipts, work_timings=timings,
                                      active_steps=len(active.get("active_work", {}).get("steps", ()))) + waiting
+            chat.last_answer_id = _latest_answer_id(messages)
+            if not running:
+                chat.gap_cut = False
             chat.split = chat.split or rec is not None
             bg_res = 0 if running else await self._session_bg_waiting(conn, chat.runtime_id)
             bg_waiting = chat.bg_waiting if bg_res is None else bg_res
@@ -24628,6 +24866,9 @@ class Bridge:
             if any(isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("text"), str) and m["text"].startswith(HER_NOTE_TAG) for m in raw_msgs):
                 chat.her_primed = True
             messages = _strip_her_note(raw_msgs)
+            chat.last_answer_id = _latest_answer_id(messages)
+            if not running:
+                chat.gap_cut = False
             result = {
                 "session": chat.id,
                 "session_id": chat.stored_id,

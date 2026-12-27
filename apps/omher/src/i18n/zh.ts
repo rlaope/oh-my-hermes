@@ -2739,6 +2739,7 @@ export const zh: Record<Key, string> = {
   "thread.removeFailed": "无法移除线程:{error}",
   "thread.starting": "正在开启线程…",
   "thread.newFailed": "无法开始线程:{error}",
+  "thread.goneElsewhere": "你打开的线程已被移除",
   "thread.splitFailed": "线程“{title}”没有打开:{error}",
   "thread.splitSendFailed": "线程“{title}”已打开,但任务没有发送:{error}",
   "thread.splitLimit": "每轮最多开 3 个线程，未打开:“{title}”",

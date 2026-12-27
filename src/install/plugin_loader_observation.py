@@ -10,7 +10,7 @@ from typing import Any
 
 from ..plugin_bundle.omh.kanban_board_reader import hermes_root
 from ..plugin_bundle.omh.metadata import PROVIDED_HOOKS, PROVIDED_TOOLS, REQUIRED_HOOKS
-from ..system.hermes_install import hermes_install_dir
+from ..system.hermes_install import hermes_app_at, hermes_install_dir, linked_hermes_app
 from ..release_smoke_core import CommandResult, Runner, subprocess_runner_exact_env
 
 _OBSERVATION_PREFIX = "OMH_PLUGIN_LOADER_OBSERVATION="
@@ -222,6 +222,13 @@ def _loader_command(python, root, execute, env, timeout, script=_PROBE_SCRIPT):
             raise _RuntimeUnavailable("hermes_python_override_missing")
         return [str(override), "-c", script]
     launcher = shutil.which("hermes")
+    app = hermes_app_at(Path(launcher)) if launcher else linked_hermes_app()
+    if app is not None:
+        # The app's launcher has no `--print-runtime-command`; its manifest names the interpreter, and the
+        # code tree is that same app's whatever home is asked about.
+        if app.python is None:
+            raise _RuntimeUnavailable("hermes_runtime_command_failed")
+        return _pm_command(app.python, app.install_dir, script)
     if launcher:
         direct = _python_shebang(Path(launcher))
         if direct is not None:
@@ -238,29 +245,36 @@ def _loader_command(python, root, execute, env, timeout, script=_PROBE_SCRIPT):
         root = root or _launcher_code_root(Path(launcher)) or _runtime_argv_code_root(argv)
         if root is None or not (root / "hermes_cli").is_dir():
             raise _RuntimeUnavailable("hermes_code_tree_absent")
-        # The printer owns interpreter selection. Read PM's committed dependency
-        # environment, never run bootstrap (it repairs/publishes/leases live state).
-        # This is a read-only loader observation, not a host startup simulation.
-        setup = ("import sys, site; from pathlib import Path; "
-                 "sys.dont_write_bytecode = True; "
-                 f"sys.path.insert(0, {str(root)!r}); "
-                 "from pm.environments import committed_venv, site_packages, owning_home_root; "
-                 "from hermes_constants import set_hermes_home_override, reset_hermes_home_override; "
-                 f"root = Path({str(root)!r}); "
-                 "owner = owning_home_root(root); "
-                 "token = set_hermes_home_override(owner); "
-                 "environment = committed_venv(root); "
-                 "reset_hermes_home_override(token); "
-                 "assert environment is not None, 'pm_dependency_environment_absent'; "
-                 "selected = site_packages(environment); "
-                 "assert selected.is_dir(), 'pm_dependency_site_absent'; "
-                 "site.addsitedir(str(selected)); "
-                 f"sys.path.insert(0, {str(root)!r}); ")
-        return [argv[0], "-I", "-c", setup + script]
+        return _pm_command(argv[0], root, script)
     legacy = Path.home() / ".hermes" / "hermes-agent" / "venv" / "bin" / "python"
     if legacy.is_file():
         return [str(legacy), "-c", script]
     raise _RuntimeUnavailable("hermes_not_installed")
+
+
+def _pm_command(python: Path | str, root: Path, script: str) -> list[str]:
+    """`script` on an interpreter Hermes' package manager owns, with the dependencies committed for `root`.
+
+    The caller settled the interpreter. Read PM's committed dependency
+    environment, never run bootstrap (it repairs/publishes/leases live state).
+    This is a read-only loader observation, not a host startup simulation.
+    """
+    setup = ("import sys, site; from pathlib import Path; "
+             "sys.dont_write_bytecode = True; "
+             f"sys.path.insert(0, {str(root)!r}); "
+             "from pm.environments import committed_venv, site_packages, owning_home_root; "
+             "from hermes_constants import set_hermes_home_override, reset_hermes_home_override; "
+             f"root = Path({str(root)!r}); "
+             "owner = owning_home_root(root); "
+             "token = set_hermes_home_override(owner); "
+             "environment = committed_venv(root); "
+             "reset_hermes_home_override(token); "
+             "assert environment is not None, 'pm_dependency_environment_absent'; "
+             "selected = site_packages(environment); "
+             "assert selected.is_dir(), 'pm_dependency_site_absent'; "
+             "site.addsitedir(str(selected)); "
+             f"sys.path.insert(0, {str(root)!r}); ")
+    return [str(python), "-I", "-c", setup + script]
 
 
 def _launcher_code_root(launcher: Path) -> Path | None:

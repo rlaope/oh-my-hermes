@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, createStore, folderKey, setChatRoute, initialState, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
+import { threadKey } from "../threads/types";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import { chatScrollKey, getScroll, saveScroll } from "../chat/parts/scrollMemory";
 import { setDraft } from "../app/drafts";
-import { threadKey } from "../threads/types";
 import type { BridgeStatus } from "../lib/bridge";
 
 // The recorded Hermes turn (real-turn-events.json), already converted to protocol events.
@@ -613,6 +613,104 @@ describe("unread", () => {
     expect(s.unread.friren).toBe(1);
     expect(s.chats.friren.messages).toHaveLength(1);
   });
+
+  it("counts answers for the selected bot while another view or the Kanban board covers its chat", () => {
+    const covering: Action[] = [
+      { type: "ui.settings" },
+      { type: "ui.tasks" },
+      { type: "ui.home" },
+      { type: "ui.session", id: "term-1" },
+      { type: "ui.automations" },
+      { type: "ui.plugins" },
+      { type: "ui.apps" },
+      { type: "ui.threads" },
+      { type: "ui.space", id: "sp-1" },
+      { type: "ui.rooms", roomId: "r-1" },
+      { type: "ui.kanbanBoard", show: true },
+    ];
+    for (let i = 0; i < covering.length; i++) {
+      let s = reduce(initialState(), { type: "select", bot: "kami" });
+      s = reduce(s, covering[i]);
+      s = run(s, [{ event: "message", bot: "kami", id: `m-${i}`, text: "answered while covered" }]);
+      expect(s.unread.kami, `view action ${covering[i].type}`).toBe(1);
+    }
+
+    // With chat on screen and Kanban closed, answers for the selected bot still stay at 0.
+    let shown = reduce(initialState(), { type: "select", bot: "kami" });
+    shown = run(shown, [{ event: "message", bot: "kami", id: "m-shown", text: "visible" }]);
+    expect(shown.unread.kami ?? 0).toBe(0);
+  });
+
+  it("clears covered unread when returning to the chat and preserves it while still covered", () => {
+    const answer = (s: AppState, id: string) => run(s, [{ event: "message", bot: "kami", id, text: id }]);
+
+    // ui.closeSettings back to chat clears it
+    let s = reduce(initialState(), { type: "select", bot: "kami" });
+    s = reduce(s, { type: "ui.settings" });
+    s = answer(s, "k-settings");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.closeSettings" });
+    expect(s.ui.view).toBe("chat");
+    expect(s.unread.kami).toBe(0);
+
+    // ui.closeSettings back to home keeps it unread until chat is shown
+    s = reduce(s, { type: "ui.home" });
+    s = reduce(s, { type: "ui.settings" });
+    s = answer(s, "k-home-settings");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.closeSettings" });
+    expect(s.ui.view).toBe("home");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.workspace" });
+    expect(s.ui.view).toBe("chat");
+    expect(s.unread.kami).toBe(0);
+
+    // ui.session(id: null) back to chat clears it
+    s = reduce(s, { type: "ui.session", id: "term-1" });
+    s = answer(s, "k-term");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.session", id: null });
+    expect(s.ui.view).toBe("chat");
+    expect(s.unread.kami).toBe(0);
+
+    // ui.kanbanBoard(show: false) clears it
+    s = reduce(s, { type: "ui.kanbanBoard", show: true });
+    s = answer(s, "k-kanban");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.kanbanBoard", show: false });
+    expect(s.unread.kami).toBe(0);
+
+    // select without keepView clears it; select with keepView while covered preserves it
+    s = reduce(s, { type: "ui.tasks" });
+    s = answer(s, "k-tasks");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "select", bot: "kami", keepView: true });
+    expect(s.ui.view).toBe("tasks");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "select", bot: "kami" });
+    expect(s.ui.view).toBe("chat");
+    expect(s.unread.kami).toBe(0);
+  });
+
+  it("counts and clears open thread answers and watch.missed when another view covers chat", () => {
+    const tKey = threadKey("kami", "th-1");
+    let s = reduce(initialState(), { type: "ui.thread", bot: "kami", thread: "th-1" });
+    s = reduce(s, { type: "ui.settings" });
+    s = run(s, [{ event: "message", bot: "kami", session: "th-1", id: "th-m1", text: "thread reply" }]);
+    expect(s.unread[tKey]).toBe(1);
+    s = reduce(s, { type: "ui.closeSettings" });
+    expect(s.unread[tKey]).toBe(0);
+
+    // watch.missed counts when chat is covered or when a thread covers the main chat, and stays 0 when main chat is shown
+    s = reduce(initialState(), { type: "select", bot: "kami" });
+    s = reduce(s, { type: "watch.missed", bot: "kami", count: 2 });
+    expect(s.unread.kami ?? 0).toBe(0);
+    s = reduce(s, { type: "ui.home" });
+    s = reduce(s, { type: "watch.missed", bot: "kami", count: 2 });
+    expect(s.unread.kami).toBe(2);
+    s = reduce(s, { type: "ui.workspace" });
+    expect(s.unread.kami).toBe(0);
+  });
 });
 
 describe("chat.opened merging", () => {
@@ -919,10 +1017,32 @@ describe("store", () => {
     expect(store.getState().bots.find((b) => b.name === "friren")).toMatchObject({ status: "offline", host });
     await store.actions.reloadBots("another");
     expect(store.getState().selectedBot).toBe("friren");
+    f.emit({ event: "message", bot: "kami", id: "m1", text: "News" });
+    const unread = store.getState().unread.kami;
+    expect(unread).toBeGreaterThan(0);
     await store.actions.reloadBots("mac");
     expect(store.getState()).toMatchObject({ selectedBot: "kami", computerGone: "Mac mini", ui: { view: "home" } });
+    expect(store.getState().unread.kami).toBe(unread); // nobody saw that chat
     await store.actions.selectBot("kami");
     expect(store.getState().computerGone).toBe(null);
+  });
+
+  it("reloadBots: an open bot deleted on its own computer, which is still attached, closes and blames no computer", async () => {
+    const f = fakeBridge();
+    const host = { kind: "ssh" as const, peer: "mac", label: "Mac mini", host: "demo@mini.local" };
+    let deleted = false;
+    const request = f.bridge.request.bind(f.bridge);
+    f.bridge.request = (async (op: string, p: never) => {
+      const r = (await request(op as never, p)) as { bots: { name: string }[] };
+      return op !== "bots.list" ? r : { bots: r.bots.filter((b) => !deleted || b.name !== "friren").map((b) => ({ ...b, host })) };
+    }) as never;
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    await store.actions.selectBot("friren");
+    deleted = true;
+    await store.actions.reloadBots();
+    expect(store.getState().bots.some((b) => b.name === "friren")).toBe(false);
+    expect(store.getState()).toMatchObject({ computerGone: null, ui: { view: "home" } });
   });
 
   it("roster: bots hidden before the roster never enter it", async () => {

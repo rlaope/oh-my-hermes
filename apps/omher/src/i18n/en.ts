@@ -2743,6 +2743,7 @@ export const en = {
   "thread.removeFailed": "Could not remove the thread: {error}",
   "thread.starting": "Starting the thread…",
   "thread.newFailed": "Could not start a thread: {error}",
+  "thread.goneElsewhere": "The thread you had open was removed",
   "thread.splitFailed": "The thread “{title}” did not open: {error}",
   "thread.splitSendFailed": "The thread “{title}” opened, but its task was not sent: {error}",
   "thread.splitLimit": "Not opened, a turn opens at most 3 threads: “{title}”",

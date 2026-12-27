@@ -566,6 +566,27 @@ test("a stalled bot lookup times out and releases the Check exactly once", async
   expect(await closed()).toEqual(["c1"]);
 });
 
+test("a computer that finishes connecting does not take the chat the person went on to", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-ssh").click();
+  const card = page.getByTestId("peer-card");
+  await card.getByTestId("peer-host").fill("demo@host.example");
+  await card.getByTestId("peer-label").fill("Mac mini");
+  await card.getByTestId("peer-check").click();
+  await expect(card.getByTestId("peer-found")).toBeVisible();
+  await mock("mock.attachDelay", { ms: 1200 });
+  await card.getByTestId("peer-connect").click();
+  await expect(card).toHaveCount(0);
+  await page.getByTestId("bot-friren").click();
+  await page.getByTestId("composer").click();
+  await page.keyboard.type("words for Friren");
+  await expect(page.getByTestId("bot-mac-mini:mini")).toBeVisible({ timeout: 5000 }); // listed all the same
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await calls()).filter((c) => c.op === "chat.send").map((c) => c.params.bot)).toEqual(["friren"]);
+});
+
 const MINI_LINK = { peer: "mac-mini", label: "Mac mini", host: "demo@host.example", url: `ws://127.0.0.1:5999/?token=${"0".repeat(32)}` };
 test("the open bot's computer is removed while the person types: Home, and the words go to no other bot", async ({ page }) => {
   await open(page);

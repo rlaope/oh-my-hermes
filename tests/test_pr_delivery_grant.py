@@ -398,6 +398,32 @@ class AttendedSessionTests(_Home):
             self.assertTrue(gate.nobody_can_answer("standalone"))
             self.assertFalse(session_attendance.escalation_can_reach_a_person("standalone"))
 
+    def test_a_turn_the_gateway_admitted_as_finite_is_held(self):
+        # Hermes 1.1.1 runs `chat -q` and Kanban workers through the gateway: platform `cli`, no
+        # single-query variable, the fact only on the admission.
+        host = SimpleNamespace(finite_turn_required=lambda: True)
+        with patch_modules({"gateway.session_context": None, "gateway.session_finite": host}):
+            session_attendance.note_session_platform(SESSION, "cli")
+            self.assertTrue(gate.nobody_can_answer("a session no turn was noted for"))
+        # The tool hook can run on a thread without the turn's context.
+        with patch_modules({"gateway.session_context": None, "gateway.session_finite": None}):
+            self.assertFalse(session_attendance.escalation_can_reach_a_person(SESSION))
+            for command in ("gh repo delete acme/widgets --yes", "gh pr merge 42", "git push origin HEAD:main",
+                            "git push origin HEAD:refs/heads/bot/x"):
+                with self.subTest(command=command):
+                    self.assertEqual(self.terminal(command)["action"], "block")
+
+    def test_a_person_who_resumes_a_single_query_session_is_there_again(self):
+        def admitted(finite):
+            host = SimpleNamespace(finite_turn_required=lambda: finite)
+            with patch_modules({"gateway.session_context": None, "gateway.session_finite": host}):
+                session_attendance.note_session_platform(SESSION, "cli")
+                return gate.nobody_can_answer(SESSION)
+
+        self.assertEqual([admitted(True), admitted(False), admitted(True)], [True, False, True])
+        # Without a gateway's word an earlier answer stays.
+        self.assertTrue(admitted(None))
+
     def test_an_empty_gateway_context_does_not_hide_the_process_marker(self):
         context = SimpleNamespace(get_session_env=lambda name, default: default)
         with patch_modules({"gateway.session_context": context}), mock.patch.dict(

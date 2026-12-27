@@ -364,6 +364,7 @@ test("a slow thread.create: the row and its chat show at the press, starting, th
 
 test("a slow thread.create that is refused: the pending row goes and the failure line shows", async ({ page }) => {
   await setup(page);
+  await page.getByTestId("composer").fill("old draft");
   await mock("mock.threadCreate", { delay_ms: 800, line: "Too many threads are open (48)" });
   await page.getByTestId("bot-row-kami").hover();
   await page.getByTestId("bot-new-kami").click();
@@ -371,7 +372,15 @@ test("a slow thread.create that is refused: the pending row goes and the failure
   await expect(rows).toHaveCount(1, { timeout: 500 });
   await page.keyboard.type("write the changelog");
   await expect(page.getByText("Too many threads are open (48)")).toBeVisible({ timeout: 4000 });
-  await expect(page.getByTestId("composer")).toHaveValue("write the changelog"); // in the chat the line is in
+  const box = page.getByTestId("composer");
+  await expect(box).toHaveValue("old draft\nwrite the changelog"); // in the chat the line is in
+  await page.keyboard.type(" please");
+  await page.keyboard.press("Enter"); // typed on while the chat changed: it must not send the old draft
+  await expect(box).toHaveValue("old draft\nwrite the changelog");
+  expect(await calls("chat.send")).toHaveLength(0);
+  await box.click();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await calls("chat.send")).length).toBe(1);
   await expect(page.getByTestId("threads-kami").locator("[data-thread]")).toHaveCount(0);
   await expect(page.getByTestId("thread-chat")).toHaveCount(0);
 });
