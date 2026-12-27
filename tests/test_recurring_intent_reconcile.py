@@ -6,6 +6,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from _cli_harness import run_cli
 from _local_package import load_local_package
@@ -13,6 +14,7 @@ from _local_package import load_local_package
 load_local_package()
 from omh.maintenance.cron_proof import cron_proof_payload
 from omh.system.paths import OmhPaths
+from omh.workflows import recurring_intent_reconcile
 from omh.workflows.recurring_intent_reconcile import reconcile_recurring_intents
 from omh.workflows.recurring_intents import (
     activate_recurring_intent,
@@ -135,12 +137,66 @@ class RecurringIntentReconcileTests(unittest.TestCase):
             self.assertEqual(row["recorded_run_refs"], [])
         for intent in (first, second):
             self.assertEqual(show_recurring_intent(self.paths, intent["intent_id"])["occurrences"], [])
-        update_recurring_intent(self.paths, unbind_recurring_intent_cron(show_recurring_intent(self.paths, second["intent_id"])))
+        update_recurring_intent(self.paths, second["intent_id"], unbind_recurring_intent_cron)
         result = reconcile_recurring_intents(
             self.paths, proof, record_observed=True, observer="operator", intent_id=first["intent_id"],
         )
         self.assertEqual(result["intents"][0]["recorded_run_refs"], ["run-1", "run-2"])
         self.assertNotIn("shared_job_binding", result["intents"][0]["drift_flags"])
+
+    def reconcile_after(self, intent: dict, *command: str) -> dict:
+        """Reconcile while another `omh ops` command changes the intent between the list and the write."""
+        write = recurring_intent_reconcile.update_recurring_intent
+
+        def changed_first(*args: object) -> dict:
+            status, _, err = run_cli(["--omh-home", str(self.paths.omh_home), "ops", command[0], intent["intent_id"], *command[1:]])
+            self.assertEqual(status, 0, err)
+            return write(*args)
+
+        with mock.patch.object(recurring_intent_reconcile, "update_recurring_intent", changed_first):
+            return reconcile_recurring_intents(
+                self.paths, cron_proof_payload(self.home), record_observed=True, observer="operator",
+            )["intents"][0]
+
+    def test_an_occurrence_recorded_between_list_and_write_is_kept(self) -> None:
+        """Mutation: write the record built from the list: the person's entry for run-1 is replaced."""
+        intent = self.intent()
+        row = self.reconcile_after(intent, "recurring-intent-occurrence", "--runtime-run-ref", "run-1",
+                                   "--runtime-surface", "hermes", "--observer", "ann", "--outcome", "failed")
+        stored = show_recurring_intent(self.paths, intent["intent_id"])
+        self.assertEqual([(occ["runtime_run"]["run_ref"], occ["observer"]) for occ in stored["occurrences"]],
+                         [("run-1", "ann"), ("run-2", "operator")])
+        self.assertEqual(row["recorded_run_refs"], ["run-2"])
+
+    def test_a_link_changed_between_list_and_write_takes_no_runs_of_the_old_job(self) -> None:
+        """Mutation: decide on the listed link: the old link is back, with its runs."""
+        for command, state in ((["--unbind"], "unlinked"), (["--job-id", "other", "--bound-by", "ann"], "job_missing")):
+            with self.subTest(state=state):
+                intent = self.intent()
+                row = self.reconcile_after(intent, "recurring-intent-bind", *command)
+                self.assertEqual((row["state"], row["recorded_run_refs"]), (state, []))
+                self.assertEqual(show_recurring_intent(self.paths, intent["intent_id"])["occurrences"], [])
+                (self.paths.recurring_intents_dir / f"{intent['intent_id']}.json").unlink()
+
+    def test_a_job_linked_twice_between_list_and_write_takes_no_runs(self) -> None:
+        """Mutation: count the links from the list: one Hermes run can become the receipt of two intents."""
+        first, second = self.intent(), self.intent("other")
+        write = recurring_intent_reconcile.update_recurring_intent
+
+        def linked_first(*args: object) -> dict:
+            status, _, err = run_cli(["--omh-home", str(self.paths.omh_home), "ops", "recurring-intent-bind",
+                                      second["intent_id"], "--job-id", "watch", "--bound-by", "ann"])
+            self.assertEqual(status, 0, err)
+            return write(*args)
+
+        with mock.patch.object(recurring_intent_reconcile, "update_recurring_intent", linked_first):
+            row = reconcile_recurring_intents(
+                self.paths, cron_proof_payload(self.home), record_observed=True, observer="operator",
+                intent_id=first["intent_id"],
+            )["intents"][0]
+        self.assertEqual(row["recorded_run_refs"], [])
+        self.assertIn("shared_job_binding", row["drift_flags"])
+        self.assertEqual(show_recurring_intent(self.paths, first["intent_id"])["occurrences"], [])
 
     def test_cli_requires_observer_and_supports_a_single_intent(self) -> None:
         intent = self.intent()

@@ -5,14 +5,18 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from _cli_harness import run_cli
 from _local_package import load_local_package
+from _platform_support import requires_enforced_file_lock
 
 load_local_package()
 from omh.paths import resolve_paths
 from omh.skills.catalog import builtin_definitions, installable_skill_names, omh_skill_display_name
+from omh.system.local_store import FileLockTimeout, file_lock
 from omh.workflow_learning import WorkflowLearningError
+from omh.workflows import skill_draft
 from omh.workflows.skill_draft import (
     SKILL_DRAFT_ACTIVE_STATE,
     SKILL_DRAFT_CATALOG_INDEX_LINE_BYTE_LIMIT,
@@ -481,6 +485,75 @@ class SkillDraftCliTests(unittest.TestCase):
             stored = show_skill_draft(paths, draft_id)
             self.assertTrue(skill_draft_is_active(stored))
             self.assertEqual(stored["provenance"]["review"]["reviewer_ref"], "maintainer")
+
+    def draft_command(self, *command: str, status: int = 0) -> dict:
+        """One `omh learning skill-draft` command in this test's own home; what it printed, or its error."""
+        if not hasattr(self, "root"):
+            self.root = Path(self.enterContext(TemporaryDirectory()))
+            self.paths = resolve_paths(str(self.root / ".omh"), str(self.root / ".hermes"))
+        got, stdout, stderr = run_cli(
+            ["--omh-home", str(self.root / ".omh"), "--hermes-home", str(self.root / ".hermes"), *command]
+        )
+        self.assertEqual(got, status, stderr)
+        return json.loads(stdout) if status == 0 else {"error": stderr}
+
+    def test_the_same_draft_again_keeps_the_review(self) -> None:
+        """Mutation: write the new draft over the stored one: the approval is gone and the draft inactive."""
+        for decision, active in (("approve", True), ("reject", False), ("revise", False)):
+            with self.subTest(decision=decision):
+                new = [*_new_command(EXPLICIT_TEACH_REQUEST), "--source-run", f"run-{decision}"]
+                draft_id = self.draft_command(*new)["draft"]["draft_id"]
+                reviewed = self.draft_command("learning", "skill-draft", "review", draft_id, "--decision", decision)["draft"]
+
+                again = self.draft_command(*new)
+
+                self.assertEqual(show_skill_draft(self.paths, draft_id), reviewed)
+                self.assertEqual(skill_draft_is_active(reviewed), active)
+                self.assertEqual(again["draft"], reviewed)
+                self.assertEqual(again["next_command"], f"omh learning skill-draft show {draft_id}")
+
+    def test_another_summary_under_a_decided_draft_is_refused_until_it_is_reopened(self) -> None:
+        """Mutation: answer with the stored draft: a new request comes back as approved long ago."""
+        draft_id = self.draft_command(*_new_command(EXPLICIT_TEACH_REQUEST))["draft"]["draft_id"]
+        review = ["learning", "skill-draft", "review", draft_id, "--decision"]
+        other = _new_command("turn this into a skill: the smoke checklist, also for hotfixes")
+        for decision in ("approve", "reject"):
+            with self.subTest(decision=decision):
+                reviewed = self.draft_command(*review, decision)["draft"]
+                self.assertIn("--decision revise", self.draft_command(*other, status=2)["error"])
+                self.assertEqual(show_skill_draft(self.paths, draft_id), reviewed)
+        self.draft_command(*review, "revise")
+        reopened = self.draft_command(*other)["draft"]
+        self.assertEqual(reopened["draft_id"], draft_id)
+        self.assertIn("hotfixes", show_skill_draft(self.paths, draft_id)["summary"])
+        self.assertEqual(reopened["provenance"]["review"]["decision"], "pending")
+
+    def test_a_summary_that_was_too_long_can_be_shortened(self) -> None:
+        """Mutation: create only: the check asks for a shorter summary and the long one comes back for good."""
+        oversized = "turn this into a skill: " + ("release smoke verification across every supported host " * 8)
+        self.assertFalse(self.draft_command(*_new_command(oversized))["generated_output_check"]["ok"])
+        self.assertTrue(self.draft_command(*_new_command(EXPLICIT_TEACH_REQUEST))["generated_output_check"]["ok"])
+
+    @requires_enforced_file_lock
+    def test_a_review_decides_under_the_lock_of_the_draft(self) -> None:
+        """Mutation: read, review, then write: a second review in between is written over."""
+        draft_id = self.draft_command(*_new_command(EXPLICIT_TEACH_REQUEST))["draft"]["draft_id"]
+        check, looked = skill_draft.check_skill_draft_generated_output, []
+
+        def check_while_locked(draft: dict) -> dict:
+            with self.assertRaises(FileLockTimeout), file_lock(skill_draft_path(self.paths, draft_id), timeout_seconds=0):
+                pass
+            looked.append(draft_id)
+            return check(draft)
+
+        with mock.patch.object(skill_draft, "check_skill_draft_generated_output", check_while_locked):
+            self.draft_command("learning", "skill-draft", "review", draft_id, "--decision", "approve")
+        self.assertEqual(looked, [draft_id])
+
+    def test_a_review_of_a_wrong_id_leaves_no_file_behind(self) -> None:
+        error = self.draft_command("learning", "skill-draft", "review", "no-such", "--decision", "approve", status=2)["error"]
+        self.assertIn("skill draft not found: no-such", error)
+        self.assertFalse(self.paths.learning_skill_drafts_dir.exists())
 
     def test_cli_dry_run_records_nothing(self) -> None:
         with TemporaryDirectory() as tmp:

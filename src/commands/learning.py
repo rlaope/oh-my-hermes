@@ -60,10 +60,11 @@ from ..workflows.skill_draft import (
     build_skill_draft,
     check_skill_draft_generated_output,
     list_skill_drafts,
-    review_skill_draft,
+    review_stored_skill_draft,
     show_skill_draft,
     skill_draft_is_active,
     skill_draft_ref,
+    skill_draft_summary,
     write_skill_draft,
 )
 from ..local_store import utc_now
@@ -609,9 +610,10 @@ def cmd_learning_skill_draft_new(args: argparse.Namespace) -> int:
         )
         return 1
     try:
-        checks = check_skill_draft_generated_output(draft)
         if not args.dry_run:
-            write_skill_draft(paths, draft)
+            draft = write_skill_draft(paths, draft)
+        checks = check_skill_draft_generated_output(draft)
+        step = "review {} --decision approve" if skill_draft_summary(draft)["review_decision"] == "pending" else "show {}"
     except (OSError, ValueError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
     _print_json(
@@ -623,7 +625,7 @@ def cmd_learning_skill_draft_new(args: argparse.Namespace) -> int:
             "skill_draft_ref": skill_draft_ref(str(draft["draft_id"])),
             "draft": draft,
             "generated_output_check": checks,
-            "next_command": f"omh learning skill-draft review {draft['draft_id']} --decision approve",
+            "next_command": f"omh learning skill-draft {step.format(draft['draft_id'])}",
             "claim_boundary": SKILL_DRAFT_CLAIM_BOUNDARY_NOTE,
         }
     )
@@ -668,15 +670,14 @@ def cmd_learning_skill_draft_show(args: argparse.Namespace) -> int:
 
 def cmd_learning_skill_draft_review(args: argparse.Namespace) -> int:
     try:
-        paths = _paths(args)
-        reviewed = review_skill_draft(
-            show_skill_draft(paths, args.draft_id),
+        reviewed = review_stored_skill_draft(
+            _paths(args),
+            args.draft_id,
             decision=args.decision,
             reviewer_ref=args.reviewer_ref or "operator",
             reviewed_at=utc_now(),
             review_note=args.review_note or "",
         )
-        write_skill_draft(paths, reviewed)
     except FileNotFoundError as exc:
         raise OmhError(f"skill draft not found: {args.draft_id}") from exc
     except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:

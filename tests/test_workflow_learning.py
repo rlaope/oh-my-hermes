@@ -4,8 +4,11 @@ import json
 import unittest
 from tempfile import TemporaryDirectory
 from pathlib import Path
+from unittest import mock
 
+from _cli_harness import run_cli
 from _local_package import load_local_package
+from _platform_support import requires_enforced_file_lock
 
 load_local_package()
 from omh.paths import resolve_paths
@@ -49,6 +52,8 @@ from omh.workflow_learning import (
     write_regression_case,
     write_self_improvement_store_route,
 )
+from omh.system.local_store import FileLockTimeout, file_lock
+from omh.workflows import self_improvement_routes
 from omh.wrapper.contract import build_chat_interaction_payload
 
 
@@ -493,6 +498,49 @@ class WorkflowLearningTests(unittest.TestCase):
             export = build_learning_export_bundle(paths)
             self.assertNotIn("store_routes", export["records"])
             self.assertEqual(export["provenance"]["source_trace_count"], 0)
+
+    def test_the_same_signal_again_keeps_the_decision(self) -> None:
+        """Mutation: write the new route over the stored one: a discarded lesson is back in the review queue."""
+        with TemporaryDirectory() as tmp:
+            home = ["--omh-home", str(Path(tmp) / ".omh"), "--hermes-home", str(Path(tmp) / ".hermes"), "learning"]
+            signal = [*home, "route-signal", "always run the linter before you commit", "--source-ref", "m1", "--record"]
+
+            def ok(command: list[str]) -> dict:
+                status, stdout, stderr = run_cli(command)
+                self.assertEqual(status, 0, stderr)
+                return json.loads(stdout)
+
+            route_id = ok(signal)["store_route"]["route_id"]
+            # Nobody has decided yet: another title is taken, as before.
+            self.assertEqual(ok([*signal, "--title", "Linter"])["store_route"]["title"], "Linter")
+            discarded = ok([*home, "review-route", route_id, "--decision", "discard"])["store_route"]
+            self.assertEqual(discarded["status"], "discarded")
+
+            self.assertEqual(ok([*signal, "--title", "Linter"])["store_route"], discarded)
+            status, _, stderr = run_cli([*signal, "--title", "Something else"])
+            self.assertEqual(status, 2)
+            self.assertIn("discarded", stderr)
+            self.assertIn("--source-ref", stderr)
+            routes = ok([*home, "store-routes", "--include-resolved"])["store_routes"]
+            self.assertEqual(routes, [discarded])
+
+    @requires_enforced_file_lock
+    def test_a_route_review_decides_under_the_lock_of_the_route(self) -> None:
+        """Mutation: read, review, then write: a second review in between is written over."""
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            routing = build_self_improvement_store_routing("always run the linter before you commit")
+            route_id = write_self_improvement_store_route(paths, build_self_improvement_store_route_record(routing))["route_id"]
+            path = self_improvement_routes.self_improvement_store_route_path(paths, route_id)
+            review = self_improvement_routes.reviewed_self_improvement_store_route_record
+
+            def review_while_locked(record: dict, **decision: str) -> dict:
+                with self.assertRaises(FileLockTimeout), file_lock(path, timeout_seconds=0):
+                    pass
+                return review(record, **decision)
+
+            with mock.patch.object(self_improvement_routes, "reviewed_self_improvement_store_route_record", review_while_locked):
+                self.assertEqual(review_self_improvement_store_route(paths, route_id, decision="discard")["status"], "discarded")
 
     def test_learning_review_queue_tracks_candidate_decisions_without_raw_review_note(self) -> None:
         with TemporaryDirectory() as tmp:

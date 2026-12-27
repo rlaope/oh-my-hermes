@@ -81,6 +81,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -90,6 +91,7 @@ from ..local_store import (
     atomic_write_json,
     compact_utc_stamp,
     ensure_dir,
+    locked_json_update,
     read_json_object,
     read_json_object_result,
     string_list as _string_list,
@@ -463,10 +465,7 @@ def build_recurring_intent(
         "claim_boundary": _claim_boundary(),
     }
     _refresh_derived_blocks(record, revised_at=created)
-    errors = validate_recurring_intent(record)
-    if errors:
-        raise ValueError("; ".join(errors))
-    return record
+    return _valid(record)
 
 
 def preview_recurring_intent(record: dict[str, Any]) -> dict[str, Any]:
@@ -659,10 +658,7 @@ def revise_recurring_intent(
             "approval_ref": "",
         }
     _refresh_derived_blocks(updated, revised_at=revised)
-    errors = validate_recurring_intent(updated)
-    if errors:
-        raise ValueError("; ".join(errors))
-    return updated
+    return _valid(updated)
 
 
 def bind_recurring_intent_cron(
@@ -676,27 +672,20 @@ def bind_recurring_intent_cron(
 ) -> dict[str, Any]:
     """Record a local link, not proof of a job, activation, or execution."""
     updated = _clone(record)
-    updated["cron_binding"] = {
-        "profile": profile,
-        "job_id": job_id,
-        "bound_at": utc_now() if bound_at is None else bound_at,
-        "bound_by": bound_by,
-        "binding_surface": binding_surface,
-    }
-    errors = validate_recurring_intent(updated)
-    if errors:
-        raise ValueError("; ".join(errors))
-    return updated
+    link = {"profile": profile, "job_id": job_id, "bound_by": bound_by, "binding_surface": binding_surface}
+    if bound_at is None:
+        # Runs before `bound_at` do not count: the same link again must not move it past a failure.
+        stored = _dict_at(record, "cron_binding")
+        bound_at = stored["bound_at"] if stored == link | {"bound_at": stored.get("bound_at")} else utc_now()
+    updated["cron_binding"] = link | {"bound_at": bound_at}
+    return _valid(updated)
 
 
 def unbind_recurring_intent_cron(record: dict[str, Any]) -> dict[str, Any]:
     """Remove only the local link; leave approval, lifecycle, and evidence intact."""
     updated = _clone(record)
     updated.pop("cron_binding", None)
-    errors = validate_recurring_intent(updated)
-    if errors:
-        raise ValueError("; ".join(errors))
-    return updated
+    return _valid(updated)
 
 
 def activate_recurring_intent(
@@ -761,10 +750,7 @@ def activate_recurring_intent(
     }
     updated["updated_at"] = observed
     _refresh_derived_blocks(updated, revised_at=str(updated["revision"]["revised_at"]))
-    errors = validate_recurring_intent(updated)
-    if errors:
-        raise ValueError("; ".join(errors))
-    return updated
+    return _valid(updated)
 
 
 def record_recurring_intent_occurrence(
@@ -849,10 +835,7 @@ def record_recurring_intent_occurrence(
     updated["updated_at"] = observed
     _apply_failure_pause(updated, paused_at=observed)
     _refresh_derived_blocks(updated, revised_at=str(updated["revision"]["revised_at"]))
-    errors = validate_recurring_intent(updated)
-    if errors:
-        raise ValueError("; ".join(errors))
-    return updated
+    return _valid(updated)
 
 
 def unset_failure_policy_decisions(record: dict[str, Any]) -> list[FailurePolicyDecision]:
@@ -1152,29 +1135,38 @@ def validate_recurring_intent(record: dict[str, Any]) -> list[str]:
     return errors
 
 
+def _valid(record: dict[str, Any]) -> dict[str, Any]:
+    if errors := validate_recurring_intent(record):
+        raise ValueError("; ".join(errors))
+    return record
+
+
 def write_recurring_intent(paths: OmhPaths, record: dict[str, Any]) -> dict[str, Any]:
-    errors = validate_recurring_intent(record)
-    if errors:
-        raise ValueError("; ".join(errors))
-    intent_id = str(record["intent_id"])
-    if recurring_intent_exists(paths, intent_id):
-        raise ValueError(f"recurring intent already exists: {intent_id}")
-    atomic_write_json(_intent_path(paths, intent_id), record, private=True)
+    intent_id = str(_valid(record)["intent_id"])
+
+    def create(_stored: dict[str, Any]) -> dict[str, Any]:
+        if recurring_intent_exists(paths, intent_id):
+            raise ValueError(f"recurring intent already exists: {intent_id}")
+        return record
+
+    locked_json_update(_intent_path(paths, intent_id), create, private=True)
     _write_index_cache(paths)
     return record
 
 
-def update_recurring_intent(paths: OmhPaths, record: dict[str, Any]) -> dict[str, Any]:
-    """Replace a stored intent in place; unlike a blueprint, an intent has a lifecycle."""
-    errors = validate_recurring_intent(record)
-    if errors:
-        raise ValueError("; ".join(errors))
-    intent_id = str(record["intent_id"])
-    if not recurring_intent_exists(paths, intent_id):
-        raise FileNotFoundError(intent_id)
-    atomic_write_json(_intent_path(paths, intent_id), record, private=True)
+def update_recurring_intent(
+    paths: OmhPaths, intent_id: str, change: Callable[[dict[str, Any]], dict[str, Any] | None],
+) -> dict[str, Any]:
+    """Change a stored intent under its lock. `change` decides on what is stored now; None leaves it as it is."""
+    show_recurring_intent(paths, intent_id)  # a wrong id leaves no lock file
+
+    def checked(stored: dict[str, Any]) -> dict[str, Any] | None:
+        changed = change(stored)
+        return None if changed is None else _valid(changed)
+
+    written = locked_json_update(_intent_path(paths, intent_id), checked, private=True)
     _write_index_cache(paths)
-    return record
+    return written
 
 
 def list_recurring_intents(paths: OmhPaths, *, limit: int | None = None) -> list[dict[str, Any]]:

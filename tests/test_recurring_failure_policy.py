@@ -757,18 +757,15 @@ class FailurePolicyCliTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths = OmhPaths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             base = ["--omh-home", str(paths.omh_home), "ops"]
-            record = _activate(
-                write_recurring_intent(
-                    paths,
-                    build_recurring_intent(
-                        REQUEST,
-                        created_at="2026-06-16T00:00:00Z",
-                        **{**SAFE_POLICY, "failure_pause_threshold": 2},
-                    ),
-                )
-            )
-            update_recurring_intent(paths, record)
-            intent_id = record["intent_id"]
+            intent_id = write_recurring_intent(
+                paths,
+                build_recurring_intent(
+                    REQUEST,
+                    created_at="2026-06-16T00:00:00Z",
+                    **{**SAFE_POLICY, "failure_pause_threshold": 2},
+                ),
+            )["intent_id"]
+            update_recurring_intent(paths, intent_id, _activate)
 
             for index in range(2):
                 status, _stdout, stderr = run_cli(
