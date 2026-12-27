@@ -632,6 +632,7 @@ def _record_delegation_continuity(paths: OmhPaths, payload: dict[str, object]) -
                     "subtask completing is not this obligation being met."
                 ),
                 outcome=outcome,
+                link_existing=True,
             )
     except (OSError, ValueError) as exc:
         return {"recorded": False, "reason": "goal_ledger_write_failed", "error": str(exc)}
