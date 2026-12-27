@@ -32,6 +32,7 @@ export function RecentUse({ bot, botName, rows }: { bot: string; botName: string
   const line = (u: LoginUse) => {
     // two logins of one site look alike here: the username as the list has it now, and only while it is for that site
     const saved = rows?.find((r) => r.id === u.login);
+    // not "no longer": the bot can have saved it after the list was read
     const which = !rows || !u.login ? "" : !saved ? t("vl.use.gone") : saved.origin === u.origin ? t("vl.use.now", { user: saved.identifier }) : t("vl.use.moved");
     const from = u.backend === "browser" ? t("vl.use.browser") : u.backend === "local" ? "" : t("vl.use.from", { name: MANAGER[u.backend] });
     return [t(u.action === "fill" ? "vl.use.fill" : "vl.use.saved", { at: when(u.at) }), from, which].filter(Boolean).join(" · ");

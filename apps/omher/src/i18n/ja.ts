@@ -530,7 +530,7 @@ export const ja: Record<Key, string> = {
   "vl.use.fill": "最後の入力: {at}",
   "vl.use.saved": "会話で保存: {at}",
   "vl.use.now": "現在保存されているユーザー名: {user}",
-  "vl.use.gone": "このログインはもう一覧にありません",
+  "vl.use.gone": "このログインは上の一覧にありません",
   "vl.use.moved": "このログインは現在、別のサイト用に保存されています",
   "vl.use.names": "ログインの一覧を読み込んでいないため、ユーザー名は表示されません。一覧は {bot} がオンのときに読み込めます。",
   "vl.use.from": "使用元: {name}",

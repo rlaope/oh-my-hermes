@@ -530,7 +530,7 @@ export const zh: Record<Key, string> = {
   "vl.use.fill": "上次填写：{at}",
   "vl.use.saved": "在聊天中保存：{at}",
   "vl.use.now": "现在保存的用户名：{user}",
-  "vl.use.gone": "此登录信息已不在列表中",
+  "vl.use.gone": "此登录信息不在上面的列表中",
   "vl.use.moved": "此登录信息现在保存给另一个网站",
   "vl.use.names": "这里没有用户名，因为没有读取登录信息列表。{bot} 开启时可以读取列表。",
   "vl.use.from": "来自 {name}",
