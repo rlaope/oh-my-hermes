@@ -359,12 +359,15 @@ for (const width of [320, 390])
     await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
     const card = timeline.getByTestId("card-interview");
     const low = () => card.locator(".iv-chip, .card-btn, .card-in").evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().height < 44).map((e) => e.textContent || e.className));
-    await expect(card.getByTestId("iv-skip-all")).toBeVisible();
+    await expect(card.getByTestId("iv-step")).toBeVisible();
     expect(await low()).toEqual([]);
     await card.getByRole("radio", { name: "Users" }).click();
     await expect(card.getByTestId("iv-skip-all")).toHaveCount(0);
     expect(await low()).toEqual([]);
     if (process.env.QUESTION_SHOTS) await card.screenshot({ path: `${process.env.QUESTION_SHOTS}/narrow-card-${width}.png` });
+    for (let i = 0; i < 3; i++) await card.getByRole("button", { name: "Next" }).click();
+    expect(await low()).toEqual([]);
+    await page.waitForTimeout(600); // Submit takes no press in its first half second there
     await card.getByRole("button", { name: "Submit" }).click();
     await expect(card).toHaveCount(0);
     const name = page.locator(".composer-bar .mp-l");
@@ -403,7 +406,7 @@ for (const theme of ["light", "dark"] as const)
       for (const step of ["open", "picked"]) {
         if (step === "picked") await card.getByText("Developers", { exact: true }).click();
         for (const part of width === 320 ? ["top", "end"] : ["top"]) {
-          await card.getByTestId(part === "top" ? "ask-end" : "iv-count").evaluate((e) => e.scrollIntoView({ block: "center" }));
+          await card.locator(part === "top" ? "[data-testid=ask-end]" : ".card-acts").evaluate((e) => e.scrollIntoView({ block: "center" }));
           await page.screenshot({ path: `${dir}/${theme}-${lang}-${width}-${step}-${part}.png` });
         }
         expect(await card.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);

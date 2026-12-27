@@ -9923,7 +9923,9 @@ def _memory_new_guard_applies(normalized_query: str) -> bool:
 # are "under context/" dispatched memory-sync on that path segment alone. A path
 # here ends in a slash or a file with an extension, so "memory/context" and
 # "and/or" stay words.
-_PATH_LIKE_RE = re.compile(r"(?<![\w/])(?:[~.]?/)?(?:[\w.-]+/)+(?:[\w-]+\.\w+)?(?![\w/])")
+# What turns out to be no path is taken whole (group 1) and kept: tried again from each dot or hyphen in it,
+# thousands of them took seconds.
+_PATH_LIKE_RE = re.compile(r"(?<![\w/])(?:(?:[~.]?/)?(?:[\w.-]+/)+(?:[\w-]+\.\w+)?(?![\w/])|((?:[\w.-]+/)*[\w.-]+))")
 _SYSTEM_MEMORY_WORDS = frozenset(
     {"usage", "leak", "leaks", "leaking", "heap", "ram", "oom", "rss", "allocation", "allocations", "gc", "footprint"}
 )
@@ -9945,7 +9947,7 @@ def _memory_curation_guard_applies(normalized_query: str, query_tokens: set[str]
     context = bool(_MEMORY_CURATION_CONTEXT_TOKENS & query_tokens)
     hermes_context = _contains_phrase(normalized_query, ("hermes", "헤르메스"))
     omh_context = _contains_phrase(normalized_query, ("omh", "oh-my-hermes", "oh my hermes"))
-    memory_context = bool(_MEMORY_STORE_TOKENS & routing_tokens(_PATH_LIKE_RE.sub(" ", normalized_query)))
+    memory_context = bool(_MEMORY_STORE_TOKENS & routing_tokens(_PATH_LIKE_RE.sub(lambda m: m[1] or " ", normalized_query)))
     if _scheduled_ops_blueprint_guard_applies(normalized_query, query_tokens) and not (
         hermes_context or omh_context or memory_context
     ):

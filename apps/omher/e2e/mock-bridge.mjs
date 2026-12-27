@@ -957,6 +957,8 @@ let hermesMachines = [], machinesOld = false, machinesNext = null;
 // A bot's backup models (fallback.*, BOUNDARY rule 71): bot -> { chain, editable, fail } in memory; `fail` is the line
 // Hermes refuses the next set with. mock.fallback seeds or changes one.
 let fallbacks;
+// How long a bot's question waits (clarify.limit*, BOUNDARY rule 123): bot -> { seconds, old, fail }. mock.limit changes one.
+let limits;
 // Voice (voice.*, BOUNDARY rule 54): what voice.info answers, the next transcript, the next failure, and the delay.
 let voiceInfo, voiceTranscript, voiceProvider, voiceNext, voiceMs, voiceParts, voiceQueue, voiceBusy, voiceBusyMax;
 const VOICE_INFO = () => ({
@@ -1471,6 +1473,7 @@ function reset() {
   computerMs = 200;
   computerBusy = 0;
   fallbacks = new Map();
+  limits = new Map();
   voiceInfo = VOICE_INFO();
   voiceTranscript = "check the deploy logs";
   voiceProvider = "local";
@@ -1724,6 +1727,10 @@ const PROVIDER_ALIAS = { openai: "openrouter" };
 const providerId = (slug) => PROVIDER_ALIAS[String(slug).trim().toLowerCase()] ?? String(slug).trim().toLowerCase();
 // models.options: each provider with its id, as the bridge adds it for the backup picker (rule 71)
 const withIds = (providers) => providers.map((pr) => ({ ...pr, id: providerId(pr.slug) }));
+const limitOf = (b) => {
+  const { seconds = 90, old = false } = limits.get(b.name) ?? {};
+  return { seconds, old };
+};
 const fallbackOf = (b) => fallbacks.get(b.name) ?? { chain: [], editable: true, fail: "" };
 const fallbackRead = (b) => {
   const chain = structuredClone(fallbackOf(b).chain);
@@ -3094,6 +3101,11 @@ const OPS = {
   },
   "voice.tts.stop": () => ({}),
   "fallback.get": (p) => fallbackRead(fallbackBot(p)),
+  "clarify.limit": async (p) => {
+    const b = needBotAny(p);
+    await limits.get(b.name)?.run; // as the bridge: a change on its way ends first
+    return limitOf(b);
+  },
   "kanban.list": (p) => {
     kanbanCheck(p, false);
     return { tasks: p.bot === "kami" ? Object.values(kanban).map(kanbanRow) : [] };
@@ -3225,6 +3237,19 @@ const OPS = {
     memoryState.discord_emoji_synced = true;
     memoryState.recall_glyphs.discord = glyph;
     return { ok: true, bot: typeof p.bot === "string" && p.bot ? p.bot : "default", emoji_name: "omh_book", emoji_id: "123456789012345678", glyph, created };
+  },
+  "clarify.limit_set": (p) => {
+    const b = needBotAny(p);
+    if (![90, 300, 900, 0].includes(p.seconds)) throw new OpError("bad_request", "seconds is one of the waiting times omher offers");
+    const now = limits.get(b.name) ?? {};
+    if (now.old) throw new OpError("older_key", `clarify.timeout in ${b.display_name}'s config.yaml wins over this setting`);
+    const run = new Promise((res) => setTimeout(res, 300));
+    limits.set(b.name, { ...now, run });
+    return run.then(() => {
+      if (now.fail) return { outcome: "failed", line: now.fail, ...limitOf(b) };
+      limits.set(b.name, { seconds: p.seconds });
+      return { outcome: "ok", ...limitOf(b) };
+    });
   },
   "fallback.set": (p) => {
     const b = fallbackBot(p);
@@ -4151,6 +4176,11 @@ const OPS = {
     if (p.next && typeof p.next === "object") computerNext[String(p.next.verb)] = { line: String(p.next.line), unknown: p.next.unknown === true };
     if (typeof p.ms === "number") computerMs = p.ms;
     if (typeof p.busy === "number") computerBusy = p.busy;
+    return {};
+  },
+  // mock.limit {bot, seconds, old?, fail?}: a bot's waiting time as its config holds it, and what Hermes refuses the next set with
+  "mock.limit": (p) => {
+    limits.set(needBotAny(p).name, { seconds: p.seconds, old: p.old === true, fail: p.fail });
     return {};
   },
   // mock.fallback {bot, chain?, editable?, fail?}: a bot's backup models as its config holds them (an entry may carry
