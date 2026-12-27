@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "sea-glass",
+  "name": "Sea Glass",
+  "author": "omher",
+  "license": "MIT",
+  "kind": "light",
+  "colors": {
+    "foreground": "#22343a",
+    "background": "#f2f8f5",
+    "cursor": "#0d6b6a",
+    "cursorAccent": "#f2f8f5",
+    "selectionBackground": "#a3d2c8",
+    "selectionForeground": "#16262b",
+    "black": "#22343a",
+    "red": "#a8312f",
+    "green": "#23683f",
+    "yellow": "#725400",
+    "blue": "#1f5891",
+    "magenta": "#7b3f86",
+    "cyan": "#086568",
+    "white": "#d3e0db",
+    "brightBlack": "#56686c",
+    "brightRed": "#8d2322",
+    "brightGreen": "#185431",
+    "brightYellow": "#5d4400",
+    "brightBlue": "#16487a",
+    "brightMagenta": "#66306f",
+    "brightCyan": "#045255",
+    "brightWhite": "#e4eeea"
+  },
+  "background": {
+    "type": "gradient",
+    "from": "#f1f8f5",
+    "to": "#a9d5cd",
+    "angle": 170,
+    "veil": 0.3
+  }
+}
