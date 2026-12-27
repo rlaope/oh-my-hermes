@@ -397,14 +397,6 @@ test("an Enter that commits Korean does not hand it over", async ({ page }) => {
   await expect.poll(async () => (await answers(page)).map((a: any) => a.value)).toEqual(["한"]);
 });
 
-test("a phone page takes a login but not a computer's password", async ({ page }) => {
-  await page.addInitScript(() => Object.assign(window, { __OMHER_RELAY__: 1 }));
-  await start(page);
-  await ask(page, { kind: "sudo" });
-  await expect(page.getByTestId("secure-elsewhere")).toHaveText("Enter this on your computer. A phone cannot take it, and with only a phone connected the bot is told no at once.");
-  await expect(page.getByTestId("card-secure").locator("input, button")).toHaveCount(0);
-});
-
 test("a page that is not a secure context takes nothing", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(window, "isSecureContext", { value: false }));
   await start(page);

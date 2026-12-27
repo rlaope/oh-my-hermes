@@ -64,7 +64,7 @@ class SecureCase(BridgeCase):
         s = Session(ws)
         self.addCleanup(s.task.cancel)
         if ready:
-            self.assertTrue((await s.req("secure.ready"))["ok"])
+            self.assertEqual((await s.req("secure.ready"))["ok"], not phone)  # a phone may not say it (rule 113)
         return s
 
     def gateway(self, env, *, settle: str | None = "resolved", fail=False, socket=False) -> list[dict]:
@@ -337,29 +337,47 @@ class WhoCanAnswer(SecureCase):
             r = await s.req("secure.respond", bot="kami", request_id="srq-sudo", kind="sudo", value="x")
             self.assertEqual(r["error"]["code"], "not_open")
 
-    async def test_a_phone_may_answer_a_login_and_a_code_only(self):
-        self.assertEqual(ob.SECURE_PHONE_KINDS, {"vault.save_login", "vault.code"})
+    async def test_a_phone_is_no_page_that_can_take_a_value(self):
         async with Env() as env:
             phone = await self.page(env, phone=True)
             await phone.req("chat.open", bot="kami")
             sent = self.gateway(env)
-            for kind in PROMPTS:
-                if kind not in ob.SECURE_PHONE_KINDS:  # no computer page is open: nobody could answer
-                    env.clients["kami"].events.put_nowait(ask(f"alone-{kind}", kind))
-                    await self.declined(sent, f"alone-{kind}")
+            for kind in PROMPTS:  # only a phone is connected: the bot is told at once
+                env.clients["kami"].events.put_nowait(ask(f"alone-{kind}", kind))
+                await self.declined(sent, f"alone-{kind}")
+            self.assertEqual((env.bridge.secure_pages, env.bridge.conns["kami"].secure), ({}, {}))
             sent.clear()
-            await self.page(env)
+            s = await self.page(env)
             for kind in PROMPTS:
                 with self.subTest(kind=kind):
-                    await self.raised(env, phone, f"srq-{kind}", kind)
+                    await self.raised(env, s, f"srq-{kind}", kind)
                     for answer in (typed(kind), {"decline": True}):
-                        if kind in ob.SECURE_PHONE_KINDS and "decline" in answer:
-                            continue
                         r = await phone.req("secure.respond", bot="kami", request_id=f"srq-{kind}", kind=kind, **answer)
+                        self.assertEqual(r["error"]["code"], "forbidden")
+            self.assertEqual(sent, [])
+            self.assertFalse([e for e in phone.events if e["event"].startswith("secure.")])
+
+    async def test_with_its_ops_open_a_phone_answers_a_login_and_a_code_only(self):
+        """The bridge's own check of the kind, for when the phone has its login sheets."""
+        self.assertEqual(ob.SECURE_PHONE_KINDS, {"vault.save_login", "vault.code"})
+        async with Env() as env:
+            with mock.patch.object(ob.Bridge, "PHONE_OPS", ob.Bridge.PHONE_OPS | {"secure.ready", "secure.respond"}):
+                phone = await self.page(env, phone=True, ready=False)
+                self.assertTrue((await phone.req("secure.ready"))["ok"])
+                await phone.req("chat.open", bot="kami")
+                sent = self.gateway(env)
+                for kind in PROMPTS:
+                    if kind not in ob.SECURE_PHONE_KINDS:
+                        env.clients["kami"].events.put_nowait(ask(f"alone-{kind}", kind))
+                        await self.declined(sent, f"alone-{kind}")
+                sent.clear()
+                s = await self.page(env)
+                for kind in PROMPTS:
+                    with self.subTest(kind=kind):
+                        await self.raised(env, s, f"srq-{kind}", kind)
+                        r = await phone.req("secure.respond", bot="kami", request_id=f"srq-{kind}", kind=kind, **typed(kind))
                         self.assertEqual(r["ok"], kind in ob.SECURE_PHONE_KINDS)
-                        if not r["ok"]:
-                            self.assertEqual(r["error"]["code"], "forbidden")
-            self.assertEqual({f["id"] for f in sent}, {"srq-vault.save_login", "srq-vault.code"})
+                self.assertEqual({f["id"] for f in sent}, {"srq-vault.save_login", "srq-vault.code"})
 
     async def test_a_page_that_never_said_it_is_ready_cannot_answer(self):
         async with Env() as env:
@@ -414,7 +432,9 @@ class WhoCanAnswer(SecureCase):
             await phone.ws.close()
             await asyncio.sleep(0.05)
             env.clients["kami"].events.put_nowait(ask("srq-3", "sudo"))  # a phone that reloads could not answer it
+            env.clients["kami"].events.put_nowait(ask("srq-4", "vault.code"))
             await self.declined(sent, "srq-3")
+            await self.declined(sent, "srq-4")
 
     async def test_a_chat_has_only_so_many_open_at_once(self):
         with tempfile.TemporaryDirectory() as folder:

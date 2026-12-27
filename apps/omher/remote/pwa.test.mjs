@@ -22,7 +22,8 @@ afterEach(async () => {
 
 async function serve() {
   const dist = fs.mkdtempSync(path.join(os.tmpdir(), "omher-dist-"));
-  fs.writeFileSync(path.join(dist, "index.html"), `<!doctype html><html>${DESKTOP_HEAD}<body></body></html>`);
+  fs.mkdirSync(path.join(dist, "phone"));
+  fs.writeFileSync(path.join(dist, "phone", "phone.html"), `<!doctype html><html>${DESKTOP_HEAD}<body></body></html>`);
   cleanup.push(() => fs.rmSync(dist, { recursive: true, force: true }));
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "omher-state-"));
   cleanup.push(() => fs.rmSync(stateDir, { recursive: true, force: true }));
@@ -163,18 +164,6 @@ describe("the offline page", () => {
     expect((await offline("it-IT")).text).toContain('lang="en"');
   });
 
-  it("never intercepts /preview/ navigation requests", () => {
-    const on = {};
-    const self = { addEventListener: (t, f) => (on[t] = f), skipWaiting() {}, clients: { claim() {} } };
-    const fetch = () => Promise.reject(new TypeError("offline"));
-    new Function("self", "fetch", "Response", fs.readFileSync(path.join(HERE, "pwa/sw.js"), "utf8"))(self, fetch, Response);
-    let called = false;
-    on.fetch({
-      request: { mode: "navigate", url: "https://omher.example/preview/5173/tok123/", headers: new Headers() },
-      respondWith: () => { called = true; },
-    });
-    expect(called).toBe(false);
-  });
 });
 
 describe("harden-remote: page scripts", () => {
@@ -258,8 +247,6 @@ describe("harden-remote: page scripts", () => {
   });
 
   it("leaves other applications’ caches and a busy page alone during an update", () => {
-    const listeners = {};
-    const serviceWorker = { controller: {}, addEventListener: (name, f) => (listeners[name] = f) };
     const reload = vi.fn();
     const caches = { keys: vi.fn(async () => ["other"]), delete: vi.fn() };
     const win = {
@@ -268,10 +255,11 @@ describe("harden-remote: page scripts", () => {
     };
     const storage = new Map();
     const sessionStorage = { getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v) };
-    page(WIRE + "\n" + read("phone.js"), win, "https://omher.example/", {
-      caches, sessionStorage, navigator: { serviceWorker }, location: { href: "https://omher.example/", reload }, CustomEvent,
+    const { sockets } = page(WIRE + "\n" + read("phone.js"), win, "https://omher.example/", {
+      caches, sessionStorage, location: { href: "https://omher.example/", reload }, CustomEvent,
     });
-    listeners.controllerchange();
+    sockets.at(-1).onmessage({ data: JSON.stringify({ t: "host", up: true, gen: 1, build: "v2" }) });
+    expect(storage.get("omher.reloaded")).toBe("v2");
     expect(caches.keys).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
   });
@@ -297,17 +285,6 @@ describe("harden-remote: page scripts", () => {
     return { events, api, relay, up, down, sent };
   }
 
-  it("never carries terminal writes or closes through a reconnect, even with a reused number", async () => {
-    const { api, up, down, sent } = phoneRelay();
-    up(1);
-    down();
-    const calls = ["session_write", "session_close", "session_resize"].map(cmd =>
-      api.invoke(cmd, { id: 8, data: "unsubmitted" }).catch(e => e));
-    up(2);
-    expect(sent()).toEqual([]);
-    expect(await Promise.all(calls)).toEqual([expect.any(String), expect.any(String), expect.any(String)]);
-  });
-
   it("invalidates phone confirmations immediately on host or relay loss", () => {
     const { events, up, relay, down } = phoneRelay();
     up(1);
@@ -316,192 +293,6 @@ describe("harden-remote: page scripts", () => {
     up(2);
     down();
     expect(events).toEqual(["omher-relay-down", "omher-relay-restored", "omher-relay-down"]);
-  });
-
-  it.each([true, false])("holds input until replay has caught up even if the response arrives first (%s)", async (first) => {
-    const { api, up, relay, down, sent } = phoneRelay();
-    const seen = [];
-    const data = api.transformCallback(m => seen.push(m.index));
-    const row = { t: "term", id: 33, boot: "page", data, exit: null, at: 0, next: 0, exitNext: 0 };
-    up(1);
-    relay(row);
-    down();
-    up(2);
-    const [attach] = sent();
-    const reply = () => relay({ t: "res", id: attach.id, ok: { id: 33 } });
-    if (first) reply();
-    relay({ ...row, through: 3 });
-    if (!first) reply();
-    await Promise.resolve();
-    await Promise.resolve();
-    const type = () => api.invoke("session_write", { id: 33, data: "key" }).catch(e => e);
-    const lost = type();
-    expect(sent()).toHaveLength(1);
-    expect(await lost).toEqual(expect.any(String));
-    relay({ t: "cb", cb: data, msg: { message: { __b64: "YWI=" }, index: 0 } });
-    const still = type();
-    expect(sent()).toHaveLength(1);
-    expect(await still).toEqual(expect.any(String));
-    relay({ t: "cb", cb: data, msg: { message: { __b64: "Yw==" }, index: 1 } });
-    expect(seen).toEqual([0, 1]);
-    const next = type();
-    expect(sent()).toHaveLength(2);
-    relay({ t: "res", id: sent()[1].id, ok: null });
-    expect(await next).toBeNull();
-  });
-
-  it("keeps a local chat handle distinct after the host reuses its number", async () => {
-    const { api, up, relay, down, sent } = phoneRelay();
-    const start = () => {
-      const cb = api.transformCallback(() => {});
-      const r = api.invoke("chat_start", { agent: "claude", onEvent: "__CHANNEL__:" + cb });
-      relay({ t: "res", id: sent().at(-1).id, ok: 12 });
-      return r;
-    };
-    up(1);
-    const old = await start();
-    const message = api.invoke("chat_input", { id: old, input: { text: "pending" } }).catch(e => e);
-    down();
-    expect(await message).toMatchObject({ sent: true, code: "disconnected" });
-    up(2);
-    for (const q of sent()) relay({ t: "res", id: q.id, err: "gone" });
-    const active = await start();
-    expect(active).not.toBe(old);
-    const count = sent().length;
-    const rejected = api.invoke("chat_input", { id: old, input: { text: "stale" } }).catch(e => e);
-    expect(sent()).toHaveLength(count);
-    expect(await rejected).toBeDefined();
-    const done = api.invoke("chat_input", { id: active, input: { text: "current" } });
-    const msg = sent().at(-1);
-    expect(msg.args).toMatchObject({ id: 12, input: { text: "current" } });
-    relay({ t: "res", id: msg.id, ok: null });
-    await done;
-  });
-
-  it("waits for the watched PTY and its own generation before it can accept keys", async () => {
-    const { api, up, down, sent, relay } = phoneRelay();
-    const data = api.transformCallback(() => {});
-    const exit = api.transformCallback(() => {});
-    const row = { t: "term", id: 3, boot: "page-a", data, exit, at: 0, next: 0, exitNext: 0 };
-    up(1);
-    relay(row);
-    down();
-    up(2);
-    const [attach] = sent();
-    expect(attach).toMatchObject({ cmd: "remote_attach", args: { boot: "page-a", id: 3 } });
-    const write = () => api.invoke("session_write", { id: 3, data: "key" }).catch(e => e);
-    const first = write();
-    expect(sent()).toHaveLength(1);
-    expect(await first).toEqual(expect.any(String));
-    relay({ t: "res", id: attach.id, ok: { id: 3 } });
-    await Promise.resolve();
-    const beforeMetadata = write();
-    expect(sent()).toHaveLength(1);
-    expect(await beforeMetadata).toEqual(expect.any(String));
-    relay(row);
-    const last = write();
-    const actual = sent().at(-1);
-    expect(actual).toMatchObject({ cmd: "session_write", gen: 2, args: { id: 3, data: "key" } });
-    relay({ t: "res", id: actual.id, ok: null });
-    expect(await last).toBeNull();
-  });
-
-  it("does not deliver an old terminal frame or a new invoke after a host disappears", async () => {
-    const { api, up, sent, relay } = phoneRelay();
-    const messages = [];
-    const data = api.transformCallback(m => messages.push(m));
-    const exit = api.transformCallback(() => {});
-    up(1);
-    relay({ t: "term", id: 4, boot: "page-c", data, exit, at: 0, next: 0, exitNext: 0 });
-    relay({ t: "host", up: false });
-    relay({ t: "cb", cb: data, msg: { message: "old", index: 0 } });
-    expect(messages).toEqual([]);
-    await expect(api.invoke("session_write", { id: 4, data: "k" })).rejects.toBeDefined();
-    expect(sent()).toEqual([]);
-  });
-
-  it("processes a replacement host immediately while output is decompressing", async () => {
-    let release;
-    const pending = new Promise(resolve => { release = resolve; });
-    const win = { __OMHER_RELAY__: "wss://omher.example/relay" };
-    const { sockets } = page(WIRE + "\n" + read("phone.js"), win, "https://omher.example/", {
-      ReadableStream: class { pipeThrough() {} },
-      Response: class { text() { return pending; } },
-      DecompressionStream: class {},
-    });
-    const api = win.__TAURI_INTERNALS__;
-    const seen = [];
-    const cb = api.transformCallback(m => seen.push(m));
-    const s = sockets[0];
-    s.readyState = 1;
-    const emit = m => s.onmessage({ data: JSON.stringify(m) });
-    emit({ t: "host", up: true, gen: 1 });
-    emit({ t: "cb", cb, z: 1, d: "YQ==" });
-    await Promise.resolve();
-    emit({ t: "host", up: false });
-    emit({ t: "host", up: true, gen: 2 });
-    const request = api.invoke("echo").catch(e => e);
-    const msg = JSON.parse(s.sent.at(-1));
-    release(JSON.stringify({ index: 0, message: "old" }));
-    await new Promise(resolve => setImmediate(resolve));
-    expect(seen).toEqual([]);
-    expect(msg).toMatchObject({ t: "inv", gen: 2 });
-    emit({ t: "res", id: msg.id, ok: "new" });
-    expect(await request).toBe("new");
-  });
-
-  it("never applies a lost chat channel's input to another host's reused number", async () => {
-    const { api, up, down, sent, relay } = phoneRelay();
-    up(1);
-    const start = api.invoke("chat_start", { agent: "claude", onEvent: "__CHANNEL__:42" });
-    relay({ t: "res", id: sent()[0].id, ok: 12 });
-    expect(await start).toBe(12);
-    const ok = api.invoke("chat_input", { id: 12, input: { text: "first" } });
-    relay({ t: "res", id: sent().at(-1).id, ok: null });
-    await ok;
-    down();
-    up(1);
-    const next = api.invoke("chat_input", { id: 12, input: { text: "lost" } }).catch(e => e);
-    expect(sent()).toEqual([]);
-    expect(await next).toEqual(expect.any(String));
-  });
-
-  it("warns when ring replay starts past the last byte received and when an input reply is missing", async () => {
-    const { api, up, sent, relay, down, events } = phoneRelay();
-    const data = api.transformCallback(() => {});
-    const exit = api.transformCallback(() => {});
-    const row = { t: "term", id: 8, boot: "page", data, exit, at: 20, next: 1, exitNext: 0 };
-    up(1);
-    relay(row);
-    const input = api.invoke("session_write", { id: 8, data: "key" }).catch(e => e);
-    expect(sent()).toHaveLength(1);
-    down();
-    expect(await input).toBe("relay disconnected");
-    expect(events).toContain("omher-input-unknown");
-    up(2);
-    relay({ ...row, at: 9000 });
-    expect(events).toContain("omher-output-gap");
-  });
-
-  it("times out an unacknowledged write without sending the payload twice", async () => {
-    const win = { __OMHER_RELAY__: "wss://omher.example/relay" };
-    const { sockets, timers } = page(WIRE + "\n" + read("phone.js"), win, "https://omher.example/");
-    const api = win.__TAURI_INTERNALS__;
-    const data = api.transformCallback(() => {});
-    const s = sockets[0];
-    const emit = m => s.onmessage({ data: JSON.stringify(m) });
-    s.readyState = 1;
-    emit({ t: "host", up: true, gen: 1 });
-    emit({ t: "term", id: 4, boot: "page", data, exit: null, at: 0, next: 0, exitNext: 0 });
-    const result = api.invoke("session_write", { id: 4, data: "once" }).catch(e => e);
-    const last = JSON.parse(s.sent.at(-1));
-    expect(last).toMatchObject({ t: "inv", cmd: "session_write" });
-    const watchdog = timers.find(t => t.ms > 1000 && t.ms <= 30_000);
-    expect(watchdog).toBeDefined();
-    watchdog.fn();
-    emit({ t: "res", id: last.id, ok: null });
-    expect(await result).toEqual(expect.any(String));
-    expect(s.sent.filter(v => v.includes("session_write"))).toHaveLength(1);
   });
 
   it("wire reconnect backs off", () => {
@@ -593,20 +384,6 @@ describe("harden-remote: page scripts", () => {
     expect(sockets.some((s) => String(s.url).includes(token))).toBe(false);
   });
 
-  it("host strips unknown invoke headers", async () => {
-    const calls = [];
-    const internals = { transformCallback: () => 1, unregisterCallback: () => {}, invoke: async (cmd, args, opts) => { calls.push([cmd, opts]); return null; } };
-    const { sockets } = page(WIRE + "\n" + read("host.js"), { __TAURI_INTERNALS__: internals, __OMHER_RELAY__: "ws://127.0.0.1:1/relay?token=h" }, "tauri://localhost/remote-host.html");
-    const relay = sockets[0];
-    relay.readyState = 1;
-    const deliver = (m) => relay.onmessage({ data: JSON.stringify(m) });
-    deliver({ t: "inv", p: 1, id: 1, cmd: "session_file_save", args: {}, headers: { "X-Session": "s1", "x-name": "n", authorization: "Bearer x", origin: "https://evil.example", "x-name2": "y" } });
-    deliver({ t: "inv", p: 1, id: 2, cmd: "session_list", args: {}, headers: { cookie: "a=b" } });
-    const t = Date.now();
-    while (relay.sent.length < 2 && Date.now() - t < 2000) await new Promise((r) => setTimeout(r, 5));
-    expect(calls).toEqual([["session_file_save", { headers: { "x-session": "s1", "x-name": "n" } }], ["session_list", undefined]]);
-  });
-
   it("phone sends its token on its own API calls, from the page config or an older page's relay URL", async () => {
     for (const [win, token] of [
       [{ __OMHER_RELAY__: "wss://omher.example/relay", __OMHER_PHONE_TOKEN__: "t-config" }, "t-config"],
@@ -614,17 +391,12 @@ describe("harden-remote: page scripts", () => {
     ]) {
       const calls = [];
       const fetch = async (url, init) => {
-        calls.push([url, init.headers["X-Omher-Token"], init.body]);
-        return { ok: true, status: 200, json: async () => ({ url: "/preview/5173/v1/", token: "v1" }) };
+        calls.push([url, init.headers["X-Omher-Token"]]);
+        return { ok: true, status: 200, json: async () => ({ kinds: {}, webhooks: [] }) };
       };
-      const { ctx } = page(WIRE + "\n" + read("phone.js"), win, "https://omher.example/", { fetch });
-      ctx.invoke = (cmd, args) => ctx.window.__TAURI_INTERNALS__.invoke(cmd, args);
-      await vm.runInContext('invoke("preview_proxy_start", { port: 5173 })', ctx);
-      await vm.runInContext('invoke("preview_proxy_stop", { port: 5173 })', ctx);
-      expect(calls).toEqual([
-        ["/api/preview/session", token, JSON.stringify({ port: 5173 })],
-        ["/api/preview/stop", token, JSON.stringify({ port: 5173, tokens: ["v1"] })],
-      ]);
+      page(WIRE + "\n" + read("phone.js"), win, "https://omher.example/", { fetch, AbortSignal });
+      await win.__OMHER_PUSH__.prefs();
+      expect(calls).toEqual([["/api/push/prefs", token]]);
     }
   });
 });

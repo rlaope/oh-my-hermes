@@ -134,16 +134,25 @@ Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
   the desktop window open alongside a hidden `"remote-host"` webview). Phone clients authenticate via a bearer token or
   Cloudflare Access JWT; per-request CSP nonces guard the injected bootstrap, and `window.__OMHER_PHONE_TOKEN__` is
   deleted immediately after capture ([rule 113](../../docs/OMHER-BOUNDARY.md)).
-- **Hardened phone boundary**: Rust `phone_gate` refuses all 41 desktop-only Tauri commands on phone webviews, and both
-  `remote/server.mjs` and `bridge/omher_bridge.py` refuse 8 destructive/host-privilege bridge ops (`bots.routes_set`,
-  `bots.delete`, `computer.toggle`, `computer.install`, `computer.grant`, `machines.set`, `device.authorize`,
-  `device.exec`).
-- **Mobile workspace & terminal UX**: responsive `< 700px` layout with Home dashboard, swipe drawer, mobile terminal
-  key bar (`TermKeys`), `TermChat` conversational view + ordered `term_queue`, offline message outbox, self-hosted
-  RFC 8030/8291/8292 Web Push notifications (no third-party webhooks; [rule 114](../../docs/OMHER-BOUNDARY.md)),
-  loopback-only sandboxed Web Preview reverse proxy ([rule 115](../../docs/OMHER-BOUNDARY.md)), safe Git worktree
-  create/remove ([rule 116](../../docs/OMHER-BOUNDARY.md)), and strictly read-only Workspace Files, Extended Diff, and
-  Pull Request inspection ([rule 117](../../docs/OMHER-BOUNDARY.md), [rule 118](../../docs/OMHER-BOUNDARY.md)).
+- **A page for bots only**: every browser at the remote address, on a computer too, gets the phone's own page
+  (`src/phone`, built by `vite.phone.config.ts`) and not the desktop page. It has four things:
+  the bots and their chats and threads, what needs your answer, Rooms to read and reply in, and settings. Terminals,
+  coding agents, files, diffs, previews, accounts and bot setup stay on the computer. Opening the page starts, stops or
+  resizes no terminal there. A web link opens in the browser and pictures, video and sound show in the chat; any other
+  file a bot sent opens on the computer. Bots of a computer you connected over SSH show in the
+  list too; omher on the computer makes that connection.
+- **An allow list**: a phone may use only the commands and bridge ops that `remote/phone-allow.json` names, each group
+  with its reason. Everything else is refused by the web server, by the app and by the bridge, a new op too. A phone
+  cannot allow a command for good, turn approvals off (`/yolo`, `/approvals`), give a goal a shell check
+  (`/goal gate`) or pick a folder. The slash commands it has are `/new`, `/clear`, `/stop`, `/status`, `/usage`, `/help`,
+  `/undo`, `/context`, `/title`, `/btw`, `/deny`, `/compress` and `/goal` with plain words, `status`, `show`, `pause` or
+  `clear`; a bot's skills work by name. Everything else, a new Hermes command too, is for the computer. It writes in a
+  bot's chat and threads, not in a chat you opened in a folder. A login, code, key or password a bot asks for is entered
+  on the computer; a phone shows no card for it yet. It can still have a bot run things: by asking in a chat,
+  where a bot can also be asked to add an automation, and by allowing a command once or for the session. Give the
+  address and sign-in only to people you would let do that ([rule 113](../../docs/OMHER-BOUNDARY.md)).
+- **Notifications**: self-hosted Web Push tells of a bot's approvals, questions, failures and finished turns, and a tap
+  opens that chat. No third-party webhooks ([rule 114](../../docs/OMHER-BOUNDARY.md)).
 
 ## Command line
 
