@@ -341,25 +341,65 @@ test("a slow thread.create: the row and its chat show at the press, starting, th
   await expect(chat).toHaveAttribute("data-thread", /^pending-/, { timeout: 800 });
   console.log(`time-to-row ${Date.now() - pressed} ms (create answers at 1500 ms)`);
   const box = chat.getByTestId("composer");
-  await expect(box).toBeDisabled();
   await expect(box).toHaveAttribute("placeholder", "Starting the thread…");
+  // what is typed meanwhile stays, and goes nowhere yet: not with Enter, not with the button
+  await page.keyboard.type("write the changelog");
+  await page.keyboard.press("Enter");
+  await expect(box).toHaveValue("write the changelog");
+  await expect(chat.getByTestId("send")).toBeDisabled();
+  await expect(chat).toHaveAttribute("data-thread", /^pending-/);
   // the reply: the same single row, now the real thread, its chat open and taking messages
   await expect(chat).not.toHaveAttribute("data-thread", /^pending-/, { timeout: 4000 });
   const id = (await chat.getAttribute("data-thread"))!;
   await expect(rows).toHaveCount(1);
   await expect(rows.nth(0)).toHaveAttribute("data-thread", id);
-  await expect(box).toBeEnabled();
+  await expect(box).toBeFocused();
+  await page.keyboard.type(" today");
+  await expect(box).toHaveValue("write the changelog today");
+  expect(await calls("chat.send")).toHaveLength(0);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await calls("chat.send")).map((c) => c.params)).toEqual([{ bot: "kami", session: id, text: "write the changelog today" }]);
   expect(await calls("thread.create")).toHaveLength(1);
 });
 
 test("a slow thread.create that is refused: the pending row goes and the failure line shows", async ({ page }) => {
   await setup(page);
+  await page.getByTestId("composer").fill("old draft");
   await mock("mock.threadCreate", { delay_ms: 800, line: "Too many threads are open (48)" });
   await page.getByTestId("bot-row-kami").hover();
   await page.getByTestId("bot-new-kami").click();
   const rows = page.getByTestId("threads-kami").locator("[data-thread]");
   await expect(rows).toHaveCount(1, { timeout: 500 });
+  await page.keyboard.type("write the changelog");
   await expect(page.getByText("Too many threads are open (48)")).toBeVisible({ timeout: 4000 });
+  const box = page.getByTestId("composer");
+  await expect(box).toHaveValue("old draft\nwrite the changelog"); // in the chat the line is in
+  await page.keyboard.type(" please");
+  await page.keyboard.press("Enter"); // typed on while the chat changed: it must not send the old draft
+  await expect(box).toHaveValue("old draft\nwrite the changelog");
+  expect(await calls("chat.send")).toHaveLength(0);
+  await box.click();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await calls("chat.send")).length).toBe(1);
   await expect(page.getByTestId("threads-kami").locator("[data-thread]")).toHaveCount(0);
   await expect(page.getByTestId("thread-chat")).toHaveCount(0);
+});
+
+test("a thread.create refused while the person is in Settings: Settings stays, and the chat behind it has the line and the words", async ({ page }) => {
+  await setup(page);
+  await mock("mock.threadCreate", { delay_ms: 1500, line: "Too many threads are open (48)" });
+  await page.getByTestId("bot-row-kami").hover();
+  await page.getByTestId("bot-new-kami").click();
+  await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", /^pending-/);
+  await page.keyboard.type("write the changelog");
+  await page.getByTestId("nav-settings").click();
+  await expect(page.getByTestId("settings-view")).toBeVisible();
+  // the pending row is still there; it goes when the refusal arrives
+  const rows = page.locator('[data-thread^="pending-"]');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveCount(0, { timeout: 5000 });
+  await expect(page.getByTestId("settings-view")).toBeVisible();
+  await page.getByTestId("nav-settings").click();
+  await expect(page.getByText("Too many threads are open (48)")).toBeVisible();
+  await expect(page.getByTestId("composer")).toHaveValue("write the changelog");
 });

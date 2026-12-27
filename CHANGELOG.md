@@ -26,6 +26,14 @@ All notable changes will be documented here.
   - **Status lists:** a run that was cancelled or ended leaves the list and a new dispatch
     brings it back. A quiet helper reads as running until something recorded its end. CI
     and merge show "not required" where a run needs neither.
+- **omher manages a bot's site logins and password managers.** Settings › Connections has
+  a Site logins view for each bot that is running: add, change or remove the logins its
+  Hermes fills in, with an optional 2FA key, and turn 1Password or Bitwarden on or off,
+  unlock and lock it. A changed site or username needs the password again. omher keeps no
+  copy, and an unlock lasts until you lock it or the bot stops. Not on a phone.
+  - Leaving a login form you typed in asks first, wherever you go. If you leave while it is
+    saving, a notice says what came of it, and a save that failed keeps the site and
+    username, never the password.
 - **A paired run no longer loses a cell to its own git calls.** The two arms added and
   removed their worktrees at the same moment, and now and then git refused one: the cell
   crashed, or its worktree stayed behind. These git calls now take turns.
@@ -170,6 +178,10 @@ All notable changes will be documented here.
   `--allow-findings` says you want it so. Settings › Terminal says when a
   theme was not picked there, with Undo; `omher theme undo` does the same. The new skill `omh-terminal-theme` tells
   the agent how: "make my terminal feel like rainy Tokyo at night" is enough to ask.
+- **omher: eight terminal themes with a background come with it.** Moonlit Ridge, Harbour
+  Lights, Northern Lights, Paper Hills, Ember, Deep Tide, Apricot Dawn and Sea Glass are in
+  Settings › Terminal under "With a background", and in `omher theme list`. A change to
+  one makes your own copy; a theme of yours with the same id is used instead.
 
 - **OMH finds the language server Hermes installed itself.** With a local model,
   go to definition, find references and rename turn on by themselves when a Python

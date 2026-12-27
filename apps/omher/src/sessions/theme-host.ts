@@ -3,7 +3,6 @@
 // and opens the system's dialog for a picture. The page names a theme by its id and never sends or hears a path. In a
 // plain browser (dev, e2e) e2e injects a stand-in as `window.__omherThemeHost`; without one, and on a phone's page (the
 // folders are the other computer's), there is none, and Settings offers no background.
-import { phonePage } from "../app/remote";
 import type { FileTheme, ThemeEntry } from "./term/theme-files";
 
 /** Which theme is in use under omher's dark and light look, as the shell keeps it in a file `omher theme apply` and
@@ -61,7 +60,7 @@ const tauriHost: ThemeHost = {
 };
 
 export function themeHost(): ThemeHost | null {
-  if (typeof window === "undefined" || phonePage()) return null;
+  if (typeof window === "undefined") return null;
   if (window.__omherThemeHost) return window.__omherThemeHost;
   return "__TAURI_INTERNALS__" in window ? tauriHost : null;
 }

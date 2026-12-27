@@ -1,5 +1,5 @@
 // Settings › Connections (BOUNDARY rule 122): every service the bots and this computer are connected to, with one state
-// each, decided in status.ts. It only reads. A service opens its own view: the state and why, the bots that use it, when
+// each, decided in status.ts. This list only reads. A service opens its own view: the state and why, the bots that use it, when
 // it was read, and the way to the page that connects it.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Bot } from "../lib/protocol";
@@ -14,6 +14,9 @@ import { useAccounts } from "../settings/accounts/useAccounts";
 import { activeLogin, found, groups, KIND_WORD, services, SOURCES, stateText, readKey, type Reads, type Service } from "./list";
 import { decide, type Verdict } from "./status";
 import { readConnections, useConnections } from "./useConnections";
+import { late, useLate } from "./vault/late";
+import { VaultView } from "./vault/VaultView";
+import { matchesSearch } from "../lib/textMatch";
 import "./connections.css";
 
 const ALL = "";
@@ -223,21 +226,29 @@ export function ConnectionsPage() {
   const accounts = useAccounts();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [vault, setVault] = useState<string | null>(null); // the bot whose site logins are open
+  const { show } = useLate();
+  useEffect(() => {
+    if (!show) return;
+    setVault(show);
+    late.show(null);
+  }, [show]);
   const field = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const back = useRef<string | null>(null);
   const botName = (name: string) => local.find((b) => b.name === name)?.display_name ?? name;
   const all = services(reads, names);
   const busy = anyBusy(reads, names);
+  const vaults = names.filter((n) => matchesSearch(q, t("vl.logins"), t("vl.rowSub"), botName(n)));
   const one = open ? all.find((x) => x.key === open) : undefined;
 
   // back from a service: the row it was opened from has the focus again
   useEffect(() => {
-    if (one || !back.current) return;
+    if (one || vault || !back.current) return;
     const row = [...(root.current?.querySelectorAll<HTMLElement>("[data-service]") ?? [])].find((el) => el.dataset.service === back.current);
     back.current = null;
     (row ?? field.current)?.focus();
-  }, [one]);
+  }, [one, vault]);
 
   // "/" goes to the search from anywhere in Settings, but never out of a field someone types in
   useEffect(() => {
@@ -289,12 +300,19 @@ export function ConnectionsPage() {
     if (x.group === "models")
       return isOauthProvider(x.id) ? go(t("cn.go.accounts"), () => s.openSettings("accounts")) : go(t("cn.go.providers"), () => s.openSettings("providers"));
     if (x.group === "code") return x.id === "gitlab" ? go(t("cn.go.tasks"), s.openTasks) : go(t("cn.go.accounts"), () => s.openSettings("accounts"));
-    return x.verdict.state === "locked" ? <p className="st-note">{t("cn.managerNote")}</p> : null;
+    return (
+      <>
+        {go(t("vl.title", { bot: botName(user) }), () => setVault(user))}
+        {x.verdict.state === "locked" && <p className="st-note svc-note">{t("cn.managerNote")}</p>}
+      </>
+    );
   };
 
   return (
     <div className="st-page svc" ref={root} onKeyDown={onKey} data-testid="connections-page">
-      {one ? (
+      {vault ? (
+        <VaultView key={vault} bot={vault} botName={botName(vault)} onBack={() => setVault(null)} />
+      ) : one ? (
         <ServiceView
           s={one}
           botName={botName}
@@ -340,6 +358,31 @@ export function ConnectionsPage() {
               setOpen(key);
             }}
           />
+          {vaults.length > 0 && (
+            <section aria-label={t("vl.logins")} data-testid="cn-g-logins">
+              <h3 className="st-gh">{t("vl.logins")}</h3>
+              <div className="st-grp">
+                {vaults.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    className="svc-row"
+                    data-service={`logins:${name}`}
+                    data-testid="cn-logins"
+                    onClick={() => {
+                      back.current = `logins:${name}`;
+                      setVault(name);
+                    }}
+                  >
+                    <span className="svc-name">
+                      <b>{botName(name)}</b>
+                      <span>{t("vl.rowSub")}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           <div className="st-gh">{t("cn.agents")}</div>
           <div className="st-grp svc-agents">
             <span>

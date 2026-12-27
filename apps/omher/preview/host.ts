@@ -463,6 +463,7 @@ const OPS: Record<string, (p: Json) => unknown> = {
   "runs.node_session": (p) => (need(p), { session: null }),
   "tasks.linear": (p) => (need(p), { configured: false, server: "" }),
   "connections.status": (p) => ({ bot: need(p).name, source: p.source, why: "" as const, checked_at: 0, rows: [] }) as import("../src/lib/protocol").ConnectionsAnswer,
+  "logins.list": (p) => ({ bot: need(p).name, needs_browser: false, rows: [], others: 0, managers: [] }),
   "apps.list": (p) => {
     const b = need(p);
     return {
@@ -525,6 +526,7 @@ for (const op of [
   "plugins.install", "plugins.toggle", "plugins.update", "plugins.remove", "plugins.reload", "bots.restart",
   // Apps: each runs the bot's own `hermes mcp` on a real computer
   "apps.install", "apps.login", "apps.remove",
+  "logins.add", "logins.update", "logins.remove", "managers.set", "managers.unlock", "managers.lock",
   // archiving a thread would change a Hermes session (guard.ts holds the buttons back)
   "thread.remove",
 ])
