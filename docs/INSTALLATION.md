@@ -2424,11 +2424,13 @@ the store that profile's config names in
 `plugins.entries.omh.settings.omh_home`, when it names one, so it opens with
 that profile's theme and its HUD and `/omh-model` read the profile's store.
 
-Bare `hermes` is stock Hermes. OMH writes none of its display keys and
+Bare `hermes` is stock Hermes. OMH writes no display key it reads and
 installs nothing into its terminal, so it opens whatever your Hermes config
 chooses — the classic REPL unless you set `display.interface` — with no OMH
 skin and no HUD. The OMH plugin is still loaded there, so OMH's tools, hooks,
 memory and skills work in it; the HUD and `/omh-model` are the OMH TUI's.
+All OMH writes under `display` is `display.platforms.<chat>`, for the messengers
+of a home that [hands work over](#a-main-chat-that-stays-free).
 An install made before this is migrated by the next `omh setup` or
 `omh update`: see [Returning `hermes` to stock Hermes](#returning-hermes-to-stock-hermes).
 
@@ -4150,8 +4152,10 @@ OMH's setup footprint is intentionally bounded:
 - It enables the managed `omh` plugin. On the first setup of a home it also
   selects the OMH memory provider when that slot is free; a provider you chose
   or emptied is never changed after that, unless you pass `--memory-mode`.
-- It writes no display key and installs nothing into Hermes' terminal: bare
-  `hermes` is stock Hermes, and bare `omh` opens the OMH TUI. An install made
+- It writes no display key that Hermes' terminal reads and installs nothing into
+  it: bare `hermes` is stock Hermes, and bare `omh` opens the OMH TUI. In a new
+  home it writes `display.platforms.<chat>`, so that messengers show no tool lines:
+  see [the settings of the hand-over](#a-main-chat-that-stays-free). An install made
   by an earlier version, which wrote `display.interface`, `display.skin` and
   `display.sections` and installed a status widget and skin files, is migrated
   once per config by the next `omh setup` or `omh update`, in the primary home

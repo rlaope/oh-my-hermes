@@ -307,7 +307,7 @@ class CardGateTests(CardBoard):
 
     def test_nobody_is_sent_to_a_second_reader_without_new_code(self) -> None:
         self.fix()
-        for run, (name, change, worker) in enumerate((("nothing new", "", TASK), ("only text", "docs/notes.md", TASK), ("closed by somebody else", "more.py", "")), 1):
+        for run, (name, change, worker) in enumerate((("nothing new", "", TASK), ("only text, in a name git quotes", "docs/메모.md", TASK), ("closed by somebody else", "more.py", "")), 1):
             with self.subTest(name=name), mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": worker}):
                 self.claim(run=run)
                 self.sql("UPDATE task_runs SET started_at = started_at + 5")  # what was there before the card started is not its work

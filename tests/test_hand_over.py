@@ -147,6 +147,16 @@ class SwitchTests(HandOverCase):
                 hand_over.switch(self.paths, False)
                 self.assertEqual(self.text(), f"{FRESH}display:\n{own}")
 
+    def test_a_display_omh_cannot_edit_keeps_the_config_byte_for_byte(self) -> None:
+        for own in ("display: {skin: mine}\n", "display: {}\n", "display: null\n", "display: &d\n  skin: mine\n", '"display":\n  skin: mine\n', "display :\n  skin: mine\n",
+                    "display:\n  platforms: {discord: {tool_progress: new}}\n", 'display:\n  platforms:\n    "discord":\n      tool_progress: new\n',
+                    "display:\n  tool_progress_overrides: {discord: verbose}\n", "display:\n  skin: a\ndisplay:\n  skin: b\n"):
+            for text in (f"{FRESH}{own}", f"{own}{FRESH}"):
+                with self.subTest(text=text[:60], own=own):
+                    self.write(text)
+                    self.assertEqual(hand_over.switch(self.paths, True)["status"], "refused")
+                    self.assertEqual(self.text(), text)
+
     def test_who_named_a_model_for_the_helpers_keeps_it(self) -> None:
         with mock.patch.dict(os.environ, {"HERMES_HOME": str(self.root)}):
             self.assertTrue(route_tool_needed())

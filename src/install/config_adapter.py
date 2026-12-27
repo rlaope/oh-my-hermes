@@ -1247,7 +1247,7 @@ def _non_null_scalar(value: str) -> str:
 def display_skin_selection(config_text: str) -> str:
     """The name in `display.skin`, or "" when Hermes resolves its built-in default.
 
-    Read only: OMH writes no display key. The display release reads it to
+    Read only: OMH writes none for a terminal. The display release reads it to
     take back an OMH skin earlier versions set, and `omh theme` and the OMH
     TUI read it as the fallback for an OMH palette it names.
     """

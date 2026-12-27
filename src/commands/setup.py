@@ -3674,7 +3674,7 @@ def _apply_result(
         plugin_enable = ensure_plugin_enabled(allowed.text, PLUGIN_NAME)
         if turn_on and not plugin_is_enabled(plugin_enable.text, PLUGIN_NAME):
             raise ValueError(f"{plugin_enable.message} ({allowed.message}); run `hermes plugins enable omh` in this profile")
-        # OMH writes no display key any more: bare `omh` opens the OMH TUI,
+        # OMH writes no display key of a terminal any more: bare `omh` opens the OMH TUI,
         # and bare `hermes` is Hermes' own terminal. This takes back the ones
         # earlier versions wrote, once per config; everything else in this
         # pass keeps OMH working inside Hermes.

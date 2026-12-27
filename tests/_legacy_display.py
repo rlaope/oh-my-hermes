@@ -14,6 +14,8 @@ import hashlib
 from itertools import takewhile
 import json
 from pathlib import Path
+import re
+import unittest
 
 from omh.install.config_adapter import (
     ConfigChange,
@@ -127,11 +129,16 @@ def _sha256(payload: bytes) -> str:
 LEGACY_WIDGET_PAYLOAD = b"// omh-status.mjs as an earlier OMH installed it\nexport default function register() {}\n"
 
 
-def display_keys(config_text: str) -> list[str]:
-    """The keys under `display:`. A new home gets `platforms` alone, how loud each chat is; Hermes' own terminal reads none of it."""
-    lines = config_text.splitlines()
-    block = takewhile(lambda line: line[:1] in ("", " "), lines[lines.index("display:") + 1:]) if "display:" in lines else ()
-    return [line.strip().partition(":")[0] for line in block if line[:2] == "  " and line[2:3].strip()]
+_CHAT_LINE = re.compile(r"    (discord|matrix|mattermost|slack|telegram|whatsapp):|      (tool_progress|interim_assistant_messages): false")
+
+
+def assert_display_names_only_chats(case: unittest.TestCase, config_text: str) -> None:
+    """`display` holds `platforms.<chat>` and nothing else. Hermes' own terminal reads none of that, so bare `hermes` stays stock."""
+    case.assertEqual((config_text.count("display:"), config_text.count("display.")), (1, 0))
+    block = config_text.partition("\ndisplay:\n  platforms:\n")[2]
+    lines = list(takewhile(lambda line: line.startswith(" "), block.splitlines()))
+    case.assertTrue(lines, config_text)
+    case.assertEqual([line for line in lines if not _CHAT_LINE.fullmatch(line)], [])
 
 
 def seed_legacy_widget(hermes_home: Path) -> Path:
