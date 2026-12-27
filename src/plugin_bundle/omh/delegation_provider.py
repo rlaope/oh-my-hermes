@@ -24,9 +24,8 @@ from typing import Any
 from . import card_review, runtime_paths
 from .delegation_ledger import asks_for_review, bound_node, current_call, dag_binding, root_session
 from .hermes_delegation import canonical_mixture_category, effective_mixture_category_chains, load_mixture_chain_overrides, load_provider_entitlements
-from .delegation_routing import read_session_provider
 from .sqlite_readonly import connect_readonly
-from .tools.delegate_route_tool import is_excluded, reachable_positions
+from .tools.delegate_route_tool import is_excluded, providers_at, reachable_positions
 
 _LOG = logging.getLogger("omh.delegation_provider")
 OMH_DELEGATION_BACKEND_NAME = "omh"
@@ -197,13 +196,16 @@ def _refuse_excluded_caller() -> None:
         return
     try:
         with closing(connect_readonly(hermes_home / "state.db", timeout=2.0)) as db:
-            used = db.execute("SELECT billing_provider FROM session_model_usage WHERE session_id = ? AND COALESCE(task, '') = '' "
-                              "ORDER BY last_seen DESC LIMIT 1", (current_call().get("session"),)).fetchone()
-    except (OSError, sqlite3.Error) as error:
-        raise DelegationRouteError("OMH cannot read which provider this chat runs on, and you excluded some. Nothing was started.") from error
-    own = used[0] if used and used[0] not in ("", "custom") else read_session_provider(hermes_home)  # `custom`: Hermes keeps no name
-    if is_excluded(own, omh_home):
-        raise DelegationRouteError(f"no model is left for this task: you excluded {own}, the caller's own provider.")
+            used, url = db.execute("SELECT billing_provider, billing_base_url FROM session_model_usage WHERE session_id = ? AND COALESCE(task, '') = '' "
+                                   "ORDER BY last_seen DESC LIMIT 1", (current_call().get("session"),)).fetchone() or ("", "")
+    except (OSError, sqlite3.Error):
+        used = url = ""
+    names = {used} - {"", "custom"} or providers_at(url, hermes_home)  # `custom`: Hermes keeps the address, not the name
+    if not names:
+        raise DelegationRouteError("OMH cannot read which provider this chat runs on, and you excluded some. Nothing was started.")
+    for own in sorted(names):
+        if is_excluded(own, omh_home):
+            raise DelegationRouteError(f"no model is left for this task: you excluded {own}, the caller's own provider.")
 
 
 class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]

@@ -30,6 +30,7 @@ CREATE TABLE sessions (
 );
 CREATE TABLE session_model_usage (
     session_id TEXT NOT NULL, model TEXT NOT NULL, billing_provider TEXT NOT NULL DEFAULT '',
+    billing_base_url TEXT NOT NULL DEFAULT '',
     api_call_count INTEGER NOT NULL DEFAULT 0, first_seen REAL, last_seen REAL
 );
 CREATE TABLE messages (session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT);

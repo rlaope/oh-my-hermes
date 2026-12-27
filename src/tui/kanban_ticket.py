@@ -1313,20 +1313,14 @@ class TicketMutator:
     def remove_attachment(
         self, board: str, task_id: str, attachment_id: int, *, pin: PreconditionPin
     ) -> TypedReceipt:
+        def refused(code: str, message: str) -> TypedReceipt:
+            return TypedReceipt(ok=False, outcome="conflict", action="attach-rm", board=board, task_id=task_id, message=message,
+                                conflict_code=code, db_committed=False, comment_written=False)
+
         att_id = int(attachment_id)
         db_path = self._board_db_optional(board)
         if db_path is None:
-            return TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action="attach-rm",
-                board=board,
-                task_id=task_id,
-                message=f"Cannot verify attachment [{att_id}] ownership for {task_id}: board DB not found.",
-                conflict_code="attachment_ownership_unverified",
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("attachment_ownership_unverified", f"Cannot verify attachment [{att_id}] ownership for {task_id}: board DB not found.")
         try:
             with closing(connect_readonly(db_path, timeout=0.25)) as conn:
                 conn.execute("BEGIN")
@@ -1336,42 +1330,12 @@ class TicketMutator:
                 ).fetchone()
                 conn.execute("ROLLBACK")
         except (sqlite3.Error, *IO_ERRORS) as exc:
-            return TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action="attach-rm",
-                board=board,
-                task_id=task_id,
-                message=f"Cannot verify attachment [{att_id}] ownership for {task_id}: {exc}",
-                conflict_code="attachment_ownership_unverified",
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("attachment_ownership_unverified", f"Cannot verify attachment [{att_id}] ownership for {task_id}: {exc}")
         if row is None:
-            return TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action="attach-rm",
-                board=board,
-                task_id=task_id,
-                message=f"Attachment [{att_id}] not found on {board}; refusing attach-rm.",
-                conflict_code="attachment_not_found",
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("attachment_not_found", f"Attachment [{att_id}] not found on {board}; refusing attach-rm.")
         owner_task = str(row[0] or "")
         if owner_task != task_id:
-            return TypedReceipt(
-                ok=False,
-                outcome="conflict",
-                action="attach-rm",
-                board=board,
-                task_id=task_id,
-                message=f"Attachment [{att_id}] belongs to {owner_task or '?'}, not pinned ticket {task_id}; refusing attach-rm.",
-                conflict_code="attachment_ownership_mismatch",
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("attachment_ownership_mismatch", f"Attachment [{att_id}] belongs to {owner_task or '?'}, not pinned ticket {task_id}; refusing attach-rm.")
         return self._execute_guarded(
             board, "attach-rm", ["--", str(att_id)], task_id=task_id, pin=pin
         )

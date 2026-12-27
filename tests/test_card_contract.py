@@ -284,7 +284,7 @@ class CardGateTests(CardBoard):
         with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK}):
             self.assertIn("missing_receipt", self.refusal("kanban_complete", done), "the check comes first")
             self.assertTrue(self.verify())
-            self.assertIn(f"`Review {TASK}: read {shlex.join(['git', '-C', str(self.repo), 'log'])} --since=@", self.refusal("kanban_complete", done))
+            self.assertIn(f"`Review {TASK}: read {shlex.join(['git', '-C', str(self.repo), 'log', '--no-relative'])} --since=@", self.refusal("kanban_complete", done))
             self.assertEqual(self.refusal("kanban_complete", done), "", "a worker that gets no helper is not stuck")
             self.claim(run=2)
             self.assertTrue(self.verify())
@@ -346,7 +346,7 @@ class CardGateTests(CardBoard):
         self.worker_turn()  # a later turn does not move the start
         self.claim(run=2)
         self.worker_turn(run=2)  # nor does a later run
-        self.assertIn(f"`Review {TASK}: read {shlex.join(['git', '-C', str(self.repo), 'diff'])} {start} HEAD against the card", self.close_hears())
+        self.assertIn(f"`Review {TASK}: read {shlex.join(['git', '-C', str(self.repo), 'diff', '--no-relative'])} {start} HEAD against the card", self.close_hears())
 
     def test_an_edit_the_card_took_back_needs_no_reader(self) -> None:
         self.fix()
@@ -368,16 +368,36 @@ class CardGateTests(CardBoard):
                 self.assertNotEqual(kanban_lifecycle.code_state(str(self.repo)), before)
         self.assertIn(f"`Review {TASK}", self.close_hears())
 
+    def test_a_workspace_inside_the_repository_answers_for_all_of_it(self) -> None:
+        """Also where the person's git shows only the folder it is asked in."""
+        _commit_file(self.repo, "part/notes.md", "text\n", "a part")
+        _git(self.repo, "config", "diff.relative", "true")
+        self.fix()
+        part, whole = str(self.repo / "part"), kanban_lifecycle.code_state(str(self.repo))
+        self.assertEqual(kanban_lifecycle.code_state(part), whole)
+        start = _git(self.repo, "rev-parse", "HEAD")
+        _commit_file(self.repo, "more.py", "x = 1\n", "more")
+        self.assertNotEqual(kanban_lifecycle.code_state(part), whole)
+        note = kanban_lifecycle._binding_path(self.omh, "default", TASK, self.hermes)
+        row = {"current_run_id": 1, "workspace_path": part, "first_started_at": time.time() - 3600, "body": CARD}
+        for card, command in (({"card_start": start}, f"diff --no-relative {start} HEAD against"), ({}, "log --no-relative --since=")):
+            with self.subTest(command=command), mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK}), \
+                    mock.patch.object(kanban_lifecycle, "_read_hermes_task_snapshot", return_value=row):
+                note.parent.mkdir(parents=True, exist_ok=True)
+                note.write_text(json.dumps({"card": True, **card}), encoding="utf-8")
+                asked = kanban_lifecycle._unread_change(str(self.omh), str(self.hermes), "default", TASK)
+                self.assertIn(f"read git -C {shlex.quote(part)} {command}", asked)
+
     def test_without_a_known_start_the_commit_times_decide_as_before(self) -> None:
         self.claim()
         self.fix()
         self.claim(run=2)
         self.worker_turn(run=2)  # the first run's worker never told OMH where it began
-        self.assertIn(" log --since=@", self.close_hears())
+        self.assertIn(" log --no-relative --since=@", self.close_hears())
         note = kanban_lifecycle._binding_path(self.omh, "default", TASK, self.hermes)
         self.claim(run=3)
         note.write_text(json.dumps({**json.loads(note.read_text(encoding="utf-8")), "card_start": "f" * 40}), encoding="utf-8")
-        self.assertIn(" log --since=@", self.close_hears(), "a commit this folder does not have, such as after a new scratch folder")
+        self.assertIn(" log --no-relative --since=@", self.close_hears(), "a commit this folder does not have, such as after a new scratch folder")
 
     def test_a_retry_pays_for_no_second_reading_of_the_same_patch(self) -> None:
         self.with_sessions()

@@ -1386,9 +1386,9 @@ def kanban_lifecycle_pre_tool_directive(
 
 
 def code_state(where: str) -> str:
-    """The committed code of a workspace as one digest, without its docs; "" where git cannot tell. Never raises."""
+    """The committed code of a workspace's whole repository as one digest, without its docs; "" where git cannot tell. Never raises."""
     try:
-        code, files = _git_read(Path(where), ["git", "-c", "core.fsmonitor=false", "ls-tree", "-r", "-z", "HEAD"]) if where else (None, "")
+        code, files = _git_read(Path(where), ["git", "-c", "core.fsmonitor=false", "ls-tree", "-r", "-z", "--full-tree", "HEAD"]) if where else (None, "")
     except (OSError, ValueError):  # no folder any more, or a file name that is no text
         return ""
     kept = [line for line in files.split("\0") if line and dag_run.writes_code({"write_scope": [line.partition("\t")[2]]})]
@@ -1404,8 +1404,8 @@ def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) ->
         return ""
     where, since, own = str(task.get("workspace_path") or ""), task.get("first_started_at"), os.environ.get("HERMES_SESSION_ID", "")
     # What the card changed since its work started, or by commit time where OMH or this folder does not know the start.
-    asks = [["git", "-c", "core.fsmonitor=false", "diff", card.get("card_start"), "HEAD"],
-            ["git", "-c", "core.fsmonitor=false", "log", f"--since=@{int(since or 0)}"]]
+    asks = [["git", "-c", "core.fsmonitor=false", "diff", "--no-relative", card.get("card_start"), "HEAD"],
+            ["git", "-c", "core.fsmonitor=false", "log", "--no-relative", f"--since=@{int(since or 0)}"]]
     argv: list[str] = []
     code, ask = code_state(where), task.get("claimed_source_status") != "review" and card.get("card_read_asked") != run
     if ask:

@@ -10,12 +10,14 @@ An edit that could not be taken back is not made, and only what the record names
 from __future__ import annotations
 
 from contextlib import suppress
+import os
 from pathlib import Path
 import re
 from typing import Any
 
 from ..paths import OmhPaths
 from ..plugin_bundle.omh import card_contract
+from ..plugin_bundle.omh.buzz_diagnostics import _dotenv_keys
 from ..plugin_bundle.omh.kanban_board_reader import hermes_root
 from ..plugin_bundle.omh.runtime_paths import config_scalar_text, plugin_setting_text
 from ..runtime.state_store import read_state_result, update_state
@@ -38,6 +40,7 @@ _SECTIONS = ("plugins", "kanban", "delegation", _LISTS)
 # Where Hermes posts each tool call, or what the model says between two of them, unless told otherwise. The terminal reads other settings.
 _POSTED = {"tool_progress": ("discord", "whatsapp", "mattermost", "matrix"),
            "interim_assistant_messages": ("discord", "telegram", "slack", "whatsapp", "matrix")}
+_PROGRESS = "HERMES_TOOL_PROGRESS_MODE"  # Hermes' older way to choose `tool_progress`; a line in the config would win over it. The other has none
 _OFF = {"false", "off", "no", "0"}
 _SHAPE = "config.yaml is written in a way OMH does not edit. Write `plugins`, `kanban`, `delegation` and `platform_toolsets` as plain YAML"
 _LEFT = f"{_SHAPE}, or take `main_session: free` out yourself"
@@ -201,8 +204,9 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
         if not (config_scalar_text(text, ("delegation", "model")) or config_scalar_text(text, ("delegation", "provider"))):
             leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who named one for the helpers keeps it
     leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
+    by_environment = os.environ.get(_PROGRESS) or _PROGRESS in _dotenv_keys(home / ".env")
     leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items()
-               if "display" in sections and config_scalar_text(text, ("display", key)) is None
+               if "display" in sections and config_scalar_text(text, ("display", key)) is None and not (key == "tool_progress" and by_environment)
                for chat in chats if key != "tool_progress" or config_scalar_text(text, ("display", "tool_progress_overrides", chat)) is None}
 
     def edit(body: str) -> ConfigChange:

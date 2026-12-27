@@ -56,6 +56,10 @@ class HandOverCase(unittest.TestCase):
         self.addCleanup(self.asked.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        environ = mock.patch.dict(os.environ)
+        environ.start()
+        self.addCleanup(environ.stop)
+        os.environ.pop("HERMES_TOOL_PROGRESS_MODE", None)
         self.root = Path(folder.name) / "hermes"
         self.paths = OmhPaths(omh_home=Path(folder.name) / "omh", hermes_home=self.root)
         self.write(FRESH)
@@ -146,6 +150,36 @@ class SwitchTests(HandOverCase):
                 self.assertEqual(shown(chat, key), value, "what the person chose stays")
                 hand_over.switch(self.paths, False)
                 self.assertEqual(self.text(), f"{FRESH}display:\n{own}")
+
+    def test_a_progress_chosen_by_environment_is_not_overridden(self) -> None:
+        name = "HERMES_TOOL_PROGRESS_MODE"
+        for dotenv, environ, chosen in ((f"{name}=verbose\n", {}, True), (f"export {name}='new'\n", {}, True), ("", {name: "verbose"}, True),
+                                        (f"# {name}=verbose\n{name}=\nOTHER=1\n", {}, False)):
+            with self.subTest(dotenv=dotenv, environ=environ), mock.patch.dict(os.environ, environ):
+                self.write(FRESH)
+                (self.root / ".env").write_text(dotenv, encoding="utf-8")
+                self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
+                said = [config_scalar_text(self.text(), ("display", "platforms", "discord", key)) for key in hand_over._POSTED]
+                self.assertEqual(said, [None if chosen else "false", "false"], "what the model says between two calls has no such variable")
+                hand_over.switch(self.paths, False)
+                self.assertEqual(self.text(), FRESH)
+
+    def test_text_that_looks_like_yaml_is_text(self) -> None:
+        prompt = "      prompt: |\n        Reply in this format:\n        [answer]\n"
+        for own in (FRESH.replace("    - omh\n", f"    - omh\n  entries:\n    other:\n{prompt}"),
+                    f"{FRESH}display:\n  note: |\n    In this form:\n    {{a: b}}\n",
+                    f'{FRESH}display:\n  note: "my\n  platforms:\n  here"\n',
+                    f"{FRESH}kanban:\n  note: |\n    default_assignee: x\n    [answer]\n"):
+            with self.subTest(own=own[len(SMALL):]):
+                self.write(own)
+                self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
+                text = self.text()
+                for line in ("tool_progress: false", "default_assignee: default", "main_session: free"):
+                    self.assertIn(line, text)
+                note = own[own.index("note:"):] if "note:" in own else prompt
+                self.assertIn(note.rstrip("\n"), text, "nothing is written into it")
+                self.assertEqual(hand_over.switch(self.paths, False)["status"], "off")
+                self.assertEqual(self.text(), own)
 
     def test_a_display_omh_cannot_edit_stays_as_it_is_and_the_work_is_handed_over(self) -> None:
         for own in ("display: {skin: mine}\n", "display: {}\n", "display: null\n", "display :\n  skin: mine\n",

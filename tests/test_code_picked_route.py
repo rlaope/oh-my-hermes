@@ -278,6 +278,9 @@ class ReviewerTest(_Routes):
                     "schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, "excluded_providers": [name]}), encoding="utf-8")
                 self.assertEqual(self.model(cards.REVIEW), OPUS)
 
+    def runs_on(self, provider: str, url: str = "") -> None:
+        self.home.execute("UPDATE session_model_usage SET billing_provider = ?, billing_base_url = ?", (provider, url))
+
     def exclude(self, *names: str) -> None:
         Path(self.home.omh, "routing", "providers.json").write_text(json.dumps({
             "schema_version": PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, "excluded_providers": list(names)}), encoding="utf-8")
@@ -294,16 +297,18 @@ class ReviewerTest(_Routes):
                 self.assertIn("no other maker left", route["label"])
 
     def test_with_only_an_excluded_provider_left_omh_says_so_and_starts_nothing(self) -> None:
+        self.runs_on("house")
         self.exclude("house", "other")
         with self.assertRaisesRegex(delegation_provider.DelegationRouteError, "you excluded house, the caller's own provider"):
             self.routes({"goal": cards.REVIEW})
-        self.home.execute("UPDATE session_model_usage SET billing_provider = 'openrouter'")  # this chat runs on one that is allowed
+        self.runs_on("openrouter")  # this chat runs on one that is allowed
         self.assertEqual(self.routes({"goal": cards.REVIEW})[0]["label"], "omh:review-deep (caller's model: none of its own is left)")
 
     def test_what_omh_chooses_for_never_inherits_an_excluded_provider(self) -> None:
         self.serve()
         self.define(dag_tests.node("a", category="quick", scope=("a.py",)))
         chosen = {"goal": cards.REVIEW}, {"goal": "Node a [dag:feat/a]"}, {"goal": cards.REVIEW, "omh_role": "reviewer"}
+        self.runs_on("house")
         self.exclude("house", "other")
         for task in chosen:
             with self.subTest(task=task), self.assertRaisesRegex(delegation_provider.DelegationRouteError, "you excluded house"):
@@ -316,8 +321,35 @@ class ReviewerTest(_Routes):
                 self.assertRaisesRegex(delegation_provider.DelegationRouteError, "cannot read which provider"):
             self.routes(chosen[1])
 
+    def test_a_caller_hermes_only_calls_custom_is_known_by_its_address(self) -> None:
+        """The profile's default is allowed throughout; it says nothing of the chat."""
+        self.serve()
+        config = Path(self.home.hermes, "config.yaml")
+        config.write_text(config.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        plain = config.read_text(encoding="utf-8")
+        lab = "  lab:\n    base_url: https://lab.example:8443/v1\n"
+        blocks = plain.replace("providers:\n", f"providers:\n{lab}  den:\n    base_url: https://den.example/v1\n", 1)
+        self.assertNotEqual(blocks, plain)
+        legacy = f"{blocks}custom_providers:\n  - name: Old\n    base_url: https://den.example/v2\n"
+        unknown = "cannot read which provider"
+        for text, provider, url, excluded, said in (
+                (blocks, "custom", "https://lab.example:8443/v1/", "custom:lab", "you excluded lab"), (blocks, "custom", "https://den.example/v1", "lab", ""),
+                (blocks, "custom", "https://nowhere.example/v1", "lab", unknown), (blocks, "custom", "", "lab", unknown), (blocks, "", "", "lab", unknown),
+                (legacy, "custom", "https://den.example/v2", "old", "you excluded old"), (plain, "custom", "https://lab.example:8443/v1", "lab", unknown)):
+            with self.subTest(provider=provider, url=url, excluded=excluded):
+                config.write_text(text, encoding="utf-8")
+                self.runs_on(provider, url)
+                self.exclude(excluded, "other", "house")
+                self.assertEqual(self.routes({"goal": "Count the lines"}), [{}], "plain work")
+                if said:
+                    with self.assertRaisesRegex(delegation_provider.DelegationRouteError, said):
+                        self.routes({"goal": cards.REVIEW})
+                else:
+                    self.assertIn("caller's model", self.routes({"goal": cards.REVIEW})[0]["label"])
+
     def test_other_work_inherits_whatever_is_excluded_or_unreadable(self) -> None:
         self.serve()
+        self.runs_on("house")
         self.exclude("house", "other")
         goal, tiers = "Count the lines", {"tiers": {"fast": {"reasoning_effort": "low"}}}
         for unreadable in (False, True):
