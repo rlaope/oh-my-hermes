@@ -368,6 +368,27 @@ class RefusalTests(PauseTestCase):
 
 
 class ResumeTests(PauseTestCase):
+    def test_a_report_an_older_omh_moved_aside_is_still_named(self) -> None:
+        """Mutation: name the file the stopped attempt wrote to: the older resume moved it, so its work is done twice."""
+        with homes() as home:
+            open_run(home, self.t0)
+            pause(home, self.t0 + 10)
+            for node_id in ("b", "c"):
+                stopped(home, node_id, "interrupted", self.t0 + 11)
+            partial = handoff(home, RUN, "b", "half of it")
+            resume(home, self.t0 + 20)
+            path = dag_run.record_path(home.omh, PARENT, RUN)
+            record = json.loads(path.read_text(encoding="utf-8"))
+            for item in record["nodes"]:
+                for attempt in item["attempts"]:
+                    attempt.pop("report", None)
+            path.write_text(json.dumps(record), encoding="utf-8")
+            partial.rename(partial.with_name("b.stopped-1.md"))
+            ready = at(self.t0 + 21, action="ready", run=RUN)
+            briefs = {call["nodes"][index]: task["context"] for call in ready["calls"] for index, task in enumerate(call["tasks"])}
+        self.assertIn("b.stopped-1.md: read it for what was done", briefs["b"])
+        self.assertIn("c.md: read it for what was done", briefs["c"])
+
     def test_resume_reruns_only_the_stopped_nodes_as_fresh_attempts_and_the_run_finishes(self) -> None:
         with homes() as home:
             open_run(home, self.t0, criteria=True)
