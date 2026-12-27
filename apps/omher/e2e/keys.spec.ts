@@ -140,6 +140,15 @@ test("a key that a save leaves in use is named before and after, and nothing is 
   await expect(page.getByTestId("vl-said")).toHaveText(`The key of Anthropic is saved for Kami. Whether it works is not known here. ${stays}`);
 });
 
+test("a numbered key that stays is named before and after a removal", async ({ page }) => {
+  const stays = "DEEPSEEK_API_KEY_2 is also set for DeepSeek, and Hermes may use it. Saving and removing here both leave it.";
+  await open(page, { keys: [{ ...DEEPSEEK, pointed: ["DEEPSEEK_API_KEY_2"] }] });
+  await page.getByTestId("kv-remove").click();
+  await expect(page.getByTestId("kv-confirm")).toContainText(stays);
+  await page.getByTestId("kv-remove-yes").click();
+  await expect(page.getByTestId("vl-said")).toContainText(stays);
+});
+
 test("a key in Hermes' own sign-in store is listed, and a second removal says there is nothing", async ({ page }) => {
   const bot = await open(page, { keys: [{ ...DEEPSEEK, saved: false, store: true }] });
   await expect(page.getByTestId("kv-row")).toContainText("A key is in Hermes' own sign-in store");

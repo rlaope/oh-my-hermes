@@ -565,7 +565,7 @@ export const ja: Record<Key, string> = {
   "kv.removeFor": "{name} のキーを削除",
   "kv.replaces": "保存済みのキーと置き換わります。保存済みのキーは表示しません。",
   "kv.stays.names": "{name} には {names} も設定されています。保存しても残り、Hermes が新しいキーの代わりに使うことがあります。削除するとすべてなくなります。",
-  "kv.stays.pointed": "{bot} の設定で {name} 用に {names} が指定されています。保存しても残り、Hermes が新しいキーの代わりに使うことがあります。",
+  "kv.stays.pointed": "{name} 用に {names} も設定されていて、Hermes がそれを使うことがあります。ここで保存しても削除しても残ります。",
   "kv.stays.store": "Hermes のログイン保存先にも {name} のキーがあります。保存しても残り、Hermes が新しいキーの代わりに使うことがあります。",
   "kv.badKey": "キーに空白は入らず、半角の英数字と記号だけです。提供元のページからもう一度コピーしてください。",
   "kv.to.default": "Hermes の送信先: {site}（{name} のアドレス）",

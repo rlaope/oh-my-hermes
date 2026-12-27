@@ -11,7 +11,7 @@ import { holdLeave } from "../../state/leave";
 import { rereadModels } from "../useConnections";
 import { late } from "../vault/late";
 import { FormEnd, off, SecretField } from "../vault/VaultView";
-import { goesText, hasKey, keyFailed, keyFits, plainWay, seenOf, staysText, wayText } from "./keys";
+import { goesText, hasKey, keyFailed, keyFits, leftText, plainWay, seenOf, staysText, wayText } from "./keys";
 import "../../settings/accounts/accounts.css";
 import "../vault/vault.css";
 
@@ -127,7 +127,7 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
     try {
       await work();
       const done = (now: KeyProvider) =>
-        [t(removing ? "kv.didRemove" : "kv.didSave", names), removing ? "" : staysText(now, botName)].filter(Boolean).join("\n");
+        [t(removing ? "kv.didRemove" : "kv.didSave", names), removing ? leftText(r) : staysText(now)].filter(Boolean).join("\n");
       close();
       say(done(r), false);
       const got = await read();
@@ -163,7 +163,7 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
 
   const mine = (rows ?? []).filter(hasKey);
   /** "Replace" only where the new key takes the place of the one in use. */
-  const label = (r: KeyProvider, of?: true): string => t(staysText(r, botName) ? (of ? "kv.anotherFor" : "kv.another") : of ? "kv.replaceFor" : "kv.replace", { name: r.name });
+  const label = (r: KeyProvider, of?: true): string => t(staysText(r) ? (of ? "kv.anotherFor" : "kv.another") : of ? "kv.replaceFor" : "kv.replace", { name: r.name });
   const editing = (r: KeyProvider) => open?.on === "set" && !open.isNew && open.id === r.id;
   const free = (rows ?? []).filter((r) => !hasKey(r) && !r.locked).sort((a, b) => a.name.localeCompare(b.name));
   const result = said && (
@@ -199,8 +199,8 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
                 {goesText(r, botName)}
               </span>
               {r.unclear && <span className="vl-kept" data-testid="kv-way">{wayText(r, bot)}</span>}
-              {staysText(r, botName) ? (
-                <span className="vl-warn" data-testid="kv-stays">{staysText(r, botName)}</span>
+              {staysText(r) ? (
+                <span className="vl-warn" data-testid="kv-stays">{staysText(r)}</span>
               ) : (
                 !isNew && <span>{t("kv.replaces")} </span>
               )}
@@ -286,7 +286,7 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
                 ) : open?.on === "remove" && open.id === r.id ? (
                   <div className="acc-confirm" role="alertdialog" aria-label={t("kv.removeAsk", { name: r.name, bot: botName })} data-testid="kv-confirm">
                     <span>
-                      {[t("kv.removeAsk", { name: r.name, bot: botName }), r.shared.length ? t("kv.removeShared", { names: r.shared.join(", ") }) : ""].filter(Boolean).join(" ")}
+                      {[t("kv.removeAsk", { name: r.name, bot: botName }), r.shared.length ? t("kv.removeShared", { names: r.shared.join(", ") }) : "", leftText(r)].filter(Boolean).join(" ")}
                     </span>
                     {result}
                     <button type="button" className="st-btn" {...off(busy)} onClick={() => !busy && close()} data-testid="kv-remove-cancel">

@@ -565,7 +565,7 @@ export const ko: Record<Key, string> = {
   "kv.removeFor": "{name} 키 삭제",
   "kv.replaces": "저장된 키를 대신해요. 저장된 키는 보여 주지 않아요.",
   "kv.stays.names": "{name} 키가 더 설정되어 있어요: {names}. 저장해도 그대로 남고, Hermes가 새 키 대신 쓸 수 있어요. 삭제하면 모두 없어져요.",
-  "kv.stays.pointed": "봇({bot})의 설정에 {name} 키로 적힌 변수가 있어요: {names}. 저장해도 그대로 남고, Hermes가 새 키 대신 쓸 수 있어요.",
+  "kv.stays.pointed": "{name} 키로 쓸 수 있는 변수가 더 있어요: {names}. 여기서 저장하거나 삭제해도 그대로 남고, Hermes가 그 키를 쓸 수 있어요.",
   "kv.stays.store": "Hermes의 로그인 저장소에도 {name} 키가 있어요. 저장해도 그대로 남고, Hermes가 새 키 대신 쓸 수 있어요.",
   "kv.badKey": "키에는 공백이 없고 영문자, 숫자, 기호만 있어요. 프로바이더 페이지에서 다시 복사하세요.",
   "kv.to.default": "Hermes가 이 키를 보내는 곳: {site} ({name}의 주소)",

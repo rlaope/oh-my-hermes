@@ -567,7 +567,7 @@ export const en = {
   "kv.removeFor": "Remove the key of {name}",
   "kv.replaces": "It replaces the saved key, which is not shown.",
   "kv.stays.names": "{names} is also set for {name}. Saving leaves it, and Hermes may use it instead of the new key. Remove takes all of them away.",
-  "kv.stays.pointed": "The settings of {bot} name {names} for {name}. Saving leaves it, and Hermes may use it instead of the new key.",
+  "kv.stays.pointed": "{names} is also set for {name}, and Hermes may use it. Saving and removing here both leave it.",
   "kv.stays.store": "Hermes' own sign-in store also has a key for {name}. Saving leaves it, and Hermes may use it instead of the new key.",
   "kv.badKey": "A key has no spaces and only plain letters, digits and signs. Copy it again from the provider's page.",
   "kv.to.default": "Hermes sends it to {site}, the address of {name}.",

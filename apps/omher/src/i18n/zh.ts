@@ -565,7 +565,7 @@ export const zh: Record<Key, string> = {
   "kv.removeFor": "删除 {name} 的密钥",
   "kv.replaces": "它会替换已保存的密钥。已保存的密钥不会显示。",
   "kv.stays.names": "{name} 还设置了 {names}。保存后它仍会保留，Hermes 可能会用它而不用新密钥。删除时会全部清除。",
-  "kv.stays.pointed": "{bot} 的设置为 {name} 指定了 {names}。保存后它仍会保留，Hermes 可能会用它而不用新密钥。",
+  "kv.stays.pointed": "{name} 还设置了 {names}，Hermes 可能会使用它。在这里保存或删除都不会改动它。",
   "kv.stays.store": "Hermes 的登录存储中也有 {name} 的密钥。保存后它仍会保留，Hermes 可能会用它而不用新密钥。",
   "kv.badKey": "密钥没有空格，只含普通字母、数字和符号。请从服务商的页面重新复制。",
   "kv.to.default": "Hermes 会把它发送到 {site}（{name} 的地址）。",
