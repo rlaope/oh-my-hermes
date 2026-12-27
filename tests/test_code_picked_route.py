@@ -89,7 +89,7 @@ ACCOUNTS = (
 
 
 def told_excluded(names: tuple[str, ...], omh_home: object) -> set[str]:
-    return {name for name in names for provider, _, at in (name.partition(" at "),) if excluded_among((provider,), omh_home, at)}
+    return {name for name in names for provider, _, at in (name.partition(" at "),) if excluded_among((provider,), omh_home, *filter(None, (at,)))}
 
 
 def _hermes(config: dict, environ: dict | None = None) -> dict:

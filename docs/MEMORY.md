@@ -218,14 +218,15 @@ conversation" lost messages it never had, and a group chat's write would
 settle the operator's brief. The write journal still records Hermes memory
 writes from every writing context.
 
-A Kanban worker sees what the chat that filed its card saw when it filed it. Hermes'
+A Kanban worker sees what the turn that filed its card could see, and no more. Hermes'
 dispatcher starts it through the gateway; OMH recognises it by `HERMES_KANBAN_TASK` or
 `HERMES_SESSION_SOURCE=kanban` in its environment, or by the platform `kanban`. It gets:
 
 - **the channel's records,** for a card filed in a channel OMH can verify, a Discord
   direct message or thread included, however many people write there;
 - **the owner's memory,** for a card filed in a session that `cli` or `tui` opened and
-  that still stood there, or in a direct message that is the owner's (see [Messenger conversations](#messenger-conversations));
+  that still stood there, or in a turn of a direct message that was the owner's (see [Messenger conversations](#messenger-conversations)),
+  so not in one a bot wrote;
 - **nothing personal** for any other card: a shared or unknown chat, somebody else's direct
   message, a webhook, the API, a cron job, an editor (`acp`), a relay, a one-shot
   `hermes chat -q`, a session of another profile, or an origin that cannot be read.
@@ -236,12 +237,12 @@ the Bot Chat by its title on any segment of the chat, or by the request that mad
 that is renamed or archived while a bot's message is being answered can be missed when that
 request is gone too, as after a `/handoff`.
 
-OMH notes where that session stood itself, once, when `kanban_create`, `/persistent` or
-the terminal's board made the card. The note is a private file that holds the chat's ids,
-under `runtime/kanban_lifecycle/filed/<hash of the board file's path>/`, so a board that
+OMH notes what that turn could read, once, when `kanban_create`, `/persistent` or
+the terminal's board made the card. It takes that from its own memory provider, which publishes
+it at every turn. The note is a private file under `runtime/kanban_lifecycle/filed/<hash of the board file's path>/`, so a board that
 moves loses its notes. It belongs to one creation of the card: a new card that gets a
-deleted card's id has none of its own yet. A later `/resume` or `/handoff` changes nothing for the card; who
-the owner is, is still read when the worker starts. A card a worker files takes over the
+deleted card's id has none of its own yet. A later `/resume` or `/handoff` changes nothing for the card, and
+neither does a second person who may write there from then on. A card a worker files takes over the
 note of the worker's own card.
 
 Hermes answers a create under a used idempotency key with the older card, whoever filed
@@ -253,7 +254,8 @@ card is not read, because a chat can write it.
 A card without a note gives its worker nothing personal: one the model files with a key, as
 OMH's board plans do, one from `hermes kanban create` in a shell, from Hermes' dashboard,
 from omher's `/persistent background`, from a profile without OMH, one Hermes split off by
-itself, one older than this rule, one from `/persistent` before the chat's first message,
+itself, one older than this rule, one from `/persistent` before the chat's first message or
+after Hermes put the chat's agent away (a gateway restart),
 one filed while Hermes' `state.db` is in WAL mode without its `-wal` and `-shm` files, or
 one reopened after `hermes kanban gc` removed its first events.
 
