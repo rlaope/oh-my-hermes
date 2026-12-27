@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
+import itertools
 import json
 import os
 from pathlib import Path
@@ -3101,6 +3102,27 @@ class AutoResumeTests(unittest.TestCase):
                     handoff(home, "feat", "api", "looks fine")
                     reply = call(action="settle", run="feat", node="api", outcome="accepted")
                 self.assertEqual(reply.get("reason"), reason, reply)
+
+    def test_a_failure_of_the_helper_made_last_stands_when_the_other_is_continued(self) -> None:
+        """Hermes held the one made last back before it ran, so by its length it seems to end first. Mutation: ask the last start alone."""
+        for ended, turn in itertools.product(("error", "completed"), ("", "turn-9")):
+            with self.subTest(ended=ended, turn=turn), homes() as home:
+                now = time.time() - 100
+                self.out(home, now, probes=hermes_process(1000))
+                home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+                with patch_modules(hermes_process(1000)):
+                    start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=now + 10)
+                    stop(home, "child-api", duration_ms=1000, now=now + 11)
+                    start(home, "child-api", "sa-api", "Node api [dag:feat/api]", turn=turn, now=now + 12)
+                    if turn:
+                        dispatched(home, ["sa-api"], delegation_id="deleg-9", turn=turn, now=now + 12)
+                        home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, dispatched_at, result_json) VALUES (?, ?, ?, 0, ?)", (
+                            "deleg-9", PARENT, "completed", json.dumps({"results": [{"task_index": 0, "status": "completed", "subagent_id": "sa-api", "duration_seconds": 3}]})))
+                    stop(home, "child-api", duration_ms=3000, now=now + 15)
+                    stop(home, "child-b", ended, duration_ms=3000, now=now + 18)
+                    handoff(home, "feat", "api", "x")
+                    settled = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual(settled.get("reason"), "child_reported_failure" if ended == "error" else None, settled)
 
     def test_a_helper_that_failed_at_once_does_not_outrank_its_replacement(self) -> None:
         """Mutation: take a running time of 0 for none: a late notice puts the failure after the good end."""
