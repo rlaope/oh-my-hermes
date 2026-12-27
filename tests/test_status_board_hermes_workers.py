@@ -88,10 +88,15 @@ def _insert(connection: sqlite3.Connection, table: str, row: dict) -> None:
     connection.execute(f"INSERT INTO {table} ({columns}) VALUES ({marks})", tuple(row.values()))
 
 
-def _child(session_id: str, *, started: float, last_seen: float, goal: str) -> list[tuple[str, dict]]:
+def _child(
+    session_id: str, *, started: float, last_seen: float, goal: str, ended: float | None = None
+) -> list[tuple[str, dict]]:
     config = {"_delegate_from": PARENT_ID, "reasoning_config": {"enabled": True, "effort": "high"}}
     return [
-        ("sessions", {"id": session_id, "model": "gpt-5.6-sol", "model_config": json.dumps(config), "started_at": started}),
+        ("sessions", {
+            "id": session_id, "model": "gpt-5.6-sol", "model_config": json.dumps(config),
+            "started_at": started, "ended_at": ended,
+        }),
         ("session_model_usage", {
             "session_id": session_id, "model": "gpt-5.6-sol", "api_call_count": 3,
             "input_tokens": 1000, "output_tokens": 200, "first_seen": started, "last_seen": last_seen,
@@ -106,7 +111,7 @@ def build_state_db(hermes: Path, *, with_async_delegations: bool = True, now: fl
     rows: list[tuple[str, dict]] = [
         ("sessions", {"id": PARENT_ID, "model": "gpt-5.6-sol", "model_config": "", "started_at": now - 4000}),
         *_child(RUNNING_CHILD, started=now - 120, last_seen=now - 30, goal="Fix the parser"),
-        *_child(DONE_CHILD, started=now - 700, last_seen=now - 400, goal="Write the release note"),
+        *_child(DONE_CHILD, started=now - 700, last_seen=now - 400, goal="Write the release note", ended=now - 390),
         # The running kanban worker's own session, linked by the stamp on its run.
         ("sessions", {
             "id": "kanban_worker_1", "source": "kanban", "model": "claude-sonnet-5",

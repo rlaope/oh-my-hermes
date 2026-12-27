@@ -27,7 +27,6 @@ from omh.plugin_bundle.omh.hermes_delegation import (
     DECLARED_MODEL_ALIAS_PROJECTIONS,
     HERMES_MIXTURE_CATEGORY_CHAINS,
     MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION,
-    RECENT_ACTIVITY_SECONDS,
     append_delegation_route_provenance,
     effective_mixture_category_chains,
     load_delegation_route_provenance,
@@ -2162,8 +2161,10 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         self.assertEqual(row["cost_usd"], 0.5)
         self.assertNotIn("cost_approximate", row)
 
-    def test_a_quiet_child_reads_done_and_expires_after_the_linger_window(self):
-        quiet_age = RECENT_ACTIVITY_SECONDS + 60
+    def test_a_quiet_child_without_an_end_reads_running_until_the_linger_window_ends(self):
+        # Quiet for ten minutes in one long command, and one whose first
+        # answer is still coming: neither has a recorded end.
+        quiet_age = 600
         _build_state_db(
             self.home,
             [
@@ -2172,13 +2173,14 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                     "model": "gpt-5.6-sol",
                     "started_at": NOW - quiet_age,
                     "usage": {"last_seen": NOW - quiet_age, "output_tokens": 5},
-                }
+                },
+                {"id": "20260818_100100_bbbb23", "model": "gpt-5.6-sol", "started_at": NOW - quiet_age},
             ],
+            include_end_columns=True,
         )
         payload = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
-        self.assertEqual(payload["rows"][0]["state"], "done")
-        self.assertEqual(payload["completed"], 1)
-        self.assertEqual(payload["active"], 0)
+        self.assertEqual([row["state"] for row in payload["rows"]], ["running", "running"])
+        self.assertEqual((payload["running"], payload["completed"], payload["blocked"]), (2, 0, 0))
 
         expired = read_hermes_native_subagents(
             self.home, now=NOW + COMPLETED_LINGER_SECONDS + 1, omh_home=self.home / ".omh"
@@ -2282,17 +2284,18 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # The widget skips repaints when a snapshot serializes identically,
         # which is what keeps the dock drag-copyable while a done row lingers
         # — so a finished child's row must not vary with the reader's clock.
-        quiet_age = RECENT_ACTIVITY_SECONDS + 60
         _build_state_db(
             self.home,
             [
                 {
                     "id": "20260818_100100_ffff66",
                     "model": "gpt-5.6-sol",
-                    "started_at": NOW - quiet_age,
-                    "usage": {"last_seen": NOW - quiet_age, "output_tokens": 5},
+                    "started_at": NOW - 210,
+                    "ended_at": NOW - 200,
+                    "usage": {"last_seen": NOW - 205, "output_tokens": 5},
                 }
             ],
+            include_end_columns=True,
         )
         first = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         second = read_hermes_native_subagents(self.home, now=NOW + 30, omh_home=self.home / ".omh")

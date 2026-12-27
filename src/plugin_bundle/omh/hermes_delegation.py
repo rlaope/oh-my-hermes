@@ -2754,13 +2754,8 @@ def _service_tier_price_multiplier(service_tier: str) -> float:
     return {"fast": 2.0, "flex": 0.5}.get(service_tier, 1.0)
 
 
-# A child is "running" while its newest observable signal (live transcript
-# mtime, usage last_seen, session start) is at most this old. The live log
-# streams one line per child event, so an actively working child refreshes
-# well inside this window; a child that stalls longer than this reads as done
-# rather than spinning forever.
-RECENT_ACTIVITY_SECONDS = 150
-# Finished children linger as "done" rows for this long so the operator sees
+# A child stays listed this long after its newest observable signal (live
+# transcript mtime, usage last_seen, session start or end), so the operator sees
 # what just completed — same shape as the todo panel's finished-plan linger.
 COMPLETED_LINGER_SECONDS = 15 * 60
 # Children older than this are history, not HUD material, regardless of state.
@@ -3789,17 +3784,13 @@ def read_hermes_native_subagents(
         if delegation_state in {"completed", "failed", "cancelled"}:
             row_state = "failed" if delegation_state == "failed" else "done"
         elif ended_at is not None:
-            # The child's session was ended, so it is not running whatever
-            # its age; the session-scoped path has no manifest state to say
-            # so, and without this an ended child spun for the whole recent
-            # window. Hermes ends a child with `agent_close` whether it
-            # succeeded or not, so the end reason says nothing about failure;
-            # the no-usage rule below still does.
+            # Hermes ends a child with `agent_close` whether it succeeded or
+            # not, so the end reason says nothing about failure; the no-usage
+            # rule below still does.
             row_state = "done"
-        elif age <= RECENT_ACTIVITY_SECONDS:
-            row_state = "running"
         else:
-            row_state = "done"
+            # Silence is no end: one long command can keep a child quiet.
+            row_state = "running"
         # A terminal child with NO recorded model usage never completed a
         # single API call, yet Hermes still marks the delegation "completed"
         # and delivers the provider error text as a normal result (observed
