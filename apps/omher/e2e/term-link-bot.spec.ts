@@ -85,6 +85,17 @@ const writes = (page: Page, id: string) =>
 /** A bot puts a request in the session's inbox (what the OMH tool writes). */
 const ask = (page: Page, link: string, prompt: string, from = "Kami") =>
   page.evaluate(([l, p, f]) => ((window as unknown as W).__omherMockInbox ??= []).push({ id: `${Date.now()}`, link: l!, prompt: p!, from: f!, session: "s-1" }), [link, prompt, from] as const);
+/** Session `id`'s program works on the prompt it just got: it prints lines for more than a second. omher types the next
+ *  allowed prompt once it saw that work and its end, or 15 s after the last Enter (termDeliver.ts TAKE_MS). The mock
+ *  shell answers in one burst, which does not count as work (workSignal.ts). */
+const work = (page: Page, id: string) =>
+  page.evaluate(async (i) => {
+    const w = window as unknown as W & { __omherMockOut(id: number, d: string): boolean };
+    for (let n = 1; n <= 4; n++) {
+      await new Promise((r) => setTimeout(r, 400));
+      w.__omherMockOut(w.__omherSessions.ptyOf(i)!, `step ${n}\r\n`);
+    }
+  }, id);
 
 test.beforeEach(async () => {
   await mock("mock.reset");
@@ -183,6 +194,7 @@ test("every request asks: two from Kami are two cards, and the second types noth
   await card.getByRole("button", { name: "Allow once" }).click();
   await expect.poll(ours).toEqual(["one"]);
   await expect(card).toHaveCount(0);
+  await work(page, a);
   // the same sender name again: its own card, nothing typed while it waits
   await ask(page, la, "two");
   await expect(card).toHaveCount(1);
@@ -192,6 +204,29 @@ test("every request asks: two from Kami are two cards, and the second types noth
   expect(await ours()).toEqual(["one"]);
   await card.getByRole("button", { name: "Allow once" }).click();
   await expect.poll(ours).toEqual(["one", "two"]);
+  await expect(card).toHaveCount(0);
+});
+
+test("after a command that showed no work an allowed prompt waits its turn, says so, and Send now types it with its Enter", async ({ page }) => {
+  await open(page);
+  const a = await newTerm(page, "shell");
+  const la = await linkId(page, a);
+  await expect.poll(async () => Object.keys(await files(page))).toContain(la);
+  // the shell's first line is too old to count together with the command's own output (workSignal.ts WINDOW_MS)
+  await page.waitForTimeout(4000);
+  const before = (await writes(page, a)).length;
+  const ours = async () => (await writes(page, a)).slice(before);
+  const card = page.getByTestId("term-share-card");
+  await ask(page, la, "one");
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect.poll(ours).toEqual(["one", "\r"]);
+  await expect(card).toHaveCount(0);
+  await ask(page, la, "two");
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect(card).toContainText("Waiting: the agent is taking the previous prompt");
+  expect(await ours()).toEqual(["one", "\r"]);
+  await card.getByRole("button", { name: "Send now" }).click();
+  await expect.poll(ours).toEqual(["one", "\r", "two", "\r"]);
   await expect(card).toHaveCount(0);
 });
 
@@ -208,6 +243,8 @@ test("an allowed many-line prompt is one bracketed paste, then Enter, while its 
   await ask(page, la, "first prompt");
   await page.getByTestId("term-share-card").getByRole("button", { name: "Allow once" }).click();
   await expect.poll(async () => (await writes(page, a)).filter((d) => d.includes("prompt"))).toEqual(["\x1b[200~first prompt\x1b[201~"]);
+  await expect(page.getByTestId("term-share-card")).toHaveCount(0); // its Enter was pressed
+  await work(page, a);
   // another session on the page; the first one is parked (short thresholds, as the park tests use)
   await newTerm(page, "shell");
   await page.evaluate(() => (window as unknown as { __omherPark: { set(o: object): void } }).__omherPark.set({ hiddenMs: 200, idleMs: 200, sweepMs: 100 }));
