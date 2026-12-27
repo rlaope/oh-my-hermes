@@ -26,7 +26,7 @@ class ChatWorker(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.home = self.root / "profiles" / "writer"
         self.home.mkdir(parents=True)
-        self.enterContext(patch.dict(os.environ, {"HERMES_HOME": str(self.home)}, clear=True))
+        self.enterContext(patch.dict(os.environ, {"HERMES_HOME": str(self.home), "OMH_HOME": str(self.root / "omh")}, clear=True))
         self.source = NS(platform=NS(value="telegram"), user_id="private-user", chat_id="private-chat", chat_type="dm")
         self.scope = ledger.digest("one user in one chat")
         self.notify = Mock()
@@ -111,8 +111,14 @@ class ChatWorker(unittest.TestCase):
     def test_the_chat_that_asked_is_noted_as_who_filed_the_card(self):
         with patch.object(chat.kanban_lifecycle, "note_filing") as note:
             chat.execute(self.home, self.source, self.scope, "start", "Check the build", session="chat-1")
-        self.assertEqual({key: note.call_args.kwargs[key] for key in ("hermes_home", "task_id", "session_id")},
-                         {"hermes_home": self.home, "task_id": "t_00000001", "session_id": "chat-1"})
+        self.assertEqual({key: note.call_args.kwargs[key] for key in ("omh_home", "hermes_home", "task_id", "session_id")},
+                         {"omh_home": self.root / "omh", "hermes_home": self.home, "task_id": "t_00000001", "session_id": "chat-1"})
+
+    def test_a_task_starts_without_a_note_where_omh_has_no_home(self):
+        with patch.object(chat.runtime_paths, "resolve_homes", side_effect=chat.runtime_paths.RuntimeBindingError("no home")):
+            self.assertIn("🟢 Persistent · queued", self.send("start", "Check the build"))
+            self.assertIn("queued", self.send("status"))
+        self.notify.add_notify_sub.assert_called_once()
 
     def test_a_card_somebody_else_filed_under_the_key_is_not_noted(self):
         def handed_back(conn, **kwargs):
