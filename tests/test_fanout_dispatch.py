@@ -6248,14 +6248,18 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
                 second.update(self._dispatch())
             return self._works(unit_id, worktree)
 
-        first = self._dispatch(works)
+        for budget in (0, 1):
+            with self.subTest(max_repair_attempts=budget):
+                self.setUp()
+                self._prepare(max_repair_attempts=budget)
+                first = self._dispatch(works)
 
-        self.assertEqual(self.spawned, ["a", "b"])
-        self.assertEqual(self._row(second)["status"], "repair_in_flight")
-        self.assertIn("another dispatch is running this unit", self._row(second)["reason"])
-        self.assertNotIn("remove", self._row(second)["reason"])
-        self.assertEqual(_fanout_dispatch_exit_code(second), FANOUT_DISPATCH_BUSY_EXIT_CODE)
-        self.assertEqual([row["status"] for row in first["units"]], ["completed", "completed"])
+                self.assertEqual(self.spawned, ["a", "b"])
+                self.assertEqual(self._row(second)["status"], "repair_in_flight")
+                self.assertIn("another dispatch is running this unit", self._row(second)["reason"])
+                self.assertNotIn("remove", self._row(second)["reason"])
+                self.assertEqual(_fanout_dispatch_exit_code(second), FANOUT_DISPATCH_BUSY_EXIT_CODE)
+                self.assertEqual([row["status"] for row in first["units"]], ["completed", "completed"])
 
     def test_a_lock_held_where_the_released_version_holds_it_keeps_a_dispatch_off(self) -> None:
         self._prepare(max_repair_attempts=1)
@@ -6266,10 +6270,17 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
         self.assertEqual(self._row(summary)["status"], "repair_in_flight")
 
     def test_a_refused_start_leaves_a_valid_runtime(self) -> None:
-        summary = self._dispatch(readiness=lambda paths, profile, **kwargs: {"status": "missing", "profile": profile})
-        self.assertEqual(self._row(summary)["status"], "executor_not_ready")
-        self.assertEqual([path.name for path in self.paths.runtime_runs_dir.glob("*") if path.is_dir()], [])
-        self.assertTrue(validate_runtime(self.paths)["ok"])
+        for budget in (0, 1):
+            for verified in (False, True):
+                with self.subTest(max_repair_attempts=budget, run_verification=verified):
+                    self.setUp()
+                    self._prepare(max_repair_attempts=budget)
+                    summary = self._dispatch(
+                        run_verification=verified,
+                        readiness=lambda paths, profile, **kwargs: {"status": "missing", "profile": profile})
+                    self.assertEqual(self._row(summary)["status"], "executor_not_ready")
+                    self.assertEqual([path.name for path in self.paths.runtime_runs_dir.glob("*") if path.is_dir()], [])
+                    self.assertTrue(validate_runtime(self.paths)["ok"])
 
 
 if __name__ == "__main__":

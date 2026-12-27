@@ -4952,13 +4952,14 @@ def repair_unit(
     )
 
 
-def _unit_lock_path(paths: OmhPaths, unit: Mapping[str, Any]) -> Path:
-    """Where a unit with a repair budget is locked is also where the released versions lock it.
+def _unit_lock_paths(paths: OmhPaths, unit: Mapping[str, Any]) -> list[Path]:
+    """What a dispatch locks while it runs one unit.
 
-    Any other unit is locked beside its run folder: a dispatch refused before its start leaves no run.
+    The lock stands beside the run folder: a dispatch refused before its start leaves no run. Up to 7.0.0 a unit with
+    a repair budget was locked inside that folder, so where the folder exists, that lock is taken too.
     """
     run_dir = paths.runtime_runs_dir / str(unit.get("run_ref", unit["unit_id"]))
-    return run_dir / "repair_loop" if declared_max_repair_attempts(unit) else run_dir
+    return [run_dir, run_dir / "repair_loop"] if declared_max_repair_attempts(unit) and run_dir.is_dir() else [run_dir]
 
 
 def _dispatch_unit_until_repaired(
@@ -4977,7 +4978,8 @@ def _dispatch_unit_until_repaired(
         return _dispatch_unit(paths, unit, **dispatch_kwargs)
     with ExitStack() as stack:
         try:
-            stack.enter_context(file_lock(_unit_lock_path(paths, unit), timeout_seconds=0, private=True))
+            for path in _unit_lock_paths(paths, unit):
+                stack.enter_context(file_lock(path, timeout_seconds=0, private=True))
         except FileLockTimeout:
             entry = _skipped(unit, REPAIR_IN_FLIGHT_STATUS)
             entry["reason"] = "another dispatch is running this unit; nothing was spawned"
