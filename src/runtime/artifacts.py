@@ -27,6 +27,7 @@ from ..plugin_bundle.omh.run_records import (
     RUN_FILE,
     WRAPPER_FILE,
     read_together,
+    stamps,
 )
 from ..context_safety import MAX_RUN_HISTORY_EVENTS, build_coding_progress_reporting_policy
 from ..coding.executor_local_workflow import validate_executor_local_workflow
@@ -224,12 +225,22 @@ def create_prepared_coding_delegation_run(paths: OmhPaths, metadata: dict[str, A
 
 
 @contextmanager
-def locked_run(paths: OmhPaths, run_id: str) -> Iterator[Path]:
-    """The run's folder, held from the check of its records to the write. The writers below do not lock it themselves."""
+def locked_run(paths: OmhPaths, run_id: str, *, proof: bool = False) -> Iterator[Path]:
+    """The run's folder, held from the check of its records to the write. The writers below do not lock it themselves.
+
+    A ``proof`` is of the result that stood when it was handed in: one that waited while another was saved is refused.
+    """
     run_dir = paths.runtime_runs_dir / run_id
-    if not (run_dir / RUN_FILE).exists():
-        raise FileNotFoundError(run_id)
+    (run_dir / RUN_FILE).stat()  # a wrong id leaves no lock file
+
+    def result() -> object:
+        stamp = stamps(run_dir, (DELEGATION_FILE,))
+        return stamp if (read_runtime_record(run_dir / DELEGATION_FILE) or {}).get("observed") else None
+
+    seen = proof and result()
     with file_lock(run_dir / RUN_FILE, private=True):
+        if proof and result() != seen:
+            raise ValueError("the result of the run changed meanwhile and nothing was saved: check the result it has now")
         yield run_dir
 
 
@@ -328,8 +339,7 @@ def write_coding_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[s
 
 def stored_handoff_contract(run_dir: Path) -> dict[str, Any] | None:
     """The `handoff_contract/v1` the run's recorded handoff carries, if any."""
-    path = run_dir / CODING_DELEGATION_FILE
-    record = read_json_object(path) if path.exists() else None
+    record = read_json_object(run_dir / CODING_DELEGATION_FILE)
     if not isinstance(record, dict):
         return None
     for handoff_key in ("executor_handoff", "prompt_handoff", "runtime_handoff"):
@@ -352,12 +362,11 @@ def write_handoff_contract_receipt(run_dir: Path, receipt: dict[str, Any]) -> di
 
 
 def read_handoff_contract_receipt(run_dir: Path) -> dict[str, Any] | None:
-    path = run_dir / HANDOFF_CONTRACT_RECEIPT_FILENAME
-    return read_json_object(path) if path.exists() else None
+    return read_json_object(run_dir / HANDOFF_CONTRACT_RECEIPT_FILENAME)
 
 
 def _run_id_for_dir(run_dir: Path) -> str:
-    run = read_runtime_record(run_dir / RUN_FILE) if (run_dir / RUN_FILE).exists() else None
+    run = read_runtime_record(run_dir / RUN_FILE)
     return str(run.get("run_id", run_dir.name)) if isinstance(run, dict) else run_dir.name
 
 

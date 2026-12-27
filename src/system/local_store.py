@@ -305,12 +305,12 @@ def atomic_write_json(path: Path, data: dict[str, Any], *, private: bool = False
 
 
 def read_json_object(path: Path, *, encoding: str = "utf-8") -> dict[str, Any] | None:
-    if not path.exists():
-        return None
     try:
         data = json.loads(path.read_text(encoding=encoding))
         if not isinstance(data, dict):
             raise ValueError("expected JSON object")
+    except FileNotFoundError:  # the only absence: `exists()` says no to a disk that fails, too
+        return None
     except (ValueError, RecursionError) as exc:
         exc.broken_file = path  # `run_command` names it to the person
         raise
@@ -363,10 +363,10 @@ def read_runtime_record_result(path: Path) -> tuple[dict[str, Any] | None, str |
 
 
 def read_jsonl_objects(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
-    if not path.exists():
-        return [], []
     try:
         lines = path.read_text(encoding="utf-8", errors="surrogateescape").split("\n")
+    except FileNotFoundError:
+        return [], []
     except OSError as exc:
         return [], [f"{path}: {exc}"]
     records: list[dict[str, Any]] = []

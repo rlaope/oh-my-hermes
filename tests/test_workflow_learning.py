@@ -536,6 +536,8 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(again, discarded)
             with self.assertRaisesRegex(WorkflowLearningError, "discarded"):
                 write_self_improvement_store_route(paths, build_self_improvement_store_route_record(routing, title=f"{long}last"))
+            with self.assertRaisesRegex(WorkflowLearningError, "discarded"):  # it differs in white space only
+                write_self_improvement_store_route(paths, build_self_improvement_store_route_record(routing, title=f"{long} first"))
 
     def test_a_decided_signal_from_another_source_kind_is_refused(self) -> None:
         """Mutation: compare the title only: the answer says chat and recorded, the file still says operator_feedback."""

@@ -17,6 +17,7 @@ from __future__ import annotations
 import tempfile
 import time
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest import mock
 
@@ -25,6 +26,7 @@ from _platform_support import requires_enforced_file_lock, requires_posix_permis
 from test_capability_toggles import save_while_another_saves
 from test_dag_open_run_nudge import stored
 from test_dag_tool import node
+from test_local_store_locking import disk_fails
 from test_tui_app import FakePoller, ScriptedTerminal
 from test_tui_choice_ui import drawn
 from test_tui_gateway_recovery import HERMES_STOPPED, sent, streaming, wait_out
@@ -440,6 +442,40 @@ class TurnEndRecordTests(Home):
                 resumed, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
                 wait_out(resumed, now)
                 self.assertEqual(sent(client), [])
+
+    @requires_enforced_file_lock
+    def test_a_stop_stands_until_another_turn_starts_whatever_another_window_says(self) -> None:
+        """Mutations: let the end of the stopped turn, or its start told late, take the stop back; let nothing do it."""
+        start = Event("message.start", SID, {"turn_id": "turn-1"})
+        end = Event("message.complete", SID, dict(HERMES_STOPPED))
+        for beside in (False, True):
+            for late in (False, True):
+                with self.subTest(beside=beside, late=late), mock.patch.object(self, "home", self.home / f"{beside}{late}"):
+                    (app, _client, _now), (other, _client, _now) = self.app(), self.app()
+                    app._on_event(start)
+                    if not late:
+                        other._on_event(start)
+                    with file_lock(turn_ends_path(self.home)) if beside else nullcontext():
+                        app._on_input(Key(ESCAPE))
+                    for event in (start, end) if late else (end,):  # the window hung, or it only watched
+                        other._on_event(event)
+                    self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
+                    resumed, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
+                    wait_out(resumed, now)
+                    self.assertEqual(sent(client), [])
+
+                    other._on_event(Event("message.start", SID, {"turn_id": "turn-2"}))
+                    self.assertEqual(read_turn_end(self.home, STORED), TURN_OPEN)
+                    other._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
+                    self.assertEqual(read_turn_end(self.home, STORED), TURN_DONE)
+
+    def test_a_disk_that_fails_may_hold_a_stop(self) -> None:
+        """Mutation: ask `exists()` first: another session's save starts from nothing, and the stop is gone."""
+        record_turn_end(self.home, STORED, TURN_STOPPED, 1.0)
+        with disk_fails(turn_ends_path(self.home)):
+            self.assertFalse(record_turn_end(self.home, "another", TURN_DONE, 2.0))
+            self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
+        self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
 
     def test_a_stop_that_cannot_be_kept_is_said_and_still_goes_out(self) -> None:
         """Mutation: drop the answer of `record_turn_end`, or send nothing without it."""

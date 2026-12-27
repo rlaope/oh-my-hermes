@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from copy import deepcopy
 import io
 import json
@@ -15,6 +15,7 @@ from unittest import mock
 
 from _local_package import load_local_package
 from _platform_support import requires_enforced_file_lock, requires_posix_permissions
+from test_local_store_locking import disk_fails
 
 load_local_package()
 from omh.cli import main
@@ -165,6 +166,67 @@ class RunGateTests(unittest.TestCase):
                 self.assertEqual(shown[failing]["status"], "failed")
                 self.assertEqual(shown["events"][-1]["message"], f"{failing} failed")
                 self.assertEqual(self.next_action(run_id), blocker)
+
+    def test_a_check_that_waited_while_another_result_was_saved_is_refused(self) -> None:
+        """Mutations: compare nothing under the lock; hand one of the five commands in without `proof`."""
+        real, waiting = artifacts.file_lock, []
+
+        @contextmanager
+        def lock(path: Path, **options: object):
+            if path.name == "run.json" and waiting:
+                waiting.pop()()  # another command had the lock, and now it is free
+            with real(path, **options) as held:
+                yield held
+
+        homes = ["--omh-home", str(self.paths.omh_home), "--hermes-home", str(self.home / ".hermes")]
+        checks = {
+            "verify": ((), lambda run_id: main([*homes, "coding", "lifecycle", "verify", "--run", run_id])),
+            "wrapper": ((), lambda run_id: self.runtime("wrapper", run_id, "--verification-observed", "--completion-status", "completed")),
+            "review": ((), lambda run_id: self.gate("review", run_id, "passed")),
+            "ci": (("review",), lambda run_id: self.gate("ci", run_id, "passed")),
+            "merge": (("review", "ci"), lambda run_id: self.gate("merge", run_id, "ready")),
+        }
+        with mock.patch.object(artifacts, "file_lock", lock), redirect_stdout(io.StringIO()):
+            for name, (before, check) in checks.items():
+                for taken_back in (True, False):
+                    with self.subTest(check=name, taken_back=taken_back), redirect_stderr(io.StringIO()) as said:
+                        run_id = self.verified_run(*before)
+
+                        def take_back() -> None:
+                            self.assertEqual(self.runtime("delegate", run_id, "--not-observed"), 0)
+
+                        def another() -> None:
+                            if not taken_back:
+                                take_back()
+                            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:2"), 0)
+                            if name not in ("verify", "wrapper"):
+                                lifecycle.record_codex_verification(self.paths, run_id)
+                            stored.update({path: path.read_bytes() for path in run_dir.glob("*.json")})
+
+                        run_dir, stored = self.paths.runtime_runs_dir / run_id, {}
+                        if taken_back:
+                            take_back()
+                        waiting.append(another)
+                        self.assertEqual(check(run_id), 2)
+                        self.assertIn("changed meanwhile", said.getvalue())
+                        self.assertEqual({path: path.read_bytes() for path in run_dir.glob("*.json")}, stored)
+                        self.assertEqual(check(run_id), 0, said.getvalue())  # a new look at the result it has now
+
+            # What is no check still waits and is saved: the same result twice at once, a request, a note.
+            for args, other in ((("delegate", "--observed"), ("delegate", "--observed")),
+                                (("wrapper", "--verification-observed"), ("delegate", "--requested")),
+                                (("wrapper", "--message", "note"), ("delegate", "--observed"))):
+                with self.subTest(args=args, other=other):
+                    run_id = lifecycle.start_codex_delegation_lifecycle(self.paths, "risky refactor")["run"]["run_id"]
+                    waiting.append(lambda: self.assertEqual(self.runtime(other[0], run_id, *other[1:]), 0))
+                    self.assertEqual(self.runtime(args[0], run_id, *args[1:]), 0)
+
+    def test_a_handoff_that_cannot_be_read_is_not_one_without_a_contract(self) -> None:
+        """Mutation: ask `exists()`, which says no when the disk fails: a check without exit statuses passes."""
+        run_id = self.contract_run()
+        path = self.paths.runtime_runs_dir / run_id / "coding_delegation.json"
+        with disk_fails(path), self.assertRaises(OSError):
+            artifacts.stored_handoff_contract(path.parent)
 
     def test_a_note_keeps_what_was_recorded_before(self) -> None:
         with redirect_stdout(io.StringIO()):

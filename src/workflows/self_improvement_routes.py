@@ -38,7 +38,7 @@ def write_self_improvement_store_route(paths: OmhPaths, record: dict[str, Any]) 
         validate_self_improvement_store_route_record(stored)
         if any(stored.get(key) != record.get(key) for key in ("title", "title_sha256")) or stored["routing"]["signal"]["source_kind"] != record["routing"]["signal"]["source_kind"]:
             raise WorkflowLearningError(
-                f"store route {record['route_id']} is {stored['status']} under another title or source kind; a new signal needs its own --source-ref"
+                f"store route {record['route_id']} is {stored['status']} under another title or source kind, or an older OMH kept it; a new signal needs its own --source-ref"
             )
         return None
 

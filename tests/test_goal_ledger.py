@@ -485,12 +485,26 @@ class GoalLedgerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "tab"):
                 create_goal_ledger(paths, **{**tab, "acceptance_criteria": ["The header is exactly 'a b'"]}, goal_id="tab")
 
-            # A goal of an older OMH kept the short text only, so nothing can say that it is the same.
-            goal = json.loads(stored)
-            goal["acceptance_criteria"][0].pop("summary_sha256", None)
-            path.write_text(json.dumps(goal), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "long"):
-                create_goal_ledger(paths, **first, goal_id="long")
+    def test_a_goal_of_an_older_omh_is_not_taken_for_one_with_todays_criteria(self) -> None:
+        """Mutation: take the folded text for the one that was given: evidence for the tab completes the space."""
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            for given in ("The header is exactly 'a\tb'", "The report opens for every account in the sample " * 6):
+                goal = create_goal_ledger(paths, "Header", [given], goal_id="old")
+                record_goal_checkpoint(paths, "old", "measured", criteria_refs=["AC001"], evidence_refs=["header.log"])
+                goal = complete_goal_ledger(paths, "old", evidence_refs=["header.log"])["goal"]
+                path = goal_ledger_path(paths, "old")
+                for record in (goal, *goal["acceptance_criteria"]):
+                    for key in ("source", "objective_summary", "summary"):
+                        record.pop(f"{key}_sha256", None)  # what an older OMH stored
+                path.write_text(json.dumps(goal), encoding="utf-8")
+                stored = path.read_bytes()
+                for now in (given, " ".join(given.split())):
+                    with self.subTest(now=now), self.assertRaisesRegex(ValueError, "older OMH"):
+                        create_goal_ledger(paths, "Header", [now], goal_id="old")
+                self.assertEqual(path.read_bytes(), stored)
+                self.assertEqual(create_goal_ledger(paths, "Header", [given], goal_id="old", link_existing=True), goal)
+                path.unlink()
 
     def test_a_cleanup_criterion_of_ones_own_is_not_taken_for_the_one_a_loop_adds(self) -> None:
         with TemporaryDirectory() as tmp:

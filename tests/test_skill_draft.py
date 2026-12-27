@@ -537,6 +537,23 @@ class SkillDraftCliTests(unittest.TestCase):
         self.assertIn("--decision revise", self.draft_command(*_new_command(f"{long} on hotfixes"), status=2)["error"])
         self.assertEqual(show_skill_draft(self.paths, draft_id), reviewed)
 
+    def test_an_approval_does_not_reach_a_summary_with_other_white_space(self) -> None:
+        """Mutation: make the digest after white space is folded, or before identifiers are redacted."""
+        says = "turn this into a skill: check that the header is exactly 'a{}b', as in PR #{}"
+        draft_id = self.draft_command(*_new_command(says.format(" ", 12)))["draft"]["draft_id"]
+        approved = self.draft_command("learning", "skill-draft", "review", draft_id, "--decision", "approve")["draft"]
+        self.assertEqual(self.draft_command(*_new_command(says.format(" ", 13)))["draft"], approved)
+        for space in ("\t", "  ", "\n"):
+            with self.subTest(space=space):
+                self.assertIn("--decision revise", self.draft_command(*_new_command(says.format(space, 12)), status=2)["error"])
+        self.assertEqual(show_skill_draft(self.paths, draft_id), approved)
+
+        # A draft of an older OMH kept the folded text only.
+        path = skill_draft_path(self.paths, draft_id)
+        path.write_text(json.dumps({key: value for key, value in approved.items() if key != "summary_sha256"}), encoding="utf-8")
+        self.assertIn("older OMH", self.draft_command(*_new_command(says.format(" ", 12)), status=2)["error"])
+        self.assertTrue(skill_draft_is_active(show_skill_draft(self.paths, draft_id)))
+
     def test_a_summary_that_was_too_long_can_be_shortened(self) -> None:
         """Mutation: create only: the check asks for a shorter summary and the long one comes back for good."""
         oversized = "turn this into a skill: " + ("release smoke verification across every supported host " * 8)

@@ -2911,6 +2911,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         # The running turn is one this TUI submitted (a prompt was out at its `message.start`): only such a turn goes on
         # by itself. Another client's Stop on a shared gateway, or Hermes' voice barge-in, ends one the TUI never sent.
         self.turn_ours = False
+        self.turn_id = ""  # Hermes' own of the last turn that started; an older Hermes gives none
         self.submission: _Submission | None = None
         self.auto_continue_out = False  # the TUI's own `continue` went to be sent and its turn has not started yet
         self.lifecycle_seen = 0  # the live session's `message.start` and `message.complete` events, counted
@@ -5606,6 +5607,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.auto_dag = None
                 if not self.turn_ours or self.goal is not None:
                     self.turn_dag_run = None
+                self.turn_id = as_text(payload.get("turn_id")) if isinstance(payload, Mapping) else ""
                 self._note_turn(TURN_OPEN)  # its end, once seen, says how it ended (`turn_ends`)
                 if not self.turn_pending:  # a turn this TUI did not start (a resumed one, a server queue)
                     self.busy_since = self.clock()
@@ -9844,7 +9846,8 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
     def _note_turn(self, end: str) -> None:
         """Keep how the live session's last turn ended under the OMH home (`turn_ends`), for a later resume."""
         home = self._omh_home()
-        if home is not None and self.stored_id and not record_turn_end(home, self.stored_id, end, self.wall_clock()) \
+        if home is not None and self.stored_id and not record_turn_end(
+                home, self.stored_id, end, self.wall_clock(), self.turn_id) \
                 and end == TURN_STOPPED:
             self.transcript.add_notice(STOP_NOT_KEPT_NOTICE, NOTICE_WARN)
 

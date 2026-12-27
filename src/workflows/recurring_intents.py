@@ -174,7 +174,6 @@ OCCURRENCE_OUTCOMES = ("ran", "failed", "skipped", "missed", "queued")
 EXECUTING_OCCURRENCE_OUTCOMES = ("ran", "failed")
 
 OCCURRENCE_SITUATIONS = ("on_time", "prior_run_active", "missed_window")
-OCCURRENCE_DECISIONS = ("start", "start_concurrent", "queue", "skip", "do_not_start")
 
 INTENT_SUMMARY_LIMIT = 240
 # The runtime run owns the durable evidence for an occurrence, so this record

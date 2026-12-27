@@ -55,9 +55,9 @@ class CodingLifecycleError(ValueError):
 
 
 @contextmanager
-def _locked_run(paths: OmhPaths, run_id: str) -> Iterator[Path]:
+def _locked_run(paths: OmhPaths, run_id: str, *, proof: bool = False) -> Iterator[Path]:
     try:
-        with locked_run(paths, run_id) as run_dir:
+        with locked_run(paths, run_id, proof=proof) as run_dir:
             yield run_dir
     except TimeoutError as exc:
         raise CodingLifecycleError(str(exc)) from exc
@@ -219,7 +219,7 @@ def record_codex_verification(
     observed: `completion_status="completed"` with no exit statuses writes a
     receipt that says `prepared_not_observed`, and verification stays pending.
     """
-    with _locked_run(paths, run_id) as run_dir:
+    with _locked_run(paths, run_id, proof=True) as run_dir:
         status = summarize_delegated_coding_status(paths, run_id)
         execution = status.get("execution", {})
         if not isinstance(execution, dict) or not execution.get("observed"):

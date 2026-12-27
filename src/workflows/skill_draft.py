@@ -41,7 +41,7 @@ from ..paths import OmhPaths
 from ..skills.catalog import SkillDefinition, builtin_definitions, omh_skill_display_name
 from ..skills.render import frontmatter_description
 from ..skills.validation import validate_catalog_contract, validate_skill_definition_contract
-from .learning_candidate import detect_learning_signal, sanitize_learning_text
+from .learning_candidate import detect_learning_signal, redact_learning_text, sanitize_learning_text
 from .workflow_learning import EXPORT_FORBIDDEN_PAYLOAD_KEYS
 from .workflow_learning_errors import WorkflowLearningError
 
@@ -130,7 +130,6 @@ def build_skill_draft(
     if signal is None:
         return None
     summary, redaction_categories = sanitize_learning_text(message)
-    whole_summary = sanitize_learning_text(message, limit=None)[0]
     runs = _source_run_refs(source_runs)
     name = proposed_skill_name.strip()
     sections = {
@@ -147,7 +146,7 @@ def build_skill_draft(
         "created_at": created_at,
         "status": SKILL_DRAFT_STATUS,
         "proposed_skill_name": name,
-        **kept_text("summary", *((whole_summary, summary) if summary else (f"Reusable workflow draft proposed as {name}.",) * 2)),
+        **kept_text("summary", redact_learning_text(message)[0], summary or f"Reusable workflow draft proposed as {name}."),
         "instruction_set": sections,
         "provenance": {
             "selection": SKILL_DRAFT_SELECTION,
@@ -446,11 +445,11 @@ def write_skill_draft(paths: OmhPaths, draft: Mapping[str, Any]) -> dict[str, An
     def keep_review(stored: dict[str, Any]) -> dict[str, Any] | None:
         # A stored draft that no longer validates is of use to no command, so it is drafted anew.
         decision = "pending" if validate_skill_draft(stored) else stored["provenance"]["review"]["decision"]
-        if decision != "pending" and all(stored.get(key) == draft.get(key) for key in ("summary", "summary_sha256")):
+        if decision != "pending" and stored.get("summary_sha256") == draft.get("summary_sha256"):
             return None
         if decision in ("approve", "reject"):  # the id does not cover the summary
             raise WorkflowLearningError(
-                f"skill draft {draft['draft_id']} has the decision {decision} on another summary; --decision revise reopens it"
+                f"skill draft {draft['draft_id']} has the decision {decision} on another summary, or on one an older OMH kept; --decision revise reopens it"
             )
         return dict(draft)
 

@@ -11,9 +11,6 @@ from .local_store import atomic_write_json, file_lock, read_stored
 RECORD_REVISION_KEY = "record_revision"
 APPLIED_MUTATIONS_KEY = "applied_mutations"
 APPLIED_MUTATIONS_FLOOR_KEY = "applied_mutations_floor_revision"
-# The three bookkeeping keys a guarded record carries. Record validators that
-# reject unsupported top-level keys splat this into their allowed key set.
-REVISION_RECORD_KEYS = (RECORD_REVISION_KEY, APPLIED_MUTATIONS_KEY, APPLIED_MUTATIONS_FLOOR_KEY)
 # Bounded so records cannot grow forever; only the most recent entries by
 # record_revision are kept. 128 is sized against the observed worst case: one
 # autonomous loop turn writes a handful of guarded mutations, so 128 covers a

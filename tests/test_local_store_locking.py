@@ -4,6 +4,7 @@ import errno
 import os
 import threading
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -22,6 +23,24 @@ from omh.local_store import (
 )
 from omh.system import local_store
 from omh.system.record_revision import guarded_record_update
+
+
+@contextmanager
+def disk_fails(path: Path):
+    """Reading `path` is an I/O error, and `exists()` says no, as it does from Python 3.14."""
+    exists, read = Path.exists, Path.read_text
+
+    def found(self: Path, **options: bool) -> bool:
+        return self != path and exists(self, **options)
+
+    def text(self: Path, *args, **options) -> str:
+        if self == path:
+            raise OSError(errno.EIO, "Input/output error", str(path))
+        return read(self, *args, **options)
+
+    with mock.patch.object(Path, "exists", found), mock.patch.object(Path, "read_text", text):
+        yield
+
 
 class FakeMsvcrt:
     """Stand-in for the Windows locking API, exercised on every platform.
@@ -102,6 +121,27 @@ class LocalStoreLockingTests(unittest.TestCase):
                         self.assertEqual(raised.exception.broken_file, path)
                         self.assertIn(str(path), str(raised.exception))
                     self.assertEqual(path.read_bytes(), broken)
+
+    def test_a_disk_that_fails_is_not_a_missing_file(self) -> None:
+        """Mutation: ask `exists()` first: from Python 3.14 it says no, and what was stored is written over."""
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            path.write_text('{"kept": 1}\n', encoding="utf-8")
+            updates = (
+                lambda: locked_json_update(path, lambda current: {**current, "new": 1}, default={}),
+                lambda: guarded_record_update(path, mutate=lambda current: {**current, "new": 1}, operation="probe",
+                                              lock_name="state.json", default={}),
+            )
+            for update in updates:
+                with disk_fails(path), self.assertRaises(OSError):
+                    update()
+                self.assertEqual(path.read_text(encoding="utf-8"), '{"kept": 1}\n')
+            with disk_fails(path):
+                records, errors = local_store.read_jsonl_objects(path)
+            self.assertEqual((records, len(errors)), ([], 1))
+
+            missing = Path(tmp) / "missing.json"
+            self.assertEqual((read_json_object(missing), local_store.read_jsonl_objects(missing)), (None, ([], [])))
 
     def test_no_change_writes_nothing(self) -> None:
         with TemporaryDirectory() as tmp:

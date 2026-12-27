@@ -19,22 +19,24 @@ from typing import Callable, Final, Iterable, TypeVar
 _Read = TypeVar("_Read")
 
 
+def stamps(folder: Path, names: Iterable[str]) -> list[tuple[int, int, int] | None]:
+    """Which files stand under these names: every write is a new file moved into place."""
+    found: list[tuple[int, int, int] | None] = []
+    for name in names:
+        try:
+            at = (folder / name).stat()
+            found.append((at.st_ino, at.st_mtime_ns, at.st_size))
+        except OSError:
+            found.append(None)
+    return found
+
+
 def read_together(folder: Path, names: Iterable[str], read: Callable[[], _Read]) -> _Read:
     """What ``read`` gives while none of these files was replaced: a result and its proof are files of their own, and a
     reader that waits for no lock could take the proof of another result."""
-    def stamps() -> list[tuple[int, int, int] | None]:
-        found: list[tuple[int, int, int] | None] = []
-        for name in names:
-            try:
-                at = (folder / name).stat()
-                found.append((at.st_ino, at.st_mtime_ns, at.st_size))
-            except OSError:
-                found.append(None)
-        return found
-
-    before = stamps()
+    before = stamps(folder, names)
     while True:
-        value, after = read(), stamps()
+        value, after = read(), stamps(folder, names)
         if after == before:
             return value
         before = after

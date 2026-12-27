@@ -11,7 +11,6 @@ from ..routing.missed_route import is_missed_omh_workflow_feedback
 
 LEARNING_CANDIDATE_CARD_SCHEMA_VERSION = "learning_candidate_card/v1"
 LEARNING_CANDIDATE_SCOPE_SCHEMA_VERSION = "learning_candidate_scope/v1"
-LEARNING_CANDIDATE_TARGETS = ("skill_candidate", "memory_candidate", "session_only", "review_first")
 LEARNING_CANDIDATE_STATUS = "prepared_not_observed"
 
 _EXPLICIT_LEARN_SIGNALS = (
@@ -396,16 +395,18 @@ def classify_learning_persistence_target(
     return "review_first"
 
 
-def sanitize_learning_text(message: str, *, limit: int | None = 900) -> tuple[str, list[str]]:
-    text = _strip_learning_signal(message)
+def redact_learning_text(text: str) -> tuple[str, list[str]]:
     redactions: list[str] = []
     for category, pattern in _TRANSIENT_PATTERNS:
         if pattern.search(text):
             redactions.append(category)
             text = pattern.sub(_replacement_for_category(category), text)
-    text = _normalize_space(text)
-    text = _trim_trailing_one_off_state(text)
-    return text[:limit].strip(), _unique(redactions)
+    return text, _unique(redactions)
+
+
+def sanitize_learning_text(message: str) -> tuple[str, list[str]]:
+    text, redactions = redact_learning_text(_strip_learning_signal(message))
+    return _trim_trailing_one_off_state(_normalize_space(text))[:900].strip(), redactions
 
 
 def build_copy_ready_learn_prompt(sanitized_observed_facts: str) -> dict[str, object]:

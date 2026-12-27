@@ -100,19 +100,6 @@ SLOP_CLEANUP_CRITERION_ID = "AC-SLOP"
 SLOP_CLEANUP_SKILL = "ai-slop-cleaner"
 SLOP_CLEANUP_RUN_REF_PREFIX = "run:"
 GOAL_SLOP_CLEANUP_CHECK_SCHEMA = "goal_slop_cleanup_check/v1"
-# Why one cited run record does not satisfy AC-SLOP. The first that applies is
-# reported; every one reads a typed field, never the record's summary wording.
-SLOP_CLEANUP_REFUSAL_REASONS = (
-    "no_cleanup_record_cited",
-    "run_record_not_found",
-    "run_record_unreadable",
-    "skill_mismatch",
-    "goal_mismatch",
-    "run_status_not_completed",
-    "cleanup_outcome_missing",
-    "evidence_empty",
-    "evidence_refused",
-)
 
 
 def slop_cleanup_obligation_criterion(obligation: str = "slop-cleanup") -> dict[str, Any]:
@@ -434,10 +421,9 @@ def create_goal_ledger(
     given = {criterion["id"] for criterion in goal["acceptance_criteria"]}
 
     def made_from(record: dict[str, Any]) -> list[Any]:
-        # Never the progress. A loop may have added AC-SLOP since. A text that was cut counts with its digest; an older
-        # OMH stored none, so there the cut text is another one.
-        return [record.get(key) for key in ("objective_hash", "objective_summary", "objective_summary_sha256", "source", "source_sha256")] + [
-            (item["id"], item["summary"], item.get("summary_sha256"), item["required"]) for item in record["acceptance_criteria"]
+        # Never the progress. A loop may have added AC-SLOP since.
+        return [record.get(key) for key in ("objective_hash", "objective_summary_sha256", "source_sha256")] + [
+            (item["id"], item.get("summary_sha256"), item["required"]) for item in record["acceptance_criteria"]
             if item["id"] in given or any(item[key] != value for key, value in slop_cleanup_obligation_criterion().items())
         ]
 
@@ -446,7 +432,7 @@ def create_goal_ledger(
             _raise_goal_validation_errors(current)
             if not link_existing and (
                     made_from(current) != made_from(goal) or not set(goal["linked_runtime_runs"]) <= set(current["linked_runtime_runs"])):
-                raise ValueError(f"goal {goal_id} exists and was made from other inputs; it stays as it is, use another goal id")
+                raise ValueError(f"goal {goal_id} exists and was made from other inputs, or by an older OMH that did not keep them; it stays as it is, use another goal id")
         _record_goal_outcome(outcome, current or goal, replayed=bool(current), applied=True)
         return None if current else goal
 

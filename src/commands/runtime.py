@@ -311,13 +311,13 @@ def cmd_runtime_record(args: argparse.Namespace) -> int:
 
 
 @contextmanager
-def _locked_run(args: argparse.Namespace) -> Iterator[Path]:
+def _locked_run(args: argparse.Namespace, *, proof: bool) -> Iterator[Path]:
     try:
-        with locked_run(_paths(args), args.run_id) as run_dir:
+        with locked_run(_paths(args), args.run_id, proof=proof) as run_dir:
             yield run_dir
     except FileNotFoundError as exc:
         raise OmhError(f"runtime run not found: {args.run_id}") from exc
-    except (TimeoutError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
 
 
@@ -337,8 +337,8 @@ def cmd_runtime_delegate(args: argparse.Namespace) -> int:
         evidence_refs=args.evidence_ref or ([] if taken_back else None),
         message=args.message,
     )
-    with _locked_run(args) as run_dir:
-        if not (run_dir / DELEGATION_FILE).exists():
+    with _locked_run(args, proof=False) as run_dir:
+        if read_runtime_record(run_dir / DELEGATION_FILE) is None:
             given.setdefault("result", "not_available")
         delegation = write_delegation(run_dir, given)
     _print_json({"delegation": delegation})
@@ -354,7 +354,7 @@ def cmd_runtime_wrapper(args: argparse.Namespace) -> int:
         unobserved_gaps=args.gap,
         message=args.message,
     )
-    with _locked_run(args) as run_dir:
+    with _locked_run(args, proof=bool(args.verification_observed)) as run_dir:
         wrapper = write_wrapper_contract(run_dir, given)
     _print_json({"wrapper": wrapper})
     return 0
@@ -362,7 +362,7 @@ def cmd_runtime_wrapper(args: argparse.Namespace) -> int:
 
 def cmd_runtime_review(args: argparse.Namespace) -> int:
     paths = _paths(args)
-    with _locked_run(args) as run_dir:
+    with _locked_run(args, proof=True) as run_dir:
         preflight = summarize_delegated_coding_status(paths, args.run_id)
         allowed_preflight = {"record_review_evidence"} | RECORDED_GATE_PREFLIGHT_ACTIONS
         if args.status in {"passed", "not_required"} and preflight.get("next_action") not in allowed_preflight:
@@ -386,7 +386,7 @@ def cmd_runtime_review(args: argparse.Namespace) -> int:
 
 def cmd_runtime_ci(args: argparse.Namespace) -> int:
     paths = _paths(args)
-    with _locked_run(args) as run_dir:
+    with _locked_run(args, proof=True) as run_dir:
         preflight = summarize_delegated_coding_status(paths, args.run_id)
         allowed_preflight = {"record_ci_evidence"} | RECORDED_GATE_PREFLIGHT_ACTIONS
         if args.status == "passed" and preflight.get("next_action") not in allowed_preflight:
@@ -426,7 +426,7 @@ def cmd_runtime_merge(args: argparse.Namespace) -> int:
     status = selected_statuses[0] if selected_statuses else None
     if not status:
         raise OmhError("runtime merge requires --ready, --merged, --blocked, or --status")
-    with _locked_run(args) as run_dir:
+    with _locked_run(args, proof=True) as run_dir:
         preflight = summarize_delegated_coding_status(paths, args.run_id)
         allowed_preflight = (set() if status == "merged" else {"record_merge_readiness"}) | RECORDED_GATE_PREFLIGHT_ACTIONS
         if preflight.get("next_action") not in allowed_preflight:
