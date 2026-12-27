@@ -456,8 +456,14 @@ def write_skill_draft(paths: OmhPaths, draft: Mapping[str, Any]) -> dict[str, An
 
 
 def review_stored_skill_draft(paths: OmhPaths, draft_id: str, **review: str) -> dict[str, Any]:
-    show_skill_draft(paths, draft_id)  # a wrong id leaves no lock file
-    return locked_json_update(skill_draft_path(paths, draft_id), lambda stored: review_skill_draft(stored, **review), private=True)
+    seen = show_skill_draft(paths, draft_id)  # a wrong id leaves no lock file
+
+    def decide(stored: dict[str, Any]) -> dict[str, Any]:
+        if stored != seen:
+            raise WorkflowLearningError(f"skill draft {draft_id} was changed meanwhile: look at it again and review that version")
+        return review_skill_draft(stored, **review)
+
+    return locked_json_update(skill_draft_path(paths, draft_id), decide, private=True)
 
 
 def show_skill_draft(paths: OmhPaths, draft_id: str) -> dict[str, Any]:

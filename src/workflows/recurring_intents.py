@@ -1158,11 +1158,14 @@ def update_recurring_intent(
     paths: OmhPaths, intent_id: str, change: Callable[[dict[str, Any]], dict[str, Any] | None],
 ) -> dict[str, Any]:
     """Change a stored intent under its lock. `change` decides on what is stored now; None leaves it as it is."""
-    show_recurring_intent(paths, intent_id)  # a wrong id leaves no lock file
+    seen = show_recurring_intent(paths, intent_id)  # a wrong id leaves no lock file
 
     def checked(stored: dict[str, Any]) -> dict[str, Any] | None:
         changed = change(stored)
-        return None if changed is None else _valid(changed)
+        if changed is not None and _valid(changed)["required_approval"]["granted"] > stored["required_approval"]["granted"] \
+                and changed["revision"]["revision_id"] != _dict_at(seen, "revision").get("revision_id"):
+            raise ValueError(f"recurring intent {intent_id} was changed meanwhile: look at it again and approve that revision")
+        return changed
 
     written = locked_json_update(_intent_path(paths, intent_id), checked, private=True)
     _write_index_cache(paths)
