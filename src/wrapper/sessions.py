@@ -4,7 +4,7 @@ import hashlib
 import json
 from json import JSONDecodeError
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from ..plugin_bundle.omh.run_records import (
     CODING_DELEGATION_FILE,
@@ -17,7 +17,7 @@ from ..routing.chat import CONFIDENCE_LEVELS
 from ..executors import CODING_EXECUTOR_TARGETS, executor_label, executor_selection_for_target
 from .lifecycle import report_codex_delegation_lifecycle, start_codex_delegation_lifecycle
 from .session_handoff_projection import project_valid_session_handoffs
-from ..local_store import ensure_dir, ensure_file, read_jsonl_objects, read_runtime_record, utc_now
+from ..local_store import ensure_dir, ensure_file, file_lock, read_jsonl_objects, read_runtime_record, utc_now
 from ..system.platform_envelope import compact_session_platform
 from ..system.record_revision import (
     DuplicateMutationReplay,
@@ -199,34 +199,27 @@ def create_or_resume_wrapper_session(
         if isinstance(interaction.get("platform"), dict)
         else session_id_for_thread_key(thread_key)
     )
-    existing = read_wrapper_session(paths, session_id)
     session_dir = _session_dir(paths, session_id)
-    if existing:
-        append_wrapper_session_event(
-            session_dir,
-            {
-                "event": "session_resumed",
-                "message": "wrapper session resumed",
-                "data": {"status": existing["status"], "thread_key": thread_key},
-            },
-        )
-        session = existing
-        resumed = True
-    else:
-        session = _session_from_interaction(session_id, interaction, record_provenance=record_provenance)
-        # Keep the persisted record, not the pre-write draft: the wrapper echoes
-        # session["record_revision"] back on the next mutation, so returning the
-        # unbumped draft would make every first mutation look stale.
-        session = write_wrapper_session(paths, session)
-        append_wrapper_session_event(
-            session_dir,
-            {
-                "event": "session_started",
-                "message": "wrapper session started",
-                "data": {"status": session["status"], "thread_key": thread_key},
-            },
-        )
+    resumed = True
+
+    def start(current: dict[str, Any]) -> dict[str, Any] | None:
+        nonlocal resumed
+        if current:
+            return None
         resumed = False
+        return _session_from_interaction(session_id, interaction, record_provenance=record_provenance)
+
+    _guarded_session_update(paths, session_id, start, operation="start_wrapper_session", default={})
+    session = _existing_session(paths, session_id)
+    verb = "resumed" if resumed else "started"
+    append_wrapper_session_event(
+        session_dir,
+        {
+            "event": f"session_{verb}",
+            "message": f"wrapper session {verb}",
+            "data": {"status": session["status"], "thread_key": thread_key},
+        },
+    )
     # One line in the session's own event log per turn that built a route
     # question -- the log this function already appends to on every call --
     # so the shadow report can join a live turn to the answer recorded on it.
@@ -667,71 +660,95 @@ def prepare_wrapper_session_handoff(
     metadata.update({str(key): str(value) for key, value in session.get("source_metadata", {}).items() if str(value)})
     metadata = _compact_coding_source_metadata(metadata)
     message_sha256 = hashlib.sha256(message.encode("utf-8")).hexdigest()
-    digest = _mutation_digest("link_prepared_handoff_run", message_sha256, "codex", metadata)
-    recovered_run_id = _find_recoverable_prepared_handoff_run(paths, session, message_sha256, metadata)
-    if recovered_run_id:
-        return _with_owner_retarget(
-            _link_prepared_handoff_run(
-                paths,
-                session,
-                recovered_run_id,
-                recovered=True,
-                expected_revision=guard_revision,
-                mutation_id=mutation_id,
-                mutation_digest=digest,
-            ),
-            retarget_record,
-            paths,
-            session_id,
-        )
     follow_up_workflow, follow_up_score = _session_route_preference(session) if follow_up else (None, None)
     lifecycle: dict[str, object] = {}
+    recovered: bool | None = None  # stays None when this call links no run
 
-    def prepare_run() -> str:
-        # Runs inside the session lock, after the terminal, replay, and
-        # revision guards have passed: a rejected prepare must leave no
-        # prepare-started event, no runtime run directory, and no run ledger
-        # entry behind (issue #828 AC1).
-        append_wrapper_session_event(
-            _session_dir(paths, session_id),
-            {
-                "event": "handoff_prepare_started",
-                "message": "wrapper session started preparing coding handoff",
-                "data": {"message_sha256": message_sha256, "message_length": len(message)},
-            },
-        )
-        lifecycle.update(
-            start_codex_delegation_lifecycle(
-                paths,
-                message,
-                source=str(session["source"]),
-                source_metadata=metadata,
-                limit=limit,
-                include_message=include_message,
-                context_pack=context_pack,
-                preferred_workflow=follow_up_workflow,
-                preferred_workflow_score=follow_up_score,
-                force_coding_handoff=follow_up,
-                hermes_session_id=hermes_session_id,
+    def link_run(current: dict[str, Any]) -> dict[str, Any] | None:
+        # Runs inside the session lock, after the replay and revision guards
+        # have passed: a rejected prepare must leave no prepare-started event,
+        # no runtime run directory, and no run ledger entry behind (issue #828
+        # AC1). A run another caller linked for this message since is served
+        # as it is; a second one would leave the first without a session.
+        nonlocal recovered
+        run_id = str(current.get("current_run_id", ""))
+        if run_id and _prepared_run_message_sha(paths, run_id) == message_sha256:
+            return None
+        _require_undecided_since(paths, session)
+        run_id = _find_recoverable_prepared_handoff_run(paths, current, message_sha256, metadata)
+        recovered = bool(run_id)
+        if not run_id:
+            append_wrapper_session_event(
+                _session_dir(paths, session_id),
+                {
+                    "event": "handoff_prepare_started",
+                    "message": "wrapper session started preparing coding handoff",
+                    "data": {"message_sha256": message_sha256, "message_length": len(message)},
+                },
             )
+            lifecycle.update(
+                start_codex_delegation_lifecycle(
+                    paths,
+                    message,
+                    source=str(session["source"]),
+                    source_metadata=metadata,
+                    limit=limit,
+                    include_message=include_message,
+                    context_pack=context_pack,
+                    preferred_workflow=follow_up_workflow,
+                    preferred_workflow_score=follow_up_score,
+                    force_coding_handoff=follow_up,
+                    hermes_session_id=hermes_session_id,
+                )
+            )
+            run = lifecycle["run"]
+            run_id = str(run["run_id"]) if isinstance(run, dict) else ""
+        if not run_id:
+            raise WrapperSessionError("wrapper session handoff preparation produced no runtime run")
+        return build_wrapper_session_record(
+            {
+                **current,
+                "status": "handoff_prepared",
+                "work_owner_mode": "external_executor",
+                "selected_executor_profile": "codex",
+                "dispatch_policy": "ask_before_dispatch",
+                "prompt_handoff": {},
+                "runtime_handoff": {},
+                "current_run_id": run_id,
+                "updated_at": utc_now(),
+            }
         )
-        run = lifecycle["run"]
-        return str(run["run_id"]) if isinstance(run, dict) else ""
 
-    linked = _link_prepared_handoff_run(
+    linked, replayed = _guarded_session_update(
         paths,
-        session,
-        recovered=False,
+        session_id,
+        link_run,
+        operation="link_prepared_handoff_run",
         expected_revision=guard_revision,
         mutation_id=mutation_id,
-        mutation_digest=digest,
-        prepare_run=prepare_run,
+        mutation_digest=_mutation_digest("link_prepared_handoff_run", message_sha256, "codex", metadata),
     )
-    if lifecycle:
-        run = lifecycle["run"]
-        lifecycle["status"] = report_codex_delegation_lifecycle(paths, str(run["run_id"]) if isinstance(run, dict) else "")
-        linked["handoff"] = lifecycle
-    return _with_owner_retarget(linked, retarget_record, paths, session_id)
+    run_id = str(linked.get("current_run_id", ""))
+    if recovered is not None:
+        _ensure_handoff_prepared_event(paths, linked, run_id, recovered=recovered)
+    result: dict[str, object] = {
+        "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
+        "session": linked,
+        "status": build_wrapper_session_status(paths, session_id),
+        "handoff": {**lifecycle, **_existing_lifecycle_payload(paths, run_id)} if run_id else {},
+        "replayed": replayed,
+    }
+    return _with_owner_retarget(result, retarget_record, paths, session_id)
+
+
+def _require_undecided_since(paths: OmhPaths, session: dict[str, Any]) -> None:
+    """Called under the session lock: refuse a handoff when a person has cancelled, sent back or moved the plan since."""
+    current = _existing_session(paths, str(session["session_id"]))
+    action = "prepare a handoff for this wrapper session"
+    require_not_terminal(current, "status", ("cancelled",), action, error_type=WrapperSessionError)
+    owner, owner_read = (str(record.get("selected_executor_profile") or "codex") for record in (current, session))
+    if owner != owner_read or current["status"] not in {"plan_accepted", "executor_selected", *PREPARED_HANDOFF_STATUSES}:
+        raise WrapperSessionError(f"cannot {action}: it changed while the handoff was prepared; read its status and ask again")
 
 
 def _retarget_source_owner(session: dict[str, Any], executor_target: str, *, retarget: bool) -> str:
@@ -928,9 +945,7 @@ def _prepare_session_handoff(
     session_id = str(session["session_id"])
 
     def mutate(current: dict[str, Any]) -> dict[str, Any]:
-        require_not_terminal(
-            current, "status", ("cancelled",), "prepare a handoff for this wrapper session", error_type=WrapperSessionError
-        )
+        _require_undecided_since(paths, session)
         record_attached_recall_usage(paths, payload)
         return build_wrapper_session_record(
             {
@@ -1185,20 +1200,6 @@ def read_wrapper_session(paths: OmhPaths, session_id: str) -> dict[str, Any] | N
     return read_runtime_record(_session_dir(paths, session_id) / "session.json")
 
 
-def write_wrapper_session(paths: OmhPaths, session: dict[str, Any]) -> dict[str, Any]:
-    record = build_wrapper_session_record(session)
-    session_path = _session_dir(paths, str(record["session_id"])) / "session.json"
-    result = guarded_record_update(
-        session_path,
-        mutate=lambda current: build_wrapper_session_record({**record, "record_revision": current.get("record_revision", 0), "applied_mutations": current.get("applied_mutations", {})}),
-        operation="write_wrapper_session",
-        lock_name="session.json",
-        validate=_validated_session_record,
-        default={},
-    )
-    return result.record if isinstance(result, DuplicateMutationReplay) else result
-
-
 def _validated_session_record(record: dict[str, Any]) -> None:
     errors = validate_wrapper_session_record(record)
     if errors:
@@ -1214,6 +1215,7 @@ def _guarded_session_update(
     expected_revision: int | None = None,
     mutation_id: str | None = None,
     mutation_digest: str | None = None,
+    default: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """Run one locked read-check-write transaction on session.json.
 
@@ -1232,6 +1234,7 @@ def _guarded_session_update(
         mutation_digest=mutation_digest,
         lock_name="session.json",
         validate=_validated_session_record,
+        default=default,
     )
     if isinstance(result, DuplicateMutationReplay):
         return result.record, True
@@ -1272,74 +1275,6 @@ def validate_wrapper_sessions(paths: OmhPaths, session_id: str | None = None) ->
     return {"ok": all(result["ok"] for result in results), "sessions": results}
 
 
-def _link_prepared_handoff_run(
-    paths: OmhPaths,
-    session: dict[str, Any],
-    run_id: str = "",
-    *,
-    recovered: bool,
-    expected_revision: int | None = None,
-    mutation_id: str | None = None,
-    mutation_digest: str | None = None,
-    prepare_run: Callable[[], str] | None = None,
-) -> dict[str, object]:
-    """Link a prepared coding run to the session inside one locked transaction.
-
-    ``prepare_run`` is invoked only after the guards that can reject have
-    passed, so the run it creates is never an orphan left behind by a refused
-    prepare; ``run_id`` is passed directly instead when an existing run is
-    being recovered.
-    """
-    session_id = str(session["session_id"])
-    prepared: dict[str, str] = {"run_id": run_id}
-
-    def mutate(current: dict[str, Any]) -> dict[str, Any]:
-        require_not_terminal(
-            current,
-            "status",
-            ("cancelled",),
-            "link a prepared handoff run to this wrapper session",
-            error_type=WrapperSessionError,
-        )
-        if not prepared["run_id"] and prepare_run is not None:
-            prepared["run_id"] = prepare_run()
-        if not prepared["run_id"]:
-            raise WrapperSessionError("wrapper session handoff preparation produced no runtime run")
-        return build_wrapper_session_record(
-            {
-                **current,
-                "status": "handoff_prepared",
-                "work_owner_mode": "external_executor",
-                "selected_executor_profile": "codex",
-                "dispatch_policy": "ask_before_dispatch",
-                "prompt_handoff": {},
-                "runtime_handoff": {},
-                "current_run_id": prepared["run_id"],
-                "updated_at": utc_now(),
-            }
-        )
-
-    session, replayed = _guarded_session_update(
-        paths,
-        session_id,
-        mutate,
-        operation="link_prepared_handoff_run",
-        expected_revision=expected_revision,
-        mutation_id=mutation_id,
-        mutation_digest=mutation_digest,
-    )
-    linked_run_id = prepared["run_id"] or str(session.get("current_run_id", ""))
-    if not replayed and linked_run_id:
-        _ensure_handoff_prepared_event(paths, session, linked_run_id, recovered=recovered)
-    return {
-        "schema_version": WRAPPER_SESSION_RESULT_SCHEMA_VERSION,
-        "session": session,
-        "status": build_wrapper_session_status(paths, session_id),
-        "handoff": _existing_lifecycle_payload(paths, linked_run_id) if linked_run_id else {},
-        "replayed": replayed,
-    }
-
-
 def _find_recoverable_prepared_handoff_run(
     paths: OmhPaths,
     session: dict[str, Any],
@@ -1354,7 +1289,8 @@ def _find_recoverable_prepared_handoff_run(
         if not _is_prepared_coding_run(run):
             continue
         run_id = str(run.get("run_id") or run_json.parent.name)
-        if _run_owned_by_other_session(paths, run_id, str(session["session_id"])):
+        # A run this session had linked before was replaced, not orphaned.
+        if _has_handoff_prepared_event(session_dir, run_id) or _run_owned_by_other_session(paths, run_id, session_dir.name):
             continue
         coding = read_runtime_record(run_json.parent / CODING_DELEGATION_FILE)
         if not _is_matching_coding_handoff(coding, session, message_sha256, expected_metadata):
@@ -1417,16 +1353,17 @@ def _is_matching_coding_handoff(
 
 def _ensure_handoff_prepared_event(paths: OmhPaths, session: dict[str, Any], run_id: str, *, recovered: bool) -> None:
     session_dir = _session_dir(paths, str(session["session_id"]))
-    if _has_handoff_prepared_event(session_dir, run_id):
-        return
-    append_wrapper_session_event(
-        session_dir,
-        {
-            "event": "handoff_prepared",
-            "message": "wrapper session linked prepared coding handoff",
-            "data": {"run_id": run_id, "status": "handoff_prepared", "recovered": recovered},
-        },
-    )
+    with file_lock(session_dir / EVENTS_FILE, private=True):
+        if _has_handoff_prepared_event(session_dir, run_id):
+            return
+        append_wrapper_session_event(
+            session_dir,
+            {
+                "event": "handoff_prepared",
+                "message": "wrapper session linked prepared coding handoff",
+                "data": {"run_id": run_id, "status": "handoff_prepared", "recovered": recovered},
+            },
+        )
 
 
 def _has_handoff_prepared_event(session_dir: Path, run_id: str) -> bool:
