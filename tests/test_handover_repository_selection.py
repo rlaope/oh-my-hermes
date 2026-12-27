@@ -144,6 +144,37 @@ class RepositorySelectionTests(unittest.TestCase):
         self.exercise_project(explicit=False)
 
     def test_explicit_project_outside_cwd(self):
+        # Exercise the ordinary hooks without requiring a stock installation.
+        from types import SimpleNamespace
+        from test_main_session import HostCase
+
+        host = HostCase()
+        self.addCleanup(host.doCleanups)
+        host.setUp()
+        import hermes_cli
+
+        (host.home / "projects.db").touch()
+        project = SimpleNamespace(id="p_shop", slug="shop", board_slug="default", archived=False,
+                                  folders=[SimpleNamespace(path=str(root)) for root in self.project.roots])
+        projects = SimpleNamespace(
+            shared_projects_root=lambda home: (home, "default"),
+            project_for_path=lambda conn, path, profile: project if Path(path) in self.project.roots else None,
+            get_project=lambda conn, key, profile: project if profile == "default" and key in ("shop", "p_shop") else None,
+        )
+        boards = SimpleNamespace(read_board_metadata=lambda slug: {"project_id": project.id})
+        with (patch.object(hermes_cli, "projects_db", projects, create=True),
+              patch.object(hermes_cli, "kanban_db", boards, create=True),
+              patch.object(chat.runtime_paths, "runtime_cwd", return_value=host.home),
+              patch.object(chat.chat_card, "already_passes", return_value="") as check):
+            host.open("shop 프로젝트에서 청구서 세율 계산을 수정해 주세요.")
+            tools = host.request([{"name": "kanban_create"}])
+            self.assertIn(json.dumps([str(self.first), str(self.second)]), tools[0]["description"])
+            result = host.before("kanban_create", {**self.args, "project": "shop"})
+            self.assertEqual(result["args"]["project"], project.id)
+            self.assertEqual(result["args"]["workspace_path"], str(self.second))
+            self.assertEqual(check.call_args.args[1], str(self.second))
+
+    def test_native_explicit_project_outside_cwd(self):
         self.words = "shop 프로젝트에서 청구서 세율 계산을 수정해 주세요."
         self.exercise_project(explicit=True)
 
