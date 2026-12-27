@@ -1,4 +1,4 @@
-// Settings › Connections › site logins (src/connections/vault, BOUNDARY rule 123), against the mock bridge: a login is
+// Settings › Connections › site logins (src/connections/vault, BOUNDARY rule 124), against the mock bridge: a login is
 // added, moved and removed, a password manager unlocked and locked, and what was typed stays nowhere in the page.
 import { expect, test, type Page } from "@playwright/test";
 
@@ -23,6 +23,8 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
   expect(reply.ok, JSON.stringify(reply)).toBe(true);
   return reply.result;
 }
+const AT = Math.floor(new Date("2026-12-20T14:02:00").getTime() / 1000);
+const USE = { at: AT, action: "fill", backend: "local", origin: "https://github.com", host: "github.com", login: "vault_mock1" };
 const asked = async (op: string) => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => c.op === op).map((c) => c.params);
 const ROW = { id: "vault_mock1", origin: "https://github.com", host: "github.com", label: "github.com", identifier: "me@example.com", has_otp: true, revision: 2 };
 
@@ -407,7 +409,9 @@ test("a bot that is off says so and links to it", async ({ page }) => {
 
 for (const lang of ["en", "ko", "ja", "zh"])
   test(`fits 320 px with a form open, light and dark (${lang})`, async ({ page }) => {
-    await open(page, { rows: [ROW, { ...ROW, id: "vault_mock2", origin: "https://a-very-long-name-of-a-site.accounts.example-company.com", host: "a-very-long-name-of-a-site.accounts.example-company.com" }] }, lang);
+    await open(page, { rows: [ROW, { ...ROW, id: "vault_mock2", origin: "https://a-very-long-name-of-a-site.accounts.example-company.com", host: "a-very-long-name-of-a-site.accounts.example-company.com" }], uses: [USE, { ...USE, backend: "bitwarden", origin: "https://a-very-long-name-of-a-site.accounts.example-company.com", host: "a-very-long-name-of-a-site.accounts.example-company.com" }] }, lang);
+    await page.getByTestId("vl-use").click();
+    await expect(page.getByTestId("vl-used")).toHaveCount(2);
     await page.getByTestId("vl-edit").first().click();
     const shot = async (name: string) => process.env.VL_SHOT && (await page.getByTestId("connections-page").screenshot({ path: `${process.env.VL_SHOT}/${lang}-${name}.png` }));
     for (const colorScheme of ["light", "dark"] as const) {
@@ -419,6 +423,7 @@ for (const lang of ["en", "ko", "ja", "zh"])
     expect(await page.getByTestId("connections-page").evaluate((el) =>
       [...el.querySelectorAll<HTMLElement>("*")].filter((n) => n.getBoundingClientRect().right > el.getBoundingClientRect().right + 0.5).map((n) => n.className || n.tagName))).toEqual([]);
     await shot("320");
+    if (process.env.VL_SHOT) await page.getByTestId("vl-uses").screenshot({ path: `${process.env.VL_SHOT}/${lang}-uses.png` });
   });
 
 test("every way out of the page asks before a filled form is dropped", async ({ page }) => {
@@ -512,4 +517,52 @@ test("a manager setting that failed says what the manager is now, not that nothi
   await page.getByTestId("vl-manager-on").click();
   await page.getByTestId("page-back").click();
   await expect(page.getByTestId("vl-late")).toContainText("The setting could not be saved. 1Password is locked now");
+});
+
+test("recent use is read only when it is opened, each time anew, and tells two logins of one site apart", async ({ page }) => {
+  const bot = await open(page, {
+    rows: [ROW, { ...ROW, id: "vault_mock2", identifier: "work@example.com" }, { ...ROW, id: "vault_mock3", origin: "https://moved.example.com", host: "moved.example.com", identifier: "moved@example.com" }],
+    uses: [{ ...USE, login: "vault_mock2" }, USE, { ...USE, backend: "onepassword", login: undefined }, { ...USE, action: "save_login", origin: "https://gitlab.com", host: "gitlab.com", login: "vault_mock3" }],
+  });
+  const part = page.getByTestId("vl-use");
+  await expect(part).toHaveAttribute("aria-expanded", "false");
+  expect(await asked("logins.used")).toEqual([]);
+  await part.focus();
+  await page.keyboard.press("Enter");
+  const lines = page.getByTestId("vl-used");
+  await expect(lines).toHaveCount(4);
+  await expect(lines.nth(0)).toContainText("Last filled in: Dec 20, 2026");
+  await expect(lines.nth(0)).toContainText("now saved with work@example.com");
+  await expect(lines.nth(1)).toContainText("now saved with me@example.com");
+  await expect(lines.nth(2)).toContainText("from 1Password");
+  await expect(lines.nth(3)).toContainText("Saved in a chat");
+  await expect(lines.nth(3)).not.toContainText("moved@example.com"); // that login is for another site by now
+  await expect(page.getByTestId("vl-use-about")).toContainText("This is no proof");
+  await expect(part).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("vl-uses")).toHaveCount(0);
+  await mock("mock.vault", { bot, set: { uses: [] } });
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("vl-use-none")).toHaveText("No use found in the newest part of the chat history.");
+  expect(await asked("logins.used")).toEqual([{ bot }, { bot }]);
+});
+
+test("recent use: a history that cannot be read is no empty one, a late answer for a closed part is dropped, and a bot can be off", async ({ page }) => {
+  const bot = await open(page, { off: true, uses: [USE], fail: { "logins.used": "unreadable" } });
+  await page.getByTestId("vl-use").click();
+  await expect(page.getByTestId("vl-use-none")).toContainText("could not be read, so it is not known");
+  await page.getByTestId("vl-use").click();
+  await mock("mock.vault", { bot, set: { fail: {}, slowUse: 700 } });
+  await page.getByTestId("vl-use").click();
+  await expect(page.getByTestId("vl-use-none")).toHaveText("Reading the chat history…");
+  await page.getByTestId("vl-use").click();
+  await mock("mock.vault", { bot, set: { uses: [], slowUse: 0 } });
+  await page.getByTestId("vl-use").click();
+  await expect(page.getByTestId("vl-use-none")).toContainText("No use found");
+  await page.waitForTimeout(900);
+  await expect(page.getByTestId("vl-used")).toHaveCount(0);
+  await mock("mock.vault", { bot, set: { uses: [USE] } });
+  await page.getByTestId("vl-use").click();
+  await page.getByTestId("vl-use").click();
+  await expect(page.getByTestId("vl-used")).toHaveCount(1); // the bot is off all the time
 });

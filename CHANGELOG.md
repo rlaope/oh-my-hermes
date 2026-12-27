@@ -12,6 +12,8 @@ All notable changes will be documented here.
   - Leaving a login form you typed in asks first, wherever you go. If you leave while it is
     saving, a notice says what came of it, and a save that failed keeps the site and
     username, never the password.
+  - Recent use, once you open it, says when a login was last filled in and on which site.
+    It comes from the bot's own chat history, so it is no proof and can be incomplete.
 - **omher's remote address shows bots only.** Every browser there, on a phone or on a
   computer, now gets a small page for bots and not the desktop page: chats and threads,
   what needs your answer, Rooms to read and reply in, and settings.
