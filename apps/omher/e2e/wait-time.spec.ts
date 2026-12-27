@@ -61,6 +61,7 @@ test("the time Hermes uses is shown, and a press sets another one", async ({ pag
   await expect(it.getByRole("radio", { name: "15 min" })).toBeChecked();
   await it.getByRole("radio", { name: "No limit" }).click();
   await expect(it.getByRole("radio", { name: "No limit" })).toBeChecked();
+  await expect(it).toContainText("The bot waits until you answer or press Stop.");
   expect(await sets()).toEqual([{ bot: "kami", seconds: 900 }, { bot: "kami", seconds: 0 }]);
 });
 
@@ -72,6 +73,38 @@ test("a time set in Hermes' config is named, and Hermes' refusal is shown with t
   await it.getByRole("radio", { name: "15 min" }).click();
   await expect(it.getByTestId("wait-error")).toContainText("managed by your organization");
   await expect(it.getByRole("radio", { checked: true })).toHaveCount(0);
+});
+
+test("when the time cannot be read back after a press, the old one is not shown as the time in force", async ({ page }) => {
+  let broken = false;
+  await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const f = JSON.parse(String(m));
+      if (f.op === "clarify.limit_set") broken = true;
+      if (broken && /^clarify\.limit/.test(f.op)) ws.send(JSON.stringify({ id: f.id, ok: false, error: { code: "unreadable", message: "could not read config.yaml" } }));
+      else server.send(m);
+    });
+  });
+  const it = await row(page);
+  await it.getByRole("radio", { name: "15 min" }).click();
+  await expect(it.getByTestId("wait-error")).toContainText("could not read config.yaml");
+  await expect(it.getByRole("radio")).toHaveCount(0);
+});
+
+test("after a refused press the row shows the time as it is now", async ({ page }) => {
+  await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const f = JSON.parse(String(m));
+      if (f.op !== "clarify.limit_set") return server.send(m);
+      void mock("mock.limit", { bot: "kami", seconds: 300 }).then(() => ws.send(JSON.stringify({ id: f.id, ok: false, error: { code: "busy", message: "still saving" } })));
+    });
+  });
+  const it = await row(page);
+  await it.getByRole("radio", { name: "15 min" }).click();
+  await expect(it.getByTestId("wait-error")).toContainText("still saving");
+  await expect(it.getByRole("radio", { name: "5 min", exact: true })).toBeChecked();
 });
 
 test("an older clarify.timeout wins: the row says so and offers no choice, also when it was written meanwhile", async ({ page }) => {

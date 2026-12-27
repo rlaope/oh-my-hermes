@@ -3552,6 +3552,7 @@ export const zh: Record<Key, string> = {
   "wait.min": "{n} 分钟",
   "wait.none": "不限时",
   "wait.now": "当前：{time}，在 Hermes 配置中设定",
+  "wait.forever": "机器人会一直等到你回答或按下停止。",
   "wait.old": "目前使用的是这个机器人配置中的旧项 clarify.timeout：{time}。要在这里选择，请先删除该项：",
   "wait.offPeer": "{bot} 的提问等待时间在它运行的电脑 {label} 上设置。",
   "wait.offRemote": "omher 正在使用服务器：提问等待时间在机器人运行的电脑上设置，所以这里不更改。",

@@ -3552,6 +3552,7 @@ export const ko: Record<Key, string> = {
   "wait.min": "{n}분",
   "wait.none": "제한 없음",
   "wait.now": "지금: {time}, Hermes 설정에서 정한 값",
+  "wait.forever": "답하거나 멈추기를 누를 때까지 봇이 기다려요.",
   "wait.old": "이 봇의 설정에 있는 예전 항목 clarify.timeout이 대신 쓰여요: {time}. 여기서 고르려면 먼저 그 항목을 지워 주세요:",
   "wait.offPeer": "{bot}의 질문 대기 시간은 봇이 실행되는 컴퓨터인 {label}에서 설정해요.",
   "wait.offRemote": "omher가 서버를 쓰는 중이에요. 봇의 질문 대기 시간은 봇이 실행되는 컴퓨터에서 설정하므로 여기서는 바꾸지 않아요.",

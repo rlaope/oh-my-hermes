@@ -3552,6 +3552,7 @@ export const ja: Record<Key, string> = {
   "wait.min": "{n} 分",
   "wait.none": "制限なし",
   "wait.now": "現在: {time}（Hermes の設定で指定）",
+  "wait.forever": "回答するか停止を押すまで、ボットは待ちます。",
   "wait.old": "このボットの設定にある古い項目 clarify.timeout が代わりに使われています: {time}。ここで選ぶには、先にその項目を削除してください:",
   "wait.offPeer": "{bot} の質問の待ち時間は、ボットが動いているコンピュータ {label} で設定します。",
   "wait.offRemote": "omher はサーバーを使っています。質問の待ち時間はボットが動いているコンピュータで設定するため、ここでは変更しません。",

@@ -42,10 +42,11 @@ export function WaitTime({ bot }: { bot: Bot }) {
       setRead({ seconds: out.seconds, old: out.old });
       if (out.outcome !== "ok") setErr(t("page.failed", { error: out.line ?? "" }));
     } catch (e) {
+      // the write may have happened: only a fresh read says which time is in force
+      const now = await s.clarifyLimit(bot.name).catch(() => null);
+      setRead(now);
       // the older key was written since this page read the config: the row says it, not an error
-      const now = (e as { code?: string } | null)?.code === "older_key" ? await s.clarifyLimit(bot.name).catch(() => null) : null;
-      if (now) setRead(now);
-      else setErr(errorLine(e, bot.display_name));
+      if (!now?.old) setErr(errorLine(e, bot.display_name));
     } finally {
       setBusy(false);
     }
@@ -76,7 +77,7 @@ export function WaitTime({ bot }: { bot: Bot }) {
             onChange={(v) => void save(TIMES.find((n) => String(n) === v)!)}
             testId="wait-seg"
           />
-          <span className="bk-st" role="status">{busy ? t("backup.saving") : known ? "" : t("wait.now", { time: timeText(read.seconds) })}</span>
+          <span className="bk-st" role="status">{busy ? t("backup.saving") : !read.seconds ? t("wait.forever") : known ? "" : t("wait.now", { time: timeText(read.seconds) })}</span>
         </div>
       )}
       {err && <p className="bp-empty bad" role="alert" data-testid="wait-error">{err}</p>}

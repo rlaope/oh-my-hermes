@@ -3557,6 +3557,7 @@ export const en = {
   "wait.min": "{n} min",
   "wait.none": "No limit",
   "wait.now": "Now: {time}, set in Hermes' config",
+  "wait.forever": "The bot waits until you answer or press Stop.",
   "wait.old": "An older entry in this bot's config, clarify.timeout, is used instead: {time}. To choose a time here, remove that entry first:",
   "wait.offPeer": "{bot}'s waiting time is set on {label}, the computer it runs on.",
   "wait.offRemote": "omher uses a server: a bot's waiting time is set on the computer it runs on, so not from here.",
