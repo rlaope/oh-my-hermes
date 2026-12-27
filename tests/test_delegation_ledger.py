@@ -283,7 +283,7 @@ class StoredResultTests(unittest.TestCase):
             result = json.dumps({"results": [{"task_index": 0, "status": "completed", "exit_reason": "max_iterations"}]})
             home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, result_json) VALUES (?, ?, ?, ?)",
                          ("deleg-99", PARENT, "completed", result))
-            children = [{"subagent_id": f"sa-{n}", "child_session_id": f"child-{n}", "delegation_id": f"deleg-{n:02}", "started_at": NOW + n,
+            children = [{"subagent_id": f"sa-{n}", "child_session_id": f"child-{n}", "delegation_id": f"deleg-{n:02}", "started_at": NOW + n, "task_index": 0,
                          "dag": {"run": "feat", "node": "api"}, "stop": {"status": "completed", "observed_at": NOW + n}} for n in range(60, 100)]
             read = delegation_ledger.current_children(home.hermes / "state.db", children)
         self.assertEqual(read[-1]["exit"]["exit_reason"], "max_iterations")

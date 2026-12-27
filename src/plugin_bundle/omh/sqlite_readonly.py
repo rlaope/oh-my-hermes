@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from collections.abc import Sequence
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 
@@ -38,3 +40,12 @@ def connect_readonly(path: str | Path, *, timeout: float, immutable: bool = Fals
     if immutable:
         return sqlite3.connect(f"file:{quote(os.fsencode(path))}?mode=ro&immutable=1", uri=True, timeout=timeout)
     return sqlite3.connect(f"file:{quote(os.fsencode(path))}?mode=ro", uri=True, timeout=timeout)
+
+
+def read_rows(path: Path | None, sql: str, args: Sequence[object] = ()) -> list[tuple] | None:
+    """The rows of one short read, or None when the store, or what the query names in it, cannot be read."""
+    try:
+        with closing(connect_readonly(path or "", timeout=0.25)) as connection:
+            return connection.execute(sql, args).fetchall()
+    except sqlite3.Error:
+        return None

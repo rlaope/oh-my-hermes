@@ -38,7 +38,7 @@ from omh.coding.executors import EXTERNAL_CLI_PROFILES  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh import host_process  # noqa: E402
 from omh.plugin_bundle.omh import runtime_paths  # noqa: E402
-from omh.plugin_bundle.omh.delegation_ledger import dag_binding, observe_delegate_call, read_ledger  # noqa: E402
+from omh.plugin_bundle.omh.delegation_ledger import dag_binding, ledger_path, observe_delegate_call, read_ledger  # noqa: E402
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from omh.routing import owner_preference  # noqa: E402
@@ -2987,7 +2987,8 @@ class AutoResumeTests(unittest.TestCase):
                     if last in ("max_iterations", "interrupted"):  # a call that was waited for, whose stop never came
                         observe_delegate_call({
                             "tool_name": "delegate_task", "session_id": PARENT, "turn_id": "turn-3", "tool_call_id": "call-b",
-                            "result": json.dumps({"results": [{"task_index": 0, "status": "completed", "exit_reason": last,
+                            "result": json.dumps({"results": [{"task_index": 0, "exit_reason": last,
+                                                               "status": "interrupted" if last == "interrupted" else "completed",
                                                                "subagent_id": "sa-b"}]}),
                             **home.hooks()}, now=moment + 40)
                     else:
@@ -3116,6 +3117,84 @@ class AutoResumeTests(unittest.TestCase):
                     handoff(home, "feat", "api", "half of it")
                     reply = call(action="settle", run="feat", node="api", outcome="accepted")
                 self.assertEqual(reply.get("reason"), "child_running", reply)
+
+    def test_a_late_stop_does_not_end_the_run_hermes_resumed(self) -> None:
+        """Mutation: attach every stop: the one of the first run ends the second, and another helper's success is taken."""
+        moment = time.time()
+        for state, record, timed_out, reason in (
+                ("running", {"run_origin": "auto"}, False, "child_running"),
+                ("claimed", {"auto_claim": PARENT}, False, "child_running"),
+                ("running", {"run_origin": "auto"}, True, None),
+                ("completed", {"run_origin": "auto"}, False, None)):
+            with self.subTest(state=state, timed_out=timed_out), homes() as home:
+                self.out(home, moment, probes=hermes_process(1000))
+                with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
+                    start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 2)
+                    start(home, "child-api", "sa-api", "Node api [dag:feat/api]", turn="", now=moment + 30)
+                    resumable_table(home, [("sa-api", state, {"session_id": "child-api", **record})])
+                    stop(home, "child-api", "timeout" if timed_out else "error", duration_ms=5_000, now=moment + 50)
+                    stop(home, "child-b", "completed", duration_ms=48_000, now=moment + 50)
+                    handoff(home, "feat", "api", "done")
+                    reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual(reply.get("reason"), reason, reply)
+
+    def test_a_place_an_older_omh_saved_proves_no_end(self) -> None:
+        """Mutation: read a stored result by `task_index`, which left the refused task out: a sibling's end is taken."""
+        moment = time.time()
+        for name, reason in (({}, "child_running"), ({"subagent_id": "sa-api"}, None)):
+            with self.subTest(named=bool(name)), homes() as home:
+                self.out(home, moment, probes=hermes_process(1000))
+                home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+                ended = {"task_index": 1, "status": "completed", "exit_reason": "completed", "duration_seconds": 5.0, **name}
+                home.execute("INSERT INTO async_delegations VALUES ('deleg-1', ?, 'running', 0, '{}', 1000, ?)",
+                             (PARENT, json.dumps({"partial": True, "results": [ended]})))
+                path = ledger_path(home.omh, PARENT)
+                record = json.loads(path.read_text(encoding="utf-8"))
+                record["children"][0].update(call_id="call-1", delegation_id="deleg-1", task_index=1)
+                path.write_text(json.dumps(record), encoding="utf-8")
+                with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
+                    handoff(home, "feat", "api", "done")
+                    reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual(reply.get("reason"), reason, reply)
+
+    def test_a_call_that_returned_keeps_how_long_each_helper_ran(self) -> None:
+        """Mutation: keep only the exit: without its stop the first to end counts as the last, and hides a failure."""
+        moment = time.time()
+        with homes() as home:
+            self.out(home, moment, probes=hermes_process(1000))
+            with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
+                start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 1)
+                stop(home, "child-b", "error", duration_ms=40_000, now=moment + 60)
+                results = [{"task_index": 0, "status": "completed", "exit_reason": "completed", "duration_seconds": 5.0,
+                            "subagent_id": "sa-api"},
+                           {"task_index": 1, "status": "error", "exit_reason": "error", "duration_seconds": 40.0,
+                            "subagent_id": "sa-b"}]
+                observe_delegate_call({
+                    "tool_name": "delegate_task", "session_id": PARENT, "turn_id": "turn-3", "tool_call_id": "call-1",
+                    "duration_ms": 60_000, "result": json.dumps({"results": results}), **home.hooks()}, now=moment + 61)
+                handoff(home, "feat", "api", "half of it")
+                reply = call(action="settle", run="feat", node="api", outcome="accepted")
+        self.assertEqual(reply.get("reason"), "child_reported_failure", reply)
+
+    def test_an_end_without_a_running_time_counts_from_when_it_was_stored(self) -> None:
+        """Mutation: read a missing running time as 0: a forced stall counts as an end at the start."""
+        moment = time.time()
+        with homes() as home:
+            self.out(home, moment, probes=hermes_process(1000))
+            home.execute("ALTER TABLE async_delegations ADD COLUMN completed_at REAL")
+            home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+            home.execute("INSERT INTO async_delegations VALUES ('deleg-1', ?, 'error', 0, '{}', 1000, ?, ?)",
+                         (PARENT, moment + 60, json.dumps({"results": [{"task_index": 0, "status": "error", "error": "stalled"}]})))
+            with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
+                observe_delegate_call({
+                    "tool_name": "delegate_task", "session_id": PARENT, "turn_id": "turn-3", "tool_call_id": "call-1",
+                    "result": json.dumps({"status": "dispatched", "delegation_id": "deleg-1", "subagent_ids": ["sa-api"]}),
+                    **home.hooks()}, now=moment + 2)
+                start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 3)
+                stop(home, "child-b", "completed", duration_ms=20_000, now=moment + 23)
+                handoff(home, "feat", "api", "half of it")
+                reply = call(action="settle", run="feat", node="api", outcome="accepted")
+        self.assertEqual(reply.get("reason"), "child_reported_failure", reply)
 
     def test_a_restart_does_not_undo_the_end_a_call_reported(self) -> None:
         """Mutation: call a helper lost that has an exit and no stop: it hides the failure that came after it."""
