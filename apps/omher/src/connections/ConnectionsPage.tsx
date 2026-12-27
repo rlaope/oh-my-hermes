@@ -15,6 +15,7 @@ import { activeLogin, found, groups, KIND_WORD, services, SOURCES, stateText, re
 import { decide, type Verdict } from "./status";
 import { readConnections, useConnections } from "./useConnections";
 import { late, useLate } from "./vault/late";
+import { KeysView } from "./keys/KeysView";
 import { VaultView } from "./vault/VaultView";
 import { matchesSearch } from "../lib/textMatch";
 import "./connections.css";
@@ -227,10 +228,12 @@ export function ConnectionsPage() {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [vault, setVault] = useState<string | null>(null); // the bot whose site logins are open
+  const [keys, setKeys] = useState<string | null>(null); // the bot whose model keys are open
   const { show } = useLate();
   useEffect(() => {
     if (!show) return;
-    setVault(show);
+    setVault(show.about ? null : show.bot);
+    setKeys(show.about ? show.bot : null);
     late.show(null);
   }, [show]);
   const field = useRef<HTMLInputElement>(null);
@@ -240,15 +243,16 @@ export function ConnectionsPage() {
   const all = services(reads, names);
   const busy = anyBusy(reads, names);
   const vaults = names.filter((n) => matchesSearch(q, t("vl.logins"), t("vl.rowSub"), botName(n)));
+  const keyed = names.filter((n) => matchesSearch(q, t("kv.keys"), t("kv.rowSub"), botName(n)));
   const one = open ? all.find((x) => x.key === open) : undefined;
 
   // back from a service: the row it was opened from has the focus again
   useEffect(() => {
-    if (one || vault || !back.current) return;
+    if (one || vault || keys || !back.current) return;
     const row = [...(root.current?.querySelectorAll<HTMLElement>("[data-service]") ?? [])].find((el) => el.dataset.service === back.current);
     back.current = null;
     (row ?? field.current)?.focus();
-  }, [one, vault]);
+  }, [one, vault, keys]);
 
   // "/" goes to the search from anywhere in Settings, but never out of a field someone types in
   useEffect(() => {
@@ -298,7 +302,14 @@ export function ConnectionsPage() {
     if (x.group === "apps") return go(t("cn.go.apps"), () => s.openApps(user));
     if (x.group === "plugins") return go(t("cn.go.plugins"), () => s.openPlugins(user));
     if (x.group === "models")
-      return isOauthProvider(x.id) ? go(t("cn.go.accounts"), () => s.openSettings("accounts")) : go(t("cn.go.providers"), () => s.openSettings("providers"));
+      return isOauthProvider(x.id) ? (
+        go(t("cn.go.accounts"), () => s.openSettings("accounts"))
+      ) : (
+        <>
+          {go(t("kv.title", { bot: botName(user) }), () => setKeys(user))}
+          {go(t("cn.go.providers"), () => s.openSettings("providers"))}
+        </>
+      );
     if (x.group === "code") return x.id === "gitlab" ? go(t("cn.go.tasks"), s.openTasks) : go(t("cn.go.accounts"), () => s.openSettings("accounts"));
     return (
       <>
@@ -312,6 +323,8 @@ export function ConnectionsPage() {
     <div className="st-page svc" ref={root} onKeyDown={onKey} data-testid="connections-page">
       {vault ? (
         <VaultView key={vault} bot={vault} botName={botName(vault)} onBack={() => setVault(null)} />
+      ) : keys ? (
+        <KeysView key={keys} bot={keys} botName={botName(keys)} onBack={() => setKeys(null)} />
       ) : one ? (
         <ServiceView
           s={one}
@@ -377,6 +390,31 @@ export function ConnectionsPage() {
                     <span className="svc-name">
                       <b>{botName(name)}</b>
                       <span>{t("vl.rowSub")}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          {keyed.length > 0 && (
+            <section aria-label={t("kv.keys")} data-testid="cn-g-keys">
+              <h3 className="st-gh">{t("kv.keys")}</h3>
+              <div className="st-grp">
+                {keyed.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    className="svc-row"
+                    data-service={`keys:${name}`}
+                    data-testid="cn-keys"
+                    onClick={() => {
+                      back.current = `keys:${name}`;
+                      setKeys(name);
+                    }}
+                  >
+                    <span className="svc-name">
+                      <b>{botName(name)}</b>
+                      <span>{t("kv.rowSub")}</span>
                     </span>
                   </button>
                 ))}

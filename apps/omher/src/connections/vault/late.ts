@@ -1,4 +1,4 @@
-// The result of a login change whose view was left before the answer came, for this run of the app only.
+// The result of a login or key change whose view was left before the answer came, for this run of the app only.
 // Holds the address and username of a form that did not work, never a password, master password or 2FA key.
 import { useSyncExternalStore } from "react";
 import type { SavedLogin } from "../../lib/protocol";
@@ -6,6 +6,8 @@ import type { SavedLogin } from "../../lib/protocol";
 export interface Late {
   n: number;
   bot: string;
+  /** Set for the model keys view; otherwise it is about the site logins. */
+  about?: "keys";
   name: string;
   text: string;
   bad: boolean;
@@ -15,7 +17,7 @@ export interface Late {
 interface State {
   items: readonly Late[];
   /** The bot whose view the person asked to see. */
-  show: string | null;
+  show: { bot: string; about?: "keys" } | null;
 }
 let state: State = { items: [], show: null };
 let made = 0;
@@ -27,7 +29,7 @@ const set = (next: State) => {
 export const late = {
   add: (x: Omit<Late, "n">) => set({ ...state, items: [...state.items, { ...x, n: ++made }] }),
   drop: (x: Late) => state.items.includes(x) && set({ ...state, items: state.items.filter((i) => i !== x) }),
-  show: (bot: string | null) => set({ ...state, show: bot }),
+  show: (view: State["show"]) => set({ ...state, show: view }),
 };
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 export const useLate = (): State => useSyncExternalStore(subscribe, () => state, () => state);

@@ -14,6 +14,12 @@ All notable changes will be documented here.
     username, never the password.
   - Recent use, once you open it, says when a login was last filled in and on which site.
     It comes from the bot's own chat history, so it is no proof and can be incomplete.
+- **omher saves a bot's model keys.** Settings › Connections has a Model keys view for each
+  bot that is running: save, replace or remove the key its Hermes keeps for a provider such
+  as DeepSeek or Anthropic, without a terminal. The address the key is sent to stands beside
+  the field, with a warning when it is not the provider's own. omher keeps no copy and never
+  shows a saved key. OpenRouter and a few others still use Add key in Settings › Providers.
+  Not on a phone.
 - **A paired run no longer loses a cell to its own git calls.** The two arms added and
   removed their worktrees at the same moment, and now and then git refused one: the cell
   crashed, or its worktree stayed behind. These git calls now take turns.

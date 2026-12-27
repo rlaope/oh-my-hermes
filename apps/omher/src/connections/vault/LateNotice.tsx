@@ -19,7 +19,7 @@ function Notice({ x }: { x: Late }) {
   return (
     <div className="ss-toast vl-late" role={x.bad ? "alert" : "status"} data-testid="vl-late">
       <span>
-        <b>{t("vl.title", { bot: x.name })}</b>
+        <b>{t(x.about ? "kv.title" : "vl.title", { bot: x.name })}</b>
         <span className={x.bad ? "vl-said bad" : "vl-said"}>{x.text}</span>
       </span>
       {x.bad && (
@@ -29,7 +29,7 @@ function Notice({ x }: { x: Late }) {
           onClick={() => {
             const go = () => {
               if (!x.form) late.drop(x);
-              late.show(x.bot);
+              late.show({ bot: x.bot, about: x.about });
               s.openSettings("connections");
               // already there, and the form waits for this button
               document.querySelector<HTMLElement>("[data-testid=vl-browser-yes]")?.focus();
