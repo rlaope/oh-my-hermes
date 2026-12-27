@@ -92,6 +92,41 @@ test("when the time cannot be read back after a press, the old one is not shown 
   await expect(it.getByRole("radio")).toHaveCount(0);
 });
 
+test("a change cut off by a lost link: the row reads the time again once the link is back", async ({ page }) => {
+  let cut = false;
+  await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      server.send(m); // the change reaches Hermes, its answer does not come back
+      if (!cut && JSON.parse(String(m)).op === "clarify.limit_set") {
+        cut = true;
+        void ws.close();
+      }
+    });
+  });
+  const it = await row(page);
+  await it.getByRole("radio", { name: "15 min" }).click();
+  await expect.poll(async () => (await mock("clarify.limit", { bot: "kami" })).seconds).toBe(900);
+  await expect(it.getByRole("radio", { name: "15 min" })).toBeChecked({ timeout: 20_000 });
+  await expect(it.getByTestId("wait-error")).toHaveCount(0);
+});
+
+test("the older entry removed in a terminal: back at the window, the row offers the choices", async ({ page }) => {
+  await mock("mock.limit", { bot: "kami", seconds: 120, old: true });
+  const it = await row(page);
+  await expect(it.getByTestId("wait-old")).toBeVisible();
+  await mock("mock.limit", { bot: "kami", seconds: 300 });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(it.getByRole("radio", { name: "5 min", exact: true })).toBeChecked();
+  await expect(it.getByTestId("wait-old")).toHaveCount(0);
+  // while a change is on its way, coming back does not bring the time from before
+  await it.getByRole("radio", { name: "15 min" }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(it.getByRole("radio", { name: "15 min" })).toBeChecked();
+  await page.waitForTimeout(500);
+  await expect(it.getByRole("radio", { name: "15 min" })).toBeChecked();
+});
+
 test("after a refused press the row shows the time as it is now", async ({ page }) => {
   await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
     const server = ws.connectToServer();

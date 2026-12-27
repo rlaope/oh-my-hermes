@@ -118,7 +118,12 @@ class Ops(unittest.TestCase):
                 with self.assertRaises(ob.BridgeError) as cm:
                     await self.bridge.op_clarify_limit_set({"bot": BOT, "seconds": 900})
                 self.assertEqual(cm.exception.code, "busy")
+                # the page asks again once its link is back: it hears the time after the change, not the one before
+                asked = asyncio.ensure_future(self.bridge.op_clarify_limit({"bot": BOT}))
+                await asyncio.sleep(0.05)
+                self.assertFalse(asked.done())
                 go.set()
+                self.assertEqual(await asked, {"seconds": 300, "old": False})
                 for _ in range(200):
                     if not self.bridge._limit_busy:
                         break

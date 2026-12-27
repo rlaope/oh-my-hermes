@@ -2,7 +2,7 @@
 // in this bot. Read from the bot's config.yaml (`clarify.limit`) and set only on a press, by Hermes' own `config set`
 // (`clarify.limit_set`); the row shows the time read back. Hermes' older `clarify.timeout` wins where it is set: then
 // the row says so and changes nothing.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Bot, ClarifyLimit } from "../lib/protocol";
 import { useStore } from "../state/store";
 import { useServerMode } from "../app/remote";
@@ -21,20 +21,42 @@ export function WaitTime({ bot }: { bot: Bot }) {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const saving = useRef(false);
+  const linked = s.conn === "open";
+
+  // read again when the link is back, and when the person comes back to the window (from a terminal, for one)
   useEffect(() => {
-    if (away) return;
+    if (away || !linked) return;
     let gone = false;
-    s.clarifyLimit(bot.name).then(
-      (r) => !gone && setRead(r),
-      (e) => !gone && setErr(errorLine(e, bot.display_name)),
-    );
+    let asked = 0;
+    const load = () => {
+      if (saving.current) return;
+      const id = ++asked;
+      const current = () => !gone && id === asked && !saving.current;
+      s.clarifyLimit(bot.name).then(
+        (r) => {
+          if (!current()) return;
+          setRead(r);
+          setErr("");
+        },
+        (e) => {
+          if (!current()) return;
+          setRead(null);
+          setErr(errorLine(e, bot.display_name));
+        },
+      );
+    };
+    load();
+    window.addEventListener("focus", load);
     return () => {
       gone = true;
+      window.removeEventListener("focus", load);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bot.name, away]);
+  }, [bot.name, away, linked]);
 
   const save = async (seconds: (typeof TIMES)[number]) => {
+    saving.current = true;
     setBusy(true);
     setErr("");
     try {
@@ -48,6 +70,7 @@ export function WaitTime({ bot }: { bot: Bot }) {
       // the older key was written since this page read the config: the row says it, not an error
       if (!now?.old) setErr(errorLine(e, bot.display_name));
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   };

@@ -11020,7 +11020,7 @@ class SavedAnswersAreRule123(unittest.TestCase):
         self.assertEqual(callers("run_hermes_clarify_limit"), ["_clarify_limit_write"])
         self.assertEqual(sorted(n for n, f in self.fns.items() if "self._clarify_limit_write(" in (ast.get_source_segment(self.src, f) or "")),
                          ["op_clarify_limit_set"])
-        self.assertLess(op.index("seconds not in CLARIFY_LIMITS"), op.index("self._limit_busy.add(name)"))
+        self.assertLess(op.index("seconds not in CLARIFY_LIMITS"), op.index("self._limit_busy[name] = "))
         self.assertLess(write.index('["old"]'), write.index("run_hermes_clarify_limit"))
         self.assertEqual(set(re.findall(r'p\.get\("(\w+)"\)', op)), {"seconds"})
         ops = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")

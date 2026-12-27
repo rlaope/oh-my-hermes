@@ -20601,7 +20601,7 @@ class Bridge:
         self._connections_busy: dict[tuple[str, str], asyncio.Task] = {}
         self._connections_next: dict[tuple[str, str], asyncio.Task] = {}  # the read a `fresh` ask waits for meanwhile
         self._connections_slots = asyncio.Semaphore(CONNECTIONS_SLOTS)
-        self._limit_busy: set[str] = set()      # bots whose `hermes config set agent.clarify_timeout` (rule 123) runs now
+        self._limit_busy: dict[str, asyncio.Future] = {}  # bots whose `hermes config set agent.clarify_timeout` (rule 123) runs now
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
         self._models_inflight: dict[str, asyncio.Future] = {}  # bot -> in-flight models.options future (coalesces concurrent picker opens)
@@ -28981,7 +28981,10 @@ class Bridge:
         return read
 
     async def op_clarify_limit(self, p) -> dict:
-        return await self._clarify_limit_read(self._profile_bot(p))
+        bot = self._profile_bot(p)
+        if run := self._limit_busy.get(bot["name"]):
+            await asyncio.wait([run])  # a page whose link dropped during its change asks again: the time after it
+        return await self._clarify_limit_read(bot)
 
     async def op_clarify_limit_set(self, p) -> dict:
         """Set how long a bot's question waits: `hermes -p <bot> config set agent.clarify_timeout <seconds>`, then the
@@ -28993,10 +28996,9 @@ class Bridge:
             raise BridgeError("bad_request", "seconds is one of the waiting times omher offers")
         if name in self._limit_busy:
             raise BridgeError("busy", f"omher is still saving {bot['display_name']}'s waiting time")
-        self._limit_busy.add(name)
         # shielded: when the page's request is dropped `hermes` runs on, and the bot stays taken until it ends
-        run = asyncio.ensure_future(self._clarify_limit_write(bot, seconds))
-        run.add_done_callback(lambda f: (self._limit_busy.discard(name), f.cancelled() or f.exception()))
+        run = self._limit_busy[name] = asyncio.ensure_future(self._clarify_limit_write(bot, seconds))
+        run.add_done_callback(lambda f: (self._limit_busy.pop(name, None), f.cancelled() or f.exception()))
         return await asyncio.shield(run)
 
     async def _clarify_limit_write(self, bot: dict, seconds: int) -> dict:

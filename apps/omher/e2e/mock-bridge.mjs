@@ -3010,7 +3010,11 @@ const OPS = {
   },
   "voice.tts.stop": () => ({}),
   "fallback.get": (p) => fallbackRead(fallbackBot(p)),
-  "clarify.limit": (p) => limitOf(needBotAny(p)),
+  "clarify.limit": async (p) => {
+    const b = needBotAny(p);
+    await limits.get(b.name)?.run; // as the bridge: a change on its way ends first
+    return limitOf(b);
+  },
   "kanban.list": (p) => {
     kanbanCheck(p, false);
     return { tasks: p.bot === "kami" ? Object.values(kanban).map(kanbanRow) : [] };
@@ -3148,7 +3152,9 @@ const OPS = {
     if (![90, 300, 900, 0].includes(p.seconds)) throw new OpError("bad_request", "seconds is one of the waiting times omher offers");
     const now = limits.get(b.name) ?? {};
     if (now.old) throw new OpError("older_key", `clarify.timeout in ${b.display_name}'s config.yaml wins over this setting`);
-    return new Promise((res) => setTimeout(res, 300)).then(() => {
+    const run = new Promise((res) => setTimeout(res, 300));
+    limits.set(b.name, { ...now, run });
+    return run.then(() => {
       if (now.fail) return { outcome: "failed", line: now.fail, ...limitOf(b) };
       limits.set(b.name, { seconds: p.seconds });
       return { outcome: "ok", ...limitOf(b) };
