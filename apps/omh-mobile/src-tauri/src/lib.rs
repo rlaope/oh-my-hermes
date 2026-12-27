@@ -33,11 +33,11 @@ pub const STATUS_COMMAND: &str = "omh mobile status --json";
 /// Joins the bot chat of the omher that runs on the computer (src/commands/mobile.py). The page never supplies command text.
 pub const CHAT_COMMAND: &str = "omh mobile chat";
 
-/// The open SSH connection, reused by every status poll and the chat while it lasts.
 /// How long the app may be in the background before the app lock closes it (AWAY_MS in KeyboxPlugin.kt).
 #[cfg(mobile)]
 const AWAY: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// The open SSH connection, reused by every status poll and the chat while it lasts.
 struct Live {
     target: Target,
     pinned: String,
@@ -83,9 +83,7 @@ impl AppState {
     }
 
     fn key_in(&self, slot: &mut Option<Arc<PrivateKey>>) -> Result<Arc<PrivateKey>, LinkError> {
-        if self.locked.load(Ordering::SeqCst) {
-            return Err(LinkError::Locked);
-        }
+        self.check_unlocked()?;
         if let Some(k) = slot.as_ref() {
             return Ok(k.clone());
         }
@@ -147,12 +145,16 @@ impl AppState {
         Ok(())
     }
 
-    /// Turn the app lock on or off; both take the phone's fingerprint or screen lock.
+    /// Turn the app lock on or off; both take the phone's fingerprint or screen lock. Sealing again the way it already
+    /// is would replace the Keystore key before the new file is there, so that changes nothing.
     async fn set_lock(&self, on: bool, title: String) -> Result<(), LinkError> {
         self.key()?;
         self.confirm(title).await?;
         let mut slot = self.key.lock().map_err(LinkError::storage)?;
         let key = self.key_in(&mut slot)?;
+        if keys::lock_is_on(&self.dir) == on {
+            return Ok(());
+        }
         keys::reseal(&self.dir, self.keybox.as_ref(), &key, on)
     }
 
@@ -163,6 +165,10 @@ impl AppState {
             data_dir: self.dir.display().to_string(),
             locked: self.locked.load(Ordering::SeqCst),
         }
+    }
+
+    fn check_unlocked(&self) -> Result<(), LinkError> {
+        if self.locked.load(Ordering::SeqCst) { Err(LinkError::Locked) } else { Ok(()) }
     }
 
     async fn forget_connection(&self) {
@@ -189,6 +195,7 @@ impl AppState {
     /// The connection for the configured link and its pinned host key: the open one, or a new one.
     async fn connection(&self) -> Result<Arc<Connection>, LinkError> {
         let mut live = self.live.lock().await; // before the config, so that a forgotten computer is not connected again
+        self.check_unlocked()?; // `lock` closes the chats first: a new one must not get the connection it is about to drop
         let cfg = config::load(&self.dir)?;
         let link = cfg.link.as_ref().ok_or(LinkError::NotConfigured)?;
         let pin = cfg.pin().ok_or(LinkError::NotPinned)?;
@@ -305,6 +312,7 @@ impl AppState {
         F: std::future::Future<Output = Result<PublicKey, LinkError>>,
     {
         let mut pending = self.last_probe.lock().await;
+        self.check_unlocked()?;
         *pending = None;
         let saved = config::load(&self.dir)?;
         let cfg = saved.with_link(link)?;
@@ -324,6 +332,7 @@ impl AppState {
     /// Save the complete checked link and its key in the same atomic write.
     async fn confirm_link(&self, link: Link, fingerprint: &str) -> Result<ConfigView, LinkError> {
         let mut pending = self.last_probe.lock().await;
+        self.check_unlocked()?;
         let cfg = config::load(&self.dir)?.with_link(link)?;
         let link = cfg.link.as_ref().ok_or(LinkError::NotConfigured)?;
         let key = match pending.as_ref() {
@@ -341,10 +350,8 @@ impl AppState {
 
     /// The key goes first: a crash after it leaves an address that opens nothing, never a key without an owner.
     async fn forget_computer(&self) -> Result<ConfigView, LinkError> {
-        if self.locked.load(Ordering::SeqCst) {
-            return Err(LinkError::Locked);
-        }
         let mut pending = self.last_probe.lock().await;
+        self.check_unlocked()?;
         *pending = None;
         self.close_chats();
         {
@@ -466,7 +473,7 @@ fn own_pages_only<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("own-pages").on_navigation(|_, url| own_page(url)).build()
 }
 
-/// Android may stop the app's clock in the background; then the check at the return locks it (`config_get`).
+/// Android may stop the app's clock in the background; then the check at the return locks it (`app_start`).
 #[cfg(mobile)]
 fn lock_when_away(app: &tauri::AppHandle, event: &tauri::WindowEvent) {
     let (tauri::WindowEvent::Suspended | tauri::WindowEvent::Resumed) = event else { return };
@@ -591,9 +598,11 @@ mod tests {
         refuses: AtomicBool,
         confirmed: AtomicBool,
         lost: AtomicBool,
+        sealed: AtomicU32,
     }
     impl Keybox for Phone {
         fn seal(&self, text: &str, lock: bool) -> Result<String, LinkError> {
+            self.sealed.fetch_add(1, Ordering::SeqCst);
             Unsealed.seal(text, lock)
         }
         fn open(&self, sealed: &str) -> Result<String, LinkError> {
@@ -641,12 +650,25 @@ mod tests {
         first.set_lock(true, String::new()).await.unwrap();
         assert!(keys::lock_is_on(&d.0));
         assert_eq!(public_line_of(&first), line, "the person has just unlocked it");
+        let sealed = phone.sealed.load(Ordering::SeqCst);
+        first.set_lock(true, String::new()).await.unwrap();
+        assert_eq!(phone.sealed.load(Ordering::SeqCst), sealed, "on already: the Keystore key stays");
+
+        // a computer that was checked just before the lock
+        let host = keys::ensure_key(&d.0.join("host")).unwrap().public_key().clone();
+        let link = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };
+        let seen = config::fingerprint(&host);
+        first.check_link(link.clone(), None, |_| async { Ok(host.clone()) }).await.unwrap();
 
         first.lock().await.unwrap();
         for locked in [&first, &app()] {
             assert_eq!(kind(locked.key().err()), Some("locked"));
             assert_eq!(kind(locked.renew_key().err()), Some("locked"));
             assert_eq!(kind(locked.forget_computer().await.err()), Some("locked"));
+            assert_eq!(kind(locked.confirm_link(link.clone(), &seen).await.err()), Some("locked"));
+            assert_eq!(kind(locked.check_link(link.clone(), None, |_| async { Ok(host.clone()) }).await.err()), Some("locked"));
+            assert_eq!(kind(locked.connection().await.err()), Some("locked"));
+            assert_eq!(config::load(&d.0).unwrap(), AppConfig::default(), "nothing changes the computer behind the lock");
             assert_eq!(kind(locked.set_lock(false, String::new()).await.err()), Some("locked"));
             phone.refuses.store(true, Ordering::SeqCst);
             assert_eq!(kind(locked.unlock(String::new()).await.err()), Some("locked"));

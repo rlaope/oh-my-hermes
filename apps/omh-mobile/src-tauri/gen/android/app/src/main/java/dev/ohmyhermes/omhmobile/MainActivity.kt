@@ -26,7 +26,8 @@ class MainActivity : TauriActivity() {
   private val launchTarget = AtomicReference<String?>(null)
   /** omher's connection code, until the setup screen takes it. */
   private val connectionCode = AtomicReference<String?>(null)
-  private var webView: WebView? = null
+  var webView: WebView? = null
+    private set
   private var snapshotWatch: FileObserver? = null
   private val networkQuestion = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
     webView?.evaluateJavascript("window.dispatchEvent(new Event('omh-network'))", null)

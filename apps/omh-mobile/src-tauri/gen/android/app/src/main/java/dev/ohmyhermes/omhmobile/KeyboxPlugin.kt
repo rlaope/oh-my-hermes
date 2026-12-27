@@ -25,6 +25,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import app.tauri.plugin.PluginManager
 import java.security.KeyStore
 import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
@@ -49,8 +50,11 @@ private class Lost : Exception("the key that sealed it is gone")
  * fingerprint or the screen lock, and throws it away when the phone's screen lock is removed.
  */
 @TauriPlugin
-class KeyboxPlugin(private val activity: Activity) : Plugin(activity) {
-  private var page: WebView? = null
+class KeyboxPlugin(private val firstScreen: Activity) : Plugin(firstScreen) {
+  // Tauri makes one plugin object for the whole process, so the times below outlive a screen that Android makes anew
+  // (another text size, for example). The screen and its page do not: ask for them each time.
+  private val screen: Activity get() = PluginManager.activity ?: firstScreen
+  private val page: WebView? get() = (screen as? MainActivity)?.webView
   private var lockIsOn = false
   private var leftAt: Long? = null
   private var awayTooLong = false
@@ -81,8 +85,8 @@ class KeyboxPlugin(private val activity: Activity) : Plugin(activity) {
   fun settled(invoke: Invoke) = answer(invoke) { args ->
     lockIsOn = args.lock
     // no picture of the chat in the list of recent apps; before Android 13 that also blocks screenshots
-    if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(!args.lock)
-    else activity.window.setFlags(if (args.lock) WindowManager.LayoutParams.FLAG_SECURE else 0, WindowManager.LayoutParams.FLAG_SECURE)
+    if (Build.VERSION.SDK_INT >= 33) screen.setRecentsScreenshotEnabled(!args.lock)
+    else screen.window.setFlags(if (args.lock) WindowManager.LayoutParams.FLAG_SECURE else 0, WindowManager.LayoutParams.FLAG_SECURE)
     store().deleteEntry(alias(!args.lock))
     ""
   }
@@ -91,14 +95,14 @@ class KeyboxPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun confirm(invoke: Invoke) {
     val title = invoke.parseArgs(KeyboxArgs::class.java).text
-    val keyguard = activity.getSystemService(KeyguardManager::class.java)
+    val keyguard = screen.getSystemService(KeyguardManager::class.java)
     if (!keyguard.isDeviceSecure) return invoke.reject("no screen lock", "no_screen_lock")
     if (Build.VERSION.SDK_INT < 30) {
       @Suppress("DEPRECATION")
       return startActivityForResult(invoke, keyguard.createConfirmDeviceCredentialIntent(title, null), "confirmed")
     }
-    BiometricPrompt.Builder(activity).setTitle(title).setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).build()
-      .authenticate(CancellationSignal(), activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+    BiometricPrompt.Builder(screen).setTitle(title).setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).build()
+      .authenticate(CancellationSignal(), screen.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = done(invoke, "")
         override fun onAuthenticationError(code: Int, message: CharSequence) = invoke.reject("not unlocked", "locked")
       })
@@ -112,13 +116,10 @@ class KeyboxPlugin(private val activity: Activity) : Plugin(activity) {
   /** Once per long absence; Rust has locked the app by the time the page asks for anything else. */
   @Command
   fun awayTooLong(invoke: Invoke) {
-    done(invoke, if (awayTooLong) "yes" else "no")
+    val left = leftAt // still set when the page asks before `onResume`
+    done(invoke, if (awayTooLong || left != null && tooLong(left)) "yes" else "no")
     awayTooLong = false
     page?.visibility = View.VISIBLE
-  }
-
-  override fun load(webView: WebView) {
-    page = webView
   }
 
   override fun onStop(activity: AppCompatActivity) {
@@ -130,7 +131,7 @@ class KeyboxPlugin(private val activity: Activity) : Plugin(activity) {
     val left = leftAt ?: return
     leftAt = null
     if (!lockIsOn) return
-    if (SystemClock.elapsedRealtime() - left < AWAY_MS) {
+    if (!tooLong(left)) {
       page?.visibility = View.VISIBLE
       return
     }
@@ -138,6 +139,8 @@ class KeyboxPlugin(private val activity: Activity) : Plugin(activity) {
     awayTooLong = true
     page?.evaluateJavascript("location.replace('/index.html')", null)
   }
+
+  private fun tooLong(left: Long) = SystemClock.elapsedRealtime() - left >= AWAY_MS
 
   private fun answer(invoke: Invoke, work: (KeyboxArgs) -> String) {
     try {
