@@ -14,7 +14,7 @@ const LOGIN: BridgeEvent = {
   origin: "https://login.example.test", host: "login.example.test", left_s: 180,
 };
 
-async function open(answer: () => Promise<unknown> = async () => ({ status: "taken" })) {
+async function open(answer: () => Promise<unknown> = async () => ({ status: "taken" }), ready: () => Promise<unknown> = async () => ({})) {
   let anyH: ((ev: BridgeEvent) => void) | null = null;
   let statusH: ((s: BridgeStatus) => void) | null = null;
   const calls: { op: string; params: Record<string, unknown>; options: unknown }[] = [];
@@ -25,6 +25,7 @@ async function open(answer: () => Promise<unknown> = async () => ({ status: "tak
     request: (async (op: string, params: Record<string, unknown>, options: unknown) => {
       calls.push({ op, params, options });
       if (op === "secure.respond") return answer();
+      if (op === "secure.ready") return ready();
       if (op === "hello") return { bridge: "mock", version: "0", hermes: { home: "/h" } };
       if (op === "bots.list")
         return { bots: [{ name: "kami", display_name: "kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
@@ -148,7 +149,32 @@ describe("a secure prompt", () => {
     vi.stubGlobal("isSecureContext", true);
     expect((await open()).calls[0].op).toBe("secure.ready");
     vi.stubGlobal("window", { __OMHER_RELAY__: 1 });
-    expect((await open()).calls.map((c) => c.op)).not.toContain("secure.ready"); // a phone (rule 113)
+    const phone = await open();
+    expect(phone.calls[0].op).toBe("secure.ready");
+    expect(phone.store.getState().secureWay).toBeNull();
+    vi.stubGlobal("isSecureContext", false);
+    const plain = await open();
+    expect(plain.calls.map((c) => c.op)).not.toContain("secure.ready");
+    expect(plain.store.getState().secureWay).toBe("insecure");
+  });
+
+  it("knows why the bridge takes no login or code from this phone", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    for (const [code, way] of [["way_cloudflare", "cloudflare"], ["way_unknown", "unknown"], ["unknown_op", "unknown"], [undefined, "unknown"]])
+      expect((await open(undefined, () => Promise.reject({ code }))).store.getState().secureWay, code).toBe(way);
+  });
+
+  it("on a phone that may not answer: says that a bot waits and for which kind, and takes nothing", async () => {
+    const { store, emit, card, sent } = await open();
+    emit({ event: "secure.waiting", bot: "kami", request_id: "srq-1", kind: "vault.save_login", left_s: 60 });
+    expect(card()).toMatchObject({ waiting: true, ask: { kind: "vault.save_login" }, until: T0 + 60_000 });
+    expect(selectAsks(store.getState()).map((a) => askText(a.item))).toEqual(["Log in to a site"]);
+    emit({ event: "secure.waiting", bot: "kami", request_id: "srq-1", kind: "vault.save_login", left_s: 50 }); // raised again
+    expect(selectAsks(store.getState())).toHaveLength(1);
+    await store.actions.respondSecure("srq-1", { value: CANARY }, "kami");
+    expect(sent()).toEqual([]);
+    emit({ event: "prompt.expired", bot: "kami", request_id: "srq-1", reason: "resolved" });
+    expect(selectAsks(store.getState())).toEqual([]);
   });
 
   it("notifies without the site or the command", () => {

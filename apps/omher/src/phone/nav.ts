@@ -7,9 +7,11 @@ export type Tab = "bots" | "needs" | "settings";
 export interface Nav {
   tab: Tab;
   threads: boolean;
+  /** The request whose sheet is open (AskSheet.tsx): its chat's key and the card's id. */
+  ask: { bot: string; id: string } | null;
 }
 
-let now: Nav = { tab: "bots", threads: false };
+let now: Nav = { tab: "bots", threads: false, ask: null };
 const subs = new Set<() => void>();
 const set = (next: Partial<Nav>) => {
   now = { ...now, ...next };
@@ -22,10 +24,12 @@ export const move = (): number => ++moves;
 export const lastMove = (n: number): boolean => n === moves;
 export const showTab = (tab: Tab) => {
   move();
-  set({ tab, threads: false });
+  set({ tab, threads: false, ask: null });
 };
 export const openThreads = () => set({ threads: true });
 export const closeThreads = () => set({ threads: false });
+export const openAsk = (ask: NonNullable<Nav["ask"]>) => set({ ask });
+export const closeAsk = () => set({ ask: null });
 export const useNav = (): Nav =>
   useSyncExternalStore(
     (f) => {

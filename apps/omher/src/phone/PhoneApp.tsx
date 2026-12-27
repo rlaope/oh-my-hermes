@@ -17,6 +17,7 @@ import { getStore, selectAsks, useStore } from "../state/store";
 import { Region } from "../ui/Region";
 import { t } from "../i18n";
 import { closeThreads, lastMove, move, phoneScreens, showTab, useNav, type Tab } from "./nav";
+import { AskSheet } from "./AskSheet";
 import { BotList } from "./BotList";
 import { NeedsList } from "./NeedsList";
 import { openLinks } from "./links";
@@ -170,6 +171,7 @@ export function PhoneApp() {
           </Region>
         </main>
         {view === "chat" && bot && nav.threads && <ThreadSheet bot={bot} />}
+        <AskSheet />
       </div>
     </MentionContext.Provider>
   );

@@ -11033,6 +11033,7 @@ class SecurePromptsAreRule121(unittest.TestCase):
             "waits for a phone only when a push service took the notice of it",
             "The bridge takes `secure.hold` from a connection with the watcher's own mark only",
             "refuses `secure.ready` and `secure.respond` on any way but `tailscale`",
+            "Closing the sheet answers nothing",
             "A bot of another computer (rule 13) gets no card here",
             "never words a model wrote",
             "A chat has at most 8 prompts open at once (`SECURE_MAX`), and a bot at most 32 over its chats other than the main one (`SECURE_BOT_MAX`)",

@@ -16,7 +16,7 @@ import { useAskGate } from "./askGate";
 import { clock, EXPIRED_LABEL, Line, useFocusRequest, useLeft } from "./cardParts";
 import { written } from "./written";
 import { respond } from "./respond";
-import { SecureCard } from "./SecureCard";
+import { SecureAsk } from "./SecureAsk";
 import { choiceIndexForKey, parseChoice } from "./choices";
 import { riskOf } from "./risk";
 import { t, type Key } from "../../i18n";
@@ -891,6 +891,6 @@ export default function Cards({ bot, item }: SlotProps["cards"]) {
     const tool = approvalTool(item);
     return <Receipt choice={item.resolved} detail={tool ?? terminalPreview(item.command, 160)} />;
   }
-  if (item.kind === "secure") return <SecureCard bot={bot} item={item} />;
+  if (item.kind === "secure") return <SecureAsk bot={bot} item={item} />;
   return item.kind === "approval" ? <Approval bot={bot} item={item} /> : <Clarify bot={bot} item={item} />;
 }

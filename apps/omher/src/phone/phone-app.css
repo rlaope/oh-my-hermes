@@ -586,6 +586,33 @@
 .ph-sheet::backdrop {
   background: rgb(0 0 0 / 0.5);
 }
+/* a login or a code: the card without its own frame, its fields as large as a finger needs */
+.ph-ask:focus {
+  outline: 0;
+}
+.ph-ask .card-secure {
+  max-width: none;
+  margin: 0;
+  padding: 4px 16px 8px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.ph-ask .secure-field .card-in {
+  height: 44px;
+  /* 16px: Safari on iOS zooms into a smaller field */
+  font-size: 16px;
+}
+.ph-ask .secure-eye {
+  min-width: 44px;
+}
+.ph-ask .card-acts {
+  gap: 8px;
+}
+.ph-ask .card-acts > .card-btn {
+  flex: 1;
+  min-height: 44px;
+}
 .ph-sheet-b {
   padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
 }
