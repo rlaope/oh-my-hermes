@@ -568,7 +568,9 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   `omh mobile pair --allow-interactive` adds the app's key to `~/.ssh/authorized_keys` as one
   tagged line. The initial command filter still allows interactive account
   access through the terminal. `omh mobile unpair` takes
-  only tagged lines back out.
+  only tagged lines back out, then reads the process list once (`ps`) and ends
+  (`SIGTERM`) only this account's sshd connection processes that run the
+  forced command; it names every other SSH connection it leaves open.
 
 ## Maintenance procedure files
 
