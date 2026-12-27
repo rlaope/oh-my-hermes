@@ -8,7 +8,7 @@ import { MANAGER, unread } from "./vault";
 
 const when = (at: number) => new Date(at * 1000).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
 
-export function RecentUse({ bot, botName, rows }: { bot: string; botName: string; rows: readonly SavedLogin[] }) {
+export function RecentUse({ bot, botName, rows }: { bot: string; botName: string; /** null while no list was read. */ rows: readonly SavedLogin[] | null }) {
   const s = useStore();
   const [open, setOpen] = useState(false);
   const [uses, setUses] = useState<LoginUse[] | null>(null);
@@ -31,9 +31,10 @@ export function RecentUse({ bot, botName, rows }: { bot: string; botName: string
   };
   const line = (u: LoginUse) => {
     // two logins of one site look alike here: the username as the list has it now, and only while it is for that site
-    const saved = rows.find((r) => r.id === u.login && r.origin === u.origin);
+    const saved = rows?.find((r) => r.id === u.login);
+    const which = !rows || !u.login ? "" : !saved ? t("vl.use.gone") : saved.origin === u.origin ? t("vl.use.now", { user: saved.identifier }) : t("vl.use.moved");
     const from = u.backend === "browser" ? t("vl.use.browser") : u.backend === "local" ? "" : t("vl.use.from", { name: MANAGER[u.backend] });
-    return [t(u.action === "fill" ? "vl.use.fill" : "vl.use.saved", { at: when(u.at) }), from, saved ? t("vl.use.now", { user: saved.identifier }) : ""].filter(Boolean).join(" · ");
+    return [t(u.action === "fill" ? "vl.use.fill" : "vl.use.saved", { at: when(u.at) }), from, which].filter(Boolean).join(" · ");
   };
 
   return (
@@ -61,6 +62,7 @@ export function RecentUse({ bot, botName, rows }: { bot: string; botName: string
             )}
           </div>
           <p className="st-note" data-testid="vl-use-about">{t("vl.use.about")}</p>
+          {!rows && uses?.some((u) => u.login) && <p className="st-note" data-testid="vl-use-names">{t("vl.use.names", { bot: botName })}</p>}
         </div>
       )}
     </>

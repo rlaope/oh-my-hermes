@@ -450,10 +450,14 @@ class RecentUse(Page):
             self.turn({"action": "fill", "handle": ITEM}, filled(origin=f"https://s{n}.example.com"), at=1000 + n)
         got = await self.used()
         self.assertEqual((len(got), got[0]["host"]), (ob.LOGIN_USE_ROWS, f"s{ob.LOGIN_USE_ROWS + 4}.example.com"))
-        with mock.patch.object(ob, "LOGIN_USE_SCAN", 3):
-            self.assertEqual(len(await self.used()), 3)
         with mock.patch.object(ob, "PANEL_WINDOW", 4):
             self.assertEqual(len(await self.used()), 2)
+
+    async def test_a_use_behind_many_other_vault_calls_is_found(self):
+        self.turn({"action": "fill", "handle": ITEM}, filled())
+        for _ in range(450):
+            self.turn({"action": "list"}, {"success": True, "items": []})
+        self.assertEqual(len(await self.used()), 1)
 
     async def test_the_file_is_only_read(self):
         self.turn({"action": "fill", "handle": ITEM}, filled())

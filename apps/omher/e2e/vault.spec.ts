@@ -606,7 +606,13 @@ test("recent use is read only when it is opened, each time anew, and tells two l
   await expect(lines.nth(1)).toContainText("now saved with me@example.com");
   await expect(lines.nth(2)).toContainText("from 1Password");
   await expect(lines.nth(3)).toContainText("Saved in a chat");
-  await expect(lines.nth(3)).not.toContainText("moved@example.com"); // that login is for another site by now
+  await expect(lines.nth(3)).toContainText("now saved for another site");
+  await expect(lines.nth(3)).not.toContainText("moved@example.com");
+  await expect(page.getByTestId("vl-use-names")).toHaveCount(0);
+  await mock("mock.vault", { bot, set: { rows: [ROW] } });
+  await page.getByTestId("vl-again").click();
+  await expect(lines.nth(0)).toContainText("no longer in the list");
+  await part.focus();
   await expect(page.getByTestId("vl-use-about")).toContainText("This is no proof");
   await expect(part).toBeFocused();
   await page.keyboard.press("Enter");
@@ -635,4 +641,6 @@ test("recent use: a history that cannot be read is no empty one, a late answer f
   await page.getByTestId("vl-use").click();
   await page.getByTestId("vl-use").click();
   await expect(page.getByTestId("vl-used")).toHaveCount(1); // the bot is off all the time
+  await expect(page.getByTestId("vl-used")).not.toContainText("no longer in the list"); // nobody read it
+  await expect(page.getByTestId("vl-use-names")).toContainText("the list of logins was not read");
 });

@@ -19699,8 +19699,7 @@ def secure_value(kind: str, p: dict) -> str | None:
 LOGIN_MANAGERS = ("onepassword", "bitwarden")
 LOGIN_ID = re.compile(r"vault_[A-Za-z0-9]{1,64}")
 LOGIN_LABEL_MAX = 80
-LOGIN_USE_SCAN = 400          # newest `browser_vault` rows looked at for when a login was used
-LOGIN_USE_ROWS = 20
+LOGIN_USE_ROWS = 20           # lines of recent use, which the page says
 LOGINS_TIMEOUT = 90.0         # `vault.list` may run `op` and `bw` (30 s each) and start Chrome (30 s)
 LOGIN_WRITE_TIMEOUT = 20.0
 MANAGER_UNLOCK_TIMEOUT = 45.0  # past the 30 s Hermes gives the manager's own program, so none is left running
@@ -19796,10 +19795,10 @@ def read_login_use(profile_dir: Path) -> list[dict]:
         lo = max(0, (con.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0) - PANEL_WINDOW)
         results = con.execute(
             "SELECT id, session_id, tool_call_id, content, timestamp FROM messages WHERE id > ? AND role = 'tool'"
-            " AND tool_name = 'browser_vault' ORDER BY id DESC LIMIT ?", (lo, LOGIN_USE_SCAN)).fetchall()
+            " AND tool_name = 'browser_vault' ORDER BY id DESC", (lo,)).fetchall()
         asked = con.execute(
             "SELECT id, session_id, tool_calls FROM messages WHERE id > ? AND role = 'assistant'"
-            " AND tool_calls LIKE '%browser_vault%' ORDER BY id DESC LIMIT ?", (lo, LOGIN_USE_SCAN)).fetchall()
+            " AND tool_calls LIKE '%browser_vault%' ORDER BY id DESC", (lo,)).fetchall()
     calls: dict[tuple[str, str], list[tuple[int, dict]]] = {}
     for row_id, session, raw in asked:
         try:

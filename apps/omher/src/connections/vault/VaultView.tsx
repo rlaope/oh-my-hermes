@@ -680,7 +680,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
           </div>
         </>
       )}
-      {blocked !== "vl.phone" && <RecentUse key={bot} bot={bot} botName={botName} rows={rows} />}
+      {blocked !== "vl.phone" && <RecentUse key={bot} bot={bot} botName={botName} rows={data && !data.needs_browser ? data.rows : null} />}
     </div>
   );
 }
