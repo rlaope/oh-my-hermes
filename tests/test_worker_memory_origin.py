@@ -266,13 +266,12 @@ class WorkerMemoryOriginTests(_Messenger):
         self.assert_gets("t_00000002", "owner")
 
     def test_a_turn_nobody_described_hands_nothing_on(self) -> None:
-        """No memory provider said what the chat may read, or the note is from before OMH kept that."""
-        store_session(self.hermes, "console", "cli")
-        file_card(self.home, self.hermes, "t_00000001", "console")
-        self.assert_gets("t_00000001", "nothing")
-        self.chat("console", "cli")
-        file_card(self.home, self.hermes, "t_00000002", "console")
-        self.assert_gets("t_00000002", "owner")
+        """No memory provider says what the chat may read, or the note is from before OMH kept that. The terminal's board files between two turns too."""
+        for number, (source, origin, expected) in enumerate((("slack", SLACK_CHAT, "nothing"), ("discord", discord(CHANNEL), "nothing"), ("cli", None, "owner"))):
+            with self.subTest(source=source):
+                self.chat(f"away-{number}", source, origin).shutdown()
+                file_card(self.home, self.hermes, f"t_0000000{number}", f"away-{number}")
+                self.assert_gets(f"t_0000000{number}", expected)
         (note,) = (self.home / "runtime" / "kanban_lifecycle" / "filed").rglob("t_00000002-*.json")
         note.write_text(json.dumps({"terminal": True, "platform": None, "hermes_home": json.loads(note.read_text(encoding="utf-8"))["hermes_home"]}), encoding="utf-8")
         self.assert_gets("t_00000002", "nothing")

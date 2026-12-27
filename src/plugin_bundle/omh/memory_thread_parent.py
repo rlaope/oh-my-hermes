@@ -76,14 +76,16 @@ def session_origin(hermes_home: str | Path, session_id: object, only: str = "") 
 def filing_access(omh_home: str | Path, hermes_home: str | Path, session_id: object) -> dict[str, object]:
     """What the turn that files a card may read, as its memory provider published it (`memory_session_lens`): its worker gets that, no more.
 
-    Empty for the Bot Chat and where no provider said it. A console counts only as the terminal: Hermes relabels its session `local`
-    after a turn, and the desktop's and an editor's too, so what created it tells them apart."""
-    origin, lens = session_origin(hermes_home, session_id, _NOT_THE_BOT_CHAT), read_session_lens(omh_home, str(session_id or ""))
+    Empty for the Bot Chat and where no provider said it; only the terminal, whose agent Hermes puts away after each turn while its board
+    files on, always reads as a console. No other console counts: Hermes relabels a terminal's session `local` after a turn, and the
+    desktop's and an editor's too, so what created it tells them apart."""
+    origin, lens = session_origin(hermes_home, session_id, _NOT_THE_BOT_CHAT), read_session_lens(omh_home, str(session_id or "")) or {}
     terminal = ((origin.get("created_source") or origin.get("source")) in ("cli", "tui") and origin.get("source") in ("cli", "tui", "local")
                 and origin.get("platform") in (None, "local"))
-    if not origin or lens is None or (lens_surface_class(lens) == SURFACE_OPERATOR_CONSOLE and not terminal):
+    access = lens_surface_class(lens) if lens else SURFACE_OPERATOR_CONSOLE
+    if access == SURFACE_OPERATOR_CONSOLE and not terminal:
         return {}
-    return {"surface_class": lens_surface_class(lens), "channel_scope": lens.get("channel_scope"), "hermes_home": os.path.realpath(hermes_home)}
+    return {"surface_class": access, "channel_scope": lens.get("channel_scope"), "hermes_home": os.path.realpath(hermes_home)} if origin else {}
 
 
 def auto_thread_parent_channel(hermes_home: str | Path, session_id: object) -> str | None:
