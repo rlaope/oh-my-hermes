@@ -1084,17 +1084,22 @@ class ContinuedHelperTests(unittest.TestCase):
     def test_a_continued_helper_that_was_cut_off_is_never_accepted_after_its_row_is_gone(self) -> None:
         """Hermes prunes a delivered row. Mutation: forget the stop that came meanwhile: `ui` goes out on half a report."""
         moment = time.time()
-        for mode, rotated, restarted, late in (("background", "", False, 120), ("background", "after", False, 120), ("sync", "", False, 120),
-                                               ("background", "", True, 120), ("background", "", False, 130.5), ("background", "", True, 130.5)):
-            with self.subTest(mode=mode, rotated=rotated, restarted=restarted, late=late), homes() as home:
+        for mode, rotated, restarted, late, last in (
+            ("background", "", False, 120, "child-a"), ("background", "after", False, 120, "child-a"), ("sync", "", False, 120, "child-a"),
+            ("background", "", True, 120, "child-a"), ("background", "", False, 130.5, "child-a"), ("background", "", True, 130.5, "child-a"),
+            ("background", "", False, 120, "child-b"), ("background", "", True, 120, "child-b"), ("sync", "", False, 130.5, "child-b"),
+        ):
+            with self.subTest(mode=mode, rotated=rotated, restarted=restarted, late=late, last=last), homes() as home:
                 with patch_modules(hermes_process(1000)):
                     parent = self._continued(home, mode, moment, rotated)
-                    first = lambda: stop(home, "child-a", parent=parent, duration_ms=90_000, now=moment + late)  # reported late
-                    if late < 130:
-                        first()
-                    stop(home, "child-a", "interrupted", parent=parent, duration_ms=30_000, now=moment + 130)
-                    if late > 130:
-                        first()
+                    if last == "child-b":  # Hermes compacted the helper itself, so its stop names the new session
+                        home.session("child-a", "m1", parent=parent)
+                        home.rotate("child-a", last, at=moment + 110)
+                    for at in sorted((late, 130)):  # the first run's stop is reported late
+                        if at == late:
+                            stop(home, "child-a", parent=parent, duration_ms=90_000, now=moment + at)
+                        else:
+                            stop(home, last, "interrupted", parent=parent, duration_ms=30_000, now=moment + at)
                     self.assertEqual(self._settle(parent, moment + 131)["reason"], "child_running")
                     home.execute("DELETE FROM async_delegations")
                     if not restarted:

@@ -293,6 +293,21 @@ class ReviewEndTests(_Card):
                           ("deleg-9", PARENT, "completed"))
         self.assertIndependent()
 
+    def test_a_review_continued_after_a_compaction_is_not_clean_while_it_runs(self) -> None:
+        """Mutation: take each parent session's children alone: the end of the first run speaks for the second."""
+        later = "20261020_160000_later"
+        self.child("review", GPT, goal=REVIEW)
+        self.assertIndependent()
+        self.home.rotate(PARENT, later, at=time.time())
+        self.home.usage(later, OPUS, last_seen=2.0)
+        moment = time.time() + 1  # `child` starts the first run a moment ahead
+        start(self.home, "review", "sa-review", REVIEW, parent=later, turn="turn-9", now=moment)
+        dispatched(self.home, ["sa-review"], delegation_id="deleg-9", session=later, turn="turn-9", now=moment)
+        self.assertNotIndependent()
+        self.home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state) VALUES (?, ?, ?)",
+                          ("deleg-9", later, "completed"))
+        self.assertIndependent()
+
 
 class HookEntryTests(unittest.TestCase):
     def test_the_registered_hooks_write_the_ledger(self) -> None:
