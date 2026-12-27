@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **A pasted run of spaces or dots no longer holds up an answer.** OMH reads each message
+  for a fitting skill before the model sees it. Tens of thousands of spaces, commas, dots
+  or line breaks in a row, as in a pasted table or log, took it many seconds, and the
+  gateway stood still meanwhile. Now it takes a fraction of a second.
 - **omher shows every connection on one page.** Settings › Connections lists the
   messengers, apps, model providers, GitHub and GitLab accounts, password managers and
   plugin keys your bots use, with what needs you first. It only reads: it starts no bot
