@@ -1,5 +1,5 @@
 // Says, wherever the person is by then, what came of a login change whose view they had left.
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { heldBack } from "../../state/leave";
@@ -51,9 +51,25 @@ function Notice({ x }: { x: Late }) {
 export function LateNotice() {
   const { items } = useLate();
   const settings = useStore().ui.view === "settings";
+  const box = useRef<HTMLDivElement>(null);
+  const low = settings && items.length > 0;
+  // its height at the bottom of Settings, for what makes room for it: the page and the undo toasts (vault.css)
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!low || !el) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty("--late-h", `${el.offsetHeight + 8}px`);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--late-h");
+    };
+  }, [low]);
   if (!items.length) return null;
   return createPortal(
-    <div className={settings ? "ss-toasts" : "ss-toasts vl-lates"}>
+    <div ref={box} className={settings ? "ss-toasts vl-lates low" : "ss-toasts vl-lates"}>
       {items.map((x) => (
         <Notice key={x.n} x={x} />
       ))}
