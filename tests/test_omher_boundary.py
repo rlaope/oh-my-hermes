@@ -10965,7 +10965,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
                     "A saved key is never shown, not even in part", "omher tries no key with a provider, but Hermes itself asks",
                     "as a warning when it is not the provider's own or cannot be told",
                     "the bridge reads the settings again and refuses when they differ",
-                    "no key is saved and the page names the place", "A key is said to be replaced only when no other one for the provider stays",
+                    "no key is saved, and the page names the place and Hermes' own command", "A key is said to be replaced only when no other one for the provider stays",
                     "never that nothing changed", "one with a terminal can read the key, which the page says too"):
             self.assertIn(pin, doc)
         tree = ast.parse(BRIDGE.read_text(encoding="utf-8"))

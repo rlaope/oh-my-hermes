@@ -2,6 +2,7 @@
 // the page says about where it goes, and the words for a failure.
 import type { KeyProvider } from "../../lib/protocol";
 import { t, type Key } from "../../i18n";
+import { authCommand } from "../../settings/providers/authHost";
 
 /** The bridge refuses anything else: Hermes would change it without a word. */
 export const keyFits = (key: string): boolean => /^(?!.*\$\{)[!-~]{1,4096}$/.test(key);
@@ -23,6 +24,9 @@ export const goesText = (r: KeyProvider, bot: string): string =>
     r.also.length ? t("kv.to.also", { site: r.also.map(siteText).join(", ") }) : "",
     r.unclear ? t("kv.to.unclear", { place: r.unclear, bot }) : "",
   ].filter(Boolean).join("\n"); // one statement to a line
+/** How a key can still be set when omher saves none: Hermes' own command. A key that is there would stay in use. `bot`: its id. */
+export const wayText = (r: KeyProvider, bot: string): string =>
+  r.unclear ? [t("kv.unclear.way", { cmd: authCommand(r.id, bot) }), hasKey(r) ? t("kv.unclear.first") : ""].filter(Boolean).join("\n") : "";
 /** Nothing about it needs a warning. */
 export const plainWay = (r: KeyProvider): boolean => r.address === "default" && !r.also.length && !r.unclear;
 

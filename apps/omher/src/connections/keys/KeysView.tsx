@@ -11,7 +11,7 @@ import { holdLeave } from "../../state/leave";
 import { rereadModels } from "../useConnections";
 import { late } from "../vault/late";
 import { FormEnd, off, SecretField } from "../vault/VaultView";
-import { goesText, hasKey, keyFailed, keyFits, plainWay, seenOf, staysText } from "./keys";
+import { goesText, hasKey, keyFailed, keyFits, plainWay, seenOf, staysText, wayText } from "./keys";
 import "../../settings/accounts/accounts.css";
 import "../vault/vault.css";
 
@@ -198,6 +198,7 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
               <span className={plainWay(r) ? "vl-kept" : "vl-warn"} data-testid="kv-where">
                 {goesText(r, botName)}
               </span>
+              {r.unclear && <span className="vl-kept" data-testid="kv-way">{wayText(r, bot)}</span>}
               {staysText(r, botName) ? (
                 <span className="vl-warn" data-testid="kv-stays">{staysText(r, botName)}</span>
               ) : (
