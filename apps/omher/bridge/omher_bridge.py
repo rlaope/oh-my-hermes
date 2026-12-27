@@ -14946,17 +14946,87 @@ def _agent_search_dirs(home: Path | None = None, environ: dict | None = None) ->
     return deduped
 
 
-def _discover_agent_bin(program: str, search_dirs: list[Path] | None = None) -> Path | None:
-    """Finds an executable file named `program` in `search_dirs` without invoking a shell."""
-    if not re.match(r"^[a-z0-9][a-z0-9_-]{0,31}$", program):
+_WIN_AGENT_EXTS: tuple[str, ...] = (".exe", ".cmd", ".bat")
+_WIN_CMD_META: frozenset[str] = frozenset("&|<>^()@")
+_WIN_CMD_UNQUOTED_DELIMS: frozenset[str] = frozenset(";,=")
+_WIN_CMD_FORBIDDEN: frozenset[str] = frozenset('%"!')
+
+
+def _windows_cmd(environ: dict[str, str] | None = None) -> str:
+    """Windows' own cmd.exe by absolute path (SystemRoot\\System32), never bare `cmd.exe` or an untrusted COMSPEC."""
+    env = os.environ if environ is None else environ
+    root = "C:\\Windows"
+    for key in ("SystemRoot", "SYSTEMROOT", "windir", "WINDIR"):
+        cand = (env.get(key) or "").strip()
+        drive, rest = ntpath.splitdrive(cand)
+        if (
+            len(drive) == 2
+            and drive[0].isascii()
+            and drive[0].isalpha()
+            and drive[1] == ":"
+            and rest.startswith(("\\", "/"))
+        ):
+            root = cand
+            break
+    return ntpath.join(root, "System32", "cmd.exe")
+
+
+def _windows_cmd_path_arg(path: str) -> str | None:
+    """Formats a Windows `.cmd`/`.bat` path for `cmd.exe /d /c` matching Rust `sessions::cmd_path_arg`, or returns None
+    if cmd.exe could split or expand it. Without spaces, `subprocess.list2cmdline` leaves the path unquoted so cmd
+    metacharacters and delimiters get a `^` escape. With spaces, `list2cmdline` quotes the path and cmd keeps those
+    quotes only when none of `&|<>^()@` appears inside; that combination, `%`, `!`, quotes, and control chars are refused."""
+    if not path:
         return None
+    if any(ord(c) < 0x20 or c in _WIN_CMD_FORBIDDEN for c in path):
+        return None
+    if " " in path:
+        if any(c in _WIN_CMD_META for c in path):
+            return None
+        return path
+    escape = _WIN_CMD_META | _WIN_CMD_UNQUOTED_DELIMS
+    return "".join(f"^{c}" if c in escape else c for c in path)
+
+
+def _agent_probe_argv(
+    bin_path: Path,
+    *,
+    windows: bool | None = None,
+    environ: dict[str, str] | None = None,
+) -> list[str] | None:
+    """Builds the allow-listed `--version` argv for `bin_path` (wrapping `.cmd`/`.bat` in `cmd.exe /d /c` on Windows),
+    or returns None if a Windows batch shim path cannot be passed safely to `cmd.exe`."""
+    is_windows = (os.name == "nt") if windows is None else windows
+    raw = str(bin_path)
+    if is_windows and ntpath.splitext(raw)[1].lower() in (".cmd", ".bat"):
+        safe_path = _windows_cmd_path_arg(raw)
+        if safe_path is None:
+            return None
+        return [_windows_cmd(environ), "/d", "/c", safe_path, "--version"]
+    return [raw, "--version"]
+
+
+def _discover_agent_bin(
+    program: str,
+    search_dirs: list[Path] | None = None,
+    *,
+    windows: bool | None = None,
+) -> Path | None:
+    """Finds an executable file named `program` in `search_dirs` without invoking a shell.
+    On Windows searches `.exe`, `.cmd`, `.bat` in order (matching Rust `sessions::file_names`),
+    never `.ps1` or an extensionless npm shell shim."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", program):
+        return None
+    is_windows = (os.name == "nt") if windows is None else windows
+    names = tuple(f"{program}{ext}" for ext in _WIN_AGENT_EXTS) if is_windows else (program,)
     for folder in (search_dirs if search_dirs is not None else _agent_search_dirs()):
-        cand = folder / program
-        try:
-            if cand.is_file() and os.access(cand, os.X_OK):
-                return cand
-        except OSError:
-            continue
+        for name in names:
+            cand = folder / name
+            try:
+                if cand.is_file() and (is_windows or os.access(cand, os.X_OK)):
+                    return cand
+            except OSError:
+                continue
     return None
 
 
@@ -14966,12 +15036,18 @@ def _probe_agent_version(
     *,
     timeout_s: float = AGENT_PROBE_TIMEOUT_S,
     max_bytes: int = AGENT_PROBE_MAX_BYTES,
+    windows: bool | None = None,
 ) -> tuple[str, str]:
     """Runs allow-listed `[bin_path, '--version']` with shell=False, DEVNULL stdin/stderr, strict timeout, and streaming
     bounded stdout capture. Returns `(status, version_or_error)` where status is `'installed'` or `'error'`."""
     if agent_id not in _AGENT_SPEC_BY_ID:
         raise BridgeError("bad_request", f"unknown agent {agent_id}")
-    argv = [str(bin_path), "--version"]
+    argv = _agent_probe_argv(bin_path, windows=windows)
+    if argv is None:
+        return "error", "cannot probe batch shim through cmd.exe: unsafe path characters"
+    popen_kw: dict[str, Any] = {}
+    if os.name == "nt":
+        popen_kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
     try:
         proc = subprocess.Popen(
             argv,
@@ -14979,6 +15055,7 @@ def _probe_agent_version(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            **popen_kw,
         )
     except OSError as exc:
         return "error", _one_line(str(exc), 120)
