@@ -143,7 +143,7 @@ def _declined(
 
     `result_schema_valid` is set because only the dispatcher's own observation
     that the sidecar validated -- never the raw claim alone -- may promote a
-    unit to `declined`; see `_unit_result_declined`.
+    unit to `declined`; see `gave_up`.
     """
     entry: dict[str, object] = {
         "unit_id": unit_id,
@@ -279,12 +279,30 @@ class JournalProjectionTests(unittest.TestCase):
         self.assertEqual(row["terminal_state"], TERMINAL_FAILED)
         self.assertEqual(row["decline_reason"], "")
 
-    def test_a_succeeded_exit_outranks_a_stray_declined_self_report(self) -> None:
-        entry = _succeeded("core")
-        entry["result_schema_valid"] = True
-        entry["unit_result"] = {"unit_id": "core", "process_status": "process_declined", "decline_reason": "x"}
-        row = _rows(build_fanout_run_journal(_summary(entry)))["core"]
-        self.assertEqual(row["terminal_state"], TERMINAL_SUCCEEDED)
+    def test_a_validated_declined_self_report_outranks_a_succeeded_exit(self) -> None:
+        # A report can lower an outcome, never raise it, and one that did not validate changes nothing.
+        for valid, state in ((True, TERMINAL_DECLINED), (False, TERMINAL_SUCCEEDED)):
+            with self.subTest(result_schema_valid=valid):
+                entry = _succeeded("core")
+                entry["result_schema_valid"] = valid
+                entry["unit_result"] = {"unit_id": "core", "process_status": "process_declined", "decline_reason": "x"}
+                row = _rows(build_fanout_run_journal(_summary(entry)))["core"]
+                self.assertEqual(row["terminal_state"], state)
+
+    def test_an_unknown_outcome_is_not_replay_safe(self) -> None:
+        unknown = {"unit_id": "core", "run_ref": "run-core", "owner": "codex", "status": "cancelled_outcome_unknown"}
+        journal = build_fanout_run_journal(_summary(unknown))
+        # Up to 7.0.0 the row said that no process had started.
+        released = {**_rows(journal)["core"], "replay_safe": True, "replay_verdict": "replay_safe", "side_effect": "no_spawn_observed"}
+        for name, row in (("new row", _rows(journal)["core"]), ("row of 7.0.0", released)):
+            with self.subTest(name):
+                decision = plan_fanout_resume({**journal, "units": [row]}, order=["core"], depends_on={})["decisions"][0]
+                self.assertEqual(decision["action"], RESUME_HOLD_REPLAY_UNSAFE)
+                self.assertNotIn("no_spawn_observed", decision["reason"])
+                held = {**unknown, "status": "not_selected", "resume": decision}
+                again = _rows(build_fanout_run_journal(_summary(held)))["core"]
+                self.assertEqual((again["status"], again["replay_safe"], again["side_effect"]),
+                                 ("cancelled_outcome_unknown", False, "unmeasured"))
 
 
 class JournalRoundTripTests(unittest.TestCase):
@@ -641,7 +659,8 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
             units = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(units["core"]["resume"]["action"], RESUME_RERUN_FAILED)
             self.assertEqual(units["core"]["status"], "worktree_failed")
-            self.assertIn("remove it", units["core"]["reason"])
+            self.assertIn("look at it before you run this unit again", units["core"]["reason"])
+            self.assertNotIn("remove", units["core"]["reason"])
 
     def test_once_the_leftover_worktree_is_cleared_the_resume_re_runs_and_un_skips(self) -> None:
         with TemporaryDirectory() as tmp:

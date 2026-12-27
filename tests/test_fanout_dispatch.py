@@ -44,6 +44,7 @@ from omh.coding.fanout_journal import (  # noqa: E402
     build_fanout_run_journal,
     plan_fanout_resume,
 )
+from omh.coding import fanout_dispatch, fanout_journal  # noqa: E402
 from omh.coding.fanout_dispatch import (  # noqa: E402
     FANOUT_DEPTH_ENV_VAR,
     _integrated_checkout_contains_producer_heads,
@@ -59,14 +60,14 @@ from omh.coding.fanout_dispatch import (  # noqa: E402
     verify_goal_matches_contract,
 )
 from omh.coding.verification_execution import VerificationExecutionGate  # noqa: E402
-from omh.commands.coding import _fanout_dispatch_exit_code  # noqa: E402
+from omh.commands.coding import FANOUT_DISPATCH_BUSY_EXIT_CODE, _fanout_dispatch_exit_code  # noqa: E402
 from omh.coding.parallelism_policy import (  # noqa: E402
     FANOUT_MAX_DEPTH_DEFAULT,
     FANOUT_RUN_SPAWN_CEILING_DEFAULT,
 )
 from omh.coding.executor_progress import read_progress_binding  # noqa: E402
-from omh.runtime.artifacts import append_journal_observation, create_run, show_run  # noqa: E402
-from omh.system.local_store import atomic_write_json, utc_now  # noqa: E402
+from omh.runtime.artifacts import append_journal_observation, create_run, show_run, validate_runtime  # noqa: E402
+from omh.system.local_store import atomic_write_json, file_lock, utc_now  # noqa: E402
 from omh.system.paths import OmhPaths  # noqa: E402
 
 _GOAL = "split the sample feature across agents"
@@ -1080,7 +1081,7 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             dispatch_fanout(
                 paths,
                 contract,
-                runner=_agent_runner(),
+                runner=_completed_runner(contract, sha),
                 goal_attempt_id="attempt-1",
                 **common,
             )
@@ -5938,6 +5939,289 @@ class FanoutDispatchUnitProgressTests(unittest.TestCase):
         # The evidence rides along, so no reader has to re-derive it.
         self.assertEqual(entry["progress"]["schema_version"], "omh_unit_progress/v1")
         self.assertFalse(entry["progress"]["result_record_present"])
+
+
+class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
+    """The stored row of a unit's newest attempt is its only verdict, and only another attempt replaces it.
+
+    `b` builds on `a`. The owner CLI is played by `act(unit_id, worktree)`: it
+    returns an exit code and what its report says, or None for no report.
+    """
+
+    _PASS = f"{verification_python()} -c pass"
+    _FAIL = f"{verification_python()} -c 'raise SystemExit(1)'"
+    _DECLINED = {"process_status": "process_declined", "decline_reason": "infeasible_as_specified"}
+    _FAILED = {"process_status": "process_failed"}
+
+    def setUp(self) -> None:
+        super().setUp()
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.paths = OmhPaths(omh_home=self.root / ".omh", hermes_home=self.root / ".hermes")
+        self.repo, self.sha = _make_repo(self.root)
+        self.spawned: list[str] = []
+        self.on_check = None
+        self._prepare()
+
+    def _prepare(self, check: str = _PASS, *, depends: bool = True, **extra: object) -> None:
+        units = [
+            {"unit_id": "a", "title": "A", "owner": "codex", "file_scope": ["a/"], "verification_commands": [check], **extra},
+            {"unit_id": "b", "title": "B", "owner": "codex", "file_scope": ["b/"], "verification_commands": [self._PASS],
+             **({"depends_on": ["a"]} if depends else {})},
+        ]
+        self.contract = write_fanout_contract(self.paths, build_fanout_contract(_GOAL, units))
+
+    def _works(self, unit_id: str, worktree: Path) -> tuple[int, dict[str, object] | None]:
+        (worktree / unit_id).mkdir(exist_ok=True)
+        (worktree / unit_id / f"{len(self.spawned)}.txt").write_text("done\n", encoding="utf-8")
+        _git(worktree, "add", "-A")
+        _git(worktree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", unit_id)
+        return 0, {}
+
+    def _leaves_work(self, unit_id: str, worktree: Path) -> tuple[int, dict[str, object] | None]:
+        (worktree / "half.txt").write_text("half done\n", encoding="utf-8")
+        return 1, None
+
+    def _dispatch(self, act=None, **kwargs) -> dict[str, object]:
+        def runner(argv, **options):
+            if argv[0] != "codex":
+                if argv[0] != "git" and self.on_check is not None:
+                    self.on_check()
+                return subprocess.run(argv, **options)
+            worktree = Path(options["cwd"])
+            unit_id = worktree.name.rsplit("-fanout-", 1)[1]
+            self.spawned.append(unit_id)
+            code, report = (act or self._works)(unit_id, worktree)
+            if report is not None:
+                head = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], cwd=worktree, capture_output=True, text=True, check=True).stdout.strip()
+                payload = _unit_result_payload(self.contract, kwargs.get("base_sha", self.sha), unit_id, head_sha=head, **report)
+                _prompted_sidecar(argv).write_text(json.dumps(payload), encoding="utf-8")
+            return _FakeCompleted(code, "done")
+
+        options = {"base_sha": self.sha, "readiness": _ready, "run_verification": True, "max_retries": 0, **kwargs}
+        return dispatch_fanout(
+            self.paths, self.contract, goal_text=_GOAL, repo_root=self.repo, runner=runner, **options)
+
+    def _dies_before_the_summary(self, **kwargs) -> None:
+        """The dispatcher ends when everything but the summary is written."""
+        with mock.patch.object(fanout_dispatch, "atomic_write_json", side_effect=OSError("killed")):
+            with self.assertRaises(OSError):
+                self._dispatch(only_units=["a"], **kwargs)
+        self.assertFalse(self._summary_path().exists())
+        self.spawned.clear()
+
+    def _summary_path(self) -> Path:
+        return fanout_dispatch_summary_path(self.paths, str(self.contract["fanout_id"]))
+
+    def _stored(self) -> dict[str, object]:
+        return json.loads(self._summary_path().read_text(encoding="utf-8"))
+
+    def _run_journal(self) -> dict[str, object]:
+        return json.loads(self._summary_path().with_name("run_journal.json").read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _row(summary, unit_id: str = "a") -> dict[str, object]:
+        return next(row for row in summary["units"] if row["unit_id"] == unit_id)
+
+    def _assert_a_holds_b(self, summary) -> None:
+        self.assertEqual(self.spawned, [])
+        self.assertNotIn(self._row(summary)["status"], ("completed", "already_completed"))
+        self.assertEqual(self._row(summary, "b")["status"], "blocked_by_dependency")
+        self.assertEqual(self._stored()["integration_ready_units"], [])
+        self.assertNotIn("remove", str(self._row(summary).get("reason")))
+
+    def test_a_verdict_lost_with_the_dispatcher_does_not_release_the_dependent(self) -> None:
+        def cut_off() -> None:
+            raise KeyboardInterrupt
+
+        for name, check, on_check in (("failed", self._FAIL, None), ("cut off", self._PASS, cut_off)):
+            with self.subTest(check=name):
+                self.setUp()
+                self._prepare(check)
+                self.on_check = on_check
+                self._dies_before_the_summary()
+                self.on_check = None
+                self._assert_a_holds_b(self._dispatch())
+
+    def test_a_finished_unit_survives_the_loss_of_its_summary(self) -> None:
+        for verified in (True, False):
+            with self.subTest(run_verification=verified):
+                self.setUp()
+                self._dies_before_the_summary(run_verification=verified)
+                summary = self._dispatch(run_verification=verified)
+                self.assertEqual(self._row(summary)["status"], "already_completed")
+                self.assertEqual(self.spawned, ["b"])
+                self.assertEqual(_fanout_dispatch_exit_code(summary), 0)
+
+    def test_a_spent_repair_budget_stays_spent_without_its_summary(self) -> None:
+        self._prepare(self._FAIL, max_repair_attempts=1)
+        self._dies_before_the_summary()
+        for verified in (True, False):
+            with self.subTest(run_verification=verified):
+                summary = self._dispatch(run_verification=verified)
+                self.assertEqual(self.spawned, [])
+                self.assertEqual(self._row(summary)["unit_state_reason"], "repair_budget_exhausted")
+                self.assertEqual(self._row(summary, "b")["status"], "blocked_by_dependency")
+                self.assertEqual(_fanout_dispatch_exit_code(summary), 1)
+
+    def test_a_unit_that_says_it_failed_or_declined_is_not_ready(self) -> None:
+        for report, terminal in ((self._DECLINED, "declined"), (self._FAILED, "failed")):
+            with self.subTest(report=report["process_status"]):
+                self.setUp()
+                summary = self._dispatch(lambda unit_id, worktree: (0, report))
+                row = self._row(summary)
+                self.assertEqual((row["status"], row["unit_state"], row["unit_state_reason"]),
+                                 ("failed", "failed", report["process_status"]))
+                self.assertEqual(self.spawned, ["a"])
+                self.assertEqual(self._row(summary, "b")["status"], "blocked_by_dependency")
+                self.assertEqual(summary["integration_ready_units"], [])
+                self.assertEqual(self._row(self._run_journal())["terminal_state"], terminal)
+
+    def test_a_declined_unit_stored_as_verified_by_an_older_version_is_not_ready(self) -> None:
+        for report in (self._DECLINED, self._FAILED):
+            for resumed in (False, True):
+                with self.subTest(report=report["process_status"], resumed=resumed):
+                    self.setUp()
+                    # Up to 7.0.0 nobody asked what the report said: exit 0 and a passing check were a success.
+                    with mock.patch.object(fanout_dispatch, "gave_up", return_value="", create=True), \
+                            mock.patch.object(fanout_journal, "gave_up", return_value="", create=True):
+                        self._dispatch(lambda unit_id, worktree: (0, report), only_units=["a"])
+                    old = self._run_journal()
+                    self.assertEqual((self._row(self._stored())["unit_state"], self._row(old)["terminal_state"]),
+                                     ("verified", "succeeded"))
+                    self.spawned.clear()
+
+                    summary = self._dispatch(**({"resume_journal": old} if resumed else {"only_units": ["b"]}))
+
+                    self.assertEqual(self.spawned, [])
+                    self.assertEqual(self._stored()["integration_ready_units"], [])
+                    row = self._row(self._stored())
+                    self.assertEqual((row["unit_state"], row["unit_verification_observed"]), ("failed", False))
+                    self.assertNotEqual(self._row(self._run_journal())["terminal_state"], "succeeded")
+                    if resumed:
+                        self.assertEqual(_fanout_dispatch_exit_code(summary), 1)
+
+    def test_a_pass_counts_only_for_the_contract_and_the_commit_it_was_made_for(self) -> None:
+        for changed in ("check", "base commit"):
+            with self.subTest(changed=changed):
+                self.setUp()
+                self._prepare(depends=False)
+                self.assertEqual(self._dispatch(only_units=["a"])["integration_ready_units"], ["a"])
+                base = self.sha
+                if changed == "check":
+                    self._prepare(self._FAIL, depends=False)
+                else:
+                    base = self._new_base()
+
+                summary = self._dispatch(base_sha=base)
+
+                self.assertEqual(self.spawned, ["a", "b"])
+                self.assertEqual(summary["integration_ready_units"], [])
+                self.assertEqual(self._stored()["integration_ready_units"], [])
+                self.assertEqual(self._row(self._stored())["unit_state"], "unverified")
+
+    def _new_base(self) -> str:
+        _git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "next")
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_a_partial_dispatch_keeps_the_failure_of_the_other_unit(self) -> None:
+        self._prepare(depends=False)
+        self._dispatch(self._leaves_work, only_units=["a"])
+        before = self._row(self._run_journal())
+        self.assertEqual((before["terminal_state"], before["side_effect"]), ("failed", "worktree_changes"))
+
+        self._dispatch(only_units=["b"])
+
+        self.assertEqual(self._row(self._run_journal()), before)
+
+    def test_the_same_command_twice_keeps_the_first_attempt(self) -> None:
+        self._dispatch(self._leaves_work)
+        first = self._row(self._stored())
+        self.spawned.clear()
+
+        summary = self._dispatch()
+
+        self.assertEqual(self._row(self._stored()), first)
+        self.assertEqual(self._row(summary)["status"], "worktree_failed")
+        self._assert_a_holds_b(summary)
+        self.assertEqual(summary["recovery_available_units"], ["a"])
+
+    def test_only_an_attempt_replaces_the_row_of_an_attempt(self) -> None:
+        ran = {"unit_id": "a", "status": "failed", "exit_code": 1}
+        for entry, replaces in (
+            ({"status": "completed", "exit_code": 0}, True),
+            ({"status": "cancelled_outcome_unknown"}, True),
+            ({"status": "dispatcher_failed", "worktree_path": "w"}, True),
+            ({"status": "failed", "reason_code": "executor_history_rewritten", "worktree_path": "w"}, True),
+            ({"status": "not_started_capacity_blocked", "worktree_created": True}, True),
+            ({"status": "not_started_capacity_blocked", "worktree_created": False}, False),
+            ({"status": "dispatcher_failed"}, False),
+            ({"status": "executor_not_ready"}, False),
+            ({"status": "worktree_failed", "worktree_path": "w"}, False),
+            ({"status": "not_selected"}, False),
+            ({"status": "repair_in_flight"}, False),
+        ):
+            with self.subTest(entry=entry):
+                entry = {"unit_id": "a", **entry}
+                self.assertEqual(fanout_dispatch._merged_rows({"a": ran}, [entry]), [entry if replaces else ran])
+                self.assertEqual(fanout_dispatch._merged_rows({}, [entry]), [entry])
+
+    def test_an_attempt_the_dispatcher_broke_off_is_the_newest_one(self) -> None:
+        self._dispatch(self._leaves_work, only_units=["a"])
+        _git(self.repo, "worktree", "remove", "--force", str(self.root / "repo-fanout-a"))
+        _git(self.repo, "branch", "-D", str(self._row(self.contract)["branch_suggestion"]))
+
+        def breaks(unit_id: str, worktree: Path):
+            self._leaves_work(unit_id, worktree)
+            raise RuntimeError("observer")
+
+        with self.assertRaisesRegex(RuntimeError, "observer"):
+            self._dispatch(breaks, only_units=["a"])
+
+        self.assertEqual(self._row(self._stored())["status"], "dispatcher_failed")
+        self.assertFalse(self._row(self._run_journal())["replay_safe"])
+
+    def test_the_printed_ready_list_is_the_stored_one(self) -> None:
+        self._prepare(depends=False)
+        self._dispatch(only_units=["a"])
+        summary = self._dispatch(only_units=["b"])
+        self.assertEqual(self._stored()["integration_ready_units"], ["a", "b"])
+        self.assertEqual(summary["integration_ready_units"], ["a", "b"])
+        self.assertEqual([row["integration_ready"] for row in summary["units"]], [True, True])
+
+    def test_a_second_dispatch_leaves_a_running_unit_alone(self) -> None:
+        second: dict[str, object] = {}
+
+        def works(unit_id: str, worktree: Path):
+            if unit_id == "a":
+                second.update(self._dispatch())
+            return self._works(unit_id, worktree)
+
+        first = self._dispatch(works)
+
+        self.assertEqual(self.spawned, ["a", "b"])
+        self.assertEqual(self._row(second)["status"], "repair_in_flight")
+        self.assertIn("another dispatch is running this unit", self._row(second)["reason"])
+        self.assertNotIn("remove", self._row(second)["reason"])
+        self.assertEqual(_fanout_dispatch_exit_code(second), FANOUT_DISPATCH_BUSY_EXIT_CODE)
+        self.assertEqual([row["status"] for row in first["units"]], ["completed", "completed"])
+
+    def test_a_lock_held_where_the_released_version_holds_it_keeps_a_dispatch_off(self) -> None:
+        self._prepare(max_repair_attempts=1)
+        run_ref = str(self._row(self.contract)["run_ref"])
+        with file_lock(self.paths.runtime_runs_dir / run_ref / "repair_loop", private=True):
+            summary = self._dispatch()
+        self.assertEqual(self.spawned, [])
+        self.assertEqual(self._row(summary)["status"], "repair_in_flight")
+
+    def test_a_refused_start_leaves_a_valid_runtime(self) -> None:
+        summary = self._dispatch(readiness=lambda paths, profile, **kwargs: {"status": "missing", "profile": profile})
+        self.assertEqual(self._row(summary)["status"], "executor_not_ready")
+        self.assertEqual([path.name for path in self.paths.runtime_runs_dir.glob("*") if path.is_dir()], [])
+        self.assertTrue(validate_runtime(self.paths)["ok"])
 
 
 if __name__ == "__main__":

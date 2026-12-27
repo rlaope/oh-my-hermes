@@ -3201,9 +3201,9 @@ def _fanout_dispatch_exit_code(summary: dict) -> int:
 
 
 # `unit_state_reason` values that mean the dispatcher observed a declared check
-# fail. `verification_not_observed` is absent on purpose: nothing ran and failed.
+# fail, or the unit said it did not do the task. `verification_not_observed` is absent on purpose: nothing ran and failed.
 _VERIFICATION_FAILURE_REASONS = frozenset(
-    {"verification_failed", "repair_budget_exhausted", "repair_worktree_missing"}
+    {"verification_failed", "repair_budget_exhausted", "repair_worktree_missing", "process_failed", "process_declined"}
 )
 
 

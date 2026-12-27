@@ -211,9 +211,10 @@ def _ready(paths: OmhPaths, profile: str, **kwargs: object) -> dict[str, object]
 class _Executor:
     """A fake codex that writes the B marker, commits, and returns a valid sidecar."""
 
-    def __init__(self, contract: dict[str, object], base: str) -> None:
+    def __init__(self, contract: dict[str, object], base: str, report: dict[str, object] | None = None) -> None:
         self.contract = contract
         self.base = base
+        self.report = report or {}
         self.checks: list[list[str]] = []
 
     def __call__(self, argv, **kwargs):
@@ -239,6 +240,7 @@ class _Executor:
                 "changed_paths": ["NOTES.md"],
                 "checks": [],
                 "findings": [],
+                **self.report,
             }
             match = re.search(r"JSON sidecar to exactly (.+)\.", " ".join(argv))
             assert match is not None
@@ -254,7 +256,8 @@ class _Executor:
 
 
 class UnitVerdictTests(unittest.TestCase):
-    def _dispatch(self, commands: list[str] | None, *, run_verification: bool, frozen: list[str] | None = None):
+    def _dispatch(self, commands: list[str] | None, *, run_verification: bool, frozen: list[str] | None = None,
+                  report: dict[str, object] | None = None):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -265,7 +268,7 @@ class UnitVerdictTests(unittest.TestCase):
             # A contract recorded before the freeze-time refusal existed.
             contract["units"][0]["verification_commands"] = frozen
         contract = write_fanout_contract(paths, contract)
-        runner = _Executor(contract, sha)
+        runner = _Executor(contract, sha, report)
         summary = dispatch_fanout(
             paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
             runner=runner, readiness=_ready, run_verification=run_verification,
@@ -312,6 +315,19 @@ class UnitVerdictTests(unittest.TestCase):
         self.assertEqual(unit["unit_state"], UNIT_STATE_FAILED)
         self.assertEqual(unit["unit_state_reason"], "verification_failed")
         self.assertEqual(_fanout_dispatch_exit_code(summary), 1)
+
+    def test_a_unit_that_says_it_failed_or_declined_makes_the_command_fail(self) -> None:
+        for report in (
+            {"process_status": "process_failed"},
+            {"process_status": "process_declined", "decline_reason": "infeasible_as_specified"},
+        ):
+            with self.subTest(report=report):
+                summary, unit, runner = self._dispatch([_PASSING], run_verification=True, report=report)
+
+                self.assertEqual(_fanout_dispatch_exit_code(summary), 1)
+                self.assertEqual((unit["exit_code"], unit["unit_state"]), (0, UNIT_STATE_FAILED))
+                self.assertEqual(unit["unit_state_reason"], report["process_status"])
+                self.assertEqual(runner.checks, [])
 
     def test_a_previously_frozen_shell_check_is_refused_unrun_not_misreported(self) -> None:
         # An old contract still carries the reporter's line. Running it would

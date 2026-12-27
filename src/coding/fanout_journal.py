@@ -52,7 +52,7 @@ an unreadable prior run as "nothing happened" and re-dispatch everything.
 A plan decides eligibility, not outcome, and it deliberately does not reach
 into the repository: a unit whose earlier attempt left its worktree in place
 is still selected here, and still meets the dispatcher's existing
-`worktree_path_already_exists` refusal, which already names its own remedy.
+`worktree_path_already_exists` refusal, which sends the person to the work in it.
 Nothing in this module removes a worktree -- deleting an operator's directory
 is a much larger claim than deciding what is eligible to run.
 """
@@ -528,6 +528,8 @@ def _unit_resume_decision(
             action = "hold_input_stale"
         return _decision(unit_id, prior_state=prior_state, action=action,
             reason="parent decision " + state + "; original workspace must remain unchanged", row=row)
+    if row.get("status") == "cancelled_outcome_unknown":  # Up to 7.0.0 it was stored as safe.
+        row = {**row, **replay_safety(None)}
     if not bool(row.get("replay_safe")):
         return _decision(
             unit_id,
@@ -653,9 +655,9 @@ def _carried_forward(entry: Mapping[str, Any]) -> dict[str, Any] | None:
 def _terminal_state(entry: Mapping[str, Any]) -> str:
     if entry.get("status") == "input_required":
         return TERMINAL_INPUT_REQUIRED
-    if entry.get("unit_state") == "failed" and not _unit_result_declined(entry):
+    if entry.get("unit_state") == "failed" and gave_up(entry) != "process_declined":
         return TERMINAL_FAILED
-    if entry.get("status") in _SUCCEEDED_STATUSES or bool(entry.get("process_succeeded")):
+    if not gave_up(entry) and (entry.get("status") in _SUCCEEDED_STATUSES or bool(entry.get("process_succeeded"))):
         return TERMINAL_SUCCEEDED
     if entry.get("status") in {"blocked_by_dependency", "blocked_by_cancelled_dependency", 'blocked_by_capacity_dependency'}:
         return TERMINAL_SKIPPED_BY_DEPENDENCY
@@ -663,27 +665,19 @@ def _terminal_state(entry: Mapping[str, Any]) -> str:
         return TERMINAL_CANCELLED
     if "exit_code" not in entry and entry.get("status") in _NEVER_SPAWNED_STATUSES:
         return TERMINAL_NOT_ATTEMPTED
-    if _unit_result_declined(entry):
+    if gave_up(entry) == "process_declined":
         return TERMINAL_DECLINED
     return TERMINAL_FAILED
 
 
-def _unit_result_declined(entry: Mapping[str, Any]) -> bool:
-    """Whether the dispatcher's own observation validated a decline.
+def gave_up(entry: Mapping[str, Any]) -> str:
+    """The unit's own word that it failed or cannot do the task, from a report the dispatcher validated; else "".
 
-    Gated on `result_schema_valid`, the dispatcher's own record that it
-    validated the sidecar's shape -- not on the executor's claim alone, the
-    same rule `fanout_unit_results` states for every field on this contract.
-    A unit that succeeded is caught by the earlier `TERMINAL_SUCCEEDED` branch
-    regardless of what a stray `process_declined` sidecar might claim: the
-    dispatcher's own exit-code observation always outranks a self-report.
+    A valid report can lower an outcome, never raise it: such a unit did not succeed, whatever its exit code.
     """
-    if not bool(entry.get("result_schema_valid")):
-        return False
     unit_result = entry.get("unit_result")
-    if not isinstance(unit_result, Mapping):
-        return False
-    return str(unit_result.get("process_status", "")) == "process_declined"
+    word = str(unit_result.get("process_status", "")) if entry.get("result_schema_valid") and isinstance(unit_result, Mapping) else ""
+    return word if word in ("process_failed", "process_declined") else ""
 
 
 def _decline_reason(entry: Mapping[str, Any]) -> str:
@@ -743,6 +737,16 @@ def _failure_classification(entry: Mapping[str, Any], *, state: str = "") -> dic
     }
 
 
+def never_started(entry: Mapping[str, Any]) -> bool:
+    """Whether a row says no process ran: it has no exit code, and is not one that lost it.
+
+    Those are a unit still in flight when the batch stopped, and an attempt the dispatcher broke off in its worktree.
+    """
+    status = entry.get("status")
+    return "exit_code" not in entry and status != "cancelled_outcome_unknown" and not (
+        status in ("failed", "dispatcher_failed") and "worktree_path" in entry)
+
+
 def _entry_replay_safety(entry: Mapping[str, Any], *, succeeded: bool) -> dict[str, Any]:
     """Whether a resume may re-dispatch this unit, from what was observed.
 
@@ -763,7 +767,7 @@ def _entry_replay_safety(entry: Mapping[str, Any], *, succeeded: bool) -> dict[s
             "replay_verdict": REPLAY_UNSAFE_SIDE_EFFECTS,
             "side_effect": "succeeded_unit_work",
         }
-    if "exit_code" not in entry:
+    if never_started(entry):
         return {"replay_safe": True, "replay_verdict": REPLAY_SAFE, "side_effect": "no_spawn_observed"}
     return replay_safety(entry.get("recovery"), artifact_observed="unit_result" in entry)
 
