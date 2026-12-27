@@ -432,6 +432,12 @@ class KanbanClient:
                 return "Check the selected Kanban board or specify its name after the task ID."
         return persistent_background.task_status(home, profile or owner, reference, board_root=self.root)
 
+    def note_filed(self, board: str, task_id: str, session: str) -> None:
+        """This terminal's session filed the card: its worker's memory follows that session."""
+        from ..plugin_bundle.omh.kanban_lifecycle import note_filing
+
+        note_filing(omh_home=self.omh_home, hermes_home=self.env.get("HERMES_HOME") or self.home, board=board, task_id=task_id, session_id=session)
+
     def create_persistent_task(self, profile: str, session: str, objective: str) -> str:
         """Submit just the explicitly requested objective to the current board. Never start a worker."""
         from ..plugin_bundle.omh import persistent_background
@@ -468,7 +474,10 @@ class KanbanClient:
             )
         except (OSError, subprocess.SubprocessError):
             return persistent_background.describe("", None, profile=owner, board=board)
-        return persistent_background.describe(result.stdout, result.returncode, profile=owner, board=board)
+        said = persistent_background.describe(result.stdout, result.returncode, profile=owner, board=board)
+        if said.startswith(persistent_background.RECEIPT):
+            self.note_filed(board, said[len(persistent_background.RECEIPT):].split()[0], session)
+        return said
 
     def profiles(self) -> tuple[str, ...]:
         _, homes = board_homes({**self.env, "HERMES_HOME": str(self.home)})
@@ -665,6 +674,7 @@ class KanbanClient:
         idempotency_key: str,
         project: str | None = None,
         assignee: str | None = None,
+        session: str = "",
     ) -> dict[str, Any]:
         if self.fenced:
             raise KanbanError("Kanban is unavailable in a fenced worker environment.")
@@ -753,6 +763,7 @@ class KanbanClient:
             raise KanbanError("Hermes created a non-worktree ticket; expected workspace_kind='worktree'.")
 
         task_id = str(payload["id"])
+        self.note_filed(board, task_id, session)
         return {
             "task_id": task_id,
             "board": board,

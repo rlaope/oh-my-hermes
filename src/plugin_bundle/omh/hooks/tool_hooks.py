@@ -670,6 +670,7 @@ def post_tool_call(**kwargs: object) -> dict[str, object] | None:
         status=str(kwargs.get("status", "") or ""),
         omh_home=omh_home,
         hermes_home=hermes_home,
+        session_id=host_session_id(kwargs),
     )
     record_tool_call_close(
         kwargs.get("tool_call_id"),

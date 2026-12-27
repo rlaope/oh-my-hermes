@@ -35,7 +35,7 @@ _BUSY_TIMEOUT_SECONDS = 0.2
 
 
 def session_origin(hermes_home: str | Path, session_id: object) -> dict[str, object]:
-    """Where a gateway session was opened, as Hermes stored it; empty on doubt."""
+    """Where a session was opened, as Hermes stored it, and its `source`; empty on doubt."""
     if not isinstance(session_id, str) or not _SAFE_SESSION_ID.fullmatch(session_id):
         return {}
     try:
@@ -54,13 +54,14 @@ def session_origin(hermes_home: str | Path, session_id: object) -> dict[str, obj
                 return {}
         connection = connect_readonly(path, timeout=_BUSY_TIMEOUT_SECONDS)
         try:
-            row = connection.execute("SELECT origin_json FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            found = connection.execute("SELECT * FROM sessions WHERE id = ?", (session_id,))
+            row = dict(zip((column[0] for column in found.description), found.fetchone() or ()))
         finally:
             connection.close()
-        origin = json.loads(row[0]) if row and isinstance(row[0], str) else {}
+        origin = json.loads(row.get("origin_json") or "{}")
     except (sqlite3.Error, OSError, TypeError, ValueError, RecursionError):
         return {}
-    return origin if isinstance(origin, dict) else {}
+    return {**origin, "source": row.get("source")} if row and isinstance(origin, dict) else {}
 
 
 def auto_thread_parent_channel(hermes_home: str | Path, session_id: object) -> str | None:

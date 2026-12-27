@@ -121,7 +121,7 @@ OPERATOR_CONSOLE_PLATFORMS = frozenset({"cli", "tui", "desktop"})
 # Gateway-dispatched Kanban workers carry `platform="kanban"` instead of `cli`.
 # They stay out of OPERATOR_CONSOLE_PLATFORMS so attended-console gates
 # (`console_choices`, `recall_line`, `omh coding delegate`) still treat them as
-# unattended, while memory recall/capture treats them as the operator's work.
+# unattended, while their memory follows the chat that filed the card.
 KANBAN_WORKER_PLATFORMS = frozenset({"kanban"})
 PRIMARY_AGENT_CONTEXTS = frozenset({"", "primary"})
 # What each class means for the two flags every consumer already reads:
@@ -144,7 +144,7 @@ def memory_surface_class(
     agent_context: object,
     shared_surface: object = False,
     messenger_class: object = "",
-    kanban_operator_owned: object = False,
+    worker_class: str = "",
 ) -> str:
     """The class of the surface Hermes initialized a provider for.
 
@@ -153,19 +153,17 @@ def memory_surface_class(
     never lifts a background run's write ban. ``messenger_class`` is what
     `memory_messenger` verified for a gateway session (owner DM, DM or
     channel); it never applies to a console platform, and an unverified
-    gateway session passes none and stays shared. ``kanban_operator_owned``
-    must be explicitly established before a Kanban worker platform receives
-    operator-console access, so multi-user messenger profiles fail closed.
+    gateway session passes none and stays shared. ``worker_class`` is the
+    class of the chat that filed a Kanban worker's card, and decides alone.
     """
     if str(agent_context or "") not in PRIMARY_AGENT_CONTEXTS:
         return SURFACE_BACKGROUND
     if shared_surface:
         return SURFACE_SHARED
-    platform_name = str(platform or "")
-    if platform_name in OPERATOR_CONSOLE_PLATFORMS:
+    if worker_class:
+        return worker_class
+    if str(platform or "") in OPERATOR_CONSOLE_PLATFORMS:
         return SURFACE_OPERATOR_CONSOLE
-    if platform_name in KANBAN_WORKER_PLATFORMS:
-        return SURFACE_OPERATOR_CONSOLE if kanban_operator_owned else SURFACE_SHARED
     if messenger_class in (SURFACE_OWNER_DIRECT, SURFACE_DIRECT, SURFACE_CHANNEL):
         return str(messenger_class)
     return SURFACE_SHARED

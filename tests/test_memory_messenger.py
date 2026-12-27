@@ -63,7 +63,6 @@ from omh.wrapper_sessions import (  # noqa: E402
     select_wrapper_session_executor,
 )
 from project_identity_fixture import seed_project_identity  # noqa: E402
-from test_kanban_lifecycle_e2e import _STOCK_SCHEMA_SQL  # noqa: E402
 from test_memory_demote_tool import FACT, entry, sha, write_memory  # noqa: E402
 from test_memory_prefetch_canonical import rendered_ids  # noqa: E402
 from test_memory_session_digest import digest_attributes, stamp, write_record  # noqa: E402
@@ -420,101 +419,6 @@ class AuthorizedSetTests(_Messenger):
         self.assertFalse(self.owner("telegram", TELEGRAM_OWNER, TELEGRAM_OWNER))
         os.environ["GATEWAY_ALLOWED_USERS"] = f"{SLACK_OWNER},*"
         self.assertFalse(self.owner(), "a wildcard opens every platform")
-
-    def alone(self, env: dict[str, str], config: str = "", pairing: dict[str, str] | None = None, name: str = "config.yaml") -> bool:
-        """Whether a board worker may read the owner's memory on a profile set up like this."""
-        for path in (*self.hermes.rglob("*-approved.json"), self.hermes / "config.yaml", self.hermes / "gateway.json"):
-            path.unlink(missing_ok=True)
-        self.write_env(**env)
-        (self.hermes / name).write_text(config, encoding="utf-8")
-        for platform, person in (pairing or {}).items():
-            self.write_pairing(platform, person)
-        return HermesAuthorization(self.hermes).single_operator_profile()
-
-    def test_two_people_of_one_platform_are_two_wherever_each_is_named(self) -> None:
-        ana, bo = "@ana:example.org", "@bo:example.org"
-        for name, env, pairing in (
-                ("matrix, .env and pairing", {"MATRIX_ALLOWED_USERS": ana}, {"matrix": bo}), ("qqbot reads QQ_", {"QQ_ALLOWED_USERS": "A1"}, {"qqbot": "B2"}),
-                ("one there, one for every platform", {"MATRIX_ALLOWED_USERS": ana, "GATEWAY_ALLOWED_USERS": bo}, {}), ("two for every platform", {"GATEWAY_ALLOWED_USERS": f"{ana},{bo}"}, {}),
-                ("a phone for every platform", {"SMS_ALLOWED_USERS": "+15550000001", "GATEWAY_ALLOWED_USERS": "+15550000002"}, {}),
-                ("paired and for every platform", {"GATEWAY_ALLOWED_USERS": ana}, {"matrix": bo})):
-            with self.subTest(name=name):
-                self.assertFalse(self.alone(env, pairing=pairing))
-        with self.subTest(name="environment and .env"), patch.dict(os.environ, {"MATRIX_ALLOWED_USERS": bo}):
-            self.assertFalse(self.alone({"MATRIX_ALLOWED_USERS": ana}))
-        self.assertTrue(self.alone({"MATRIX_ALLOWED_USERS": ana, "GATEWAY_ALLOWED_USERS": f"{ana},{SLACK_OWNER},{TELEGRAM_OWNER}"}, pairing={"matrix": ana}))
-        self.assertTrue(self.alone({"MATRIX_ALLOWED_USERS": ana}, pairing={"matrix": ana, "email": "ana@example.org"}), "one person on two platforms")
-        self.write_pairing("matrix", ana).unlink()
-        kept = self.hermes.parent / "kept"
-        (self.hermes / "platforms" / "pairing").rename(kept)
-        try:
-            (self.hermes / "platforms" / "pairing").symlink_to(kept, target_is_directory=True)
-        except OSError:
-            self.skipTest("no symlinks here")
-        self.assertTrue(self.alone({"MATRIX_ALLOWED_USERS": ana}, pairing={"matrix": ana}))
-        self.assertFalse(self.alone({"MATRIX_ALLOWED_USERS": ana}, pairing={"matrix": bo}), "the folder is a link")
-
-    def test_a_way_in_that_names_nobody_keeps_a_worker_from_the_owners_memory(self) -> None:
-        owner = {"DISCORD_ALLOWED_USERS": DISCORD_OWNER}
-        for name, value in (("TELEGRAM_GROUP_POLICY", "open"), ("SIGNAL_GROUP_ALLOW_FROM", "123"), ("SIGNAL_GROUP_ALLOWED_USERS", "none,123"), ("WHATSAPP_ALLOW_FROM", "1555"),
-                            ("WHATSAPP_DM_POLICY", "open"), ("SIMPLEX_GROUP_ALLOWED", "*"), ("LINE_ALLOWED_GROUPS", "C1"), ("LINE_ALLOWED_ROOMS", "R1"), ("SLACK_ALLOW_BOTS", "mentions"),
-                            ("A2A_TRUSTED_PEERS", "bo"), ("GATEWAY_RELAY_URL", "wss://relay.example.org"), ("MATRIX_ALLOW_ALL_USERS", "true")):
-            with self.subTest(name=name):
-                self.assertFalse(self.alone({**owner, name: value}))
-                self.assertTrue(self.alone({**owner, name: ""}))
-        for config in ("telegram: {group_policy: open}", 'discord: {allowed_roles: ["111"]}', 'signal:\n  "group_policy": open', "signal:\n  'group_policy' : open", "whatsapp: {groupAllowFrom: [1]}",
-                       "telegram: {group_policy: disabled, allow_from: [7]}", "wecom:\n  groups:\n    g1: {allow_from: [2]}", "signal:\n  allow_from: no, 7", "line:\n  allowed_groups:\n    - C1",
-                       "a2a:\n  trusted_peers: [bo]", "? group_policy\n: open", 'x: {name: "a # b", group_policy: open}', "slack:\n  allow_bots: all # [], group_policy: disabled"):
-            with self.subTest(config=config):
-                self.assertFalse(self.alone(owner, f"model: x\n{config}\n"))
-        self.assertFalse(self.alone(owner, '{"platforms": {"telegram": {"allow_from": ["7"]}}}', name="gateway.json"))
-
-    def test_people_are_counted_over_every_profile_that_shares_the_board(self) -> None:
-        """A profile served by another one's bot has no list of its own, and any profile can file a card for it."""
-        ana, both = {"DISCORD_ALLOWED_USERS": DISCORD_OWNER}, {"DISCORD_ALLOWED_USERS": f"{DISCORD_OWNER},{DISCORD_OWNER[:-1]}0"}
-        self.assertNotEqual(*both["DISCORD_ALLOWED_USERS"].split(","))
-        bo = {"DISCORD_ALLOWED_USERS": both["DISCORD_ALLOWED_USERS"].split(",")[1]}
-        for name, root, worker, sibling, alone in (
-                ("one person at the shared bot", ana, {}, {}, True), ("two at the shared bot", both, {}, {}, False), ("two at a sibling's bot", ana, ana, both, False),
-                ("another one at a sibling's bot", ana, {}, bo, False), ("the same one everywhere", ana, ana, ana, True), ("a role at a sibling's bot", ana, {}, {**ana, "DISCORD_ALLOWED_ROLES": "7"}, False)):
-            with self.subTest(name=name):
-                homes = (self.hermes, self.hermes / "profiles" / "worker", self.hermes / "profiles" / "sibling")
-                for home, env in zip(homes, (root, worker, sibling)):
-                    home.mkdir(parents=True, exist_ok=True)
-                    (home / ".env").write_text("".join(f"{key}={value}\n" for key, value in env.items()), encoding="utf-8")
-                self.assertEqual([HermesAuthorization(home).single_operator_profile() for home in homes], [alone] * 3)
-
-    def test_a_webhook_that_is_on_lets_in_words_of_nobody_known(self) -> None:
-        owner, on = {"DISCORD_ALLOWED_USERS": DISCORD_OWNER}, '{"platforms": {"webhook": {"extra": {"port": 1}, "enabled": true}}}'
-        self.assertFalse(self.alone({**owner, "WEBHOOK_ENABLED": "true"}))
-        self.assertFalse(self.alone({**owner, "MSGRAPH_WEBHOOK_ENABLED": "1"}))
-        for config in ("platforms:\n  webhook:\n    extra:\n      port: 1\n\n    enabled: true", "platforms:\n  webhook: {port: 1, enabled: yes}", 'platforms: {"webhook": {enabled: on}}', "webhook:\n  enabled: true"):
-            with self.subTest(config=config):
-                self.assertFalse(self.alone(owner, f"model: x\n{config}\n"))
-        for text in (on, json.dumps(json.loads(on), indent=2)):
-            self.assertFalse(self.alone(owner, text, name="gateway.json"))
-        # Hermes writes tool lists under this name into every config.
-        for config in ("known_plugin_toolsets:\n  webhook:\n    - homeassistant\nmcp:\n  enabled: true", "platforms:\n  webhook:\n    enabled: false\n  slack:\n    enabled: true", "platforms: {webhook: {enabled: false}}"):
-            with self.subTest(config=config):
-                self.assertTrue(self.alone({**owner, "WEBHOOK_ENABLED": "false", "WEBHOOK_PORT": "1"}, f"model: x\n{config}\n"))
-
-    def test_a_list_of_channels_lets_people_in_where_discord_lists_nobody(self) -> None:
-        for name, env, config in (("nobody", {}, ""), ("an empty list", {"DISCORD_ALLOWED_USERS": ""}, ""), ("only for every platform", {"GATEWAY_ALLOWED_USERS": DISCORD_OWNER}, "")):
-            with self.subTest(name=name):
-                self.assertFalse(self.alone({**env, "DISCORD_ALLOWED_CHANNELS": "1"}, config))
-                self.assertFalse(self.alone(env, "discord:\n  allowed_channels: [1]\n"))
-                self.assertTrue(self.alone({**env, "DISCORD_ALLOWED_CHANNELS": "", "SLACK_ALLOWED_CHANNELS": "C1", "MATTERMOST_ALLOWED_CHANNELS": "c"}, "discord:\n  allowed_channels: ''\n"))
-        self.assertFalse(self.alone({"DISCORD_ALLOWED_CHANNELS": "1"}, pairing={"discord": DISCORD_OWNER}), "Hermes asks for the list, not for a pairing")
-
-    def test_a_way_in_that_is_shut_or_only_narrows_leaves_the_worker_the_owners_memory(self) -> None:
-        env = {"DISCORD_ALLOWED_USERS": DISCORD_OWNER, "DISCORD_ALLOWED_CHANNELS": "1", "MATRIX_ALLOWED_ROOMS": "!r:example.org", "TELEGRAM_ALLOWED_CHATS": "-1", "WHATSAPP_DM_POLICY": "pairing",
-               "WHATSAPP_GROUP_POLICY": "disabled", "SLACK_ALLOW_BOTS": "none", "TELEGRAM_ALLOW_ALL_USERS": "false", "DISCORD_ALLOWED_ROLES": "[]"}
-        self.assertTrue(self.alone(env))
-        for config in ("telegram: {group_policy: disabled, allow_from: []}", "discord: {allowed_roles: [ ], allow_bots: 'none'}", 'signal:\n  "group_policy": "disabled" # shut\n  allow_from: ""',
-                       "# group_policy: open\nsignal:\n    # allow_from: [7]\n  dm_policy: pairing", "discord:\n  allowed_channels: [1]", "allow_from: null\nallow_all_users: false", "command_allowlist: [ls]"):
-            with self.subTest(config=config):
-                self.assertTrue(self.alone(env, f"model: x\n{config}\n"))
-        self.assertTrue(self.alone(env, '{"platforms": {"telegram": {"allow_from": [], "group_policy": "disabled"}}}', name="gateway.json"))
 
     def test_hermes_files_are_read_never_written(self) -> None:
         self.write_env(SLACK_ALLOWED_USERS=SLACK_OWNER)
@@ -948,76 +852,6 @@ class DiscordThreadScopeTests(_Messenger):
         for live in (unrelated, self.thread("dc-other-thread", self.OTHER_THREAD), self.thread("dc-plain-thread", self.THREAD_A)):
             with self.subTest(session=live._session_id):
                 self.assertNotIn(record_id, self.turn(live, 1, "release checklist", author_id=DISCORD_OWNER))
-
-    def worker(self, session_id: str, card: str, *, terminal: bool = False) -> OmhMemoryProvider:
-        """The process Hermes' gateway starts for a card (`agent/managed_worker.py`): its own session is its `chat_id`, the account its `user_id`.
-
-        Without a gateway it is a terminal session with the card in its environment."""
-        with patch.dict(os.environ, {"HERMES_KANBAN_TASK": card, "HERMES_SESSION_SOURCE": "kanban", "HERMES_KANBAN_HOME": "", "HERMES_KANBAN_BOARD": ""}):
-            if terminal:
-                return self.console(session_id)
-            return self.gateway(session_id, "kanban", chat_id=session_id, user_id="uid:501", user_name=None, chat_name=None)
-
-    def test_a_worker_knows_what_was_said_where_its_card_was_filed_on_a_bot_for_one_person(self) -> None:
-        self.write_env(DISCORD_ALLOWED_USERS=DISCORD_OWNER)
-        self.write_thread_origin("dc-thread-a", self.THREAD_A, self.PARENT, auto_thread_created=True)
-        self.write_thread_origin("dc-other-thread", self.OTHER_THREAD, self.OTHER_PARENT, auto_thread_created=True)
-        self.write_thread_origin("dc-own-thread", self.THREAD_B, self.PARENT)
-        with closing(sqlite3.connect(self.hermes / "kanban.db")) as board, board:
-            board.executescript(_STOCK_SCHEMA_SQL)
-            board.executemany("INSERT INTO tasks (id, title, session_id) VALUES (?, 'x', ?)", [
-                ("t_00000001", "dc-thread-a"), ("t_00000002", "dc-other-thread"), ("t_00000003", "dc-own-thread"), ("t_00000004", None), ("t_00000005", "gone")])
-        chat = self.thread("dc-thread-a", self.THREAD_A)
-        self.turn(chat, 1, "Channel reviews use the release checklist.", author_id=DISCORD_OWNER)
-        saved = json.loads(chat.handle_tool_call("omh_remember", {"action": "save", "summary": "Channel reviews use the release checklist."}))["record_id"]
-        for terminal in (False, True):
-            with self.subTest(terminal=terminal):
-                self.assertEqual(rendered_ids(self.turn(self.worker(f"w-{terminal}", "t_00000001", terminal=terminal), 1, "release checklist")), [saved])
-        prompt = (f"# Kanban task t_00000001: Tick the release checklist\n\nAssignee: default\nStatus:   running\nWorkspace: dir @ {self.workspace}\n\n"
-                  f"## Body\nGoal: every point is ticked\nEvidence: the test run\n{'Known facts: none. ' * 20}\n\n## Recent work by @default\n- t_0 done\n\n\nwork kanban task t_00000001")
-        self.assertEqual(rendered_ids(self.turn(self.worker("w-prompt", "t_00000001"), 1, prompt)), [saved], "asked with the whole card, as Hermes asks")
-        for more in ({"chat_type": "group"}, {"chat_name": "shop"}, {"thread_id": "7"}, {"user_id": "999"}):
-            with self.subTest(more=more), patch.dict(os.environ, {"HERMES_KANBAN_TASK": "t_00000001", "HERMES_SESSION_SOURCE": "kanban"}):
-                chat = self.gateway("123456", "kanban", **{"chat_id": "123456", "user_id": "uid:501", "user_name": None, "chat_name": None, **more})
-                self.assertNotIn(saved, self.turn(chat, 1, "release checklist"), "a chat with the session's own number is a chat")
-        for card in ("t_00000002", "t_00000003", "t_00000004", "t_00000005", "t_00000009"):
-            with self.subTest(card=card):
-                self.assertNotIn(saved, self.turn(self.worker(f"w-{card}", card), 1, "release checklist"), "filed elsewhere, or nobody knows where")
-        self.assertNotIn(saved, self.turn(self.console("cli-2"), 1, "release checklist"), "a terminal is no worker")
-        for name, allow in (("two-people", {"DISCORD_ALLOWED_USERS": f"{DISCORD_OWNER},{DISCORD_DM}"}), ("anybody", {"DISCORD_ALLOW_ALL_USERS": "true"}),
-                            ("two-by-number", {"GATEWAY_ALLOWED_USERS": f"{DISCORD_OWNER},{DISCORD_DM}"}),
-                            ("anybody-in-a-list", {"DISCORD_ALLOWED_USERS": "'[\"*\"]'"}), ("anybody-on-telegram", {"TELEGRAM_ALLOWED_USERS": '"[\\"*\\"]"'}),
-                            ("anybody-anywhere", {"GATEWAY_ALLOWED_USERS": '["*"]'}),
-                            ("two-in-a-list", {"GATEWAY_ALLOWED_USERS": f'"[\\"{DISCORD_OWNER}\\",\\"{DISCORD_DM}\\"]"'}),
-                            ("a-role", {"DISCORD_ALLOWED_USERS": DISCORD_OWNER, "DISCORD_ALLOWED_ROLES": "1111111111"}),
-                            ("a-group", {"DISCORD_ALLOWED_USERS": DISCORD_OWNER, "TELEGRAM_GROUP_ALLOWED_CHATS": "-1001234567890"})):
-            with self.subTest(name=name):
-                self.write_env(**allow)
-                self.assertNotIn(saved, self.turn(self.worker(f"w-{name}", "t_00000001"), 1, "release checklist"))
-        self.write_env(DISCORD_ALLOWED_USERS=DISCORD_OWNER)
-        for line, knows in (("group_policy: open", False), ("group_allow_from:\n    - '7'", False), ("group_policy: disabled", True), ("group_allow_from: []", True)):
-            with self.subTest(line=line):
-                (self.hermes / "config.yaml").write_text(f"telegram:\n  {line}\n", encoding="utf-8")
-                self.assertEqual(saved in self.turn(self.worker(f"w-{len(line)}-{knows}", "t_00000001"), 1, "release checklist"), knows)
-        self.write_pairing("discord", DISCORD_DM)
-        self.assertNotIn(saved, self.turn(self.worker("w-paired", "t_00000001"), 1, "release checklist"), "a second person was let in later")
-
-    def test_a_fact_from_a_dm_reaches_the_worker_of_a_card_filed_in_that_dm_and_no_other(self) -> None:
-        self.write_env(DISCORD_ALLOWED_USERS=f"'[\"{DISCORD_OWNER}\"]'")  # one person, as a list
-        places = {"dc-dm": {"chat_type": "dm", "chat_id": DISCORD_DM}, "dc-channel": {"chat_type": "group", "chat_id": self.PARENT}}
-        with closing(sqlite3.connect(self.hermes / "kanban.db")) as board, board:
-            board.executescript(_STOCK_SCHEMA_SQL)
-            board.executemany("INSERT INTO tasks (id, title, session_id) VALUES (?, 'x', ?)", [("t_00000001", "dc-dm"), ("t_00000002", "dc-channel")])
-        saved = {}
-        for session, place in places.items():
-            self.write_thread_origin(session, str(place["chat_id"]), "", chat_type=place["chat_type"], user_id=DISCORD_OWNER)
-            chat = self.gateway(session, "discord", user_id=DISCORD_OWNER, **place)
-            fact = f"Reviews of {session} use the release checklist."
-            self.turn(chat, 1, fact, author_id=DISCORD_OWNER)
-            saved[session] = json.loads(chat.handle_tool_call("omh_remember", {"action": "save", "summary": fact}))["record_id"]
-        for card, session in (("t_00000001", "dc-dm"), ("t_00000002", "dc-channel")):
-            with self.subTest(session=session):
-                self.assertEqual(rendered_ids(self.turn(self.worker(f"w-{card}", card), 1, "release checklist")), [saved[session]])
 
     def test_threads_without_auto_creation_provenance_keep_their_own_scope(self) -> None:
         parent = self.gateway("dc-parent", "discord", chat_type="group", chat_id=self.PARENT, user_id=DISCORD_OWNER)

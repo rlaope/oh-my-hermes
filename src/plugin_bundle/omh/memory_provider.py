@@ -341,7 +341,6 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._shared_surface = False
         # A console nobody is at: a Kanban worker (`_attended`).
         self._unattended = False
-        self._kanban_has_chat_kwargs = False
         # The `platform` Hermes passed to `initialize` (`cli`, `tui`, a
         # gateway name); `recall_line` decides by it where the line shows.
         self._platform = ""
@@ -538,28 +537,19 @@ class OmhMemoryProvider(_MemoryProviderBase):
             or bool(os.environ.get(KANBAN_WORKER_ENV_TASK))
             or os.environ.get(KANBAN_WORKER_ENV_SOURCE[0]) == KANBAN_WORKER_ENV_SOURCE[1]
         )
-        # The gateway names a worker's own session as its chat and its account as the user, and nothing else (`agent/managed_worker.py`).
-        chat_type, chat_id, user_id, *place = (str(kwargs.get(field) or "").strip() for field in _MESSENGER_IDENTITY_KWARGS)
-        self._kanban_has_chat_kwargs = any((chat_type, chat_id, user_id, *place)) and (
-            chat_id != self._session_id or not user_id.startswith(("uid:", "sid:")) or any((chat_type, *place)))
         if self._conversation is not None or self._unattended:
             self._authorization = HermesAuthorization(self._hermes_home)
         if self._conversation is not None and self._conversation.kind == CHANNEL:
             self._channel_scope = self._derive_channel_scope(self._conversation, self._session_id)
-        kanban_operator_owned = self._unattended and self._kanban_operator_owned()
-        if kanban_operator_owned:
-            self._channel_scope = self._card_channel()
-        kanban_shared_override = (
-            self._unattended
-            and str(platform or "") in OPERATOR_CONSOLE_PLATFORMS
-            and not kanban_operator_owned
-        )
+        worker_class = ""
+        if self._unattended and str(agent_context or "") in PRIMARY_AGENT_CONTEXTS and str(platform or "") in OPERATOR_CONSOLE_PLATFORMS | KANBAN_WORKER_PLATFORMS:
+            worker_class, self._channel_scope = self._filed_from()
         self._declared_class = memory_surface_class(
             platform=platform,
             agent_context=agent_context,
-            shared_surface=bool(shared_request) or kanban_shared_override,
+            shared_surface=shared_request,
             messenger_class=self._messenger_class() if self._conversation is not None else "",
-            kanban_operator_owned=kanban_operator_owned,
+            worker_class=worker_class,
         )
         self._session_class, self._foreign_floor = self._declared_class, None
         self._settle_class()
@@ -906,20 +896,19 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # A DM's principal names its session; bind one for the new id.
         self._bind_conversation()
 
-    def _kanban_operator_owned(self) -> bool:
-        """True when a Kanban worker runs on a provably single-operator profile with no chat identity kwargs."""
-        if self._kanban_has_chat_kwargs or self._authorization is None:
-            return False
-        return self._authorization.single_operator_profile()
-
-    def _card_channel(self) -> dict[str, str] | None:
-        """The channel the worker's card was filed in: on a bot with one person, what they said there is meant for the work too."""
-        card = kanban_lifecycle._read_hermes_task_snapshot(
-            self._hermes_home, kanban_lifecycle._board_slug("", self._hermes_home), os.environ.get(KANBAN_WORKER_ENV_TASK, "")) or {}
-        origin = session_origin(self._hermes_home, card.get("session_id"))
-        filed = classify_conversation(
+    def _filed_from(self) -> tuple[str, dict[str, str] | None]:
+        """A worker's class and channel: what the chat that filed its card sees, by OMH's own note of it (`note_filing`), else nothing personal."""
+        filed_by = kanban_lifecycle.filing_session(self._omh_home, self._hermes_home, os.environ.get(KANBAN_WORKER_ENV_TASK))
+        origin = session_origin(self._hermes_home, filed_by) if self._hermes_home is not None else {}
+        # Hermes' gateway keeps a terminal's session as `local`; a peer's, a cron job's and a worker's keep a label of their own.
+        if origin.get("source") in OPERATOR_CONSOLE_PLATFORMS | {"local"} and origin.get("platform", "local") == "local":
+            return SURFACE_OPERATOR_CONSOLE, None
+        chat = classify_conversation(
             origin.get("platform"), hermes_home=self._hermes_home, **{field: origin.get(field) for field in _MESSENGER_IDENTITY_KWARGS})
-        return self._derive_channel_scope(filed, card["session_id"]) if filed is not None and filed.kind == CHANNEL else None
+        if chat is not None and chat.kind == CHANNEL and (scope := self._derive_channel_scope(chat, filed_by)) is not None:
+            return SURFACE_CHANNEL, scope
+        owners = chat is not None and self._authorization is not None and self._authorization.owner(chat)
+        return SURFACE_OPERATOR_CONSOLE if owners else SURFACE_SHARED, None
 
     def _messenger_class(self) -> str:
         """The class of the verified conversation as Hermes authorizes it right now; shared when unverifiable."""
@@ -1132,7 +1121,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
             self._turn_author = (str(kwargs.get("author_id") or "").strip(), bool(kwargs.get("author_is_bot", False)))
             self._bind_conversation()
         else:
-            if self._unattended and self._declared_class == SURFACE_OPERATOR_CONSOLE and not self._kanban_operator_owned():
+            if self._unattended and self._declared_class == SURFACE_OPERATOR_CONSOLE and self._filed_from()[0] != SURFACE_OPERATOR_CONSOLE:
                 self._session_class = SURFACE_SHARED
                 self._settle_class()
             self._principal_context = parse_principal_context(
@@ -1788,7 +1777,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         """One stable project label, or an unresolved, fail-closed allowlist; a channel names its own scope."""
         identity = self._project_resolution.identity
         principal = str(self._principal_context.get("principal", "")) if self._principal_context is not None else ""
-        channel = self._channel_scope["ref"] if self._surface_class in (SURFACE_CHANNEL, SURFACE_OPERATOR_CONSOLE) and self._channel_scope else ""
+        channel = self._channel_scope["ref"] if self._surface_class == SURFACE_CHANNEL and self._channel_scope is not None else ""
         return prefetch_scope_allowlist(
             project_identity=identity,
             session_id=self._session_id,

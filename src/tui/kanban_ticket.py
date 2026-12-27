@@ -23,6 +23,7 @@ from .kanban_actions import (
     TASK_ID,
     WORKER_FENCE_VARS,
     Action,
+    KanbanClient,
     KanbanError,
     Ticket,
     TicketRef,
@@ -673,8 +674,10 @@ class TicketMutator:
         *,
         environ: Mapping[str, str] | None = None,
         root: Path | None = None,
+        session: Callable[[], str] = str,
     ) -> None:
         self.environ = _clean_env(environ)
+        self.session = session
         self.root = root if root is not None else _resolve_root(self.environ)
         self.guarded = guarded_client or GuardedHermesClient(
             self.environ, kanban_home=str(self.root)
@@ -888,6 +891,7 @@ class TicketMutator:
                 message=f"Expected triage status, got {status!r}.",
                 preview=preview,
             )
+        KanbanClient(self.environ).note_filed(board, tid, self.session())
         return CaptureResult(
             ok=True,
             outcome="applied",
@@ -1428,6 +1432,7 @@ class TicketMutator:
                 preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
             )
 
+        KanbanClient(self.environ).note_filed(board, task_id, self.session())
         replay = bool(fresh.idempotent_replay and fresh.existing_task_id == task_id)
         outcome = "idempotent_replay" if replay else "applied"
         receipt = TypedReceipt(
@@ -2692,10 +2697,11 @@ def create_ticket_integration(
     *,
     root: Path | None = None,
     guarded_client: GuardedHermesClient | None = None,
+    session: Callable[[], str] = str,
 ) -> TicketIntegration:
     env = _clean_env(environ)
     resolved_root = root if root is not None else _resolve_root(env)
     g_client = guarded_client or GuardedHermesClient(env, kanban_home=str(resolved_root))
     reader = TicketEvidenceReader(env, root=resolved_root, guarded_client=g_client)
-    mutator = TicketMutator(g_client, environ=env, root=resolved_root)
+    mutator = TicketMutator(g_client, environ=env, root=resolved_root, session=session)
     return TicketIntegration(reader=reader, mutator=mutator)

@@ -14,7 +14,7 @@ import sqlite3
 import time
 from typing import Any
 
-from . import dag_run, persistent_background, persistent_input, persistent_objectives, runtime_paths
+from . import dag_run, kanban_lifecycle, persistent_background, persistent_input, persistent_objectives, runtime_paths
 from .awareness_delivery import LOCK_MECHANISM_NONE, _awareness_delivery_lock, _write_delivery_record
 from .kanban_board_reader import conversation_session_ids
 from .kanban_dag_guard import dispatch_binding
@@ -320,7 +320,7 @@ def _existing(kb, db, root, home, profile, scope, ref, action, digest) -> str | 
     return None
 
 
-def execute(home: Path, source: object, scope: str, action: str, objective: str) -> str:
+def execute(home: Path, source: object, scope: str, action: str, objective: str, session: str = "") -> str:
     """Only invoked by the authorized slash handler with an attested chat binding."""
     if (not re.fullmatch("[a-f0-9]{64}", scope) or runtime_paths.default_hermes_home() != home.resolve()
             or any(os.environ.get(name) for name in ("HERMES_KANBAN_TASK", "HERMES_KANBAN_DB",
@@ -356,6 +356,8 @@ def execute(home: Path, source: object, scope: str, action: str, objective: str)
                                       "key": key, "objective_hash": digest})
         with db.connect_closing(board=board) as conn:
             task_id = _create(kb, conn, profile, board, args, body, key)
+            kanban_lifecycle.note_filing(
+                omh_home=runtime_paths.resolve_homes(hermes_home=home)[0], hermes_home=home, board=board, task_id=task_id, session_id=session)
             record = persistent_objectives.snapshot(home, board, key)
             if not record or record["task_id"] not in ("", task_id):
                 raise ValueError("Unconfirmed persistent binding")

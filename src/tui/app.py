@@ -13118,7 +13118,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         title = sanitize_inline(target.title, max_chars=TITLE_LIMIT) or "Places signal"
         body = self._places_draft_text(target, snap)
         key = "places-" + sha256(durable_card_key(target).encode()).hexdigest()
-        client = KanbanClient(self.environ)
+        client, session = KanbanClient(self.environ), self.stored_id
         self._places_promotion = True
 
         def promote() -> None:
@@ -13131,7 +13131,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 )
                 if not verdict.ok or client.board_info("ztd").is_archived:
                     raise KanbanError("Canonical scope or ztd board is unavailable.")
-                result = client.create_triage_worktree_ticket(board="ztd", title=title, body=body, idempotency_key=key)
+                result = client.create_triage_worktree_ticket(board="ztd", title=title, body=body, idempotency_key=key, session=session)
                 notice = f"Kanban triage ticket: ztd:{sanitize_inline(result.get('task_id'))}."
             except (KanbanError, *IO_ERRORS) as error:
                 notice = f"Could not promote the signal: {sanitize_inline(error)}"
@@ -13278,6 +13278,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.environ,
             root=kanban_root,
             guarded_client=guard_client,
+            session=lambda: self.stored_id,
         )
         lifecycle_exec = GuardedLifecycleExecutor(client, guard_client)  # type: ignore[arg-type]
         lifecycle_provider = make_lifecycle_action_provider(guard_client)

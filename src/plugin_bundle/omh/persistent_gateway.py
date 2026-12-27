@@ -97,7 +97,8 @@ def _redeem(token: str, source: object, session_key: str, platform: str) -> str:
         goal, other = _control(ticket.store, session_key)
         if other or (goal and goal["status"] not in ("done", "cleared")):
             return _NOTICES["busy"]
-    return persistent_chat.execute(home, source, ticket.scope, action, ticket.objective)
+    session = (ticket.store.resolve_session_id_for_key(session_key) or ("",))[0]
+    return persistent_chat.execute(home, source, ticket.scope, action, ticket.objective, session=session)
 
 
 def command(raw_args: str = "", *, source=None, session_key="", platform="", **_kwargs: Any) -> str:

@@ -36,14 +36,30 @@ adapter, and a platform without one is not covered and stays shared:
 - signal: a DM's chat id is the sender (`chat_id == user_id`), a group's is
   "group:<id>".
 
-Discord has no DM check: a relayed group DM reads "dm" too, and nothing here
-says so. Each conversation is a channel; a thread Hermes auto-created shares
-its parent's memory (`memory_thread_parent`).
+Discord has no DM check. The relay transport turns a missing `chat_type` into
+"dm" while keeping the platform `discord`, and its adapter labels every
+guild-less interaction "dm", user-installed app commands in group DMs
+included (`gateway/relay/adapter.py`); relayed events are authorized upstream
+and nothing in the provider's kwargs says an event was relayed. So every
+Discord conversation is a channel, with memory per `chat_id`. A thread Hermes
+auto-created from a channel message shares the parent channel's memory (see
+`memory_thread_parent`); other threads keep their own scope.
 
 The authorized set is what Hermes would admit on the platform, read the way
-Hermes reads it, never written, and again whenever a file's stat changes. What
-could admit someone OMH cannot list makes it unknown, and then there is no owner.
-`docs/MEMORY.md` has the rule, and the stricter one for a board worker.
+Hermes reads it and never written: `<PLATFORM>_ALLOWED_USERS` and
+`GATEWAY_ALLOWED_USERS` (the process environment and the profile's `.env`)
+together with the pairing store's approved users. A `GATEWAY_ALLOWED_USERS`
+entry counts for a platform only when it has that platform's id shape
+(`_GLOBAL_ENTRY_SHAPES`), so one global list may name the owner on two
+platforms. Every reading that could admit someone OMH cannot list makes the
+set unknown, and an unknown or open set has no owner: an allow-all flag, a
+`*` entry, an unreadable pairing file, or an authorization key in
+`config.yaml` (an adapter allowlist or DM policy there is consulted only when
+no env allowlist exists, and its members cannot be listed without a YAML
+parser). Every file -- `.env`, `config.yaml`, the pairing files and WhatsApp's
+lid-mapping files -- is re-read only when its stat changes, so the set can be
+re-evaluated at every turn start: pairing a second person mid-session turns
+the owner's DM into that person's own DM at the next turn.
 
 Stdlib only; no import of the `omh` control plane or of Hermes.
 """
@@ -57,15 +73,12 @@ from pathlib import Path
 import re
 from typing import Callable, Mapping
 
-from .kanban_board_reader import hermes_root
-
 DIRECT = "direct"
 CHANNEL = "channel"
 
 # Hermes' platform -> allowlist env map (`gateway/pairing.py`,
-# `_PLATFORM_ALLOWLIST_ENV`), for the platforms OMH can tell conversations apart on.
+# `_PLATFORM_ALLOWLIST_ENV`), for the platforms with a DM check only.
 ALLOWLIST_ENV = {
-    "discord": "DISCORD_ALLOWED_USERS",
     "telegram": "TELEGRAM_ALLOWED_USERS",
     "slack": "SLACK_ALLOWED_USERS",
     "whatsapp": "WHATSAPP_ALLOWED_USERS",
@@ -74,6 +87,9 @@ ALLOWLIST_ENV = {
 }
 GLOBAL_ALLOWLIST_ENV = "GATEWAY_ALLOWED_USERS"
 GLOBAL_ALLOW_ALL_ENV = "GATEWAY_ALLOW_ALL_USERS"
+# Platforms whose groups are channels but whose DMs nothing proves.
+CHANNEL_ONLY_PLATFORMS = frozenset({"discord"})
+COVERED_PLATFORMS = frozenset(ALLOWLIST_ENV) | CHANNEL_ONLY_PLATFORMS
 
 AUTH_CLOSED = "closed"
 AUTH_OPEN = "open"
@@ -92,25 +108,11 @@ _DIGITS = re.compile(r"^[1-9][0-9]{3,24}$")
 _SIGNAL_PERSON = re.compile(r"^(?:\+[1-9][0-9]{5,15}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
 _SIGNAL_GROUP = re.compile(r"^group:[A-Za-z0-9+/=_-]{8,128}$")
 _SAFE_ALIAS = re.compile(r"^[A-Za-z0-9@.+\-]+$")
-# A value that shuts a way in. A bare key has its list below it, so it is not shut; a comma ends a value only before the next key.
-_SHUT = r"""\s*:[ \t]*(?P<q>["']?)(?:\[\s*\]|\{\s*\}|null|~|false|no|off|0|none|disabled|pairing|(?<=["'])\s*)(?P=q)[ \t]*(?:$|[ \t]#|\}|,\s*["']?\w+["']?\s*:)"""
-
-
-def _way_in(names: str) -> re.Pattern[str]:
-    """A setting of one of these names that is not shut, at any depth, quoted or inside `{...}`."""
-    return re.compile(rf"""(?:{names})["']?(?!{_SHUT})\s*:""", re.IGNORECASE | re.MULTILINE)
-
-
-# What lets in people whose ids OMH does not count: any list in config.yaml, a policy, a role. The second also knows groups, bots, peers and a
-# relay: they say nothing about a DM, but may file a card. The names are those Hermes reads; a list of channels or rooms only narrows there,
-# except on Discord while DISCORD_ALLOWED_USERS is empty (`_is_allowed_user`): then whoever writes in such a channel is let in. A webhook that
-# is on brings a stranger's words and no person; Hermes names one in every config's tool lists, so only its own block says so.
-_DM_WAY_IN = _way_in(r"(?<!group)(?<!group_)(?:allow_?from|allow_all_users|allowed_users|allowed_roles|dm_policy)")
-_ANY_WAY_IN = _way_in(r"allow_?from|allow_all(?:_users)?|allow_bots|allowed_(?:users|roles|groups)|(?<!matrix_)allowed_rooms|group_allowed(?:_chats)?"
-                      r"|(?:dm|group)_?policy|trusted_(?:peers|signers)|relay_url|webhook_enabled")
-_CHANNEL_WAY_IN = _way_in("(?<!slack_)(?<!mattermost_)allowed_channels")
-_ENABLED, _WEBHOOK = _way_in("enabled"), re.compile(r"""(?m)(?:^([ \t]*)|[{,][ \t]*)["']?\w*webhook["']?[ \t]*:(.*(?:\n(?:\1[ \t]+.*|[ \t]*$))*)""")
-_QUOTED = re.compile(r"""(["'])((?:\\.|(?!\1).)*)\1\s*(?:#.*)?""")
+# A config.yaml line that can admit someone OMH cannot list. Only the key is
+# matched; a value that disables it is the only thing that does not count.
+_CONFIG_GRANT_LINE = re.compile(r"^\s*(allow_from|allowed_users|allow_all_users|allowed_roles|dm_policy)\s*:(.*)$")
+_CONFIG_ABSENT_VALUES = frozenset({"[]", "null", "~", '""', "''", "false", "no", "off"})
+_CONFIG_SAFE_DM_POLICIES = frozenset({"pairing", "disabled"})
 
 
 def _whatsapp_shaped(entry: str) -> bool:
@@ -123,18 +125,12 @@ def _whatsapp_shaped(entry: str) -> bool:
 # would admit there. Digits fit Telegram and both WhatsApp APIs alike and count
 # for each of them.
 _GLOBAL_ENTRY_SHAPES: dict[str, Callable[[str], bool]] = {
-    "discord": lambda entry: bool(_SNOWFLAKE.fullmatch(entry)),
     "telegram": lambda entry: bool(_TELEGRAM_PRIVATE.fullmatch(entry)),
     "slack": lambda entry: bool(_SLACK_USER.fullmatch(entry)),
     "whatsapp": _whatsapp_shaped,
     "whatsapp_cloud": _whatsapp_shaped,
     "signal": lambda entry: bool(_SIGNAL_PERSON.fullmatch(entry)),
 }
-
-
-def _shaped_for_others(entry: str) -> bool:
-    """Whether a platform OMH has no shape for may know this global entry: a Matrix id, an address or a phone, not a bare number or a Slack id."""
-    return not any(_GLOBAL_ENTRY_SHAPES[name](entry) for name in ("discord", "telegram", "slack"))
 
 
 @dataclass(frozen=True)
@@ -199,7 +195,7 @@ def classify_conversation(
     """The verified conversation for Hermes' gateway kwargs, or None (shared) when nothing proves one."""
     name = str(platform or "")
     kind, chat, user = str(chat_type or ""), str(chat_id or "").strip(), str(user_id or "").strip()
-    if name not in ALLOWLIST_ENV or not chat:
+    if name not in COVERED_PLATFORMS or not chat:
         return None
     direct = _DIRECT_CHECKS.get(name)
     if kind == "dm" and user and direct is not None and direct(chat, user, str(thread_id or "").strip(), bool(str(chat_name or "").strip()), hermes_home):
@@ -285,11 +281,10 @@ class HermesAuthorization:
         self._home = Path(hermes_home) if hermes_home is not None else None
         self._environ = environ
         self._files = _StatCache()
-        self._siblings: dict[Path, HermesAuthorization] = {}
 
     def authorized(self, platform: str) -> AuthorizedSet:
-        env_var = ALLOWLIST_ENV.get(platform) or {"qqbot": "QQ"}.get(platform, platform.upper().replace("-", "_")) + "_ALLOWED_USERS"
-        if self._home is None:
+        env_var = ALLOWLIST_ENV.get(platform)
+        if env_var is None or self._home is None:
             return AuthorizedSet(AUTH_UNKNOWN)
         environ = os.environ if self._environ is None else self._environ
         dotenv = self._files.read(self._home / ".env", _parse_dotenv)
@@ -302,11 +297,10 @@ class HermesAuthorization:
         allow_all = (env_var.replace("_ALLOWED_USERS", "_ALLOW_ALL_USERS"), GLOBAL_ALLOW_ALL_ENV)
         if any(value.strip().lower() in _TRUTHY for name in allow_all for value in values(name)):
             return AuthorizedSet(AUTH_OPEN)
-        config = self._files.read(self._home / "config.yaml", _uncommented)
-        if config is None or _DM_WAY_IN.search(config):
+        if self._files.read(self._home / "config.yaml", _config_grants_unlisted) is not False:
             return AuthorizedSet(AUTH_UNKNOWN)
         ids = {entry for value in values(env_var) for entry in _split(value)}
-        shaped = _GLOBAL_ENTRY_SHAPES.get(platform, _shaped_for_others)
+        shaped = _GLOBAL_ENTRY_SHAPES[platform]
         ids.update(entry for value in values(GLOBAL_ALLOWLIST_ENV) for entry in _split(value) if entry == "*" or shaped(entry))
         for path in (self._home / "platforms" / "pairing" / f"{platform}-approved.json", self._home / "pairing" / f"{platform}-approved.json"):
             approved = self._files.read(path, _parse_approved)
@@ -326,42 +320,6 @@ class HermesAuthorization:
             return False
         return any(same_person(conversation.platform, conversation.partner, alias, self._home) for alias in authorized.people[0])
 
-    def single_operator_profile(self) -> bool:
-        """True when at most one person per platform can reach this installation, so that a card is the operator's own request.
-
-        Its profiles share one board, and one profile's bot may serve another, which then lists nobody: all of them are read."""
-        if self._home is None:
-            return False
-        homes = {self._home, root := hermes_root(self._home), *(path for path in root.glob("profiles/[!.]*") if path.is_dir())}
-        reached = [self._siblings.setdefault(home, HermesAuthorization(home, environ=self._environ))._reached_by() for home in homes]
-        people: dict[str, list[frozenset[str]]] = {}
-        for platform, person in (pair for pairs in reached for pair in pairs or ()):
-            people.setdefault(platform, []).append(person)
-        return None not in reached and all(found[0] & other for found in people.values() for other in found)
-
-    def _reached_by(self) -> list[tuple[str, frozenset[str]]] | None:
-        """Each person listed by id for this profile, with the platform; None when any other way in is not shut, wherever Hermes reads it."""
-        dotenv = self._files.read(self._home / ".env", _parse_dotenv)
-        ways = [self._files.read(self._home / name, _uncommented) for name in ("config.yaml", "gateway.json")]
-        if dotenv is None or None in ways:
-            return None
-        platforms = {*ALLOWLIST_ENV, ""}  # "" holds what the global list says of no platform OMH knows
-        settings = (*(os.environ if self._environ is None else self._environ).items(), *dotenv.items())
-        listed = [_split(value) for name, value in settings if name == ALLOWLIST_ENV["discord"]]
-        for name, value in settings:
-            if name.endswith("_ALLOWED_USERS") and not name.endswith("_GROUP_ALLOWED_USERS"):
-                platforms.add(name.removesuffix("_ALLOWED_USERS").lower())
-            else:
-                ways.append(f"{name}: {json.dumps(value.strip())}")
-        for folder in (self._home / "platforms" / "pairing", self._home / "pairing"):
-            platforms.update(path.name.removesuffix("-approved.json") for path in folder.glob("*-approved.json"))
-        way_in = (_ANY_WAY_IN.search(text := "\n".join(ways)) or (not listed or [] in listed) and _CHANNEL_WAY_IN.search(text)
-                  or any(_ENABLED.search(block[2]) for block in _WEBHOOK.finditer(text)))
-        found = {platform: self.authorized(platform) for platform in platforms - {"gateway"}}
-        if way_in or any(got.state != AUTH_CLOSED for got in found.values()):
-            return None
-        return [(platform, person) for platform, got in found.items() for person in got.people]
-
     def _people(self, platform: str, ids: set[str]) -> tuple[frozenset[str], ...]:
         """One alias set per person: WhatsApp's phone, LID and "+"/device spellings of one person merge."""
         people: list[frozenset[str]] = []
@@ -374,13 +332,7 @@ class HermesAuthorization:
 
 
 def _split(value: str) -> list[str]:
-    """An allowlist as Hermes reads it (`_coerce_allow_set`): a JSON list, else comma-separated. One that holds a `*` anywhere is open."""
-    try:
-        listed = json.loads(value) if value.lstrip().startswith("[") else None
-    except (ValueError, RecursionError):
-        listed = None
-    parts = [str(part).strip() for part in (listed if isinstance(listed, list) else value.split(","))]
-    return ["*"] if any("*" in part for part in parts) else [part for part in parts if part]
+    return [part.strip() for part in str(value or "").split(",") if part.strip()]
 
 
 def _parse_dotenv(text: str | None) -> dict[str, str]:
@@ -393,8 +345,8 @@ def _parse_dotenv(text: str | None) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = (part.strip() for part in line.split("=", 1))
-        if quoted := _QUOTED.fullmatch(value):
-            value = re.sub(r"\\(.)", r"\1", quoted[2])  # Hermes writes a list as "[\"1\",\"2\"]"
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
         elif " #" in value:
             value = value.split(" #", 1)[0].strip()
         values[key] = value
@@ -414,8 +366,20 @@ def _parse_approved(text: str | None) -> set[str] | None:
     return {str(key).strip() for key in data if str(key).strip()}
 
 
-def _uncommented(text: str | None) -> str:
-    return re.sub(r"(?m)^[ \t]*#.*", "", text or "")
+def _config_grants_unlisted(text: str | None) -> bool:
+    """True when config.yaml holds an authorization key whose members OMH cannot list."""
+    for raw in (text or "").splitlines():
+        match = _CONFIG_GRANT_LINE.match(raw)
+        if match is None:
+            continue
+        key, value = match.group(1), match.group(2).split("#", 1)[0].strip()
+        if key == "dm_policy" and value.strip("'\"").lower() in _CONFIG_SAFE_DM_POLICIES:
+            continue
+        if value.lower() in _CONFIG_ABSENT_VALUES:
+            continue
+        # A bare key with a block list below it counts like any other value.
+        return True
+    return False
 
 
 def _parse_lid_mapping(text: str | None) -> str:
@@ -458,6 +422,8 @@ __all__ = [
     "AUTH_UNKNOWN",
     "AuthorizedSet",
     "CHANNEL",
+    "CHANNEL_ONLY_PLATFORMS",
+    "COVERED_PLATFORMS",
     "DIRECT",
     "HermesAuthorization",
     "MessengerConversation",

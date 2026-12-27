@@ -1,0 +1,151 @@
+"""A board worker sees what the chat that filed its card sees: a table over the origins Hermes stores, through `initialize`."""
+
+from __future__ import annotations
+
+import json
+import os
+from types import SimpleNamespace as NS
+import unittest
+from unittest.mock import patch
+
+from _local_package import load_local_package
+from _module_patch import patch_modules
+
+load_local_package()
+from omh.plugin_bundle.omh import kanban_lifecycle  # noqa: E402
+from _worker_card import created, file_card, store_card, store_session  # noqa: E402
+from test_memory_messenger import DISCORD_DM, DISCORD_OWNER, SLACK_DM, SLACK_OWNER, SLACK_TEAM, TELEGRAM_OWNER, _Messenger  # noqa: E402
+from test_memory_prefetch_canonical import rendered_ids  # noqa: E402
+
+CHANNEL, OTHER, THREAD = "1111111111111111111", "4444444444444444444", "2222222222222222222"
+SLACK_CHAT = {"platform": "slack", "chat_type": "dm", "chat_id": SLACK_DM, "user_id": SLACK_OWNER, "chat_name": "ana"}
+
+
+def discord(chat: str, kind: str = "group", **more: object) -> dict[str, object]:
+    return {"platform": "discord", "chat_type": kind, "chat_id": chat, "user_id": DISCORD_OWNER, "chat_name": "shop", **more}
+
+
+# (what filed the card, `sessions.source`, its origin, what the worker gets)
+ORIGINS = (
+    ("a Discord channel", "discord", discord(CHANNEL), "channel"),
+    ("a thread Hermes opened there", "discord", discord(THREAD, "thread", parent_chat_id=CHANNEL, auto_thread_created=True), "channel"),
+    ("another Discord channel", "discord", discord(OTHER), "nothing"),
+    ("a thread somebody opened", "discord", discord(THREAD, "thread", parent_chat_id=CHANNEL), "nothing"),
+    ("a Discord DM", "discord", discord(DISCORD_DM, "dm"), "dm"),
+    ("a Slack channel", "slack", {**SLACK_CHAT, "chat_type": "group", "chat_id": SLACK_TEAM}, "slack"),
+    ("the terminal", "cli", None, "owner"),
+    ("the full-screen terminal", "tui", None, "owner"),
+    ("a terminal through the gateway", "local", {"platform": "local", "chat_type": "dm", "chat_id": "local-1", "user_id": "uid:501"}, "owner"),
+    ("the owner's Slack DM", "slack", SLACK_CHAT, "owner"),
+    ("somebody else's Slack DM", "slack", {**SLACK_CHAT, "user_id": "U02OTHER"}, "nothing"),
+    ("a Slack group DM", "slack", {**SLACK_CHAT, "chat_id": "G0MPIM123"}, "nothing"),
+    ("a Telegram DM nobody is listed for", "telegram", {"platform": "telegram", "chat_type": "dm", "chat_id": TELEGRAM_OWNER, "user_id": TELEGRAM_OWNER}, "nothing"),
+    ("a webhook", "webhook", {"platform": "webhook", "chat_type": "webhook", "chat_id": "webhook:shop:1"}, "nothing"),
+    ("the API", "api_server", None, "nothing"),
+    ("a cron job", "cron", {"platform": "local", "chat_type": "dm", "chat_id": "local-2"}, "nothing"),
+    ("another agent", "a2a", {"platform": "local", "chat_type": "dm", "chat_id": "local-3"}, "nothing"),
+    ("a worker's own session", "kanban", {"platform": "local", "chat_type": "dm", "chat_id": "local-4"}, "nothing"),
+    ("a Matrix room", "matrix", {"platform": "matrix", "chat_type": "group", "chat_id": "!r:example.org", "user_id": "@ana:example.org"}, "nothing"),
+    ("a chat that says it is a terminal", "cli", {"platform": "matrix", "chat_type": "dm", "chat_id": "!r:example.org"}, "nothing"),
+    ("an origin that cannot be read", "discord", "{", "nothing"),
+    ("a session without an origin", "discord", None, "nothing"),
+)
+
+
+class WorkerMemoryOriginTests(_Messenger):
+    def setUp(self) -> None:
+        super().setUp()
+        # Many people may write to the Discord bot, one to Slack.
+        self.write_env(DISCORD_ALLOW_ALL_USERS="true", SLACK_ALLOWED_USERS=SLACK_OWNER)
+        self.facts = {"owner": self.owner_capture("The owner keeps a private release checklist.")}
+        for name, platform, place in (
+                ("channel", "discord", discord(CHANNEL)), ("dm", "discord", discord(DISCORD_DM, "dm")),
+                ("slack", "slack", {**SLACK_CHAT, "chat_type": "group", "chat_id": SLACK_TEAM})):
+            self.gateway(name, platform, **{field: value for field, value in place.items() if field != "platform"})
+            self.facts[name] = str(self.capture(name, f"Reviews in {name} use the release checklist.")["record_id"])
+
+    def worker(self, card: str, *, terminal: bool = False, session: str = ""):
+        """The process Hermes' gateway starts for a card (`agent/managed_worker.py`): its own session is its `chat_id`, the account its `user_id`.
+
+        Without a gateway it is a terminal session with the card in its environment."""
+        session = session or f"w-{card}-{terminal}"
+        with patch.dict(os.environ, {"HERMES_KANBAN_TASK": card, "HERMES_SESSION_SOURCE": "kanban", "HERMES_KANBAN_HOME": "", "HERMES_KANBAN_BOARD": ""}):
+            live = self.console(session) if terminal else self.gateway(
+                session, "kanban", chat_id=session, user_id="uid:501", user_name=None, chat_name=None)
+            return live, self.turn(live, 1, "release checklist", author_id="kanban:dispatcher", author_is_bot=True)
+
+    def assert_gets(self, card: str, expected: str) -> None:
+        wanted = [] if expected == "nothing" else [self.facts[expected]]
+        for terminal in (False, True):
+            with self.subTest(card=card, terminal=terminal):
+                self.assertEqual(rendered_ids(self.worker(card, terminal=terminal)[1]), wanted)
+
+    def test_a_worker_gets_what_the_chat_that_filed_its_card_sees(self) -> None:
+        for number, (name, source, origin, expected) in enumerate(ORIGINS):
+            with self.subTest(name=name):
+                card, session = f"t_{number:08x}", f"filed-{number}"
+                store_session(self.hermes, session, source, origin)
+                file_card(self.home, self.hermes, card, session)
+                self.assert_gets(card, expected)
+
+    def test_a_session_named_by_the_chat_decides_nothing(self) -> None:
+        """Hermes stores the `session_id` a chat passes to `kanban_create`: filed from the channel in the name of the terminal."""
+        store_session(self.hermes, "console", "cli")
+        store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
+        store_card(self.hermes, "t_00000001", stamped="console")
+        created(self.home, self.hermes, "t_00000001", "chat-b", session_id="console")
+        self.assert_gets("t_00000001", "channel")
+
+    def test_only_the_first_filing_counts(self) -> None:
+        store_session(self.hermes, "console", "cli")
+        store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
+        file_card(self.home, self.hermes, "t_00000001", "chat-b")
+        created(self.home, self.hermes, "t_00000001", "console", idempotency_key="k")
+        self.assert_gets("t_00000001", "channel")
+        store_card(self.hermes, "t_00000002", age=3600)
+        created(self.home, self.hermes, "t_00000002", "console", idempotency_key="old")
+        self.assert_gets("t_00000002", "nothing")
+
+    def test_no_note_or_no_such_session_here_is_nothing(self) -> None:
+        store_session(self.hermes, "console", "cli")
+        store_card(self.hermes, "t_00000001", stamped="console")  # `hermes kanban create` in a shell, or a profile without OMH
+        file_card(self.home, self.hermes, "t_00000002", "a-session-of-another-profile")
+        file_card(self.home, self.hermes, "t_00000003", "")
+        for card in ("t_00000001", "t_00000002", "t_00000003", "t_00000009"):
+            self.assert_gets(card, "nothing")
+
+    def test_a_card_a_worker_files_is_the_first_chats(self) -> None:
+        store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
+        store_session(self.hermes, "worker", "kanban")
+        store_session(self.hermes, "cron", "cron")
+        file_card(self.home, self.hermes, "t_00000001", "chat-b")
+        file_card(self.home, self.hermes, "t_00000002", "worker", worker_of="t_00000001")
+        file_card(self.home, self.hermes, "t_00000003", "worker", worker_of="t_00000002")
+        file_card(self.home, self.hermes, "t_00000004", "worker", worker_of="t_00000009")
+        self.assert_gets("t_00000003", "channel")
+        self.assert_gets("t_00000004", "nothing")
+        with patch_modules({"agent": NS(), "agent.delegation_context": NS(owned_kanban_task=lambda: "")}):
+            file_card(self.home, self.hermes, "t_00000005", "cron", worker_of="t_00000001")
+        self.assert_gets("t_00000005", "nothing")
+
+    def test_a_second_person_ends_the_owners_dm_for_its_worker_too(self) -> None:
+        store_session(self.hermes, "dm", "slack", SLACK_CHAT)
+        file_card(self.home, self.hermes, "t_00000001", "dm")
+        live, first = self.worker("t_00000001")
+        self.assertEqual(rendered_ids(first), [self.facts["owner"]])
+        self.write_pairing("slack", "U02OTHER")
+        with patch.dict(os.environ, {"HERMES_KANBAN_TASK": "t_00000001"}):
+            self.assertEqual(rendered_ids(self.turn(live, 2, "release checklist")), [])
+
+    def test_a_note_is_no_contract(self) -> None:
+        """A card that has only this note reads as one OMH knows nothing of, as before."""
+        store_session(self.hermes, "console", "cli")
+        file_card(self.home, self.hermes, "t_00000001", "console")
+        self.assertIsNone(kanban_lifecycle.load_task_contract(
+            omh_home=self.home, board="default", task_id="t_00000001", hermes_home=self.hermes))
+        notes = [path for path in (self.home / "runtime" / "kanban_lifecycle").rglob("*.json")]
+        self.assertEqual([(path.parent.name, json.loads(path.read_text(encoding="utf-8"))) for path in notes], [("filed", {"session_id": "console"})])
+
+
+if __name__ == "__main__":
+    unittest.main()
