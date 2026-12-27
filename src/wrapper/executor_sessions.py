@@ -516,19 +516,18 @@ def open_executor_session(
             progress_summary=codex_progress_summary,
         )
     )
-    record = _start_executor_session(paths, session, patch, summary=summary)
-    if observed:
-        _record_session_progress(
-            paths,
-            session,
-            record,
-            event_type="executor_dispatched",
-            summary=summary or "Wrapper observed opening the selected coding executor.",
-            evidence_refs=list(evidence_refs or []),
-            codex_progress_summary=codex_progress_summary,
-            codex_session_ref=codex_session_ref,
-            codex_thread_ref=codex_thread_ref,
-        )
+    record = _start_executor_session(
+        paths,
+        session,
+        patch,
+        summary=summary,
+        progress={
+            "summary": summary or "Wrapper observed opening the selected coding executor.",
+            "codex_progress_summary": codex_progress_summary,
+            "codex_session_ref": codex_session_ref,
+            "codex_thread_ref": codex_thread_ref,
+        },
+    )
     _append_executor_event(paths, session_id, "executor_session_opened", record)
     return {"schema_version": "executor_session_result/v1", "executor_session": record, "status": build_executor_session_status(paths, session)}
 
@@ -574,17 +573,17 @@ def attach_executor_session(
             progress_summary=codex_progress_summary,
         )
     )
-    record = _start_executor_session(paths, session, patch, summary=summary)
-    _record_session_progress(
+    record = _start_executor_session(
         paths,
         session,
-        record,
-        event_type="executor_dispatched",
-        summary=summary or "Wrapper attached an observed executor session reference.",
-        evidence_refs=list(evidence_refs or []),
-        codex_progress_summary=codex_progress_summary,
-        codex_session_ref=codex_session_ref,
-        codex_thread_ref=codex_thread_ref,
+        patch,
+        summary=summary,
+        progress={
+            "summary": summary or "Wrapper attached an observed executor session reference.",
+            "codex_progress_summary": codex_progress_summary,
+            "codex_session_ref": codex_session_ref,
+            "codex_thread_ref": codex_thread_ref,
+        },
     )
     _append_executor_event(paths, session_id, "executor_session_attached", record)
     return {"schema_version": "executor_session_result/v1", "executor_session": record, "status": build_executor_session_status(paths, session)}
@@ -880,7 +879,9 @@ def _executor_surface_actions(executor_status: dict[str, object]) -> list[dict[s
     return [action for action in executor_status.get("actions", []) if isinstance(action, dict)]
 
 
-def _start_executor_session(paths: OmhPaths, session: dict[str, Any], patch: dict[str, Any], *, summary: str) -> dict[str, Any]:
+def _start_executor_session(
+    paths: OmhPaths, session: dict[str, Any], patch: dict[str, Any], *, summary: str, progress: dict[str, Any]
+) -> dict[str, Any]:
     """Store an opened or attached session; refused once a result is recorded, and then no dispatch is recorded either."""
 
     def start_patch(current: dict[str, Any]) -> dict[str, Any]:
@@ -889,7 +890,10 @@ def _start_executor_session(paths: OmhPaths, session: dict[str, Any], patch: dic
 
     def observe(record: dict[str, Any]) -> None:
         if patch["dispatch_observed"]:
-            _observe_dispatch(paths, session, record, summary=summary, evidence_refs=patch["evidence_refs"])
+            refs = patch["evidence_refs"]
+            _observe_dispatch(paths, session, record, summary=summary, evidence_refs=refs)
+            # Under the lock, so the progress of a result always comes after it.
+            _record_session_progress(paths, session, record, event_type="executor_dispatched", evidence_refs=refs, **progress)
 
     return _update_executor_session(paths, session, start_patch, before_write=observe)
 
@@ -964,34 +968,6 @@ def _codex_observation_patch(
     if progress:
         patch["codex_progress"] = progress
     return patch
-
-
-def _write_executor_session(paths: OmhPaths, record: dict[str, Any]) -> dict[str, Any]:
-    path = _executor_session_path(paths, str(record["session_id"]))
-
-    def _validate(final: dict[str, Any]) -> None:
-        errors = validate_executor_session_record(final)
-        if errors:
-            raise ExecutorSessionError(errors[0])
-
-    result = guarded_record_update(
-        path,
-        mutate=lambda current: {
-            **record,
-            "record_revision": current.get("record_revision", 0),
-            "applied_mutations": current.get("applied_mutations", {}),
-            **(
-                {"applied_mutations_floor_revision": current["applied_mutations_floor_revision"]}
-                if "applied_mutations_floor_revision" in current
-                else {}
-            ),
-        },
-        operation="write_executor_session",
-        lock_name=EXECUTOR_SESSION_FILE,
-        validate=_validate,
-        default={},
-    )
-    return result.record if isinstance(result, DuplicateMutationReplay) else result
 
 
 def validate_executor_session_record(record: dict[str, Any]) -> list[str]:
