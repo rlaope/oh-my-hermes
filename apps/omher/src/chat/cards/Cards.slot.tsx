@@ -13,6 +13,7 @@ import { jobNames } from "../../lib/notify";
 import { approvalTitle, approvalTool, askOpen, keptJobs, lateMessage, ranOut, terminalPreview, useStore, type ApprovalItem, type ClarifyItem } from "../../state/store";
 import { answerOf, EMPTY, pickOf, pickText, type Pick } from "./answers";
 import { useAskGate } from "./askGate";
+import { useSettled } from "./settled";
 import { clock, EXPIRED_LABEL, Line, useFocusRequest, useLeft } from "./cardParts";
 import { written } from "./written";
 import { respond } from "./respond";
@@ -25,6 +26,8 @@ import { Markdown } from "../parts/Markdown";
 import { koText } from "../parts/textLang";
 import { asksSecret } from "./asksSecret";
 import { composing, holdImeEnter } from "../../lib/ime";
+import { useLow, useNarrow } from "../../app/narrow";
+import { phonePage } from "../../app/remote";
 
 export const slot = "cards";
 
@@ -477,7 +480,8 @@ export function QuestionInput({
 }
 
 /** Several questions at once (Hermes' clarify with 2-5 questions): numbered, all answered with one Submit.
- *  Questions left blank go back as skipped. */
+ *  Questions left blank go back as skipped. A phone, held upright or sideways, shows one question at a time and then
+ *  the answers, with the Submit. */
 function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; cardRef: RefObject<HTMLFormElement | null> }) {
   const s = useStore();
   const qs = item.questions ?? [];
@@ -490,6 +494,31 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
   const answers = (): ClarifyAnswers =>
     Object.fromEntries(qs.map((q) => [q.qid, answerOf(picks[q.qid] ?? EMPTY, !!q.multi_select && !!q.choices?.length)]));
   const given = Object.values(answers()).filter((v) => v !== null).length;
+
+  const narrow = useNarrow();
+  const low = useLow();
+  const steps = narrow || (low && phonePage());
+  // opened again: at the first question still without an answer
+  const [first] = useState(() => {
+    const i = Object.values(answers()).indexOf(null);
+    return i < 0 ? qs.length : i;
+  });
+  const at = draft.at ?? first; // the answers come after the last question
+  const review = steps && at >= qs.length;
+  const here = useRef<HTMLDivElement>(null);
+  const went = useRef(false);
+  useEffect(() => {
+    if (went.current) here.current?.focus();
+    went.current = false;
+  }, [at]);
+  /** Going to another question leaves the text field: what stands there is an answer now. */
+  const go = (to: number) => {
+    went.current = true;
+    s.draftClarify(item.request_id, { ...draft, typing: undefined, at: to }, bot);
+  };
+  // the second tap of a double tap on Next must not submit
+  const row = useRef<HTMLDivElement>(null);
+  const settled = useSettled(row, review ? item.request_id : null);
 
   const submit = async () => {
     if (busy) return;
@@ -512,46 +541,93 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
       aria-label={t("card.questions", { n: qs.length })}
       onSubmit={(e) => {
         e.preventDefault();
-        void submit();
+        if (steps && !review) go(at + 1);
+        else void submit();
       }}
     >
       <AskedBy who={item.subagent} />
       <div className="card-title">{t("card.questions", { n: qs.length })}</div>
       {qs.some((q) => asksSecret(q.question)) && <NotHere />}
       <AtEnd item={item} />
-      <ol className="iv-list">
-        {qs.map((q, i) => (
-          <li key={q.qid} className="iv-q" data-testid="iv-question">
-            <div className="iv-text">
-              <span className="iv-n">{i + 1}</span>
-              {q.question}
-              {q.choices?.length ? <span className="iv-hint"> · {q.multi_select ? t("card.pickAny") : t("card.pickOne")}</span> : null}
-            </div>
-            <QuestionInput
-              q={q}
-              index={i}
-              pick={picks[q.qid] ?? EMPTY}
-              disabled={busy}
-              onChange={(p, typing) => s.draftClarify(item.request_id, { ...draft, picks: { ...picks, [q.qid]: p }, typing: typing ? q.qid : undefined }, bot)}
-              onLeave={() => s.leaveClarify(item.request_id, q.qid, bot)}
-              onGone={(gone) => s.clarifyFieldGone(item.request_id, q.qid, bot, gone)}
-            />
-          </li>
-        ))}
-      </ol>
-      <div className="card-acts">
-        <button type="submit" className="card-btn primary" disabled={busy || !given}>
-          {t("card.submit")}
-        </button>
-        {!given && (
-          <button type="button" className="card-btn soft" disabled={busy} onClick={() => void submit()} data-testid="iv-skip-all">
+      <div ref={here} tabIndex={-1} className={steps ? "iv-step" : undefined}>
+        {review ? (
+          <>
+            <div className="iv-text">{t("card.review")}</div>
+            <ul className="iv-sum" data-testid="iv-review">
+              {qs.map((q, i) => {
+                const a = pickText(picks[q.qid]);
+                return (
+                  <li key={q.qid}>
+                    <div className="iv-sum-t">
+                      <span className="iv-hint">{q.question}</span>
+                      <span className={a === null ? "iv-hint" : undefined}>{a ?? t("card.noAnswer")}</span>
+                    </div>
+                    <button type="button" className="card-btn soft" disabled={busy} aria-label={`${t("set.change")}: ${q.question}`} onClick={() => go(i)}>
+                      {t("set.change")}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        ) : (
+          <ol className="iv-list">
+            {qs.map((q, i) => steps && i !== at ? null : (
+              <li key={q.qid} className="iv-q" data-testid="iv-question">
+                <div className="iv-text">
+                  {steps ? (
+                    <>
+                      <span className="iv-n" aria-hidden="true" data-testid="iv-step">{i + 1}/{qs.length}</span>
+                      <span className="vh">{t("card.step", { i: i + 1, n: qs.length })} </span>
+                    </>
+                  ) : (
+                    <span className="iv-n">{i + 1}</span>
+                  )}
+                  {q.question}
+                  {q.choices?.length ? <span className="iv-hint"> · {q.multi_select ? t("card.pickAny") : t("card.pickOne")}</span> : null}
+                </div>
+                <QuestionInput
+                  q={q}
+                  index={i}
+                  pick={picks[q.qid] ?? EMPTY}
+                  disabled={busy}
+                  onChange={(p, typing) => s.draftClarify(item.request_id, { ...draft, ...(steps ? { at } : {}), picks: { ...picks, [q.qid]: p }, typing: typing ? q.qid : undefined }, bot)}
+                  onLeave={() => s.leaveClarify(item.request_id, q.qid, bot)}
+                  onGone={(gone) => s.clarifyFieldGone(item.request_id, q.qid, bot, gone)}
+                />
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+      <div ref={row} className={`card-acts${steps ? " iv-nav ask-row" : ""}`} data-missed={settled.off || undefined}>
+        {steps && (
+          <button type="button" className="card-btn soft" disabled={busy || at === 0} onClick={() => go(at - 1)}>
+            {t("card.prev")}
+          </button>
+        )}
+        {steps && !review ? (
+          <button key="next" type="submit" className="card-btn primary iv-fwd" disabled={busy}>
+            {t("card.next")}
+          </button>
+        ) : (
+          <button key="submit" type="submit" className="card-btn primary iv-fwd" disabled={busy || !given} onClick={(e) => review && !settled.takes(e) && e.preventDefault()}>
+            {t("card.submit")}
+          </button>
+        )}
+        {/* one at a time it waits for the answers: beside Next, a finger that misses would skip the card */}
+        {!given && (!steps || review) && (
+          <button type="button" className="card-btn soft" disabled={busy} onClick={(e) => (!review || settled.takes(e)) && void submit()} data-testid="iv-skip-all">
             {t("card.skipAll")}
           </button>
         )}
-        <span className="iv-count" data-testid="iv-count">
-          {t("card.answered", { given, n: qs.length })}
-          {given > 0 && given < qs.length ? t("card.skipped", { n: qs.length - given }) : ""}
-        </span>
+        {(!steps || review) && (
+          <span className="iv-count" data-testid="iv-count">
+            {t("card.answered", { given, n: qs.length })}
+            {given > 0 && given < qs.length ? t("card.skipped", { n: qs.length - given }) : ""}
+          </span>
+        )}
+        {steps && <span className="vh" aria-live="polite">{settled.missed > 0 && <span key={settled.missed}>{t("ask.moved")}</span>}</span>}
         {err && <span className="card-err">{t("card.notSent", { error: err })}</span>}
       </div>
     </form>

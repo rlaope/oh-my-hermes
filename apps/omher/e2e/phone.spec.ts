@@ -378,6 +378,149 @@ test("a folder chat's ask is answered in Needs you, and nothing there or in its 
   await page.context().close();
 });
 
+/** Goes to the next question, or back to the one before. */
+const next = (card: Locator) => card.getByRole("button", { name: "Next", exact: true }).tap();
+const back = (card: Locator) => card.getByRole("button", { name: "Back", exact: true }).tap();
+const answersSent = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.respond").map((c: any) => c.params.answers);
+
+test("a phone asks one question at a time, shows the answers, and sends them only on Submit", async ({ browser }) => {
+  const page = await open(browser);
+  await mock("mock.ask", { bot: "kami", kind: "interview" });
+  await page.getByTestId("phone-bot-kami").tap();
+  const card = page.locator(".thread").getByTestId("card-interview");
+  const at = card.getByTestId("iv-step");
+  await expect(at).toHaveText("1/3");
+  await expect(card.getByTestId("iv-question")).toHaveCount(1);
+  const read = card.getByText("Question 1 of 3"); // for a screen reader; the eye has "1/3"
+  expect((await read.boundingBox())!.width).toBeLessThanOrEqual(1);
+  await expect(card.getByRole("button", { name: "Back", exact: true })).toBeDisabled();
+  await expect(card.getByRole("button", { name: "Submit" })).toHaveCount(0);
+  await expect(card.locator(".iv-num").first()).toBeHidden(); // a number is a key to press
+  const skip = card.getByTestId("iv-skip-all");
+  for (const n of ["2", "3"]) {
+    await expect(skip).toHaveCount(0); // a finger that misses Next must not skip the card
+    await next(card);
+    await expect(at).toHaveText(`${n}/3`);
+  }
+  await expect(skip).toHaveCount(0);
+  await next(card);
+  await expect(skip).toBeVisible(); // nothing answered: offered beside the answers
+  for (let i = 0; i < 3; i++) await back(card);
+  await card.getByRole("radio", { name: "Users" }).tap();
+  await expect(at).toHaveText("1/3"); // a pick can still be changed before Next
+  await next(card);
+  await expect(at).toHaveText("2/3");
+  await expect(card.locator(".iv-step")).toBeFocused();
+  await next(card); // left without an answer
+  const field = card.locator("input.card-in");
+  await field.fill("the beta");
+  await field.press("Enter"); // the keyboard's own key goes on, and sends nothing
+  const review = card.getByTestId("iv-review");
+  await expect(review.locator("li")).toHaveText([/Who is the release note for\?Users/, /Which sections should it have\?no answer/, /Anything to leave out\?the beta/]);
+  await expect(card.getByTestId("iv-count")).toHaveText("2 of 3 answered · 1 will be skipped");
+  expect(await card.locator(".card-btn").evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().height < 44).map((e) => e.textContent))).toEqual([]);
+  await fits(page, "the answers before Submit");
+  await review.getByRole("button", { name: "Change: Which sections should it have?" }).tap();
+  await expect(at).toHaveText("2/3");
+  await card.getByRole("checkbox", { name: "Fixes" }).tap();
+  await next(card);
+  await expect(field).toHaveValue("the beta");
+  await next(card);
+  expect(await answersSent()).toEqual([]);
+  await page.waitForTimeout(600);
+  await card.getByRole("button", { name: "Submit" }).tap();
+  await expect.poll(answersSent).toHaveLength(1);
+  expect((await answersSent())[0]).toMatchObject({ q1: "Users", q3: "the beta" });
+  expect(JSON.stringify((await answersSent())[0].q2)).toContain("Fixes");
+  await expect(card).toHaveCount(0);
+  await page.context().close();
+});
+
+test("a double tap on the last Next does not submit, and a second one on Back does not skip all", async ({ browser }) => {
+  const page = await open(browser);
+  await mock("mock.ask", { bot: "kami", kind: "interview" });
+  await page.getByTestId("phone-bot-kami").tap();
+  const card = page.locator(".thread").getByTestId("card-interview");
+  /** Two taps at one place, as fast as a finger makes them. */
+  const twice = async (name: string) => {
+    const b = (await card.getByRole("button", { name, exact: true }).boundingBox())!;
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+    await page.touchscreen.tap(x, y);
+    await page.waitForTimeout(80);
+    await page.touchscreen.tap(x, y);
+  };
+  await card.getByRole("radio", { name: "Users" }).tap();
+  await next(card);
+  await next(card);
+  await expect(card.getByTestId("iv-step")).toHaveText("3/3");
+  // the button that sends, at the very place of the tap: a card at the end of the chat keeps its lower edge
+  await card.getByRole("button", { name: "Next", exact: true }).tap();
+  await card.getByRole("button", { name: "Submit" }).tap();
+  await page.waitForTimeout(300);
+  expect(await answersSent()).toEqual([]);
+  await expect(card.getByTestId("iv-review")).toBeVisible();
+  await back(card);
+  await back(card);
+  await card.getByRole("checkbox", { name: "Fixes" }).tap();
+  await twice("Back");
+  await expect(card.getByTestId("iv-step")).toHaveText("1/3");
+  await page.waitForTimeout(300);
+  expect(await answersSent()).toEqual([]);
+  await page.context().close();
+});
+
+test("the question on the screen stays when the card is drawn again, and Next leaves the text field", async ({ browser }) => {
+  const page = await open(browser);
+  await mock("mock.ask", { bot: "kami", kind: "interview" });
+  await page.getByTestId("phone-bot-kami").tap();
+  const card = page.locator(".thread").getByTestId("card-interview");
+  await next(card);
+  await next(card);
+  await card.locator("input.card-in").tap();
+  await page.keyboard.type("the beta");
+  const saved = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save").map((c: any) => c.params.answer);
+  await page.waitForTimeout(800);
+  expect(await saved()).toEqual([]);
+  // some browsers leave the cursor in the field when a button is pressed
+  await card.getByRole("button", { name: "Back", exact: true }).evaluate((b: HTMLElement) => b.click());
+  await expect.poll(saved).toEqual(["the beta"]);
+  await expect(card.getByTestId("iv-step")).toHaveText("2/3");
+  const opened = (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.open").length;
+  await mock("mock.emit", { events: [{ event: "chat.resync", bot: "kami" }] });
+  await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.open").length).toBeGreaterThan(opened);
+  await page.waitForTimeout(500);
+  await expect(card.getByTestId("iv-step")).toHaveText("2/3");
+  await page.goBack();
+  await page.getByTestId("phone-tab-needs").tap();
+  await expect(page.getByTestId("phone-need").getByTestId("iv-step")).toHaveText("2/3");
+  await page.setViewportSize({ width: 844, height: 390 }); // turned sideways
+  await expect(page.getByTestId("phone-need").getByTestId("iv-step")).toHaveText("2/3");
+  await expect(page.getByTestId("phone-need").getByTestId("iv-question")).toHaveCount(1);
+  expect(await saved()).toEqual(["the beta"]);
+  await page.context().close();
+});
+
+for (const [width, lang, theme] of [[320, "ko", "light"], [390, "en", "dark"], [390, "ja", "light"], [320, "zh", "dark"]] as const)
+  test(`every step of a question card fits a phone, ${width} ${lang} ${theme}`, async ({ browser }) => {
+    const page = await open(browser, { width, height: 700, lang, theme });
+    await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 90_000 });
+    await page.getByTestId("phone-bot-kami").tap();
+    const card = page.locator(".thread").getByTestId("card-interview");
+    for (const step of ["1", "2", "3", "answers"]) {
+      if (step === "answers") await expect(card.getByTestId("iv-review")).toBeVisible();
+      else await expect(card.getByTestId("iv-step")).toHaveText(`${step}/3`);
+      if (step === "2") await card.getByRole("checkbox").first().tap();
+      await fits(page, `question step ${step}`);
+      const nav = card.locator(".iv-nav > .card-btn");
+      const boxes = await nav.evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((b) => [Math.round(b.top), b.height]));
+      expect(new Set(boxes.map((b) => b[0])).size, `one row on step ${step}`).toBe(1);
+      for (const b of boxes) expect(b[1]).toBeGreaterThanOrEqual(44);
+      await shot(page, `question-step-${step}-${width}-${lang}-${theme}-mock`);
+      if (step !== "answers") await card.locator(".iv-fwd").tap();
+    }
+    await page.context().close();
+  });
+
 test("picks on a phone's question card are back after a reload, every row takes a finger, and only new answers go late", async ({ browser }) => {
   const page = await open(browser);
   await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 14_000 });
@@ -385,6 +528,7 @@ test("picks on a phone's question card are back after a reload, every row takes 
   const card = page.getByTestId("phone-need").getByTestId("card-interview");
   await expect(card).toContainText("Answers you picked or finished typing go to the bot when time runs out.");
   await card.getByRole("radio", { name: "Users" }).tap();
+  await next(card);
   await card.getByRole("checkbox", { name: "Fixes" }).tap();
   const saves = async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save").length;
   await expect.poll(saves).toBe(2);
@@ -394,8 +538,11 @@ test("picks on a phone's question card are back after a reload, every row takes 
   await page.reload();
   await page.getByTestId("phone-bot-kami").tap();
   const again = page.locator(".thread").getByTestId("card-interview");
-  await expect(again.getByRole("radio", { name: "Users" })).toBeChecked();
+  await expect(again.getByTestId("iv-step")).toHaveText("3/3"); // the first one still without an answer
+  await back(again);
   await expect(again.getByRole("checkbox", { name: "Fixes" })).toBeChecked();
+  await back(again);
+  await expect(again.getByRole("radio", { name: "Users" })).toBeChecked();
   for (const h of await again.locator(".iv-chip").evaluateAll((rows) => rows.map((r) => r.getBoundingClientRect().height))) expect(h).toBeGreaterThanOrEqual(44);
   await shot(page, "question-chat-mock");
   const late = page.getByRole("button", { name: "Answer anyway" });
@@ -425,7 +572,10 @@ test("the phone's Back leaves an answer's text field: its text is kept, and the 
   const page = await open(browser);
   await mock("mock.ask", { bot: "kami", kind: "interview", timeout_ms: 9_000 });
   await page.getByTestId("phone-bot-kami").tap();
-  await page.locator(".thread").getByTestId("card-interview").locator("input.card-in").last().fill("the beta");
+  const card = page.locator(".thread").getByTestId("card-interview");
+  await next(card);
+  await next(card);
+  await card.locator("input.card-in").fill("the beta");
   await page.goBack();
   await expect(page.getByTestId("phone")).toHaveAttribute("data-view", "home");
   await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save").map((c: any) => c.params.answer)).toEqual(["the beta"]);
@@ -447,7 +597,9 @@ for (const how of ["the link drops", "the bridge asks for the chat to be read ag
     await mock("mock.ask", { bot: "kami", kind: "interview" });
     await page.getByTestId("phone-bot-kami").tap();
     const card = page.locator(".thread").getByTestId("card-interview");
-    const field = card.locator("input.card-in").last();
+    const field = card.locator("input.card-in");
+    await next(card);
+    await next(card);
     await field.tap();
     await page.keyboard.type("old words");
     const ask = (await mock("mock.asked", { bot: "kami" })).asks.at(-1);

@@ -327,7 +327,11 @@ test("Windows: an install that ends omher inside the call still finds what is op
   await expect.poll(() => page.evaluate(() => (window as unknown as { __exited?: boolean }).__exited)).toBe(true);
   await page.waitForTimeout(800);
   const all = await calls(page, true);
-  expect(all.slice(all.indexOf("download") + 1)).toEqual(["save", "install"]);
+  // On a slow page the debounce's own save comes first. Each save writes everything that is open, so more of them are
+  // fine; what counts is one right before the install and nothing after it.
+  const after = all.slice(all.indexOf("download") + 1);
+  expect(after.slice(-2)).toEqual(["save", "install"]);
+  expect(after.slice(0, -2).filter((c) => c !== "save")).toEqual([]);
   const snap = await page.evaluate(() => localStorage.getItem("omher.resume") ?? "");
   expect(snap).toContain("half-written thought");
 });

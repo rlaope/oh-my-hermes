@@ -72,7 +72,9 @@ DEFINITION = SkillDefinition(
         f"Read `{REFERENCE_PATH}`: the file format, and what makes a terminal theme good.",
         "Turn the wish into a plan before you write: the light in the scene, two or three colours from it, one accent for "
         "the cursor, dark or light, and gradient or picture.",
-        "Run `omher theme list --json` and take an id that is not there. Write the picture first and `theme.json` last.",
+        "Run `omher theme list --json` and take an id that is not there. One marked `bundled` comes with omher: when it "
+        "already is the wish, preview it and apply it instead. It cannot be edited, so a change to it is a new folder. "
+        "Write the picture first and `theme.json` last.",
         "Run `omher theme check <id> --json`. Exit 3: each finding has the field, what it is and, where one exists, a "
         "value that only just passes as `try`; keep its hue, go a step past it, move its bright pair along, and check again. "
         "Exit 4: the picture was not measured; convert it to an "
