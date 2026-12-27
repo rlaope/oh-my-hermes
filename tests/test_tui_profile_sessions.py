@@ -5,10 +5,10 @@ from concurrent.futures import Future
 from contextlib import closing
 from pathlib import Path
 import sqlite3
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import make_test_tempdir
 from _tui_lines import line_text
 from test_tui_modes import answer, make_app, type_text
 from test_tui_resume_feedback import reply
@@ -52,7 +52,7 @@ def insert(db: sqlite3.Connection, sid: str, title: str, *, source: str = "local
 
 class ProfileSessionsTests(unittest.TestCase):
     def setUp(self) -> None:
-        temp = self.enterContext(TemporaryDirectory(dir=Path.cwd(), prefix=".test-profile-sessions-"))
+        temp = self.enterContext(make_test_tempdir(".test-profile-sessions-"))
         self.root = Path(temp) / ".hermes"
         self.default = self.root / "state.db"
         self.named = self.root / "profiles" / "night" / "state.db"

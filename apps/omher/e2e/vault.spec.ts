@@ -1,4 +1,4 @@
-// Settings › Connections › site logins (src/connections/vault, BOUNDARY rule 123), against the mock bridge: a login is
+// Settings › Connections › site logins (src/connections/vault, BOUNDARY rule 124), against the mock bridge: a login is
 // added, moved and removed, a password manager unlocked and locked, and what was typed stays nowhere in the page.
 import { expect, test, type Page } from "@playwright/test";
 

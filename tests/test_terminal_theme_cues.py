@@ -76,6 +76,48 @@ class TerminalThemeCues(unittest.TestCase):
         ):
             self.assertNotIn("terminal-theme", awareness_route_hint_context(message), message)
 
+    def test_a_look_and_a_terminal_in_one_message_get_no_hint(self) -> None:
+        for message in (
+            "which airport terminal has the darkest, quietest lounge for a nap at Heathrow",
+            "in the terminal, convert background.png to jpg with imagemagick",
+            "make my deploy script print errors in red and successes in green when run in a terminal",
+            "bloomberg terminal looks so dated, why has the company never changed its black and orange style",
+            "terminal statements in this grammar are highlighted light blue in the textbook, what does terminal mean here",
+            "make a slide with a mock terminal in dark style for the investor deck",
+            "edit this photo of an old mainframe terminal so the colors look warmer",
+            "convert all the photos in this folder to black and white from the terminal",
+            "use the terminal to change the wallpaper on my mac", "go to the terminal and change the theme of the site",
+            "set the brightness of my monitor from the terminal", "use a dark theme for the charts and open the terminal",
+            "drop the colour column from the table in my terminal", "add a theme switch to the terminal",
+            "make my terminal sound softer", "my terminal has a background job stuck",
+            "my terminal is using 90 percent cpu, make it lighter", "get me the hex code of the blue in my terminal",
+            "send Sam a photo of my terminal with the blue prompt", "use my terminal to build the dark theme bundle",
+            "put the terminal in the background", "why is my terminal so dark",
+            "the light rail stop near my terminal is closed", "change the default terminal theme to dark",
+            "apply the terminal theme to every new tab", "turn off the terminal background when idle",
+            "set the terminal background color to black in the settings page", "use the terminal theme in the preview pane too",
+            "터미널 아이콘 색 바꿔줘", "터미널 스크린샷 배경 투명하게 해줘", "터미널 분위기 카페 추천해줘",
+            "터미널 분위기 카페 찾아줘", "고속버스터미널 분위기 좋은 카페 추천해줘", "터미널 분위기 좋은 식당 추천해줘", "터미널 색상 하드코딩된 거 빼줘",
+        ):
+            self.assertNotIn("terminal-theme", awareness_route_hint_context(message), message)
+
+    def test_a_developer_at_work_gets_no_theme(self) -> None:
+        for message in (
+            "undo the last commit from the terminal", "revert the last commit in my terminal", "restore the original database from the terminal",
+            "go back to the previous branch in my terminal", "switch back to the default node version in the terminal",
+            "rename my terminal color helper functions", "move my terminal colors to constants.go", "merge my terminal colors branch",
+            "extract my terminal colors into a shared module", "document my terminal colour constants", "theme my terminal ui",
+            "make a theme for my terminal ui", "change the terminal theme for the demo recording script", "fix the terminal colors",
+            "change my terminal colour enum to a string union", "my terminal dark mode detection code is wrong",
+            "my terminal needs a modern node version", "my terminal is red with stack traces after the merge",
+            "my terminal has a deep stack trace, what caused it", "my terminal is cool but the build takes forever",
+            "make the terminal look like the figma design", "give the terminal a light wrapper so I can mock it", "add themes to the terminal",
+            "the terminal should have a high z-index", "make my terminal lighter, it uses 2 GB of ram",
+            "cache the terminal background image so it loads once", "design a terminal theme and publish it to npm",
+            "write a blog post about how to design a terminal theme", "I need a picture of the airport terminal background",
+        ):
+            self.assertNotIn("terminal-theme", awareness_route_hint_context(message), message)
+
     def test_the_skill_promises_no_see_through_window(self) -> None:
         self.assertIn("window is never see-through, so say that plainly", REFERENCE)
 

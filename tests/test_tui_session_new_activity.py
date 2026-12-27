@@ -6,11 +6,11 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
-from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest import mock
 
+from _test_temp_root import make_test_tempdir
 from _tui_lines import line_text
 from test_tui_modes import make_app
 
@@ -164,7 +164,7 @@ def insert_message(
 
 class SessionNewActivityTests(unittest.TestCase):
     def setUp(self) -> None:
-        temp = self.enterContext(TemporaryDirectory(dir=Path.cwd(), prefix=".test-session-new-"))
+        temp = self.enterContext(make_test_tempdir(".test-session-new-"))
         self.root = Path(temp) / ".hermes"
         self.omh_home = Path(temp) / ".omh"
         self.default_db = self.root / "state.db"
@@ -1283,7 +1283,7 @@ class SessionNewActivityTests(unittest.TestCase):
 
     def test_c2_odd_home_paths_and_idle_read_creates_no_sidecars(self) -> None:
         odd_names = ("a#b", "50%41") if os.name == "nt" else ("a#b", "a?b", "50%41")
-        with TemporaryDirectory(dir=Path.cwd(), prefix=".test-odd-home-") as temp_dir:
+        with make_test_tempdir(".test-odd-home-") as temp_dir:
             base = Path(temp_dir)
             decoy_dir = base / "50A"
             decoy_dir.mkdir(parents=True, exist_ok=True)

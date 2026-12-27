@@ -817,11 +817,9 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
                        spent=(hermes_home, children))
     dag_run.require_named_roles(args["nodes"])  # a new definition names the role of a node that reads like a check
     path = dag_run.record_path(omh_home, durable, run)
-    with dag_run.locked(path):
+    with dag_run.admission_lock(path.parent) as admission, dag_run.locked(path):
         _require_unused_destination(path, durable)
-        if not dag_run.make_room(omh_home, durable, _children(omh_home, segments, hermes_home), now):
-            raise dag_run.DagRefusal(
-                "too_many_runs", "This conversation already keeps the most dag runs it can; cancel one that is not needed.")
+        retiring = dag_run.make_room(omh_home, durable, _children(omh_home, segments, hermes_home), now, admission)
         _require_unused_destination(path, durable)
         backend = terminal_backend()
         if backend:
@@ -853,12 +851,13 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
         if base is not None:
             carry = dag_run.carry_forward(
                 record, base,
-                [prior for prior, _path in dag_run.every_run(omh_home) if prior.get("run") != run or
-                 prior.get("session_id") != durable],
+                [prior for prior, source in dag_run.every_run(omh_home) if source not in retiring and
+                 (prior.get("run") != run or prior.get("session_id") != durable)],
                 handoff_of=lambda prior, node: _prior_handoff(omh_home, prior, node), now=now, remote=bool(backend))
         _require_unused_destination(path, durable)
         (path.parent / run).mkdir(parents=True, exist_ok=True, mode=0o700)
-        dag_run.write_run(path, record)
+        dag_run.publish_run(path, record, retiring)
+        admission.close()  # Only the new run's own lock is needed to hand out its first wave.
         derived = dag_run.derive(record, [], now)
         return _ready("define", record, path, derived, [], omh_home, hermes_home, now, shown, task=task, live=live, budget=budget,
                       limits=limits, ignored=ignored, carry=carry, say=fast_note, joined=joined)

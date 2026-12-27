@@ -111,9 +111,12 @@ Check a download against `SHA256SUMS.txt` on the same release:
 ### Where omher looks for Hermes
 
 1. `OMHER_HERMES_PYTHON`, if set (any Python that can import Hermes).
-2. `HERMES_HOME/hermes-agent/venv` (then `.venv`), if `HERMES_HOME` is set.
-3. The installer's default home: `~/.hermes/hermes-agent/venv/bin/python` on macOS and Linux,
+2. `HERMES_HOME/hermes-agent/venv` (then `.venv`), if `HERMES_HOME` is set to a home of your own.
+3. The Hermes desktop app your `hermes` command belongs to (macOS and Linux): the app keeps
+   `~/.local/bin/hermes` a link into itself, and omher reads that link.
+4. The installer's default home: `~/.hermes/hermes-agent/venv/bin/python` on macOS and Linux,
    `%LOCALAPPDATA%\hermes\hermes-agent\venv\Scripts\python.exe` on Windows.
+5. `Hermes Agent.app` in `/Applications` or `~/Applications` (macOS), if it never made that link.
 
 ### No Hermes here: connect to a server
 

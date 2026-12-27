@@ -1814,7 +1814,7 @@ class DocPins(unittest.TestCase):
         # 96: rule 96 (the opt-in next-prompt suggestion: OMH's own `next_prompt` contract hides and strips the
         # `omh-next` block, `turn.end` offers it by the saved mode, the composer only fills itself with it).
         # 97: rule 97 (only the app changes the person's own Hermes: the app and its peer links start the bridge with
-        # `--app` and the token in OMHER_BRIDGE_TOKEN; any other bridge on the real home serves GUARDED_READ_OPS only).
+        # `--app` and the token on stdin; any other bridge on the real home serves GUARDED_READ_OPS only).
         # 98: rule 98 (omher's record of the rooms it made, ~/.omher/rooms/created.json: rooms.list marks origin
         # omher/elsewhere, none when unread; elsewhere rows of disbanded rooms' bot_room sessions are left out).
         # 99: rule 99 (realtime voice: four non-secret loopback HTTP routes, interactive-ticket loopback WS relays for
@@ -1845,6 +1845,7 @@ class DocPins(unittest.TestCase):
         # 120: terminal themes as checked data files a person and an agent edit; pictures from the shell's dialog, never a path.
         # 121: Hermes' secure prompts on a card in the chat; the value goes only into the response frame, never stored.
         # 122: Settings › Connections, one read-only op that starts no gateway and unlocks nothing; refused to a phone.
+        # 123: picked answers of a question card are saved one by one, never submitted, and reach the bot when time runs out.
         # 124: site logins and password managers, seven ops for this computer's own page; a value goes into one Hermes call.
         self.assertTrue(6 <= len(rules) <= 124, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
@@ -5096,16 +5097,17 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
             self.assertTrue(set(params) <= {"shell", "host", "port", "label", "check", "id", "mode", "bootstrap"}, (fn, params))
         # the remote script's only inputs are hex and numbers made here
         script = self.peers.split("pub fn remote_script(", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("sha12: &str, size: usize, remote_port: u16, token: &str", script)
-        self.assertIn("token.bytes().all(|c| c.is_ascii_hexdigit())", script)
+        self.assertIn("sha12: &str, size: usize, remote_port: u16)", script)
 
     def test_key_login_only_and_no_secret_is_kept(self) -> None:
         code = "\n".join(l for l in self.peers.splitlines() if not l.lstrip().startswith("//"))
         for banned in ("password", "passphrase", "SSH_ASKPASS", "sshpass", "IdentityFile", "-i ", "StrictHostKeyChecking=no"):
             self.assertNotIn(banned, code, banned)
-        # the token reaches the remote bridge through its environment, never its argv
-        self.assertIn("OMHER_BRIDGE_TOKEN={token} exec", self.peers)
-        self.assertNotIn("--token", self.peers.split("pub fn remote_script(", 1)[1].split("\n}\n", 1)[0])
+        # the token reaches the remote bridge over stdin: the script is an ssh argument, so it holds no token
+        script = self.peers.split("pub fn remote_script(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('echo OMHER_PEER_TOKEN\nexec "$py" "$f"', script)
+        for banned in ("{token}", "OMHER_BRIDGE_TOKEN", "--token "):
+            self.assertNotIn(banned, script)
         self.assertIn('os.environ.get("OMHER_BRIDGE_TOKEN", "")', self.bridge)
 
     def test_the_remote_writes_only_under_omher_peer(self) -> None:
@@ -5641,12 +5643,14 @@ class TasksReadOnly(unittest.TestCase):
         self.assertNotIn("bridge.request", page)
         store = (UI_SRC / "state" / "store.ts").read_text(encoding="utf-8")
         start = store.split("async startTaskThread(", 1)[1].split("\n    },\n", 1)[0]
-        # the task's thread starts through the store's one createThread (the + press's), its only request thread.create
+        # the task's thread starts through the store's one createThread (the + press's), without a project id it uses thread.create
         self.assertEqual(re.findall(r'(threadReq|bridge\.request)\("([a-z.]+)"', start), [])
         self.assertIn("const thread = await createThread(bot, title);", start)
         self.assertIn("await actions.threadSend(bot, thread, text);", start)
         create = store.split("const createThread = async (", 1)[1].split("\n  };\n", 1)[0]
-        self.assertEqual(re.findall(r'(threadReq|bridge\.request)\("([a-z.]+)"', create), [("threadReq", "thread.create")])
+        self.assertEqual(re.findall(r'(threadReq|bridge\.request)\("([a-z.]+)"', create), [
+            ("threadReq", "thread.create"), ("threadReq", "thread.project")])
+        self.assertIn('projectId === undefined\n        ? await threadReq("thread.create", reqParams)', create)
         host = (UI_SRC / "tasks" / "host.ts").read_text(encoding="utf-8")
         self.assertEqual(sorted(set(re.findall(r'invoke<[^>]+>\("([a-z_]+)"', host))), ["gh_accounts", "gh_dash", "tasks_list", "tasks_me", "tasks_remote", "tasks_status", "tasks_view"])
 
@@ -7668,7 +7672,7 @@ class RemoteOnlyMode(unittest.TestCase):
         self.assertIn("export const REMOTE_OPS: Record<PageOp, OpRule> = {", ops)
         for op, rule in (("folder.open", "never"), ("folder.resume", "never"), ("chat.attach", "never"), ("cli.title", "never")):
             self.assertIn(f'"{op}": {{ send: "{rule}"', ops)
-        for op, field in (("bots.set_avatar", "data"), ("runs.cli", "cwd"), ("thread.create", "cwd")):
+        for op, field in (("bots.set_avatar", "data"), ("runs.cli", "cwd"), ("thread.create", "cwd"), ("thread.project", "cwd")):
             self.assertIn(f'"{op}": {{ send: "without", field: "{field}"', ops)
         # the page writes to a bridge socket in one place only (lib/bridge.ts); rule 99's opt-in GPT-Live WebRTC
         # DataChannel (`oai-events` in chat/voice/voiceLive.ts) is the sole other `.send(JSON.stringify(` call and is
@@ -9961,6 +9965,38 @@ class TrackCDProtocolBoundary(unittest.TestCase):
         self.assertIn("followlinks=False", skills_src)
         self.assertIn("is_symlink()", skills_src)
 
+    def test_room_attachment_save_download_stays_desktop_dialog_only(self) -> None:
+        import json
+
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("save_download", doc)
+
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("async fn save_download(", lib)
+        fn_body = lib[lib.index("async fn save_download("):]
+        fn_body = fn_body[: fn_body.index("\n}\n")]
+        self.assertIn("session_files::safe_name", fn_body)
+        self.assertIn("file_download::MAX_BYTES", fn_body)
+        self.assertIn("blocking_save_file()", fn_body)
+        self.assertIn("file_download::save_bytes_to_path", fn_body)
+
+        dl = (SHELL / "file_download.rs").read_text(encoding="utf-8")
+        save_body = dl[dl.index("pub fn save_bytes_to_path("):]
+        self.assertIn("O_NOFOLLOW", save_body)
+        self.assertIn("is_symlink()", save_body)
+        self.assertIn("is_dir()", save_body)
+        self.assertIn("MAX_BYTES", save_body)
+
+        phone_allow = json.loads((UI_SRC.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8"))
+        self.assertNotIn("save_download", phone_allow)
+
+        guest = (SHELL / "web_preview.rs").read_text(encoding="utf-8")
+        self.assertIn(".on_download(|_, _| false)", guest)
+
+        rooms = (UI_SRC / "pages" / "Rooms.tsx").read_text(encoding="utf-8")
+        self.assertIn("saveBase64Download(", rooms)
+        self.assertNotIn("triggerBase64Download", rooms)
+
 
 class UsageCliQuotaBoundary(unittest.TestCase):
     """Rule 17 addition (#3480): fixed read-only CLI quota reads for `agy usage --json` and `ocx account list --quota --json`."""
@@ -10285,8 +10321,9 @@ class RealHomeGuardIsRule97(unittest.TestCase):
 
     RULE_97 = (
         "97. Only the omher app may change the person's own Hermes through the bridge.",
-        "The app starts its bridge with `--app` and hands it the launch token in `OMHER_BRIDGE_TOKEN`, never on the"
-        " command line (the bridge drops it from its environment at once, so nothing it starts inherits it),",
+        "The app starts its bridge with `--app` and hands it the launch token as the first line on its"
+        " stdin, never on the command line or in its environment, which other processes of the same user can read"
+        " (hardening, not a boundary; nothing the bridge starts inherits the token),",
         "opens no thread from a bot's `omher-thread` block and attaches only to a gateway that already runs (it never"
         " starts one),",
         "every op outside the bridge's `GUARDED_READ_OPS` list is refused with `real_home_guarded`,",
@@ -10307,11 +10344,11 @@ class RealHomeGuardIsRule97(unittest.TestCase):
     def test_the_app_and_peer_launches_pass_app_and_keep_the_token_off_the_argv(self) -> None:
         args = self.shell.split("pub fn bridge_args(", 1)[1].split("\n}\n", 1)[0]
         self.assertIn('"--app".into()', args)
-        self.assertNotIn("--token", args)
-        self.assertIn(".env(BRIDGE_TOKEN_ENV, &token)", self.shell)
-        self.assertIn('pub const BRIDGE_TOKEN_ENV: &str = "OMHER_BRIDGE_TOKEN";', self.shell)
+        self.assertIn('"--token-stdin".into()', args)
+        self.assertNotIn('"--token".into()', args)
+        self.assertNotIn("OMHER_BRIDGE_TOKEN", self.shell)
         script = self.peers.split("pub fn remote_script(", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn('--port {remote_port} --app --exit-on-stdin-eof', script)
+        self.assertIn('--port {remote_port} --app --token-stdin --exit-on-stdin-eof', script)
 
     def test_the_guard_sits_in_the_one_dispatch_and_reads_only_listed_ops(self) -> None:
         dispatch = self.bridge.split("    async def _handle_frame(self, ws, raw) -> None:", 1)[1].split("\n    async def ", 1)[0]
@@ -10938,6 +10975,11 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             "Moving a thread (`thread.move`, triggered only by an explicit person action \"Move to project…\") calls Hermes' own `session.mutate` with the `workspace` operation strictly on a recorded thread of that bot",
         ):
             self.assertIn(_flat(snippet), text)
+        self.assertIn("Remote-only New thread sends `thread.project` with the selected bot's project ID, never a path.", text)
+        self.assertIn('"thread.project": self.op_thread_create', self.src)
+        for name in ("PEER_FORWARD", "PHONE_OPS", "GUARDED_READ_OPS"):
+            allowed = re.search(name + r" = frozenset\(\{(.*?)\}\)", self.src, re.S).group(1)
+            self.assertNotIn('"thread.project"', allowed)
         self.assertIn('"projects.list"', self.src)
         self.assertIn('"thread.move"', self.src)
         move_body = ast.unparse(self.fns["op_thread_move"])
@@ -10945,7 +10987,9 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertIn("self._mutate_session(conn, chat.runtime_id, chat, 'workspace', {'cwd': cwd})", move_body)
         self.assertNotIn('"session.workspace.move"', self.src)  # Hermes' gateway refuses it
         resolve_body = ast.unparse(self.fns["_resolve_bot_project_cwd"])
+        self.assertIn("an unknown or ambiguous name leaves the default folder unchanged", text)
         self.assertIn("conn.projects", resolve_body)
+        self.assertIn("len(matches) != 1", resolve_body)
         self.assertIn("os.path.isdir", resolve_body)
 
     def test_rule_85_discord_emoji_sync_is_explicit_only(self) -> None:
@@ -10992,6 +11036,37 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertNotIn("discord_emoji_request", conn_src)
         listed = self.src.split("GUARDED_READ_OPS = frozenset({", 1)[1].split("})", 1)[0]
         self.assertNotIn('"memory.sync_discord_emoji"', listed)
+
+
+class SavedAnswersAreRule123(unittest.TestCase):
+    """Rule 123: a picked answer goes to Hermes' own `clarify.lock`, and only Submit or the end of the wait ends the ask."""
+
+    def setUp(self) -> None:
+        self.src, _tree, self.fns = _bridge_ast()
+
+    def test_the_rule_is_written(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for words in ("123. Answers a person picks on a bot's question card are kept one by one, before Submit, through one bridge op (`clarify.save`)",
+                      "It never submits the ask", "no pick leaves the bridge before Submit", "Picks are not written to disk or to a log",
+                      "answers go only as an ordinary message of that chat (`answerLate`), on the person's press",
+                      "the bridge refuses to keep it (`asks_secret`, the page's own word list)",
+                      "Picks leave the bridge's memory with their ask",
+                      "an older one is refused and answered with the newer pick", "a page sends only what the person changes there",
+                      "Text counts once the person has left its field; a field that is only drawn again", "of at most 16,000 characters (`PHONE_PICK_MAX`)"):
+            self.assertIn(words, text)
+
+    def test_only_the_lock_helper_sends_a_pick_and_nothing_stores_one(self) -> None:
+        self.assertEqual([n for n, f in self.fns.items() if '"clarify.lock"' in (ast.get_source_segment(self.src, f) or "")], ["_lock_answer"])
+        save, lock, last = (ast.get_source_segment(self.src, self.fns[n]) or "" for n in ("op_clarify_save", "_lock_answer", "_interview_last"))
+        self.assertLess(save.index("iv.held[qid] = answer"), save.index("self._lock_answer("))
+        self.assertLess(save.index("if qid in iv.secret:"), save.index("iv.held[qid] = answer"))
+        self.assertLess(save.index("if rev != now:"), save.index("iv.held[qid] = answer"))
+        self.assertEqual(sorted(n for n, f in self.fns.items() if ".batches.clear()" in (ast.get_source_segment(self.src, f) or "")), ["_clear_batches"])
+        for body in (save, lock):
+            for word in ("log.", "write", "open(", "print("):
+                self.assertNotIn(word, body)
+        self.assertIn('log.info("last picks not handed over: %s", type(e).__name__)', last)
+        self.assertNotIn("write", ast.get_source_segment(self.src, self.fns["clarify_limit"]) or "")
 
 
 class SecurePromptsAreRule121(unittest.TestCase):

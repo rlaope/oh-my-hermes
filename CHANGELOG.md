@@ -12,6 +12,13 @@ All notable changes will be documented here.
   - Leaving a login form you typed in asks first, wherever you go. If you leave while it is
     saving, a notice says what came of it, and a save that failed keeps the site and
     username, never the password.
+- **A paired run no longer loses a cell to its own git calls.** The two arms added and
+  removed their worktrees at the same moment, and now and then git refused one: the cell
+  crashed, or its worktree stayed behind. These git calls now take turns.
+- **A pasted run of spaces or dots no longer holds up an answer.** OMH reads each message
+  for a fitting skill before the model sees it. Tens of thousands of spaces, commas, dots
+  or line breaks in a row, as in a pasted table or log, took it many seconds, and the
+  gateway stood still meanwhile. Now it takes a fraction of a second.
 - **omher's remote address shows bots only.** Every browser there, on a phone or on a
   computer, now gets a small page for bots and not the desktop page: chats and threads,
   what needs your answer, Rooms to read and reply in, and settings.
@@ -31,9 +38,22 @@ All notable changes will be documented here.
   gave Hermes the same task a second time. Now it says that the delivery is unconfirmed,
   reads the chat when the link is back and shows the message once if Hermes has it.
   "Send again" on such a message reads the chat first.
+- **Scripts of an agent count right.** OMH shortened long command output for the model, and
+  did the same inside `execute_code` scripts: one that added up 1,000 printed numbers got
+  122 lines and a wrong sum, without an error. A script now gets all that Hermes returns.
+- **Agents keep what a script already loaded.** OMH told every agent that `execute_code`
+  forgets its variables between calls, so agents wrote files and read them again. Hermes
+  keeps them for the whole conversation. The wrong advice is gone.
+- **omher runs on the Hermes you use.** With the Hermes desktop app installed, omher
+  still looked only for the older install in `~/.hermes/hermes-agent`: it ran on that old
+  Hermes, or said "Hermes not found" when there was none. It now follows your `hermes`
+  command to the app (macOS and Linux).
 - `omh codegraph tests --changed` now finds tests that depend on a changed
   module through a package's `__init__.py`, even when they import a different
   submodule of that package.
+- Two DAG runs starting together now share the same 16-run session limit.
+  A new plan that fails validation or cannot be saved leaves earlier runs
+  and their handoff reports intact.
 - **An objective with a number, a target and a budget.** With `omh handover on`,
   "get the start time below a second" becomes a proposal: the number a command of
   your project prints today, the target, and the most tokens it may use. Nothing
@@ -43,6 +63,12 @@ All notable changes will be documented here.
   works the same way: OMH looks at the number without a model, and a worker starts
   only when it is out of its range.
   See [A main chat that stays free](docs/INSTALLATION.md#a-main-chat-that-stays-free).
+- **A plain Hermes chat, and OMH only on the worker.** `omh update` no longer puts OMH
+  into your main profile when you set it up in a bot profile only. Your chat can file
+  cards in any language: a refused card now names the five English labels it needs.
+  A close OMH checked says so on the card ("✓ OMH checked the close of ...: ... passed"), so one
+  without a check can be told apart.
+  See [Hold a card to its own contract](docs/AGENT-BOARD.md#hold-a-card-to-its-own-contract).
 - **omher and current Hermes agree on files and folders again.**
   - A PDF can be attached. Hermes' own PDF call no longer knows the chats of its
     gateway, so omher sends a PDF like any other file.
@@ -59,6 +85,10 @@ All notable changes will be documented here.
   package is, the tools answered `service_unavailable`, and `omh doctor` said nothing.
   Run `omh update` and restart the gateway once; until then `omh doctor` calls the
   plugin stale.
+- **`omh doctor` reads the Hermes you run.** After a move to the Hermes desktop app it
+  still compared the gateway with the older checkout in `~/.hermes/hermes-agent` and asked
+  for a restart that changed nothing, and it could not check whether Hermes loads OMH. It
+  now follows your `hermes` command to the app (macOS and Linux).
 
 - **Discord, Telegram and Slack hand project work over too.** After `omh setup`
   only the terminal chat and the app could file a card; in a messenger the chat did
@@ -69,6 +99,13 @@ All notable changes will be documented here.
   installed 7.0.0 runs `omh handover off` and then `omh handover on` once after the
   update.
 
+- **The PR delivery gate holds `hermes chat -q` and Kanban workers on current Hermes
+  too.** Hermes runs both through its gateway now and no longer sets the variable OMH
+  looked for, so OMH took them for a chat with a person in it. A command such as
+  `gh repo delete` ran there although the gate promises to refuse it. A Kanban worker
+  now needs `omh capability-policy pr-delivery on` to push its branch or open a pull
+  request, as every other run without a person does. A chat you are in is unchanged,
+  also when you resume such a run.
 - **Commit in omher's Diff tab takes only the files the diff shows.** With every file
   ticked it committed the whole folder as it was at that moment, so a file the bot
   wrote after you opened the diff, such as a `.env`, went in unseen. The tab now also

@@ -1437,6 +1437,12 @@ export interface OpMap {
   "managers.set": { params: { bot: string; name: string; enabled: boolean }; result: Record<string, never> };
   "managers.unlock": { params: { bot: string; name: string; password: string }; result: Record<string, never> };
   "managers.lock": { params: { bot: string; name: string }; result: Record<string, never> };
+  /** Keep one picked answer of an open ask before Submit (null: taken back). It never submits the ask. `rev` is the
+   *  revision of the pick the page has; not `saved`: another page changed it since, and `answer` is that newer pick. */
+  "clarify.save": {
+    params: { bot: string; request_id: string; question_id: string; answer: string | null; rev: number; session?: string };
+    result: { saved: boolean; rev: number; answer?: string | null };
+  };
   /** Rule 92: declare (or withdraw with mode "off" / null) this computer on Hermes v1.0.0 gateways. */
   "device.declare": {
     params: { bot?: string; device: DeviceDeclaration | null };
@@ -2430,12 +2436,27 @@ export type BridgeEvent =
       multi_select?: boolean;
       /** Set when the bot asks several questions at once (an interview); `question` is then the first. */
       questions?: ClarifyQuestion[];
+      /** The id of the one question, for `clarify.save`; an interview's are in `questions`. */
+      qid?: string;
       timeout_s?: number;
+      /** Seconds until Hermes stops waiting; absent when that is not known or there is no limit. */
+      left_s?: number;
+      /** `clarify.save` keeps picks of this ask. "timeout": the bot also gets them when time runs out; "submit": only on Submit. */
+      saves?: "timeout" | "submit";
+      /** How often each question's pick changed, by question id; one that never did is left out. */
+      revs?: Record<string, number>;
+      /** Picks saved so far, when a chat is opened again. */
+      answers?: ClarifyAnswers;
     })
   /** Rule 121: Hermes asks the person for a login, a code, a manager's password, a skill's key or the sudo password. */
   | (EventBase & SecureAskFields & { event: "secure.request"; request_id: string })
-  /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). */
-  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved" })
+  /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `answers`: the
+   *  bridge handed over the kept picks and Hermes took them as the answer; null for a question left out. */
+  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; answers?: ClarifyAnswers;
+      /** With `timeout`: the picks the bot got, by question id. Absent when the bridge does not know. */
+      got?: Record<string, string> })
+  /** A pick on an open question card was kept (null: taken back), here or on another page. `rev` counts its changes. */
+  | (EventBase & { event: "clarify.saved"; request_id: string; question_id: string; answer: string | null; rev: number })
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. */
   | (EventBase & { event: "steer.leftover"; text?: string; unknown?: boolean })
   | (EventBase & {
@@ -2466,6 +2487,8 @@ export type BridgeEvent =
    *  auto-switch did it, so no page switches again because of it. */
   | (EventBase & { event: "accounts.update"; auto?: boolean })
   | (EventBase & { event: "folder.closed"; reason?: string })
+  /** The bridge re-attached after a Hermes event replay gap; reload the chat for missed state. */
+  | (EventBase & { event: "chat.resync" })
   | (EventBase & {
       event: "routine.ran";
       routine_id: string;

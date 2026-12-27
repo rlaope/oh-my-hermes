@@ -377,8 +377,28 @@
         }
       }
     },
+    "chat.resync": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
     "clarify.request": {
       "fields": {
+        "answers": {
+          "optional": true,
+          "type": "ClarifyAnswers"
+        },
         "bot": {
           "optional": false,
           "type": "string"
@@ -387,11 +407,19 @@
           "optional": true,
           "type": "string[]"
         },
+        "left_s": {
+          "optional": true,
+          "type": "number"
+        },
         "multi_select": {
           "optional": true,
           "type": "boolean"
         },
         "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "qid": {
           "optional": true,
           "type": "string"
         },
@@ -407,6 +435,14 @@
           "optional": false,
           "type": "string"
         },
+        "revs": {
+          "optional": true,
+          "type": "Record<string, number>"
+        },
+        "saves": {
+          "optional": true,
+          "type": "\"timeout\" | \"submit\""
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -418,6 +454,38 @@
         "timeout_s": {
           "optional": true,
           "type": "number"
+        }
+      }
+    },
+    "clarify.saved": {
+      "fields": {
+        "answer": {
+          "optional": false,
+          "type": "string | null"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "question_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "rev": {
+          "optional": false,
+          "type": "number"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
         }
       }
     },
@@ -1003,9 +1071,17 @@
     },
     "prompt.expired": {
       "fields": {
+        "answers": {
+          "optional": true,
+          "type": "ClarifyAnswers"
+        },
         "bot": {
           "optional": false,
           "type": "string"
+        },
+        "got": {
+          "optional": true,
+          "type": "Record<string, string>"
         },
         "peer_host": {
           "optional": true,
@@ -2624,6 +2700,35 @@
         }
       },
       "result": "Record<string, never>"
+    },
+    "clarify.save": {
+      "params": {
+        "answer": {
+          "optional": false,
+          "type": "string | null"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "question_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "rev": {
+          "optional": false,
+          "type": "number"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ saved: boolean; rev: number; answer?: string | null }"
     },
     "cli.title": {
       "params": {

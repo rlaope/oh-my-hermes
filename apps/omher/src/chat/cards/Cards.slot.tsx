@@ -6,14 +6,14 @@
 // of a numbered choice picks it ("Other…" is the last number, never while typing in a field or composing) and Enter
 // picks the focused choice or sends the text. The sidebar's Needs-you strip and ⌘J scroll a card into view and focus it.
 import "./cards.css";
-import { useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type ComponentProps, type KeyboardEvent, type Ref, type RefObject } from "react";
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, ApprovalJob, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
 import { jobNames } from "../../lib/notify";
-import { approvalTitle, approvalTool, askOpen, keptJobs, terminalPreview, useStore, type ApprovalItem, type ClarifyItem } from "../../state/store";
+import { approvalTitle, approvalTool, askOpen, keptJobs, lateMessage, ranOut, terminalPreview, useStore, type ApprovalItem, type ClarifyItem } from "../../state/store";
 import { answerOf, EMPTY, pickOf, pickText, type Pick } from "./answers";
 import { useAskGate } from "./askGate";
-import { EXPIRED_LABEL, Line, useFocusRequest } from "./cardParts";
+import { clock, EXPIRED_LABEL, Line, useFocusRequest, useLeft } from "./cardParts";
 import { written } from "./written";
 import { respond } from "./respond";
 import { SecureCard } from "./SecureCard";
@@ -23,6 +23,7 @@ import { t, type Key } from "../../i18n";
 import { Popover } from "../../ui/Popover";
 import { Markdown } from "../parts/Markdown";
 import { koText } from "../parts/textLang";
+import { asksSecret } from "./asksSecret";
 import { composing, holdImeEnter } from "../../lib/ime";
 
 export const slot = "cards";
@@ -285,6 +286,36 @@ export interface QuestionKeys {
   key: (e: KeyboardEvent<HTMLElement>) => void;
 }
 
+/** The text field of an answer. Its text counts once the person leaves the field, not when another window comes to the
+ *  front. `onGone` hears when it goes away (another chat, the phone's Back, a card drawn again) and when it is drawn. */
+export function AnswerInput({ onText, onLeave, onGone, onBlur, ...rest }: Omit<ComponentProps<"input">, "onChange"> & { onText: (text: string) => void; onLeave: () => void; onGone: (gone: boolean) => void }) {
+  const typed = useRef(false);
+  const last = useRef(onGone);
+  useEffect(() => {
+    last.current = onGone;
+  });
+  useEffect(() => {
+    last.current(false);
+    return () => last.current(true);
+  }, []);
+  return (
+    <input
+      {...rest}
+      onChange={(e) => {
+        typed.current = true;
+        onText(e.target.value);
+      }}
+      onBlur={(e) => {
+        if (typed.current && document.activeElement !== e.currentTarget) {
+          typed.current = false;
+          onLeave();
+        }
+        onBlur?.(e);
+      }}
+    />
+  );
+}
+
 /** One question's choices as numbered rows, one per line (gray when selected), plus a free-text "Other" as the
  *  last number, or just the text field. A row shows the choice without a trailing "(Recommended)" / "(권장)" (a
  *  badge instead) and splits a " — " into a title and a dimmer description; the answer is still the choice as
@@ -295,6 +326,8 @@ export function QuestionInput({
   pick,
   disabled,
   onChange,
+  onLeave = () => undefined,
+  onGone = () => undefined,
   index,
   onPickOne,
   onSubmitOther,
@@ -305,7 +338,11 @@ export function QuestionInput({
   q: ClarifyQuestion;
   pick: Pick;
   disabled: boolean;
-  onChange: (p: Pick) => void;
+  /** `typing`: the person is in a text field, so what stands there is not an answer yet. */
+  onChange: (p: Pick, typing?: boolean) => void;
+  /** The person left the text field with text just typed. */
+  onLeave?: () => void;
+  onGone?: (gone: boolean) => void;
   index: number;
   onPickOne?: (c: string) => void;
   onSubmitOther?: () => void;
@@ -339,17 +376,22 @@ export function QuestionInput({
   useImperativeHandle(keys, () => ({ key: onKey }));
   if (!choices.length) {
     return (
-      <input
+      <AnswerInput
         className="card-in iv-in"
         value={pick.other}
         disabled={disabled}
         placeholder={t("card.answerOpt")}
         aria-label={t("card.answerN", { n: index + 1 })}
-        onChange={(e) => onChange({ chosen: [], other: e.target.value })}
+        onText={(other) => onChange({ chosen: [], other }, true)}
+        onLeave={onLeave}
+        onGone={onGone}
       />
     );
   }
   const showOther = otherOpen || !!pick.other;
+  // a row that sends on a press gets its mark only once picked: an empty radio would say that Submit is still to come
+  const mark = (on: boolean) =>
+    multi ? <span className="iv-box" aria-hidden="true">{on ? "✓" : ""}</span> : !onPickOne || on ? <span className="iv-box one" aria-hidden="true" /> : null;
   return (
     <div className={`iv-chips${flat ? " flat" : ""}`} role={multi || onPickOne ? "group" : "radiogroup"} aria-label={q.question} onKeyDown={flat ? undefined : onKey}>
       {/* the Other row stays in the list (pressed while its field is open); the field takes the next line */}
@@ -365,6 +407,7 @@ export function QuestionInput({
             className={`iv-chip${on ? " on" : ""}`}
             role={onPickOne && !multi ? undefined : multi ? "checkbox" : "radio"}
             aria-checked={onPickOne && !multi ? undefined : on}
+            aria-pressed={onPickOne && !multi && on ? true : undefined}
             aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
             disabled={disabled}
             onClick={(e) => {
@@ -373,7 +416,7 @@ export function QuestionInput({
             }}
           >
             <span className="iv-num" aria-hidden="true">{i + 1}</span>
-            {multi && <span className="iv-box" aria-hidden="true">{on ? "✓" : ""}</span>}
+            {mark(on)}
             <span className="iv-body">
               <span className="iv-title">
                 {title}
@@ -397,13 +440,13 @@ export function QuestionInput({
         }}
       >
         <span className="iv-num" aria-hidden="true">{choices.length + 1}</span>
-        {multi && <span className="iv-box" aria-hidden="true">{pick.other.trim() ? "✓" : ""}</span>}
+        {mark(!!pick.other.trim())}
         <span className="iv-body">
           <span className="iv-title">{t("card.other")}</span>
         </span>
       </button>
       {showOther && (
-        <input
+        <AnswerInput
           ref={otherRef}
           className="card-in iv-in iv-other"
           value={pick.other}
@@ -411,7 +454,9 @@ export function QuestionInput({
           autoFocus={otherOpen && !pick.other}
           placeholder={multi ? t("card.otherMulti") : t("card.otherOne")}
           aria-label={t("card.otherN", { n: index + 1 })}
-          onChange={(e) => onChange({ chosen: multi ? pick.chosen : [], other: e.target.value })}
+          onText={(other) => onChange({ chosen: multi ? pick.chosen : [], other }, true)}
+          onLeave={onLeave}
+          onGone={onGone}
           onBlur={() => {
             if (!pick.other.trim()) setOtherOpen(false);
           }}
@@ -473,6 +518,7 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
       <AskedBy who={item.subagent} />
       <div className="card-title">{t("card.questions", { n: qs.length })}</div>
       {qs.some((q) => asksSecret(q.question)) && <NotHere />}
+      <AtEnd item={item} />
       <ol className="iv-list">
         {qs.map((q, i) => (
           <li key={q.qid} className="iv-q" data-testid="iv-question">
@@ -486,18 +532,25 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
               index={i}
               pick={picks[q.qid] ?? EMPTY}
               disabled={busy}
-              onChange={(p) => s.draftClarify(item.request_id, { ...draft, picks: { ...picks, [q.qid]: p } }, bot)}
+              onChange={(p, typing) => s.draftClarify(item.request_id, { ...draft, picks: { ...picks, [q.qid]: p }, typing: typing ? q.qid : undefined }, bot)}
+              onLeave={() => s.leaveClarify(item.request_id, q.qid, bot)}
+              onGone={(gone) => s.clarifyFieldGone(item.request_id, q.qid, bot, gone)}
             />
           </li>
         ))}
       </ol>
       <div className="card-acts">
-        <button type="submit" className="card-btn primary" disabled={busy}>
+        <button type="submit" className="card-btn primary" disabled={busy || !given}>
           {t("card.submit")}
         </button>
+        {!given && (
+          <button type="button" className="card-btn soft" disabled={busy} onClick={() => void submit()} data-testid="iv-skip-all">
+            {t("card.skipAll")}
+          </button>
+        )}
         <span className="iv-count" data-testid="iv-count">
           {t("card.answered", { given, n: qs.length })}
-          {given < qs.length ? t("card.skipped", { n: qs.length - given }) : ""}
+          {given > 0 && given < qs.length ? t("card.skipped", { n: qs.length - given }) : ""}
         </span>
         {err && <span className="card-err">{t("card.notSent", { error: err })}</span>}
       </div>
@@ -522,11 +575,12 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   // an answer on its way from here or from the Needs-you panel: one send, both places wait for it
   const busy = mine || !!item.sending;
   const [err, setErr] = useState<string | null>(null);
-  const [text, setText] = useState("");
   // the pick lives on the ask in the store: the Needs-you panel shows the same one
   const draft = item.draft ?? { picks: {}, done: [] };
   const pick = draft.picks.q ?? EMPTY;
-  const setPick = (p: Pick) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, q: p } }, bot);
+  const setPick = (p: Pick, typing?: boolean) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, q: p }, typing: typing ? "q" : undefined }, bot);
+  const leavePick = () => s.leaveClarify(item.request_id, "q", bot);
+  const pickGone = (gone: boolean) => s.clarifyFieldGone(item.request_id, "q", bot, gone);
   const keys = useRef<QuestionKeys>(null);
   const ref = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -535,6 +589,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
 
   const detail = interview ? t("card.questions", { n: item.questions!.length }) : item.question;
   if (item.answer !== undefined) return <Folded bot={bot} item={item} />;
+  if (!busy && !bot.startsWith("agent:") && ranOut(item, open, Date.now())) return <TimedOut bot={bot} item={item} detail={detail} />;
   if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />;
   if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" />;
   if (interview) return <Interview bot={bot} item={item} cardRef={formRef} />;
@@ -567,6 +622,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
         {item.question}
       </div>
       {asksSecret(item.question) && <NotHere />}
+      <AtEnd item={item} />
       {choices.length > 0 && (
         <QuestionInput
           q={q}
@@ -574,6 +630,8 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
           pick={pick}
           disabled={busy}
           onChange={setPick}
+          onLeave={leavePick}
+          onGone={pickGone}
           onPickOne={(c) => void answer(c)}
           onSubmitOther={() => void answer(multi ? given ?? "" : pick.other)}
           flat
@@ -593,18 +651,20 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
             onKeyDown={holdImeEnter}
             onSubmit={(e) => {
               e.preventDefault();
-              void answer(text);
+              void answer(pick.other);
             }}
           >
-            <input
+            <AnswerInput
               className="card-in"
-              value={text}
+              value={pick.other}
               disabled={busy}
               placeholder={t("card.yourAnswer")}
               aria-label={t("card.yourAnswer")}
-              onChange={(e) => setText(e.target.value)}
+              onText={(other) => setPick({ chosen: [], other }, true)}
+              onLeave={leavePick}
+              onGone={pickGone}
             />
-            <button type="submit" className="card-btn soft" disabled={busy || !text.trim()}>
+            <button type="submit" className="card-btn soft" disabled={busy || !pick.other.trim()}>
               {t("card.answer")}
             </button>
           </form>
@@ -612,6 +672,104 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
         {err && <span className="card-err">{t("card.notSent", { error: err })}</span>}
       </div>
     </div>
+  );
+}
+
+const choicesOf = (q: { choices?: string[] | null }) => q.choices?.filter((c) => c.trim()) ?? [];
+const multiPick = (q: { choices?: string[] | null; multi_select?: boolean }) => !!q.multi_select && choicesOf(q).length > 0;
+
+/** A question whose time ran out. It can still be answered: the picks go to the bot as a message, only on a press. A
+ *  question that seems to ask for a secret is not offered, as a message stays in the chat. */
+function TimedOut({ bot, item, detail }: { bot: string; item: ClarifyItem; detail: string }) {
+  const s = useStore();
+  const draft = item.draft ?? { picks: {}, done: [] };
+  // time ran out while the person was in the field: it opens again at once, with the text and the cursor
+  const typing = useRef(document.activeElement?.matches("input.card-in") ? draft.typing : undefined);
+  const [open, setOpen] = useState(!!typing.current);
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const field = form.current?.querySelector<HTMLInputElement>(`[data-qid="${CSS.escape(typing.current ?? "")}"] input.card-in`);
+    typing.current = undefined;
+    (field ?? form.current)?.focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
+  }, [open]);
+  const got = item.got ?? {};
+  const all = item.questions ?? [{ qid: item.qid ?? "q", question: item.question }];
+  const some = all.some((q) => got[q.qid] !== undefined);
+  const qs = (item.questions ?? [{ qid: "q", question: item.question, choices: item.choices, multi_select: item.multi }]).filter((q) => !asksSecret(q.question));
+  const line = (
+    <div role="status">
+      <Line icon="–" text={t(item.late ? "card.lateSent" : EXPIRED_LABEL.timeout)} testid="card-line"
+        detail={some ? t("card.botGot", { given: Object.keys(got).length, n: all.length }) : detail} />
+    </div>
+  );
+  const had = some && (
+    <ul className="card-got" data-testid="card-got">
+      {all.map((q) => (
+        <li key={q.qid}>
+          {q.question} → {got[q.qid] === undefined ? <span className="none">{t("card.noAnswer")}</span> : pickText(pickOf(got[q.qid], choicesOf(q), multiPick(q)))}
+        </li>
+      ))}
+    </ul>
+  );
+  if (item.late || !qs.length) return <>{line}{had}</>;
+  return (
+    <>
+      <div className="card-late">
+        {line}
+        <button type="button" className="card-late-b" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="card-late">
+          {t(open ? "page.close" : "card.answerLate")}
+        </button>
+      </div>
+      {had}
+      {open && (
+        <form
+          ref={form}
+          tabIndex={-1}
+          className="card iv"
+          role="group"
+          aria-label={t("card.answerLate")}
+          data-testid="card-late-form"
+          onKeyDown={holdImeEnter}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void s.answerLate(item.request_id, bot);
+          }}
+        >
+          <div className="ask-end">
+            {t("card.lateNote")}
+            {some && ` ${t("card.lateOnly")}`}
+            {!item.got && item.saves === "timeout" && ` ${t("card.gotUnknown")}`}
+          </div>
+          <ol className="iv-list">
+            {qs.map((q, i) => (
+              <li key={q.qid} className="iv-q" data-qid={q.qid}>
+                <div className="iv-text">
+                  {qs.length > 1 && <span className="iv-n">{i + 1}</span>}
+                  {q.question}
+                  {q.choices?.length ? <span className="iv-hint"> · {q.multi_select ? t("card.pickAny") : t("card.pickOne")}</span> : null}
+                </div>
+                <QuestionInput
+                  q={q}
+                  index={i}
+                  pick={draft.picks[q.qid] ?? EMPTY}
+                  disabled={false}
+                  onChange={(p, typing) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, [q.qid]: p }, typing: typing ? q.qid : undefined }, bot)}
+                  onLeave={() => s.leaveClarify(item.request_id, q.qid, bot)}
+                  onGone={(gone) => s.clarifyFieldGone(item.request_id, q.qid, bot, gone)}
+                />
+              </li>
+            ))}
+          </ol>
+          <div className="card-acts">
+            <button type="submit" className="card-btn primary" disabled={!lateMessage(item)}>
+              {t("card.sendLate")}
+            </button>
+          </div>
+        </form>
+      )}
+    </>
   );
 }
 
@@ -695,20 +853,36 @@ function Answered({ item }: { item: ClarifyItem }) {
   );
 }
 
-/** Words that ask for something no chat message should carry: the question gets a line that says where it belongs. */
-const SECRET = new RegExp([
-  String.raw`\b(?:passwords?|passcodes?|passphrases?|(?:one[- ]time|verification|security|recovery|backup) codes?|2fa|otps?)\b`,
-  String.raw`(?:\b|_)(?:api|access|secret|private)[- _]?keys?\b|\bcv[vc]2?\b|\b(?:api|access|auth|bearer|refresh)[- _]?tokens?\b|\bpin (?:codes?|numbers?)\b`,
-  "비밀 ?번호|비번|패스워드|암호(?!화)|인증 ?(?:번호|코드)|보안 ?코드|일회용 ?(?:번호|코드)|핀 ?번호|(?:API|액세스|접근|비밀|시크릿) ?(?:키|토큰)",
-  "パスワード|パスコード|パスフレーズ|(?:認証|確認|セキュリティ|ワンタイム) ?コード|暗証番号|(?:API|アクセス|シークレット|秘密) ?(?:キー|鍵|トークン)",
-  "密码|密碼|口令|验证码|驗證碼|[密金][钥鑰]|私[钥鑰]|(?:访问|訪問|存取) ?(?:令牌|权杖|權杖)|API ?令牌",
-  // a bare "token" is also what a model counts: only one that is to be handed over
-  String.raw`\b(?:paste|enter|send|give|provide|type|share)(?: me| us| in)?(?: the| your| a| this)?(?: [\w-]+)? tokens?\b(?! (?:budgets?|limits?|counts?|usage|costs?|sizes?|prices?)\b)`,
-  "토큰(?:을|를)? ?(?:붙여|입력|보내|알려)|トークンを(?:貼|入力|送|教え)|(?:粘贴|貼上|输入|輸入|发送|發送|提供) ?(?:你的|您的)? ?(?:令牌|token)",
-].join("|"), "i");
-/** Only in capitals: "PIN" ("pin this" is about something else) and names like GITHUB_TOKEN. */
-export const asksSecret = (question: string) =>
-  SECRET.test(question) || /\bPINs?\b|\b[A-Z][A-Z0-9_]*_(?:TOKEN|SECRET|PASSWORD|PASSWD)\b/.test(question);
+/** How long Hermes still waits, and, before the first pick, what happens then: the picks reach the bot even when the
+ *  person never presses Submit. Nothing when neither is known. */
+export function AtEnd({ item }: { item: ClarifyItem }) {
+  const left = useLeft(item.until, true);
+  const kept = item.saves === "timeout" && (item.questions ?? [item]).some((q) => !asksSecret(q.question));
+  // what goes by itself is only what the bridge has: a pick that did not reach it is not promised
+  const lost = !!item.unsaved?.length;
+  const q = (item.questions?.length ?? 0) > 1 ? item.questions! : [{ qid: "q", question: item.question, choices: item.choices, multi_select: item.multi }];
+  const other = q.flatMap((x) => {
+    const has = item.unsaved?.includes(x.qid) ? item.kept?.[x.qid]?.answer : null;
+    return has ? [{ qid: x.qid, text: `${x.question} → ${pickText(pickOf(has, choicesOf(x), multiPick(x)))}` }] : [];
+  });
+  if (left === undefined && !kept && !lost) return null;
+  return (
+    <div className="ask-end" data-testid="ask-end">
+      {left !== undefined && (
+        <span className="ask-left" role="timer" data-testid="ask-left">
+          {t("secure.left", { time: clock(left) })}
+        </span>
+      )}
+      {left !== undefined && (kept || lost) && " · "}
+      {(kept || lost) && t(lost ? "card.notSaved" : "card.atEnd")}
+      {other.map((o) => (
+        <div key={o.qid} data-testid="ask-saved">
+          {t("card.savedSoFar", { answer: o.text })}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export const NotHere = () => <div className="secure-note" data-testid="ask-secret">{t("secure.notHere")}</div>;
 
