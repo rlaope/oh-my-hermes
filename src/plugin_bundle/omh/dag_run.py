@@ -832,6 +832,13 @@ def child_exit(child: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return dict(value) if isinstance(value, Mapping) and value else None
 
 
+def child_failure(child: Mapping[str, Any] | None) -> str:
+    """The word Hermes ended this child with if it is a failure, else "". Its stop says so, or without one its exit."""
+    status = ((child or {}).get("stop") or {}).get("status", "not_running")
+    word = (child_exit(child) or {}).get("exit_reason") if status == "not_running" else status
+    return word if word in CHILD_FAILURE_STOPS else ""
+
+
 def child_tools(child: Mapping[str, Any] | None) -> dict[str, int] | None:
     """Metadata-only tool call counts from `subagent_stop`'s `tool_call_history`, or None when not reported."""
     if not isinstance(child, Mapping):
@@ -3434,10 +3441,10 @@ def settle(
         dag_workspace.finish(record, nodes[node_id], outcome, child_tools(child), read_workspace)
         return result
     stop = child.get("stop") if isinstance(child, Mapping) else None
-    if outcome == "accepted" and isinstance(stop, Mapping) and stop.get("status") in CHILD_FAILURE_STOPS:
+    if outcome == "accepted" and (failure := child_failure(child)):
         raise DagRefusal(
             "child_reported_failure",
-            f"Hermes reported node {node_id}'s child {stop.get('status')}; settle it failed or blocked, not accepted.",
+            f"Hermes reported node {node_id}'s child {failure}; settle it failed or blocked, not accepted.",
         )
     ended = child_exit(child)
     if outcome == "accepted" and ended is not None and (ended.get("truncated") is True

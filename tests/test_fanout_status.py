@@ -165,6 +165,16 @@ def _roster_fixture() -> list[dict[str, object]]:
 
 
 class FanoutStatusProjectionTests(unittest.TestCase):
+    def test_a_pass_counts_by_its_place_in_the_journal_not_by_the_clock(self) -> None:
+        """Mutation: sort by time first: a clock set back during the checks takes the pass away."""
+        base = {"target_type": "run", "target_id": f"{_FANOUT_ID}-a", "run_id": f"{_FANOUT_ID}-a", "status": "observed",
+                "worker_ref": "a", "attempt_id": "one"}
+        events = [{**base, "event": event, "observed_at": f"2026-12-28T00:00:{second}Z"} for event, second in (
+            ("worker_dispatch", "10"), ("worker_result", "20"), ("unit_verification_observed", "15"))]
+        self.assertTrue(fanout_status_module._unit_row("a", events, _FANOUT_ID, {})["unit_verification_observed"])
+        again = [*events, {**events[1], "observed_at": "2026-12-28T00:00:12Z", "attempt_id": "two"}]
+        self.assertFalse(fanout_status_module._unit_row("a", again, _FANOUT_ID, {})["unit_verification_observed"])
+
     def test_roster_projects_units_from_journal_events(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
