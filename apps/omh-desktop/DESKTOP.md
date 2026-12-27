@@ -4,23 +4,37 @@ A standalone Tauri client for a local Hermes Agent installation with OMH. The ap
 identifier is `dev.ohmyhermes.desktop`. It can coexist with omher. It has no dependency on
 omher's build products, terminal emulator, chat history, profiles or process manager.
 
-## Open a workspace
+## Start or resume a conversation
 
 1. Install and configure Hermes Agent and OMH first. Check the profile in `omh` and run
    `omh doctor` if necessary. The desktop client does not install a model, change the
    active CLI profile or collect credentials.
-2. Launch Oh-My-Hermes. Review the profile, default model and working folder. Choose
-   a project rather than a home directory if you intend to preview files.
-3. Select **Open workspace**. Hermes may take time to start its shared gateway. Select
-   **New conversation** or choose an existing local session. The first send or a
-   confirmed model selection creates a new session. A read-only origin stays read-only.
-4. Choose a model in the composer. The checkmark follows the confirmed session route.
-   The provider and model ID are both part of a selection. The reasoning menu lists
-   levels recognized by the installed OMH contract. Hermes decides which ones apply.
-   The model provider may charge for turns or tool use, including automatic follow-ups.
+2. Launch Oh-My-Hermes. A configured active Hermes profile with the OMH plugin opens
+   directly. Otherwise, review the detected profile and choose **Continue**. The profile
+   menu at the bottom of the sidebar lets you switch accounts.
+3. Resume a conversation from the sidebar to keep its working directory, or start a new
+   one. In a new conversation select **Choose project** (Cmd/Ctrl+O) beside Send. Pick a
+   recent project, select **Open folder…**, or explicitly choose **No project**. You can
+   draft and choose a model before making this choice. Enter opens the picker if needed.
+   Closing it keeps the draft and sends nothing. Selecting a folder in an existing
+   conversation starts a separate chat. A read-only origin stays read-only.
+4. The first send creates the session and applies the staged provider, model and reasoning
+   choices before submitting the prompt. Hermes may require separate confirmation for a
+   model change. The draft remains available to send after that confirmation. Only the
+   installed Hermes decides which reasoning levels apply. The provider may charge for
+   turns or tool use, including automatic follow-ups.
 
-The desktop remembers the last selected directory per profile. Drafts and loaded messages
-stay in memory. Switching profiles detaches the previous client on the next connection.
+**No project** gives each new chat its own durable directory beneath
+`~/Library/Application Support/dev.ohmyhermes.desktop/Workspaces/`. This sets the initial
+working directory. Existing Hermes tool permissions still apply. The desktop keeps up to
+eight recent folder paths per profile and never automatically selects one for a fresh draft.
+
+The sidebar groups conversations by **Needs you**, **Working**, **Unread** and **Idle**,
+in that order. When a reply arrives in another chat or an inactive window, its unread
+marker remains until the conversation is focused. Read markers use session IDs and activity
+metadata stored locally per profile. The first inventory is a baseline. Offline history has
+temporary handles and does not change live read markers. Drafts and loaded messages stay in
+memory. Switching profiles detaches the previous client on the next connection.
 For an unavailable gateway, **Browse local history** uses the local read-only inventory.
 It shows up to 500 eligible conversations and a bounded transcript. Choose **Reconnect to
 Hermes** for live work. No prompts are queued offline or replayed after an ambiguous reply.

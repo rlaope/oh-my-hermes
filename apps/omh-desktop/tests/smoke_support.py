@@ -79,12 +79,16 @@ class Model(BaseHTTPRequestHandler):
         message = {"role": "assistant", "content": "Desktop test acknowledged."}
         finish = "stop"
         has_tool = messages[-1]["role"] == "tool"
+        if has_tool and "desktop-smoke-scope" in last_user:
+            self.server.scopes.append(str(messages[-1]["content"]))
         if (
             tools
             and not has_tool
-            and any(marker in last_user for marker in ("desktop-smoke-todo", "desktop-smoke-graph"))
+            and any(marker in last_user for marker in ("desktop-smoke-todo", "desktop-smoke-graph", "desktop-smoke-scope"))
         ):
-            if "desktop-smoke-graph" in last_user:
+            if "desktop-smoke-scope" in last_user:
+                name, args = "read_file", {"path": "scope.txt"}
+            elif "desktop-smoke-graph" in last_user:
                 name, args = "omh_dag", sample_graph()
             else:
                 name = "todo_list"
@@ -149,6 +153,7 @@ def isolated(source: Path):
         for path in (hh, oh, cwd):
             path.mkdir()
         server.calls = []
+        server.scopes = []
         server.continue_loop = False
         config = {
             "model": {"provider": PROVIDER, "default": MODELS[0]},

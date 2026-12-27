@@ -72,10 +72,10 @@ class TestBridge(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
-        env = {"HERMES_HOME": str(self.root), "OMH_HOME": str(self.root / "omh")}
+        env = {"HOME": str(self.root), "HERMES_HOME": str(self.root), "OMH_HOME": str(self.root / "omh")}
         self.events = []
         self.peer = Peer()
-        self.conn = Connection(self.peer, env, {"profile": "default", "cwd": str(self.root)},
+        self.conn = Connection(self.peer, env, {"profile": "default"},
                                lambda *args: self.events.append(args))
         self.addCleanup(self.conn.close)
 
@@ -94,12 +94,17 @@ class TestBridge(unittest.TestCase):
         (source / "tui_gateway").mkdir(parents=True)
         env = Environment({"HOME": str(self.root), "HERMES_PYTHON_SRC_ROOT": str(source),
                            "HERMES_PYTHON": sys.executable, "HERMES_YOLO_MODE": "1",
-                           "HERMES_TUI_GATEWAY_URL": "private", "HERMES_TUI_SKILLS": "old"})
+                           "HERMES_TUI_GATEWAY_URL": "private", "HERMES_TUI_SKILLS": "old",
+                           "HERMES_CWD": str(self.root), "TERMINAL_CWD": str(self.root)})
         discovery = env.describe()
         self.assertEqual(["default", "work"], [p["name"] for p in discovery["profiles"]])
         self.assertNotIn("password", json.dumps(discovery))
         self.assertEqual(discovery["profile"], "work")
-        _, spawn, info = env.connect("work", str(self.root))
+        _, spawn, info = env.connect("work")
+        self.assertEqual(discovery["cwd"], "")
+        self.assertEqual(info["cwd"], "")
+        self.assertNotIn("HERMES_CWD", spawn.env)
+        self.assertNotIn("TERMINAL_CWD", spawn.env)
         self.assertEqual(info["model"], "local-1")
         self.assertEqual(info["provider"], "custom")
         self.assertEqual(spawn.env["HERMES_HOME"], str(named))
@@ -109,7 +114,64 @@ class TestBridge(unittest.TestCase):
         self.assertNotIn("HERMES_TUI_SKILLS", spawn.env)
         for bad in ("../work", "other", "missing"):
             with self.assertRaises(ValueError):
-                env.connect(bad, str(self.root))
+                env.connect(bad)
+
+    def test_project_is_an_explicit_per_chat_choice(self):
+        invalid = [{}, {"cwd": str(self.root)}, {"project": "folder"}, {"project": "none", "cwd": str(self.root)},
+                   {"project": "folder", "cwd": "."}, {"project": "folder", "cwd": str(self.root / "missing")},
+                   {"project": "default", "cwd": str(self.root)}]
+        for params in invalid:
+            with self.subTest(params=params), self.assertRaises(ValueError):
+                self.call("session.create", **params)
+        self.assertFalse(self.peer.calls)
+        self.assertFalse((self.root / "Library").exists())
+        selected = self.call("session.create", project="folder", cwd=str(self.root))
+        self.assertEqual(self.peer.calls[-1], ("session.create", {"cwd": str(self.root), "cols": 140}))
+        self.assertEqual(selected["info"]["project"], "folder")
+        first = self.call("session.create", project="none")
+        second = self.call("session.create", project="none")
+        self.assertNotEqual(first["info"]["cwd"], second["info"]["cwd"])
+        for item in (first, second):
+            self.assertEqual(item["info"]["project"], "none")
+            workspace = Path(item["info"]["cwd"])
+            self.assertTrue(workspace.is_relative_to(self.root / "Library/Application Support"))
+            self.assertEqual(workspace.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(list(workspace.iterdir()), [])
+        self.assertEqual(self.peer.calls[-1][1]["cwd"], second["info"]["cwd"])
+        with self.assertRaises(ValueError):
+            self.call("session.create")
+        self.peer.returned["session.create"] = {"session_id": "mismatch", "info": {"cwd": str(self.root)}}
+        with self.assertRaisesRegex(ValueError, "different working directory"):
+            self.call("session.create", project="none")
+        with self.assertRaises(ValueError):
+            self.call("prompt.submit", session_id="mismatch", text="blocked")
+
+    def test_scratch_storage_cannot_follow_a_link_to_a_project(self):
+        project = self.root / "project"
+        project.mkdir()
+        support = self.root / "Library/Application Support"
+        support.mkdir(parents=True)
+        (support / "dev.ohmyhermes.desktop").symlink_to(project, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            self.call("session.create", project="none")
+        self.assertFalse(self.peer.calls)
+        self.assertEqual(list(project.iterdir()), [])
+
+    def test_resume_uses_saved_workspace_even_if_another_is_requested(self):
+        project = self.root / "existing"
+        project.mkdir()
+        scratch = self.call("session.create", project="none")["info"]["cwd"]
+        self.peer.returned["session.list"] = {"sessions": [
+            {"id": "work", "source": "cli", "cwd": str(project)},
+            {"id": "chat", "source": "cli", "cwd": scratch},
+        ]}
+        rows = self.call("session.list")["sessions"]
+        self.assertEqual([row["project"] for row in rows], ["folder", "none"])
+        for sid, cwd, kind in (("work", str(project), "folder"), ("chat", scratch, "none")):
+            resumed = self.call("session.resume", session_id=sid, project="folder", cwd=str(self.root))
+            self.assertEqual(resumed["info"]["cwd"], cwd)
+            self.assertEqual(resumed["info"]["project"], kind)
+            self.assertEqual(self.peer.calls[-1], ("session.resume", {"session_id": sid, "cols": 140}))
 
     def test_authority_and_read_only_history(self):
         with self.assertRaises(ValueError):
@@ -135,10 +197,10 @@ class TestBridge(unittest.TestCase):
     def test_session_scoped_model_guard_and_reasoning(self):
         options = self.call("model.options")
         self.assertEqual(len([m for m in options["models"] if m["model"] == "new"]), 2)
-        first = self.call("session.create")
+        first = self.call("session.create", project="folder", cwd=str(self.root))
         self.assertNotIn("credential_hint", first["info"])
         sid = first["session_id"]
-        second = self.call("session.create")["session_id"]
+        second = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         for model, provider in (("new", "missing"), ("--global", "other"), ("new bad", "other")):
             with self.assertRaises(ValueError):
                 self.call("model.switch", session_id=sid, model=model, provider=provider)
@@ -163,7 +225,7 @@ class TestBridge(unittest.TestCase):
             self.call("model.reasoning", session_id=sid, effort="show")
 
     def test_admission_unknown_is_never_replayed(self):
-        sid = self.call("session.create")["session_id"]
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         self.peer.returned["prompt.submit"] = GatewayTimeout("prompt.submit", 60)
         with self.assertRaises(GatewayTimeout):
             self.call("prompt.submit", session_id=sid, text="only once")
@@ -176,7 +238,7 @@ class TestBridge(unittest.TestCase):
                                                            "admission_id": "admitted"})])
 
     def test_only_answer_current_requests_once(self):
-        sid = self.call("session.create")["session_id"]
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         self.peer.inbound = [
             ServerRequest("a", "approval", {"session_id": sid, "command": "inspect",
                                              "choices": ["once", "always"]}),
@@ -203,7 +265,7 @@ class TestBridge(unittest.TestCase):
             self.call("decision", session_id=sid, request_id="d", answer="once")
 
     def test_rejected_images_get_unstaged(self):
-        sid = self.call("session.create")["session_id"]
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         path = self.root / "image.png"
         path.write_bytes(b"image")
         self.peer.returned["image.attach"] = {"path": "/staged/image.png"}
@@ -213,7 +275,7 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(self.peer.calls[-1], ("image.detach", {"session_id": sid, "path": "/staged/image.png"}))
 
     def test_filtered_skills_branch_and_side_question(self):
-        sid = self.call("session.create")["session_id"]
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         builtins = [["/status", "check"], ["/yolo", "bypass"], ["/model", "switch"]]
         self.peer.returned["commands.catalog"] = {"pairs": [*builtins, ["/project-skill", "Read project"]],
                                                  "categories": [{"pairs": builtins}]}
@@ -232,11 +294,18 @@ class TestBridge(unittest.TestCase):
         (self.root / ".env").write_text("private")
         (self.root / "main.txt").write_text("hello")
         (self.root / "pointer").symlink_to(self.root / "main.txt")
-        self.assertEqual(self.call("workspace.files")["files"], [{"path": "main.txt", "size": 5}])
-        self.assertEqual(self.call("workspace.preview", path="main.txt")["text"], "hello")
+        for params in ({}, {"project": "none"}, {"cwd": str(self.root)}):
+            with self.assertRaises(ValueError):
+                self.call("workspace.files", **params)
+            with self.assertRaises(ValueError):
+                self.call("workspace.preview", path="main.txt", **params)
+        self.assertFalse((self.root / "Library").exists())
+        choice = {"project": "folder", "cwd": str(self.root)}
+        self.assertEqual(self.call("workspace.files", **choice)["files"], [{"path": "main.txt", "size": 5}])
+        self.assertEqual(self.call("workspace.preview", path="main.txt", **choice)["text"], "hello")
         for name in ("pointer", ".env", "../outside", str(self.root / "main.txt")):
             with self.assertRaises(ValueError):
-                self.call("workspace.preview", path=name)
+                self.call("workspace.preview", path=name, **choice)
 
     def test_explicit_offline_history_never_connects_or_reads_messenger_rows(self):
         home = self.root / ".hermes"
@@ -259,7 +328,7 @@ class TestBridge(unittest.TestCase):
         factory = Mock()
         bridge = Bridge(lambda *args: None, environment=lambda: Environment({"HOME": str(self.root)}), client=factory)
         self.addCleanup(bridge.close)
-        self.assertTrue(bridge.handle("offline", {"profile": "default", "cwd": str(self.root)})["offline"])
+        self.assertTrue(bridge.handle("offline", {"profile": "default"})["offline"])
         listed = bridge.handle("session.list", {})["sessions"]
         self.assertEqual([row["title"] for row in listed], ["session-0"])
         self.assertFalse(listed[0]["resumable"])
@@ -277,7 +346,7 @@ class TestBridge(unittest.TestCase):
         factory.assert_not_called()
 
     def test_handshake_retries_incomplete_owner_response_without_replaying_requests(self):
-        env = Mock(profile="default", cwd=str(self.root))
+        env = Mock(profile="default")
         env.connect.return_value = (self.conn.env, object(), dict(self.conn.details))
         client = Mock(capabilities={})
         client.start.side_effect = [
@@ -298,7 +367,7 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(client.start.call_count, 1)
 
     def test_usage_prefers_canonical_stats_and_falls_back_only_on_unsupported(self):
-        sid = self.call("session.create")["session_id"]
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         self.peer.returned["session.stats"] = {"total_tokens": 80}
         self.assertEqual(self.call("session.usage", session_id=sid), {"total_tokens": 80})
         self.peer.returned["session.stats"] = GatewayCallError("session.stats", -32601, "unknown")

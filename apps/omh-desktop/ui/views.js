@@ -1,3 +1,5 @@
+import { projectArgs } from "./project.js"
+import { sessionGroup } from "./inbox.js"
 import { textOf } from "./state.js"
 import { icon, btn, ic, mini, esc, brand, spin } from "./art.js"
 import { mark, transcript, taskView, persistent, details } from "./render.js"
@@ -26,7 +28,7 @@ export const caption = (text) => '<div class="caption">' + esc(text) + "</div>"
 export const ref = (s, session) => s.open.find((t) => t.stored === session.id || t.id === session.id)
 export const commands = [
   ["new", "plus", "New conversation", "⌘N"],
-  ["project", "folder", "Open workspace"],
+  ["project", "folder", "Choose project", "⌘O"],
   ["files", "file", "Files", "⌘P"],
   ["review", "review", "Review changes"],
   ["terminal", "term", "Terminal activity"],
@@ -74,7 +76,7 @@ function intro(s) {
   return (
     '<div class="intro scroll"><div class="drag" data-tauri-drag-region></div>' +
     brand() +
-    '<div class="introbox"><h1>Open your Hermes workspace</h1><p>Use the profiles and models already set up on this computer.</p>' +
+    '<div class="introbox"><h1>Open Oh-My-Hermes</h1><p>Use the profiles and models already set up on this computer.</p>' +
     (s.env
       ? '<div class="introcard line">' +
         row("stack", "Hermes Agent", s.env.hermes ? "Detected" : "Not found", s.env.hermes) +
@@ -83,12 +85,6 @@ function intro(s) {
           "profiles",
           icon("agents") + 'Profile<span class="end clip">' + esc(s.profile) + "</span>" + mini(),
           "row",
-        ) +
-        btn(
-          "project",
-          icon("folder") + 'Workspace<span class="end clip">' + esc(base(s.cwd)) + "</span>" + mini(),
-          "row",
-          s.cwd,
         ) +
         (p?.model
           ? '<div class="row">' +
@@ -104,7 +100,7 @@ function intro(s) {
     (s.busy
       ? '<div class="waiting">' + spin + esc(s.busy) + "</div>"
       : s.env
-        ? btn("connect", "Open workspace " + icon("right"), "primary") +
+        ? btn("connect", "Continue " + icon("right"), "primary") +
           btn("offline", "Browse local history", "historyLink")
         : btn("retry", "Check again", "primary")) +
     "</div></div>"
@@ -115,14 +111,7 @@ function sidebar(s) {
   const groups = { "Needs you": [], Working: [], Unread: [], Idle: [] }
   s.sessions.forEach((session, i) => {
     const live = ref(s, session)
-    const group =
-      live?.decisions.length || (!live && session.needs_you)
-        ? "Needs you"
-        : live?.running || (!live && session.running)
-          ? "Working"
-          : live?.unread
-            ? "Unread"
-            : "Idle"
+    const group = sessionGroup(session, live, s.inbox)
     const state =
       group === "Working"
         ? spin
@@ -167,6 +156,7 @@ function sidebar(s) {
         rows.length || group === "Idle"
           ? '<div class="caption row">' +
             group +
+            (rows.length ? '<span class="groupCount">' + rows.length + "</span>" : "") +
             (group === "Idle" ? ic("refresh", "refresh", "Refresh sessions", "end") : "") +
             "</div>" +
             rows.join("")
@@ -197,6 +187,52 @@ function sidebar(s) {
   )
 }
 
+function projectButton(c) {
+  const selection = projectArgs(c)
+  const none = selection?.project === "none"
+  const label = none ? "No project" : c.info.cwd ? base(c.info.cwd) : c.id ? "Session" : "Choose project"
+  return btn(
+    "project",
+    icon(none ? "chat" : "folder") + '<span class="clip">' + esc(label) + "</span>" + mini(),
+    c.id ? "crumb" : "projectChoice" + (selection ? "" : " required"),
+    c.id
+      ? (c.info.cwd || label) + " · Start a new conversation elsewhere"
+      : c.info.cwd ||
+          (none
+            ? "No project · Separate folder for this conversation"
+            : "Choose project or work without one (⌘O)"),
+  )
+}
+
+export function projectMenu(s) {
+  const c = s.c
+  const selected = projectArgs(c)
+  const tick = (yes) => (yes && !c.id ? icon("tick", "pink") : "")
+  const folders = s.recents || []
+  return (
+    '<div class="projects">' +
+    caption(c.id ? "Start a new conversation" : "Choose a project") +
+    item("browseProject", "folder", "Open folder…") +
+    item(
+      "noProject",
+      "chat",
+      "No project",
+      "Use a separate folder for this chat",
+      tick(selected?.project === "none"),
+    ) +
+    (folders.length
+      ? "<hr>" +
+        caption("Recent projects") +
+        folders
+          .map((path, i) =>
+            item("recentProject:" + i, "clock", base(path), path, tick(selected?.cwd === path)),
+          )
+          .join("")
+      : "") +
+    "</div>"
+  )
+}
+
 function topbar(s) {
   const c = s.c
   const showTasks = c.tasks.todos?.length || c.tasks.dag
@@ -213,13 +249,8 @@ function topbar(s) {
     (s.collapsed ? "withLights" : "") +
     '" data-tauri-drag-region>' +
     (s.collapsed ? ic("collapse", "side", "Show sidebar") : "") +
-    btn(
-      "project",
-      icon("folder") + '<span class="clip">' + esc(base(c.info.cwd || s.cwd)) + "</span>" + mini(),
-      "crumb",
-      c.info.cwd || s.cwd,
-    ) +
-    '<span class="slash">/</span><span class="subject clip">' +
+    (c.id && !s.page && !s.offline ? projectButton(c) + '<span class="slash">/</span>' : "") +
+    '<span class="subject clip">' +
     esc(name) +
     '</span><div class="space" data-tauri-drag-region></div>' +
     (!s.page && showTasks
@@ -292,6 +323,12 @@ function modelFeatures(model) {
 
 function menu(s) {
   const c = s.c
+  if (s.menu === "projects")
+    return (
+      '<div class="pop scroll projectPop" role="dialog" aria-label="Choose project">' +
+      projectMenu(s) +
+      "</div>"
+    )
   if (s.menu === "models") {
     const models = s.models
     return (
@@ -464,9 +501,20 @@ function composer(s, home) {
     ) +
     (effort ? btn("effort", esc(effort) + mini(), "eff mini", "Reasoning effort") : "") +
     '<span class="space"></span>' +
+    (!c.id ? projectButton(c) : "") +
     (c.running ? ic("interrupt", "close", "Interrupt", "soft") : "") +
     (c.id ? ic("usage", "usage", "Session usage") : "") +
-    ic("send", "arrow", c.running ? "Steer this turn" : "Send message", "send") +
+    btn(
+      "send",
+      icon("arrow"),
+      "icon send",
+      !c.id && !projectArgs(c)
+        ? "Choose a project or select No project before sending"
+        : c.running
+          ? "Steer this turn"
+          : "Send message",
+      c.pending || (!c.id && !projectArgs(c)),
+    ) +
     '</div><div id="popup">' +
     menu(s) +
     "</div></div></div>"

@@ -53,7 +53,7 @@ class Client:
             require(frame["event"] not in {"error", "disconnected", "decision"}, frame)
         return frame
 
-    def call(self, method, **params):
+    def call(self, method, *, expected_error=None, **params):
         self.seq += 1
         line = json.dumps({"id": self.seq, "method": method, "params": params})
         self.process.stdin.write(line + "\n")
@@ -62,6 +62,10 @@ class Client:
         while True:
             frame = self.take(deadline)
             if "event" not in frame:
+                if expected_error:
+                    require(frame.get("id") == self.seq and frame.get("error", {}).get("code") == expected_error,
+                            (method, frame))
+                    return
                 require(frame.get("id") == self.seq and "result" in frame, (method, frame))
                 return frame["result"]
 
@@ -96,7 +100,8 @@ def attached(env):
             client = Client(child)
             profiles = client.call("environment")["profiles"]
             require(len(profiles) == 1 and profiles[0]["home"] == env["HERMES_HOME"], profiles)
-            info = client.call("connect", profile="default", cwd=env["HERMES_CWD"])
+            info = client.call("connect", profile="default")
+            require(not info["cwd"], "Connection inherited a project.")
             require(info["omh"], "OMH not detected.")
             yield client
         finally:
@@ -115,7 +120,25 @@ def exercise(env, model):
     before = config.read_bytes()
     with attached(env) as client:
         require(not client.call("session.list")["sessions"], "Expected a new empty profile.")
-        session = client.call("session.create", cwd=env["HERMES_CWD"])
+        client.call("session.create", expected_error="invalid")
+        client.call("session.create", cwd=env["HERMES_CWD"], expected_error="invalid")
+        client.call("workspace.files", expected_error="invalid")
+        require(not model.calls, "Missing project triggered a model call.")
+        scratch = client.call("session.create", project="none")
+        blank = Path(scratch["info"]["cwd"])
+        require(blank.is_relative_to(Path(env["HOME"]) / "Library/Application Support"), blank)
+        require(scratch["info"]["project"] == "none" and not list(blank.iterdir()), blank)
+        (blank / "scope.txt").write_text("private-conversation")
+        client.call("prompt.submit", session_id=scratch["session_id"], text="desktop-smoke-scope")
+        client.turn(scratch["session_id"])
+        require("private-conversation" in model.scopes[-1], model.scopes)
+        client.call("tasks.leave", session_id=scratch["session_id"])
+        print("PASS  No selection refused, No project in a private working directory and real file read")
+        workspace = Path(env["HERMES_CWD"]) / "selected"
+        workspace.mkdir()
+        (workspace / "scope.txt").write_text("selected-folder")
+        session = client.call("session.create", project="folder", cwd=str(workspace))
+        require(session["info"]["project"] == "folder" and session["info"]["cwd"] == str(workspace), session)
         sid, stored = session["session_id"], session["stored_id"]
         require(session["info"].get("model") == MODELS[0], session["info"])
         print("PASS  Profile discovery, attach and create")
@@ -126,7 +149,6 @@ def exercise(env, model):
         )
         commands = client.call("commands.catalog", session_id=sid)["commands"]
         require(any(c["name"] == "/dag-ulw" for c in commands), "Missing DAG skill.")
-        workspace = Path(env["HERMES_CWD"])
         (workspace / "fixture.txt").write_text("Desktop smoke")
         files = client.call("workspace.files", session_id=sid, query="fixture")["files"]
         require(files[0]["path"] == "fixture.txt", files)
@@ -145,6 +167,10 @@ def exercise(env, model):
         require(config.read_bytes() == before, "A session-scoped change modified the profile configuration.")
         require(client.call("session.usage", session_id=sid), "Missing usage data.")
         print("PASS  Session-scoped model and reasoning, usage and streamed reply")
+        client.call("prompt.submit", session_id=sid, text="desktop-smoke-scope")
+        client.turn(sid)
+        require("selected-folder" in model.scopes[-1], model.scopes)
+        print("PASS  Real file tool uses the chosen project, independent of the gateway launch directory")
         update = client.wait("tasks.updated", sid, lambda x: bool(x["todos"]))
         require(update["todos"][0]["status"] == "in_progress", update)
         print("PASS  Hermes todo_list tool and live Todo")
@@ -165,7 +191,16 @@ def exercise(env, model):
     with attached(env) as client:
         sessions = client.call("session.list")["sessions"]
         require(any(s["id"] == stored and s["resumable"] for s in sessions), sessions)
+        restored = client.call("session.resume", session_id=scratch["stored_id"])
+        require(restored["info"]["project"] == "none" and restored["info"]["cwd"] == str(blank), restored["info"])
+        client.call("prompt.submit", session_id=restored["session_id"], text="desktop-smoke-scope")
+        client.turn(restored["session_id"])
+        require("private-conversation" in model.scopes[-1], model.scopes)
+        client.call("tasks.leave", session_id=restored["session_id"])
+        print("PASS  No project resumes in its original directory")
         resumed = client.call("session.resume", session_id=stored)
+        require(resumed["info"]["project"] == "folder" and resumed["info"]["cwd"] == str(workspace),
+                resumed["info"])
         require(resumed["stored_id"] == stored and resumed["history"], resumed.keys())
         require(resumed["tasks"]["todos"][0]["id"] == "check", "No recovered Todo")
         require(resumed["tasks"]["dag"]["run_id"] == "desktop-check", "No recovered DAG")

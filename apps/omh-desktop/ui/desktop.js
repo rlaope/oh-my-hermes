@@ -1,6 +1,8 @@
+import { createInbox } from "./inbox.js"
+import { projectArgs, chooseProject, recentProjects, stageRoute } from "./project.js"
 import { followPointer } from "./gaze.js"
 import { $, btn, ic, esc, icon, aura, spin } from "./art.js"
-import { body, menu, commands, workflows, item, caption, ref, title, base } from "./views.js"
+import { body, menu, projectMenu, commands, workflows, item, caption, ref, title, base } from "./views.js"
 import { details, markdown } from "./render.js"
 import { conversation, observe, textOf } from "./state.js"
 import { rpc, listen, pick } from "./rpc.js"
@@ -9,7 +11,9 @@ const app = $("#app")
 const s = {
   env: null,
   profile: "",
-  cwd: "",
+  recents: [],
+  inbox: null,
+  draftChat: null,
   connected: false,
   busy: "Finding Hermes",
   error: "",
@@ -198,12 +202,20 @@ function filter() {
   })
 }
 
+function visibleChat() {
+  return s.connected && !s.page && document.hasFocus() && !document.hidden ? s.c.stored : ""
+}
+function markRead() {
+  const id = visibleChat()
+  if (id) s.inbox?.read(id)
+}
 function syncSessions(list) {
   s.sessions = list.filter((row) => row.id)
   for (const c of s.open) {
     if (!s.sessions.some((t) => t.id === c.stored || t.id === c.id) && !c.readOnly)
       s.sessions.unshift({ id: c.stored, title: title(c), resumable: true })
   }
+  s.inbox.sync(s.sessions, visibleChat())
 }
 async function refresh(more = false) {
   const epoch = s.epoch
@@ -233,8 +245,9 @@ async function discover() {
   render()
   s.env = await rpc("environment")
   s.profile = s.env.profile
-  s.cwd = localStorage.getItem("omh.desktop.cwd." + s.profile) || s.env.cwd
   s.busy = ""
+  const profile = s.env.profiles.find((p) => p.name === s.profile)
+  if (s.env.hermes && profile?.configured && profile.omh) return connect()
   render()
 }
 async function connect(offline = false) {
@@ -244,13 +257,16 @@ async function connect(offline = false) {
     s.error = ""
     s.busy = offline ? "Opening local history…" : "Connecting to Hermes…"
     render()
-    const current = await rpc(offline ? "offline" : "connect", { profile: s.profile, cwd: s.cwd })
+    const current = await rpc(offline ? "offline" : "connect", { profile: s.profile })
     s.epoch++
     s.connection = current
     s.offline = !!current.offline
-    s.defaults = { model: current.model, provider: current.provider, cwd: current.cwd }
-    s.cwd = current.cwd
-    localStorage.setItem("omh.desktop.cwd." + s.profile, s.cwd)
+    s.defaults = { model: current.model, provider: current.provider }
+    const profile = s.env.profiles.find((p) => p.name === s.profile)
+    s.profileKey = profile?.home || s.profile
+    s.inbox = createInbox(s.profileKey)
+    s.recents = recentProjects(s.profileKey, localStorage)
+    s.draftChat = null
     s.connected = true
     s.open = []
     s.sessions = []
@@ -275,40 +291,79 @@ async function leave() {
   s.menu = ""
   s.modal = null
 }
-async function resetWorkspace(profile, cwd) {
+async function resetProfile(profile) {
   if (s.connected) {
     if (s.open.some((c) => c.running || c.pending || c.decisions.length))
-      throw Error("Finish the active turns and decisions before switching workspaces.")
+      throw Error("Finish the active turns and decisions before switching profiles.")
     await leave()
   }
   s.epoch++
   s.connected = false
   s.profile = profile
-  s.cwd = cwd
   s.error = ""
   s.modal = null
   s.menu = ""
   s.c = conversation()
   render()
 }
-async function workspace(profile, cwd) {
-  if (s.connected && (s.open.some((c) => c.draft || c.files.length) || s.c.draft || s.c.files.length)) {
-    return confirmAction("Switch workspace?", "Unsent drafts will be discarded.", "Switch", () =>
-      resetWorkspace(profile, cwd),
-    )
+async function switchProfile(profile) {
+  const change = async () => {
+    const connected = s.connected
+    await resetProfile(profile)
+    if (connected) await connect()
   }
-  await resetWorkspace(profile, cwd)
+  if (
+    s.connected &&
+    (s.open.some((c) => c.draft || c.files.length) || s.c.draft || s.c.files.length || s.draftChat)
+  ) {
+    return confirmAction("Switch profile?", "Unsent drafts will be discarded.", "Switch", change)
+  }
+  await change()
+}
+
+function openProjects() {
+  if (s.offline || !s.connected || s.c.pending) return
+  if (s.c.id || s.page) return modal("Project", projectMenu(s))
+  s.menu = "projects"
+  s.modal = null
+  render()
+  $(".projectPop button")?.focus({ preventScroll: true })
+}
+
+async function selectProject(c, selection) {
+  if (!valid(c) || s.offline || c.pending || loading) return
+  if (c.id) {
+    if (s.draftChat)
+      return confirmAction(
+        "Start a new conversation?",
+        "Discard the unsent new conversation draft?",
+        "Discard",
+        () => {
+          s.draftChat = null
+          return selectProject(c, selection)
+        },
+      )
+    await leave()
+    if (!valid(c)) return
+    s.c = conversation({ info: s.defaults })
+  }
+  chooseProject(s.c, selection)
+  if (selection.project === "folder") s.recents = recentProjects(s.profileKey, localStorage, selection.cwd)
+  s.page = ""
+  close()
 }
 async function fresh() {
   if (loading || s.c.pending) return
-  if (!s.c.id && (s.c.draft || s.c.files.length))
+  if (!s.c.id && !s.page && (s.c.draft || s.c.files.length))
     return confirmAction("Start a new conversation?", "Discard the current draft?", "Discard", () => {
       s.c.draft = ""
       s.c.files = []
       return fresh()
     })
+  const draft = s.page && !s.c.id ? s.c : s.draftChat
   await leave()
-  s.c = conversation({ info: s.defaults })
+  s.c = draft || conversation({ info: s.defaults })
+  s.draftChat = null
   render()
   $("#draft")?.focus()
 }
@@ -318,11 +373,11 @@ async function activate(session) {
   loading = true
   const epoch = s.epoch
   try {
+    const draft = !s.c.id && (s.c.draft || s.c.files.length) ? s.c : null
     await leave()
     const live = ref(s, session)
     if (live) {
       s.c = live
-      live.unread = false
       if (!live.readOnly)
         action(async () => {
           live.tasks = await call(live, "tasks.get")
@@ -346,6 +401,8 @@ async function activate(session) {
       s.open.push(s.c)
       if (!readOnly) context(s.c)
     }
+    if (draft) s.draftChat = draft
+    markRead()
     if (s.drawer) activity(s.c)
   } finally {
     loading = false
@@ -375,8 +432,10 @@ function context(c) {
 async function ensure(c) {
   if (c.readOnly) throw Error("This transcript is read-only.")
   if (c.id) return
+  const target = projectArgs(c)
+  if (!target) throw Error("Choose a project or select No project.")
   if (!c.creating)
-    c.creating = rpc("session.create", { cwd: s.cwd })
+    c.creating = rpc("session.create", target)
       .then((data) => {
         if (!valid(c)) throw Error("The workspace changed while opening the session.")
         if (!data.session_id) throw Error("Hermes did not return a session handle.")
@@ -421,7 +480,6 @@ function event(name, p) {
   }
   if (name === "session.info" && p.stored_session_id) c.stored = p.stored_session_id
   if (name === "session.replay_gap") notify("Hermes paused delivery. Reopen the session to refresh it.")
-  if (name === "btw.complete" || name === "background.complete") c.unread = !valid(c) || !!s.page
   if (name.startsWith("subagent.") || name.startsWith("process.")) {
     if (s.drawer && valid(c) && !c.activityTimer)
       c.activityTimer = setTimeout(() => {
@@ -432,12 +490,13 @@ function event(name, p) {
   }
   if (!observe(c, name, p)) return
   if (name === "message.delta" && !valid(c)) return
+  if (["message.complete", "error", "btw.complete", "background.complete"].includes(name))
+    s.inbox.complete(c.stored, visibleChat() === c.stored)
   if (name === "message.complete" || name === "error") {
-    c.unread = s.c !== c || !!s.page
     laterRefresh()
     call(c, "session.info")
       .then((info) => {
-        c.info = info
+        c.info = { ...c.info, ...info }
         if (valid(c)) render()
       })
       .catch(() => {})
@@ -524,29 +583,42 @@ async function switchModel(choice, confirm = false) {
   const c = s.c
   if (!choice || c.pending) return
   s.menu = ""
+  if (!c.id) {
+    stageRoute(c, choice)
+    render()
+    $("#draft")?.focus()
+    return
+  }
   s.busy = "Updating session model"
   render()
   try {
-    await ensure(c)
-    const result = await call(c, choice.effort ? "model.reasoning" : "model.switch", { ...choice, confirm })
-    if (!valid(c)) return
-    if (result.confirm_required)
-      return confirmAction("Confirm model switch", result.confirm_message, "Switch", () =>
-        switchModel(choice, true),
-      )
-    if (result.info) c.info = result.info
-    if (result.deferred) notify("Model change pending. The current turn keeps its model.")
-    else if (result.message) notify(result.message)
+    await applyRoute(c, choice, confirm)
   } finally {
     s.busy = ""
     render()
   }
 }
 
+async function applyRoute(c, choice, confirm = false) {
+  const result = await call(c, choice.effort ? "model.reasoning" : "model.switch", { ...choice, confirm })
+  if (!valid(c)) return false
+  if (result.confirm_required) {
+    confirmAction("Confirm model switch", result.confirm_message, "Switch", () => switchModel(choice, true))
+    return false
+  }
+  if (choice.effort) c.nextEffort = null
+  else c.nextModel = null
+  if (result.info) c.info = { ...c.info, ...result.info }
+  if (result.deferred) notify("Model change pending. The current turn keeps its model.")
+  else if (result.message) notify(result.message)
+  return !result.deferred
+}
+
 async function submit(override, confirmed = false) {
   const c = s.c
   const raw = override ?? c.draft.trim()
-  if (!raw || c.pending || loading || c.readOnly || c.gap) return
+  if (!raw || c.pending || loading || c.readOnly || c.gap || s.busy || s.modal || s.page) return
+  if (!c.id && !projectArgs(c)) return openProjects()
   if (c.decisions.length && !override) throw Error("Answer the pending request first.")
   const armed = c.tasks.persistent?.status === "armed"
   const text = armed && !raw.startsWith("/") ? "/persistent start " + raw : raw
@@ -587,11 +659,15 @@ async function submit(override, confirmed = false) {
   }
   const visible =
     !override && !btw && (!slash || /^\/(dag|agents|dag-ulw|persistent start)\s+\S/.test(text))
-  if (visible) c.messages.push(entry)
   render()
   try {
     await ensure(c)
     if (!valid(c)) throw Error("Return to the original conversation before submitting.")
+    for (const route of [c.nextModel, c.nextEffort]) {
+      if (route && !(await applyRoute(c, route))) return
+    }
+    if (visible) c.messages.push(entry)
+    render()
     const result = await call(c, method, params)
     if (result.error || result.success === false)
       throw Error(result.error?.message || result.error || result.message || "Hermes declined this action.")
@@ -728,7 +804,7 @@ function searchWorkspace(value) {
     () =>
       action(async () => {
         if (!valid(c) || dialog !== s.modal) return
-        const result = await call(c, "workspace.files", { query: value })
+        const result = await call(c, "workspace.files", { ...fileTarget(c), query: value })
         if (!valid(c) || dialog !== s.modal || $("#query")?.value !== value) return
         const files = result.files || []
         dialog.files = files
@@ -752,10 +828,19 @@ function fileResults(files, truncated) {
         : "")
   )
 }
+function fileTarget(c) {
+  return c.id ? {} : projectArgs(c)
+}
 async function findFiles(value = "") {
   const c = s.c
+  if (!c.id && !projectArgs(c)) return openProjects()
+  if (!c.id && c.info.project === "none")
+    return notify("This chat gets its own folder when you send the first message.")
   const d = modal("Workspace files", '<div class="waiting">' + spin + "Reading workspace</div>")
-  const result = await call(c, "workspace.files", { query: value })
+  const result = await call(c, "workspace.files", { ...fileTarget(c), query: value }).catch((error) => {
+    if (s.modal === d) close()
+    throw error
+  })
   if (s.modal !== d || !valid(c)) return
   const files = result.files || []
   modal(
@@ -774,6 +859,7 @@ function edit(value) {
   s.page = ""
   s.modal = null
   s.menu = ""
+  markRead()
   s.c.draft = value
   updateDraft(s.c)
   render()
@@ -824,21 +910,29 @@ async function act(element) {
   }
   if (s.busy || loading) return
   if (m && key !== "file") s.modal = null
-  if (!["models", "add"].includes(key)) s.menu = ""
+  if (!["models", "add", "project"].includes(key)) s.menu = ""
   switch (key) {
     case "retry":
       return discover()
     case "offline":
       return connect(true)
     case "reconnect":
-      return resetWorkspace(s.profile, s.cwd)
+      await resetProfile(s.profile)
+      return connect()
     case "connect":
       return connect()
-    case "project": {
-      const [folder] = await pick(true)
-      if (folder) return workspace(s.profile, folder)
-      break
+    case "project":
+      return s.menu === "projects" ? close() : openProjects()
+    case "browseProject": {
+      close()
+      const [cwd] = await pick(true)
+      if (cwd) return selectProject(c, { project: "folder", cwd })
+      return
     }
+    case "noProject":
+      return selectProject(c, { project: "none" })
+    case "recentProject":
+      return selectProject(c, { project: "folder", cwd: s.recents[idx] })
     case "profiles":
       return modal(
         "Hermes profiles",
@@ -857,14 +951,15 @@ async function act(element) {
     case "profile": {
       const profile = s.env.profiles[idx].name
       if (profile === s.profile) return close()
-      return workspace(profile, localStorage.getItem("omh.desktop.cwd." + profile) || s.env.cwd)
+      return switchProfile(profile)
     }
     case "settings":
       return modal(
         "Connection",
         details({
           profile: s.profile,
-          workspace: s.cwd,
+          project: c.info.project || (c.id ? "Session" : "Not selected"),
+          workspace: c.info.cwd || "",
           omh_version: s.env.version,
           model: c.info.model,
           provider: c.info.provider,
@@ -883,7 +978,7 @@ async function act(element) {
         files = c.files
       if (s.open.some((t) => t !== c && (t.draft || t.files.length)))
         throw Error("Save drafts in the other open sessions before reconnecting.")
-      await resetWorkspace(s.profile, s.cwd)
+      await resetProfile(s.profile)
       if (s.connected) return
       await connect()
       if (!s.connected) return
@@ -1032,7 +1127,7 @@ async function act(element) {
     case "files":
       return findFiles()
     case "file": {
-      const result = await call(c, "workspace.preview", { path: m.files[idx].path })
+      const result = await call(c, "workspace.preview", { ...fileTarget(c), path: m.files[idx].path })
       if (s.modal === m)
         return modal(
           result.path,
@@ -1157,15 +1252,17 @@ document.addEventListener("keydown", (e) => {
         ? "new"
         : key === "k"
           ? "search"
-          : key === "p"
-            ? e.shiftKey
-              ? "commands"
-              : "files"
-            : key === "o" && e.altKey
-              ? "overview"
-              : key === "b"
-                ? "collapse"
-                : ""
+          : key === "o" && !e.altKey
+            ? "project"
+            : key === "p"
+              ? e.shiftKey
+                ? "commands"
+                : "files"
+              : key === "o" && e.altKey
+                ? "overview"
+                : key === "b"
+                  ? "collapse"
+                  : ""
     if (shortcut) {
       e.preventDefault()
       action(() => act({ dataset: { action: shortcut } }))
@@ -1200,6 +1297,13 @@ document.addEventListener("keydown", (e) => {
     }
   }
 })
+function focusChanged() {
+  if (!visibleChat()) return
+  markRead()
+  render()
+}
+window.addEventListener("focus", focusChanged)
+document.addEventListener("visibilitychange", focusChanged)
 followPointer()
 render()
 action(async () => {

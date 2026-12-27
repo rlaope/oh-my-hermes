@@ -15,7 +15,7 @@ from omh.tui.gateway import Event, GatewayCallError, GatewayExited, GatewayTimeo
 
 # Finder launches this entry with -I. Only add packaged siblings, never the selected project.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from environment import Environment, files, preview, workspace  # noqa: E402
+from environment import Environment, files, preview, project_directory, project_kind, workspace  # noqa: E402
 import protocol as rpc  # noqa: E402
 from tasks import Tasks  # noqa: E402
 
@@ -62,6 +62,7 @@ class Connection:
     def _info(self, sid, data):
         info = self.sessions[sid]["info"]
         info.update(rpc.pick(data, INFO))
+        info["project"] = project_kind(self.env, info.get("cwd"))
         if data.get("stored_session_id") and data["stored_session_id"] != self.sessions[sid]["stored_id"]:
             self.sessions[sid]["stored_id"] = data["stored_session_id"]
             if self.tasks.current == sid:
@@ -72,7 +73,7 @@ class Connection:
 
     def _open(self, method, params):
         if method == "session.create":
-            cwd = str(workspace(params.get("cwd") or self.details["cwd"]))
+            cwd = str(project_directory(self.env, params, create=True))
             result = self.call(method, {"cwd": cwd, "cols": 140})
             requested = ""
         else:
@@ -92,6 +93,9 @@ class Connection:
         info.update(rpc.pick(result, "running execution_generation revision pending goal plan_mode"))
         if cwd and not info.get("cwd"):
             info["cwd"] = cwd
+        if method == "session.create" and info["cwd"] != cwd:
+            raise ValueError("Hermes opened a different working directory. Choose the project again.")
+        info["project"] = project_kind(self.env, info.get("cwd"))
         stored = (result.get("stored_session_id") or info.get("stored_session_id")
                   or result.get("resumed") or result.get("session_key") or requested or sid)
         cached = {"session_id": sid, "stored_id": stored, "info": info}
@@ -103,7 +107,9 @@ class Connection:
     def read(self, method, p):
         if method == "session.list":
             result = rpc.session_list(self.call, self.details["profile"], p.get("page"))
-            self.listed.update({row["id"]: row for row in result["sessions"]})
+            for row in result["sessions"]:
+                row["project"] = project_kind(self.env, row.get("cwd"))
+                self.listed[row["id"]] = row
             return result
         if method == "plugins.list":
             return rpc.plugins(self.call)
@@ -118,10 +124,10 @@ class Connection:
             answer = self.call(method, {"session_id": sid, "order": "latest", "limit": 200})
             return {"history": rpc.history(answer), "read_only": True}
         if method in ("workspace.files", "workspace.preview"):
-            path = self.details["cwd"]
             if p.get("session_id"):
-                path = self.sessions[self._live(p)]["info"].get("cwd")
-            root = workspace(path)
+                root = workspace(self.sessions[self._live(p)]["info"].get("cwd"))
+            else:
+                root = project_directory(self.env, p)
             if method == "workspace.files":
                 return files(root, str(p.get("query") or "")[:100])
             return preview(root, rpc.text(p.get("path"), 4096))
@@ -148,7 +154,9 @@ class Connection:
                 if not exc.drift:
                     raise
                 return dict(info)
-            return {**info, **rpc.pick(result.get("info") or result, INFO)}
+            snapshot = {**info, **rpc.pick(result.get("info") or result, INFO)}
+            snapshot["project"] = project_kind(self.env, snapshot.get("cwd"))
+            return snapshot
         if method == "session.usage":
             for verb in ("session.stats", "session.usage"):
                 try:
@@ -337,13 +345,13 @@ class Bridge:
         if method == "offline":
             from offline import LocalHistory
             env = self.environment()
-            history = LocalHistory(env, params.get("profile", env.profile), workspace(params.get("cwd") or env.cwd))
+            history = LocalHistory(env, params.get("profile", env.profile))
             self.close()
             self.connection = history
             return history.details
         if method == "connect":
             env = self.environment()
-            resolved, spawn, details = env.connect(params.get("profile", env.profile), params.get("cwd") or env.cwd)
+            resolved, spawn, details = env.connect(params.get("profile", env.profile))
             self.close()
             # As in the TUI, a draining or newly-starting shared gateway
             # may not be ready within a single attachment window. Retry only

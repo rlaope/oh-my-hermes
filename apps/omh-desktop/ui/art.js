@@ -48,12 +48,13 @@ const icon = (n, c = "") =>
   '" stroke-linejoin="round" stroke-linecap="round"><path d="' +
   paths[n] +
   '"/></svg>'
-const btn = (a, t, c = "", label = "") =>
+const btn = (a, t, c = "", label = "", disabled = false) =>
     '<button type="button" data-action="' +
     a +
     '" class="' +
     c +
     '" ' +
+    (disabled ? "disabled " : "") +
     (label ? 'aria-label="' + esc(label) + '" title="' + esc(label) + '"' : "") +
     ">" +
     t +

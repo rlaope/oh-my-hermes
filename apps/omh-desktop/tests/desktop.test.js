@@ -146,3 +146,36 @@ test("empty live sessions retain the new conversation title and preserve literal
   assert.doesNotMatch(html, /local-long-opaque-handle/)
   assert.match(html, /autocapitalize="off" autocorrect="off"/)
 })
+
+test("project selection belongs to a new draft, separate from profile selection", () => {
+  const s = state()
+  s.connected = false
+  s.env = { hermes: true, profiles: [{ name: "default", omh: true }] }
+  assert.doesNotMatch(body(s), /data-action="project"|Open workspace/)
+  s.connected = true
+  s.recents = ["/tmp/<script>"]
+  s.menu = "projects"
+  assert.match(body(s), /Choose project/)
+  assert.match(body(s), /data-action="noProject"/)
+  assert.match(body(s), /data-action="send"[^>]*disabled/)
+  assert.doesNotMatch(body(s), /<script>/)
+  s.c = conversation({ session_id: "resumed", info: { project: "none", cwd: "/private/hidden" } })
+  assert.match(body(s), /No project/)
+  assert.doesNotMatch(body(s), /data-action="send"[^>]*disabled/)
+})
+
+test("sidebar shows live work and unread replies under distinct headings with counts", () => {
+  const s = state()
+  s.sessions = [
+    { id: "idle" },
+    { id: "news" },
+    { id: "active", running: true },
+    { id: "request", needs_you: true },
+  ]
+  s.inbox = { unread: (id) => id !== "idle" }
+  const html = body(s)
+  assert.match(
+    html,
+    /Needs you<span class="groupCount">1<.*Working<span class="groupCount">1<.*Unread<span class="groupCount">1<.*Idle<span class="groupCount">1</s,
+  )
+})

@@ -563,3 +563,63 @@ button small.modeltype {
   flex: 1;
   font-size: 12px;
 }
+
+/* Project selection stays next to Send until the first turn binds the conversation. */
+.tools .projectChoice {
+  flex: 0 1 auto;
+  max-width: 39%;
+  gap: 6px;
+  padding-inline: 9px;
+  border-radius: 9px;
+}
+.tools .projectChoice.required {
+  color: #f2bcdd;
+  background: #ef9ed710;
+}
+.tools .projectChoice:hover,
+.tools .projectChoice:focus-visible {
+  color: var(--ink);
+  background: #ffffff12;
+}
+.tools .send:disabled {
+  background: #363842;
+  color: #9294a2;
+  opacity: 1;
+  filter: none;
+}
+.home .projectPop,
+.projectPop {
+  left: auto;
+  right: 54px;
+  width: min(344px, calc(100% - 62px));
+  border-radius: 12px;
+}
+.projects .listitem {
+  border: 0;
+  border-radius: 6px;
+  gap: 11px;
+}
+.projects .listitem span {
+  min-width: 0;
+}
+.projects .listitem small {
+  display: block;
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.projects .listitem .i:first-child {
+  color: var(--dim);
+}
+.projects hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 6px 4px 10px;
+}
+nav .caption .groupCount {
+  color: var(--dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+  background: #ffffff0c;
+  border-radius: 6px;
+}

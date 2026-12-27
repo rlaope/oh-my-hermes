@@ -26,12 +26,12 @@ def _local_filter(db):
 class LocalHistory:
     """No gateway, task controller, durable app cache or write methods."""
 
-    def __init__(self, environment, profile, cwd):
+    def __init__(self, environment, profile):
         if not isinstance(profile, str) or profile not in environment.profiles:
             raise ValueError("Choose a registered Hermes profile.")
         entry = environment.profiles[profile]
         self.details = {
-            "profile": profile, "cwd": str(cwd), "offline": True, "capabilities": [],
+            "profile": profile, "cwd": "", "offline": True, "capabilities": [],
             "model": entry["model"], "provider": entry["provider"], "omh": entry["omh"],
         }
         self.env = {**environment.env, "HERMES_HOME": entry["home"]}

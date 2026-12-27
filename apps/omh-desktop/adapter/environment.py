@@ -1,4 +1,4 @@
-"""Read-only discovery of the user's Hermes installation and registered profiles."""
+"""Read-only Hermes discovery and per-conversation project choices."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import tempfile
 
 from omh.system.paths import resolve_paths
 from omh.tui.bot_board import board_homes
@@ -19,10 +20,44 @@ from omh.tui.gateway_contract import plain_word
 def workspace(value: object) -> Path:
     if not isinstance(value, str) or not value or "\x00" in value:
         raise ValueError("Choose a project directory.")
-    path = Path(value).expanduser()
+    path = Path(value)
     if not path.is_absolute() or not path.is_dir():
         raise ValueError("The project directory is no longer available.")
     return path.resolve()
+
+
+def _workspaces(env) -> Path:
+    return Path(env["HOME"]) / "Library/Application Support/dev.ohmyhermes.desktop/Workspaces"
+
+
+def project_kind(env, cwd) -> str:
+    if not isinstance(cwd, str) or not cwd:
+        return ""
+    path = Path(cwd)
+    # Classify a resumed workspace without persisting another copy of the session list.
+    root = _workspaces(env)
+    if path.is_relative_to(root):
+        parts = path.relative_to(root).parts
+        if parts and parts[0].startswith("chat-") and ".." not in parts:
+            return "none"
+    return "folder"
+
+
+def project_directory(env, params, *, create=False) -> Path:
+    if params.get("project") == "folder":
+        return workspace(params.get("cwd"))
+    if create and params.get("project") == "none" and params.get("cwd") in (None, ""):
+        # Hermes needs a real, durable cwd even when the user has no project.
+        # Only create one at session admission, never on discovery or file queries.
+        root = _workspaces(env)
+        try:
+            if not root.is_absolute() or root.is_symlink() or root.parent.is_symlink():
+                raise ValueError("The workspace storage directory must be an absolute, unlinked path.")
+            root.mkdir(parents=True, mode=0o700, exist_ok=True)
+            return Path(tempfile.mkdtemp(prefix="chat-", dir=root)).resolve()
+        except OSError as exc:
+            raise ValueError("Could not create a private conversation directory.") from exc
+    raise ValueError("Choose a project folder or select No project first.")
 
 
 def _install(env, root):
@@ -102,9 +137,6 @@ class Environment:
                 active = (root / "active_profile").read_text(encoding="utf-8-sig").strip()
                 if active in self.profiles:
                     self.profile = active
-        self.cwd = self.env.get("HERMES_CWD") or os.getcwd()
-        if self.cwd == os.path.abspath(os.sep) or not Path(self.cwd).is_dir():
-            self.cwd = self.env["HOME"]
 
     def describe(self):
         version = ""
@@ -112,10 +144,10 @@ class Environment:
             version = metadata.version("oh-my-hermes")
         return {
             "profiles": list(self.profiles.values()), "profile": self.profile,
-            "cwd": self.cwd, "hermes": bool(self.install), "version": version,
+            "cwd": "", "hermes": bool(self.install), "version": version,
         }
 
-    def connect(self, profile, cwd):
+    def connect(self, profile):
         if not isinstance(profile, str) or profile not in self.profiles:
             raise ValueError("Choose a registered Hermes profile.")
         if not self.install:
@@ -123,7 +155,6 @@ class Environment:
         home = Path(self.profiles[profile]["home"])
         if not home.is_dir():
             raise ValueError("Set up this Hermes profile before connecting.")
-        work = workspace(cwd)
         source, python = self.install
         env = dict(self.env)
         # A desktop connection never inherits another invocation's destination,
@@ -132,16 +163,16 @@ class Environment:
             if name.startswith(("HERMES_TUI_", "OMH_TUI_")) or name in {
                 "HERMES_PROFILE", "HERMES_MODEL", "HERMES_INFERENCE_MODEL", "HERMES_INFERENCE_PROVIDER",
                 "HERMES_YOLO", "HERMES_YOLO_MODE", "HERMES_IGNORE_RULES", "HERMES_ACCEPT_HOOKS",
-                "HERMES_KANBAN_BOARD", "PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV",
+                "HERMES_CWD", "TERMINAL_CWD", "HERMES_KANBAN_BOARD", "PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV",
             }:
                 env.pop(name)
         env.update(
-            HERMES_HOME=str(home), HERMES_CWD=str(work), TERMINAL_CWD=str(work),
+            HERMES_HOME=str(home),
             HERMES_PYTHON=str(python), HERMES_PYTHON_SRC_ROOT=str(source),
             OMH_HOME=str(resolve_paths(None, home).omh_home), PYTHONDONTWRITEBYTECODE="1",
             HERMES_DISABLE_LAZY_INSTALLS="1",
         )
-        result = {"profile": profile, "cwd": str(work), "model": self.profiles[profile]["model"],
+        result = {"profile": profile, "cwd": "", "model": self.profiles[profile]["model"],
                   "provider": self.profiles[profile]["provider"],
                   "omh": self.profiles[profile]["omh"]}
         return env, gateway_spawn(env), result
