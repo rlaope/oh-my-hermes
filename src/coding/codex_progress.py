@@ -59,6 +59,7 @@ _TOKEN_USAGE_KEYS = {
 _RAW_RUNTIME_EVENT_TYPES = {
     "turn.completed",
 }
+_TEST_RUNNER = re.compile(r"\b(?:pytest|unittest|vitest|jest|tox|nox|(?:cargo|go|npm|pnpm|yarn|bun|make)\s+(?:run\s+)?test)\b")
 _TERMINAL_FAILURE_RE = re.compile(r"\b(error|failed|failure|traceback)\b")
 _TERMINAL_SUCCESS_RE = re.compile(r"\b(completed|complete|success|succeeded|passed)\b")
 _CODEX_REVIEW_STATUSES = ("not_observed", "pending", "passed", "failed", "blocked", "changes_requested", "commented")
@@ -388,15 +389,11 @@ def _prompt_recommendation(*, session_ref: str, same_session_scope: bool) -> dic
 
 
 def _safe_search_text(event: dict[str, Any]) -> str:
-    if _hidden_event(event) or _raw_runtime_event(event):
+    if _hidden_marker(event) or _raw_runtime_event(event):
         return ""
     parts: list[str] = []
     _collect_safe_strings(event, parts)
     return " ".join(parts)
-
-
-def _hidden_event(event: dict[str, Any]) -> bool:
-    return _hidden_marker(event)
 
 
 def _hidden_marker(value: Any) -> bool:
@@ -437,7 +434,7 @@ def _collect_safe_strings(value: Any, parts: list[str], *, parent_key: str = "")
 
 
 def _assistant_visible_message(event: dict[str, Any]) -> str:
-    if _hidden_event(event) or _raw_runtime_event(event):
+    if _hidden_marker(event) or _raw_runtime_event(event):
         return ""
     for key in ("data", "item", "payload"):
         payload = event.get(key)
@@ -593,6 +590,15 @@ def _progress_reporting_contract() -> dict[str, object]:
     }
 
 
+def _test_run(command: str, result: dict[str, Any]) -> str | None:
+    """`test_outcome` past the settings, path and Python options Codex writes in front. A run it can't read is "unknown"."""
+    command = re.sub(r"""^(?:env\s+(?:-i\s+)?)?(?:\w+=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+)*(?:[^\s"']*/)?""", "", command)
+    command = re.sub(r"^(python[\d.]*)(?:\s+-[A-Za-z]+)*?\s+-m\s", r"\1 -m ", command)
+    if re.match(r"(?:rg|grep|git|cat|sed|awk|ls|head|tail|find|echo|wc|which|diff)\b", command):
+        return None
+    return test_outcome(command, result, True) or ("unknown" if _TEST_RUNNER.search(command) else None)
+
+
 def _command_test_result(event: dict[str, Any]) -> str:
     """What a Codex command says of the tests, "" when it ran none. Its file names and status word say nothing.
 
@@ -603,7 +609,7 @@ def _command_test_result(event: dict[str, Any]) -> str:
         return ""
     command, code = re.sub(r"""^\S*sh -l?c (['"])(.*)\1$""", r"\2", str(item.get("command") or ""), flags=re.S), item.get("exit_code")
     result = {"exit_code": code, "output": item.get("aggregated_output")}
-    outcomes = [test_outcome(part.strip(), result, True) for part in re.split(r"[;&|\n]+", command)]
+    outcomes = [_test_run(part.strip(), result) for part in re.split(r"[;&|\n]+", command)]
     if not any(outcomes):
         return ""
     if code is not None and (code != 0 or "failed" in outcomes):

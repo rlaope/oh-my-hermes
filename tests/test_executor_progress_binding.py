@@ -404,6 +404,7 @@ class EndedBindingTests(unittest.TestCase):
             ((ran("grep -rn 'tests passed' tests", 0, "tests passed"),), "none"),
             ((listing, red), "failed"),
             ((red, said), "failed"),
+            ((green, said, red), "failed"),
             ((red, listing), "failed"),
             ((red, green), "passed"),
             ((green,), "passed"),
@@ -412,13 +413,21 @@ class EndedBindingTests(unittest.TestCase):
             ((ran("pytest -q | tail -3", 0, "1 failed, 4 passed in 0.1s"),), "failed"),
             ((ran("pytest -q || true", 0, "4 passed in 0.1s"),), "started"),
             ((ran("pytest --version", 0, "pytest 8.4"),), "started"),
+            ((green, ran("CI=1 pytest -q", 1, "1 failed in 0.1s"), ran("rg FAILED pytest.log", None)), "failed"),
+            ((green, ran("""/bin/zsh -lc 'A="x y" .venv/bin/python -B -m pytest -q'""", 1)), "failed"),
+            ((red, ran("env -i HOME=/tmp/x .venv/bin/python -B -m pytest -q", 0, "4 passed in 0.1s")), "passed"),
+            ((green, ran("make test", 2)), "failed"),
+            ((green, ran("$PY -m unittest", 1)), "failed"),
+            ((green, ran("git add tests && git commit -m 'pytest passes'", 1)), "passed"),
         )):
             with self.subTest(items=items):
                 self.bind(f"command-{index}")
                 log = _codex_items(*items)
                 self.assertEqual(log["test_result"], result)
-                seen = self.look(process_status="running", codex_progress_summary=log)["event"]["event_type"]
+                event = self.look(process_status="running", codex_progress_summary=log)["event"]
+                seen = event["event_type"]
                 if result != "none":
+                    self.assertNotIn("all tests passed", event["summary"].casefold())
                     self.assertEqual(seen, f"tests_{result}")
                 else:
                     self.assertNotIn(seen, ("tests_passed", "tests_failed", "executor_failed", "executor_completed"))

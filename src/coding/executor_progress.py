@@ -1020,22 +1020,15 @@ def progress_event_normalization(event: dict[str, Any]) -> dict[str, object]:
 
 
 def summary_for_signal(signal: dict[str, Any], event_type: str) -> str:
-    explicit = str(signal.get("explicit_summary", "")).strip()
-    if explicit:
-        return _sanitize_progress_copy(explicit) or _summary_for_event_type(event_type)
-    visible = str(signal.get("assistant_visible_summary", "")).strip()
-    if visible and event_type in {
-        "repo_exploration",
-        "diff_started",
-        "tests_started",
-        "tests_failed",
-        "tests_passed",
-        "executor_completed",
-        "executor_blocked",
-        "executor_failed",
+    said = str(signal.get("explicit_summary", "")).strip()
+    # While the process runs, its last sentence may be older than its newest test command.
+    live = str(signal.get("process_status", "")).casefold() in _LIVE_PROCESS_STATUSES
+    if not said and not (live and event_type == f"tests_{signal.get('test_result')}") and event_type in {
+        "repo_exploration", "diff_started", "tests_started", "tests_failed", "tests_passed",
+        "executor_completed", "executor_blocked", "executor_failed",
     }:
-        return _compact_text(_sanitize_progress_copy(visible) or _summary_for_event_type(event_type), 240)
-    return _summary_for_event_type(event_type)
+        said = str(signal.get("assistant_visible_summary", "")).strip()
+    return _compact_text(_sanitize_progress_copy(said) or _summary_for_event_type(event_type), 240)
 
 
 def wait_outcome_for_progress_event(event_type: str) -> str:
