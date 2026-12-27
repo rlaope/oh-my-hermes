@@ -5679,9 +5679,7 @@ def _dispatch_unit(
         contract_digest=session_contract_digest,
         confinement=probe_fence,
     ))
-    if worktree_record.get("refusal") == "worktree_path_already_exists" and base_sha != _observed_clean_producer_head(
-            _fenced_dispatcher_runner(runner, probe_fence, worktree), worktree):
-        # "Remove it" is advice for a folder with nothing in it.
+    if worktree_record.get("refusal") == "worktree_path_already_exists":
         worktree_record["reason"] = (
             f"worktree path already exists: {worktree}; it may hold work, so look at it before you run this unit again")
     if not worktree_record.get("created") and not worktree_record.get('reused'):

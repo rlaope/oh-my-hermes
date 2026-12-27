@@ -659,7 +659,8 @@ class ResumeDispatchIntegrationTests(unittest.TestCase):
             units = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(units["core"]["resume"]["action"], RESUME_RERUN_FAILED)
             self.assertEqual(units["core"]["status"], "worktree_failed")
-            self.assertIn("remove it", units["core"]["reason"])
+            self.assertIn("look at it before you run this unit again", units["core"]["reason"])
+            self.assertNotIn("remove", units["core"]["reason"])
 
     def test_once_the_leftover_worktree_is_cleared_the_resume_re_runs_and_un_skips(self) -> None:
         with TemporaryDirectory() as tmp:
