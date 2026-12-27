@@ -1081,6 +1081,25 @@ class ContinuedHelperTests(unittest.TestCase):
                     settled = self._settle(parent, moment + 133, outcome)
                     self.assertEqual(settled["status"], "ok", settled)
 
+    def test_a_continued_helper_that_was_cut_off_is_never_accepted_after_its_row_is_gone(self) -> None:
+        """Hermes prunes a delivered row. Mutation: forget the stop that came meanwhile: `ui` goes out on half a report."""
+        moment = time.time()
+        for mode, rotated, restarted in (("background", "", False), ("background", "after", False), ("sync", "", False), ("background", "", True)):
+            with self.subTest(mode=mode, rotated=rotated, restarted=restarted), homes() as home:
+                with patch_modules(hermes_process(1000)):
+                    parent = self._continued(home, mode, moment, rotated)
+                    stop(home, "child-a", parent=parent, duration_ms=90_000, now=moment + 120)  # late, of the first run
+                    stop(home, "child-a", "interrupted", parent=parent, duration_ms=30_000, now=moment + 130)
+                    self.assertEqual(self._settle(parent, moment + 131)["reason"], "child_running")
+                    home.execute("DELETE FROM async_delegations")
+                    if not restarted:
+                        ask_stop(home, "sa-a", NOT_LIVE, session=parent, now=moment + 132)
+                        refused = self._settle(parent, moment + 133)
+                if restarted:
+                    with patch_modules(hermes_process(5000)):
+                        refused = self._settle(parent, moment + 133)
+                self.assertEqual((refused["status"], refused.get("reason")), ("refused", "child_reported_failure"), refused)
+
     def test_a_restart_that_ended_a_continued_helper_leaves_its_report_for_review(self) -> None:
         """No stop comes, and Hermes marks the unit `unknown`. Mutation: read that as an end, or as still running."""
         moment = time.time()
@@ -1097,7 +1116,7 @@ class ContinuedHelperTests(unittest.TestCase):
     def test_a_unit_that_failed_without_an_entry_ends_its_helper_by_its_state(self) -> None:
         """A crashed runner stores no entry; a unit whose process went away is `unknown`, which ends nothing."""
         moment = time.time()
-        for state, reason in (("error", "child_reported_failure"), ("unknown", "child_running")):
+        for state, reason in (("error", "child_reported_failure"), ("stalled", "child_reported_failure"), ("unknown", "child_running")):
             with self.subTest(state=state), homes() as home:
                 parent = self._continued(home, "background", moment)
                 home.execute("UPDATE async_delegations SET state = ?, result_json = ?",

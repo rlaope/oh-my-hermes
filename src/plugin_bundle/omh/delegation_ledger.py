@@ -969,7 +969,7 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
     def close(record: dict[str, Any]) -> bool:
         for entry in record["children"]:
             if entry["child_session_id"] == child and was_continued(entry):
-                return False  # it names no run, and a batch reports late: the call that continued the child ends it
+                break  # it names no run, and a batch reports late: kept for when nothing of the child runs any more
             if entry["child_session_id"] == child and not has_own_stop(entry):
                 entry["stop"] = stop
                 return True
@@ -1066,9 +1066,10 @@ def with_unjoined_stop(
     ``unjoined_stops`` of every segment of the conversation; the delegation
     graph and `omh_dag` read a child's stop through this one rule. A child
     takes only a stop observed since it started, or since Hermes resumed it;
-    one a call continued takes none (`current_children`).
+    one a call continued (`current_children`) only once Hermes said that it is
+    not running, or its process is gone: then the newest stop is its last run's.
     """
-    if has_own_stop(child) or was_continued(child):
+    if has_own_stop(child) or was_continued(child) and "stop" not in child and "lost" not in child:
         return child
     names = {child["child_session_id"], *later}
     # A resumed child is answered only by a stop of the run that resumed it, not one an earlier run left behind.

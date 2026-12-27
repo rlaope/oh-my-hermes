@@ -134,7 +134,7 @@ GRAPH_CLAIM_BOUNDARY: Final = (
     "before any child took it. Not execution, verification, review, CI or merge evidence."
 )
 SETTLED_STATES: Final = frozenset({"done", "failed", "interrupted", "unknown"})
-_FAILED_STOPS: Final = frozenset({"failed", "error", "timeout"})
+_FAILED_STOPS: Final = frozenset({"failed", "error", "timeout", "stalled"})
 _FANOUT_SUCCESS: Final = frozenset({"completed", "already_completed", "dry_run_planned"})
 
 

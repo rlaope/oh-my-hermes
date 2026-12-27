@@ -31,7 +31,7 @@ from typing import Any, Final
 from . import runtime_paths
 from .dag_run import report_name, session_dir
 from .delegation_backend_mode import OMH_BACKEND, read_backend_mode
-from .delegation_ledger import current_children, has_own_stop, read_ledger
+from .delegation_ledger import current_children, has_own_stop, read_ledger, was_continued
 from .hermes_delegation import _conversation_session_ids
 from .kanban_board_reader import _worker_state_db, hermes_root
 from .sqlite_readonly import connect_readonly
@@ -89,6 +89,8 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
         asked = {session} if asked_run else set()
         stops = {(session, outcome)}
         reports: dict[str, set[str]] = {}
+        unjoined: set[tuple[str, str]] = set()
+        continued: set[str] = set()  # their unjoined stop may be of an earlier run
         for ledger in filter(None, (read_ledger(omh_home, segment) for segment in conversations[0][0])):
             children = {child["child_session_id"]: child for child in current_children(state_db, ledger["children"])}
             for name, child in children.items():
@@ -102,9 +104,12 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
                                          for segment in conversations[0][0] for file in files}
                 if has_own_stop(child):
                     stops.add((name, child["stop"]["status"]))
-            stops |= {(stop["child_session_id"], stop["status"]) for stop in ledger["unjoined_stops"]}
+                if was_continued(child):
+                    continued.add(name)
+            unjoined |= {(stop["child_session_id"], stop["status"]) for stop in ledger["unjoined_stops"]}
             if children.keys() - seen:  # a child whose session is gone
                 judged.append(({_UNKNOWN}, False, False))
+        stops |= {stop for stop in unjoined if stop[0] not in continued}
         for segments, delegated in conversations:
             usage = _rows(db, "SELECT session_id, model FROM session_model_usage "
                               "WHERE COALESCE(task, '') = '' AND session_id IN ({})", segments)

@@ -248,7 +248,7 @@ PROMPT_MARKERS: Final = ("TASK", "DELIVERABLE", "SCOPE", "VERIFY", "STOP WHEN")
 SERIAL_GRAPH_NODES: Final = 5
 SERIAL_GRAPH_SHARE: Final = 0.8
 # Hermes' `subagent_stop` words that say the child did not finish (`delegation_graph._FAILED_STOPS` plus interrupted).
-CHILD_FAILURE_STOPS: Final = frozenset({"failed", "error", "timeout", "interrupted"})
+CHILD_FAILURE_STOPS: Final = frozenset({"failed", "error", "timeout", "stalled", "interrupted"})
 # What every view says for a node accepted while its handoff could not be read where the child wrote it.
 HANDOFF_NOT_CHECKED: Final = "handoff not checked"
 EXTERNAL_OWNERS: Final = ("claude-code", "codex")

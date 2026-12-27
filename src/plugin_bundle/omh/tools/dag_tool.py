@@ -944,7 +944,9 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
         children[index] = child
     for index in gone:
         if "waiting_resume" not in children[index]:
-            children[index]["lost"] = True
+            children[index] = child = with_unjoined_stop({**children[index], "lost": True}, stops)
+            if "stop" in child:  # it had ended before the restart
+                del child["lost"]
     return current_children(state_db, children)  # again: a stop joined above may have an exit to read
 
 
