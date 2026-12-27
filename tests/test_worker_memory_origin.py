@@ -20,7 +20,7 @@ from omh.plugin_bundle.omh.runtime_paths import resolve_homes  # noqa: E402
 from omh.tui.kanban_actions import KanbanClient  # noqa: E402
 from omh.tui.kanban_guards import CapabilityProbe, GuardedHermesClient  # noqa: E402
 from omh.tui.kanban_ticket import create_ticket_integration  # noqa: E402
-from _worker_card import created, file_card, store_card, store_session  # noqa: E402
+from _worker_card import created, delete_card, file_card, store_card, store_session  # noqa: E402
 from test_memory_messenger import DISCORD_DM, DISCORD_OWNER, SLACK_DM, SLACK_OWNER, SLACK_TEAM, TELEGRAM_OWNER, _Messenger  # noqa: E402
 from test_memory_prefetch_canonical import rendered_ids  # noqa: E402
 
@@ -84,7 +84,8 @@ class WorkerMemoryOriginTests(_Messenger):
         """The process Hermes' gateway starts for a card (`agent/managed_worker.py`): its own session is its `chat_id`, the account its `user_id`.
 
         Without a gateway it is a terminal session with the card in its environment."""
-        session = session or f"w-{card}-{terminal}"
+        self.workers = getattr(self, "workers", 0) + 1  # each run of a worker is a session of its own
+        session = session or f"w-{card}-{self.workers}"
         with patch.dict(os.environ, {"HERMES_KANBAN_TASK": card, "HERMES_SESSION_SOURCE": "kanban", "HERMES_KANBAN_HOME": "", "HERMES_KANBAN_BOARD": "",
                                      "HERMES_KANBAN_DB": str(board_db)}):
             live = self.console(session) if terminal else self.gateway(
@@ -170,6 +171,24 @@ class WorkerMemoryOriginTests(_Messenger):
         store_session(self.hermes, "console", "discord", discord(OTHER))
         self.assert_gets("t_00000001", "channel")
         self.assert_gets("t_00000002", "owner")
+
+    def test_a_note_belongs_to_one_creation_of_a_card(self) -> None:
+        """A deleted card's id comes back within the same second: filed elsewhere, or by nobody OMH saw."""
+        store_session(self.hermes, "console", "cli")
+        store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
+        for session, expected in (("chat-b", "channel"), ("", "nothing")):
+            file_card(self.home, self.hermes, "t_00000001", "console")
+            self.assert_gets("t_00000001", "owner")
+            delete_card(self.hermes, "t_00000001")
+            self.assert_gets("t_00000001", "nothing")
+            file_card(self.home, self.hermes, "t_00000001", session)
+            self.assert_gets("t_00000001", expected)
+            delete_card(self.hermes, "t_00000001")
+        store_card(self.hermes, "t_00000002")
+        with closing(sqlite3.connect(self.hermes / "kanban.db")) as board, board:
+            board.execute("DELETE FROM task_events")
+        created(self.home, self.hermes, "t_00000002", "console")
+        self.assert_gets("t_00000002", "nothing")
 
     def test_a_note_belongs_to_one_board_file(self) -> None:
         store_session(self.hermes, "console", "cli")

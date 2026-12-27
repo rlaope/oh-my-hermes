@@ -15,10 +15,12 @@ from pathlib import Path
 import re
 import threading
 import time
+from types import SimpleNamespace as NS
 import unittest
 from unittest import mock
 
 from _local_package import load_local_package
+from _module_patch import patch_modules
 
 load_local_package()
 
@@ -321,24 +323,25 @@ class ReviewerTest(_Routes):
                 self.assertRaisesRegex(delegation_provider.DelegationRouteError, "cannot read which provider"):
             self.routes(chosen[1])
 
-    def test_a_caller_hermes_only_calls_custom_is_known_by_its_address(self) -> None:
-        """The profile's default is allowed throughout; it says nothing of the chat."""
+    def test_a_caller_hermes_only_calls_custom_is_known_by_its_whole_endpoint(self) -> None:
+        """Hermes says which entries it has, whatever key names their address; the stand-in here answers as it does."""
         self.serve()
         config = Path(self.home.hermes, "config.yaml")
-        config.write_text(config.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-        plain = config.read_text(encoding="utf-8")
-        lab = "  lab:\n    base_url: https://lab.example:8443/v1\n"
-        blocks = plain.replace("providers:\n", f"providers:\n{lab}  den:\n    base_url: https://den.example/v1\n", 1)
-        self.assertNotEqual(blocks, plain)
-        legacy = f"{blocks}custom_providers:\n  - name: Old\n    base_url: https://den.example/v2\n"
-        unknown = "cannot read which provider"
-        for text, provider, url, excluded, said in (
-                (blocks, "custom", "https://lab.example:8443/v1/", "custom:lab", "you excluded lab"), (blocks, "custom", "https://den.example/v1", "lab", ""),
-                (blocks, "custom", "https://nowhere.example/v1", "lab", unknown), (blocks, "custom", "", "lab", unknown), (blocks, "", "", "lab", unknown),
-                (legacy, "custom", "https://den.example/v2", "old", "you excluded old"), (plain, "custom", "https://lab.example:8443/v1", "lab", unknown)):
-            with self.subTest(provider=provider, url=url, excluded=excluded):
-                config.write_text(text, encoding="utf-8")
-                self.runs_on(provider, url)
+        config.write_text(config.read_text(encoding="utf-8").replace("providers:\n", (
+            "providers:\n  lab:\n    base_url: https://one.example:8001/v1\n  paid:\n    api: https://one.example:8002/v1\n"), 1), encoding="utf-8")
+        entries = [{"name": name, "provider_key": key, "base_url": f"https://one.example:{port}"} for name, key, port in (
+            ("The Lab", "lab", "8001/v1"), ("Paid", "paid", "8002/v1"), ("Old One", "", "8003/v1"), ("a", "a", "8004/v1"), ("b", "b", "8004/v1"))]
+        hermes = {"hermes_cli": NS(), "hermes_cli.config": NS(get_compatible_custom_providers=lambda: entries),
+                  "hermes_cli.providers": NS(custom_provider_slug=lambda name, key="": f"custom:{(key or name).lower().replace(' ', '-')}"),
+                  "hermes_cli.route_identity": NS(normalize_route_base_url=lambda url: url.rstrip("/"))}
+        unknown, nobody = "cannot read which provider", dict.fromkeys(hermes)
+        for host, provider, end, excluded, said in (
+                (hermes, "custom", "8002/v1/", "paid", "you excluded custom:paid"), (hermes, "custom", "8001/v1", "paid", ""),
+                (hermes, "custom", "8001/v2", "paid", unknown), (hermes, "custom", "8003/v1", "old-one", "you excluded custom:old-one"),
+                (hermes, "custom", "8004/v1", "custom:b", "you excluded custom:b"), (hermes, "", "", "paid", unknown),
+                (hermes, "custom", "", "paid", unknown), (nobody, "custom", "8001/v1", "paid", unknown)):
+            with self.subTest(end=end, excluded=excluded, asked=host is hermes), patch_modules(host):
+                self.runs_on(provider, end and f"https://one.example:{end}")
                 self.exclude(excluded, "other", "house")
                 self.assertEqual(self.routes({"goal": "Count the lines"}), [{}], "plain work")
                 if said:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+import io
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ from omh.install.plugin_loader_observation import places_with_board
 from omh.maintenance.doctor import hand_over_checks
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import card_contract, main_session
+from omh.plugin_bundle.omh.buzz_diagnostics import _dotenv_keys
 from omh.plugin_bundle.omh.delegation_backend_mode import read_backend_mode
 from omh.plugin_bundle.omh.runtime_paths import config_scalar_text
 from omh.plugin_bundle.omh.tools.delegate_route_tool import route_tool_needed
@@ -143,6 +145,8 @@ class SwitchTests(HandOverCase):
                                       ("  platforms:\n    discord:\n      tool_progress: new\n", "discord", "tool_progress", "new"),
                                       ("  tool_progress_overrides:\n    discord: verbose\n", "discord", "tool_progress", None),
                                       ("  tool_progress_overrides:\n    discord: verbose\n", "whatsapp", "tool_progress", "false"),
+                                      ("  tool_progress_overrides: {discord: verbose}\n", "discord", "tool_progress", None),
+                                      ("  tool_progress_overrides:\n    {discord: verbose}\n", "discord", "tool_progress", None),
                                       ("  interim_assistant_messages: true\n", "slack", "interim_assistant_messages", None)):
             with self.subTest(own=own):
                 self.write(f"{FRESH}display:\n{own}")
@@ -154,7 +158,9 @@ class SwitchTests(HandOverCase):
     def test_a_progress_chosen_by_environment_is_not_overridden(self) -> None:
         name = "HERMES_TOOL_PROGRESS_MODE"
         for dotenv, environ, chosen in ((f"{name}=verbose\n", {}, True), (f"export {name}='new'\n", {}, True), ("", {name: "verbose"}, True),
-                                        (f"# {name}=verbose\n{name}=\nOTHER=1\n", {}, False)):
+                                        (f"# {name}=verbose\n{name}=\nOTHER=1\n", {}, False),
+                                        (f"\ufeff{name}=verbose\n", {}, True), (f"A='one\n{name}=verbose\n'\n", {}, False), (f'A="\n"\n\'{name}\' = new # x\n', {}, True),
+                                        (f'{name}=verbose\n{name}=""\n', {}, False), (f'{name}="new" x\n', {}, False), (f"A='open\n{name}=new\n", {}, True)):
             with self.subTest(dotenv=dotenv, environ=environ), mock.patch.dict(os.environ, environ):
                 self.write(FRESH)
                 (self.root / ".env").write_text(dotenv, encoding="utf-8")
@@ -163,6 +169,42 @@ class SwitchTests(HandOverCase):
                 self.assertEqual(said, [None if chosen else "false", "false"], "what the model says between two calls has no such variable")
                 hand_over.switch(self.paths, False)
                 self.assertEqual(self.text(), FRESH)
+
+    def test_the_dotenv_reader_agrees_with_hermes_own(self) -> None:
+        try:
+            from dotenv.main import DotEnv
+        except ImportError:
+            self.skipTest("python-dotenv is not here")
+        for text in ("A=1\n", "A='x\nB=2\n'\nC=3", 'export A="x"\r\nB= \r\nC=y # z\r\n', "A=\"x\" y\nB='it\\'s'\nC", "'A B'=1\nB=\n B = 2\nA#=1", "A='open\nB=1", "A= #x\nB=''#y"):
+            with self.subTest(text=text), mock.patch.dict(sys.modules, {"hermes_cli": None}):
+                (self.root / ".env").write_text(text, encoding="utf-8", newline="")
+                said = DotEnv(None, stream=io.StringIO(text), interpolate=False).dict()
+                self.assertEqual(_dotenv_keys(self.root / ".env"), {key for key, value in said.items() if (value or "").strip()})
+
+    def test_the_words_in_a_text_are_no_choice(self) -> None:
+        for own in ('display:\n  note: "my\n  tool_progress: verbose\n  here"\n', 'delegation:\n  note: "my\n  model: haiku\n  here"\n'):
+            with self.subTest(own=own):
+                self.write(FRESH + own)
+                hand_over.switch(self.paths, True)
+                self.assertIn("backend: omh", self.text())
+                self.assertIn("tool_progress: false", self.text())
+        self.write(f'{FRESH}display:\n  tool_progress: verbose\n  note: "my\n  tool_progress:\n  here"\n')
+        hand_over.switch(self.paths, True)
+        self.assertNotIn("tool_progress: false", self.text(), "the person's own line stands above the text")
+
+    def test_brackets_below_a_key_omh_leaves_alone_refuse_nothing(self) -> None:
+        for own in ("delegation:\n  fallback_providers:\n    []\n", "plugins:\n  enabled:\n    [omh]\n", "kanban:\n  notes:\n    {a: b}\n"):
+            with self.subTest(own=own):
+                text = FRESH.replace("plugins:\n  enabled:\n    - omh\n", own) if own.startswith("plugins") else FRESH + own
+                self.assertIn(own, text)
+                self.write(text)
+                self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
+                self.assertEqual(hand_over.switch(self.paths, False)["status"], "off")
+                self.assertEqual(self.text(), text)
+        for own in ("delegation:\n  {max_iterations: 3}\n", "kanban:\n  # mine\n  {max_spawn: 2}\n"):
+            with self.subTest(own=own):
+                self.write(FRESH + own)
+                self.refused("OMH does not edit")
 
     def test_text_that_looks_like_yaml_is_text(self) -> None:
         prompt = "      prompt: |\n        Reply in this format:\n        [answer]\n"
@@ -184,8 +226,7 @@ class SwitchTests(HandOverCase):
     def test_a_display_omh_cannot_edit_stays_as_it_is_and_the_work_is_handed_over(self) -> None:
         for own in ("display: {skin: mine}\n", "display: {}\n", "display: null\n", "display :\n  skin: mine\n",
                     "display:\n  platforms: {discord: {tool_progress: new}}\n", 'display:\n  platforms:\n    "discord":\n      tool_progress: new\n',
-                    "display:\n  tool_progress_overrides: {discord: verbose}\n", "display:\n  {skin: mine}\n",
-                    "display:\n  tool_progress_overrides:\n    {discord: verbose}\n"):
+                    "display:\n  platforms:\n    {discord: {tool_progress: new}}\n", "display:\n  {skin: mine}\n"):
             for text in (f"{FRESH}{own}", f"{own}{FRESH}"):
                 with self.subTest(text=text[:60], own=own):
                     self.write(text)

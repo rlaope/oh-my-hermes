@@ -3,11 +3,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 import os
 from pathlib import Path
+import re
 from typing import Protocol
 
 
 BUZZ_PROBE_SCHEMA_VERSION = "omh_buzz_probe/v1"
 _SECRET_KEYS = ("BUZZ_PRIVATE_KEY", "BUZZ_CREDENTIALS_FILE")
+# python-dotenv's: a quoted value may run over lines, and with anything but a comment behind it the line assigns nothing.
+_ASSIGNMENT = re.compile(r"""^[^\S\n]*(?:export[^\S\n]+)?(?:'([^']+)'|([^=\#\s']+))[^\S\n]*=[^\S\n]*"""
+                         r"""(?:'((?:\\'|[^'])*)'|"((?:\\"|[^"])*)"|([^'"\s][^\n]*)?)[^\S\n]*(?:\#[^\n]*)?$""", re.M)
 
 
 class _Paths(Protocol):
@@ -82,18 +86,18 @@ def _read_text(path: Path) -> str:
 
 
 def _dotenv_keys(path: Path) -> frozenset[str]:
-    keys: set[str] = set()
-    for raw_line in _read_text(path).splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        normalized_key = key.strip()
-        if normalized_key.startswith("export "):
-            normalized_key = normalized_key.removeprefix("export ").strip()
-        if normalized_key and value.strip():
-            keys.add(normalized_key)
-    return frozenset(keys)
+    """The names a `.env` gives a value, by Hermes' own reader, or by the same grammar where OMH runs outside Hermes."""
+    try:
+        from hermes_cli.dotenv_parser import load_dotenv_dict  # a Hermes host module, not a bundle sibling
+        values = load_dotenv_dict(path, lookup_env=os.environ)
+    except ImportError:
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return frozenset()
+        text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
+        values = {found[1] or found[2]: found[3] or found[4] or found[5] or "" for found in _ASSIGNMENT.finditer(text)}
+    return frozenset(key for key, value in values.items() if value.strip())
 
 
 def _buzz_enabled(config_text: str) -> bool:

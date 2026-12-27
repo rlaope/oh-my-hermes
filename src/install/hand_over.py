@@ -198,16 +198,17 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
         raise CannotHandOver(switched_off)
     bare = turn_off(text, record).text
     leaves = {} if _setting(text, "main_session") else {_SWITCH: "free"}
+    own = adapter._document_body(text).splitlines()
     leaves |= {"kanban.default_assignee": profile, "kanban.auto_decompose": "false"}
     if card_contract.worker(home, text) == profile:
         leaves["delegation.oneshot_max_children"] = "3"
-        if not (config_scalar_text(text, ("delegation", "model")) or config_scalar_text(text, ("delegation", "provider"))):
+        if not any((at := _line(own, f"delegation.{key}")) is not None and _value(own[at]) not in ("", "null", "~") for key in ("model", "provider")):
             leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who named one for the helpers keeps it
     leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
     by_environment = os.environ.get(_PROGRESS) or _PROGRESS in _dotenv_keys(home / ".env")
     leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items()
-               if "display" in sections and config_scalar_text(text, ("display", key)) is None and not (key == "tool_progress" and by_environment)
-               for chat in chats if key != "tool_progress" or config_scalar_text(text, ("display", "tool_progress_overrides", chat)) is None}
+               if "display" in sections and _unset(own, "display", key) and not (key == "tool_progress" and by_environment)
+               for chat in chats if key != "tool_progress" or _unset(own, "display", "tool_progress_overrides", chat)}
 
     def edit(body: str) -> ConfigChange:
         lines = body.splitlines()
@@ -311,6 +312,11 @@ def _outline(lines: list[str], named: list[str]) -> list[tuple[str, str]]:
 def _line(lines: list[str], path: str) -> int | None:
     chain = adapter._block_key_chain(lines, tuple(path.split(".")))
     return chain[-1] if chain else None
+
+
+def _unset(lines: list[str], *path: str) -> bool:
+    """Whether the person left this key out for sure: OMH could write it there."""
+    return adapter._insert_block_leaf(lines, path, "x") is not None
 
 
 def _setting(text: str, key: str) -> str | None:

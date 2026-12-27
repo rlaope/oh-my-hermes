@@ -249,7 +249,9 @@ class ReviewLineTest(_Card):
                 ("read_file", '{"error": "File not found: /repo/app.py"}'), ("read_file", '{"content": "", "total_lines": 0}'), ("read_file", ""),
                 ("read_file", "Error executing tool 'read_file': timed out after 60s"), ("read_file", "[Tool execution cancelled — read_file was skipped.]"),
                 ("terminal", '{"output": "fatal: not a repository", "exit_code": 128, "error": null}'),
-                ("terminal", '{"output": "", "exit_code": 0, "error": null}'), ("search_files", '{"total_count": 0}')):
+                ("terminal", '{"output": "", "exit_code": 0, "error": null}'), ("search_files", '{"total_count": 0}'),
+                ("terminal", '{"output": "Background process started", "session_id": "proc_1", "pid": 7, "exit_code": 0, "error": null}'),
+                ("terminal", '{"output": "commit 1", "exit_code": null, "error": null, "status": "yielded_to_background", "session_id": "proc_1", "pid": 7}')):
             with self.subTest(tool=tool, result=result):
                 self.called("review", tool, result=result)
                 self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · no clean review · not independent")

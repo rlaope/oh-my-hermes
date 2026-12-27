@@ -70,7 +70,6 @@ from ..route_endpoint_guard import (
 )
 from ..provider_detection import (
     HERMES_PLUGIN_PROVIDER_KINDS,
-    _base_url_host,
     config_provider_base_url_hosts,
     config_provider_declared_models,
     configured_provider_ids,
@@ -662,13 +661,6 @@ def _configured_providers(hermes_home: Any, omh_home: Any) -> frozenset[str]:
     configured |= {item.casefold() for item in route_only_provider_ids(Path(hermes_home).expanduser())}
     configured |= {read_session_provider(hermes_home).casefold()} - {""}
     return frozenset(item for item in configured if not is_excluded(item, omh_home))
-
-
-def providers_at(url: str, hermes_home: Path) -> set[str]:
-    """The `providers.<id>` blocks at this address, by host; with one, also every `custom_providers` entry, whose address OMH does not read."""
-    text, _signature, error = read_config_snapshot(hermes_home / "config.yaml")
-    there = {name for name, host in config_provider_base_url_hosts(text).items() if url and host == _base_url_host(url)} if not error else set()
-    return there and there | _legacy_custom_provider_names(text)
 
 
 def is_excluded(provider: str, omh_home: Any) -> bool:

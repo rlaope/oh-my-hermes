@@ -83,9 +83,10 @@ def _ran(name: str, arguments: object, own_reports: set[str]) -> set[str]:
 
 
 def _showed(result: object) -> bool:
-    """Whether a tool's result has something to read in it: a failed, refused or empty call has not. One Hermes cut short is no JSON."""
+    """Whether a tool's result has something to read in it: a failed, refused or empty call has not. One Hermes cut short is no JSON.
+    Of `_LOOKS` only the terminal answers before the work is done, and then always with the `session_id` of the process it left running."""
     if isinstance(result, dict):
-        failed = result.get("error") or result.get("exit_code") or result.get("success") is False
+        failed = result.get("error") or result.get("exit_code") or result.get("success") is False or result.get("session_id")
         return not failed and any(_showed(result.get(key)) for key in ("output", "content", "matches", "matches_text", "files", "results", "analysis", "text"))
     return any(map(_showed, result)) if isinstance(result, list) else bool(str(result or "").strip())
 

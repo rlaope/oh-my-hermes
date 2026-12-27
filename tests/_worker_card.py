@@ -33,6 +33,14 @@ def store_card(hermes: Path, card: str, *, stamped: str | None = None, age: floa
             board.executescript(_STOCK_SCHEMA_SQL)
         board.execute("INSERT INTO tasks (id, title, session_id, created_at, idempotency_key, status) VALUES (?, 'x', ?, ?, ?, 'ready')",
                       (card, stamped, int(time.time() - age), key or None))
+        board.execute("INSERT INTO task_events (task_id, kind, created_at) VALUES (?, 'created', ?)", (card, int(time.time() - age)))
+
+
+def delete_card(hermes: Path, card: str) -> None:
+    """`hermes_cli.kanban_db.delete_task`: the row and all that names it."""
+    with closing(sqlite3.connect(hermes / "kanban.db")) as board, board:
+        board.execute("DELETE FROM tasks WHERE id = ?", (card,))
+        board.execute("DELETE FROM task_events WHERE task_id = ?", (card,))
 
 
 def created(home: Path, hermes: Path, card: str, session: str, *, worker_of: str = "", board_db: Path | None = None, **args: object) -> None:

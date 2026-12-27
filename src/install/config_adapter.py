@@ -1121,7 +1121,8 @@ def _block_key_at_level(
 
     The plugin's `_scan_block_setting` rule: children are the lines deeper
     than the parent, the first one fixes the sibling indent, and the last
-    duplicate wins. A tab indent or a merge key at the level is refused.
+    duplicate wins. A tab indent, a merge key at the level or a level that is one
+    flow node is refused.
     """
     inside = _scalar_continuations(lines)[0]  # a string's text at the depth of a key is no key
     lines = ["" if index in inside else line for index, line in enumerate(lines)]
@@ -1137,6 +1138,8 @@ def _block_key_at_level(
         if "\t" in line[: indent + 1]:
             return None
         if child_indent is None:
+            if body[0] in "{[":
+                return None
             child_indent = indent
         if indent != child_indent:
             continue
@@ -1661,11 +1664,6 @@ def _section_shape_guard(lines: list[str], section: str) -> str:
         return f"duplicate {section} sections are ambiguous; leaving them alone"
     if top_level and not section_indices:
         return f"noncanonical {section} configuration is user-owned; leaving it alone"
-    inside = _scalar_continuations(lines)[0]
-    for start in section_indices:  # a key written beside a `{` or `[` below its own key is no YAML any more
-        end = next((index for index in range(start + 1, len(lines)) if _ends_top_level_node(lines[index])), len(lines))
-        if re.search(r":[ \t]*(?:#.*)?\n(?:\s*#.*\n)*\s*[\[{]", "\n".join(lines[index] for index in range(start, end) if index not in inside)):
-            return f"flow {section} configuration is user-owned; leaving it alone"
     root_is_indented = not any(
         line.strip() and not line[:1].isspace() and not line.startswith("#") for line in lines
     )

@@ -48,6 +48,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import closing
 from functools import partial
 from pathlib import Path
 from typing import Any, Final
@@ -132,9 +133,17 @@ def _binding_path(omh_home: str | Path, board: object, task_id: str, hermes_home
     return _store_root(omh_home, board, hermes_home) / "bindings" / f"{task_id}.json"
 
 
-def _filed_path(omh_home: str | Path, board_db: Path, task_id: str) -> Path:
+def _filed_path(omh_home: str | Path, board_db: Path, task_id: str) -> Path | None:
+    """The note of one creation of a card, by the number of its `created` event: Hermes gives no number twice, an id it may."""
+    try:
+        with closing(connect_readonly(board_db, timeout=2.0)) as db:
+            made = db.execute("SELECT id, created_at FROM task_events WHERE task_id = ? AND kind = 'created' ORDER BY id DESC LIMIT 1", (task_id,)).fetchone()
+    except (OSError, sqlite3.Error):
+        made = None
+    if made is None:
+        return None
     board = _sha256_text(os.path.realpath(board_db))[:24]
-    return Path(omh_home).expanduser() / "runtime" / KANBAN_LIFECYCLE_STORE_DIR / "filed" / board / f"{task_id}.json"
+    return Path(omh_home).expanduser() / "runtime" / KANBAN_LIFECYCLE_STORE_DIR / "filed" / board / f"{task_id}-{made[0]}-{made[1]}.json"
 
 
 def _receipt_path(omh_home: str | Path, board: object, task_id: str, hermes_home: str | Path | None = None) -> Path:
@@ -484,9 +493,9 @@ def note_filing(*, omh_home: str | Path, hermes_home: str | Path, board_db: Path
         except ImportError:
             pass
     note = filing_note(omh_home, hermes_home, own) if own else filing_origin(hermes_home, session_id)
-    if not note or not task_id or board_db is None:
+    path = _filed_path(omh_home, board_db, task_id) if note and task_id and board_db else None
+    if path is None:
         return
-    path = _filed_path(omh_home, board_db, task_id)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.parent.is_symlink():
@@ -499,7 +508,8 @@ def note_filing(*, omh_home: str | Path, hermes_home: str | Path, board_db: Path
 def filing_note(omh_home: str | Path, hermes_home: str | Path, task_id: object) -> dict[str, Any]:
     """Where the session that filed this card of the current board stood, or {}."""
     task_id, board_db = _clean_task_id(task_id), pinned_board_db(hermes_home)
-    return (_read_json(_filed_path(omh_home, board_db, task_id)) or {}) if task_id and board_db else {}
+    path = _filed_path(omh_home, board_db, task_id) if task_id and board_db else None
+    return path and _read_json(path) or {}
 
 
 def bind_created_task_from_tool_result(

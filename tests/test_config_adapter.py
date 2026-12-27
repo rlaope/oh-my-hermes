@@ -29,6 +29,7 @@ from omh.config_adapter import (
     section_edit_guard,
     set_memory_provider,
 )
+from omh.install.config_adapter import _insert_block_leaf
 from omh.install.config_reversal import config_names_key
 
 
@@ -538,15 +539,15 @@ webhooks: {routes: {a: {skills: [x]}}}
         )
 
     def test_a_flow_mapping_below_its_key_is_not_written_beside(self) -> None:
-        # A key added there leaves a file Hermes cannot read at all.
-        for own in ("  {a: 1}", "  # mine\n  {a: 1,\n   b: 2}", "  a:\n    {b: 1}", "  a: # mine\n\n    {b: 1}", "  [a, b]", "  a:\n    [b,\n     c]"):
+        # A key added there leaves a file Hermes cannot read at all; below another key it is no concern of the edit.
+        for own in ("  {a: 1}", "  # mine\n  {a: 1,\n   b: 2}", "  [a, b]"):
             with self.subTest(own=own):
-                text = f"kanban:\n{own}\nmodel: x\n"
-                self.assertIn("flow kanban configuration", section_edit_guard(text.splitlines(), "kanban"))
-                self.assertEqual(section_edit_guard(text.splitlines(), "memory"), "", "another section's is no concern")
-        for own in ("  a: {b: 1}", "  a:\n    - {b: 1}", "  a: |\n    {b: 1}", "  a: [b]", "  a:\n    - [b]"):
+                self.assertIsNone(_insert_block_leaf(f"kanban:\n{own}\nx: 1".splitlines(), ("kanban", "mine"), "1"))
+        for own in ("  a:\n    {b: 1}", "  a: # mine\n\n    {b: 1}", "  a:\n    [b,\n     c]"):
             with self.subTest(own=own):
-                self.assertEqual(section_edit_guard(f"kanban:\n{own}\n".splitlines(), "kanban"), "")
+                lines = f"kanban:\n{own}\nx: 1".splitlines()
+                self.assertEqual(_insert_block_leaf(lines, ("kanban", "mine"), "1"), [*lines[:-1], "  mine: 1", lines[-1]])
+                self.assertIsNone(_insert_block_leaf(lines, ("kanban", "a", "mine"), "1"))
 
     def test_an_indented_root_document_stays_refused(self) -> None:
         # With no key at column 0 the whole root mapping is indented, so an

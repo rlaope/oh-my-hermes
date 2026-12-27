@@ -608,52 +608,25 @@ class GuardedHermesClient:
         task_id: str,
         pin: PreconditionPin,
     ) -> TypedReceipt:
+        def refused(outcome: str, message: str, *, written: bool | None = False, **more: Any) -> TypedReceipt:
+            return TypedReceipt(ok=False, outcome=outcome, action=action, board=board, task_id=task_id, message=message,
+                                db_committed=written, comment_written=written, **more)
+
         probe = self.probe_capabilities()
         refusal = probe.refusal_reason(action)
         if refusal is not None:
-            return TypedReceipt(
-                ok=False,
-                outcome="unsupported",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message=refusal,
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("unsupported", refusal)
         if not (SLUG.fullmatch(board) and TASK_ID.fullmatch(task_id) and pin.expected_revision and pin.expected_status):
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message="Mutation requires a full board, ticket ID, and pinned ticket snapshot.",
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("invalid_argument", "Mutation requires a full board, ticket ID, and pinned ticket snapshot.")
         forbidden = _has_forbidden_flag(args)
         if forbidden is not None:
-            return TypedReceipt(
-                ok=False,
-                outcome="invalid_argument",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message=f"Flag {forbidden!r} is disallowed from OMH Kanban actions.",
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("invalid_argument", f"Flag {forbidden!r} is disallowed from OMH Kanban actions.")
 
         before_snap, conflict = self._verify_pin(board, action, task_id, pin)
         if conflict is not None:
             return conflict
         if action == "attach-rm" and not self._owns_attachment(board, task_id, args):
-            return TypedReceipt(
-                ok=False, outcome="invalid_argument", action=action, board=board, task_id=task_id,
-                message="The attachment ID does not belong to this ticket on the pinned board.",
-                db_committed=False, comment_written=False,
-            )
+            return refused("invalid_argument", "The attachment ID does not belong to this ticket on the pinned board.")
         if (gated_tool := _LIFECYCLE_GATED.get(action)) is not None:
             # On demand: the gate pulls in the evidence runner, which browsing never needs.
             from ..plugin_bundle.omh.kanban_lifecycle import evaluate_completion_gate
@@ -662,64 +635,19 @@ class GuardedHermesClient:
                 omh_home=self.omh_home, hermes_home=self.root, board=board, task_id=task_id, tool_name=gated_tool,
             )
             if not allowed:
-                return TypedReceipt(
-                    ok=False, outcome="unsupported", action=action, board=board, task_id=task_id,
-                    conflict_code=code,
-                    message=(f"OMH verification gate refused {action} ({code}): {detail}. "
-                             f"Run `omh coding verify-task --board {board} --task-id {task_id}` first."),
-                    before=before_snap, db_committed=False, comment_written=False,
-                )
+                return refused("unsupported", (f"OMH verification gate refused {action} ({code}): {detail}. "
+                                   f"Run `omh coding verify-task --board {board} --task-id {task_id}` first."), conflict_code=code, before=before_snap)
 
         try:
             proc = self._run_raw("--board", board, action, *args)
         except PermissionError as exc:
-            return TypedReceipt(
-                ok=False,
-                outcome="unsupported",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message=str(exc),
-                before=before_snap,
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("unsupported", str(exc), before=before_snap)
         except FileNotFoundError as exc:
-            return TypedReceipt(
-                ok=False,
-                outcome="unsupported",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message=str(exc),
-                before=before_snap,
-                db_committed=False,
-                comment_written=False,
-            )
+            return refused("unsupported", str(exc), before=before_snap)
         except subprocess.TimeoutExpired:
-            return TypedReceipt(
-                ok=False,
-                outcome="unknown",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message="Hermes timed out; refresh state before retrying — the write may have landed.",
-                before=before_snap,
-                db_committed=None,
-                comment_written=None,
-            )
+            return refused("unknown", "Hermes timed out; refresh state before retrying — the write may have landed.", before=before_snap, written=None)
         except OSError as exc:
-            return TypedReceipt(
-                ok=False,
-                outcome="unknown",
-                action=action,
-                board=board,
-                task_id=task_id,
-                message=f"Could not invoke Hermes ({exc}); refresh state before retrying.",
-                before=before_snap,
-                db_committed=None,
-                comment_written=None,
-            )
+            return refused("unknown", f"Could not invoke Hermes ({exc}); refresh state before retrying.", before=before_snap, written=None)
 
         after_doc = self.show_snapshot(board, task_id)
         after_snap = (

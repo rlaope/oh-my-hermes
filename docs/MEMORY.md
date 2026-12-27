@@ -239,7 +239,8 @@ request is gone too, as after a `/handoff`.
 OMH notes where that session stood itself, once, when `kanban_create`, `/persistent` or
 the terminal's board made the card. The note is a private file that holds the chat's ids,
 under `runtime/kanban_lifecycle/filed/<hash of the board file's path>/`, so a board that
-moves loses its notes. A later `/resume` or `/handoff` changes nothing for the card; who
+moves loses its notes. It belongs to one creation of the card: a new card that gets a
+deleted card's id has none of its own yet. A later `/resume` or `/handoff` changes nothing for the card; who
 the owner is, is still read when the worker starts. A card a worker files takes over the
 note of the worker's own card.
 
@@ -253,7 +254,8 @@ A card without a note gives its worker nothing personal: one the model files wit
 OMH's board plans do, one from `hermes kanban create` in a shell, from Hermes' dashboard,
 from omher's `/persistent background`, from a profile without OMH, one Hermes split off by
 itself, one older than this rule, one from `/persistent` before the chat's first message,
-or one filed while Hermes' `state.db` is in WAL mode without its `-wal` and `-shm` files.
+one filed while Hermes' `state.db` is in WAL mode without its `-wal` and `-shm` files, or
+one reopened after `hermes kanban gc` removed its first events.
 
 A worker runs unattended. It gets no reminder, brief or digest, raises no brief,
 moves no counter and records no session close: a question asked or a digest
