@@ -6280,6 +6280,20 @@ class AttemptVerdictTests(InterruptFlagIsolatedTestCase):
         self.assertEqual(self._row(self._stored())["status"], "dispatcher_failed")
         self.assertFalse(self._row(self._run_journal())["replay_safe"])
 
+    def test_a_unit_done_before_its_dispatch_died_is_not_stored_as_never_tried(self) -> None:
+        """Mutation: keep the row that says it was not selected: with its log gone, a resume does the work again."""
+        self._prepare(depends=False)
+        self._dispatch(only_units=["a"])
+        self.assertEqual(self._row(self._stored(), "b")["status"], "not_selected")
+        with mock.patch.object(fanout_dispatch, "atomic_write_json", side_effect=OSError("killed")), self.assertRaises(OSError):
+            self._dispatch(only_units=["b"])
+        self.assertEqual(self.spawned, ["a", "b"])
+        self._dispatch(only_units=["a"])
+        self.assertEqual(self._row(self._stored(), "b")["status"], "already_completed")
+        self.assertEqual({entry["unit_id"]: entry["terminal_state"] for entry in self._run_journal()["units"]}["b"], "succeeded")
+        self._dispatch(only_units=["a"])
+        self.assertEqual((self.spawned, self._row(self._stored(), "b")["status"]), (["a", "b"], "already_completed"))
+
     def test_a_dispatch_that_broke_off_before_its_worktree_keeps_the_recovery_report(self) -> None:
         """Mutation: take the folder of the attempt before for this one's: the only report of the work it left is gone."""
         self._dispatch(self._leaves_work, only_units=["a"])

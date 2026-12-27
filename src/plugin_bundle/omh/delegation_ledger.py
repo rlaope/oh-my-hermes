@@ -465,16 +465,15 @@ def _valid_child(value: object) -> dict[str, Any] | None:
         entry["exit"] = ended
     stop = value.get("stop")
     if isinstance(stop, dict) and _number(stop.get("observed_at")) is not None:
-        stop_entry: dict[str, Any] = {
-            "status": _text(stop.get("status"), WORD_LIMIT),
-            "observed_at": _number(stop.get("observed_at")),
-            "duration_ms": _duration(stop.get("duration_ms")),
-        }
-        tools = tools_of(stop.get("tools"))
-        if tools:
-            stop_entry["tools"] = tools
-        entry["stop"] = stop_entry
+        entry["stop"] = _stop_of(stop)
     return entry
+
+
+def _stop_of(stop: Mapping[str, Any]) -> dict[str, Any]:
+    """What a stop says of its run, without the session it named."""
+    tools = tools_of(stop.get("tools"))
+    return {"status": _text(stop.get("status"), WORD_LIMIT), "observed_at": _number(stop.get("observed_at")),
+            "duration_ms": _duration(stop.get("duration_ms")), **({"tools": tools} if tools else {})}
 
 
 TOOL_HISTORY_LIMIT: Final = 64
@@ -599,27 +598,21 @@ def parse_ledger(raw: object) -> dict[str, Any] | None:
         record[key] = [item for item in map(validate, items if isinstance(items, list) else [])
                        if item is not None][-limit:]
     for child in record["children"]:
-        # An older OMH kept what the call before said of a child that was continued. Without a call known to have come
-        # since, nothing here tells of its present run.
-        if "resumed_at" in child and "place" not in child and not any(
-                call["call_id"] == child.get("call_id") and call["observed_at"] >= child["resumed_at"]
-                and child.get("delegation_id", "") in ("", *call["delegation_ids"]) for call in record["calls"]):
-            for key in ("delegation_id", "task_index", "exit"):
-                child.pop(key, None)
+        # An older OMH kept what the call before said of a child that was continued: that tells nothing of its present run.
+        # Of a call too old to be listed nobody knows which run it was, so only what speaks against the child stays (`unsure`).
+        if "resumed_at" in child and "place" not in child:
+            since = [call["observed_at"] >= child["resumed_at"] for call in record["calls"] if call["call_id"] == child.get("call_id")
+                     and child.get("delegation_id", "") in ("", *call["delegation_ids"])]
+            if not since:
+                child["unsure"] = True
+            if not any(since) and (since or not cut_short({"exit": child.get("exit")})):
+                for key in ("delegation_id", "task_index", "exit") if since else ("exit",):
+                    child.pop(key, None)
     stops = raw.get("unjoined_stops")
     unjoined: list[dict[str, Any]] = []
     for item in (stops if isinstance(stops, list) else []):
         if isinstance(item, dict) and _text(item.get("child_session_id")) and _number(item.get("observed_at")) is not None:
-            entry_stop: dict[str, Any] = {
-                "child_session_id": _text(item.get("child_session_id")),
-                "status": _text(item.get("status"), WORD_LIMIT),
-                "observed_at": _number(item.get("observed_at")),
-                "duration_ms": _duration(item.get("duration_ms")),
-            }
-            tools = tools_of(item.get("tools"))
-            if tools:
-                entry_stop["tools"] = tools
-            unjoined.append(entry_stop)
+            unjoined.append({"child_session_id": _text(item.get("child_session_id")), **_stop_of(item)})
     record["unjoined_stops"] = unjoined[-LEDGER_STOP_LIMIT:]
     posted = raw.get("posted")
     if isinstance(posted, dict) and isinstance(posted.get("fingerprint"), str):
@@ -1087,9 +1080,9 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
         place = child.get("place", child.get("task_index") if has_own_stop(child) else None)
         told = next((entry for entry in entries.values() if entry.get("subagent_id") == child["subagent_id"]), entries.get(place))
         entry = told or {"status": state}
-        if ended := exit_of(entry):
+        if (ended := exit_of(entry)) and ("unsure" not in child or cut_short({"exit": ended})):
             child["exit"] = ended
-        if has_own_stop(child):
+        if has_own_stop(child) or "unsure" in child:
             continue
         if (told or was_continued(child)) and entry.get("status") not in OPEN_DELEGATIONS:
             seconds = _number(entry.get("duration_seconds"))
@@ -1132,12 +1125,7 @@ def with_unjoined_stop(
         was_continued(child) and item["status"] != "completed", not item.get("of_call"), item["observed_at"]))
     if stop is child.get("stop"):
         return child
-    attached: dict[str, Any] = {"status": stop["status"], "observed_at": stop["observed_at"],
-                                "duration_ms": stop.get("duration_ms")}
-    tools = tools_of(stop.get("tools"))
-    if tools:
-        attached["tools"] = tools
-    return {**child, "stop": attached}
+    return {**child, "stop": _stop_of(stop)}
 
 
 def posted_fingerprint(omh_home: Path, session_id: str) -> str:

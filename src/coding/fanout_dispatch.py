@@ -4274,12 +4274,15 @@ def _merged_rows(stored: Mapping[str, dict[str, Any]], units: Sequence[dict[str,
     A skip, or a refusal before the process, says nothing about the attempt
     before it. A provider limit that hit after this run built the unit's
     worktree anew does replace it: the earlier attempt's work is gone.
+    A unit found done, whose dispatch died before it stored so, replaces a
+    row that names no attempt.
     """
     rows: list[dict[str, Any]] = []
     for entry in units:
         earlier = stored.get(str(entry["unit_id"]), entry)
-        replaces = entry.get("status") not in _DISPATCH_SKIP_STATUSES and (
-            not never_started(entry) or entry.get("worktree_created") or never_started(earlier))
+        replaces = never_started(earlier) if entry.get("status") == "already_completed" else (
+            entry.get("status") not in _DISPATCH_SKIP_STATUSES and (
+                not never_started(entry) or entry.get("worktree_created") or never_started(earlier)))
         rows.append(entry if replaces else earlier)
     return rows
 
