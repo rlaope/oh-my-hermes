@@ -614,6 +614,7 @@ export function Composer({
 
   // the suggestion shows only in an empty box the person can type in, between turns, with nothing else of theirs on it
   // (never one this box would run as a command: `./thread`, `$skill`)
+  const notSending = offlineText ?? t("cmp.offline", { bot: bot.display_name });
   const ghost = suggestion && !commandLike(suggestion, names) && !text && !chips.length && !designElements.length && !reply && !running && !asking && !offline && !mic.busy
     ? suggestion
     : "";
@@ -895,7 +896,7 @@ export function Composer({
                 ghost
                   ? "" // the mirror draws the suggestion in the placeholder's place
                   : offline
-                    ? (offlineText ?? t("cmp.offline", { bot: bot.display_name }))
+                    ? notSending
                     : reply
                       ? t("cmp.replyThere", { bot: bot.display_name })
                       : asking
@@ -1121,6 +1122,11 @@ export function Composer({
         </div>
       </div>
       </div>
+      {offline && mayType && text && (
+        <div className="composer-away" role="status" data-testid="composer-away">
+          {notSending /* the words typed meanwhile stand where the placeholder said it */}
+        </div>
+      )}
       {heldNote && has && (
         <div className="cmp-held" role="note" data-testid="composer-held">
           {heldNote}
