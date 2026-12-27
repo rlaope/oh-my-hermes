@@ -1412,7 +1412,10 @@ def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) ->
     _, files = _git_read(Path(task["workspace_path"]), [*log, "--format=", "--name-only"])
     if not dag_run.writes_code({"write_scope": list(filter(None, files.splitlines()))}):
         return ""
-    _atomic_write_json(path, {**card, "card_read_asked": run})
+    try:
+        _atomic_write_json(path, {**card, "card_read_asked": run})
+    except OSError:  # without a note it would be sent away at every close
+        return ""
     return (f"The check of {task_id} passed. Before OMH closes it, somebody else reads the change: start one delegate_task helper with the goal "
             f"`Review {task_id}: read {shlex.join([*log, '-p'])} against the card, change nothing, name each fault with its line`. Settle what it "
             "finds, then call kanban_complete again. Without a helper that closes the card too, and OMH writes on it that nobody reviewed it.")

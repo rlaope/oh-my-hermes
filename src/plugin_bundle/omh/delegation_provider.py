@@ -226,7 +226,7 @@ class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
         configured_tiers = sorted(k for k in tiers if k in OMH_TIERS) if isinstance(tiers, Mapping) else []
         configured_roles = sorted(k for k in roles if k in OMH_ROLES) if isinstance(roles, Mapping) else []
         parts = [
-            "OMH picks each task's model. A goal that starts with Review gets another maker's than yours, if one is set up.",
+            "OMH picks the model: for a goal that starts with Review, another maker's if set up.",
         ]
         if configured_tiers:
             parts.append(f"Configured tiers: {', '.join(configured_tiers)}.")

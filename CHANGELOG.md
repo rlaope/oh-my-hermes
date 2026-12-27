@@ -161,6 +161,17 @@ All notable changes will be documented here.
   installed. `omh doctor` and the impact check after an edit look there too.
   `lsp_tools: false` still keeps the tools off.
 
+- **After `omh setup` a chat gets two messages for a request, and code a second
+  reader.** Discord, WhatsApp, Matrix, Mattermost, Telegram and Slack show the
+  acknowledgement and the result, without a line for every tool call; the terminal
+  shows its progress as before. A worker that changed code is asked to have it read by
+  a helper before its card closes, on another maker's model when two are set up, and
+  every finished card says who wrote it and who reviewed it, or that nobody did. On a
+  bot that only you write to, a worker knows what you told the bot in the channel the
+  task came from. A setting of your own stays, and `omh handover off` takes back what
+  setup wrote. An install that hands work over already gets the new settings with
+  `omh handover on`.
+
 - **omher names a symbol rename.** The activity list shows "Renamed
   `old → new`" in all four languages and groups renames with the other file edits,
   instead of "lsp rename" and a file path. A rename that only asks what would

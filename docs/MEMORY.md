@@ -228,7 +228,11 @@ moves no counter and records no session close: a question asked or a digest
 served there would count as delivered to the operator, and the brief would ask
 an unattended run to remove Hermes entries. A worker's default workspace is a
 scratch directory outside any repository, so the outside-repository rule below
-gives it user-global records, and still no project's.
+gives it user-global records, and still no project's. When at most one person
+per platform may write to the profile, Discord included, a worker also reads the
+records of the channel its card was filed in: the card names the session that
+filed it, and that session's `origin_json` names the channel. A card from
+anywhere else, or a profile a second person may write to, adds nothing.
 
 One session id can have two providers. Hermes' session-hygiene agent and its
 `/compress` agent load the provider as `platform="cli"` under the live gateway
