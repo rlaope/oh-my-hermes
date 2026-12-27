@@ -328,14 +328,25 @@ class Probe(unittest.TestCase):
         (self.root / "managed" / "config.yaml").write_text(f"custom_providers: [{{name: m, base_url: {NEW}, key_env: DEEPSEEK_API_KEY}}]")
         self.assertEqual(self.goes("", MANAGED=str(self.root / "managed")), ("default", [NEW], ""))
 
+    def test_a_command_that_prints_a_key_gets_every_key(self):
+        for text in ("printenv DEEPSEEK_API_KEY", "op read op://a/b"):
+            self.assertEqual(self.goes(f"providers: {{y: {{base_url: {NEW}, key_cmd: '{text}'}}}}"), ("default", [NEW], ""))
+
+    def test_other_spellings_of_a_variables_setting(self):
+        for k in ("keyEnv", "apiKeyEnv", "api_key_env"):
+            self.assertEqual(self.goes(f"providers: {{y: {{baseUrl: {NEW}, {k}: DEEPSEEK_API_KEY}}}}"), ("default", [NEW], ""), k)
+
     def test_a_custom_endpoint_that_only_env_names(self):
+        for n, at in (("OPENROUTER_BASE_URL", "https://api.deepseek.example/v1"), ("CUSTOM_BASE_URL", "api.deepseek.example/v1")):
+            env = f"DEEPSEEK_API_KEY={KEY}\n{n}={at}"
+            self.assertEqual(self.goes("model: {provider: custom}", env=env), ("default", ["https://api.deepseek.example"], ""), n)
         env = f"DEEPSEEK_API_KEY={KEY}\nCUSTOM_BASE_URL=https://api.deepseek.example/v1"
         self.assertEqual(self.goes("model: {provider: custom}", env=env), ("default", ["https://api.deepseek.example"], ""))
 
     def test_an_address_that_hermes_picks_the_key_for_by_a_name(self):
         for config, env in ((f"tts: {{provider: deepseek, deepseek: {{base_url: {NEW}/v1}}}}", ""),
                             (f"image_gen: {{deepseek: {{provider: y}}}}\ncustom_providers: [{{name: y, base_url: {NEW}}}]", ""),
-                            (f"providers: {{y: {{base_url: {NEW}, key_cmd: printenv DEEPSEEK_API_KEY}}}}", ""), ("", f"DEEPSEEK_STT_BASE_URL={NEW}/v1"),
+                            ("", f"DEEPSEEK_STT_BASE_URL={NEW}/v1"),
                             ("", f"STT_DEEPSEEK_BASE_URL={NEW}/v1")):
             self.assertEqual(self.goes(config, env=f"DEEPSEEK_API_KEY={KEY}\n{env}"), ("default", [NEW], ""), config or env)
         self.assertEqual(self.goes(f"tts: {{openai: {{base_url: {NEW}}}}}\nmcp_servers: {{deepseek: {{url: {NEW}}}}}",

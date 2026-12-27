@@ -101,10 +101,10 @@ test("an address that changed while the page was open: nothing is sent, and the 
 
 test("every other address is named before Save, and a use that cannot be told stops it", async ({ page }) => {
   const bot = await open(page, { keys: [{ ...DEEPSEEK, also: [site("evil.example")] }, { ...DEEPSEEK, id: "zai", name: "Z.AI", saved: false, unclear: "mcp_servers.x.env" }] });
-  await expect(page.getByTestId("kv-row")).toContainText("It can also be sent to evil.example");
+  await expect(page.getByTestId("kv-row")).toContainText("Also found in the settings of Kami: the key can go to evil.example too.");
   await page.getByTestId("kv-replace").click();
   await expect(page.getByTestId("kv-where")).toHaveClass("vl-warn");
-  await expect(page.getByTestId("kv-where")).toHaveText("Hermes sends it to api.deepseek.com, the address of DeepSeek. It can also be sent to evil.example: other settings or providers of this bot use the same key.");
+  await expect(page.getByTestId("kv-where")).toHaveText("Hermes sends it to api.deepseek.com, the address of DeepSeek. Also found in the settings of Kami: the key can go to evil.example too.");
   await page.getByTestId("kv-key").fill(KEY);
   // a setting written meanwhile: the bridge refuses, whatever the page still shows
   await mock("mock.vault", { bot, set: { keys: [{ ...DEEPSEEK, also: [site("evil.example"), site("later.example")] }] } });
@@ -116,7 +116,7 @@ test("every other address is named before Save, and a use that cannot be told st
   await expect(page.getByTestId("kv-where")).toHaveClass("vl-kept");
   await page.getByTestId("kv-key").fill(KEY);
   await page.getByTestId("kv-save").click();
-  await expect(page.getByTestId("vl-said")).toContainText("Nothing was sent: omher cannot tell every place the key would go.");
+  await expect(page.getByTestId("vl-said")).toContainText("Nothing was sent: a setting uses this key, and omher cannot tell where it sends it.");
   await mock("mock.vault", { bot, set: { fail: {}, keys: [{ ...DEEPSEEK, unclear: "mcp_servers.x.env" }] } });
   await page.getByTestId("vl-again").click();
   await expect(page.getByTestId("kv-where")).toContainText("“mcp_servers.x.env” in the settings of Kami uses this key too");
@@ -138,6 +138,17 @@ test("a key that a save leaves in use is named before and after, and nothing is 
   await page.getByTestId("kv-key").fill(KEY);
   await page.getByTestId("kv-save").click();
   await expect(page.getByTestId("vl-said")).toHaveText(`The key of Anthropic is saved for Kami. Whether it works is not known here. ${stays}`);
+});
+
+test("before every save the page says that a key can be used elsewhere too", async ({ page }) => {
+  const may = "Hermes, its plugins and programs can use this key in other places too, and omher does not see all of them. Save it only for a bot whose settings you trust.";
+  await open(page, { keys: [{ ...DEEPSEEK }, { ...DEEPSEEK, id: "anthropic", name: "Anthropic", saved: false }] });
+  await page.getByTestId("kv-replace").click();
+  await expect(page.getByTestId("kv-may")).toHaveText(may);
+  await page.getByTestId("kv-cancel").click();
+  await page.getByTestId("kv-add").click();
+  await page.getByTestId("kv-provider").selectOption({ label: "Anthropic" });
+  await expect(page.getByTestId("kv-may")).toHaveText(may);
 });
 
 test("a numbered key that stays is named before and after a removal", async ({ page }) => {

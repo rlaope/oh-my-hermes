@@ -198,6 +198,7 @@ export function KeysView({ bot, botName, onBack }: { bot: string; botName: strin
               <span className={plainWay(r) ? "vl-kept" : "vl-warn"} data-testid="kv-where">
                 {goesText(r, botName)}
               </span>
+              <span className="vl-kept" data-testid="kv-may">{t("kv.may")}</span>
               {r.unclear && <span className="vl-kept" data-testid="kv-way">{wayText(r, bot)}</span>}
               {staysText(r) ? (
                 <span className="vl-warn" data-testid="kv-stays">{staysText(r)}</span>

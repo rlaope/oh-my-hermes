@@ -20027,9 +20027,11 @@ def refers(text, name):
     return re.search(r"\$\{[^}]*(?<!\w)" + name + r"(?!\w)|\$" + name + r"(?!\w)", text) is not None
 def program(above):
     return any(isinstance(n, dict) and n.get("command") for n, _, _ in above)
+def whole(url):
+    return url if "://" in url else "https://" + url
 def derived(url):
     try:
-        host = urlsplit(re.sub(r"\$\{([^}]+)\}", lambda m: env.get(m[1]) or os.environ.get(m[1], ""), url)).hostname or ""
+        host = urlsplit(whole(re.sub(r"\$\{([^}]+)\}", lambda m: env.get(m[1]) or os.environ.get(m[1], ""), url))).hostname or ""
     except ValueError:
         return ""
     if ("." + host).endswith(".openai.azure.com"):
@@ -20065,13 +20067,13 @@ def search(var, value="", skip=None, keys=False):
             for x in found:
                 hit = by_name | {derived(x), *(["OPENAI_API_KEY"] if who == "openrouter" and "openrouter.ai" not in x else [])} & names
                 if hit:
-                    out.append((hit, None, at, x))
+                    out.append((hit, None, at, whole(x)))
     for n, x in env.items():
-        if (n.endswith("BASE_URL") or n == "HF_ENDPOINT") and x:  # CUSTOM_BASE_URL is a custom endpoint that only `.env` names
-            also = {"CUSTOM_BASE_URL": derived(x), "OPENROUTER_BASE_URL": "OPENAI_API_KEY", "HF_ENDPOINT": "HF_TOKEN"}.get(n)
-            hit = {also} & names if also else {v for v in names if "_" + v.removesuffix("API_KEY") in "_" + n}
+        if (n.endswith("BASE_URL") or n == "HF_ENDPOINT") and x:  # a custom endpoint can be named here only (CUSTOM_BASE_URL)
+            also = {derived(x), {"OPENROUTER_BASE_URL": "OPENAI_API_KEY", "HF_ENDPOINT": "HF_TOKEN"}.get(n)}
+            hit = {v for v in names if v in also or "_" + v.removesuffix("API_KEY") in "_" + n}
             if hit:
-                out.append((hit, None, (0, n), x))
+                out.append((hit, None, (0, n), whole(x)))
     return names, out
 def readers(names):
     rows = {pid: {str(x.get("source") or "").removeprefix("env:") for x in read_credential_pool(pid) if isinstance(x, dict)} for pid in keyed}
@@ -20084,7 +20086,7 @@ def readers(names):
 # in it is printed as null. It never prints a key. It writes nothing itself; Hermes' own code can put its usual backup of
 # config.yaml aside, as at each start.
 #
-# `also` is every other address a saved key can reach: each use KEY_USES finds, a copy of the old key, which Hermes rewrites
+# `also` is each other address found, never a full list: each use KEY_USES finds, a copy of the old key, which Hermes rewrites
 # on a save, and each provider that reads the same variable. The address of a use is the nearest one around it, else its
 # provider's. `unclear` names the places with none to read: a program that gets the key, or a variable in the address.
 KEYS_PROBE = KEY_USES + r"""
@@ -20126,6 +20128,9 @@ def uses(var):
     for hit, above, at, url in found:
         met |= hit
         out += [(cut(url), place(at))] if url else reach(above, at)
+    for _, above, at, key in leaves:
+        if at[-1:] == ("key_cmd",) and not key:  # Hermes gives this command every key, and sends what it prints to that entry's address
+            out += reach(above, at)
     for pid in readers(names):
         met |= names & set(keyed[pid].api_key_env_vars)
         out += home(pid)
@@ -20182,7 +20187,7 @@ def key_site(url) -> dict | None:
 
 def key_rows(said: list[dict]) -> list[dict]:
     """The page's rows. `address`: `default`, the provider's own; `other`, one the bot's settings name, which `sites`
-    lists; `unknown`, when Hermes picks it by the key or there is none. `also`: every further address a saved key can
+    lists; `unknown`, when Hermes picks it by the key or there is none. `also`: each further address found that a saved key can
     reach. `unclear`: a place that uses the key and whose address cannot be read, so no key is saved. `others`, `pointed`
     and `store`: keys for the provider that a save leaves (variables, one the settings name, Hermes' sign-in store)."""
     said = [r for r in said if isinstance(r, dict) and isinstance(r.get("id"), str) and KEY_PROVIDER.fullmatch(r["id"])
