@@ -331,7 +331,8 @@ class CardGateTests(CardBoard):
 
     def test_the_line_goes_by_the_commit_this_close_was_verified_on(self) -> None:
         """A reader read the first commit, and Hermes did not take that close. Then more code is checked and the card is closed on every other way;
-        Hermes removes the scratch workspace before the hook. Mutations: keep the state of the first close; take a receipt of an earlier run."""
+        Hermes removes the scratch workspace before the hook. Mutations: keep the state of the first close; take the last
+        receipt whatever contract is in force."""
         self.with_sessions()
         self.host.board.get_task = lambda conn, task: SimpleNamespace(status=self.status(), workspace_path=str(self.repo))
         self.host.board.list_runs = lambda conn, task: [SimpleNamespace(id=run, profile="default", outcome="completed") for (run,) in self.sql("SELECT id FROM task_runs")]

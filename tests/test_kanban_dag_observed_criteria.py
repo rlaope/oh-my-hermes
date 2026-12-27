@@ -365,6 +365,7 @@ class KanbanDagObservedCriteriaTests(unittest.TestCase):
                 "task_id": "t_12345678",
                 "run_id": 42,
                 "commit_sha": self.head_sha,
+                "code": "",
                 "snapshot_mode": "clean_worktree",
                 "workdir_ref": lifecycle_workdir_ref(self.repo),
                 "checks_digest": contract["checks_digest"],

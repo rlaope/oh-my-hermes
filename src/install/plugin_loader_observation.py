@@ -11,6 +11,7 @@ from typing import Any
 
 from ..plugin_bundle.omh.kanban_board_reader import hermes_root
 from ..plugin_bundle.omh.metadata import PROVIDED_HOOKS, PROVIDED_TOOLS, REQUIRED_HOOKS
+from ..plugin_bundle.omh.route_endpoint_guard import managed_config_layer
 from ..system.hermes_install import hermes_app_at, hermes_install_dir, linked_hermes_app
 from ..release_smoke_core import CommandResult, Runner, subprocess_runner_exact_env
 
@@ -52,16 +53,14 @@ from hermes_cli.tools_config import _get_platform_tools
 config = load_config()
 print("OMH_PLUGIN_LOADER_OBSERVATION=" + json.dumps({"board": [place for place in sys.argv[1:] if "kanban" in _get_platform_tools(config, place)]}))
 """
-_LAYERS_SCRIPT = r"""
+_MANAGED_SCRIPT = r"""
 import json
 import sys
 
-from hermes_cli.config import read_user_config_raw
 from hermes_cli.managed_scope import load_managed_config, load_managed_env
 
-layers = read_user_config_raw(), {**load_managed_env(), **load_managed_config(strict=True)}
-print("OMH_PLUGIN_LOADER_OBSERVATION=" + json.dumps(
-    {"layers": [{key: layer[key] for key in sys.argv[1:] if key in layer} for layer in layers]}, default=str, skipkeys=True))
+managed = {**load_managed_env(), **load_managed_config(strict=True)}
+print("OMH_PLUGIN_LOADER_OBSERVATION=" + json.dumps({"managed": {key: managed[key] for key in sys.argv[1:] if key in managed}}, default=str, skipkeys=True))
 """
 
 
@@ -163,9 +162,9 @@ def places_with_board(config_text: str, places: list[str], hermes_home: Path) ->
     return (_asked(_BOARD_SCRIPT, places, config_text, hermes_home) or {}).get("board")
 
 
-def config_layers(config_text: str, keys: Iterable[str], hermes_home: Path) -> list[dict[str, Any]] | None:
-    """What stands under these top keys in this config and in the administrator's, his `.env` included, as Hermes parses them; None without an answer."""
-    return (_asked(_LAYERS_SCRIPT, keys, config_text, hermes_home) or {}).get("layers")
+def managed_settings(keys: Iterable[str], hermes_home: Path) -> dict[str, Any] | None:
+    """What an administrator's config and `.env` hold under these top keys, as Hermes itself parses them; None where he has a folder and Hermes gives no answer."""
+    return (_asked(_MANAGED_SCRIPT, keys, "", hermes_home) or {}).get("managed") if managed_config_layer()[0] else {}
 
 
 def _asked(script: str, words: Iterable[str], config_text: str, hermes_home: Path) -> dict[str, Any] | None:
@@ -407,4 +406,4 @@ def _not_observed(reason: str, *, detail: str = "") -> dict[str, Any]:
     }
 
 
-__all__ = ["observe_real_loader_registration", "config_layers", "places_with_board", "resolve_hermes_code_root"]
+__all__ = ["observe_real_loader_registration", "managed_settings", "places_with_board", "resolve_hermes_code_root"]
