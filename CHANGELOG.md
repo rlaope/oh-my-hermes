@@ -5,9 +5,9 @@ All notable changes will be documented here.
 ## Unreleased
 
 - **A pasted run of spaces or dots no longer holds up an answer.** OMH reads each message
-  for a fitting skill before the model sees it. Tens of thousands of spaces, commas, dots
-  or line breaks in a row, as in a pasted table or log, took it many seconds, and the
-  gateway stood still meanwhile. Now it takes a fraction of a second.
+  for a fitting skill before the model sees it. Tens of thousands of spaces, commas, dots,
+  hyphens or line breaks in a row, as in a pasted table or log, took it many seconds, and
+  the gateway stood still meanwhile. Now it takes a fraction of a second.
 - **omher's remote address shows bots only.** Every browser there, on a phone or on a
   computer, now gets a small page for bots and not the desktop page: chats and threads,
   what needs your answer, Rooms to read and reply in, and settings.
