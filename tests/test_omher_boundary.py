@@ -5214,7 +5214,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
                           "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
                           "fallback.get", "fallback.set", "clarify.limit", "clarify.limit_set", "accounts.pool",
                           "kanban.list", "kanban.show", "kanban.comment", "kanban.unblock", "bots.delete", "bots.routes",
-                          "bots.routes_set", "secure.respond", "logins.list", "logins.add", "logins.update", "logins.remove", "logins.used",
+                          "bots.routes_set", "secure.respond", "secure.hold", "logins.list", "logins.add", "logins.update", "logins.remove", "logins.used",
                           "managers.set", "managers.unlock", "managers.lock"])
         forward = self.bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
         for op in ("folder.open", "folder.close", "folder.resume", "bots.restart", "accounts.list", "sessions.start", "usage.read"):
@@ -10770,8 +10770,10 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             self.assertFalse(op.startswith(self.NEVER_OP_GROUPS), f"{op} is the computer's")
         for group in allow["server"] + allow["commands"] + allow["ops"]:
             self.assertGreater(len(group["why"]), 20)
-        # the login cards' ops wait for the phone's login sheets; until then their one place is empty
-        self.assertEqual([(g["slot"], g["names"]) for g in allow["ops"] if "slot" in g], [("login_and_code", [])])
+        # a site login and a code have one place, and `secure.hold` (the push watcher's) is in no list
+        self.assertEqual([(g["slot"], g["names"]) for g in allow["ops"] if "slot" in g],
+                         [("login_and_code", ["secure.ready", "secure.respond"])])
+        self.assertEqual([op for op in named if op.startswith("secure.")], ["secure.ready", "secure.respond"])
 
         server_src = (self.remote / "server.mjs").read_text(encoding="utf-8")
         self.assertIn("!phoneMayAsk(parsed.op)", server_src)
@@ -10801,7 +10803,11 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
                          {"undo": r"[1-9]\d?", "deny": "all", "goal": "status|show|pause|clear"})
         # a phone's folder chats and the login cards' events stop at the one place every op and event passes
         self.assertIn("p.get('phone') is True and chat.kind != 'thread'", ast.unparse(self.fns["_target"]))
-        self.assertIn("if event.startswith('secure.') else self.clients", ast.unparse(self.fns["emit"]))
+        self.assertIn("if event.startswith('secure.'):", ast.unparse(self.fns["emit"]))
+        self.assertIn("for ws, f in self._secure_frames(event, bot, fields)", ast.unparse(self.fns["emit"]))
+        frames = ast.unparse(self.fns["_secure_frames"])
+        self.assertIn("kind in SECURE_PHONE_KINDS and self.secure_pages.get(ws) is True and (not self._is_push_ws(ws))", frames)
+        self.assertIn("for k in ('session', 'left_s') if k in fields", frames)  # all of the prompt a phone hears otherwise
 
     def test_the_computer_attaches_its_ssh_links_and_tells_no_phone(self) -> None:
         remote_rs = (SHELL / "remote_web.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
@@ -11137,7 +11143,12 @@ class SecurePromptsAreRule121(unittest.TestCase):
             "otherwise it declines at once with `-32601`",
             "A phone (rule 113) may answer only `vault.save_login` and `vault.code`",
             "With only a phone connected those three are declined at once",
-            "until then a phone gets no card, both ops are refused for it",
+            "only a phone page that said `secure.ready` gets their cards",
+            "waits for a phone only when a push service took the notice of it",
+            "The bridge takes `secure.hold` from a connection with the watcher's own mark only",
+            "refuses `secure.ready` and `secure.respond` on any way but `tailscale`",
+            "Closing the sheet answers nothing",
+            "a notice says only that the bot waits for one",
             "A bot of another computer (rule 13) gets no card here",
             "never words a model wrote",
             "A chat has at most 8 prompts open at once (`SECURE_MAX`), and a bot at most 32 over its chats other than the main one (`SECURE_BOT_MAX`)",
@@ -11149,9 +11160,10 @@ class SecurePromptsAreRule121(unittest.TestCase):
         self.assertEqual(ast.literal_eval(self._const("SECURE_TIMEOUTS")), self.KINDS)
         self.assertEqual(ast.unparse(self._const("SECURE_PHONE_KINDS")),
                          "frozenset({'vault.save_login', 'vault.code'})")
+        self.assertEqual(ast.unparse(self._const("SECURE_WAYS")), "frozenset({'tailscale', 'local'})")
         self.assertEqual(ast.literal_eval(self._const("SECURE_MAX")), 8)
         self.assertEqual(ast.literal_eval(self._const("SECURE_BOT_MAX")), 32)
-        self.assertIn("secure.respond", ast.literal_eval(self._const("PEER_REFUSED")))
+        self.assertLessEqual({"secure.respond", "secure.hold"}, set(ast.literal_eval(self._const("PEER_REFUSED"))))
         self.assertNotIn("secure.", ast.unparse(self._const("PEER_FORWARD")))
 
     def test_one_function_holds_the_value_and_only_writes_it_into_the_response(self) -> None:

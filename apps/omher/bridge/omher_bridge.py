@@ -18064,6 +18064,7 @@ PEER_REFUSED = {
     "bots.routes_set": "Where a bot replies is set on the computer it runs on; {label}'s bots run on another one.",
     # rule 121: a login, code, key or password is taken only by the omher on the computer the bot runs on
     "secure.respond": "A login, code, key or password for {label}'s bots is entered in omher on {label} itself.",
+    "secure.hold": "A login, code, key or password for {label}'s bots is entered in omher on {label} itself.",
     # rule 124: saved logins and password managers are changed only on the computer the bot runs on
     "logins.list": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
     "logins.add": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
@@ -19707,6 +19708,9 @@ def _clean_bg_waiting(row: dict) -> dict:
 SECURE_TIMEOUTS = {"vault.save_login": 180.0, "vault.code": 180.0, "vault.unlock_prompt": 120.0,
                    "secret": 120.0, "sudo": 120.0}
 SECURE_PHONE_KINDS = frozenset({"vault.save_login", "vault.code"})  # the others are taken on the computer only
+# The ways into the remote web server (`wayIn` in remote/server.mjs) on which a phone may take a login or a code: those
+# that end the encryption on this computer. Everything on any other way is refused; this set is the one place to change it.
+SECURE_WAYS = frozenset({"tailscale", "local"})
 SECURE_VALUE_MAX = 4096
 SECURE_COMMAND_MAX = 64 * 1024  # a longer sudo command is declined, never shown cut
 SECURE_GRACE = 10.0    # how long an open card waits for a page that can answer it (a reload) before it is declined
@@ -19985,6 +19989,7 @@ class SecureAsk:
     def __init__(self, kind: str, session: str | None, asked_at: float | None):
         self.kind, self.session, self.asked_at = kind, session, asked_at
         self.sending = False
+        self.held = False  # a push service took the notice of it, so somebody may still open the phone (`secure.hold`)
         self.settled: asyncio.Future = asyncio.get_running_loop().create_future()
 
     def end(self, reason: str) -> None:
@@ -20665,6 +20670,7 @@ class Bridge:
             "approval.respond": self.op_approval_respond, "clarify.respond": self.op_clarify_respond,
             "clarify.save": self.op_clarify_save,
             "secure.ready": self.op_secure_ready, "secure.respond": self.op_secure_respond,
+            "secure.hold": self.op_secure_hold,
             "logins.list": self.op_logins_list, "logins.add": self.op_logins_add, "logins.update": self.op_logins_update,
             "logins.remove": self.op_logins_remove, "logins.used": self.op_logins_used, "managers.set": self.op_managers_set,
             "managers.unlock": self.op_managers_unlock, "managers.lock": self.op_managers_lock,
@@ -20870,6 +20876,7 @@ class Bridge:
         "hello", "bots.list", "bots.avatar", "bots.ready",
         "chat.open", "chat.send", "chat.attach", "chat.interrupt", "chat.steer", "chat.command", "chat.persistent", "chat.discard", "chat.set_model", "models.options", "media.read",
         "approval.respond", "clarify.respond", "clarify.save",
+        "secure.ready", "secure.respond",
         "thread.create", "thread.list", "thread.open", "thread.prs", "projects.list",
         "voice.info", "voice.lease", "voice.set_mode", "voice.live_status", "voice.live_session", "voice.transcribe", "voice.speak", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
         "rooms.list", "rooms.state", "rooms.log", "rooms.send",
@@ -20885,7 +20892,9 @@ class Bridge:
             raise BridgeError("forbidden", f"{op} is not available from a phone")
         # `_target` then takes the main chat and threads only. An approval or a question is answered wherever it was
         # asked: the page's Needs you list and the push show a folder chat's too.
-        p["phone"] = op not in ("approval.respond", "clarify.respond", "clarify.save")
+        p["phone"] = op not in ("approval.respond", "clarify.respond", "clarify.save", "secure.respond")
+        if op == "secure.respond" and p.get("kind") not in SECURE_PHONE_KINDS:  # rule 121
+            raise BridgeError("forbidden", "Enter this on your computer.")
         if op == "clarify.save" and isinstance(p.get("answer"), str) and len(p["answer"]) > PHONE_PICK_MAX:
             raise BridgeError("too_big", "This answer is too long to be kept before Submit.")
         if op == "approval.respond" and p.get("choice") == "always":
@@ -20994,6 +21003,23 @@ class Bridge:
             return True
         return any(isinstance(v, str) and v.strip().lower() == "phone" for v in values)
 
+    def _is_push_ws(self, ws) -> bool:
+        """The web server's own push watcher (`remote/push.mjs`), and nothing else: a phone's connection comes through
+        that server, which passes no such header on, and a browser page or another computer's omher sends none."""
+        headers = getattr(getattr(ws, "request", None), "headers", None)
+        try:
+            return self._is_phone_ws(ws) and list(headers.get_all("x-omher-push")) == ["1"]
+        except Exception:
+            return False
+
+    def _phone_way(self, ws) -> str:
+        """How this phone reached the web server, as that server says it; ``unknown`` when it does not, or not once."""
+        try:
+            ways = list(ws.request.headers.get_all("x-omher-way"))
+        except Exception:
+            return "unknown"
+        return ways[0] if len(ways) == 1 and ways[0] in (*SECURE_WAYS, "cloudflare") else "unknown"
+
     def _process_request(self, connection, request):
         token = parse_qs(urlsplit(request.path).query).get("token", [""])[0]
         if not hmac.compare_digest(token.encode(), self.token.encode()):
@@ -21043,9 +21069,34 @@ class Bridge:
             async with self._send_locks.get(ws) or contextlib.nullcontext():
                 await ws.send(obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False))
 
+    def _secure_frames(self, event: str, bot: str, fields: dict) -> list[tuple[object, dict]]:
+        """Who is told what of a secure prompt (rules 113 and 121). A computer's page gets the card. A phone page that
+        can take the value (`secure.ready`) gets it for a login or a code; every other phone, and the push watcher, only
+        hears that a bot waits and for which kind: no site, command, name or word of the prompt."""
+        kind, rid = fields.get("kind"), fields.get("request_id")
+        card = {"event": event, "bot": bot, **fields}
+        out = []
+        for ws in self.clients:
+            if not self._is_phone_ws(ws):
+                out.append((ws, card))
+            elif event != "secure.request" or kind not in SECURE_TIMEOUTS or not isinstance(rid, str):
+                continue
+            elif kind in SECURE_PHONE_KINDS and self.secure_pages.get(ws) is True and not self._is_push_ws(ws):
+                out.append((ws, card))
+            else:
+                out.append((ws, {"event": "secure.waiting", "bot": bot, "request_id": rid, "kind": kind,
+                                 **{k: fields[k] for k in ("session", "left_s") if k in fields}}))
+        return out
+
     async def emit(self, event: str, bot: str, **fields) -> None:
-        # rule 113: a login, code, key or sudo card (a sudo command's text too) is never told to a phone
-        clients = {ws for ws in self.clients if not self._is_phone_ws(ws)} if event.startswith("secure.") else self.clients
+        if event.startswith("secure."):
+            self._broadcasts += 1
+            try:
+                await asyncio.gather(*(self._send(ws, f) for ws, f in self._secure_frames(event, bot, fields)))
+            finally:
+                self._broadcasts -= 1
+            return
+        clients = self.clients
         if not clients:
             return
         frame = {"event": event, "bot": bot, **fields}
@@ -21083,8 +21134,14 @@ class Bridge:
             if not isinstance(frame, dict) or rid is None or not isinstance(frame.get("op"), str):
                 raise BridgeError("bad_request", "need string id and op")
             phone = self._is_phone_ws(ws)
-            if phone:
+            hold = frame["op"] == "secure.hold"  # the push watcher's, and of the secure ops its only one
+            if frame["op"].startswith("secure.") and hold != self._is_push_ws(ws):
+                raise BridgeError("forbidden", f"{frame['op']} is not available {'from a phone' if phone else 'here'}")
+            if phone and not hold:
                 await self._phone_frame(frame)
+                if frame["op"].startswith("secure.") and (way := self._phone_way(ws)) not in SECURE_WAYS:
+                    raise BridgeError(f"way_{way}", "What is typed here could be read on its way to the computer. Answer on "
+                                                    "the computer, or open this page over Tailscale.")
             fn = self.ops.get(frame["op"])
             if fn is None:
                 raise BridgeError("unknown_op", f"no such op: {frame['op']}")
@@ -24330,8 +24387,8 @@ class Bridge:
 
     async def op_secure_ready(self, p, ws) -> dict:
         """A page says it can take a value: it is a secure context and draws the cards. Until one has, every secure
-        prompt is declined at once, so a bot never waits on a card nobody sees (an older page, the push watcher and
-        another computer's omher never say it)."""
+        prompt is declined at once, so a bot never waits on a card nobody sees (an older page and another computer's
+        omher never say it, and the push watcher may not)."""
         if ws in self.clients:
             self.secure_pages[ws] = self._is_phone_ws(ws)
         return {}
@@ -24343,6 +24400,29 @@ class Bridge:
         if recent:
             phones |= {phone for phone, at in self._secure_gone.items() if self.clock() - at < SECURE_GRACE}
         return not self.read_only and any(not phone or kind in SECURE_PHONE_KINDS for phone in phones)
+
+    def _secure_push(self, kind: str) -> bool:
+        """Whether a phone can still be told of this kind: the web server that sends the notices is connected."""
+        return not self.read_only and kind in SECURE_PHONE_KINDS and any(self._is_push_ws(ws) for ws in self.clients)
+
+    async def op_secure_hold(self, p, ws=None) -> dict:
+        """The push watcher says what became of the notice of one login or code prompt. ``accepted``: a push service took
+        it for a subscribed phone, so the prompt stays open for the rest of Hermes' own time, for as long as that web
+        server is here to open. Otherwise nobody was told, and a prompt no page can take is declined at once."""
+        rid, bot = p.get("request_id"), p.get("bot")
+        conn = self.conns.get(bot) if isinstance(bot, str) else None
+        ask = conn.secure.get(rid) if conn is not None and isinstance(rid, str) else None
+        if ask is None or ask.session != p.get("session") or ask.kind != p.get("kind"):
+            raise BridgeError("not_open", "This request is no longer open in this chat.")
+        if ask.kind not in SECURE_PHONE_KINDS:
+            raise BridgeError("forbidden", "This is entered on the computer.")
+        if not isinstance(p.get("accepted"), bool):
+            raise BridgeError("bad_request", "accepted must be true or false")
+        ask.held = p["accepted"]
+        if not ask.held and not ask.sending and not self._secure_page(ask.kind, recent=True):
+            await self._secure_decline(conn, rid)
+            await self._secure_end(conn, rid, "")
+        return {"held": ask.held}
 
     async def _secure_decline(self, conn: Conn, rid: str) -> None:
         # Hermes counts -32601 as this viewer declining, so another viewer can still answer.
@@ -24364,7 +24444,8 @@ class Bridge:
         here = [a.session for a in conn.secure.values() if chat is None or a.session is not None]
         full = here.count(chat.id if chat else None) >= SECURE_MAX or (chat is not None and len(here) >= SECURE_BOT_MAX)
         why = ("unreadable" if card is None else "too many are open" if full and rid not in conn.secure
-               else "no page can take it" if not replay and not self._secure_page(kind, recent=True) else "")
+               else "no page can take it" if not replay and not self._secure_page(kind, recent=True)
+               and not self._secure_push(kind) else "")
         if why:
             log.info("secure prompt %s declined: %s", kind, why)
             return await self._secure_decline(conn, rid)
@@ -24386,7 +24467,8 @@ class Bridge:
                               **({} if kind in SECURE_PHONE_KINDS else {"computer_only": True}))
 
     async def _secure_guard(self, conn: Conn, rid: str, ask: SecureAsk) -> None:
-        """Ends an open card nobody can answer any more: no page that could for SECURE_GRACE, or past its deadline."""
+        """Ends an open card nobody can answer any more: past its deadline, or for SECURE_GRACE no page that could and no
+        phone that was told of it (`op_secure_hold`)."""
         unseen = None
         while conn.secure.get(rid) is ask:
             await asyncio.sleep(SECURE_POLL)
@@ -24394,7 +24476,7 @@ class Bridge:
                 continue
             if ask.asked_at is not None and self.clock() - ask.asked_at >= SECURE_TIMEOUTS[ask.kind]:
                 return await self._secure_end(conn, rid, "timeout")
-            if self._secure_page(ask.kind):
+            if self._secure_page(ask.kind) or (ask.held and self._secure_push(ask.kind)):
                 unseen = None
                 continue
             unseen = self.clock() if unseen is None else unseen
