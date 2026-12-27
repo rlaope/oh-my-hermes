@@ -364,6 +364,20 @@ function directLoopback(req) {
   return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
 }
 
+/**
+ * The way a phone came in, for what may be typed on it (rule 121): `tailscale` and `local` end the encryption on this
+ * computer. Behind Cloudflare it ends at Cloudflare, which can read what passes. `unknown`: any other address or proxy.
+ * It goes by the server's own settings first; a phone can only make its own way look worse.
+ */
+export function wayIn(req, origin, access) {
+  const names = Object.keys(req.headers);
+  if (access || names.some((k) => k.startsWith("cf-") || k === "cdn-loop")) return "cloudflare";
+  const at = new URL(origin);
+  if (at.protocol === "https:" && at.hostname.endsWith(".ts.net")) return "tailscale";
+  if (["127.0.0.1", "localhost", "[::1]"].includes(at.hostname) && directLoopback(req)) return "local";
+  return "unknown";
+}
+
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
@@ -713,6 +727,7 @@ export async function startServer({ port = 0, dist, origin, phoneToken, hostToke
       }
       // Always tag bridge sockets proxied by the remote web server so the local bridge refuses phone-blocked ops.
       lines.push("X-Omher-Client: phone");
+      lines.push(`X-Omher-Way: ${wayIn(req, origin, access)}`);
       upstream.write(lines.join("\r\n") + "\r\n\r\n");
       // One-time local phone owner-scope metadata, when the page asks for it.
       const ownerScope = typeof connection?.draftScope === "string" ? connection.draftScope : null;

@@ -19690,6 +19690,9 @@ def _clean_bg_waiting(row: dict) -> dict:
 SECURE_TIMEOUTS = {"vault.save_login": 180.0, "vault.code": 180.0, "vault.unlock_prompt": 120.0,
                    "secret": 120.0, "sudo": 120.0}
 SECURE_PHONE_KINDS = frozenset({"vault.save_login", "vault.code"})  # the others are taken on the computer only
+# The ways into the remote web server (`wayIn` in remote/server.mjs) on which a phone may take a login or a code: those
+# that end the encryption on this computer. Everything on any other way is refused; this set is the one place to change it.
+SECURE_WAYS = frozenset({"tailscale", "local"})
 SECURE_VALUE_MAX = 4096
 SECURE_COMMAND_MAX = 64 * 1024  # a longer sudo command is declined, never shown cut
 SECURE_GRACE = 10.0    # how long an open card waits for a page that can answer it (a reload) before it is declined
@@ -20791,6 +20794,14 @@ class Bridge:
         except Exception:
             return False
 
+    def _phone_way(self, ws) -> str:
+        """How this phone reached the web server, as that server says it; ``unknown`` when it does not, or not once."""
+        try:
+            ways = list(ws.request.headers.get_all("x-omher-way"))
+        except Exception:
+            return "unknown"
+        return ways[0] if len(ways) == 1 and ways[0] in (*SECURE_WAYS, "cloudflare") else "unknown"
+
     def _process_request(self, connection, request):
         token = parse_qs(urlsplit(request.path).query).get("token", [""])[0]
         if not hmac.compare_digest(token.encode(), self.token.encode()):
@@ -20910,6 +20921,9 @@ class Bridge:
                 raise BridgeError("forbidden", f"{frame['op']} is not available {'from a phone' if phone else 'here'}")
             if phone and not hold:
                 await self._phone_frame(frame)
+                if frame["op"].startswith("secure.") and (way := self._phone_way(ws)) not in SECURE_WAYS:
+                    raise BridgeError(f"way_{way}", "What is typed here could be read on its way to the computer. Answer on "
+                                                    "the computer, or open this page over Tailscale.")
             fn = self.ops.get(frame["op"])
             if fn is None:
                 raise BridgeError("unknown_op", f"no such op: {frame['op']}")

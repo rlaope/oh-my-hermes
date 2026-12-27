@@ -11032,6 +11032,7 @@ class SecurePromptsAreRule121(unittest.TestCase):
             "only a phone page that said `secure.ready` gets their cards",
             "waits for a phone only when a push service took the notice of it",
             "The bridge takes `secure.hold` from a connection with the watcher's own mark only",
+            "refuses `secure.ready` and `secure.respond` on any way but `tailscale`",
             "A bot of another computer (rule 13) gets no card here",
             "never words a model wrote",
             "A chat has at most 8 prompts open at once (`SECURE_MAX`), and a bot at most 32 over its chats other than the main one (`SECURE_BOT_MAX`)",
@@ -11043,6 +11044,7 @@ class SecurePromptsAreRule121(unittest.TestCase):
         self.assertEqual(ast.literal_eval(self._const("SECURE_TIMEOUTS")), self.KINDS)
         self.assertEqual(ast.unparse(self._const("SECURE_PHONE_KINDS")),
                          "frozenset({'vault.save_login', 'vault.code'})")
+        self.assertEqual(ast.unparse(self._const("SECURE_WAYS")), "frozenset({'tailscale', 'local'})")
         self.assertEqual(ast.literal_eval(self._const("SECURE_MAX")), 8)
         self.assertEqual(ast.literal_eval(self._const("SECURE_BOT_MAX")), 32)
         self.assertLessEqual({"secure.respond", "secure.hold"}, set(ast.literal_eval(self._const("PEER_REFUSED"))))

@@ -57,8 +57,9 @@ class SecureCase(BridgeCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    async def page(self, env, *, phone=False, ready=True, push=False) -> Session:
-        headers = {**({"X-Omher-Client": "phone"} if phone or push else {}), **({"X-Omher-Push": "1"} if push else {})}
+    async def page(self, env, *, phone=False, ready=True, push=False, way="tailscale") -> Session:
+        headers = [*([("X-Omher-Client", "phone")] if phone or push else []), *([("X-Omher-Push", "1")] if push else []),
+                   *([("X-Omher-Way", w) for w in ([way] if isinstance(way, str) else way)] if phone else [])]
         ws = await connect(env.url(), proxy=None, additional_headers=headers or None)
         self.addAsyncCleanup(ws.close)
         s = Session(ws)
@@ -393,6 +394,27 @@ class WhoCanAnswer(SecureCase):
                         r = await phone.req("secure.respond", bot="kami", request_id=rid, kind="vault.code", value="1")
                         self.assertEqual(r["error"]["code"], "not_open")
             self.assertEqual({f["id"] for f in sent}, {"srq-vault.save_login", "srq-vault.code"})
+
+    async def test_a_phone_on_a_way_that_others_can_read_takes_nothing(self):
+        self.assertEqual(ob.SECURE_WAYS, {"tailscale", "local"})
+        for way, code in (("cloudflare", "way_cloudflare"), ("unknown", "way_unknown"), ("", "way_unknown"), ("TAILSCALE", "way_unknown"),
+                          ([], "way_unknown"), (["tailscale", "cloudflare"], "way_unknown"), (["local", "local"], "way_unknown")):
+            with self.subTest(way=way):
+                async with Env() as env:
+                    phone = await self.page(env, phone=True, ready=False, way=way)
+                    self.assertEqual((await phone.req("secure.ready"))["error"]["code"], code)
+                    await phone.req("chat.open", bot="kami")
+                    sent = self.gateway(env)
+                    env.clients["kami"].events.put_nowait(ask("alone", "vault.code"))
+                    await self.declined(sent, "alone")  # it is no page that can take one
+                    s = await self.page(env)
+                    for kind in sorted(ob.SECURE_PHONE_KINDS):
+                        await self.raised(env, s, f"srq-{kind}", kind)
+                        self.only_waiting(await self.waiting(phone, f"srq-{kind}"), f"srq-{kind}", kind)
+                        for answer in (typed(kind), {"decline": True}):
+                            r = await phone.req("secure.respond", bot="kami", request_id=f"srq-{kind}", kind=kind, **answer)
+                            self.assertEqual(r["error"]["code"], code)
+                    self.assertEqual([f["id"] for f in sent], ["alone"])
 
     async def test_a_page_that_never_said_it_is_ready_cannot_answer(self):
         async with Env() as env:

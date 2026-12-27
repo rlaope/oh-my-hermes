@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { makeFakeBundle, runInstaller, installArgs } from "./installerFixture.mjs";
 import { PHONE_OPS } from "./relay.mjs";
 import { REFUSED_OPS } from "./refused.fixture.mjs";
-import { startServer } from "./server.mjs";
+import { startServer, wayIn } from "./server.mjs";
 
 const PHONE = "p".repeat(32);
 const HOST = "h".repeat(32);
@@ -48,7 +48,7 @@ async function fakeBridge() {
   const seen = [];
   const server = http.createServer();
   server.on("upgrade", (req, sock) => {
-    seen.push({ url: req.url, origin: req.headers.origin, cookie: req.headers.cookie, client: req.headers["x-omher-client"], push: req.headers["x-omher-push"],
+    seen.push({ url: req.url, origin: req.headers.origin, cookie: req.headers.cookie, client: req.headers["x-omher-client"], push: req.headers["x-omher-push"], way: req.headers["x-omher-way"],
       ext: req.headers["sec-websocket-extensions"], authorization: req.headers.authorization,
       proxy: req.headers["proxy-authorization"], custom: req.headers["x-test-private"] });
     if (new URL(req.url, "http://b").searchParams.get("token") !== BRIDGE_TOKEN) { sock.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
@@ -158,7 +158,7 @@ describe("/relay and /bridge", () => {
     expect(b).not.toBeNull();
     b.send(HI);
     expect(await until(() => b.inbox.includes("echo:" + HI))).toBe(true);
-    expect(bridge.seen).toEqual([{ url: `/?token=${BRIDGE_TOKEN}`, origin: undefined, cookie: undefined, client: "phone", ext: undefined }]);
+    expect(bridge.seen).toEqual([{ url: `/?token=${BRIDGE_TOKEN}`, origin: undefined, cookie: undefined, client: "phone", way: "unknown", ext: undefined }]);
   });
 
   it("asks the server's app for bridge_url through the relay by default", async () => {
@@ -391,12 +391,36 @@ describe("server hardening regressions", () => {
     const bridge = await fakeBridge();
     const s = await serve({ bridgeOf: async () => bridge.url });
     const privateHeaders = { Authorization: "synthetic", "Proxy-Authorization": "synthetic", "X-Test-Private": "synthetic", "Sec-WebSocket-Extensions": "permessage-deflate" };
-    const b = await ws(`${s.ws}/bridge?token=${PHONE}`, { Origin: ORIGIN, "X-Omher-Client": "desktop", "X-Omher-Push": "1", ...privateHeaders });
+    const b = await ws(`${s.ws}/bridge?token=${PHONE}`, { Origin: ORIGIN, "X-Omher-Client": "desktop", "X-Omher-Push": "1", "X-Omher-Way": "tailscale", ...privateHeaders });
     expect(b).not.toBeNull();
     b.send(HI);
     expect(await until(() => b.inbox.includes("echo:" + HI))).toBe(true);
-    expect(bridge.seen).toEqual([{ url: `/?token=${BRIDGE_TOKEN}`, origin: undefined, cookie: undefined, client: "phone", push: undefined, ext: undefined }]);
+    expect(bridge.seen).toEqual([{ url: `/?token=${BRIDGE_TOKEN}`, origin: undefined, cookie: undefined, client: "phone", push: undefined, way: "unknown", ext: undefined }]);
     expect(bridge.seen[0]).toMatchObject({ authorization: undefined, proxy: undefined, custom: undefined });
+  });
+
+  it("says which way a phone came in, and trusts only those that end on this computer", () => {
+    const req = (headers = {}, remoteAddress = "127.0.0.1") => ({ headers: { host: "127.0.0.1:8797", ...headers }, socket: { remoteAddress } });
+    const TS = "https://mac.tail1234.ts.net";
+    const cases = [
+      ["tailscale", req({ host: "mac.tail1234.ts.net", "x-forwarded-for": "100.64.0.2" }), TS],
+      ["tailscale", req(), "https://mac.tail1234.ts.net:8443"],
+      ["local", req(), "http://127.0.0.1:8797"],
+      ["local", req({ host: "localhost:8797" }), "http://localhost:8797"],
+      ["cloudflare", req({ "cf-ray": "1" }), TS], // any mark of Cloudflare wins over the address
+      ["cloudflare", req({ "cdn-loop": "cloudflare" }), "http://127.0.0.1:8797"],
+      ["cloudflare", req({ "cf-connecting-ip": "203.0.113.9" }), ORIGIN],
+      ["cloudflare", req(), TS, {}], // Access is set up, so the tunnel is Cloudflare's
+      ["unknown", req(), ORIGIN],
+      ["unknown", req({ "tailscale-user-login": "a@b.example" }), ORIGIN], // a phone can write that itself
+      ["unknown", req(), "http://mac.tail1234.ts.net"],
+      ["unknown", req(), "https://mac.ts.net.evil.example"],
+      ["unknown", req(), "https://evil-ts.net"],
+      ["unknown", req({ "x-forwarded-for": "203.0.113.9" }), "http://127.0.0.1:8797"], // through some proxy
+      ["unknown", req({ host: "omher.example" }), "http://127.0.0.1:8797"],
+      ["unknown", req({}, "192.168.0.9"), "http://localhost:8797"],
+    ];
+    for (const [way, r, origin, access = null] of cases) expect(wayIn(r, origin, access), `${origin} ${JSON.stringify(r.headers)}`).toBe(way);
   });
 
   it("tells the bridge it is a phone once, whatever mark a changed page sends or leaves out", async () => {
@@ -410,6 +434,7 @@ describe("server hardening regressions", () => {
       "", "X-Omher-Client: desktop\r\n", "x-omher-client: \r\nX-OMHER-CLIENT: desktop\r\n", "X-Omher-Client : desktop\r\n",
       "X-Omher-Client: desktop\r\n folded\r\n", "Connection: X-Omher-Client\r\n", "Sec-WebSocket-Protocol: omher, X-Omher-Client\r\n",
       "X-Omher-Push: 1\r\n", "x-omher-push:1\r\nX-Omher-Client: phone\r\n", "Upgrade: websocket\r\n X-Omher-Push: 1\r\n",
+      "X-Omher-Way: tailscale\r\n", "Connection: X-Omher-Way\r\nx-omher-way:local\r\n",
     ];
     for (const extra of tries) for (const query of ["", "&X-Omher-Client=desktop", "&scope=1%0d%0aX-Omher-Client:%20desktop"]) {
       const c = net.connect(new URL(s.ws).port, "127.0.0.1");
@@ -422,6 +447,7 @@ describe("server hardening regressions", () => {
     // Node itself refuses the malformed ones; every one that got through carries the server's own mark and no other
     expect(heads.length).toBeGreaterThanOrEqual(tries.length);
     for (const h of heads) expect(h.split("\r\n").filter((l) => /^\s*x-omher-client/i.test(l)), h).toEqual(["X-Omher-Client: phone"]);
+    for (const h of heads) expect(h.split("\r\n").filter((l) => /^\s*x-omher-way/i.test(l)), h).toEqual(["X-Omher-Way: unknown"]);
     // and none passes for the server's own push watcher, which may keep a login prompt open (rule 121)
     for (const h of heads) expect(h).not.toMatch(/x-omher-push/i);
   });
