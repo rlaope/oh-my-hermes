@@ -144,6 +144,11 @@ Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
   resizes no terminal there. A web link opens in the browser and pictures, video and sound show in the chat; any other
   file a bot sent opens on the computer. Bots of a computer you connected over SSH show in the
   list too; omher on the computer makes that connection.
+- **Logins and codes**: when a bot needs a site login or a one-time code, a phone can enter it, but only where the
+  encryption ends on your computer: over Tailscale (`OMHER_WEB_ORIGIN` is the `https` name under `ts.net`), or on the
+  computer itself. Behind Cloudflare, Cloudflare could read what you type, so the page and the bridge take none there;
+  any other address is refused too. A password manager's password, a skill's key and the sudo password are always
+  entered on the computer. A notice says only that a bot waits, not for which site ([rule 121](../../docs/OMHER-BOUNDARY.md)).
 - **An allow list**: a phone may use only the commands and bridge ops that `remote/phone-allow.json` names, each group
   with its reason. Everything else is refused by the web server, by the app and by the bridge, a new op too. A phone
   cannot allow a command for good, turn approvals off (`/yolo`, `/approvals`), give a goal a shell check
