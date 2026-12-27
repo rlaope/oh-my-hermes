@@ -4,13 +4,16 @@ import json
 import os
 from pathlib import Path
 import signal
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import textwrap
+import time
 import unittest
 from unittest.mock import patch
 
 from _cli_harness import run_cli
-from omh.commands import hermes_child as hermes_child_command
+from _platform_support import requires_posix
 
 
 _FAKE_HERMES = r"""
@@ -62,6 +65,21 @@ if "fail" in prompt:
 print("fake child complete")
 """
 
+# A child that ignores SIGTERM. Each one started adds its pid as a line.
+_DEAF_HERMES = r"""
+#!/usr/bin/env python3
+import os
+from pathlib import Path
+import signal
+import sys
+import time
+
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with open(Path(sys.argv[0]).with_name("children"), "a", encoding="utf-8") as pids:
+    pids.write(f"{os.getpid()}\n")
+time.sleep(120)
+"""
+
 
 class HermesChildCliTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -81,11 +99,95 @@ class HermesChildCliTests(unittest.TestCase):
             "--run-id", "child-456",
         ]
 
-    def test_observation_key_uses_binary_mode_when_platform_requires_it(self) -> None:
-        with patch.object(hermes_child_command.os, "O_BINARY", 0x8000, create=True):
-            flags = hermes_child_command._observation_key_open_flags()
+    def act(self, action: str) -> tuple[int, str, str]:
+        return run_cli(["--omh-home", str(self.omh_home), "coding", "hermes-child", action, "--run-id", "child-456"])
 
-        self.assertEqual(flags & 0x8000, 0x8000)
+    def children(self) -> list[int]:
+        path = self.root / "children"
+        return [int(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    def wait_for(self, ready) -> None:
+        deadline = time.monotonic() + 60
+        while not ready():
+            self.assertLess(time.monotonic(), deadline, "the dispatcher or its child never got there")
+            time.sleep(0.02)
+
+    def end_children(self) -> None:
+        for pid in self.children():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    def dispatcher(self, first: str = "") -> subprocess.Popen[bytes]:
+        """`dispatch` of child-456 with a deaf child, in a process of its own that runs `first` before it."""
+        self.hermes.write_text(_DEAF_HERMES.lstrip(), encoding="utf-8")
+        program = (
+            "from _local_package import load_local_package; load_local_package()\nimport os, signal, sys\n"
+            f"from omh.coding import hermes_child_dispatch\nfrom omh.cli import main\n{first}\nsys.exit(main(sys.argv[1:]))"
+        )
+        process = subprocess.Popen(
+            [sys.executable, "-c", program, *self.base("dispatch"), "--confirm-dispatch", "--hermes", str(self.hermes),
+             "--termination-grace", "60"],
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent), "TMPDIR": str(self.root)},
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(process.wait, 60)
+        self.addCleanup(self.end_children)
+        process.stdin.write(b"work")
+        process.stdin.close()
+        return process
+
+    @requires_posix
+    def test_cancel_reports_the_recorded_status(self) -> None:
+        dispatcher = self.dispatcher()
+        run_dir = self.omh_home / "coding" / "hermes-child" / "child-456"
+        self.wait_for(lambda: self.children() and (run_dir / "active.json").exists())
+        status, stdout, stderr = self.act("cancel")
+        self.assertEqual((status, json.loads(stdout)["status"]), (0, "running"), stderr)
+        self.assertIn("asked child-456 to stop", stderr)
+        self.end_children()
+        dispatcher.wait(60)
+        self.assertEqual(json.loads(self.act("status")[1])["status"], "cancelled")
+        self.assertFalse((run_dir / "active.json").exists())
+
+    @requires_posix
+    def test_a_second_dispatch_of_a_running_id_changes_nothing(self) -> None:
+        self.dispatcher()
+        run_dir = self.omh_home / "coding" / "hermes-child" / "child-456"
+        self.wait_for(lambda: self.children() and (run_dir / "active.json").exists())
+        before = {path.name: path.read_bytes() for path in run_dir.iterdir()}
+        status, _, stderr = run_cli(
+            [*self.base("dispatch"), "--confirm-dispatch", "--hermes", str(self.hermes), "--timeout", "1"], stdin_text="again"
+        )
+        self.assertEqual(status, 2)
+        self.assertIn("already exists", stderr)
+        self.assertEqual({path.name: path.read_bytes() for path in run_dir.iterdir()}, before)
+        self.assertEqual(len(self.children()), 1)
+
+    @requires_posix
+    def test_an_id_whose_dispatcher_died_after_the_spawn_is_not_used_again(self) -> None:
+        dispatcher = self.dispatcher(
+            "hermes_child_dispatch._start_pipe_drainers = lambda process: os.kill(os.getpid(), signal.SIGKILL)"
+        )
+        self.assertEqual(dispatcher.wait(60), -signal.SIGKILL)
+        self.wait_for(self.children)
+        self.assertEqual(json.loads(self.act("status")[1])["status"], "prepared")
+        status, _, stderr = run_cli(
+            [*self.base("dispatch"), "--confirm-dispatch", "--hermes", str(self.hermes), "--timeout", "1"], stdin_text="again"
+        )
+        self.assertEqual(status, 2)
+        self.assertIn("already exists", stderr)
+        self.assertEqual(len(self.children()), 1)
+
+    def test_a_failed_preflight_leaves_the_run_id_free(self) -> None:
+        dispatch = [*self.base("dispatch"), "--confirm-dispatch", "--hermes"]
+        status, _, stderr = run_cli([*dispatch, str(self.root / "missing")], stdin_text="work")
+        self.assertEqual(status, 2)
+        self.assertNotIn("already exists", stderr)
+        status, stdout, stderr = run_cli([*dispatch, str(self.hermes)], stdin_text="work")
+        self.assertEqual(status, 0, stderr)
+        self.assertEqual(json.loads(stdout)["status"], "completed")
 
     def test_prepare_is_default_safe_action_and_writes_no_prompt(self) -> None:
         secret = "SECRET_PREPARE_PROMPT_91"
@@ -307,7 +409,7 @@ class HermesChildCliTests(unittest.TestCase):
             "--run-id", "child-456",
         ])
         self.assertEqual((status, stdout), (2, ""))
-        self.assertIn("invalid", stderr)
+        self.assertIn("unreadable", stderr)
         self.assertNotIn(secret, stdout + stderr)
 
     def test_status_rejects_shape_valid_tampered_observation(self) -> None:
@@ -366,7 +468,7 @@ class HermesChildCliTests(unittest.TestCase):
             )
         self.assertEqual(status, 0, stderr)
         kill.assert_called_once_with(43210, signal.SIGTERM)
-        self.assertEqual(json.loads(stdout)["status"], "cancelled")
+        self.assertEqual(json.loads(stdout)["status"], "prepared")
 
     def test_stale_or_forged_process_identity_never_signals_unrelated_pid(self) -> None:
         run_cli(self.base("prepare"), stdin_text="cancel target")

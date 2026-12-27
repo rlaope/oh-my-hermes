@@ -92,30 +92,16 @@ def write_observed_receipt(
         observation["arm_setup"] = arm_setup
     if cell_trace is not None:
         observation["cell_trace"] = cell_trace
-    canonical = json.dumps(
-        observation,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-        allow_nan=False,
-    ).encode("ascii")
-    key = _shared_observation_key(root)
+    _shared_observation_key(root)
     (run_dir / "observation.json").write_text(json.dumps(observation), encoding="utf-8")
-    signature = hmac.new(key, canonical, hashlib.sha256).hexdigest()
-    (run_dir / "observation.signature.json").write_text(
-        json.dumps(
-            {
-                "schema_version": "hermes_child_observation_signature/v1",
-                "hmac_sha256": signature,
-            }
-        ),
-        encoding="utf-8",
-    )
+    resign_observation(run_dir)
     return run_dir
 
 
 def resign_observation(run_dir: Path) -> None:
-    observation = json.loads((run_dir / "observation.json").read_text(encoding="utf-8"))
+    path = run_dir / "observation.json"
+    observation = json.loads(path.read_text(encoding="utf-8"))
+    observation.pop("hmac_sha256", None)
     canonical = json.dumps(
         observation,
         sort_keys=True,
@@ -125,12 +111,4 @@ def resign_observation(run_dir: Path) -> None:
     ).encode("ascii")
     key = (run_dir.parent / ".observation-hmac-key").read_bytes()
     signature = hmac.new(key, canonical, hashlib.sha256).hexdigest()
-    (run_dir / "observation.signature.json").write_text(
-        json.dumps(
-            {
-                "schema_version": "hermes_child_observation_signature/v1",
-                "hmac_sha256": signature,
-            }
-        ),
-        encoding="utf-8",
-    )
+    path.write_text(json.dumps({**observation, "hmac_sha256": signature}), encoding="utf-8")

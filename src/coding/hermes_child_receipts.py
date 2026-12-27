@@ -221,31 +221,11 @@ def write_signed_observation(
             ).to_record()
     if validate_routing_observation(payload):
         raise ReceiptVerificationError("Hermes child observation is invalid")
-    atomic_write_json(run_dir / "observation.json", payload, private=True)
     key = load_or_create_observation_key(run_dir.parent)
     signature = hmac.new(key, canonical_observation(payload), hashlib.sha256).hexdigest()
-    atomic_write_json(
-        run_dir / "observation.signature.json",
-        {"schema_version": _SIGNATURE_SCHEMA, "hmac_sha256": signature},
-        private=True,
-    )
+    # One file, so no reader and no crash can pair a record with another record's signature.
+    atomic_write_json(run_dir / "observation.json", {**payload, "hmac_sha256": signature}, private=True)
     return payload
-
-
-def observation_signature_valid(
-    run_dir: Path,
-    observation: Mapping[str, _ObservationValue],
-) -> bool:
-    try:
-        signature = _read_json_object(run_dir / "observation.signature.json")
-        key = _read_observation_key(run_dir.parent / ".observation-hmac-key")
-    except ReceiptVerificationError:
-        return False
-    observed = signature.get("hmac_sha256")
-    if signature.get("schema_version") != _SIGNATURE_SCHEMA or not isinstance(observed, str):
-        return False
-    expected = hmac.new(key, canonical_observation(observation), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(observed, expected)
 
 
 def load_hermes_child_receipt(
@@ -255,7 +235,6 @@ def load_hermes_child_receipt(
     """Verify persisted bytes and return a process-sealed receipt."""
     run_dir = hermes_child_run_dir(omh_home, run_id, create_root=False)
     observation = read_hermes_child_observation(run_dir)
-    signature = _read_json_object(run_dir / "observation.signature.json")
     if validate_routing_observation(observation):
         raise ReceiptVerificationError("Hermes child observation is invalid")
     if observation.get("run_id") != run_id or observation.get("claim") != "observed":
@@ -269,17 +248,6 @@ def load_hermes_child_receipt(
         datetime.fromisoformat(observed_at.removesuffix("Z") + "+00:00")
     except ValueError as exc:
         raise ReceiptVerificationError("Hermes child observation time must be signed UTC-Z") from exc
-    if set(signature) != {"schema_version", "hmac_sha256"}:
-        raise ReceiptVerificationError("Hermes child observation signature is invalid")
-    if signature.get("schema_version") != _SIGNATURE_SCHEMA:
-        raise ReceiptVerificationError("Hermes child observation signature is invalid")
-    observed_signature = signature.get("hmac_sha256")
-    if not isinstance(observed_signature, str):
-        raise ReceiptVerificationError("Hermes child observation signature is invalid")
-    key = _read_observation_key(run_dir.parent / ".observation-hmac-key")
-    expected = hmac.new(key, canonical_observation(observation), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(observed_signature, expected):
-        raise ReceiptVerificationError("Hermes child observation signature is invalid")
     binding_value = observation.get("evaluation_binding")
     binding = (
         parse_evaluation_binding(binding_value)
@@ -303,7 +271,7 @@ def load_hermes_child_receipt(
     if cell_trace_value is not None and cell_trace is None:
         raise ReceiptVerificationError("Hermes child cell trace is invalid")
     digest = hmac.new(
-        key,
+        _read_observation_key(run_dir.parent / ".observation-hmac-key"),
         canonical_observation(observation) + b"\0receipt",
         hashlib.sha256,
     ).hexdigest()
@@ -322,8 +290,26 @@ def load_hermes_child_receipt(
 
 
 def read_hermes_child_observation(run_dir: Path) -> dict[str, JsonValue]:
-    """Read one bounded no-follow observation object."""
-    return _read_json_object(run_dir / "observation.json", _MAX_OBSERVATION_BYTES)
+    """Read one bounded no-follow observation object whose signature holds."""
+    observation = _read_json_object(run_dir / "observation.json", _MAX_OBSERVATION_BYTES)
+    signature = observation.pop("hmac_sha256", None)
+    if signature is None:  # up to 7.0.0 the signature was a second file
+        pair = _read_json_object(run_dir / "observation.signature.json")
+        signature = pair.get("hmac_sha256") if pair.get("schema_version") == _SIGNATURE_SCHEMA and len(pair) == 2 else None
+    key = _read_observation_key(run_dir.parent / ".observation-hmac-key")
+    expected = hmac.new(key, canonical_observation(observation), hashlib.sha256).hexdigest()
+    if not isinstance(signature, str) or not hmac.compare_digest(signature, expected):
+        raise ReceiptVerificationError("Hermes child observation signature is invalid")
+    return observation
+
+
+def reserve_hermes_child_run(run_dir: Path) -> None:
+    """Give a run id to one dispatch, for good. Called before the spawn, so no id ever gets two children."""
+    run_dir.mkdir(mode=0o700, exist_ok=True)
+    try:
+        (run_dir / "dispatch.reserved").touch(0o600, exist_ok=False)
+    except FileExistsError as exc:
+        raise ReceiptVerificationError(f"Hermes child run already exists: {run_dir.name}") from exc
 
 
 def _read_json_object(path: Path, maximum: int = _MAX_SIGNATURE_BYTES) -> dict[str, JsonValue]:

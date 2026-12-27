@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from ..quality.paired_run_model import ArmRole, PairedRunDecision
@@ -21,7 +20,7 @@ from .hermes_child_receipts import (
     ReceiptVerificationError,
     hermes_child_run_dir,
     load_hermes_child_receipt,
-    observation_key_open_flags,
+    reserve_hermes_child_run,
     write_signed_observation,
 )
 from .paired_run_dispatch_model import PairedRunDispatchCell
@@ -69,14 +68,8 @@ def run_hermes_paired_cell(
             cell.workspace_id,
             create_root=True,
         )
-        run_dir.mkdir(mode=0o700, exist_ok=True)
-        reservation = os.open(
-            run_dir / "dispatch.reserved",
-            observation_key_open_flags(),
-            0o600,
-        )
-        os.close(reservation)
-    except (FileExistsError, OSError, ReceiptVerificationError) as exc:
+        reserve_hermes_child_run(run_dir)
+    except (OSError, ReceiptVerificationError) as exc:
         raise PairedRunRunnerFailure("paired-run child reservation failed") from exc
     terminal: HermesChildObservation | None = None
 
