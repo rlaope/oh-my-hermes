@@ -388,6 +388,12 @@ RULES = (
     " the shell itself is in front, or that it cannot be told, comes back) finds the shell itself there,",
     "A Shell row whose Claude Code, Codex or Antigravity had no id yet, and any other Shell row that was running, comes"
     " back paused, as before.",
+    # a terminal whose drive is not mounted keeps its folder, and starts by itself only for a moment (2026-12-27)
+    "A terminal whose folder is missing because its drive is not mounted starts nothing and keeps its folder: a TERMINALS"
+    " row is paused, a bottom-panel tab waits for Enter. For 60 seconds after that the page asks once a second whether the"
+    " drive is there (`drive_missing`: only the folder goes out, only yes or no comes back, and no file is opened) and then"
+    " starts that terminal as Resume or Enter does; later only the person starts it. It takes the keyboard from no field"
+    " the person types in.",
     "first for the foreground Claude Code process and, only when that has none, for the Claude Code processes under it,"
     " nearest first (at most 64).",
     "so a `CLAUDE_CONFIG_DIR` the person exports in their shell rc is not seen and such a row comes back paused.",
@@ -4948,6 +4954,7 @@ class PastConversationsAreOnlyRead(unittest.TestCase):
                             ("codex_conversation", "shell: State<'_, Shell>, id: u32"),
                             ("claude_conversation", "shell: State<'_, Shell>, id: u32"),
                             ("session_shell_in_front", "shell: State<'_, Shell>, id: u32"),
+                            ("drive_missing", "folder: String"),
                             ("session_reveal", "cwd: String"), ("session_open_terminal", "cwd: String"),
                             ("asks_badge", "window: tauri::Window, count: u32")):
             sig = re.search(rf"async fn {cmd}\((.*?)\) -> ", self.lib, re.S)

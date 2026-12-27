@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **A terminal on an external drive starts by itself when the drive comes a little late.**
+  At login a drive is often there a few seconds after omher. Its terminals were paused and
+  each one had to be resumed by hand. Now omher looks for the drive for a minute and then
+  resumes them in their folders. A drive that comes later still needs Resume, or Enter in
+  the bottom panel.
 - **A paired run no longer loses a cell to its own git calls.** The two arms added and
   removed their worktrees at the same moment, and now and then git refused one: the cell
   crashed, or its worktree stayed behind. These git calls now take turns.

@@ -44,6 +44,7 @@ import { savedPanelKeys } from "../terminal/state";
 import { onThemeFiles } from "./term/theme-files";
 import { termLook, termTheme } from "./term/themes";
 import { pagePalette } from "../theme/pagePalette";
+import { whenDriveBack } from "../terminal/drive";
 import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { fgHasId, fgLine, isFgCli, isUuid, restoreLine } from "./fgResume";
@@ -395,6 +396,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** TERMINALS sessions put back after a restart whose kept history goes into their terminal before their program's
    *  first output (once). */
   const histBack = new Set<string>();
+  /** Rows resumed just now because their drive came back (resumeWithDrive), not by the person. */
+  const byDrive = new Set<string>();
   /** TERMINALS rows whose program kept running across Restart to update (rule 69, kept.ts): their next start attaches
    *  that program instead of starting one (once). */
   const keptBack = new Set<string>();
@@ -2226,6 +2229,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           error: tr("term.driveNotMounted", { folder: r.cwd }),
           ...(progName ? { resumeProgram: progName } : {}),
         });
+        resumeWithDrive(id, r.cwd);
         return;
       }
       fgBack.delete(id);
@@ -2526,7 +2530,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (fresh) void ready().then(() => startTerm(id, tt));
     const ro = new ResizeObserver(refit);
     ro.observe(container);
-    if (!quiet) tt.term.focus();
+    // one that started by itself (resumeWithDrive) leaves the keyboard where the person types
+    const typingElsewhere = byDrive.has(id) && !!document.activeElement && document.activeElement !== document.body;
+    if (!quiet && !typingElsewhere) tt.term.focus();
     return () => {
       ro.disconnect();
       tt.el.removeEventListener(CELLS_EVENT, refit);
@@ -3310,6 +3316,22 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           }),
         ),
       );
+  };
+
+  /** Session `id` was paused because the drive of `folder` is not mounted: one that comes a moment later (at login,
+   *  after omher) resumes it, as the person's Resume does, on the page or off it. Not once the person resumed it, or it
+   *  was paused again since (`termRuns`). */
+  const resumeWithDrive = (id: string, folder: string) => {
+    const turn = termRuns.get(id);
+    void whenDriveBack(getShellHost(), folder, () => !!rec(id)?.paused && termRuns.get(id) === turn, () => {
+      byDrive.add(id);
+      setTimeout(() => byDrive.delete(id), 1_000);
+      void resume(id);
+      // its own view, when it is open, makes the terminal first
+      setTimeout(() => {
+        if (rec(id)?.status === "starting") void loadXterm().then((m) => startOffPage(m, id));
+      });
+    });
   };
 
   /** Make session `id`'s terminal and start its program without showing it: measured in a box off the page, then
