@@ -822,7 +822,6 @@ class RelaunchModeTests(unittest.TestCase):
             self.assertIn(RESTART_TO_UPDATE, line_text(app._info_line(120)))
 
     def test_saved_config_precedence_validation_and_theme_store_preservation(self) -> None:
-        self.assertIn("relaunch_on_update", skin_pack.THEME_STORE_KEYS)
         with tempfile.TemporaryDirectory() as tmp:
             omh_home = Path(tmp) / "omh"
             fresh_home = Path(tmp) / "fresh"

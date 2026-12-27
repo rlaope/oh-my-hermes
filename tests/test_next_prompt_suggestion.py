@@ -229,7 +229,11 @@ class SettingTests(unittest.TestCase):
 
     def test_the_plugin_reads_the_record_the_settings_writer_writes(self) -> None:
         self.assertEqual(next_prompt.THEME_STORE_SCHEMA, skin_pack.THEME_STORE_SCHEMA)
-        self.assertIn(next_prompt.SUGGEST_KEY, skin_pack.THEME_STORE_KEYS)
+        with tempfile.TemporaryDirectory() as home:
+            skin_pack.write_suggest_choice(Path(home), "state")
+            skin_pack.write_wallpaper_choice(Path(home), False)
+            record = json.loads(skin_pack.theme_store_path(Path(home)).read_text(encoding="utf-8"))
+            self.assertEqual(record[next_prompt.SUGGEST_KEY], "state")
         self.assertEqual(set(skin_pack.SUGGEST_CHOICES), {*next_prompt.SUGGEST_MODES, next_prompt.SUGGEST_OFF})
 
     def test_omh_theme_suggest_saves_and_reports(self) -> None:
