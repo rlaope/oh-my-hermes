@@ -942,6 +942,27 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
                 self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
                 self.assertEqual(kanban_lifecycle._refusals(receipt), [])
 
+    def test_a_look_that_passes_keeps_a_refusal_that_came_meanwhile(self) -> None:
+        """Mutation: list the refusals once the pass is written: the later refusal is gone and the card closes."""
+        tid = "t_7777bbbb"
+        wt = self._compiled_task_without_create_hook(tid)
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        path = kanban_lifecycle._receipt_path(self.omh_home, "default", tid, self.hermes_home)
+        write = kanban_lifecycle._atomic_write_json
+
+        def refused_right_after(target: Path, value: object) -> None:
+            write(target, value)
+            if target == path and not (wt / "stray.txt").exists():
+                (wt / "stray.txt").touch()
+                self.assertFalse(verify_kanban_task(**task)["ok"])
+
+        with mock.patch.object(kanban_lifecycle, "_atomic_write_json", refused_right_after):
+            self.assertTrue(verify_kanban_task(**task)["ok"])
+        self.assertEqual(len(kanban_lifecycle._refusals(path)), 1)
+        (wt / "stray.txt").unlink()
+        self.assertTrue(verify_kanban_task(**task)["ok"])
+        self.assertEqual(kanban_lifecycle._refusals(path), [])
+
     def test_a_refused_look_is_still_known_when_the_scratch_folder_is_gone(self) -> None:
         tid = "t_77770000"
         wt = self._compiled_task_without_create_hook(tid)

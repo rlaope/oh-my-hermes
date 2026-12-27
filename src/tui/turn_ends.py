@@ -45,7 +45,8 @@ def turn_ends_path(omh_home: Path) -> Path:
 
 
 def _own_stops(omh_home: Path, stored_id: str) -> list[Path]:
-    return list(turn_ends_path(omh_home).parent.glob(f"stopped-{sha256_text(stored_id)}-*"))
+    folder, prefix = turn_ends_path(omh_home).parent, f"stopped-{sha256_text(stored_id)}-"
+    return [path for path in folder.iterdir() if path.name.startswith(prefix)] if folder.exists() else []
 
 
 def _entries(record: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -63,7 +64,10 @@ def read_turn_end(omh_home: Path, stored_id: str) -> str | None:
     if not stored_id:
         return None
     record, error = read_json_object_result(turn_ends_path(omh_home))
-    if error is not None or _own_stops(omh_home, stored_id):
+    try:
+        if error is not None or _own_stops(omh_home, stored_id):
+            return TURN_STOPPED
+    except OSError:  # a folder that cannot be listed may hold one
         return TURN_STOPPED
     end = next((entry.get("end") for entry in reversed(_entries(record)) if entry["id"] == stored_id), None)
     return end if end in TURN_ENDS else None
@@ -75,11 +79,15 @@ def record_turn_end(omh_home: Path, stored_id: str, end: str, at: float) -> bool
         return False
 
     def change(record: dict[str, Any]) -> dict[str, Any]:
-        kept = [entry for entry in _entries(record) if entry["id"] != stored_id]
-        return {"schema_version": TURN_ENDS_SCHEMA, "sessions": [*kept, {"id": stored_id, "end": end, "at": at}][-MAX_SESSIONS:]}
+        entries = _entries(record)
+        # An end that waited for the lock is older than the stop it finds.
+        new = next((entry for entry in entries if entry["id"] == stored_id and entry.get("end") == TURN_STOPPED
+                    and isinstance(entry.get("at"), (int, float)) and entry["at"] > at), {"id": stored_id, "end": end, "at": at})
+        return {"schema_version": TURN_ENDS_SCHEMA,
+                "sessions": [*(entry for entry in entries if entry["id"] != stored_id), new][-MAX_SESSIONS:]}
 
-    stops = _own_stops(omh_home, stored_id)  # one that comes from here on stands
     try:
+        stops = _own_stops(omh_home, stored_id)  # one that comes from here on stands
         locked_json_update(turn_ends_path(omh_home), change, timeout_seconds=0.0 if end == TURN_STOPPED else 1.0)
         for stop in stops:
             stop.unlink(missing_ok=True)

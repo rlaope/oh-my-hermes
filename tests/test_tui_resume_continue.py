@@ -166,6 +166,22 @@ class LaunchResumeTests(Home):
                 wait_out(app, now)
                 self.assertEqual((sent(client), len(list(self.home.rglob("stopped-*")))), ([], 1))
 
+    def test_a_stop_outlives_an_end_that_waited_for_it(self) -> None:
+        """Mutation: write every end over the stop it finds: a turn that began before the stop starts the session again."""
+        record_turn_end(self.home, STORED, TURN_STOPPED, 2.0)
+        self.assertTrue(record_turn_end(self.home, STORED, TURN_OPEN, 1.0))  # it began first and got the lock second
+        app, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
+        wait_out(app, now)
+        self.assertEqual(sent(client), [])
+        record_turn_end(self.home, STORED, TURN_OPEN, 3.0)  # a new turn
+        self.assertEqual(read_turn_end(self.home, STORED), TURN_OPEN)
+
+    def test_a_folder_that_cannot_be_listed_may_hold_a_stop(self) -> None:
+        """Mutation: take a failed listing for an empty one."""
+        record_turn_end(self.home, STORED, TURN_OPEN, 1.0)
+        with mock.patch.object(Path, "iterdir", side_effect=PermissionError):
+            self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
+
     def test_nothing_left_is_never_resumed(self) -> None:
         for end in (TURN_DONE, TURN_OPEN, None):
             with self.subTest(end=end):

@@ -938,6 +938,7 @@ def verify_kanban_task(
         ws = ws.resolve(strict=True)
     workdir_ref = lifecycle_workdir_ref(ws)
     as_it_is = _as_it_is(ws, contract)
+    refused_before = _refusals(_receipt_path(omh_home, board_name, clean_tid, hermes_home))
     head_before, clean_before, clean_err = _commit_state(ws, as_it_is)
     if not head_before and not as_it_is:
         raise ValueError(f"git_head_unreadable:{clean_tid}; {_COMMIT_FIRST}")
@@ -1071,6 +1072,7 @@ def verify_kanban_task(
         checks=check_results,
         lineage_parents=lineage_parents,
         refusal_reason=refusal,
+        settles=refused_before,
     )
 
 
@@ -1089,6 +1091,7 @@ def _persist_and_return_receipt(
     lineage_parents: dict[str, str],
     refusal_reason: str = "",
     workdir_ref: str = "",
+    settles: Sequence[Path] = (),
 ) -> dict[str, Any]:
     verified_at = _utc_now()
     receipt: dict[str, Any] = {
@@ -1125,7 +1128,7 @@ def _persist_and_return_receipt(
         if _is_too_large(envelope):
             del receipt["workdir_ref"]
     _atomic_write_json(path, envelope)
-    _settle(_refusals(path))
+    _settle(settles)
 
     # Record run head SHA on binding so downstream children and read-only views can bind strictly.
     bpath = _binding_path(omh_home, board, task_id, hermes_home)
