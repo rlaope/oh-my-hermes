@@ -124,7 +124,7 @@ export function Composer({
   running: boolean;
   /** An approval or question card of this bot is waiting above: the placeholder points at it. */
   /** An open card waits on the person; `secure`: one that asks for something that must not be typed here. */
-  asking?: boolean | "secure";
+  asking?: boolean | "secure" | "kept";
   offline: boolean;
   onSend: (text: string) => void | Promise<string | null>;
   /** Only manual, unadorned submissions are eligible for local controls. */
@@ -435,7 +435,7 @@ export function Composer({
       placeCaret.current = null;
     }
     syncMirror();
-  }, [text, tokens, syncMirror]);
+  }, [text, tokens, syncMirror, asking]); // the hint of an open question can take two lines on a phone
 
   useEffect(() => {
     const el = ref.current;
@@ -895,7 +895,7 @@ export function Composer({
                     : reply
                       ? t("cmp.replyThere", { bot: bot.display_name })
                       : asking
-                        ? t(asking === "secure" ? "cmp.askingSecure" : "cmp.asking")
+                        ? t(asking === "secure" ? "cmp.askingSecure" : asking === "kept" ? "cmp.askingKept" : "cmp.asking")
                         : t("cmp.message", { bot: bot.display_name })
               }
               aria-label={t("cmp.message", { bot: bot.display_name })}

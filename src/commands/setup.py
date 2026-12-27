@@ -112,7 +112,7 @@ from ..installer import (
     uninstall_profile_plugin,
     uninstall_skill_pack,
 )
-from ..local_store import atomic_write_text, is_directory_link
+from ..local_store import atomic_write_text, can_write_dir, is_directory_link
 from ..install.installer import DEFAULT_SKILL_PROFILE, LEDGER_COPY_PARTIAL_KEY, PRUNE_SKIP_REASONS, SKILL_PROFILES
 from ..skill_pack import SKILL_PACK_NAMES
 from ..manifest import read_manifest
@@ -668,6 +668,8 @@ def cmd_update(args: argparse.Namespace) -> int:
     try:
         paths = _paths(args)
         switch = _omh_switch(paths)
+        if switch == "new" and any((OmhPaths(paths.omh_home, home).hermes_plugin_dir / "plugin.yaml").is_file() for _, home in _hermes_profile_dirs(paths)):
+            switch = "off"  # a person put OMH into a bot profile only, and their own chat stays plain
         if switch == "on":
             plugin = _refresh_installed_plugin_bundle(args, smoke_cache=plugin_smoke_cache)
             payload["plugin_bundle"] = plugin
@@ -918,6 +920,171 @@ def _profile_theme_home(profile_paths: OmhPaths, profile_dir: Path) -> Path | No
     return None if env_names_store else profile_paths.omh_home
 
 
+def _path_contains_directory_link(path: Path) -> bool:
+    current = path
+    while True:
+        if (current.is_symlink() or is_directory_link(current)) and not _is_system_root_alias(current):
+            return True
+        if current.parent == current:
+            return False
+        current = current.parent
+
+
+def _isolated_profile_store_paths(profile_config: str, primary: OmhPaths, profile_dir: Path) -> list[OmhPaths]:
+    """The isolated OMH store(s) registered by a secondary bot profile, deduplicated by store path."""
+    against = OmhPaths(
+        omh_home=primary.omh_home,
+        hermes_home=profile_dir,
+        managed_skills_dir=primary.managed_skills_dir,
+    )
+    current = managed_current_workflow_pack_dir()
+    seen: set[str] = set()
+    stores: list[OmhPaths] = []
+    for entry in isolated_profile_skill_entries(profile_config, against, current=current):
+        anchored = anchored_external_dir(entry, profile_dir)
+        anchored_path = Path(anchored)
+        if _configured_path_contains_symlink(anchored) or _path_contains_directory_link(anchored_path):
+            raise OmhError(f"Refusing to refresh symlinked or linked isolated OMH store: {anchored}")
+        own_skills_dir = Path(os.path.realpath(anchored))
+        own_store = own_skills_dir.parent
+        if is_directory_link(own_store / "runtime"):
+            raise OmhError(
+                f"Refusing to refresh isolated OMH store with linked runtime directory: {own_store / 'runtime'}"
+            )
+        key = external_dir_key(own_store)
+        if key in seen:
+            continue
+        seen.add(key)
+        # Use primary.hermes_home so install_skill_pack's curator-ledger scan sees edits from
+        # every sibling bot profile sharing this isolated store, not only the first one.
+        stores.append(
+            OmhPaths(
+                omh_home=own_store,
+                hermes_home=primary.hermes_home,
+                managed_skills_dir=own_skills_dir,
+            )
+        )
+    return stores
+
+
+def _refresh_isolated_store(
+    args: argparse.Namespace,
+    own_paths: OmhPaths,
+    *,
+    dry_run: bool,
+    check_writable: bool = False,
+) -> dict[str, object]:
+    """Refresh one secondary profile's own builtin OMH store without letting primary flags override it."""
+    own_manifest = read_manifest(own_paths.manifest_path)
+    source = str((own_manifest or {}).get("source") or "builtin")
+    if source != "builtin":
+        return {
+            "status": "local_source",
+            "omh_home": str(own_paths.omh_home),
+            "skills_dir": str(own_paths.skills_dir),
+            "source": source,
+        }
+    if check_writable:
+        dirs_to_check = [own_paths.omh_home, own_paths.skills_dir]
+        if own_paths.runtime_dir.exists():
+            dirs_to_check.append(own_paths.runtime_dir)
+        for directory in dirs_to_check:
+            if not can_write_dir(directory, probe_name=".omh-update-write-test"):
+                raise PermissionError(f"isolated OMH store directory is not writable: {directory}")
+    installed_profile = str((own_manifest or {}).get("skill_profile") or "")
+    skill_profile = installed_profile if installed_profile in SKILL_PROFILES else DEFAULT_SKILL_PROFILE
+    recorded_packs = (own_manifest or {}).get("skill_packs", [])
+    skill_packs = (
+        tuple(item for item in recorded_packs if isinstance(item, str) and item in SKILL_PACK_NAMES)
+        if skill_profile != "full" and isinstance(recorded_packs, list)
+        else ()
+    )
+    previous_release = _previous_release_update_state(own_paths)
+    previous_manifest_sha256 = _previous_manifest_sha256(own_paths)
+    result = install_skill_pack(
+        own_paths,
+        source="builtin",
+        force=bool(getattr(args, "force", False)),
+        dry_run=dry_run,
+        profile=skill_profile,
+        packs=skill_packs,
+    )
+    if not dry_run:
+        try:
+            release = _requested_release(args) if hasattr(args, "channel") else package_url_for("preview")
+        except ValueError:
+            release = ReleaseSelection("", __version__, "", "", "builtin")
+        source_ref = _release_source_ref(args, release)
+        result.update(
+            {
+                "operation": "update",
+                "release_channel": release.channel,
+                "release_version": release.version,
+                "release_package_url": release.package_url,
+                "release_artifact_kind": release.artifact_kind,
+                "release_artifact_note": release_artifact_note(release),
+                "release_source_ref": source_ref,
+                "managed_skills": _managed_skills_status(result, dry_run=False),
+                "command_package": _command_package_status_for_install(
+                    operation="update",
+                    source="builtin",
+                    dry_run=False,
+                    command_package_updated=bool(getattr(args, "command_package_updated", False)),
+                    would_update_to=str(getattr(args, "command_package_would_update", "") or ""),
+                ),
+                "workflow_content": _workflow_content_status(own_paths, previous_manifest_sha256, dry_run=False),
+            }
+        )
+        result["release_update"] = _release_update_status(
+            release_channel=release.channel,
+            release_version=release.version,
+            release_package_url=release.package_url,
+            source_ref=source_ref,
+            explicit_metadata=_explicit_release_metadata_supplied(args),
+            previous=previous_release,
+            command_package=result["command_package"],
+            dry_run=False,
+        )
+        state_patch: dict[str, object] = {
+            "package": "oh-my-hermes",
+            "version": __version__,
+            "manifest_path": str(own_paths.manifest_path),
+            "manifest_sha256": sha256_file(own_paths.manifest_path),
+            "source": "builtin",
+            "release_channel": release.channel,
+            "release_version": release.version,
+            "release_package_url": release.package_url,
+            "release_source_ref": source_ref,
+            "release_update": result["release_update"],
+            "installed_skills": len(result.get("skills", [])),
+            "skills_dir": str(own_paths.skills_dir),
+            "last_update": _install_operation_log(result, source="builtin"),
+        }
+        release_source_commit = _release_source_commit_for_state(own_paths, release)
+        if release_source_commit:
+            state_patch["release_source_commit"] = release_source_commit
+        state = update_state(own_paths, state_patch)
+        if "state_write_error" in state:
+            raise OSError(
+                f"could not update isolated store runtime state at {own_paths.runtime_state_path}: "
+                f"{state['state_write_error']}"
+            )
+    return {
+        "status": "would_refresh" if dry_run else "refreshed",
+        "omh_home": str(own_paths.omh_home),
+        "skills_dir": str(own_paths.skills_dir),
+        "skills": len(result.get("skills", [])),
+    }
+
+
+def _apply_own_store_results(entry: dict[str, object], store_results: list[dict[str, object]]) -> None:
+    if not store_results:
+        return
+    entry["own_store_skills"] = store_results
+    if any(row.get("status") == "local_source" for row in store_results) and entry.get("status") != "host_managed":
+        entry["status"] = "own_store_local"
+
+
 def _sync_hermes_profiles(
     args: argparse.Namespace,
     *,
@@ -934,15 +1101,26 @@ def _sync_hermes_profiles(
     profile_dirs = _hermes_profile_dirs(primary)
     if not profile_dirs:
         return []
+    refresh_own_stores = not bool(getattr(args, "from_skills_dir", None) or getattr(args, "source", None))
     cache = {} if smoke_cache is None else smoke_cache
     if len(profile_dirs) == 1:
         name, profile_dir = profile_dirs[0]
-        return [_sync_hermes_profile(args, primary, name, profile_dir, smoke_cache=cache)]
+        return [
+            _sync_hermes_profile(
+                args,
+                primary,
+                name,
+                profile_dir,
+                refresh_own_stores=refresh_own_stores,
+                smoke_cache=cache,
+            )
+        ]
 
     # Phase 1 (main thread, deterministic sorted order): check each profile's
-    # switch & preflight registration so shared-store reads stay ordered.
+    # switch & preflight registration and any isolated store before plugin copies.
     results: list[dict[str, object] | None] = [None] * len(profile_dirs)
-    staged: list[tuple[int, str, argparse.Namespace, OmhPaths, bool, dict[str, Any], dict[str, object]]] = []
+    staged: list[tuple[int, str, argparse.Namespace, OmhPaths, bool, dict[str, Any], list[OmhPaths], dict[str, object]]] = []
+    preflighted_stores: dict[str, Exception | None] = {}
     for idx, (name, profile_dir) in enumerate(profile_dirs):
         try:
             clone = _profile_clone(args, primary, profile_dir)
@@ -963,10 +1141,26 @@ def _sync_hermes_profiles(
                 "bind_omh_home": not _profile_env_names_omh_home(profile_dir),
                 "theme_home": _profile_theme_home(profile_paths, profile_dir),
             }
+            own_stores = (
+                _isolated_profile_store_paths(read_config(profile_paths.hermes_config_path), primary, profile_dir)
+                if refresh_own_stores
+                else []
+            )
             if not bool(args.dry_run):
                 _apply_result(argparse.Namespace(**{**vars(clone), "dry_run": True}), **how)
-            staged.append((idx, name, clone, profile_paths, bundle_was_there, how, entry))
-        except (OSError, UnicodeError, ValueError, PluginPackError, OmhError) as exc:
+                for own_paths in own_stores:
+                    store_key = external_dir_key(own_paths.omh_home)
+                    if store_key not in preflighted_stores:
+                        try:
+                            _refresh_isolated_store(args, own_paths, dry_run=True, check_writable=True)
+                            preflighted_stores[store_key] = None
+                        except (OSError, UnicodeError, ValueError, RecursionError, PluginPackError, OmhError) as store_exc:
+                            preflighted_stores[store_key] = store_exc
+                    cached_exc = preflighted_stores[store_key]
+                    if cached_exc is not None:
+                        raise cached_exc
+            staged.append((idx, name, clone, profile_paths, bundle_was_there, how, own_stores, entry))
+        except (OSError, UnicodeError, ValueError, RecursionError, PluginPackError, OmhError) as exc:
             results[idx] = {
                 "profile": name,
                 "status": "failed",
@@ -988,10 +1182,10 @@ def _sync_hermes_profiles(
     dry_run = bool(args.dry_run)
 
     def _install_one(
-        item: tuple[int, str, argparse.Namespace, OmhPaths, bool, dict[str, Any], dict[str, object]],
+        item: tuple[int, str, argparse.Namespace, OmhPaths, bool, dict[str, Any], list[OmhPaths], dict[str, object]],
         use_cache: dict[tuple[object, ...], dict[str, object]],
     ) -> tuple[dict[str, object] | None, Exception | None]:
-        _idx, _name, _clone, profile_paths, _bundle_was_there, _how, _entry = item
+        _idx, _name, _clone, profile_paths, _bundle_was_there, _how, _own_stores, _entry = item
         try:
             return (
                 install_plugin_bundle(profile_paths, force=force, dry_run=dry_run, smoke_cache=use_cache),
@@ -1031,9 +1225,10 @@ def _sync_hermes_profiles(
                 plugin_outcomes[idx] = future.result()
         cache.update(shared_cache)
 
-    # Phase 3 (main thread, deterministic sorted order): apply config updates
-    # and shared `state.json` / `theme.json` records with zero concurrent writes.
-    for idx, _name, clone, profile_paths, bundle_was_there, how, entry in staged:
+    # Phase 3 (main thread, deterministic sorted order): apply config updates,
+    # refresh isolated stores once per store, and write shared records without races.
+    refreshed_stores: dict[str, tuple[dict[str, object] | None, Exception | None]] = {}
+    for idx, _name, clone, profile_paths, bundle_was_there, how, own_stores, entry in staged:
         plugin, plugin_exc = plugin_outcomes[idx]
         try:
             if plugin_exc is not None:
@@ -1053,7 +1248,27 @@ def _sync_hermes_profiles(
             reclaimed = applied["plugin_omh_home"]["reclaimed"]  # type: ignore[index]
             if reclaimed:
                 entry["omh_home_reclaimed"] = reclaimed
-        except (OSError, UnicodeError, ValueError, PluginPackError, OmhError) as exc:
+            store_results: list[dict[str, object]] = []
+            for own_paths in own_stores:
+                store_key = external_dir_key(own_paths.omh_home)
+                if store_key not in refreshed_stores:
+                    try:
+                        refreshed_stores[store_key] = (
+                            _refresh_isolated_store(args, own_paths, dry_run=dry_run),
+                            None,
+                        )
+                    except (OSError, UnicodeError, ValueError, RecursionError, PluginPackError, OmhError) as store_exc:
+                        refreshed_stores[store_key] = (None, store_exc)
+                store_row, store_exc = refreshed_stores[store_key]
+                if store_exc is not None:
+                    raise store_exc
+                assert store_row is not None
+                row_copy = dict(store_row)
+                if row_copy.get("status") == "local_source":
+                    row_copy["hermes_home"] = str(profile_paths.hermes_home)
+                store_results.append(row_copy)
+            _apply_own_store_results(entry, store_results)
+        except (OSError, UnicodeError, ValueError, RecursionError, PluginPackError, OmhError) as exc:
             entry["status"] = "failed"
             entry["error"] = f"{type(exc).__name__}: {_bounded_command_error(str(exc))}"
             if not bundle_was_there and not dry_run and profile_paths.hermes_plugin_dir.is_dir():
@@ -1140,6 +1355,7 @@ def _sync_hermes_profile(
     profile_dir: Path,
     *,
     asked: bool = False,
+    refresh_own_stores: bool | None = None,
     smoke_cache: dict[tuple[object, ...], dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """One bot profile's pass of `_sync_hermes_profiles`, and all of `omh apply --profile <name>`.
@@ -1183,10 +1399,22 @@ def _sync_hermes_profile(
             "bind_omh_home": not _profile_env_names_omh_home(profile_dir),
             "theme_home": _profile_theme_home(profile_paths, profile_dir),
         }
+        should_refresh_own = (
+            (not asked and not bool(getattr(args, "from_skills_dir", None) or getattr(args, "source", None)))
+            if refresh_own_stores is None
+            else refresh_own_stores
+        )
+        own_stores = (
+            _isolated_profile_store_paths(read_config(profile_paths.hermes_config_path), primary, profile_dir)
+            if should_refresh_own
+            else []
+        )
         if not bool(args.dry_run):
-            # Preflight: the same registration as a dry run raises what the
-            # real one would, before anything is written.
+            # Preflight: the same registration (and any isolated store refresh) as
+            # a dry run raises what the real one would, before anything is written.
             _apply_result(argparse.Namespace(**{**vars(clone), "dry_run": True}), **how)
+            for own_paths in own_stores:
+                _refresh_isolated_store(args, own_paths, dry_run=True, check_writable=True)
         plugin = install_plugin_bundle(
             profile_paths,
             force=bool(getattr(args, "force", False)),
@@ -1209,9 +1437,16 @@ def _sync_hermes_profile(
         reclaimed = applied["plugin_omh_home"]["reclaimed"]  # type: ignore[index]
         if reclaimed:
             entry["omh_home_reclaimed"] = reclaimed
+        store_results: list[dict[str, object]] = []
+        for own_paths in own_stores:
+            row_copy = _refresh_isolated_store(args, own_paths, dry_run=bool(args.dry_run))
+            if row_copy.get("status") == "local_source":
+                row_copy["hermes_home"] = str(profile_dir)
+            store_results.append(row_copy)
+        _apply_own_store_results(entry, store_results)
     # A refusal is one profile's row, never the end of the update: the
     # primary home and every other profile still get their refresh.
-    except (OSError, UnicodeError, ValueError, PluginPackError, OmhError) as exc:
+    except (OSError, UnicodeError, ValueError, RecursionError, PluginPackError, OmhError) as exc:
         entry["status"] = "failed"
         entry["error"] = f"{type(exc).__name__}: {_bounded_command_error(str(exc))}"
         # A bundle this pass installed into a profile that then could not be
@@ -1360,6 +1595,7 @@ _PROFILE_STATUS_LABELS = {
     "bootstrapped": "set up",
     "refreshed": "refreshed",
     "host_managed": "refreshed; plugin managed by Hermes (`hermes plugins update omh`)",
+    "own_store_local": "plugin refreshed; skills stay on local source",
     "failed": "failed",
     "cleared": "cleared",
     "partially_cleared": "cleared, some config keys kept",
@@ -1369,13 +1605,50 @@ _PROFILE_STATUS_LABELS = {
 }
 
 
+def _has_local_own_store(entry: dict[str, object]) -> bool:
+    stores = entry.get("own_store_skills")
+    return isinstance(stores, list) and any(
+        isinstance(row, dict) and row.get("status") == "local_source" for row in stores
+    )
+
+
+def _profile_status_label(entry: dict[str, object]) -> str:
+    status = str(entry.get("status"))
+    if status == "host_managed" and _has_local_own_store(entry):
+        return "skills stay on local source; plugin managed by Hermes (`hermes plugins update omh`)"
+    return _PROFILE_STATUS_LABELS.get(status, status)
+
+
 def _print_hermes_profiles_line(results: list[dict[str, object]], *, language: str) -> None:
+    active = [entry for entry in results if entry.get("status") not in ("off", "unreadable")]
     summary = ", ".join(
-        f"{entry.get('profile')} ({_PROFILE_STATUS_LABELS.get(str(entry.get('status')), str(entry.get('status')))})"
-        for entry in results if entry.get("status") not in ("off", "unreadable")
+        f"{entry.get('profile')} ({_profile_status_label(entry)})"
+        for entry in active
     )
     if summary:
-        print(f"  {tr(language, 'hermes_profiles_synced', summary=summary)}")
+        all_skills_current = all(
+            entry.get("status") not in ("failed", "own_store_local", "isolated_kept")
+            and not _has_local_own_store(entry)
+            for entry in active
+        )
+        key = "hermes_profiles_synced" if all_skills_current else "hermes_profiles_partial"
+        print(f"  {tr(language, key, summary=summary)}")
+        for entry in active:
+            if entry.get("status") != "own_store_local" and not _has_local_own_store(entry):
+                continue
+            stores = entry.get("own_store_skills")
+            for store in stores if isinstance(stores, list) else ():
+                if not isinstance(store, dict) or store.get("status") != "local_source":
+                    continue
+                omh_home_q = shlex.quote(str(store.get("omh_home") or ""))
+                profile_home_q = shlex.quote(str(store.get("hermes_home") or "<profile>"))
+                source_q = shlex.quote(str(store.get("source") or ""))
+                print(
+                    f"  note: {entry.get('profile')}: skills in {store.get('skills_dir')} came from local source "
+                    f"{store.get('source')}; update them with "
+                    f"`omh --omh-home {omh_home_q} --hermes-home {profile_home_q} "
+                    f"update --from-skills-dir {source_q}`."
+                )
     for status in ("off", "unreadable"):
         names = ", ".join(str(entry.get("profile")) for entry in results if entry.get("status") == status)
         if names:

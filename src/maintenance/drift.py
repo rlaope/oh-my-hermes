@@ -1047,7 +1047,8 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # A declined start after a slash command or a bare skill name is answered directly.
             # Page, UI and video phrases with extra words around them stay off visual-qa, frontend and show-reel.
             # Bare triggers of the two skills ask, and polite forms with more words stay off them (+17).
-            expected=1749,
+            # A look and a terminal in one message are not yet a wish for omher's terminals.
+            expected=1766,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),
@@ -1699,7 +1700,8 @@ def count_metrics() -> tuple[CountMetric, ...]:
             # Bare page, UI and video requests reach visual-qa, frontend and show-reel, and nine neighbours keep
             # their owners.
             # Six polite whole requests keep their skill (+6).
-            expected=1603,
+            # A calm terminal "while I do the project" is a theme, and images with a terminal in them stay images.
+            expected=1606,
             # The one reviewed test pin. Every other test compares its payload
             # against build_routing_precision_demo() rather than a literal.
             sites=("tests/test_routing_precision.py",),

@@ -19,6 +19,9 @@ import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { isRemote } from "../peers/peerKey";
 import { forBots, parseResume, RESUME_KEY, type ResumeSnap } from "../app/resume";
 import { getDraft, roomDraftKey, setDraft, takeRoomDraft } from "../app/drafts";
+import { answerOf, pickOf } from "../chat/cards/answers";
+import { asksSecret } from "../chat/cards/asksSecret";
+import { plainChoice } from "../chat/cards/choices";
 import { modeIsKnown, modeKnown, phonePage, remoteOnly, serverMode } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
@@ -389,6 +392,23 @@ export type ClarifyItem = {
   /** An interview's answers so far, the same in the chat card and the Needs-you panel: each question's pick, and the
    *  questions the panel's steps closed (folded to "question → answer"). */
   draft?: ClarifyDraft;
+  /** The one question's id, when the bridge keeps its answer. */
+  qid?: string;
+  /** The bridge keeps the picks (`clarify.save`): the bot also gets them when time runs out, or only on Submit. */
+  saves?: "timeout" | "submit";
+  /** When Hermes stops waiting (ms since epoch); absent when the bridge does not know, or there is no limit. */
+  until?: number;
+  /** Per question (draft key): the pick the bridge has, and its revision. The bridge's is the one that counts. */
+  kept?: Record<string, { answer: string | null; rev: number }>;
+  /** Per question with a change made here that is still to be saved: the revision the person saw when they began it. A
+   *  newer answer of another page then always wins. */
+  from?: Record<string, number>;
+  /** Questions whose pick on this page did not reach the bridge. It is not sent again by itself. */
+  unsaved?: string[];
+  /** Time ran out: the picks the bot got, by question id. Absent when that is not known. */
+  got?: Record<string, string>;
+  /** Time had run out, and the person sent their answers as a message. */
+  late?: boolean;
 };
 /** Rule 121: Hermes asks for a login, a code, a key or a password. What the person types is never here: it goes from
  *  the card's input to the bridge (`respondSecure`). */
@@ -422,6 +442,8 @@ export interface ClarifyPick {
 export interface ClarifyDraft {
   picks: Record<string, ClarifyPick>;
   done: string[];
+  /** The question whose text field the person is in: what stands there is not an answer yet, and is not saved. */
+  typing?: string;
 }
 export type RoutineItem = {
   kind: "routine";
@@ -1540,10 +1562,10 @@ function touchChat(state: AppState, bot: string, fn: (c: Chat) => Chat): AppStat
   return { ...state, chats: { ...state.chats, [bot]: fn(chat) } };
 }
 
-/** The selected bot's chat the person has open: its open thread's (`fold:<bot>:<thread>`), else its main chat. Home and
- *  Rooms keep the bot selected but show no chat of it. */
+/** The selected bot's chat the person has open on screen: its open thread's (`fold:<bot>:<thread>`), else its main chat;
+ *  null when another view (Home, Rooms, Settings, Tasks, Sessions, etc.) or the Kanban board covers it. */
 function openChatKey(state: AppState): string | null {
-  if (state.ui.kanbanBoard || state.ui.view === "home" || state.ui.view === "rooms") return null;
+  if (state.ui.view !== "chat" || state.ui.kanbanBoard) return null;
   const bot = state.selectedBot;
   return bot && state.ui.thread ? threadKey(bot, state.ui.thread) : bot;
 }
@@ -2055,6 +2077,9 @@ export type Action =
   | { type: "secure.sending"; bot: string; request_id: string; on: boolean }
   | { type: "secure.settled"; bot: string; request_id: string; outcome: NonNullable<SecureItem["outcome"]> }
   | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers }
+  | { type: "clarify.late"; bot: string; request_id: string }
+  | { type: "clarify.kept"; bot: string; request_id: string; key: string; answer: string | null; rev: number; mine?: { sent: string | null; saved: boolean } }
+  | { type: "clarify.unsaved"; bot: string; request_id: string; key: string }
   | { type: "clarify.sending"; bot: string; request_id: string; on: boolean }
   | { type: "clarify.draft"; bot: string; request_id: string; draft: ClarifyDraft }
   | { type: "elsewhere"; bot: string; sessions: Away[] }
@@ -2224,6 +2249,49 @@ function reasked(c: Chat, kind: "approval" | "clarify", requestId: string): Chat
   if (!owner?.connLost) return c;
   const note = `clarify-note-${requestId}`;
   return withItems(c, c.items.filter((i) => i !== old && !(kind === "clarify" && i.kind === "assistant" && i.id === note)));
+}
+
+/** Every question of an ask with the key its pick has in the draft ("q" for a single one) and its id at the bridge. */
+const askQuestions = (it: Pick<ClarifyItem, "question" | "choices" | "multi" | "questions" | "qid">) =>
+  (it.questions ?? [{ qid: "q", question: it.question, choices: it.choices, multi_select: it.multi }]).map((q) => {
+    const choices = q.choices?.filter((c) => c.trim()) ?? [];
+    return { key: q.qid, id: it.questions ? q.qid : it.qid, question: q.question, choices, multi: !!q.multi_select && choices.length > 0 };
+  });
+
+type AskQ = ReturnType<typeof askQuestions>[number];
+const answerIn = (d: ClarifyDraft | undefined, q: AskQ) => answerOf(d?.picks[q.key] ?? { chosen: [], other: "" }, q.multi);
+
+/** What was typed stays in its field when another page's answer counts; a pick gives way to it. */
+const typedIn = (d: ClarifyDraft | undefined, key: string) => (d?.picks[key]?.other ?? "") !== "";
+
+/** The bridge's picks (an ask shown again) laid over this page's. The bridge's count, also one taken back. This page's
+ *  stays only where the person changed it here, it has not reached the bridge, and nobody changed it elsewhere since. */
+function keptPicks(ev: Extract<BridgeEvent, { event: "clarify.request" }>, was: ClarifyItem | undefined): Pick<ClarifyItem, "draft" | "kept" | "unsaved" | "from"> {
+  const qs = (ev.questions?.length ?? 0) > 1 ? ev.questions : undefined;
+  const mine = was?.draft;
+  const picks = { ...mine?.picks };
+  const kept: NonNullable<ClarifyItem["kept"]> = {};
+  const unsaved: string[] = [];
+  const from: NonNullable<ClarifyItem["from"]> = {};
+  for (const q of askQuestions({ question: ev.question, choices: ev.choices, multi: ev.multi_select, questions: qs, qid: ev.qid })) {
+    if (q.id === undefined) continue;
+    const answer = ev.answers?.[q.id] ?? null;
+    const before = was?.kept?.[q.key]?.answer ?? null;
+    kept[q.key] = { answer, rev: ev.revs?.[q.id] ?? 0 };
+    const here = answerIn(mine, q);
+    if (asksSecret(q.question) || (here === answer && mine?.typing !== q.key)) continue;
+    // a lower count: the bridge started again or forgot its picks, and nobody took this one back
+    const known = was?.kept?.[q.key]?.rev ?? 0;
+    const same = kept[q.key].rev === known && answer === before;
+    const began = was?.from?.[q.key];
+    // counts start again with the bridge, so an older one could match by chance: -1 never does
+    if (began !== undefined && (same || mine?.typing === q.key)) from[q.key] = same ? began : -1;
+    else if (here !== null && kept[q.key].rev < known) unsaved.push(q.key);
+    else if (here !== before && (answer === before || typedIn(mine, q.key))) unsaved.push(q.key);
+    else picks[q.key] = pickOf(answer, q.choices, q.multi);
+  }
+  const draft = Object.keys(picks).length ? { ...mine, picks, done: mine?.done ?? Object.keys(picks) } : mine;
+  return { ...(draft ? { draft } : {}), kept, unsaved, from };
 }
 
 /** Hermes compares delivered interim text without regard to whitespace. */
@@ -2632,7 +2700,11 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "clarify.request":
       return touchChat(state, bot, (c0) => {
         const c = reasked(c0, "clarify", ev.request_id);
-        if (c.items.some((i) => i.kind === "clarify" && i.request_id === ev.request_id)) return c;
+        const kept = c0.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ev.request_id);
+        const saves = { ...(ev.qid ? { qid: ev.qid } : {}), ...(ev.saves ? { saves: ev.saves, ...keptPicks(ev, kept) } : kept?.draft ? { draft: kept.draft } : {}),
+          ...(ev.left_s === undefined ? {} : { until: now + ev.left_s * 1000 }) };
+        if (c.items.some((i) => i.kind === "clarify" && i.request_id === ev.request_id))
+          return kept && ev.saves && kept.answer === undefined ? withItems(c, c.items.map((i) => (i === kept ? { ...i, ...saves } : i))) : c;
         // The words written right before the question are its context. Hermes asks through a tool call, and the
         // commentary beside a tool call is dropped (`cut`, see tool.start), so the card used to arrive alone with
         // the explanation the person was supposed to read gone. Keep that commentary as a row above the card.
@@ -2652,6 +2724,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           ...(qs.length > 1 ? { questions: qs } : {}),
           ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
           ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
+          ...saves,
         };
         const noted: MessageItem = { kind: "assistant", id: `clarify-note-${ev.request_id}`, ts: now / 1000, text: note };
         const withNote = note ? withItems(asked, [...asked.items, noted]) : asked;
@@ -2672,13 +2745,24 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         return withItems(patchTurn(c, (t) => ({ ...t, ...waitingStatus("secure") })), items);
       });
     }
+    case "clarify.saved": {
+      const it = state.chats[bot]?.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ev.request_id);
+      const q = it && askQuestions(it).find((x) => x.id === ev.question_id);
+      return q ? reduce(state, { type: "clarify.kept", bot, request_id: ev.request_id, key: q.key, answer: ev.answer, rev: ev.rev }) : state;
+    }
     case "prompt.expired":
+      if (ev.answers) {
+        const went = Object.values(ev.answers);
+        const answer = went.length > 1 ? givenOfTotal(ev.answers) : (went[0] ?? "");
+        return reduce(state, { type: "clarify.resolved", bot, request_id: ev.request_id, answer, ...(went.length > 1 ? { answers: ev.answers } : {}) });
+      }
       return touchChat(state, bot, (c) =>
         doneWaiting(withItems(
           c,
           c.items.map((i) => {
             if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved) return { ...i, expired: ev.reason };
-            if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined) return { ...i, expired: ev.reason };
+            if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined)
+              return { ...i, expired: ev.reason, ...(ev.got ? { got: ev.got } : {}) };
             if (i.kind === "secure" && i.request_id === ev.request_id && !i.outcome) return { ...i, expired: ev.reason };
             return i;
           }),
@@ -2782,6 +2866,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "elsewhere.update":
     case "bots.update":
     case "accounts.update":
+    case "chat.resync":
       return state; // the store refetches; nothing to change here
     case "routine.added": {
       const id = `routine-added-${ev.routine_id}`;
@@ -2874,15 +2959,22 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
 /** Bridge events that reset the stall clock here. Text and thinking chunks do it in their own update. */
 const LIVE_EVENTS = new Set<string>([
   "turn.start", "status", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill",
-  "progress", "message", "approval.request", "clarify.request", "secure.request", "prompt.expired", "plan", "command.output", "steer.leftover",
+  "progress", "message", "approval.request", "clarify.request", "clarify.saved", "secure.request", "prompt.expired", "plan", "command.output", "steer.leftover",
 ]);
 
-/** The chat on screen has seen its last end: no done mark on its row (opening a chat clears its mark). */
+/** The chat on screen has seen its last end and unread count: no done mark or unread badge on its row. */
 function seeOpen(state: AppState): AppState {
-  const key = state.ui.view === "chat" ? openChatKey(state) : sessionChatShown(state);
-  const c = key ? state.chats[key] : undefined;
-  if (!key || !c?.lastDone || c.lastDone.seen) return state;
-  return { ...state, chats: { ...state.chats, [key]: { ...c, lastDone: { ...c.lastDone, seen: true } } } };
+  const key = openChatKey(state) ?? sessionChatShown(state);
+  if (!key) return state;
+  const c = state.chats[key];
+  const clearDone = !!(c?.lastDone && !c.lastDone.seen);
+  const clearUnread = !!state.unread[key];
+  if (!clearDone && !clearUnread) return state;
+  return {
+    ...state,
+    ...(clearDone && c ? { chats: { ...state.chats, [key]: { ...c, lastDone: { ...c.lastDone!, seen: true } } } } : {}),
+    ...(clearUnread ? { unread: { ...state.unread, [key]: 0 } } : {}),
+  };
 }
 
 export function reduce(state: AppState, a: Action): AppState {
@@ -2971,9 +3063,13 @@ function reduceAction(state: AppState, a: Action): AppState {
       return state.ui.kanbanBoard === a.show ? state : { ...state, ui: { ...state.ui, kanbanBoard: a.show } };
     case "select": {
       const kanbanBoard = state.ui.kanbanBoard && !!(a.keepView || a.restoring);
+      const view = a.keepView ? state.ui.view : "chat";
+      const shown = view === "chat" && !kanbanBoard;
       return {
-        ...state, selectedBot: a.bot, unread: kanbanBoard ? state.unread : { ...state.unread, [a.bot]: 0 },
-        ui: { ...state.ui, view: a.keepView ? state.ui.view : "chat", thread: null, kanbanBoard },
+        ...state,
+        selectedBot: a.bot,
+        unread: shown ? { ...state.unread, [a.bot]: 0 } : state.unread,
+        ui: { ...state.ui, view, thread: null, kanbanBoard },
       };
     }
     case "her.session":
@@ -3075,7 +3171,7 @@ function reduceAction(state: AppState, a: Action): AppState {
       };
     }
     case "watch.missed":
-      return a.count > 0 && a.bot !== state.selectedBot
+      return a.count > 0 && a.bot !== openChatKey(state)
         ? { ...state, unread: { ...state.unread, [a.bot]: (state.unread[a.bot] ?? 0) + a.count } }
         : state;
     case "chat.opened":
@@ -3227,9 +3323,53 @@ function reduceAction(state: AppState, a: Action): AppState {
       return touchChat(state, a.bot, (c) =>
         withItems(
           c,
-          c.items.map((i) => (i.kind === "clarify" && i.request_id === a.request_id && i.answer === undefined ? { ...i, draft: a.draft } : i)),
+          c.items.map((i) => {
+            if (i.kind !== "clarify" || i.request_id !== a.request_id || i.answer !== undefined) return i;
+            const from = { ...i.from };
+            for (const { key, ...q } of askQuestions(i)) {
+              const began = answerIn(a.draft, { key, ...q }) !== answerIn(i.draft, { key, ...q }) || (a.draft.typing === key && i.draft?.typing !== key);
+              if (began) from[key] ??= i.kept?.[key]?.rev ?? 0;
+            }
+            return { ...i, draft: a.draft, from };
+          }),
         ),
       );
+    case "clarify.kept":
+      return touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => {
+        if (i.kind !== "clarify" || i.request_id !== a.request_id) return i;
+        const q = askQuestions(i).find((x) => x.key === a.key);
+        const was = i.kept?.[a.key];
+        if (!q || (!a.mine && a.rev < (was?.rev ?? 0))) return i;
+        const now = was && a.rev < was.rev ? was : { answer: a.answer, rev: a.rev }; // another page was faster than this reply
+        const here = answerIn(i.draft, q);
+        const typing = i.draft?.typing === a.key;
+        const { [a.key]: began, ...from } = i.from ?? {};
+        // still to be saved: a change made here that this news is not about
+        const waits = a.mine ? typing || here !== a.mine.sent : began !== undefined;
+        const lost = !waits && here !== now.answer && typedIn(i.draft, a.key) && (a.mine ? !a.mine.saved : !!i.unsaved?.includes(a.key));
+        const others = i.unsaved?.filter((k) => k !== a.key) ?? [];
+        return {
+          ...i,
+          kept: { ...i.kept, [a.key]: now },
+          from: waits ? { ...from, [a.key]: a.mine?.saved ? a.rev : (began ?? now.rev) } : from,
+          unsaved: lost ? [...others, a.key] : others,
+          ...(waits || lost || here === now.answer ? {} : { draft: { ...i.draft, done: i.draft?.done ?? [], picks: { ...i.draft?.picks, [a.key]: pickOf(now.answer, q.choices, q.multi) } } }),
+        };
+      })));
+    case "clarify.unsaved":
+      return touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => {
+        if (i.kind !== "clarify" || i.request_id !== a.request_id || i.answer !== undefined) return i;
+        const { [a.key]: _, ...from } = i.from ?? {};
+        return {
+          ...i,
+          from,
+          draft: i.draft && { ...i.draft, typing: i.draft.typing === a.key ? undefined : i.draft.typing },
+          unsaved: i.unsaved?.includes(a.key) ? i.unsaved : [...(i.unsaved ?? []), a.key],
+        };
+      })));
+    case "clarify.late":
+      return touchChat(state, a.bot, (c) =>
+        withItems(c, c.items.map((i) => (i.kind === "clarify" && i.request_id === a.request_id ? { ...i, late: true } : i))));
     case "clarify.sending":
       if (!state.chats[a.bot]) return state;
       return touchChat(state, a.bot, (c) =>
@@ -3685,12 +3825,35 @@ export function queueReady(state: AppState, bot: string): string | null {
 
 /** The drafts to save before a reload or quit, with every chat's held messages (and unknown steers) put back in
  *  its box in queue order, above what was typed there: nothing typed is lost (files are not kept, only the text). */
-export function heldDrafts(state: AppState, drafts: Record<string, string>): Record<string, string> {
+export function heldDrafts(
+  state: AppState,
+  drafts: Record<string, string>,
+  pending: Record<string, readonly SavedHeldItem[]> = {},
+): Record<string, string> {
   const out = { ...drafts };
-  for (const [key, c] of Object.entries(state.chats)) {
-    const byId = new Map(c.items.flatMap((i) => (i.kind === "user" ? [[i.id, i] as const] : [])));
-    const waiting = [...new Set([...(c.queue ?? []), ...c.items.filter((i) => i.kind === "user" && (i.steerUnknown || i.steerPending || i.error)).map((i) => i.id)])];
-    const texts = waiting.map((id) => byId.get(id)?.text?.trim() ?? "").filter(Boolean);
+  const keys = new Set([...Object.keys(pending), ...Object.keys(state.chats)]);
+  for (const key of keys) {
+    // Non-file items still waiting in pendingRestoredQueues were stripped from drafts at boot
+    // by stripSavedHeldFromDrafts and have not yet moved into state.chats[key].queue.
+    // File-bearing items stay in drafts directly and must not be prepended again.
+    const pendingTexts = (pending[key] ?? [])
+      .filter((item) => !item.files?.length)
+      .map((item) => item.text.trim())
+      .filter(Boolean);
+    const c = state.chats[key];
+    const liveTexts = c
+      ? (() => {
+          const byId = new Map(c.items.flatMap((i) => (i.kind === "user" ? [[i.id, i] as const] : [])));
+          const waiting = [
+            ...new Set([
+              ...(c.queue ?? []),
+              ...c.items.filter((i) => i.kind === "user" && (i.steerUnknown || i.steerPending || i.error)).map((i) => i.id),
+            ]),
+          ];
+          return waiting.map((id) => byId.get(id)?.text?.trim() ?? "").filter(Boolean);
+        })()
+      : [];
+    const texts = [...pendingTexts, ...liveTexts];
     if (!texts.length) continue;
     const typed = out[key]?.trim();
     out[key] = [...texts, ...(typed ? [typed] : [])].join("\n");
@@ -3964,6 +4127,35 @@ export function selectAsks(state: AppState): Ask[] {
   return out;
 }
 
+/** What the message box of a chat says while an ask is open: "kept" is a question the bridge keeps the picks of. Hermes
+ *  reads a message typed meanwhile only after such a question, never as its answer. */
+export function askingIn(state: AppState, key: string): boolean | "secure" | "kept" {
+  const open = selectAsks(state).filter((a) => a.bot === key).map((a) => a.item);
+  if (open.some((i) => i.kind === "secure")) return "secure";
+  return open.some((i) => i.kind === "clarify" && i.saves) ? "kept" : open.length > 0;
+}
+
+const givenOfTotal = (answers: ClarifyAnswers) => {
+  const all = Object.values(answers);
+  return tr("card.givenOfTotal", { given: String(all.filter((v) => v !== null).length), n: String(all.length) });
+};
+
+/** Whether the time of an ask ran out: Hermes said so, or its end passed while the link was down. */
+export const ranOut = (it: ClarifyItem, open: boolean, nowMs: number) =>
+  it.expired ? it.expired === "timeout" : !open && it.answer === undefined && it.until !== undefined && nowMs >= it.until;
+
+/** The message a late answer goes as: each question that has one the bot did not get, with the answer. "" when there is
+ *  none. What was typed for a question that seems to ask for a secret never goes into a message. */
+export function lateMessage(it: ClarifyItem): string {
+  const rows = askQuestions(it).flatMap((q) => {
+    const p = it.draft?.picks[q.key];
+    if (q.id !== undefined && it.got && answerIn(it.draft, q) === (it.got[q.id] ?? null)) return [];
+    const all = asksSecret(q.question) || !p ? [] : [...p.chosen.map(plainChoice), ...(p.other.trim() ? [p.other.trim()] : [])];
+    return all.length ? [`- ${q.question.trim()}\n  → ${all.join(", ")}`] : [];
+  });
+  return rows.length ? `${tr("card.lateHead")}\n${rows.join("\n")}` : "";
+}
+
 /** Who an ask comes from, as the Needs-you list names it: the bot's name, or for a SESSIONS chat its route's
  *  label (the session's folder and agent, "web-app · Claude Code"). */
 export function askFrom(state: AppState, key: string): string {
@@ -4095,10 +4287,17 @@ export interface Actions {
   /** Rule 121: hands what the person typed to the bridge once. It resolves to null when Hermes has it (or the card is
    *  closed), else to why the person has to type it again. Never in the store, an action, an error or a queue. */
   respondSecure(requestId: string, answer: SecureAnswer, bot?: string): Promise<SecureFail | null>;
-  /** One read or change of a bot's saved logins (rule 123), sent at most once and kept nowhere here. Throws a `VaultFail`. */
+  /** One read or change of a bot's saved logins (rule 124), sent at most once and kept nowhere here. Throws a `VaultFail`. */
   vault<K extends VaultOp>(op: K, params: OpParams<K>): Promise<OpResult<K>>;
   /** An interview's picks so far (shared by the chat card and the Needs-you panel). */
   draftClarify(requestId: string, draft: ClarifyDraft, bot: string): void;
+  /** The person left the text field of question `key`: what stands there now counts as an answer. */
+  leaveClarify(requestId: string, key: string, bot: string): void;
+  /** The text field of question `key` went away (`true`) or was drawn (`false`). Drawn again at once, or gone with the
+   *  card (the link is down, the chat is read again): the person did not leave it, and its text is not sent. */
+  clarifyFieldGone(requestId: string, key: string, bot: string, gone: boolean): void;
+  /** Sends the picks of a question whose time ran out as an ordinary message of its chat, once, on the person's press. */
+  answerLate(requestId: string, bot: string): Promise<void>;
   loadElsewhere(bot?: string): Promise<void>;
   loadRoutines(bot?: string): Promise<void>;
   /** Re-read every bot's automations (files only; no gateway). */
@@ -4344,7 +4543,7 @@ export interface Actions {
   retryThreads(bot: string): Promise<void>;
   /** A new, empty thread under `bot`, opened in the main column (the composer takes focus). Optional `cwd` starts
    *  the thread in that Space's folder. */
-  newThread(bot: string, opts?: { cwd?: string; title?: string }): Promise<string | null>;
+  newThread(bot: string, opts?: { cwd?: string; title?: string; projectId?: string }): Promise<string | null>;
   /** Re-home an existing recorded thread to `cwd` through Hermes' own `session.mutate` (`workspace`). */
   moveThread(bot: string, thread: string, cwd: string): Promise<void>;
   /** `./thread <text>`: a new thread under `bot`, opened, with `first` sent as its first message (it names the
@@ -4465,6 +4664,10 @@ export type BridgeLike = Pick<BridgeClient, "connect" | "request" | "onAny" | "o
 export interface Store {
   /** Settles once init has put back what was saved before a restart (or found nothing to put back). */
   resumed: Promise<void>;
+  /** Saved held-queue items still waiting for their chat/thread to open after a reload. */
+  pendingHeld(): Record<string, readonly SavedHeldItem[]>;
+  /** Saved open thread for the initially selected bot while its uncached thread.list is still pending. */
+  pendingThread(): string | null;
   getState(): AppState;
   /** State plus actions, one stable object per state version (for useSyncExternalStore). */
   getSnapshot(): AppState & Actions;
@@ -4560,6 +4763,8 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
   return () => bridgeListeners.delete(fn);
 }
 
+const SAVE_PICK_MS = 300;
+
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
   const now = opts.now ?? Date.now;
   let state = initialState();
@@ -4613,6 +4818,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // Creating a thread requests navigation now, before the bridge answers. Explicit
   // selections (even a click back into the same chat) and later creates supersede it.
   let navigation = 0;
+  let pendingThreadRestore: { bot: string; thread: string; nav: number } | null = null;
   const approvalOf = (chat: string, requestId: string) =>
     state.chats[chat]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === requestId);
 
@@ -5028,12 +5234,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** Per chat: the re-read in flight (one at a time; a second ask joins it) and the number of the newest one started. */
   const reading = new Map<string, { job: Promise<void>; n: number; retire: () => void }>();
   const newestRead = new Map<string, number>();
+  const rereadPending = new Set<string>();
   const chatEpochs = new Map<string, symbol>();
   const peeking = new Map<string, symbol>();
   const invalidateChat = (bot: string, offline: boolean) => {
     chatEpochs.set(bot, Symbol());
     peeking.delete(bot);
     newestRead.delete(bot);
+    rereadPending.delete(bot);
+    herResyncPending.delete(bot);
+    for (const k of [...threadResyncPending]) {
+      if (k.startsWith(`fold:${bot}:`)) threadResyncPending.delete(k);
+    }
     const pending = reading.get(bot);
     if (!pending) return false;
     reading.delete(bot);
@@ -5074,7 +5286,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       work.then(resolve, reject);
     }).finally(() => {
       clearTimeout(timer);
-      if (reading.get(key)?.n === n) reading.delete(key);
+      if (reading.get(key)?.n === n) {
+        reading.delete(key);
+        if (rereadPending.delete(key) && state.chats[key]?.loaded) {
+          void readChat(key).catch(() => {});
+        }
+      }
     });
     reading.set(key, { job, n, retire });
     return job;
@@ -5150,12 +5367,63 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer });
         return;
       }
-      const given = Object.values(answer).filter((v) => v !== null).length;
-      const total = Object.keys(answer).length;
-      const summary = tr("card.givenOfTotal", { given: String(given), n: String(total) });
-      dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer });
+      dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: givenOfTotal(answer), answers: answer });
     } catch (e) {
-      fail(e);
+      // Hermes had stopped waiting (the bridge closes the card): said in the person's language
+      if ((e as { code?: unknown } | null)?.code === "already_resolved") dispatch({ type: "error", message: tr("ask.noLongerOpen") });
+      else fail(e);
+    }
+  };
+
+  /** Hands a changed pick to the bridge a moment later, so it outlives a reload. Never one for a question that seems to
+   *  ask for a secret. A save that fails is not said: the pick is still here, and the bridge raises the ask again when
+   *  the link is back. */
+  const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const openAsk = (b: string, requestId: string) =>
+    state.chats[b]?.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === requestId);
+  const saveOut = new Set<string>();
+  const goneTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Hands one pick to the bridge with the revision this page knows. Another page's newer one comes back instead. */
+  const putPick = async (b: string, requestId: string, id: string) => {
+    const key = `${b}\u0000${requestId}\u0000${id}`;
+    if (saveOut.has(key)) return; // the one on its way looks again when it is back
+    saveOut.add(key);
+    let at: AskQ | undefined;
+    try {
+      for (;;) {
+        const it = openAsk(b, requestId);
+        at = it && askQuestions(it).find((q) => q.id === id);
+        const rev = at && it?.from?.[at.key];
+        if (!it || !at || rev === undefined || it.sending || it.answer !== undefined || it.expired || it.draft?.typing === at.key) return;
+        const answer = answerIn(it.draft, at);
+        const known = it.kept?.[at.key];
+        const told = { type: "clarify.kept", bot: b, request_id: requestId, key: at.key } as const;
+        if (answer === (known?.answer ?? null)) return void dispatch({ ...told, answer, rev: known?.rev ?? 0, mine: { sent: answer, saved: true } });
+        const r = await bridge.request("clarify.save", { ...chatTarget(b, botNames(state)), request_id: requestId, question_id: id, answer, rev },
+          { immediate: true, timeoutMs: 15_000 });
+        dispatch({ ...told, answer: r.saved ? answer : r.answer ?? null, rev: r.rev, mine: { sent: answer, saved: r.saved } });
+        if (!r.saved) return;
+      }
+    } catch {
+      if (at) dispatch({ type: "clarify.unsaved", bot: b, request_id: requestId, key: at.key });
+    } finally {
+      saveOut.delete(key);
+    }
+  };
+  /** Only what the person just changed here: a page never sends its picks by itself. */
+  const savePicks = (b: string, requestId: string, before: ClarifyDraft | undefined) => {
+    const it = openAsk(b, requestId);
+    if (!it?.saves || it.answer !== undefined) return;
+    for (const q of askQuestions(it)) {
+      const { id } = q;
+      if (id === undefined || asksSecret(q.question) || it.draft?.typing === q.key) continue;
+      if (answerIn(it.draft, q) === answerIn(before, q) && before?.typing !== q.key) continue;
+      const key = `${b}\u0000${requestId}\u0000${id}`;
+      clearTimeout(saveTimers.get(key));
+      saveTimers.set(key, setTimeout(() => {
+        saveTimers.delete(key);
+        void putPick(b, requestId, id);
+      }, SAVE_PICK_MS));
     }
   };
 
@@ -5342,13 +5610,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     setRoster([...(roster ?? []), ...seed.filter((n) => !roster?.includes(n))]);
   };
 
-  const selectBot = async (bot: string, keepView = false, restoring = false) => {
+  const selectBot = async (bot: string, keepView = false, restoring = false, threadJob?: Promise<void>) => {
     // the open chat always has its row: a bot opened from Needs you, an @mention or Settings joins the list
     if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
     dispatch({ type: "select", bot, keepView, restoring });
     markWatchSeen(bot);
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
-    if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
+    if (threadJob) jobs.push(threadJob);
+    else if (!threadsListed.has(bot) && !threadsInFlight.has(bot)) jobs.push(loadThreads(bot));
     if (!state.chats[bot]?.loaded || state.chats[bot]?.openError) jobs.push(readChat(bot).catch(fail));
     await Promise.all(jobs);
   };
@@ -5358,13 +5627,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const before = new Set(state.bots.map((b) => b.name));
       const was = new Map(state.bots.map((b) => [b.name, b.status]));
       const r = await bridge.request("bots.list", {});
+      const firstBots = !state.botsRead;
       dispatch({ type: "bots", bots: r.bots });
-      ensureRoster();
-      // the open bot is gone (its computer was removed): the first listed bot takes its place. A chat or thread of
-      // the gone bot moves to the new bot's chat; any other view stays.
-      const gone = state.selectedBot;
-      const next = gone && !state.bots.some((b) => b.name === gone) ? (selectSidebarBots(state)[0] ?? state.bots[0]) : undefined;
-      if (next) void selectBot(next.name, state.ui.view !== "chat");
+      const saved = firstBots && !opts.startAtHome ? opts.resume?.() : null;
+      const back = saved ? forBots(saved, r.bots.map((b) => b.name)) : null;
+      ensureRoster(back?.bot ?? null);
+      // the open bot is gone (its computer was removed), or none was picked yet (first bots.list failed or was empty):
+      // the first listed bot takes its place. A chat or thread moves to the new bot's chat; any other view stays.
+      const picked = selectMissingBot(firstBots, back?.bot ?? null);
       // a reconnect whose bots.list failed left chats unread (stale): read them now, so their held rows go out
       const names = new Set(state.bots.map((b) => b.name));
       // a computer attached since, or whose link just went down (rule 45): its bots' platforms now, not at the next
@@ -5383,9 +5653,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         else staleThreads.add(t.bot);
       }
       const missingThreads = selectSidebarBots(state)
-        .filter((b) => online(b) && !threadsListed.has(b.name) && !staleThreads.has(b.name) && !threadsInFlight.has(b.name))
+        .filter((b) => online(b) && !threadsListed.has(b.name) && !staleThreads.has(b.name) && !threadsInFlight.has(b.name) && b.name !== picked?.bot)
         .map((b) => b.name);
       await Promise.allSettled([
+        ...(picked ? [picked.job] : []),
         ...stale.map(readChat),
         ...[...staleThreads].map(rereadThreads),
         ...missingThreads.map(loadThreads),
@@ -5400,35 +5671,69 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
   };
 
+  function selectMissingBot(firstBots: boolean, resumeBot: string | null = null): { bot: string; job: Promise<void> } | null {
+    const cur = state.selectedBot;
+    if (cur && state.bots.some((b) => b.name === cur)) return null;
+    if (!cur && opts.startAtHome) return null;
+    const listed = selectSidebarBots(state).map((b) => b.name);
+    const next =
+      (resumeBot && listed.includes(resumeBot) ? resumeBot : undefined) ??
+      listed[0] ??
+      state.bots.find((b) => b.is_default)?.name ??
+      state.bots[0]?.name;
+    if (!next) return null;
+    return {
+      bot: next,
+      job: selectBot(next, state.ui.view !== "chat" || state.ui.kanbanBoard, firstBots || state.ui.kanbanBoard),
+    };
+  }
+
   /** After a reconnect: events were missed, so re-read the lists and every loaded chat, and ask the bots outside
    *  the list again for the prompts that may have arrived meanwhile. */
   const resync = async () => {
     for (const k of Object.keys(modelsLoadedAt)) delete modelsLoadedAt[k];
+    const helloJob = !state.hello
+      ? bridge.request("hello", {}).then((hello) => dispatch({ type: "hello", hello }), () => {})
+      : null;
+    let firstBots = false;
+    let back: ReturnType<typeof forBots> | null = null;
     try {
       const r = await bridge.request("bots.list", {});
+      firstBots = !state.botsRead;
       dispatch({ type: "bots", bots: r.bots });
-      ensureRoster();
+      const saved = firstBots && !opts.startAtHome ? opts.resume?.() : null;
+      back = saved ? forBots(saved, r.bots.map((b) => b.name)) : null;
+      ensureRoster(back?.bot ?? null);
     } catch (e) {
       return fail(e);
     }
+    const picked = selectMissingBot(firstBots, back?.bot ?? null);
     const names = new Set(state.bots.map((b) => b.name));
     const loaded = Object.entries(state.chats).filter(([n, c]) => c.loaded && names.has(n)).map(([n]) => n);
+    const firstSidebarOpens = firstBots
+      ? selectSidebarBots(state)
+          .filter((b) => b.name !== picked?.bot && online(b) && !state.chats[b.name]?.loaded)
+          .map((b) => b.name)
+      : [];
     const threaded = new Set(Object.keys(state.threads).filter((n) => names.has(n)));
     for (const b of selectSidebarBots(state)) {
       if (online(b) || b.name === state.selectedBot) threaded.add(b.name);
     }
     if (state.selectedBot && names.has(state.selectedBot)) threaded.add(state.selectedBot);
+    if (picked && threadsInFlight.has(picked.bot) && !loadedThreads(picked.bot).length) threaded.delete(picked.bot);
     const herBots = Object.entries(state.herSession)
       .filter(([b, sid]) => names.has(b) && state.chats[folderKey(b, sid)]?.loaded)
       .map(([b]) => b);
     await Promise.allSettled([
+      ...(helloJob ? [helloJob] : []),
+      ...(picked ? [picked.job] : []),
       // through readChat: a chat the quiet watch is already reading is not read twice
       ...loaded.map(readChat),
+      ...firstSidebarOpens.map(readChat),
       ...[...threaded].map(rereadThreads),
       ...herBots.map((b) => actions.openHer(b)),
       ...peekUnlisted(),
-      loadElsewhere(),
-      loadRoutines(),
+      ...(picked ? [] : [loadElsewhere(), loadRoutines()]),
       loadAutomations(),
       loadPlatforms(),
     ]);
@@ -5444,6 +5749,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
 
   /** Per bot: an in-flight `her.open` request so concurrent callers share one open instead of racing. */
   const herOpens = new Map<string, Promise<string | null>>();
+  const herResyncPending = new Set<string>();
   const herRoute = (bot: string, session: string) => {
     const key = folderKey(bot, session);
     setChatRoute(key, {
@@ -5528,6 +5834,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   /** A thread's open (thread.open) in flight, per chat key: a click while the automatic open runs waits for it,
    *  never a second open (two session.resume of one thread at once). */
   const threadOpens = new Map<string, Promise<void>>();
+  const threadResyncPending = new Set<string>();
   /** Per thread chat: the number of the open whose answer still counts (a given-up open's late answer is dropped). */
   const threadOpenGen = new Map<string, number>();
   let threadOpenSeq = 0;
@@ -5553,7 +5860,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         loadThread(bot, thread, current).then(resolve, resolve);
       }).finally(() => {
         clearTimeout(timer);
-        if (threadOpens.get(key) === job) threadOpens.delete(key);
+        if (threadOpens.get(key) === job) {
+          threadOpens.delete(key);
+          if (threadResyncPending.delete(key) && state.chats[key]?.loaded) {
+            void openOnce(bot, thread).catch(() => {});
+          }
+        }
       });
       run = job;
       threadOpens.set(key, run);
@@ -5689,7 +6001,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // `title` (a task's) names the thread until Hermes gives it one.
   // `pending`: the row and its chat show at the press, marked starting (send held), while thread.create is out (a bot
   // whose gateway is not running yet takes ~10 s to answer); the reply swaps the real row into its place.
-  const createThread = async (bot: string, title?: string, pending = false, cwd?: string): Promise<string | null> => {
+  const createThread = async (bot: string, title?: string, pending = false, cwd?: string, projectId?: string): Promise<string | null> => {
     const intent = ++navigation;
     const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
     const temp = `pending-${key}`;
@@ -5708,12 +6020,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ...(title === undefined ? {} : { title }),
         ...(cwd ? { cwd } : {}),
       };
-      const r = await threadReq("thread.create", reqParams);
+      const r = projectId === undefined
+        ? await threadReq("thread.create", reqParams)
+        : await threadReq("thread.project", { bot, key, project_id: projectId, ...(title === undefined ? {} : { title }) });
       const { model, provider, reasoning, reasoning_wire, reasoning_levels, ...row } = r;
       const real = { ...row, cwd: row.cwd || cwd || "", ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 };
       if (pending) dispatch({ type: "thread.swap", bot, from: temp, row: real });
       else dispatch({ type: "thread.upsert", bot, row: real });
-      if (cwd) void loadProjects(bot);
+      if (cwd || projectId !== undefined) void loadProjects(bot);
       const ck = threadRoute(bot, row.thread);
       dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
       if (intent === navigation) dispatch({ type: "ui.thread", bot, thread: row.thread });
@@ -5810,6 +6124,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (status !== "open") {
           modelWrites.clear();
           elsewhereReads.clear();
+          rereadPending.clear();
+          threadResyncPending.clear();
+          herResyncPending.clear();
           for (const bot of new Set([...reading.keys(), ...peeking.keys(), ...Object.keys(state.chats)])) {
             if (!bot.startsWith("fold:")) invalidateChat(bot, true);
           }
@@ -5834,6 +6151,25 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (!ev.session && (ev.event === "bot.restarted" || (ev.event === "bot.status" && ev.status === "offline"))) {
           elsewhereReads.delete(ev.bot);
           interrupted = invalidateChat(ev.bot, ev.event !== "bot.restarted" || !ev.ok);
+        }
+        if (ev.event === "chat.resync") {
+          if (!ev.session) {
+            if (state.chats[ev.bot]?.loaded) {
+              if (reading.has(ev.bot)) rereadPending.add(ev.bot);
+              else void readChat(ev.bot).catch(() => {});
+            }
+          } else if (state.herSession[ev.bot] === ev.session) {
+            if (state.chats[folderKey(ev.bot, ev.session)]?.loaded) {
+              if (herOpens.has(ev.bot)) herResyncPending.add(ev.bot);
+              else void actions.openHer(ev.bot).catch(() => {});
+            }
+          } else if (state.threads[ev.bot]?.some((r) => r.thread === ev.session)) {
+            const key = threadKey(ev.bot, ev.session);
+            if (state.chats[key]?.loaded) {
+              if (threadOpens.has(key)) threadResyncPending.add(key);
+              else void openOnce(ev.bot, ev.session).catch(() => {});
+            }
+          }
         }
         if (ev.event === "chat.reset") {
           const key = ev.session ? threadKey(ev.bot, ev.session) : ev.bot;
@@ -6053,7 +6389,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
-        const loading = first ? selectBot(first, false, true) : Promise.resolve();
+        const threadJob = first && !threadsListed.has(first) && !threadsInFlight.has(first) ? loadThreads(first) : undefined;
+        const loading = first ? selectBot(first, false, true, threadJob) : Promise.resolve();
         // Restore a cached selection now. Its first listing opens it if it is still selected.
         const thread = !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
         const has = () => !!thread && !!first && (state.threads[first] ?? []).some((r) => r.thread === thread);
@@ -6065,9 +6402,27 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           const session = SESSIONS_ENTRY ? back.session : null;
           dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } });
         } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session });
-        await loading;
-        if (!cachedSelection && thread && first && has() && state.selectedBot === first && state.ui.view === "chat" && !state.ui.thread)
-          await actions.openThread(first, thread);
+        if (!cachedSelection && thread && first) pendingThreadRestore = { bot: first, thread, nav: navigation };
+        // Saved store state (bots, roster, selected bot, cached threads, panel, session, pending held queues,
+        // and any pending uncached thread) is back now: let resume saving and startup consumers proceed without
+        // waiting on every bot's first gateway read.
+        markResumed();
+        const firstDone = Promise.allSettled([
+          loading,
+          (threadJob ?? Promise.resolve()).then(async () => {
+            const want = pendingThreadRestore;
+            if (!want) return;
+            if (navigation !== want.nav) {
+              pendingThreadRestore = null;
+              return;
+            }
+            if (threadsListed.has(want.bot)) {
+              if (has() && state.selectedBot === want.bot && state.ui.view === "chat" && !state.ui.thread)
+                await actions.openThread(want.bot, want.thread);
+              pendingThreadRestore = null;
+            }
+          }),
+        ]);
         // Load the other listed chats too, so the sidebar can show previews and unread counts. A profile outside
         // the list is not opened as a chat (that would make its Bot Chat, and list it): it is only asked for the
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
@@ -6080,6 +6435,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (b.name !== first && pendingRestoredQueues.has(b.name)) toOpen.add(b.name);
         }
         await Promise.allSettled([
+          firstDone,
           ...[...toOpen].map(readChat),
           // every listed sidebar bot, not only `online` ones: at cold boot (bridge without --eager) bots.list
           // reports offline until attached on demand; thread.list attaches and loads threads, and if a bot is
@@ -6091,6 +6447,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           ...selectUnlisted(state).map((b) => peekAsks(b.name)),
         ]);
       } catch (e) {
+        pendingThreadRestore = null;
         fail(e);
       }
       markResumed();
@@ -6217,6 +6574,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         await bridge.request("chat.interrupt", { bot });
       } catch (e) {
         fail(e);
+        dispatch({ type: "system.note", bot, text: tr("chat.stopFailed", { error: errText(e) }), now: now() });
       }
     },
     async respondApproval(requestId, choice, bot) {
@@ -6296,7 +6654,44 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         throw new VaultFail(sent === false ? "not_sent" : code === "disconnected" ? "unknown" : typeof code === "string" ? code : "unknown");
       }
     },
-    draftClarify: (requestId, draft, bot) => dispatch({ type: "clarify.draft", bot, request_id: requestId, draft }),
+    async answerLate(requestId, bot) {
+      const it = openAsk(bot, requestId);
+      const text = it && ranOut(it, askOpen(state.chats[bot]?.items ?? [], it), now()) && !it.late && !bot.startsWith("agent:") ? lateMessage(it) : "";
+      if (!text) return;
+      dispatch({ type: "clarify.late", bot, request_id: requestId }); // before the send: a second press sends nothing
+      const route = chatRoute(bot);
+      await (route ? route.send(text) : sendMain(bot, text));
+    },
+    draftClarify(requestId, draft, bot) {
+      const before = openAsk(bot, requestId)?.draft;
+      dispatch({ type: "clarify.draft", bot, request_id: requestId, draft });
+      savePicks(bot, requestId, before);
+    },
+    leaveClarify(requestId, key, bot) {
+      const it = state.chats[bot]?.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === requestId);
+      if (it?.draft?.typing !== key) return;
+      dispatch({ type: "clarify.draft", bot, request_id: requestId, draft: { ...it.draft, typing: undefined } });
+      savePicks(bot, requestId, it.draft);
+    },
+    clarifyFieldGone(requestId, key, bot, gone) {
+      const id = `${bot}\u0000${requestId}\u0000${key}`;
+      const it = openAsk(bot, requestId);
+      const again = goneTimers.has(id);
+      clearTimeout(goneTimers.get(id));
+      goneTimers.delete(id);
+      if (it?.draft?.typing !== key) return;
+      const isOpen = () => {
+        const now = openAsk(bot, requestId);
+        return !!now && state.conn === "open" && askOpen(state.chats[bot]?.items ?? [], now);
+      };
+      if (gone && isOpen())
+        goneTimers.set(id, setTimeout(() => {
+          goneTimers.delete(id);
+          if (isOpen()) actions.leaveClarify(requestId, key, bot);
+          else dispatch({ type: "clarify.unsaved", bot, request_id: requestId, key });
+        }, SAVE_PICK_MS / 2));
+      else if (gone || again) dispatch({ type: "clarify.unsaved", bot, request_id: requestId, key });
+    },
     loadElsewhere,    loadRoutines,
     loadAutomations,
     loadAutomationsProof,
@@ -6725,10 +7120,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     newThread(bot, opts) {
       // one press = one thread: a second press while the create is out reuses it (a fresh key would make a second thread)
-      const dedupeKey = opts?.cwd ? `${bot}\u0000${opts.cwd}` : bot;
+      const dedupeKey = JSON.stringify([bot, opts?.cwd, opts?.projectId]);
       const out = newThreads.get(dedupeKey);
       if (out) return out;
-      const made = createThread(bot, opts?.title, true, opts?.cwd).finally(() => newThreads.delete(dedupeKey));
+      const made = createThread(bot, opts?.title, true, opts?.cwd, opts?.projectId).finally(() => newThreads.delete(dedupeKey));
       newThreads.set(dedupeKey, made);
       return made;
     },
@@ -6820,7 +7215,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           return null;
         }
       })().finally(() => {
-        if (herOpens.get(bot) === job) herOpens.delete(bot);
+        if (herOpens.get(bot) === job) {
+          herOpens.delete(bot);
+          if (herResyncPending.delete(bot)) {
+            const ses = state.herSession[bot];
+            if (ses && state.chats[folderKey(bot, ses)]?.loaded) void actions.openHer(bot).catch(() => {});
+          }
+        }
       });
       herOpens.set(bot, job);
       return job;
@@ -7042,6 +7443,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
 
   return {
     resumed,
+    pendingHeld() {
+      const out: Record<string, readonly SavedHeldItem[]> = {};
+      for (const [key, items] of pendingRestoredQueues) {
+        if (items.length && !threadGone(key)) out[key] = items;
+      }
+      return out;
+    },
+    pendingThread: () =>
+      pendingThreadRestore &&
+      navigation === pendingThreadRestore.nav &&
+      state.selectedBot === pendingThreadRestore.bot &&
+      state.ui.view === "chat" &&
+      !state.ui.thread
+        ? pendingThreadRestore.thread
+        : null,
     getState: () => state,
     getSnapshot: () => (snapshot ??= { ...state, ...actions }),
     subscribe(fn) {
@@ -7134,7 +7550,7 @@ function watchingChat(state: AppState, key: string): boolean {
     if (sid && folderKey(state.selectedBot, sid) === key) return true;
   }
   if (state.ui.view === "session") return sessionChatShown(state) === key;
-  return state.ui.view === "chat" && openChatKey(state) === key;
+  return openChatKey(state) === key;
 }
 
 /** Sounds: your own send (any chat), and a bot's or SESSIONS chat's events. A chat's (re)load and a dropped

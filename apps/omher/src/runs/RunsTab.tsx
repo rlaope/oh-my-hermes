@@ -6,7 +6,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Bot } from "../lib/protocol";
 import { cliName, lengthOf, originKind, sortRuns, span, type AgentRunSummary, type NodePr, type RunDetail, type RunOrigin } from "../lib/runs";
-import { getStore, useStore } from "../state/store";
+import { getStore, useBridgeConnection, useStore } from "../state/store";
+import { Refresh } from "../elsewhere/PanelTabs";
 import { ExpandIcon, ModelIcon, Spinner } from "../ui";
 import { isMac } from "../app/shortcuts";
 import { useNow } from "../elsewhere/useNow";
@@ -92,10 +93,18 @@ export function originLabel(o: RunOrigin): string {
  *  after each answer while one of them is live (never while the window is hidden, one read at a time, the next only
  *  after an answer: a read slower than the interval still lands); with none live, no poll. */
 function useRuns(bot: string, n = 0) {
+  const connection = useBridgeConnection();
+  const seenOpen = useRef(false);
+  const prevConn = useRef(connection);
   const own = useBotRuns(bot);
   const [cli, setCli] = useState<{ bot: string; runs: AgentRunSummary[] } | null>(null);
   useEffect(() => {
-    if (n > 0) void refreshRuns(bot);
+    const reconnected = connection !== null && prevConn.current !== connection;
+    prevConn.current = connection;
+    if (connection !== null) seenOpen.current = true;
+    else if (seenOpen.current) return;
+    const staleError = connection !== null && own.runs === null && own.error !== null;
+    if (n > 0 || reconnected || staleError) void refreshRuns(bot);
     let first = true;
     // the CLI list is extra: a bridge without `runs.cli` (or a failed read) leaves the bot's own runs showing
     return pollAfterAnswer(() => act().runsCli().then((r) => sortRuns(r.runs), () => null), {
@@ -108,7 +117,7 @@ function useRuns(bot: string, n = 0) {
         setCli((prev) => ({ bot, runs: runs ?? (keep && prev?.bot === bot ? prev.runs : []) }));
       },
     });
-  }, [bot, n]);
+  }, [bot, n, connection]);
   const ready = own.runs !== null && cli?.bot === bot;
   return { runs: ready ? own.runs : null, cli: ready ? cli!.runs : [], error: own.runs ? null : own.error };
 }
@@ -166,16 +175,25 @@ function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false }: { r
   );
 }
 
-function useDetail(bot: string, summary: AgentRunSummary | null) {
+function useDetail(bot: string, summary: AgentRunSummary | null, n = 0) {
+  const connection = useBridgeConnection();
+  const seenOpen = useRef(false);
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
+    if (connection !== null) seenOpen.current = true;
+    else if (seenOpen.current) return;
     if (!summary) return;
     let live = true;
+    setError(null);
     act()
       .runsGet(bot, summary.id)
       .then(
-        (d) => live && setDetail(d),
+        (d) => {
+          if (!live) return;
+          setError(null);
+          setDetail(d);
+        },
         (e) => live && setError(String(e?.message ?? e)),
       );
     return () => {
@@ -183,7 +201,7 @@ function useDetail(bot: string, summary: AgentRunSummary | null) {
     };
     // re-read when the list shows the run changed: its time, its counts (a fan-out's task that finishes moves no
     // time of the run), or which helpers are quiet or have ended (neither moves a time or a count of its own)
-  }, [bot, summary?.id, summary?.updated, summary && JSON.stringify(summary.counts), summary && JSON.stringify([summary.quiet ?? null, summary.returned ?? null])]);
+  }, [bot, summary?.id, summary?.updated, summary && JSON.stringify(summary.counts), summary && JSON.stringify([summary.quiet ?? null, summary.returned ?? null]), n, connection]);
   // the PRs' GitHub states come apart from the run (the bridge asks `gh`, cached, 3 s at most): the graph is drawn
   // with the numbers first and takes their state marks when they come; a bridge that cannot say leaves them plain
   const [prs, setPrs] = useState<{ run: string; prs: Record<string, NodePr> } | null>(null);
@@ -233,7 +251,21 @@ export function RunsTab({ bot }: { bot: Bot }) {
   const [scope, setScope] = useState<RunScope>("here");
   const omhMissing = hermesOnly(useSessions().agents);
   const nowMs = useNow(!!every?.some(isLive) || cliAll.some(isLive), 1_000);
-  if (!every) return <div className={`pn-empty${error ? " bad" : ""}`}>{error ?? <Spinner size={12} label={t("pn.loading")} />}</div>;
+  if (!every) {
+    if (error) {
+      return (
+        <div className="pn-empty bad">
+          <span>{error}</span>
+          <Refresh onClick={() => setN((x) => x + 1)} label={t("plans.refresh")} />
+        </div>
+      );
+    }
+    return (
+      <div className="pn-empty">
+        <Spinner size={12} label={t("pn.loading")} />
+      </div>
+    );
+  }
   // the This chat / All switch only where the bridge says where runs came from (an older bridge: everything, as before)
   const scoped = every.some((r) => r.origin);
   const here = scoped && scope === "here";
@@ -324,7 +356,8 @@ export function RunsTab({ bot }: { bot: Bot }) {
 
 function PanelRun({ bot, summary, nowS }: { bot: Bot; summary: AgentRunSummary; nowS: number }) {
   const s = useStore();
-  const { detail, error } = useDetail(bot.name, summary);
+  const [detailN, setDetailN] = useState(0);
+  const { detail, error } = useDetail(bot.name, summary, detailN);
   const [open, setOpen] = useState<string | null>(null);
   const [ref, width] = useWidth<HTMLDivElement>();
   const run = detail?.run;
@@ -361,7 +394,16 @@ function PanelRun({ bot, summary, nowS }: { bot: Bot; summary: AgentRunSummary; 
       />
       <div className="rn-gwrap" ref={ref}>
         {!run || !width ? (
-          <div className={`pn-empty${error ? " bad" : ""}`}>{error ?? <Spinner size={12} label={t("pn.loading")} />}</div>
+          error ? (
+            <div className="pn-empty bad">
+              <span>{error}</span>
+              <Refresh onClick={() => setDetailN((x) => x + 1)} label={t("plans.refresh")} />
+            </div>
+          ) : (
+            <div className="pn-empty">
+              <Spinner size={12} label={t("pn.loading")} />
+            </div>
+          )
         ) : (
           <RunGraph
             run={run}

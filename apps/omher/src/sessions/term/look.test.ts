@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Terminal } from "@xterm/xterm";
-import { applyLook, DARK_BG_MIN_CONTRAST, GPU_OPTIONS, LIGHT_BG_MIN_CONTRAST, seeThroughCells, snapBlockGlyphs, termContrast, termFont, termOptions, trueOpacity } from "./look";
+import { applyLook, DARK_BG_MIN_CONTRAST, emptyCanvas, GPU_OPTIONS, LIGHT_BG_MIN_CONTRAST, seeThroughCells, snapBlockGlyphs, termContrast, termFont, termOptions, trueOpacity } from "./look";
 import { SAMPLE_COLS, SAMPLE_ROWS, SAMPLE_SELECT, SAMPLE_WIDE_COLS, termSample } from "./look-sample";
 import { TERM_DEFAULTS, type TermSettings } from "./settings";
 import { TERM_THEMES, termThemeById } from "./themes";
@@ -66,6 +66,17 @@ describe("a terminal's look", () => {
     expect(set).toEqual([[770, 771, 1, 771]]);
     // another xterm, without the field, is left alone
     for (const other of [{}, { _renderer: {} }, { _renderer: { _gl: {} } }]) expect(() => trueOpacity(other)).not.toThrow();
+  });
+
+  it("the GPU renderer starts each drawing on an empty canvas", () => {
+    const did: unknown[] = [];
+    const gl = { COLOR_BUFFER_BIT: 16384, clearColor: (...c: number[]) => void did.push(c), clear: (what: number) => void did.push(what) };
+    const rects = { renderBackgrounds: () => void did.push("backgrounds") };
+    emptyCanvas({ _renderer: { _gl: gl, _rectangleRenderer: { value: rects } } });
+    rects.renderBackgrounds();
+    expect(did).toEqual([[0, 0, 0, 0], 16384, "backgrounds"]);
+    // another xterm, without the fields, is left alone
+    for (const other of [{}, { _renderer: { _gl: gl } }, { _renderer: { _gl: {}, _rectangleRenderer: { value: { renderBackgrounds: 1 } } } }]) expect(() => emptyCanvas(other)).not.toThrow();
   });
 
   it("the GPU renderer fills no box behind a dim, italic or underlined cell while the terminal's background is clear", () => {
