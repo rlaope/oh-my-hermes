@@ -878,7 +878,7 @@ describe("store", () => {
     expect(s.selectedBot).toBe("friren");
   });
 
-  it("reloadBots: the open bot is gone (its computer removed): the first listed bot opens; a chat moves, Settings stays", async () => {
+  it("reloadBots: the open bot is gone (its computer removed): its chat closes to Home, Settings stays", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0 });
     await store.actions.init();
@@ -886,7 +886,7 @@ describe("store", () => {
     f.setBotNames(["kami"]);
     await store.actions.reloadBots();
     expect(store.getState().selectedBot).toBe("kami");
-    expect(store.getState().ui.view).toBe("chat");
+    expect(store.getState().ui.view).toBe("home"); // not Kami's chat: the person may be typing to Friren
     expect(store.getState().chats.kami.loaded).toBe(true);
 
     f.setBotNames(["kami", "friren"]);
@@ -899,6 +899,30 @@ describe("store", () => {
     await store.actions.reloadBots();
     expect(store.getState().selectedBot).toBe("kami");
     expect(store.getState().ui.view).toBe(view);
+  });
+
+  it("reloadBots: an open bot on a computer the bridge does not know yet stays, offline; a removed computer's closes", async () => {
+    const f = fakeBridge();
+    const host = { kind: "ssh" as const, peer: "mac", label: "Mac mini", host: "demo@mini.local" };
+    let attached = true;
+    const request = f.bridge.request.bind(f.bridge);
+    f.bridge.request = (async (op: string, p: never) => {
+      const r = (await request(op as never, p)) as { bots: { name: string; host?: typeof host }[] };
+      return op !== "bots.list" ? r : { bots: r.bots.filter((b) => attached || b.name !== "friren").map((b) => (b.name === "friren" ? { ...b, host } : b)) };
+    }) as never;
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    await store.actions.selectBot("friren");
+    attached = false;
+    await store.actions.reloadBots();
+    expect(store.getState()).toMatchObject({ selectedBot: "friren", computerGone: null, ui: { view: "chat" } });
+    expect(store.getState().bots.find((b) => b.name === "friren")).toMatchObject({ status: "offline", host });
+    await store.actions.reloadBots("another");
+    expect(store.getState().selectedBot).toBe("friren");
+    await store.actions.reloadBots("mac");
+    expect(store.getState()).toMatchObject({ selectedBot: "kami", computerGone: "Mac mini", ui: { view: "home" } });
+    await store.actions.selectBot("kami");
+    expect(store.getState().computerGone).toBe(null);
   });
 
   it("roster: bots hidden before the roster never enter it", async () => {

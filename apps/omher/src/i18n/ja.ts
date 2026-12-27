@@ -4517,6 +4517,7 @@ export const ja: Record<Key, string> = {
   "home.moreRunning": "ほか {n} 件",
   "home.moreTerms": "ターミナルをほか {n} 件表示",
   "home.offline": "接続が切れました",
+  "home.computerGone": "{name} が omher から削除されたため、チャットを閉じました",
   "home.product": "omher",
   "home.quick.agents": "エージェント",
   "home.quick.board": "カンバン",

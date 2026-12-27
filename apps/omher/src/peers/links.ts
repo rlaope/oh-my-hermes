@@ -62,7 +62,7 @@ async function sync(st: PeerStatus) {
     attached.delete(st.id);
     await withBridge((b) => b.request("peers.detach", { peer: st.id })).catch(() => undefined);
   }
-  void getStore().actions.reloadBots();
+  void getStore().actions.reloadBots(st.state === "removed" ? st.id : undefined);
 }
 
 const removedListeners = new Set<(id: string) => void>();

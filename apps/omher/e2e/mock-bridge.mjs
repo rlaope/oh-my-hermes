@@ -1961,10 +1961,16 @@ const OPS = {
     setTimeout(() => broadcast({ event: "bots.update", bot: "" }), 0);
     return { peer: p.peer, bots: remoteKeys().filter((k) => k.startsWith(`${p.peer}:`)).map((k) => publicBot(bots[k])) };
   },
+  // the bridge restarted: it knows no computer until omher attaches each one again
+  "mock.forgetPeer": (p) => {
+    dropPeer(p.peer);
+    broadcast({ event: "bots.update", bot: "" });
+    return {};
+  },
   "peers.detach": (p) => {
     if (typeof p.peer !== "string" || !PEER_ID.test(p.peer)) throw new OpError("bad_request", "peer must be a peer id");
     dropPeer(p.peer);
-    setTimeout(() => broadcast({ event: "bots.update", bot: "" }), 0);
+    setTimeout(() => broadcast({ event: "bots.update", bot: "", removed: p.peer }), 0);
     return {};
   },
   "chat.open": (p) => {

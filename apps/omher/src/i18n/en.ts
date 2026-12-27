@@ -4522,6 +4522,7 @@ export const en = {
   "home.moreRunning": "{n} more",
   "home.moreTerms": "{n} more terminals",
   "home.offline": "Connection lost",
+  "home.computerGone": "{name} was removed from omher, so its chat closed",
   "home.product": "omher",
   "home.quick.agents": "Agents",
   "home.quick.board": "Kanban",

@@ -4517,6 +4517,7 @@ export const ko: Record<Key, string> = {
   "home.moreRunning": "{n}개 더",
   "home.moreTerms": "터미널 {n}개 더 보기",
   "home.offline": "연결 끊김",
+  "home.computerGone": "{name} 컴퓨터를 omher에서 제거해서 채팅을 닫았어요",
   "home.product": "omher",
   "home.quick.agents": "코딩 에이전트",
   "home.quick.board": "칸반",

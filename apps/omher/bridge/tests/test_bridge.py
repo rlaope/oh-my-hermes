@@ -6717,8 +6717,11 @@ class Peers(BridgeCase):
                 r = await s.req("peers.attach", **bad)
                 self.assertEqual(r["error"]["code"], "bad_request", bad)
             await self._attach(s, url)
+            self.assertFalse([e for e in s.events if e["event"] == "bots.update" and "removed" in e])
             r = await s.req("peers.detach", peer="mac")
             self.assertTrue(r["ok"])
+            # pages keep the open chat of a computer that is only not attached, and close a removed one's
+            await s.until(lambda ev: any(e["event"] == "bots.update" and e.get("removed") == "mac" for e in ev))
             names = [b["name"] for b in (await s.req("bots.list"))["result"]["bots"]]
             self.assertEqual([n for n in names if ":" in n], [])
             self.assertIn("kami", names)

@@ -565,3 +565,45 @@ test("a stalled bot lookup times out and releases the Check exactly once", async
   await page.getByTestId("peer-cancel").click();
   expect(await closed()).toEqual(["c1"]);
 });
+
+const MINI_LINK = { peer: "mac-mini", label: "Mac mini", host: "demo@host.example", url: `ws://127.0.0.1:5999/?token=${"0".repeat(32)}` };
+test("the open bot's computer is removed while the person types: Home, and the words go to no other bot", async ({ page }) => {
+  await open(page);
+  await attachMini(page);
+  await page.getByTestId("bot-mac-mini:mini").click();
+  await expect(page.getByTestId("header")).toContainText("Mac mini");
+  await page.getByTestId("composer").click();
+  await page.keyboard.type("private words");
+  await mock("peers.detach", { peer: "mac-mini" });
+  await expect(page.getByTestId("header")).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toHaveCount(0);
+  await expect(page.getByTestId("home-computer-gone")).toContainText("Mac mini was removed from omher");
+  await page.keyboard.type(" and more");
+  await page.keyboard.press("Enter");
+  await mock("peers.attach", MINI_LINK);
+  await page.getByTestId("bot-mac-mini:mini").click();
+  await expect(page.getByTestId("composer")).toHaveValue("private words"); // kept for the bot it was typed to
+  expect((await calls()).filter((c) => c.op === "chat.send")).toEqual([]);
+});
+
+test("the bridge does not know the open bot's computer for a moment: the chat stays, and so does what is typed", async ({ page }) => {
+  await open(page);
+  await attachMini(page);
+  await page.getByTestId("bot-mac-mini:mini").click();
+  await expect(page.getByTestId("header")).toContainText("Mac mini");
+  const box = page.getByTestId("composer");
+  await box.click();
+  await page.keyboard.type("private words");
+  await mock("mock.forgetPeer", { peer: "mac-mini" });
+  await expect(page.getByTestId("send")).toBeDisabled();
+  await page.keyboard.type(" and more");
+  await page.keyboard.press("Enter");
+  await expect(box).toHaveValue("private words and more");
+  await expect(page.getByTestId("header")).toContainText("Mac mini");
+  expect((await calls()).filter((c) => c.op === "chat.send")).toEqual([]);
+  await mock("peers.attach", MINI_LINK);
+  await expect(page.getByTestId("send")).toBeEnabled();
+  await expect(box).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await calls()).filter((c) => c.op === "chat.send").map((c) => [c.params.bot, c.params.text])).toEqual([["mac-mini:mini", "private words and more"]]);
+});

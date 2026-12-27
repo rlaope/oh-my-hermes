@@ -4517,6 +4517,7 @@ export const zh: Record<Key, string> = {
   "home.moreRunning": "还有 {n} 个",
   "home.moreTerms": "展开其余 {n} 个终端",
   "home.offline": "连接已断开",
+  "home.computerGone": "{name} 已从 omher 中移除，因此聊天已关闭",
   "home.product": "omher",
   "home.quick.agents": "编码代理",
   "home.quick.board": "看板",

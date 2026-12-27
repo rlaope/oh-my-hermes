@@ -580,6 +580,11 @@ export function HomePage({ onBoard }: { onBoard: () => void }) {
           }} />
         ) : <div className="hm-grid">
           <div className="hm-col">
+            {s.computerGone && (
+              <p className="hm-line" role="status" data-testid="home-computer-gone">
+                {t("home.computerGone", { name: s.computerGone })}
+              </p>
+            )}
             {s.conn === "closed" && (
               <p className="hm-conn" role="status" data-testid="home-offline">
                 {t("home.offline")}

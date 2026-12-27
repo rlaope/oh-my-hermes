@@ -166,6 +166,7 @@ export function Chat() {
           running={!!chat?.turn}
           asking={asking && selectAsks(s).some((a) => a.bot === bot.name && a.item.kind === "secure") ? "secure" : asking}
           offline={bot.status === "offline" || away}
+          mayType={away || !!bot.host} // the link is coming back: the words wait in the box
           offlineText={away ? t("chat.connecting") : undefined}
           skills
           plugins

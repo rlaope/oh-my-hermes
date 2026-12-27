@@ -310,7 +310,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `bot.restarted` | `peer_host?`, `ok` |
 | `bot.sent` | `peer_host?`, `tool_id`, `id?`, `status`, `reason?`, `wake?` |
 | `bot.status` | `peer_host?`, `status`, `running` |
-| `bots.update` | `peer_host?` |
+| `bots.update` | `peer_host?`, `removed?` |
 | `brief.ready` | `peer_host?`, `owner_name` |
 | `btw.answer` | `peer_host?`, `task_id`, `question`, `text`, `error` |
 | `chat.bg` | `peer_host?`, `bg_waiting` |

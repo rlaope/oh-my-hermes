@@ -914,6 +914,8 @@ export interface AppState {
   /** The bot list has come back from the bridge at least once (`bots.list`); until then an empty `bots` says nothing. */
   botsRead: boolean;
   selectedBot: string | null;
+  /** The removed computer whose bot's chat was open: Home (a phone's list) says why it closed. null = none. */
+  computerGone: string | null;
   chats: Record<string, Chat>;
   unread: Record<string, number>;
   elsewhere: Record<string, Away[]>;
@@ -1254,6 +1256,7 @@ export function initialState(): AppState {
     bots: [],
     botsRead: false,
     selectedBot: null,
+    computerGone: null,
     chats: {},
     unread: {},
     elsewhere: {},
@@ -2067,7 +2070,7 @@ export type Action =
   | { type: "ui.tasks" }
   | { type: "ui.threads" }
   | { type: "ui.space"; id: string }
-  | { type: "ui.home" }
+  | { type: "ui.home"; computerGone?: string }
   | { type: "ui.workspace" }
   | { type: "ui.rooms"; roomId?: string | null; create?: boolean; fromKanban?: boolean }
   | { type: "ui.lang"; lang: Lang }
@@ -2961,7 +2964,7 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "select": {
       const kanbanBoard = state.ui.kanbanBoard && !!(a.keepView || a.restoring);
       return {
-        ...state, selectedBot: a.bot, unread: kanbanBoard ? state.unread : { ...state.unread, [a.bot]: 0 },
+        ...state, selectedBot: a.bot, computerGone: a.keepView ? state.computerGone : null, unread: kanbanBoard ? state.unread : { ...state.unread, [a.bot]: 0 },
         ui: { ...state.ui, view: a.keepView ? state.ui.view : "chat", thread: null, kanbanBoard },
       };
     }
@@ -3412,7 +3415,7 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "ui.workspace":
       return backInChat({ ...state, ui: { ...state.ui, view: "chat" } });
     case "ui.home":
-      return { ...state, ui: { ...state.ui, view: "home", panelOpen: false, panelMax: false } };
+      return { ...state, computerGone: a.computerGone ?? null, ui: { ...state.ui, view: "home", panelOpen: false, panelMax: false } };
     case "ui.settings":
       return { ...state, ui: { ...state.ui, view: "settings", back: backOf(state.ui), settingsPage: a.page ?? state.ui.settingsPage } };
     case "ui.closeSettings":
@@ -4239,7 +4242,8 @@ export interface Actions {
   folderApprove(bot: string, session: string, requestId: string, choice: ApprovalChoice, include?: number[]): Promise<void>;
   folderClarify(bot: string, session: string, requestId: string, answer: string | ClarifyAnswers): Promise<void>;
   /** Re-read bots.list (names, status, picture revisions). */
-  reloadBots(): Promise<void>;
+  /** Reads the bot list again. `removed`: a computer that was taken out of omher (its peer id). */
+  reloadBots(removed?: string): Promise<void>;
   renameBot(bot: string, name: string): Promise<void>;
   setAvatar(bot: string, data: string | null): Promise<void>;
   botInfo(bot: string): Promise<BotInfo>;
@@ -5339,20 +5343,30 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     await Promise.all(jobs);
   };
 
-  const reloadBots = async () => {
+  /** `bots` and the open bot when it lives on a computer the bridge does not know yet (it restarted, omher attaches the
+   *  computer again): offline, as with a dropped link, so its chat and the words being typed stay where they are. */
+  const withOpen = (bots: Bot[], removed?: string): Bot[] => {
+    const open = state.bots.find((b) => b.name === state.selectedBot);
+    return open?.host && open.host.peer !== removed && !bots.some((b) => b.name === open.name)
+      ? [...bots, { ...open, status: "offline", running: false }] : bots;
+  };
+
+  const reloadBots = async (removed?: string) => {
     try {
       const before = new Set(state.bots.map((b) => b.name));
       const was = new Map(state.bots.map((b) => [b.name, b.status]));
       const r = await bridge.request("bots.list", {});
-      dispatch({ type: "bots", bots: r.bots });
+      const from = state.bots.find((b) => b.name === state.selectedBot)?.host;
+      dispatch({ type: "bots", bots: withOpen(r.bots, removed) });
       ensureRoster();
-      // the open bot is gone (its computer was removed): the first listed bot takes its place. A chat or thread of
-      // the gone bot moves to the new bot's chat; any other view stays.
+      // the open bot is gone (its computer was removed): its chat closes to Home, never to another bot's chat, which
+      // would take the words being typed. Any other view stays.
       const gone = state.selectedBot;
       const next = gone && !state.bots.some((b) => b.name === gone) ? (selectSidebarBots(state)[0] ?? state.bots[0]) : undefined;
-      if (next) void selectBot(next.name, state.ui.view !== "chat");
+      if (next && state.ui.view === "chat") dispatch({ type: "ui.home", computerGone: from?.label });
+      if (next && !phonePage()) void selectBot(next.name, true); // a phone's list has no bot selected behind it
       // a reconnect whose bots.list failed left chats unread (stale): read them now, so their held rows go out
-      const names = new Set(state.bots.map((b) => b.name));
+      const names = new Set(r.bots.map((b) => b.name));
       // a computer attached since, or whose link just went down (rule 45): its bots' platforms now, not at the next
       // minute's poll
       if (state.bots.some((b) => b.host && (!before.has(b.name) || (b.status === "offline" && was.get(b.name) !== "offline"))))
@@ -5390,18 +5404,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  the list again for the prompts that may have arrived meanwhile. */
   const resync = async () => {
     for (const k of Object.keys(modelsLoadedAt)) delete modelsLoadedAt[k];
+    let bots: Bot[];
     try {
-      const r = await bridge.request("bots.list", {});
-      dispatch({ type: "bots", bots: r.bots });
+      bots = (await bridge.request("bots.list", {})).bots;
+      dispatch({ type: "bots", bots: withOpen(bots) });
       ensureRoster();
     } catch (e) {
       return fail(e);
     }
-    const names = new Set(state.bots.map((b) => b.name));
+    const names = new Set(bots.map((b) => b.name)); // not a bot kept by `withOpen`: the bridge cannot read its chat yet
     const loaded = Object.entries(state.chats).filter(([n, c]) => c.loaded && names.has(n)).map(([n]) => n);
     const threaded = new Set(Object.keys(state.threads).filter((n) => names.has(n)));
     for (const b of selectSidebarBots(state)) {
-      if (online(b) || b.name === state.selectedBot) threaded.add(b.name);
+      if (online(b)) threaded.add(b.name);
     }
     if (state.selectedBot && names.has(state.selectedBot)) threaded.add(state.selectedBot);
     const herBots = Object.entries(state.herSession)
@@ -5889,7 +5904,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (ev.event === "message" && ev.watch && !ev.session && ev.bot === state.selectedBot) markWatchSeen(ev.bot);
         if (ev.event === "routine.ran" || ev.event === "routines.update" || ev.event === "routine.added" || ev.event === "brief.ready")
           void loadAutomations();
-        if (ev.event === "bots.update") void reloadBots();
+        if (ev.event === "bots.update") void reloadBots(ev.removed);
         if (ev.event === "platforms.update" && !phonePage()) void loadPlatforms();
         if (ev.event === "rooms.changed" && (!ev.room_ids || ev.room_ids.length === 0)) void actions.loadRooms(ev.bot, { quiet: true });
         const tev = threadEvent(ev);
