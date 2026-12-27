@@ -201,6 +201,11 @@ class ConsentGateTests(unittest.TestCase):
         # no person is at the prompt.
         with patch.dict(os.environ, {"HERMES_SINGLE_QUERY_SESSION": "1"}):
             self.assertFalse(_observed("ask jev about this"))
+        # Run through the gateway it carries no flag; the turn's admission says it.
+        for finite in (True, False):
+            host = types.SimpleNamespace(finite_turn_required=lambda: finite)
+            with self.subTest(finite=finite), patch_modules({"gateway.session_finite": host}):
+                self.assertIs(_observed("ask jev about this"), not finite)
 
     def test_channel_history_backfill_is_not_the_persons_text(self) -> None:
         # H1: Discord prepends other people's recent messages; only the text

@@ -9,6 +9,7 @@ so the goal marker binding is exercised end to end.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import json
 import os
@@ -573,6 +574,87 @@ class DefineTests(unittest.TestCase):
                 self.assertFalse(path.with_suffix("").exists())
                 self.assertEqual(old.read_bytes(), saved)
                 self.assertEqual(report.read_text(), "keep")
+
+    def test_two_different_runs_cannot_claim_the_last_slot(self) -> None:
+        with homes() as home, patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1), ThreadPoolExecutor(1) as pool:
+            other = dict(action="define", run="other", nodes=[node("api")])
+
+            def compete(task):
+                # The first call has counted the runs but has not published its own record yet.
+                with patch.object(dag_tool, "_workspace_root", return_value=""), patch.object(dag_run, "LOCK_SECONDS", 0):
+                    blocked = pool.submit(call, **other).result(timeout=10)
+                self.assertEqual(blocked.get("reason"), "dag_store_unavailable", blocked)
+                return ""
+
+            with patch.object(dag_tool, "_workspace_root", compete):
+                first = call(action="define", run="first", nodes=[node("api")])
+            self.assertEqual(first["status"], "ok", first)
+            self.assertEqual(call(**other)["reason"], "too_many_runs")
+            self.assertEqual([run["run"] for run, _ in dag_run.session_runs(home.omh, PARENT)], ["first"])
+
+    def test_failed_define_keeps_the_finished_run_and_its_handoff(self) -> None:
+        with homes() as home, patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
+            call(action="define", run="old", nodes=[node("api")])
+            call(action="cancel", run="old")
+            old = dag_run.record_path(home.omh, PARENT, "old")
+            report = handoff(home, "old", "api", "keep")
+            saved = old.read_bytes()
+            new = dag_run.record_path(home.omh, PARENT, "new")
+            absolute = str(home.omh.resolve() / "src" / "api.py")
+            with patch.dict(os.environ, {"TERMINAL_CWD": str(home.omh)}):
+                overlap = call(action="define", run="new", nodes=[
+                    node("api", scope=("src/api.py",)), node("ui", scope=(absolute,))])
+            self.assertEqual(overlap.get("reason"), "write_scope_overlap", overlap)
+            self.assertEqual(old.read_bytes(), saved)
+            self.assertEqual(report.read_text(), "keep")
+            self.assertFalse(new.exists())
+            with patch.object(dag_run, "_with_windows_retry", side_effect=OSError("replace failed")):
+                failed = call(action="define", run="new", nodes=[node("api")])
+            self.assertEqual(failed.get("reason"), "dag_store_unavailable", failed)
+            self.assertEqual(old.read_bytes(), saved)
+            self.assertEqual(report.read_text(), "keep")
+            self.assertFalse(new.exists())
+            self.assertEqual(call(action="define", run="new", nodes=[node("api")])["status"], "ok")
+            self.assertTrue(new.exists())
+            self.assertFalse(old.exists())
+            self.assertFalse(report.parent.exists())
+
+    def test_define_withdraws_the_new_run_if_the_first_old_record_cannot_be_removed(self) -> None:
+        with homes() as home, patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
+            call(action="define", run="old", nodes=[node("api")])
+            call(action="cancel", run="old")
+            old = dag_run.record_path(home.omh.resolve(), PARENT, "old")
+            report = handoff(home, "old", "api", "keep")
+            saved = old.read_bytes()
+            unlink = Path.unlink
+
+            def busy(path, *args, **kwargs):
+                if path == old:
+                    raise PermissionError("record in use")
+                return unlink(path, *args, **kwargs)
+
+            with patch.object(Path, "unlink", busy):
+                failed = call(action="define", run="new", nodes=[node("api")])
+            self.assertEqual(failed.get("reason"), "dag_store_unavailable", failed)
+            self.assertEqual(old.read_bytes(), saved)
+            self.assertEqual(report.read_text(), "keep")
+            self.assertFalse(dag_run.record_path(home.omh, PARENT, "new").exists())
+
+    def test_overfull_session_requires_enough_finished_runs_before_pruning_any(self) -> None:
+        with homes() as home:
+            call(action="define", run="old", nodes=[node("api")])
+            call(action="cancel", run="old")
+            report = handoff(home, "old", "api", "keep")
+            call(action="define", run="active", nodes=[node("api")])
+            with patch.object(dag_run, "MAX_RUNS_PER_SESSION", 1):
+                new = dict(action="define", run="new", nodes=[node("api")])
+                self.assertEqual(call(**new)["reason"], "too_many_runs")
+                self.assertEqual(len(dag_run.session_runs(home.omh, PARENT)), 2)
+                self.assertEqual(report.read_text(), "keep")
+                call(action="cancel", run="active")
+                self.assertEqual(call(**new)["status"], "ok")
+                self.assertEqual([run["run"] for run, _ in dag_run.session_runs(home.omh, PARENT)], ["new"])
+                self.assertFalse(report.parent.exists())
 
     def test_define_rechecks_the_retention_victim_and_keeps_cleanup_locked(self) -> None:
         for change in ("unreadable", "run", "session_id", "name", "unchanged"):
