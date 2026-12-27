@@ -1404,14 +1404,14 @@ def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) ->
         return ""
     where, since, own = str(task.get("workspace_path") or ""), task.get("first_started_at"), os.environ.get("HERMES_SESSION_ID", "")
     # What the card changed since its work started, or by commit time where OMH or this folder does not know the start.
-    spans = [["diff", card.get("card_start"), "HEAD"], ["log", f"--since=@{int(since or 0)}"]]
-    span: list[str] = []
+    asks = [["git", "-c", "core.fsmonitor=false", "diff", card.get("card_start"), "HEAD"],
+            ["git", "-c", "core.fsmonitor=false", "log", f"--since=@{int(since or 0)}"]]
+    argv: list[str] = []
     code, ask = code_state(where), task.get("claimed_source_status") != "review" and card.get("card_read_asked") != run
     if ask:
         known, files = None, ""
-        for span in spans[not card.get("card_start"):1 + bool(since)] if where else ():
-            known, files = _git_read(Path(where), ["git", "-c", "core.fsmonitor=false", *span, "--no-show-signature", "--format=", "--no-renames",
-                                                   "--name-only", "-z"])
+        for argv in asks[not card.get("card_start"):1 + bool(since)] if where else ():
+            known, files = _git_read(Path(where), [*argv, "--no-show-signature", "--format=", "--no-renames", "--name-only", "-z"])
             if known == 0:
                 break
         ask = known == 0 and dag_run.writes_code({"write_scope": list(filter(None, files.split("\0")))})
@@ -1430,7 +1430,7 @@ def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) ->
     if not ask:
         return ""
     return (f"The check of {task_id} passed. Before OMH closes it, somebody else reads the change: start one delegate_task helper with the goal "
-            f"`Review {task_id}: read git -C {shlex.quote(where)} {' '.join(span)}{' -p' * (span[0] == 'log')} against the card, change nothing, "
+            f"`Review {task_id}: read git -C {shlex.quote(where)} {' '.join(argv[3:])}{' -p' * (argv[3] == 'log')} against the card, change nothing, "
             "name each fault with its line`. Settle what it "
             "finds, then call kanban_complete again. Without a helper that closes the card too, and OMH writes on it that nobody reviewed it.")
 
