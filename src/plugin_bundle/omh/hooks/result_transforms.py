@@ -109,6 +109,7 @@ from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import judged_reply
 from ..next_prompt import BLOCK_ONLY_REPLY, without_next_prompt
 from ..output_compactor import compact_large_tool_output
+from ..persistent_worker import _inside_execute_code_sandbox
 from ..remote_wait_nudge import annotate_remote_wait, honest_stop_output
 from ..syntax_check import annotate_edit_syntax_error
 from ..truncated_read_recovery import annotate_truncated_read_recovery
@@ -279,7 +280,8 @@ def _transform_tool_result(**kwargs: Any) -> str | None:
         kwargs = {**kwargs, "result": syntax_checked}
     # After remote-wait and shell round-end passes so both read untouched host fields and
     # any `omh_*` annotation keys survive alongside compacted `output`.
-    compacted = compact_large_tool_output(
+    # Not for a call of a script: code counts and parses that output, and a shortened one gives a wrong answer without an error.
+    compacted = None if _inside_execute_code_sandbox() else compact_large_tool_output(
         tool_name=kwargs.get("tool_name"),
         result=kwargs.get("result"),
         session_id=session_id,
