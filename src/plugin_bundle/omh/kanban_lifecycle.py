@@ -13,7 +13,7 @@ What lives under ``<omh_home>/runtime/kanban_lifecycle/<board_ref>/``:
     records written only after OMH runs the contract's verification commands
     through ``tools/evidence_tool.py::run_verification_command`` against a clean
     git worktree and verifies that ``HEAD`` stayed unchanged before and after
-    the commands ran. ``<task_id>.<random>.refused`` beside it: a later look that was refused before any command ran.
+    the commands ran.
 
 Authority boundary (stated plainly):
   - Within Hermes agent sessions where the OMH plugin is loaded,
@@ -43,13 +43,10 @@ import os
 import re
 import shlex
 import sqlite3
-import stat
 import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import suppress
-from functools import partial
 from pathlib import Path
 from typing import Any, Final
 
@@ -152,41 +149,16 @@ def _receipt_path(omh_home: str | Path, board: object, task_id: str, hermes_home
     return _store_root(omh_home, board, hermes_home) / "receipts" / f"{task_id}.json"
 
 
-def _read_stored(path: Path) -> dict[str, Any] | None:
-    """None only when there is no such record. One that is there and cannot be read raises: what it says is not known."""
-    try:
-        info = path.lstat()
-        if path.parent.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_RECORD_BYTES:
-            raise ValueError("not a file OMH wrote")
-        parsed = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(parsed, dict):
-            raise ValueError("not a JSON object")
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError, RecursionError) as exc:
-        raise OSError(f"{path} cannot be read: {exc}") from exc
-    return parsed
-
-
 def _read_json(path: Path) -> dict[str, Any] | None:
     try:
-        return _read_stored(path)
-    except OSError:
+        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+            return None
+        if path.stat().st_size > _MAX_RECORD_BYTES:
+            return None
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError, RecursionError):
         return None
-
-
-def _refusals(receipt: Path) -> list[Path]:
-    """The looks refused since the last one that passed, each in a file of its own: who drops those it saw drops no newer one."""
-    try:  # not `glob`: a folder it may not list looks empty to it
-        return [path for path in receipt.parent.iterdir() if path.match(f"{receipt.stem}.*.refused")]
-    except FileNotFoundError:
-        return []
-
-
-def _settle(refusals: Sequence[Path]) -> None:
-    for refusal in refusals:
-        with suppress(OSError):  # left in place it reopens the card, which is the safe side
-            refusal.unlink(missing_ok=True)
+    return parsed if isinstance(parsed, dict) else None
 
 
 def _render_json(payload: Mapping[str, Any]) -> str:
@@ -721,10 +693,7 @@ def _registered_contract(
     if not clean_tid:
         return None
     board_name = _board_slug(board, hermes_home)
-    try:
-        binding = _read_stored(_binding_path(omh_home, board_name, clean_tid, hermes_home))
-    except OSError as exc:  # it may ask for checks, so it is no absent one
-        return {"verify_required": True, "unreadable": str(exc)}
+    binding = _read_json(_binding_path(omh_home, board_name, clean_tid, hermes_home))
     # A binding carries the contract only once `kanban_create` was observed or
     # the task was registered directly. `verify-task` and the completion
     # observer also write bare bindings (run heads only); such a binding must
@@ -738,10 +707,7 @@ def _registered_contract(
         if snap and isinstance(snap.get("idempotency_key"), str):
             idem = snap["idempotency_key"].strip()
     if idem:
-        try:
-            contract = _read_stored(_contract_path(omh_home, board_name, idem, hermes_home))
-        except OSError as exc:
-            return {"verify_required": True, "unreadable": str(exc)}
+        contract = _read_json(_contract_path(omh_home, board_name, idem, hermes_home))
         if contract is not None:
             if binding is not None:
                 return {**binding, **contract, "parent_task_ids": list(binding.get("parent_task_ids") or [])}
@@ -932,8 +898,6 @@ def verify_kanban_task(
         idempotency_key=str(snapshot.get("idempotency_key") or ""),
         hermes_home=hermes_home,
     )
-    if (contract or {}).get("unreadable"):
-        raise ValueError(f"contract_unreadable:{clean_tid}; {contract['unreadable']}")
     if contract is None or not contract.get("verify_commands"):
         raise ValueError(f"missing_verify_contract:{clean_tid}")
 
@@ -962,15 +926,25 @@ def verify_kanban_task(
         ws = ws.resolve(strict=True)
     workdir_ref = lifecycle_workdir_ref(ws)
     as_it_is = _as_it_is(ws, contract)
-    refused_before = _refusals(_receipt_path(omh_home, board_name, clean_tid, hermes_home))
     head_before, clean_before, clean_err = _commit_state(ws, as_it_is)
     if not head_before and not as_it_is:
         raise ValueError(f"git_head_unreadable:{clean_tid}; {_COMMIT_FIRST}")
-    persist = partial(
-        _persist_and_return_receipt, omh_home=omh_home, hermes_home=hermes_home, board=board_name, task_id=clean_tid,
-        run_id=target_run_id, workdir_ref=workdir_ref, commit_sha=head_before, checks_digest=checks_digest)
     if not clean_before:
-        return persist(dirty=True, ok=False, checks=[], lineage_parents={}, refusal_reason=clean_err or "dirty_worktree")
+        return _persist_and_return_receipt(
+            omh_home=omh_home,
+            hermes_home=hermes_home,
+            board=board_name,
+            task_id=clean_tid,
+            run_id=target_run_id,
+            workdir_ref=workdir_ref,
+            commit_sha=head_before,
+            checks_digest=checks_digest,
+            dirty=True,
+            ok=False,
+            checks=[],
+            lineage_parents={},
+            refusal_reason=clean_err or "dirty_worktree",
+        )
 
     all_parents = _required_parents(snapshot, contract)
     lineage_ok, lineage_err, lineage_parents = _check_parent_lineage(
@@ -981,7 +955,21 @@ def verify_kanban_task(
         parent_ids=all_parents,
     )
     if not lineage_ok:
-        return persist(dirty=False, ok=False, checks=[], lineage_parents=lineage_parents, refusal_reason=lineage_err)
+        return _persist_and_return_receipt(
+            omh_home=omh_home,
+            hermes_home=hermes_home,
+            board=board_name,
+            task_id=clean_tid,
+            run_id=target_run_id,
+            workdir_ref=workdir_ref,
+            commit_sha=head_before,
+            checks_digest=checks_digest,
+            dirty=False,
+            ok=False,
+            checks=[],
+            lineage_parents=lineage_parents,
+            refusal_reason=lineage_err,
+        )
 
     # Pin every declaration before any check runs. A later check may replace
     # an earlier one's output even when git status stays clean.
@@ -1057,13 +1045,20 @@ def verify_kanban_task(
     elif not all_passed:
         refusal = "checks_failed"
 
-    return persist(
+    return _persist_and_return_receipt(
+        omh_home=omh_home,
+        hermes_home=hermes_home,
+        board=board_name,
+        task_id=clean_tid,
+        run_id=target_run_id,
+        workdir_ref=workdir_ref,
+        commit_sha=head_before,
+        checks_digest=checks_digest,
         dirty=dirty_final,
         ok=final_ok,
         checks=check_results,
         lineage_parents=lineage_parents,
         refusal_reason=refusal,
-        settles=refused_before if final_ok else (),
     )
 
 
@@ -1082,7 +1077,6 @@ def _persist_and_return_receipt(
     lineage_parents: dict[str, str],
     refusal_reason: str = "",
     workdir_ref: str = "",
-    settles: Sequence[Path] = (),
 ) -> dict[str, Any]:
     verified_at = _utc_now()
     receipt: dict[str, Any] = {
@@ -1101,10 +1095,6 @@ def _persist_and_return_receipt(
     }
     if refusal_reason:
         receipt["refusal_reason"] = refusal_reason
-    path = _receipt_path(omh_home, board, task_id, hermes_home)
-    if not checks:  # nothing was checked: what an earlier check proved stands, and the refusal is kept beside it until the next check
-        _atomic_write_json(path.with_suffix(f".{os.urandom(6).hex()}.refused"), receipt)
-        return receipt
     envelope = {
         "schema_version": RECEIPT_LEDGER_SCHEMA_VERSION,
         "board": board,
@@ -1118,21 +1108,25 @@ def _persist_and_return_receipt(
             check.pop("command_digest", None)
         if _is_too_large(envelope):
             del receipt["workdir_ref"]
-    _atomic_write_json(path, envelope)
-    _settle(settles)
+    _atomic_write_json(_receipt_path(omh_home, board, task_id, hermes_home), envelope)
 
-    verified = {"last_verified_commit_sha": commit_sha, "last_verified_run_id": run_id} if ok and not dirty and commit_sha else {}
-    _stamp_head(_binding_path(omh_home, board, task_id, hermes_home), board, task_id, run_id, commit_sha, verified)
+    # Record run head SHA on binding so downstream children and read-only views can bind strictly.
+    bpath = _binding_path(omh_home, board, task_id, hermes_home)
+    binding = _read_json(bpath) or {
+        "schema_version": BINDING_SCHEMA_VERSION,
+        "board": board,
+        "task_id": task_id,
+    }
+    run_heads = dict(binding.get("run_heads") or {}) if isinstance(binding.get("run_heads"), Mapping) else {}
+    if commit_sha:
+        run_heads[str(run_id)] = commit_sha
+    binding["run_heads"] = run_heads
+    if ok and not dirty and commit_sha:
+        binding["last_verified_commit_sha"] = commit_sha
+        binding["last_verified_run_id"] = run_id
+    binding["updated_at"] = verified_at
+    _atomic_write_json(bpath, binding)
     return receipt
-
-
-def _stamp_head(path: Path, board: str, task_id: str, run_id: int | None, head: str, seen: Mapping[str, Any]) -> None:
-    """Record the run's head SHA on the binding so downstream children and read-only views can bind strictly."""
-    binding = _read_stored(path) or {"schema_version": BINDING_SCHEMA_VERSION, "board": board, "task_id": task_id}
-    run_heads = binding.get("run_heads") if isinstance(binding.get("run_heads"), Mapping) else {}
-    if head and run_id is not None:
-        run_heads = {**run_heads, str(run_id): head}
-    _atomic_write_json(path, {**binding, "run_heads": run_heads, **seen, "updated_at": _utc_now()})
 
 
 def record_completed_task_head_sha(
@@ -1156,8 +1150,20 @@ def record_completed_task_head_sha(
     head = _git_head_sha(Path(ws_raw))
     if not head:
         return ""
-    _stamp_head(_binding_path(omh_home, board_name, clean_tid, hermes_home), board_name, clean_tid,
-                _resolve_target_run_id(snapshot), head, {"completed_commit_sha": head})
+    bpath = _binding_path(omh_home, board_name, clean_tid, hermes_home)
+    binding = _read_json(bpath) or {
+        "schema_version": BINDING_SCHEMA_VERSION,
+        "board": board_name,
+        "task_id": clean_tid,
+    }
+    run_id = _resolve_target_run_id(snapshot)
+    run_heads = dict(binding.get("run_heads") or {}) if isinstance(binding.get("run_heads"), Mapping) else {}
+    if run_id is not None:
+        run_heads[str(run_id)] = head
+    binding["run_heads"] = run_heads
+    binding["completed_commit_sha"] = head
+    binding["updated_at"] = _utc_now()
+    _atomic_write_json(bpath, binding)
     return head
 
 
@@ -1258,17 +1264,11 @@ def evaluate_completion_gate(
     )
     if contract is None or not contract.get("verify_required"):
         return True, "", ""
-    if contract.get("unreadable"):
-        return False, "contract_unreadable", contract["unreadable"]
     if snapshot is None:
         return False, "task_unreadable", f"could not read Hermes task {clean_tid} from board {board_name!r}"
     if contract.get("card_problem"):
         return False, "no_card_contract", str(contract["card_problem"])
 
-    try:
-        refused_before = _refusals(_receipt_path(omh_home, board_name, clean_tid, hermes_home))
-    except OSError as exc:
-        return False, "receipts_unreadable", str(exc)
     ws = _verification_workspace(snapshot, contract)
     if ws is None:
         return False, "workspace_unavailable", f"task {clean_tid} has no readable git workspace"
@@ -1294,22 +1294,15 @@ def evaluate_completion_gate(
     if target_run_id is None:
         return False, "missing_active_run", f"task {clean_tid} has no active or reviewed run to bind verification"
 
-    oldest, receipt = 0, None
+    oldest = 0
     if contract.get("reads"):  # what passed may be gone since: no commit holds a file outside, not even behind a link
         try:
-            receipt = verify_kanban_task(omh_home=omh_home, hermes_home=hermes_home, board=board_name, task_id=clean_tid, limit=_CLOSE_LOOK_SECONDS)
+            verify_kanban_task(omh_home=omh_home, hermes_home=hermes_home, board=board_name, task_id=clean_tid, limit=_CLOSE_LOOK_SECONDS)
         except TimeoutError:  # that look says nothing, so what OMH saw earlier in this run decides
             oldest = snapshot.get("work_run_id") or target_run_id
         except (OSError, ValueError) as exc:
             return False, "check_not_run", str(exc)
-    try:  # all of them: one that does not read may say anything
-        looks = [look for path in _refusals(_receipt_path(omh_home, board_name, clean_tid, hermes_home)) if (look := _read_stored(path))]
-    except OSError as exc:
-        return False, "receipts_unreadable", str(exc)
-    later = looks[0] if looks and contract.get("reads") else None  # what the others were refused for is asked again here
-    if receipt is None or receipt["ok"]:  # its own refusal counts at once; its own pass only while no later look says otherwise
-        receipt = later or load_task_receipt(
-            omh_home=omh_home, board=board_name, task_id=clean_tid, hermes_home=hermes_home)
+    receipt = load_task_receipt(omh_home=omh_home, board=board_name, task_id=clean_tid, hermes_home=hermes_home)
     if receipt is None:
         return (
             False,
@@ -1354,7 +1347,6 @@ def evaluate_completion_gate(
                 ref = None
             if ws.is_symlink() or ref != check["artifact_refs"][0]:
                 return False, "deliverable_changed", f"a declared output for {clean_tid} is missing or changed"
-    _settle(refused_before)  # what those looks refused is in order now
     return True, "", ""
 
 
@@ -1535,8 +1527,7 @@ def reopen_unverified_card(*, omh_home: str | Path, hermes_home: str | Path, boa
     if code == "workspace_unavailable":  # Hermes removes a finished card's scratch workspace before this hook
         receipt = load_task_receipt(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
         worked = (_read_hermes_task_snapshot(hermes_home, board, task_id) or {}).get("work_run_id") or run_id
-        allowed = (not _refusals(_receipt_path(omh_home, board, task_id, hermes_home))
-                   and receipt.get("ok") is True and isinstance(worked, int) and receipt.get("run_id", 0) >= worked
+        allowed = (receipt.get("ok") is True and isinstance(worked, int) and receipt.get("run_id", 0) >= worked
                    and receipt.get("checks_digest") == contract.get("checks_digest"))
     if allowed:
         _note_check(board, task_id, load_task_receipt(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {})

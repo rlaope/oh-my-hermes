@@ -238,6 +238,7 @@ class RunGateTests(unittest.TestCase):
                     "output_shape": {"format": "json", "required_fields": ["status"]}}
         starts = {
             "taken back": lambda run_id: None,
+            "not available": lambda run_id: None,
             "started": lambda run_id: self.runtime("wrapper", run_id, "--completion-status", "started"),
             "dispatched": lambda run_id: lifecycle.record_codex_dispatch(self.paths, run_id),
         }
@@ -252,7 +253,8 @@ class RunGateTests(unittest.TestCase):
                         self.paths, run_id, postcondition_exit_statuses={"tests": 0} if declared else None)
                     self.assertTrue(summarize_delegated_coding_status(self.paths, run_id)["verification"]["observed"])
 
-                    self.assertEqual(self.runtime("delegate", run_id, "--not-observed"), 0)
+                    word = ["--result", "not_available"] if name == "not available" else []
+                    self.assertEqual(self.runtime("delegate", run_id, "--not-observed", *word), 0)
                     start(run_id)
                     self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:2"), 0)
                     self.assertEqual(self.next_action(run_id), "record_verification_evidence")
@@ -261,6 +263,20 @@ class RunGateTests(unittest.TestCase):
                     self.assertEqual(self.runtime("wrapper", run_id, "--verification-observed"), 0)
                     now = summarize_delegated_coding_status(self.paths, run_id)["verification"]["observed"]
                     self.assertEqual(now, not declared)  # a contract asks for the exit statuses of this result
+
+    def test_a_failed_recheck_that_breaks_off_leaves_no_earlier_pass(self) -> None:
+        contract = {"postconditions": [{"id": "tests", "command": "python -m unittest"}],
+                    "output_shape": {"format": "json", "required_fields": ["status"]}}
+        with redirect_stdout(io.StringIO()):
+            run_id = lifecycle.start_codex_delegation_lifecycle(
+                self.paths, "Fix the failing parser test in src/parser.py", handoff_contract=contract)["run"]["run_id"]
+            lifecycle.record_codex_dispatch(self.paths, run_id)
+            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:1"), 0)
+            lifecycle.record_codex_verification(self.paths, run_id, postcondition_exit_statuses={"tests": 0})
+            with mock.patch.object(lifecycle, "write_handoff_contract_receipt", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                lifecycle.record_codex_verification(self.paths, run_id, postcondition_exit_statuses={"tests": 1})
+            self.assertEqual(self.runtime("wrapper", run_id, "--verification-observed"), 0)
+        self.assertFalse(summarize_delegated_coding_status(self.paths, run_id)["verification"]["observed"])
 
     def test_new_work_on_a_verified_run_is_not_verified(self) -> None:
         with redirect_stdout(io.StringIO()):

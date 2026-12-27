@@ -262,7 +262,8 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
         raise ValueError(f"the run already has the result {stored['result']}; record --not-observed before another one")
     # Also when the next result comes: an older OMH took one back and left its verification.
     results = (stored.get("result"), record["result"])
-    if "not_observed" in results and results[0] != results[1] and (run_dir / WRAPPER_FILE).exists():
+    taken_back = stored.get("observed") and not record["observed"]
+    if (taken_back or "not_observed" in results and results[0] != results[1]) and (run_dir / WRAPPER_FILE).exists():
         write_wrapper_contract(run_dir, {"completion_status": "unknown"}, new_work=True)
     atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
     _append_record_event(
@@ -276,12 +277,9 @@ def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any], *, new_work: 
 
     New work, as every start is, keeps neither the verification of the work before it nor its exit-status receipt.
     """
-    new_work = new_work or wrapper.get("completion_status") == "started"
-    if new_work:
-        (run_dir / HANDOFF_CONTRACT_RECEIPT_FILENAME).unlink(missing_ok=True)
-
     def merged(stored: dict[str, Any]) -> dict[str, Any]:
-        if new_work:
+        if new_work or wrapper.get("completion_status") == "started":
+            (run_dir / HANDOFF_CONTRACT_RECEIPT_FILENAME).unlink(missing_ok=True)
             stored = {**stored, "verification_observed": False}
         if wrapper.get("verification_observed") and stored.get("completion_status") in {"blocked", "failed", "cancelled"}:
             stored = {**stored, "completion_status": "unknown"}
