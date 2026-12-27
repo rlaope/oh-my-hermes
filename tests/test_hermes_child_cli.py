@@ -464,10 +464,10 @@ class HermesChildCliTests(unittest.TestCase):
         self.assertEqual((status, stdout), (2, ""))
         self.assertIn("invalid", stderr)
 
-    def test_cancel_signals_only_matching_live_process_identity(self) -> None:
+    def running_record(self, identity: dict[str, str]) -> Path:
+        """A prepared child-456 whose active record names a dispatcher of this identity; returns that record."""
         run_cli(self.base("prepare"), stdin_text="cancel target")
         active_path = self.omh_home / "coding" / "hermes-child" / "child-456" / "active.json"
-        identity = {"start_time": "123.456", "executable": "/safe/omh"}
         active_path.write_text(
             json.dumps(
                 {
@@ -481,21 +481,39 @@ class HermesChildCliTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+        return active_path
+
+    def test_cancel_signals_only_matching_live_process_identity(self) -> None:
+        identity = {"start_time": "123.456", "executable": "/safe/omh"}
+        self.running_record(identity)
         with patch("omh.commands.hermes_child._process_identity", return_value=identity), patch(
             "omh.commands.hermes_child.os.kill"
         ) as kill:
-            status, stdout, stderr = run_cli(
-                [
-                    "--omh-home", str(self.omh_home), "coding", "hermes-child",
-                    "cancel", "--run-id", "child-456",
-                ]
-            )
+            status, stdout, stderr = self.act("cancel")
         self.assertEqual(status, 0, stderr)
         kill.assert_called_once_with(43210, signal.SIGTERM)
         self.assertEqual(json.loads(stdout)["status"], "prepared")
+
+    def test_cancel_that_sent_its_signal_succeeds_without_a_readable_status(self) -> None:
+        identity = {"start_time": "123.456", "executable": "/safe/omh"}
+        record = self.running_record(identity).with_name("observation.json")
+        released = json.loads(record.read_text(encoding="utf-8"))
+        del released["hmac_sha256"]  # as 7.0.0 leaves it when it stops between its record and its signature file
+        record.write_text(json.dumps(released), encoding="utf-8")
+        with patch("omh.commands.hermes_child._process_identity", return_value=identity), patch(
+            "omh.commands.hermes_child.os.kill"
+        ) as kill:
+            status, stdout, stderr = self.act("cancel")
+        kill.assert_called_once_with(43210, signal.SIGTERM)
+        self.assertEqual((status, stdout), (0, ""), stderr)
+        self.assertIn("asked child-456 to stop", stderr)
+        self.assertIn("status is not readable", stderr)
+
+    def test_cancel_of_a_dead_dispatcher_leaves_its_active_record(self) -> None:
+        active_path = self.running_record({"start_time": "123.456", "executable": "/safe/omh"})
         with patch("omh.commands.hermes_child._process_identity", side_effect=ProcessLookupError):
-            status, _, stderr = self.act("cancel")
-        self.assertEqual(status, 2)
+            status, stdout, stderr = self.act("cancel")
+        self.assertEqual((status, stdout), (2, ""))
         self.assertIn("no longer active", stderr)
         self.assertTrue(active_path.exists(), "only the dispatch that holds the id removes this record")
 

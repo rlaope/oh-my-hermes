@@ -159,7 +159,11 @@ def cmd_hermes_child_cancel(args: argparse.Namespace) -> int:
         raise OmhError(f"Hermes child run is no longer active: {args.run_id}") from exc
     # A signal is a request: how the child ended is the dispatcher's to record and `status`' to show.
     print(f"omh: asked {args.run_id} to stop; `status` shows its end once that is recorded", file=sys.stderr)
-    return cmd_hermes_child_status(args)
+    try:
+        return cmd_hermes_child_status(args)
+    except OmhError as exc:  # the signal is out, so this is no failed cancel
+        print(f"omh: its status is not readable now: {exc}", file=sys.stderr)
+        return 0
 
 
 def _prepared_observation(args: argparse.Namespace) -> dict[str, JsonValue]:
