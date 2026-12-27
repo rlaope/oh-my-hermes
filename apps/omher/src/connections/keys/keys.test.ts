@@ -22,7 +22,7 @@ describe("model keys", () => {
     const also = [{ origin: "https://b.example", host: "b.example" }, { origin: "http://127.0.0.1:9", host: "127.0.0.1" }];
     expect(plainWay(row({}))).toBe(true);
     expect(plainWay(row({ also }))).toBe(false);
-    expect(goesText(row({ also }), "Kami")).toMatch(/the address of Prov\.\nAlso found in the settings of Kami: the key can go to b\.example, http:\/\/127\.0\.0\.1:9 too\./);
+    expect(goesText(row({ also }), "Kami")).toMatch(/the address of Prov\.\nomher also found that the key can go to b\.example, http:\/\/127\.0\.0\.1:9\./);
     expect(seenOf(row({ also }))).toEqual(["default", "https://a.example", "https://b.example", "http://127.0.0.1:9"]);
     expect(plainWay(row({ unclear: "terminal.env_passthrough" }))).toBe(false);
     expect(goesText(row({ unclear: "terminal.env_passthrough" }), "Kami")).toMatch(/“terminal\.env_passthrough” in the settings of Kami.*saves no key here/s);

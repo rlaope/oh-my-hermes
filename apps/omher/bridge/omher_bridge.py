@@ -20129,9 +20129,11 @@ def uses(var):
     for hit, above, at, url in found:
         met |= hit
         out += [(cut(url), place(at))] if url else reach(above, at)
-    for _, above, at, key in leaves:
-        if at[-1:] == ("key_cmd",) and not key:  # Hermes gives this command every key, and sends what it prints to that entry's address
-            out += reach(above, at)
+    for text, above, at, key in leaves:
+        if at[-1:] == ("key_cmd",) and text and not key:  # Hermes gives this command every key, and sends what it prints to that entry's address
+            way = reach(above, at)
+            if any(found for _, _, found in above) or any(u for u, _ in way):
+                out += way
     for pid in readers(names):
         met |= names & set(keyed[pid].api_key_env_vars)
         out += home(pid)

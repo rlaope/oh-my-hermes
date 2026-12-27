@@ -572,7 +572,7 @@ export const ko: Record<Key, string> = {
   "kv.to.other": "봇({bot})의 설정 때문에 {name}의 원래 주소가 아닌 곳으로 보내요: {site}",
   "kv.to.unknown": "Hermes가 어디로 보낼지 omher는 알 수 없어요. 알려진 주소: {site}",
   "kv.to.none": "Hermes가 어디로 보낼지 omher는 알 수 없어요. 먼저 봇의 설정을 확인하세요.",
-  "kv.to.also": "봇({bot})의 설정에서 찾은 다른 주소로도 키가 갈 수 있어요: {site}",
+  "kv.to.also": "omher가 찾은 다른 주소로도 키가 갈 수 있어요: {site}",
   "kv.may": "Hermes와 플러그인, 프로그램은 이 키를 다른 곳에도 쓸 수 있고, omher가 모두 알 수는 없어요. 설정을 믿을 수 있는 봇에만 키를 저장하세요.",
   "kv.to.unclear": "봇({bot})의 설정 ‘{place}’에서도 이 키를 쓰는데, 거기서 키를 어디로 보내는지 omher는 알 수 없어요. 그래서 여기서는 키를 저장하지 않아요.",
   "kv.unclear.way": "계속하려면 그 설정을 바꾸거나, Hermes가 있는 컴퓨터의 터미널에서 이 명령을 실행하세요. 그러면 Hermes가 키를 직접 물어봐요.\n{cmd}",

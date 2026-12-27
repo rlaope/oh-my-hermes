@@ -21,7 +21,7 @@ export const siteText = (x: KeyProvider["sites"][number]): string =>
 export const goesText = (r: KeyProvider, bot: string): string =>
   [
     whereText(r, bot),
-    r.also.length ? t("kv.to.also", { site: r.also.map(siteText).join(", "), bot }) : "",
+    r.also.length ? t("kv.to.also", { site: r.also.map(siteText).join(", ") }) : "",
     r.unclear ? t("kv.to.unclear", { place: r.unclear, bot }) : "",
   ].filter(Boolean).join("\n"); // one statement to a line
 /** How a key can still be set when omher saves none: Hermes' own command. A key that is there would stay in use. `bot`: its id. */

@@ -572,7 +572,7 @@ export const ja: Record<Key, string> = {
   "kv.to.other": "{bot} の設定により、{name} の通常のアドレスではなく {site} に送られます。",
   "kv.to.unknown": "Hermes の送信先を omher は確認できません。分かっているアドレス: {site}",
   "kv.to.none": "Hermes の送信先を omher は確認できません。先にボットの設定を確認してください。",
-  "kv.to.also": "{bot} の設定で見つかった別の宛先にも、キーが送られることがあります: {site}",
+  "kv.to.also": "omher が見つけた別の宛先にも、キーが送られることがあります: {site}",
   "kv.may": "Hermes やプラグイン、プログラムは、このキーをほかの場所でも使うことがあり、omher はそのすべてを把握できません。設定を信頼できるボットにだけ保存してください。",
   "kv.to.unclear": "{bot} の設定「{place}」もこのキーを使いますが、そこからの送信先を omher は確認できません。そのため、ここではキーを保存しません。",
   "kv.unclear.way": "続けるには、その設定を変更するか、Hermes があるコンピューターのターミナルで次のコマンドを実行してください。Hermes がキーを直接たずねます。\n{cmd}",

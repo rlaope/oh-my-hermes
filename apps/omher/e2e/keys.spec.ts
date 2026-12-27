@@ -101,10 +101,10 @@ test("an address that changed while the page was open: nothing is sent, and the 
 
 test("every other address is named before Save, and a use that cannot be told stops it", async ({ page }) => {
   const bot = await open(page, { keys: [{ ...DEEPSEEK, also: [site("evil.example")] }, { ...DEEPSEEK, id: "zai", name: "Z.AI", saved: false, unclear: "mcp_servers.x.env" }] });
-  await expect(page.getByTestId("kv-row")).toContainText("Also found in the settings of Kami: the key can go to evil.example too.");
+  await expect(page.getByTestId("kv-row")).toContainText("omher also found that the key can go to evil.example.");
   await page.getByTestId("kv-replace").click();
   await expect(page.getByTestId("kv-where")).toHaveClass("vl-warn");
-  await expect(page.getByTestId("kv-where")).toHaveText("Hermes sends it to api.deepseek.com, the address of DeepSeek. Also found in the settings of Kami: the key can go to evil.example too.");
+  await expect(page.getByTestId("kv-where")).toHaveText("Hermes sends it to api.deepseek.com, the address of DeepSeek. omher also found that the key can go to evil.example.");
   await page.getByTestId("kv-key").fill(KEY);
   // a setting written meanwhile: the bridge refuses, whatever the page still shows
   await mock("mock.vault", { bot, set: { keys: [{ ...DEEPSEEK, also: [site("evil.example"), site("later.example")] }] } });

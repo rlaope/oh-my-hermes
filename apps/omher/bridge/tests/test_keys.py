@@ -333,6 +333,10 @@ class Probe(unittest.TestCase):
         for text in ("printenv DEEPSEEK_API_KEY", "op read op://a/b"):
             self.assertEqual(self.goes(f"providers: {{y: {{base_url: {NEW}, key_cmd: '{text}'}}}}"), ("default", [NEW], ""))
 
+        for entry in (f"base_url: {NEW}, key_cmd: ''", "key_cmd: pass z"):  # no command, or no address: not a reason to refuse every key
+            self.assertEqual(self.goes(f"providers: {{y: {{{entry}}}}}"), ("default", [], ""), entry)
+        self.assertEqual(self.goes("providers: {y: {key_cmd: printenv DEEPSEEK_API_KEY}}")[2], "providers.y.key_cmd")
+
     def test_other_spellings_of_a_variables_setting(self):
         for k in ("keyEnv", "apiKeyEnv", "api_key_env"):
             self.assertEqual(self.goes(f"providers: {{y: {{baseUrl: {NEW}, {k}: DEEPSEEK_API_KEY}}}}"), ("default", [NEW], ""), k)

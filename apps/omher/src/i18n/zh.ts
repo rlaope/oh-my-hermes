@@ -572,7 +572,7 @@ export const zh: Record<Key, string> = {
   "kv.to.other": "{bot} 的设置会把它发送到 {site}，而不是 {name} 的常用地址。",
   "kv.to.unknown": "omher 无法确定 Hermes 会把它发送到哪里。已知地址：{site}。",
   "kv.to.none": "omher 无法确定 Hermes 会把它发送到哪里。请先检查机器人的设置。",
-  "kv.to.also": "在 {bot} 的设置中还发现，密钥也可能被发送到：{site}。",
+  "kv.to.also": "omher 还发现，密钥也可能被发送到：{site}。",
   "kv.may": "Hermes 及其插件和程序还可能在其他地方使用这个密钥，omher 无法全部看到。请只为设置可信的机器人保存密钥。",
   "kv.to.unclear": "{bot} 的设置“{place}”也使用这个密钥，omher 无法确定那里会把它发送到哪里，因此不会在这里保存密钥。",
   "kv.unclear.way": "要继续，请更改该设置，或在 Hermes 所在电脑的终端中运行以下命令，Hermes 会直接询问密钥：\n{cmd}",

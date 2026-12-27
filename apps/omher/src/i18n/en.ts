@@ -574,7 +574,7 @@ export const en = {
   "kv.to.other": "The settings of {bot} send it to {site}, not to the usual address of {name}.",
   "kv.to.unknown": "omher cannot tell where Hermes will send it. Known address: {site}.",
   "kv.to.none": "omher cannot tell where Hermes will send it. Check the settings of the bot first.",
-  "kv.to.also": "Also found in the settings of {bot}: the key can go to {site} too.",
+  "kv.to.also": "omher also found that the key can go to {site}.",
   "kv.may": "Hermes, its plugins and programs can use this key in other places too, and omher does not see all of them. Save it only for a bot whose settings you trust.",
   "kv.to.unclear": "“{place}” in the settings of {bot} uses this key too, and omher cannot tell where that sends it. So it saves no key here.",
   "kv.unclear.way": "To go on, change that setting, or run this in a terminal on the computer where Hermes runs, and Hermes asks for the key itself:\n{cmd}",
