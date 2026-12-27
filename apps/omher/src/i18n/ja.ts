@@ -4778,6 +4778,7 @@ export const ja: Record<Key, string> = {
   "rooms.noteBytes": "{n} / 4096 バイト",
   "rooms.purposeLong": "目的は500文字以内にしてください。",
   "rooms.recover": "下書きを復元",
+  "rooms.downloadEmpty": "ファイルが空のため、添付ファイルをダウンロードできませんでした。",
   "rooms.unconfirmed": "処理を確認できませんでした。再試行の前にルームを確認してください。",
   "row.chatChanged": "会話が変わりました。開き直して対象を確認してください。",
   "row.clearBusy": "回答が終わってから会話を消去してください。",

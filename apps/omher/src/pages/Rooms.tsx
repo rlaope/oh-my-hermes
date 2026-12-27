@@ -16,6 +16,7 @@ import { OPEN_ROOM_SETTINGS_EVENT, resolveRoomBot, takePendingRoomSettings } fro
 import { cancelRoomDraftRestore, getDraft, onDraftChange, roomDraftKey, setDraft } from "../app/drafts";
 import { forgetScroll, getScroll, readingId, rememberScroll, restoreScroll, roomScrollKey, type SavedScroll } from "../chat/parts/scrollMemory";
 import { errorLine } from "./kit";
+import { saveBase64Download } from "../lib/saveDownload";
 import { DotsIcon } from "./icons";
 import { activeMentionAt, applyMention, filterMentionOptions, splitMentions, type ActiveMention } from "./roomMentions";
 import { RoomHistory } from "./RoomHistory";
@@ -112,21 +113,6 @@ function fileToBase64(file: File): Promise<string> {
     };
     reader.readAsDataURL(file);
   });
-}
-
-function triggerBase64Download(name: string, mime: string, b64: string): void {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  const blob = new Blob([bytes], { type: mime || "application/octet-stream" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name || "file";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
 // Incremental pages keep old event objects. Only new or amended messages need new bubbles,
@@ -1075,9 +1061,11 @@ const RoomWorkspace = memo(function RoomWorkspace(s: RoomProps) {
 
   const downloadAttachment = useCallback(async (eventId: string, att: RoomAttachment) => {
     if (!hostName || !selectedId || !eventId) return;
+    setErr(null);
     try {
       const res = await getStore().actions.roomsAttachDownload(hostName, selectedId, eventId, att.attachment_id);
-      if (res.data_base64) triggerBase64Download(res.name || att.name, res.mime || att.mime, res.data_base64);
+      if (!res.data_base64) throw new Error(t("rooms.downloadEmpty"));
+      await saveBase64Download(res.name || att.name, res.mime || att.mime, res.data_base64);
     } catch (e) {
       setErr(errorLine(e, hostLabel));
     }
