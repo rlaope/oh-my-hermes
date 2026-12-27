@@ -10,6 +10,7 @@ of the exact bytes it read; every path, scope and ownership check still runs on 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from importlib import import_module
 import io
 import os
@@ -619,10 +620,7 @@ def resolve_homes(omh_home: str | Path | None = None, hermes_home: str | Path | 
         return expand_path(omh_home, hermes_home=home), home
     host = _host()
     if host is None:
-        configured = _standalone_configured_home(home)
-        if configured is not _MISSING:
-            return expand_path(configured, hermes_home=home, relative_to=home), home
-        return standalone_default_omh_home(home), home
+        return standalone_omh_home(home, os.environ), home
     active_home = default_hermes_home()
     if home != active_home:
         raise RuntimeBindingError("OMH requires an explicit home pair for an offline profile")
@@ -655,6 +653,13 @@ def unset_launch_omh_home(hermes_home: Path | None = None) -> Path:
     this is the store its plugin reads and writes (#1960).
     """
     return expand_path("~/.omh", hermes_home=hermes_home)
+
+
+def standalone_omh_home(home: Path, environ: Mapping[str, str]) -> Path:
+    """The store outside a Hermes host: the home's own setting, then `OMH_HOME`, then `~/.omh`."""
+    configured = _standalone_configured_home(home)
+    return expand_path(environ.get("OMH_HOME", "").strip() or "~/.omh", hermes_home=home) if configured is _MISSING else expand_path(
+        configured, hermes_home=home, relative_to=home)
 
 
 def standalone_default_omh_home(hermes_home: Path | None = None) -> Path:

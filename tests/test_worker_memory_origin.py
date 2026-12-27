@@ -14,6 +14,7 @@ from _module_patch import patch_modules
 
 load_local_package()
 from omh.plugin_bundle.omh import kanban_lifecycle, persistent_background  # noqa: E402
+from omh.plugin_bundle.omh.runtime_paths import resolve_homes  # noqa: E402
 from omh.tui.kanban_actions import KanbanClient  # noqa: E402
 from omh.tui.kanban_guards import CapabilityProbe, GuardedHermesClient  # noqa: E402
 from omh.tui.kanban_ticket import create_ticket_integration  # noqa: E402
@@ -29,7 +30,9 @@ def discord(chat: str, kind: str = "group", **more: object) -> dict[str, object]
     return {"platform": "discord", "chat_type": kind, "chat_id": chat, "user_id": DISCORD_OWNER, "chat_name": "shop", **more}
 
 
-# (what filed the card, `sessions.source`, its origin, what the worker gets)
+LOCAL = {"platform": "local", "chat_type": "dm", "chat_id": "local-1", "user_id": "uid:501"}
+
+# (what filed the card, `sessions.source`, its origin, what the worker gets[, what created the session])
 ORIGINS = (
     ("a Discord channel", "discord", discord(CHANNEL), "channel"),
     ("a thread Hermes opened there", "discord", discord(THREAD, "thread", parent_chat_id=CHANNEL, auto_thread_created=True), "channel"),
@@ -39,7 +42,13 @@ ORIGINS = (
     ("a Slack channel", "slack", {**SLACK_CHAT, "chat_type": "group", "chat_id": SLACK_TEAM}, "slack"),
     ("the terminal", "cli", None, "owner"),
     ("the full-screen terminal", "tui", None, "owner"),
-    ("a terminal through the gateway", "local", {"platform": "local", "chat_type": "dm", "chat_id": "local-1", "user_id": "uid:501"}, "owner"),
+    ("a terminal through the gateway", "local", LOCAL, "owner", "cli"),
+    ("the desktop app through the gateway", "local", LOCAL, "owner", "desktop"),
+    ("an editor", "local", LOCAL, "nothing", "acp"),
+    ("a relay that says local", "local", {**LOCAL, "chat_id": "room-7"}, "nothing", "local"),
+    ("a gateway session nobody says who created", "local", LOCAL, "nothing"),
+    ("a chat resumed in a terminal", "cli", LOCAL, "nothing", "discord"),
+    ("a terminal's session that moved to a channel", "discord", discord(OTHER), "nothing", "cli"),
     ("the owner's Slack DM", "slack", SLACK_CHAT, "owner"),
     ("somebody else's Slack DM", "slack", {**SLACK_CHAT, "user_id": "U02OTHER"}, "nothing"),
     ("a Slack group DM", "slack", {**SLACK_CHAT, "chat_id": "G0MPIM123"}, "nothing"),
@@ -68,12 +77,13 @@ class WorkerMemoryOriginTests(_Messenger):
             self.gateway(name, platform, **{field: value for field, value in place.items() if field != "platform"})
             self.facts[name] = str(self.capture(name, f"Reviews in {name} use the release checklist.")["record_id"])
 
-    def worker(self, card: str, *, terminal: bool = False, session: str = ""):
+    def worker(self, card: str, *, terminal: bool = False, session: str = "", board_db: object = ""):
         """The process Hermes' gateway starts for a card (`agent/managed_worker.py`): its own session is its `chat_id`, the account its `user_id`.
 
         Without a gateway it is a terminal session with the card in its environment."""
         session = session or f"w-{card}-{terminal}"
-        with patch.dict(os.environ, {"HERMES_KANBAN_TASK": card, "HERMES_SESSION_SOURCE": "kanban", "HERMES_KANBAN_HOME": "", "HERMES_KANBAN_BOARD": ""}):
+        with patch.dict(os.environ, {"HERMES_KANBAN_TASK": card, "HERMES_SESSION_SOURCE": "kanban", "HERMES_KANBAN_HOME": "", "HERMES_KANBAN_BOARD": "",
+                                     "HERMES_KANBAN_DB": str(board_db)}):
             live = self.console(session) if terminal else self.gateway(
                 session, "kanban", chat_id=session, user_id="uid:501", user_name=None, chat_name=None)
             return live, self.turn(live, 1, "release checklist", author_id="kanban:dispatcher", author_is_bot=True)
@@ -85,10 +95,10 @@ class WorkerMemoryOriginTests(_Messenger):
                 self.assertEqual(rendered_ids(self.worker(card, terminal=terminal)[1]), wanted)
 
     def test_a_worker_gets_what_the_chat_that_filed_its_card_sees(self) -> None:
-        for number, (name, source, origin, expected) in enumerate(ORIGINS):
+        for number, (name, source, origin, expected, *creator) in enumerate(ORIGINS):
             with self.subTest(name=name):
                 card, session = f"t_{number:08x}", f"filed-{number}"
-                store_session(self.hermes, session, source, origin)
+                store_session(self.hermes, session, source, origin, *creator)
                 file_card(self.home, self.hermes, card, session)
                 self.assert_gets(card, expected)
 
@@ -106,9 +116,49 @@ class WorkerMemoryOriginTests(_Messenger):
         file_card(self.home, self.hermes, "t_00000001", "chat-b")
         created(self.home, self.hermes, "t_00000001", "console", idempotency_key="k")
         self.assert_gets("t_00000001", "channel")
-        store_card(self.hermes, "t_00000002", age=3600)
-        created(self.home, self.hermes, "t_00000002", "console", idempotency_key="old")
+        store_card(self.hermes, "t_00000002", age=30)  # filed where OMH saw nothing, then returned for the same key
+        created(self.home, self.hermes, "t_00000002", "console", idempotency_key="old", took=0.2)
         self.assert_gets("t_00000002", "nothing")
+
+    def test_a_session_that_moves_later_changes_nothing(self) -> None:
+        """`/resume` and `/handoff` rewrite the row of the session: here a channel's becomes the owner's, and a terminal's a channel's."""
+        store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
+        store_session(self.hermes, "console", "cli")
+        file_card(self.home, self.hermes, "t_00000001", "chat-b")
+        file_card(self.home, self.hermes, "t_00000002", "console")
+        store_session(self.hermes, "chat-b", "slack", SLACK_CHAT)
+        store_session(self.hermes, "console", "discord", discord(OTHER))
+        self.assert_gets("t_00000001", "channel")
+        self.assert_gets("t_00000002", "owner")
+
+    def test_a_note_belongs_to_one_board_file(self) -> None:
+        store_session(self.hermes, "console", "cli")
+        file_card(self.home, self.hermes, "t_00000001", "console")
+        other = self.hermes.parent / "other-board.db"
+        store_card(self.hermes, "t_00000001", board_db=other)
+        self.assertEqual(rendered_ids(self.worker("t_00000001", board_db=other)[1]), [])
+        # A pinned worker names another board, and Hermes files on the pinned one all the same.
+        store_card(self.hermes, "t_00000002", board_db=other)
+        created(self.home, self.hermes, "t_00000002", "console", board_db=other)
+        store_card(self.hermes, "t_00000003", board_db=other)
+        with patch_modules({"agent": NS(), "agent.delegation_context": NS(owned_kanban_task=lambda: os.environ["HERMES_KANBAN_TASK"])}):
+            created(self.home, self.hermes, "t_00000003", "worker", worker_of="t_00000002", board_db=other, board="elsewhere")
+        self.assertEqual(rendered_ids(self.worker("t_00000003", board_db=other)[1]), [self.facts["owner"]])
+        self.assert_gets("t_00000003", "nothing")
+
+    def test_another_profiles_session_is_nothing(self) -> None:
+        """Two profiles share the board and one OMH home; the worker's profile is not the one that filed the card."""
+        first = self.hermes / "profiles" / "first"
+        first.mkdir(parents=True)
+        store_session(first, "console", "cli")
+        store_card(self.hermes, "t_00000001")
+        created(self.home, first, "t_00000001", "console")
+        self.assert_gets("t_00000001", "nothing")
+
+    def test_the_terminals_board_writes_to_the_store_the_profile_names(self) -> None:
+        (self.hermes / "config.yaml").write_text(f"plugins:\n  entries:\n    omh:\n      settings:\n        omh_home: {self.home}\n", encoding="utf-8")
+        for environ in ({}, {"OMH_HOME": str(self.home.parent / "elsewhere")}):
+            self.assertEqual(KanbanClient({"HERMES_HOME": str(self.hermes), "PATH": "", **environ}).omh_home, resolve_homes(hermes_home=self.hermes)[0])
 
     def test_no_note_or_no_such_session_here_is_nothing(self) -> None:
         store_session(self.hermes, "console", "cli")
@@ -175,7 +225,9 @@ class WorkerMemoryOriginTests(_Messenger):
         self.assertIsNone(kanban_lifecycle.load_task_contract(
             omh_home=self.home, board="default", task_id="t_00000001", hermes_home=self.hermes))
         notes = [path for path in (self.home / "runtime" / "kanban_lifecycle").rglob("*.json")]
-        self.assertEqual([(path.parent.name, json.loads(path.read_text(encoding="utf-8"))) for path in notes], [("filed", {"session_id": "console"})])
+        self.assertEqual([path.parent.parent.name for path in notes], ["filed"])
+        if os.name == "posix":
+            self.assertEqual(notes[0].stat().st_mode & 0o777, 0o600)
 
 
 if __name__ == "__main__":

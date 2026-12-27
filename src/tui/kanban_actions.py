@@ -9,6 +9,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import time
 from typing import Any
 
 from ..plugin_bundle.omh.kanban_board_reader import (
@@ -21,6 +22,7 @@ from ..plugin_bundle.omh.kanban_receipt_store import (
     load_lifecycle_recorded_head_sha,
 )
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
+from ..plugin_bundle.omh.runtime_paths import RuntimeBindingError, standalone_omh_home
 from .bot_board import board_homes
 from .history import history_path
 from .kanban_query import BoardInfo, BoardQuery, PageResult, discover_boards, query_board_sqlite, read_board_info
@@ -120,8 +122,10 @@ class KanbanClient:
         home = history.parent.expanduser() if history else Path.home() / ".hermes"
         self.home = home.parent.parent if home.parent.name == "profiles" else home
         self.root = Path(environ.get("HERMES_KANBAN_HOME", "").strip() or self.home).expanduser().absolute()
-        raw_omh_home = environ.get("OMH_HOME", "").strip()
-        self.omh_home = Path(raw_omh_home).expanduser().absolute() if raw_omh_home else (Path.home() / ".omh")
+        try:
+            self.omh_home = standalone_omh_home(home.absolute(), environ)
+        except RuntimeBindingError:
+            self.omh_home = Path(environ.get("OMH_HOME", "").strip() or "~/.omh").expanduser().absolute()
         self.env = dict(environ)
         self.path = environ.get("PATH")
         # Do not turn a fenced worker environment into an operator environment.
@@ -432,11 +436,12 @@ class KanbanClient:
                 return "Check the selected Kanban board or specify its name after the task ID."
         return persistent_background.task_status(home, profile or owner, reference, board_root=self.root)
 
-    def note_filed(self, board: str, task_id: str, session: str) -> None:
+    def note_filed(self, board: str, task_id: str, session: str, began: float) -> None:
         """This terminal's session filed the card: its worker's memory follows that session."""
         from ..plugin_bundle.omh.kanban_lifecycle import note_filing
 
-        note_filing(omh_home=self.omh_home, hermes_home=self.env.get("HERMES_HOME") or self.home, board=board, task_id=task_id, session_id=session)
+        note_filing(omh_home=self.omh_home, hermes_home=self.env.get("HERMES_HOME") or self.home, began=began,
+                    board_db=read_board_info(self.root, board, board).path, task_id=task_id, session_id=session)
 
     def create_persistent_task(self, profile: str, session: str, objective: str) -> str:
         """Submit just the explicitly requested objective to the current board. Never start a worker."""
@@ -466,6 +471,7 @@ class KanbanClient:
         env["HERMES_HOME"] = str(self.home)
         env["HERMES_KANBAN_HOME"] = str(self.root)
         env["HERMES_DISABLE_LAZY_INSTALLS"] = "1"  # submitting a local card must not bootstrap optional plugins
+        began = time.time()
         try:
             result = subprocess.run(
                 [binary, "-p", owner, "kanban", "--board", board, *args],
@@ -476,7 +482,7 @@ class KanbanClient:
             return persistent_background.describe("", None, profile=owner, board=board)
         said = persistent_background.describe(result.stdout, result.returncode, profile=owner, board=board)
         if said.startswith(persistent_background.RECEIPT):
-            self.note_filed(board, said[len(persistent_background.RECEIPT):].split()[0], session)
+            self.note_filed(board, said[len(persistent_background.RECEIPT):].split()[0], session, began)
         return said
 
     def profiles(self) -> tuple[str, ...]:
@@ -735,6 +741,7 @@ class KanbanClient:
         child_env["HERMES_KANBAN_HOME"] = str(self.root)
         child_env["HERMES_HOME"] = str(self.home)
 
+        began = time.time()
         try:
             result = subprocess.run(
                 argv,
@@ -763,7 +770,7 @@ class KanbanClient:
             raise KanbanError("Hermes created a non-worktree ticket; expected workspace_kind='worktree'.")
 
         task_id = str(payload["id"])
-        self.note_filed(board, task_id, session)
+        self.note_filed(board, task_id, session, began)
         return {
             "task_id": task_id,
             "board": board,

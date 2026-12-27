@@ -9,7 +9,7 @@ What lives under ``<omh_home>/runtime/kanban_lifecycle/<board_ref>/``:
   - ``bindings/<task_id>.json``: host-observed bindings from a concrete Hermes
     task id (``t_xxxxxxxx``) to its contract, declared parent task ids, and
     recorded completion commit SHAs.
-  - ``filed/<task_id>.json``: the session that filed the card (`note_filing`).
+  - ``filed/<board file>/<task_id>.json``, beside the boards: where the session that filed the card stood (`note_filing`).
   - ``receipts/<task_id>.json``: OMH-minted ``kanban_verification_receipt/v1``
     records written only after OMH runs the contract's verification commands
     through ``tools/evidence_tool.py::run_verification_command`` against a clean
@@ -48,6 +48,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Final
 
@@ -68,6 +69,7 @@ from .kanban_receipt_store import (
     load_lifecycle_receipt,
     load_lifecycle_recorded_head_sha,
 )
+from .memory_thread_parent import filing_origin
 from .local_deliverable import WorkspaceFileStamp, open_workspace_file, validate_workspace_relative, workspace_file_stamp
 from .pr_delivery_gate import _segments, _tokens
 from .sqlite_readonly import connect_readonly
@@ -89,7 +91,6 @@ _COMMIT_FIRST: Final = "commit the work there (`git init` first in a new folder)
 _GIT_READ_TIMEOUT_SECONDS: Final = 15
 _FIRST_LOOK_SECONDS: Final = 10  # a worker's first turn waits for it, and Hermes gives all plugin work of a turn 30
 _CLOSE_LOOK_SECONDS: Final = 20
-_JUST_FILED_SECONDS: Final = 60
 _MAX_OUTPUT_EXCERPT_CHARS: Final = 1_200
 _SECRET_LINE_RE: Final = re.compile(
     r"(?i)(bearer\s+[a-z0-9._\-+/=]{8,}|(?:api[_-]?key|token|secret|password)\s*[:=]\s*\S+|gh[pousr]_[A-Za-z0-9_]{12,}|sk-[A-Za-z0-9_-]{12,})"
@@ -131,8 +132,9 @@ def _binding_path(omh_home: str | Path, board: object, task_id: str, hermes_home
     return _store_root(omh_home, board, hermes_home) / "bindings" / f"{task_id}.json"
 
 
-def _filed_path(omh_home: str | Path, board: object, task_id: str, hermes_home: str | Path | None = None) -> Path:
-    return _store_root(omh_home, board, hermes_home) / "filed" / f"{task_id}.json"
+def _filed_path(omh_home: str | Path, board_db: Path, task_id: str) -> Path:
+    board = _sha256_text(os.path.realpath(board_db))[:24]
+    return Path(omh_home).expanduser() / "runtime" / KANBAN_LIFECYCLE_STORE_DIR / "filed" / board / f"{task_id}.json"
 
 
 def _receipt_path(omh_home: str | Path, board: object, task_id: str, hermes_home: str | Path | None = None) -> Path:
@@ -461,35 +463,46 @@ def register_task_contract(
     return record
 
 
-def note_filing(*, omh_home: str | Path, hermes_home: str | Path, board: object, task_id: object, session_id: str) -> None:
-    """Note once which session filed a card: a worker's memory follows it, and a chat can write any `session_id` on Hermes' card.
+def pinned_board_db(hermes_home: str | Path, board: object = "") -> Path | None:
+    """The board file Hermes' tools use here: a worker's pin (`HERMES_KANBAN_DB`) outranks a board it names."""
+    pin, slug = os.environ.get("HERMES_KANBAN_DB", "").strip(), str(board or "").strip().lower()
+    fenced = os.environ.get("HERMES_KANBAN_TASK") or os.environ.get("HERMES_DELEGATED_CHILD_CONTEXT")
+    return Path(pin).expanduser() if pin and (fenced or not slug) else kanban_db_path(hermes_home, slug)
 
-    A worker files for whoever filed its own card. A create that returns an older card filed nothing. Without a note a worker gets nothing personal."""
-    if own := os.environ.get("HERMES_KANBAN_TASK", ""):
+
+def note_filing(*, omh_home: str | Path, hermes_home: str | Path, board_db: Path | None, task_id: object, session_id: str, began: float | None) -> None:
+    """Note once where the session that filed a card stood then: a worker's memory follows it, wherever the session moves later.
+
+    A chat can write any `session_id` on Hermes' card, so it is not read. A worker files for whoever filed its own card.
+    `began` is when the create started: an older card was only returned by it. Without a note a worker gets nothing personal."""
+    task_id, own = _clean_task_id(task_id), os.environ.get("HERMES_KANBAN_TASK", "")
+    if own:
         try:
             from agent.delegation_context import owned_kanban_task  # a cron run inside a worker inherits the variable, not the card
             own = owned_kanban_task()
         except ImportError:
             pass
-        session_id = filing_session(omh_home, hermes_home, own) if own else session_id
-    task_id = _clean_task_id(task_id)
-    card = _read_hermes_task_snapshot(hermes_home, _board_slug(board, hermes_home), task_id) or {}
-    if not session_id or time.time() - (card.get("created_at") or 0) > _JUST_FILED_SECONDS:
+    note = filing_note(omh_home, hermes_home, own) if own else filing_origin(hermes_home, session_id)
+    if not note or not task_id or board_db is None:
         return
-    path = _filed_path(omh_home, board, task_id, hermes_home)
+    path = _filed_path(omh_home, board_db, task_id)
     try:
+        with closing(connect_readonly(board_db, timeout=0.25)) as board:
+            card = board.execute("SELECT created_at FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if card is None or card[0] < int(began or time.time()):  # Hermes keeps whole seconds
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.parent.is_symlink():
-            with path.open("x", encoding="utf-8") as note:
-                json.dump({"session_id": session_id}, note)
-    except OSError:
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
+                json.dump(note, handle)
+    except (OSError, TypeError, sqlite3.Error):
         return  # noted before, or no note
 
 
-def filing_session(omh_home: str | Path, hermes_home: str | Path | None, task_id: object) -> str:
-    """The session OMH saw file this card of the current board, or ""."""
-    task_id = _clean_task_id(task_id)
-    return str((_read_json(_filed_path(omh_home, "", task_id, hermes_home)) or {}).get("session_id") or "") if task_id else ""
+def filing_note(omh_home: str | Path, hermes_home: str | Path, task_id: object) -> dict[str, Any]:
+    """Where the session that filed this card of the current board stood, or {}."""
+    task_id, board_db = _clean_task_id(task_id), pinned_board_db(hermes_home)
+    return (_read_json(_filed_path(omh_home, board_db, task_id)) or {}) if task_id and board_db else {}
 
 
 def bind_created_task_from_tool_result(
@@ -499,6 +512,7 @@ def bind_created_task_from_tool_result(
     tool_args: Mapping[str, Any],
     tool_result: object,
     session_id: str = "",
+    began: float | None = None,
 ) -> dict[str, Any] | None:
     """When ``kanban_create`` succeeds, note who filed the card and bind it to any registered DAG contract."""
     parsed = _parse_tool_result_dict(tool_result)
@@ -508,7 +522,8 @@ def bind_created_task_from_tool_result(
     if not task_id:
         return None
     board_name = _board_slug(tool_args.get("board"), hermes_home)
-    note_filing(omh_home=omh_home, hermes_home=hermes_home, board=board_name, task_id=task_id, session_id=session_id)
+    note_filing(omh_home=omh_home, hermes_home=hermes_home, board_db=pinned_board_db(hermes_home, tool_args.get("board")),
+                task_id=task_id, session_id=session_id, began=began)
     idempotency_key = str(tool_args.get("idempotency_key") or "").strip()
     contract = _read_json(_contract_path(omh_home, board_name, idempotency_key, hermes_home)) if idempotency_key else None
     raw_parents = tool_args.get("parents")
@@ -599,7 +614,7 @@ def _read_hermes_task_snapshot(
         conn.row_factory = sqlite3.Row
         cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(tasks)").fetchall()}
         select_cols = ["id", "status", "assignee", "workspace_kind", "workspace_path"]
-        for optional in ("branch_name", "idempotency_key", "current_run_id", "body", "created_at"):
+        for optional in ("branch_name", "idempotency_key", "current_run_id", "body"):
             if optional in cols:
                 select_cols.append(optional)
         row = conn.execute(
@@ -1628,6 +1643,7 @@ def kanban_lifecycle_post_tool_observe(
     omh_home: str,
     hermes_home: str,
     session_id: str = "",
+    began: float | None = None,
 ) -> None:
     """Observe successful stock Kanban calls to maintain OMH task bindings and commit lineage."""
     if not omh_home or not hermes_home or status.strip().lower() == "blocked":
@@ -1642,6 +1658,7 @@ def kanban_lifecycle_post_tool_observe(
                 tool_args=args,
                 tool_result=result,
                 session_id=session_id,
+                began=began,
             )
         elif name == "kanban_link":
             record_linked_parent_from_tool_result(

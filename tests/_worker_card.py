@@ -14,26 +14,27 @@ from omh.plugin_bundle.omh.hooks.tool_hooks import post_tool_call
 from test_kanban_lifecycle_e2e import _STOCK_SCHEMA_SQL
 
 
-def store_session(hermes: Path, session: str, source: str, origin: object = None) -> None:
+def store_session(hermes: Path, session: str, source: str, origin: object = None, created: str | None = None) -> None:
     """One `sessions` row; no write-ahead log, so the reader finds no missing sidecar."""
     with closing(sqlite3.connect(hermes / "state.db")) as db, db:
-        db.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, source TEXT, origin_json TEXT)")
-        db.execute("INSERT INTO sessions VALUES (?, ?, ?)", (session, source, origin if isinstance(origin, str) or origin is None else json.dumps(origin)))
+        db.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, source TEXT, origin_json TEXT, created_source TEXT)")
+        db.execute("INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?)",
+                   (session, source, origin if isinstance(origin, str) or origin is None else json.dumps(origin), created))
 
 
-def store_card(hermes: Path, card: str, *, stamped: str | None = None, age: float = 0) -> None:
+def store_card(hermes: Path, card: str, *, stamped: str | None = None, age: float = 0, board_db: Path | None = None) -> None:
     """The board row Hermes writes; `stamped` is its `session_id`, which a chat can choose."""
-    with closing(sqlite3.connect(hermes / "kanban.db")) as board, board:
+    with closing(sqlite3.connect(board_db or hermes / "kanban.db")) as board, board:
         if not board.execute("SELECT 1 FROM sqlite_master WHERE name = 'tasks'").fetchone():
             board.executescript(_STOCK_SCHEMA_SQL)
         board.execute("INSERT INTO tasks (id, title, session_id, created_at) VALUES (?, 'x', ?, ?)", (card, stamped, time.time() - age))
 
 
-def created(home: Path, hermes: Path, card: str, session: str, *, worker_of: str = "", **args: object) -> None:
+def created(home: Path, hermes: Path, card: str, session: str, *, worker_of: str = "", board_db: Path | None = None, took: float = 5, **args: object) -> None:
     """Hermes' `post_tool_call` for a `kanban_create` that returned this card, in the worker of another card when named."""
-    with patch.dict(os.environ, {"HERMES_KANBAN_TASK": worker_of, "HERMES_KANBAN_HOME": "", "HERMES_KANBAN_BOARD": ""}):
+    with patch.dict(os.environ, {"HERMES_KANBAN_TASK": worker_of, "HERMES_KANBAN_HOME": "", "HERMES_KANBAN_BOARD": "", "HERMES_KANBAN_DB": str(board_db or "")}):
         post_tool_call(tool_name="kanban_create", args={"title": "x", "assignee": "default", **args}, result=json.dumps({"ok": True, "task_id": card}),
-                       status="ok", session_id=session, omh_home=str(home), hermes_home=str(hermes))
+                       status="ok", duration_ms=int(took * 1000), session_id=session, omh_home=str(home), hermes_home=str(hermes))
 
 
 def file_card(home: Path, hermes: Path, card: str, session: str, **options: object) -> None:

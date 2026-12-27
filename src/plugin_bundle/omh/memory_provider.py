@@ -193,7 +193,7 @@ from .memory_open_reminders import (
 )
 from .memory_sqlite_index import directory_fingerprint
 from .memory_state_files import state_file_lock, write_text_atomic, write_text_locked
-from .memory_thread_parent import auto_thread_parent_channel, session_origin
+from .memory_thread_parent import auto_thread_parent_channel
 from .tools.memory_tool import REMEMBER_TOOL_SCHEMA, REMEMBER_TOOL_NAME, omh_remember_handler
 
 PROVIDER_NAME = "omh"
@@ -897,15 +897,18 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._bind_conversation()
 
     def _filed_from(self) -> tuple[str, dict[str, str] | None]:
-        """A worker's class and channel: what the chat that filed its card sees, by OMH's own note of it (`note_filing`), else nothing personal."""
-        filed_by = kanban_lifecycle.filing_session(self._omh_home, self._hermes_home, os.environ.get(KANBAN_WORKER_ENV_TASK))
-        origin = session_origin(self._hermes_home, filed_by) if self._hermes_home is not None else {}
-        # Hermes' gateway keeps a terminal's session as `local`; a peer's, a cron job's and a worker's keep a label of their own.
-        if origin.get("source") in OPERATOR_CONSOLE_PLATFORMS | {"local"} and origin.get("platform", "local") == "local":
+        """A worker's class and channel: what the chat that filed its card saw, by OMH's own note (`note_filing`), else nothing personal."""
+        home = self._hermes_home
+        origin = kanban_lifecycle.filing_note(self._omh_home, home, os.environ.get(KANBAN_WORKER_ENV_TASK)) if home is not None else {}
+        if home is None or origin.get("hermes_home") != os.path.realpath(home):  # no note, or another profile's session
+            return SURFACE_SHARED, None
+        # Hermes' gateway relabels a terminal's session `local`, and an editor's or a relay's too: what created it tells them apart.
+        source, creator = origin.get("source"), origin.get("created_source")
+        creator = source if creator in (None, "", "local", "unknown") else creator
+        if source in OPERATOR_CONSOLE_PLATFORMS | {"local"} and creator in OPERATOR_CONSOLE_PLATFORMS and origin.get("platform") in (None, "local"):
             return SURFACE_OPERATOR_CONSOLE, None
-        chat = classify_conversation(
-            origin.get("platform"), hermes_home=self._hermes_home, **{field: origin.get(field) for field in _MESSENGER_IDENTITY_KWARGS})
-        if chat is not None and chat.kind == CHANNEL and (scope := self._derive_channel_scope(chat, filed_by)) is not None:
+        chat = classify_conversation(origin.get("platform"), hermes_home=home, **{field: origin.get(field) for field in _MESSENGER_IDENTITY_KWARGS})
+        if chat is not None and chat.kind == CHANNEL and (scope := self._derive_channel_scope(chat)) is not None:
             return SURFACE_CHANNEL, scope
         owners = chat is not None and self._authorization is not None and self._authorization.owner(chat)
         return SURFACE_OPERATOR_CONSOLE if owners else SURFACE_SHARED, None
@@ -967,9 +970,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
         except (OSError, PrincipalContractError):
             return None
 
-    def _derive_channel_scope(self, conversation: MessengerConversation, session_id: str) -> dict[str, str] | None:
+    def _derive_channel_scope(self, conversation: MessengerConversation, session_id: str = "") -> dict[str, str] | None:
         """One scope per channel; Discord auto-created threads use their parent channel."""
-        parent = auto_thread_parent_channel(self._hermes_home, session_id) if conversation.platform == "discord" and self._hermes_home else None
+        parent = auto_thread_parent_channel(self._hermes_home, session_id) if session_id and conversation.platform == "discord" and self._hermes_home else None
         try:
             ref = derive_channel_ref(self._omh_home, profile_ref=self._messenger_profile, surface_ref=conversation.platform, channel_identity=parent or conversation.chat_id)
         except (OSError, PrincipalContractError):

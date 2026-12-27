@@ -35,7 +35,7 @@ _BUSY_TIMEOUT_SECONDS = 0.2
 
 
 def session_origin(hermes_home: str | Path, session_id: object) -> dict[str, object]:
-    """Where a session was opened, as Hermes stored it, and its `source`; empty on doubt."""
+    """Where a session was opened, as Hermes stored it, its `source` and what created it; empty on doubt."""
     if not isinstance(session_id, str) or not _SAFE_SESSION_ID.fullmatch(session_id):
         return {}
     try:
@@ -61,12 +61,23 @@ def session_origin(hermes_home: str | Path, session_id: object) -> dict[str, obj
         origin = json.loads(row.get("origin_json") or "{}")
     except (sqlite3.Error, OSError, TypeError, ValueError, RecursionError):
         return {}
-    return {**origin, "source": row.get("source")} if row and isinstance(origin, dict) else {}
+    return {**origin, "source": row.get("source"), "created_source": row.get("created_source")} if row and isinstance(origin, dict) else {}
+
+
+def filing_origin(hermes_home: str | Path, session_id: object) -> dict[str, object]:
+    """What decides whose memory a card filed from this session may see; an auto-created thread stands in its parent channel."""
+    origin = session_origin(hermes_home, session_id)
+    fields = ("source", "created_source", "platform", "chat_type", "chat_id", "user_id", "thread_id", "chat_name")
+    return {**{field: origin.get(field) for field in fields}, "chat_id": _parent_channel(origin) or origin.get("chat_id"),
+            "hermes_home": os.path.realpath(hermes_home)} if origin else {}
 
 
 def auto_thread_parent_channel(hermes_home: str | Path, session_id: object) -> str | None:
     """Return an auto-created Discord thread's distinct parent, or None on doubt."""
-    origin = session_origin(hermes_home, session_id)
+    return _parent_channel(session_origin(hermes_home, session_id))
+
+
+def _parent_channel(origin: dict[str, object]) -> str | None:
     if origin.get("platform") != "discord" or origin.get("chat_type") != "thread":
         return None
     if origin.get("auto_thread_created") is not True:

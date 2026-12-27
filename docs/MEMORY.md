@@ -218,25 +218,30 @@ conversation" lost messages it never had, and a group chat's write would
 settle the operator's brief. The write journal still records Hermes memory
 writes from every writing context.
 
-A Kanban worker sees what the chat that filed its card sees. Hermes starts it as
-`hermes -p <profile> --cli ... chat -q` (`hermes_cli/kanban_db_dispatch.py`) or, from
-the gateway, with `platform="kanban"`; OMH recognises it by that platform, or by
+A Kanban worker sees what the chat that filed its card saw when it filed it. Hermes'
+dispatcher starts it through the gateway with `platform="kanban"`
+(`hermes_cli/kanban_worker_client.py`); OMH recognises it by that platform, or by
 `HERMES_KANBAN_TASK` or `HERMES_SESSION_SOURCE=kanban` in its environment. It gets:
 
 - **the channel's records,** for a card filed in a channel OMH can verify, a Discord
   direct message or thread included, however many people write there;
-- **the owner's memory,** for a card filed at a terminal, or in a direct message that is
+- **the owner's memory,** for a card filed in a session that `cli`, `tui` or the desktop
+  app opened and that still stood there, or in a direct message that is
   the owner's (see [Messenger conversations](#messenger-conversations));
-- **nothing personal** for any other card: a shared or unknown chat, a webhook, the API,
-  a cron job, a session of another profile, or an origin that cannot be read.
+- **nothing personal** for any other card: a shared or unknown chat, somebody else's direct
+  message, a webhook, the API, a cron job, an editor (`acp`), a relay, a one-shot
+  `hermes chat -q`, a session of another profile, or an origin that cannot be read.
 
-OMH notes the session that filed a card itself, once, when `kanban_create`, `/persistent`
-or the terminal's board made it (`runtime/kanban_lifecycle/<board>/filed/`). A card a
-worker files keeps the session of the worker's own card. Hermes' `session_id` on the card
+OMH notes where that session stood itself, once, when `kanban_create`, `/persistent` or
+the terminal's board made the card. The note is a private file that holds the chat's ids,
+under `runtime/kanban_lifecycle/filed/<hash of the board file's path>/`, so a board that
+moves loses its notes. A later `/resume` or `/handoff` changes nothing for the card; who
+the owner is, is still read when the worker starts. A call that only returned an older
+card notes nothing. A card a worker files takes over the note of the worker's own card. Hermes' `session_id` on the card
 decides nothing, because a chat can set it. So a card without a note gives its worker
 nothing personal: one from `hermes kanban create` in a shell, from Hermes' dashboard, from
 omher's `/persistent background`, from a profile without OMH, one Hermes split off by
-itself, or one older than this rule.
+itself, one older than this rule, or one from `/persistent` before the chat's first message.
 
 A worker runs unattended. It gets no reminder, brief or digest, raises no brief,
 moves no counter and records no session close: a question asked or a digest
@@ -245,7 +250,7 @@ an unattended run to remove Hermes entries. Its default workspace is a
 scratch directory outside any repository, where the outside-repository rule below
 applies. Its memory is searched for the card's title and then its body, within the
 250 characters any query has; a fact that shares no word with them stays out of the
-request.
+request, except the owner's memory blocks and pinned records, which need no match.
 
 One session id can have two providers. Hermes' session-hygiene agent and its
 `/compress` agent load the provider as `platform="cli"` under the live gateway
