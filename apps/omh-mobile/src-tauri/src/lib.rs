@@ -67,7 +67,10 @@ impl AppState {
     }
 
     fn key(&self) -> Result<Arc<PrivateKey>, LinkError> {
-        let mut slot = self.key.lock().map_err(LinkError::storage)?;
+        self.key_in(&mut *self.key.lock().map_err(LinkError::storage)?)
+    }
+
+    fn key_in(&self, slot: &mut Option<Arc<PrivateKey>>) -> Result<Arc<PrivateKey>, LinkError> {
         if let Some(k) = slot.as_ref() {
             return Ok(k.clone());
         }
@@ -79,10 +82,12 @@ impl AppState {
 
     /// Another key in place of one that is lost, never of one that opens. The computer and its pinned key stay.
     fn renew_key(&self) -> Result<Arc<PrivateKey>, LinkError> {
-        match self.key() {
+        // one hold of the slot: a second call sees the first one's new key and keeps it
+        let mut slot = self.key.lock().map_err(LinkError::storage)?;
+        match self.key_in(&mut slot) {
             Err(LinkError::KeyLost) => {
                 keys::forget_key(&self.dir)?;
-                self.key()
+                self.key_in(&mut slot)
             }
             other => other,
         }
@@ -471,6 +476,7 @@ mod tests {
         assert_eq!(app().key().err().map(|e| e.kind()), Some("key_lost"), "opening the app again changes nothing");
         let new = keys::public_line(lost.renew_key().unwrap().as_ref()).unwrap();
         assert_ne!(new, first);
+        assert_eq!(keys::public_line(lost.renew_key().unwrap().as_ref()).unwrap(), new, "a second tap keeps it");
         assert_eq!(public_line_of(&app()), new);
     }
 

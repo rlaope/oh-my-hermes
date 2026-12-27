@@ -12,7 +12,6 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.security.KeyStore
-import java.security.UnrecoverableKeyException
 import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -59,7 +58,8 @@ class KeyboxPlugin(activity: Activity) : Plugin(activity) {
       val text = work(invoke.parseArgs(KeyboxArgs::class.java).text)
       invoke.resolve(JSObject().apply { put("text", text) })
     } catch (e: Exception) {
-      val lost = e is Lost || e is UnrecoverableKeyException || e is KeyPermanentlyInvalidatedException || e is BadPaddingException
+      // any other error may pass, UnrecoverableKeyException too: Android also throws it for a Keystore that failed once
+      val lost = e is Lost || e is KeyPermanentlyInvalidatedException || e is BadPaddingException
       invoke.reject("Android Keystore: ${e.javaClass.simpleName}", if (lost) "lost" else "failed")
     }
   }

@@ -147,7 +147,7 @@ export function Setup({ be, config, code: opened, onDone, onForget, onCancel }: 
             <ErrorNotice error={keyError}>
               {keyError.kind === "key_lost" && (
                 <div className="btn-row">
-                  <button className="btn small" onClick={() => void loadKey(be.renewKey())}>
+                  <button className="btn small" disabled={busy} onClick={() => (setBusy(true), void loadKey(be.renewKey()).finally(() => setBusy(false)))}>
                     {t("setup.newKey")}
                   </button>
                 </div>
