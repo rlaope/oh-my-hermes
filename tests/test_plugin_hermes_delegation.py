@@ -2193,17 +2193,19 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
 
         from omh.plugin_bundle.omh.delegation_graph import build_delegation_graph
 
-        for stopped, delegation, state in (
-            ("completed", "running", "done"),
-            ("failed", "running", "failed"),
-            ("timeout", "completed", "failed"),
-            (None, "completed", "done"),
-            (None, "error", "failed"),
-            (None, "stalled", "failed"),
-            (None, "running", "running"),
+        for stopped, delegation, state, closed in (
+            ("completed", "running", "done", False),
+            ("failed", "running", "failed", False),
+            ("timeout", "completed", "failed", False),
+            (None, "completed", "done", False),
+            (None, "error", "failed", False),
+            (None, "stalled", "failed", False),
+            (None, "running", "running", False),
+            ("stalled", "running", "failed", True),
+            (None, "stalled", "failed", True),
         ):
             for parent, scope in ((PARENT, PARENT), ("nested-parent", None)):
-                with self.subTest(stopped=stopped, delegation=delegation, scope=scope), homes() as home:
+                with self.subTest(stopped=stopped, delegation=delegation, scope=scope, closed=closed), homes() as home:
                     for column in ("input_tokens", "output_tokens", "cache_read_tokens"):
                         home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")
                     for column in ("cost_status", "cost_source", "actual_cost_usd", "estimated_cost_usd"):
@@ -2212,7 +2214,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                     if parent != PARENT:
                         home.session(parent, "m1", parent=PARENT, started=NOW - 900, ended=NOW - 100)
                         start(home, parent, "sa-0", "Split the work", now=NOW - 900)
-                    home.session("child-a", "m1", parent=parent, started=NOW - 800)
+                    home.session("child-a", "m1", parent=parent, started=NOW - 800, ended=NOW - 360 if closed else None)
                     start(home, "child-a", "sa-1", "Run the suite", parent=parent, now=NOW - 800)
                     dispatched(home, ["sa-1"], session=parent, now=NOW - 799)
                     home.delegation("deleg-1", ["Run the suite"])
@@ -2223,7 +2225,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                     payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=scope)
                     (row,) = (row for row in payload["rows"] if row["task_id"] == "child-a")
                     self.assertEqual(row["state"], state)
-                    self.assertEqual(row["elapsed_seconds"], 440.0 if stopped else 800.0 if state == "running" else 435.0)
+                    self.assertEqual(row["elapsed_seconds"], 440.0 if stopped or closed else 800.0 if state == "running" else 435.0)
                     if stopped and scope:
                         graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=NOW)
                         (lane,) = (node for node in graph["nodes"] if node["kind"] != "root")

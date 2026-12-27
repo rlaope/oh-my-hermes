@@ -1084,12 +1084,17 @@ class ContinuedHelperTests(unittest.TestCase):
     def test_a_continued_helper_that_was_cut_off_is_never_accepted_after_its_row_is_gone(self) -> None:
         """Hermes prunes a delivered row. Mutation: forget the stop that came meanwhile: `ui` goes out on half a report."""
         moment = time.time()
-        for mode, rotated, restarted in (("background", "", False), ("background", "after", False), ("sync", "", False), ("background", "", True)):
-            with self.subTest(mode=mode, rotated=rotated, restarted=restarted), homes() as home:
+        for mode, rotated, restarted, late in (("background", "", False, 120), ("background", "after", False, 120), ("sync", "", False, 120),
+                                               ("background", "", True, 120), ("background", "", False, 130.5), ("background", "", True, 130.5)):
+            with self.subTest(mode=mode, rotated=rotated, restarted=restarted, late=late), homes() as home:
                 with patch_modules(hermes_process(1000)):
                     parent = self._continued(home, mode, moment, rotated)
-                    stop(home, "child-a", parent=parent, duration_ms=90_000, now=moment + 120)  # late, of the first run
+                    first = lambda: stop(home, "child-a", parent=parent, duration_ms=90_000, now=moment + late)  # reported late
+                    if late < 130:
+                        first()
                     stop(home, "child-a", "interrupted", parent=parent, duration_ms=30_000, now=moment + 130)
+                    if late > 130:
+                        first()
                     self.assertEqual(self._settle(parent, moment + 131)["reason"], "child_running")
                     home.execute("DELETE FROM async_delegations")
                     if not restarted:

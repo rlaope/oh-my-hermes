@@ -3770,15 +3770,13 @@ def read_hermes_native_subagents(
         delegation_id = matched_delegations.get(child["session_id"], "")
         delegation_state = state.get("delegation_states", {}).get(delegation_id, "")
         ledger_entry = ledger_child(child["session_id"])
-        ended_at = child.get("ended_at")
-        if ended_at is None:
-            # Hermes ended no session row: the stop its hook reported, which is
-            # the end the delegation graph reads, else the child's delegation.
-            stop = ledger_entry.get("stop") or {}
-            ended_at = stop.get("observed_at")
-            delegation_state = stop.get("status") or state["delegation_states"].get(
-                ledger_entry.get("delegation_id", ""), delegation_state
-            )
+        # How it ended is what Hermes' hook reported, which the delegation graph
+        # reads too, else its delegation. The session row knows only when.
+        stop = ledger_entry.get("stop") or {}
+        ended_at = child.get("ended_at") or stop.get("observed_at")
+        delegation_state = stop.get("status") or state["delegation_states"].get(
+            ledger_entry.get("delegation_id", ""), delegation_state
+        )
         last_activity = max(
             child["started_at"],
             usage.get("last_seen") or 0.0,

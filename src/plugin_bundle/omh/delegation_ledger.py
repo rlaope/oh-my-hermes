@@ -1078,7 +1078,8 @@ def with_unjoined_stop(
              and (since is None or (_number(stop.get("observed_at")) or 0.0) >= since)]
     if not found:
         return child
-    stop = max(found, key=lambda item: item["observed_at"])
+    # Stops of a continued child do not say which run they end, so one that failed outranks a later success.
+    stop = max(found, key=lambda item: (was_continued(child) and item["status"] != "completed", item["observed_at"]))
     attached: dict[str, Any] = {"status": stop["status"], "observed_at": stop["observed_at"], "duration_ms": None}
     tools = tools_of(stop.get("tools"))
     if tools:
