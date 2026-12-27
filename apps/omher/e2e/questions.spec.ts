@@ -161,7 +161,7 @@ test("the end passed while the link was down: Answer anyway is there, and it say
   await expect(timeline.getByTestId("card-late-form")).toContainText("It is not known which answers the bot already got.");
 });
 
-for (const how of ["the link drops", "the bot list and the chat are read again"])
+for (const how of ["the link drops", "the bot list and the chat are read again", "the bridge asks for the chat to be read again"])
   test(`two pages: half-typed text never replaces the other page's newer answer when ${how}`, async ({ browser }) => {
     const a = await browser.newPage(), b = await browser.newPage();
     const link: { sent: any[]; close: (() => void)[] } = { sent: [], close: [] };
@@ -187,10 +187,18 @@ for (const how of ["the link drops", "the bot list and the chat are read again"]
     await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save").length).toBe(1);
     const opened = link.sent.filter((m) => m.op === "chat.open").length;
     if (how === "the link drops") link.close.forEach((f) => f());
-    else {
+    else if (how === "the bridge asks for the chat to be read again") {
+      await mock("mock.emit", { events: [{ event: "chat.resync", bot: "kami" }] });
+      await expect.poll(() => link.sent.filter((m) => m.op === "chat.open").length).toBeGreaterThan(opened);
+      await a.waitForTimeout(1500);
+      expect(saves()).toEqual([]);
+      await expect(field(a)).toHaveValue("old words from A");
+      await field(a).evaluate((e: HTMLElement) => e.blur());
+    } else {
       const ask = (await mock("mock.asked", { bot: "kami" })).asks.at(-1);
       await mock("mock.emit", { events: [{ event: "bots.update", bots: (await mock("bots.list")).bots }, ask] });
       await a.waitForTimeout(1500);
+      expect(saves()).toEqual([]);
       await field(a).evaluate((e: HTMLElement) => e.blur());
     }
     if (how === "the link drops") {

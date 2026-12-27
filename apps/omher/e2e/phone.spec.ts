@@ -279,7 +279,7 @@ test("the phone's Back leaves an answer's text field: its text is kept, and the 
   await page.context().close();
 });
 
-for (const how of ["the link drops", "the person goes Back"])
+for (const how of ["the link drops", "the bridge asks for the chat to be read again", "the person goes Back"])
   test(`half-typed text on a phone does not replace the computer's newer answer when ${how}`, async ({ browser }) => {
     const links: (() => void)[] = [];
     const page = await open(browser);
@@ -300,10 +300,17 @@ for (const how of ["the link drops", "the person goes Back"])
     if (how === "the link drops") {
       links.forEach((f) => f());
       await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.open").length, { timeout: 20_000 }).toBeGreaterThan(opened);
-    } else await page.goBack();
+    } else if (how === "the person goes Back") await page.goBack();
+    else {
+      await mock("mock.emit", { events: [{ event: "chat.resync", bot: "kami" }] });
+      await expect.poll(async () => (await mock("mock.calls")).calls.filter((c: any) => c.op === "chat.open").length).toBeGreaterThan(opened);
+      await page.waitForTimeout(1500);
+      expect((await mock("mock.calls")).calls.filter((c: any) => c.op === "clarify.save")).toHaveLength(1);
+      await field.evaluate((e: HTMLElement) => e.blur());
+    }
     await page.waitForTimeout(2000);
     expect((await mock("mock.asked", { bot: "kami" })).asks.at(-1).answers).toEqual({ q3: "newer words" });
-    if (how !== "the link drops") await page.getByTestId("phone-bot-kami").tap();
+    if (how === "the person goes Back") await page.getByTestId("phone-bot-kami").tap();
     await expect(card.getByTestId("ask-saved")).toHaveText("Saved so far: Anything to leave out? → newer words", { timeout: 20_000 });
     await expect(field).toHaveValue("old words");
     await shot(page, "question-two-pages-mock");
