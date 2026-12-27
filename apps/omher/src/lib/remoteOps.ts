@@ -240,6 +240,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "accounts.label": ok("a label the person typed"),
   "accounts.discard": ok("ids the server listed"),
   "thread.create": { send: "without", field: "cwd", key: FOLDER, why: "cwd would be a folder of this computer; a plain thread sends none" },
+  "thread.project": { send: "without", field: "cwd", key: FOLDER, why: "only the server resolves the project id" },
   "thread.list": ok("bot name only"),
   "thread.open": ok("a thread id the server listed"),
   "thread.move": { send: "never", key: FOLDER, why: "cwd is a folder path; moving a thread's workspace stays on the computer hosting the bot" },

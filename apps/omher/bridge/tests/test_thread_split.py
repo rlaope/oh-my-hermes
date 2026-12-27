@@ -1543,11 +1543,17 @@ class NoteStates(BridgeCase):
                  "written on one line, and one sentence; omher asks the user before moving it.")
         short = ("[omher] Open threads: as in the last note. Same rules: ```omher-thread {\"title\": \"...\", \"task\": "
                  "\"...\"}``` per independent part (max 3), ```omher-thread-route {\"thread\": \"<id>\"}``` for an open thread.")
-        for name, note in (("new", ob.thread_hint(rows)), ("old none", f"[omher] Open threads: none.\n{split}"),
+        for name, note in (("new", ob.thread_hint(rows)), ("new none", ob.thread_hint([])),
+                           ("new short", ob.THREAD_HINT_SHORT), ("old none", f"[omher] Open threads: none.\n{split}"),
                            ("old full", f"[omher] Open threads:\nth-1 \"Task 1\" — Done.\n{split}\n{route}"),
                            ("old short", short)):
             with self.subTest(name):
-                self.assertEqual(ob.split_thread_hint(f"What's new?\n\n{note}"), "What's new?")
+                body = f"What's new?\n\n{short}\nThat was a quote."
+                history = [{"role": "user", "text": f"{body}\n\n{note}", "row_id": 1}]
+                self.assertEqual(ob.chat_messages(history)[0]["text"], body)
+                self.assertEqual(ob._thread_hint_state(history), "on")
+                quote = f"Can you explain this? {note}"
+                self.assertEqual(ob.split_thread_hint(quote), quote)
         self.assertIn('th-0 "Task 0" — Done. [finished]\n', ob.thread_hint(rows))
 
 
@@ -1558,6 +1564,15 @@ def ob_main() -> str:
 
 class SpacesProjectsAndMove(BridgeCase):
     """#4112: `projects.list` (via Hermes `projects.tree`), optional `project` on `omher-thread`, and `thread.move`."""
+
+    def test_explicit_project_in_full_and_short_split_hints(self):
+        for kind, note in (("full", ob.thread_hint([])), ("short", ob.THREAD_HINT_SHORT)):
+            with self.subTest(kind=kind):
+                self.assertIn('"project":', note)
+                self.assertIn("per independent part" if kind == "short" else "per part", note)
+                self.assertIn("project: explicit target name only", note)
+                self.assertIn("omit comparisons/quotes/paths", note)
+                self.assertLess(len(note), ob.THREAD_HINT_MAX)
 
     def test_parser_accepts_optional_project_and_rejects_bad_project(self):
         good = {"title": "Weekly goals", "task": "Build the goal picker", "project": "Fitness App"}
@@ -1646,6 +1661,74 @@ class SpacesProjectsAndMove(BridgeCase):
             self.assertNotIn("cwd", creates[2])
             splits = [e for e in s.events if e["event"] == "thread.split"]
             self.assertEqual(splits[0].get("cwd"), str(fit_dir))
+
+    async def test_split_never_picks_a_duplicate_path_or_other_profiles_project(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            for bot in ("default", "kami"):
+                ok(await s.req("chat.open", bot=bot))
+            folder = str(env.home)
+            env.clients["default"].answers["projects.tree"] = {
+                "projects": [{"id": "remote", "label": "Other", "path": folder}]}
+            ok(await s.req("projects.list", bot="default"))
+            c = env.clients["kami"]
+            c.answers["projects.tree"] = {"projects": [
+                {"id": "one", "label": "Atlas", "path": folder},
+                {"id": "two", "label": "ATLAS", "path": str(env.home / "profiles")},
+                {"id": "three", "label": "../Atlas", "path": folder},
+            ]}
+            await said(s, "Review the three reports")
+            answer = "\n".join(block({"title": ref, "task": "Review", "project": ref})
+                               for ref in ("Atlas", "../Atlas", "Other"))
+            c.push("message.start")
+            c.push("message.complete", {"text": answer, "status": "complete"})
+            await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 3)
+            creates = [p for p in c.find("session.create") if p.get("title", "").startswith(ob.THREAD_PREFIX)]
+            self.assertEqual([p.get("cwd") for p in creates], [None, None, None])
+
+    async def test_split_without_projects_rpc_keeps_the_default(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            c = env.clients["kami"]
+            c.lacks.add("projects.tree")
+            await said(s, "Test Atlas")
+            c.push("message.start")
+            c.push("message.complete", {"text": block({"title": "Tests", "task": "Test", "project": "Atlas"}),
+                                        "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "thread.split" for e in ev))
+            [create] = [p for p in c.find("session.create") if p.get("title", "").startswith(ob.THREAD_PREFIX)]
+            self.assertNotIn("cwd", create)
+
+    async def test_independent_targets_and_omission_survive_reconnect(self):
+        store = HermesStore()
+        async with ThreadEnv(store) as env:
+            s = await self.open(env)
+            ok(await s.req("chat.open", bot="kami"))
+            c = env.clients["kami"]
+            paths = {name: str(env.home / name) for name in ("Atlas", "Vale")}
+            for path in paths.values():
+                Path(path).mkdir()
+            c.answers["projects.tree"] = {"projects": [
+                {"id": name.lower(), "label": name, "path": path} for name, path in paths.items()]}
+            await said(s, 'Test Atlas, build Vale, and explain the quote "Atlas vs Vale".')
+            answer = "\n".join([block({"title": "Tests", "task": "Test Atlas", "project": "Atlas"}),
+                                block({"title": "Build", "task": "Build Vale", "project": "Vale"}),
+                                block({"title": "Quote", "task": "Explain Atlas vs Vale"})])
+            c.push("message.start")
+            c.push("message.complete", {"text": answer, "status": "complete"})
+            await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 3)
+            creates = [p for p in c.find("session.create") if p.get("title", "").startswith(ob.THREAD_PREFIX)]
+            self.assertEqual([p.get("cwd") for p in creates], [*paths.values(), None])
+            # Simulate Hermes persisting the two explicit folders for session.list.
+            ids = [e["thread"] for e in s.events if e["event"] == "thread.split"]
+            for tid, create in zip(ids, creates):
+                if "cwd" in create:
+                    store.rows[tid]["cwd"] = create["cwd"]
+        async with ThreadEnv(store) as reopened:
+            s = await self.open(reopened)
+            rows = ok(await s.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual({r["thread"]: r["cwd"] for r in rows}, dict(zip(ids, [*paths.values(), ""])))
 
     async def test_thread_move_is_a_workspace_mutation_and_refuses_unknown_sessions(self):
         async with ThreadEnv(HermesStore()) as env:

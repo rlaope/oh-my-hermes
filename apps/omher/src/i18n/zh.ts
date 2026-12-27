@@ -99,6 +99,7 @@ export const zh: Record<Key, string> = {
   "chat.noBotsHint": "Hermes 还没有机器人。请从左上角的 + 菜单连接一个。",
   "chat.pick": "选择一个机器人",
   "chat.connecting": "正在连接 Hermes…",
+  "chat.stopFailed": "无法停止:{error}",
 
   // sidebar (the Needs-you list above BOTS)
   "needs.more": "+{n} 项",

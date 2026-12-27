@@ -498,7 +498,8 @@ class OpenGoalTests(CardBoard):
         self.goal("test -s june.csv")
         with mock.patch.object(kanban_lifecycle, "run_check", return_value={"outcome": "timeout", "exit_code": None, "output": ""}) as run:
             self.assertIn("missing_receipt", self.complete())
-        self.assertLessEqual(run.call_args.kwargs["timeout"], 20, "Hermes gives the hook 30 seconds")
+        # the limit is an end time less the time now, which may round to a hair over 20 where the clock has not moved between
+        self.assertLess(run.call_args.kwargs["timeout"], 20.001, "Hermes gives the hook 30 seconds")
         with mock.patch.object(kanban_lifecycle, "_atomic_write_json", side_effect=OSError("disk full")):
             self.assertIn("disk full", self.complete())
 

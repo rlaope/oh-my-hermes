@@ -99,6 +99,7 @@ export const ja: Record<Key, string> = {
   "chat.noBotsHint": "Hermes にはまだボットがありません。左上の + メニューから接続してください。",
   "chat.pick": "ボットを選択してください",
   "chat.connecting": "Hermes に接続中…",
+  "chat.stopFailed": "止められませんでした: {error}",
 
   // sidebar (the Needs-you list above BOTS)
   "needs.more": "+{n} 件",

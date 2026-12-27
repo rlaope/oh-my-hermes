@@ -103,7 +103,7 @@ export function snapBlockGlyphs(addon: object): boolean {
   return true;
 }
 
-type Rects = { _bgFloat?: ArrayLike<number>; _updateRectangle?: (v: { attributes: Float32Array }, offset: number, fg: number, bg: number, ...at: number[]) => void; [SEEN]?: true };
+type Rects = { renderBackgrounds?: () => void; _bgFloat?: ArrayLike<number>; _updateRectangle?: (v: { attributes: Float32Array }, offset: number, fg: number, bg: number, ...at: number[]) => void; [SEEN]?: true };
 type GpuRects = { _renderer?: { _rectangleRenderer?: { value?: Rects } } };
 type GpuBlend = { _renderer?: { _gl?: WebGL2RenderingContext } };
 /** The GPU renderer blends a letter's opacity as if it were a colour too, so on a clear background it is counted twice:
@@ -112,6 +112,21 @@ type GpuBlend = { _renderer?: { _gl?: WebGL2RenderingContext } };
 export function trueOpacity(addon: object): void {
   const gl = (addon as GpuBlend)._renderer?._gl;
   if (typeof gl?.blendFuncSeparate === "function") gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+}
+/** The GPU renderer never clears its canvas: the browser does, once it has shown what was drawn. Two drawings before
+ *  that lie on each other, and on a clear background the first one stays to be seen: a picture's theme is drawn on its
+ *  plain colour until the picture is read, and that colour then hid the picture until something else was drawn. Each
+ *  drawing (the backgrounds come first) starts on an empty canvas instead. Without the add-on's fields nothing changes. */
+export function emptyCanvas(addon: object): void {
+  const gl = (addon as GpuBlend)._renderer?._gl;
+  const rects = (addon as GpuRects)._renderer?._rectangleRenderer?.value;
+  const draw = rects?.renderBackgrounds;
+  if (!rects || typeof draw !== "function" || typeof gl?.clear !== "function") return;
+  rects.renderBackgrounds = function () {
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    draw.call(this);
+  };
 }
 const SEEN = Symbol("omher.seeThroughCells");
 /** xterm's cell words: the inverse bit of the foreground, and the bits that say where a colour comes from (0: default). */
