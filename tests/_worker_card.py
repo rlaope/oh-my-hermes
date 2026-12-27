@@ -22,12 +22,13 @@ def store_session(hermes: Path, session: str, source: str, origin: object = None
                    (session, source, origin if isinstance(origin, str) or origin is None else json.dumps(origin), created))
 
 
-def store_card(hermes: Path, card: str, *, stamped: str | None = None, age: float = 0, board_db: Path | None = None) -> None:
-    """The board row Hermes writes; `stamped` is its `session_id`, which a chat can choose."""
+def store_card(hermes: Path, card: str, *, stamped: str | None = None, age: float = 0, board_db: Path | None = None, key: str = "") -> None:
+    """The board row Hermes writes; `stamped` is its `session_id`: the calling session, NULL from the CLI, or one a chat chose."""
     with closing(sqlite3.connect(board_db or hermes / "kanban.db")) as board, board:
         if not board.execute("SELECT 1 FROM sqlite_master WHERE name = 'tasks'").fetchone():
             board.executescript(_STOCK_SCHEMA_SQL)
-        board.execute("INSERT INTO tasks (id, title, session_id, created_at) VALUES (?, 'x', ?, ?)", (card, stamped, time.time() - age))
+        board.execute("INSERT INTO tasks (id, title, session_id, created_at, idempotency_key, status) VALUES (?, 'x', ?, ?, ?, 'ready')",
+                      (card, stamped, int(time.time() - age), key or None))
 
 
 def created(home: Path, hermes: Path, card: str, session: str, *, worker_of: str = "", board_db: Path | None = None, took: float = 5, **args: object) -> None:
@@ -37,6 +38,6 @@ def created(home: Path, hermes: Path, card: str, session: str, *, worker_of: str
                        status="ok", duration_ms=int(took * 1000), session_id=session, omh_home=str(home), hermes_home=str(hermes))
 
 
-def file_card(home: Path, hermes: Path, card: str, session: str, **options: object) -> None:
-    store_card(hermes, card)
+def file_card(home: Path, hermes: Path, card: str, session: str, *, stamped: str = "", **options: object) -> None:
+    store_card(hermes, card, stamped=stamped or session)
     created(home, hermes, card, session, **options)

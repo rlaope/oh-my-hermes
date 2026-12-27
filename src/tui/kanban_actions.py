@@ -9,7 +9,6 @@ import re
 import shutil
 import sqlite3
 import subprocess
-import time
 from typing import Any
 
 from ..plugin_bundle.omh.kanban_board_reader import (
@@ -436,11 +435,18 @@ class KanbanClient:
                 return "Check the selected Kanban board or specify its name after the task ID."
         return persistent_background.task_status(home, profile or owner, reference, board_root=self.root)
 
-    def note_filed(self, board: str, task_id: str, session: str, began: float) -> None:
+    def already_there(self, board: str, key: str) -> bool:
+        """Whether a create with this key would return an older card, which this terminal did not file. On doubt yes."""
+        try:
+            return self.find_task_by_idempotency_key(board, key) is not None
+        except (KanbanError, sqlite3.Error):
+            return True
+
+    def note_filed(self, board: str, task_id: str, session: str) -> None:
         """This terminal's session filed the card: its worker's memory follows that session."""
         from ..plugin_bundle.omh.kanban_lifecycle import note_filing
 
-        note_filing(omh_home=self.omh_home, hermes_home=self.env.get("HERMES_HOME") or self.home, began=began,
+        note_filing(omh_home=self.omh_home, hermes_home=self.env.get("HERMES_HOME") or self.home,
                     board_db=read_board_info(self.root, board, board).path, task_id=task_id, session_id=session)
 
     def create_persistent_task(self, profile: str, session: str, objective: str) -> str:
@@ -471,7 +477,7 @@ class KanbanClient:
         env["HERMES_HOME"] = str(self.home)
         env["HERMES_KANBAN_HOME"] = str(self.root)
         env["HERMES_DISABLE_LAZY_INSTALLS"] = "1"  # submitting a local card must not bootstrap optional plugins
-        began = time.time()
+        there = self.already_there(board, args[args.index("--idempotency-key") + 1])
         try:
             result = subprocess.run(
                 [binary, "-p", owner, "kanban", "--board", board, *args],
@@ -481,8 +487,8 @@ class KanbanClient:
         except (OSError, subprocess.SubprocessError):
             return persistent_background.describe("", None, profile=owner, board=board)
         said = persistent_background.describe(result.stdout, result.returncode, profile=owner, board=board)
-        if said.startswith(persistent_background.RECEIPT):
-            self.note_filed(board, said[len(persistent_background.RECEIPT):].split()[0], session, began)
+        if said.startswith(persistent_background.RECEIPT) and not there:
+            self.note_filed(board, said[len(persistent_background.RECEIPT):].split()[0], session)
         return said
 
     def profiles(self) -> tuple[str, ...]:
@@ -741,7 +747,6 @@ class KanbanClient:
         child_env["HERMES_KANBAN_HOME"] = str(self.root)
         child_env["HERMES_HOME"] = str(self.home)
 
-        began = time.time()
         try:
             result = subprocess.run(
                 argv,
@@ -770,7 +775,8 @@ class KanbanClient:
             raise KanbanError("Hermes created a non-worktree ticket; expected workspace_kind='worktree'.")
 
         task_id = str(payload["id"])
-        self.note_filed(board, task_id, session, began)
+        if existing_id is None:
+            self.note_filed(board, task_id, session)
         return {
             "task_id": task_id,
             "board": board,

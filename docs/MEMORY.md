@@ -236,12 +236,19 @@ OMH notes where that session stood itself, once, when `kanban_create`, `/persist
 the terminal's board made the card. The note is a private file that holds the chat's ids,
 under `runtime/kanban_lifecycle/filed/<hash of the board file's path>/`, so a board that
 moves loses its notes. A later `/resume` or `/handoff` changes nothing for the card; who
-the owner is, is still read when the worker starts. A call that only returned an older
-card notes nothing. A card a worker files takes over the note of the worker's own card. Hermes' `session_id` on the card
-decides nothing, because a chat can set it. So a card without a note gives its worker
-nothing personal: one from `hermes kanban create` in a shell, from Hermes' dashboard, from
+the owner is, is still read when the worker starts. A card a worker files takes over the
+note of the worker's own card.
+
+A create with an idempotency key can return a card that somebody else filed. So
+`kanban_create` leaves a note only when the card is at most ten seconds old and Hermes
+stored the calling session on it (for a worker, the session on its own card). That
+`session_id` never decides whose memory it is, because a chat can write it: a call that
+names another session gets no note. The terminal looks for the key before it files, and
+notes nothing when a card is there. A card without a note gives its worker nothing
+personal: one from `hermes kanban create` in a shell, from Hermes' dashboard, from
 omher's `/persistent background`, from a profile without OMH, one Hermes split off by
-itself, one older than this rule, or one from `/persistent` before the chat's first message.
+itself, one older than this rule, one from `/persistent` before the chat's first message,
+or one filed while Hermes' `state.db` is in WAL mode without its `-wal` and `-shm` files.
 
 A worker runs unattended. It gets no reminder, brief or digest, raises no brief,
 moves no counter and records no session close: a question asked or a digest
@@ -250,7 +257,8 @@ an unattended run to remove Hermes entries. Its default workspace is a
 scratch directory outside any repository, where the outside-repository rule below
 applies. Its memory is searched for the card's title and then its body, within the
 250 characters any query has; a fact that shares no word with them stays out of the
-request, except the owner's memory blocks and pinned records, which need no match.
+request. Pinned records of the owner or of that channel need no match, nor do the
+owner's memory blocks.
 
 One session id can have two providers. Hermes' session-hygiene agent and its
 `/compress` agent load the provider as `platform="cli"` under the live gateway

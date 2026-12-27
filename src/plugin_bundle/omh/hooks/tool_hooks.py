@@ -8,7 +8,6 @@ from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime, timezone
 import logging
-import time
 from threading import Lock
 from time import monotonic
 from typing import Protocol, runtime_checkable
@@ -624,7 +623,6 @@ def post_tool_call(**kwargs: object) -> dict[str, object] | None:
     leaves one fetch receipt per URL (`research_receipts`): hashes, lengths
     and a query-free display URL, never page text, titles or arguments.
     """
-    began = time.time() - float(kwargs.get("duration_ms") or 0) / 1000  # before OMH's own work moves the clock
     if str(kwargs.get("tool_name", "") or "") == "omh_jev_ask":
         # First, before any early return: the call is finished, so its arm
         # no longer contests another turn's call (`jev_consent`).
@@ -673,7 +671,6 @@ def post_tool_call(**kwargs: object) -> dict[str, object] | None:
         omh_home=omh_home,
         hermes_home=hermes_home,
         session_id=host_session_id(kwargs),
-        began=began,
     )
     record_tool_call_close(
         kwargs.get("tool_call_id"),

@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
-import time
 from typing import Any, Generic, TypeVar
 import uuid
 
@@ -777,7 +776,8 @@ class TicketMutator:
             if parent.strip():
                 args.append(f"--parent={parent.strip()}")
         args.extend(["--", clean_title])
-        began = time.time()
+        client = KanbanClient(self.environ)
+        there = client.already_there(board, idem)
         try:
             proc = self.guarded._run_raw(*args)
         except FileNotFoundError as exc:
@@ -809,7 +809,8 @@ class TicketMutator:
                 message=f"Expected triage status, got {status!r}.",
                 preview=preview,
             )
-        KanbanClient(self.environ).note_filed(board, tid, self.session(), began)
+        if not there:
+            client.note_filed(board, tid, self.session())
         return CaptureResult(
             ok=True,
             outcome="applied",
@@ -1284,7 +1285,6 @@ class TicketMutator:
             if parent.strip():
                 args.append(f"--parent={parent.strip()}")
         args.extend(["--", clean_title])
-        began = time.time()
         try:
             proc = self.guarded._run_raw(*args)
         except (PermissionError, FileNotFoundError) as exc:
@@ -1351,7 +1351,8 @@ class TicketMutator:
                 preview=preview, idempotency_key=preview.idempotency_key, db_committed=None,
             )
 
-        KanbanClient(self.environ).note_filed(board, task_id, self.session(), began)
+        if not fresh.idempotent_replay:
+            KanbanClient(self.environ).note_filed(board, task_id, self.session())
         replay = bool(fresh.idempotent_replay and fresh.existing_task_id == task_id)
         outcome = "idempotent_replay" if replay else "applied"
         receipt = TypedReceipt(
