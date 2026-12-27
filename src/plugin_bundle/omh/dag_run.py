@@ -1758,12 +1758,15 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
                and (number := (child.get("dag") or {}).get("attempt")) in (None, attempt.get("n"))
                and (number and not child.get("lost") or (_number(child.get("started_at")) or 0.0) >= out - slack)]
 
-    def end(child: Mapping[str, Any]) -> float:
+    def told_at(child: Mapping[str, Any]) -> float:
         stop = child.get("stop") or {}
-        began = _number(child.get("resumed_at")) or _number(child.get("started_at")) or 0.0
         seen = stop.get("observed_at") if stop.get("status") != "not_running" else None
-        told = _number(seen) or _number(child.get("exit_observed_at")) or began
-        ran = _number(stop.get("duration_ms"))  # Hermes tells the ends of a batch together, when its slowest is done
+        return (_number(seen) or _number(child.get("exit_observed_at"))
+                or _number(child.get("resumed_at")) or _number(child.get("started_at")) or 0.0)
+
+    def end(child: Mapping[str, Any]) -> float:
+        began, told = _number(child.get("resumed_at")) or _number(child.get("started_at")) or 0.0, told_at(child)
+        ran = _number((child.get("stop") or {}).get("duration_ms"))  # Hermes tells the ends of a batch together, when its slowest is done
         if ran == 0:  # Hermes' filler for a run it cut off or that raised: when is not known, so the newest start decides
             return told if child is matched[-1] else began
         return told if ran is None else min(told, began + ran / 1000.0)
@@ -1776,7 +1779,12 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
             return 0, float("inf")
         return 0, end(child)
 
-    return max(reversed(matched), key=standing, default=None)
+    chosen = max(reversed(matched), key=standing, default=None)
+    # Hermes may hold a helper back before it runs, so `end` can be too early. A newest one that failed keeps its word
+    # until another is known to have ended after it.
+    if chosen and not _runs(chosen) and cut_short(matched[-1]) and told_at(matched[-1]) > end(chosen):
+        return matched[-1]
+    return chosen
 
 
 def stop_targets(attempt: Mapping[str, Any]) -> list[str]:
