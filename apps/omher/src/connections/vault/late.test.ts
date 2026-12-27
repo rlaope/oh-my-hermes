@@ -9,7 +9,7 @@ const now = () => {
   return got!;
 };
 it("keeps every result, two of one bot too, until it is dropped", () => {
-  late.add({ bot: "kami", name: "Kami", text: "one", bad: true, form: { who: "me" } });
+  late.add({ bot: "kami", name: "Kami", text: "one", bad: true, form: { who: "me", cleared: "" } });
   late.add({ bot: "kami", name: "Kami", text: "two", bad: false });
   const [one, two] = now().items;
   expect([one.text, two.text]).toEqual(["one", "two"]);

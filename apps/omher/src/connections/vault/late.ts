@@ -10,7 +10,7 @@ export interface Late {
   text: string;
   bad: boolean;
   /** The form to open again, with what was typed; `row` is the login as the form showed it. */
-  form?: { row?: SavedLogin; address?: string; who?: string };
+  form?: { row?: SavedLogin; address?: string; who?: string; /** That secret fields were emptied, if any was typed. */ cleared: string };
 }
 interface State {
   items: readonly Late[];
