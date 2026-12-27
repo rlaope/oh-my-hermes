@@ -64,9 +64,9 @@ read files on the computer. The key opens no terminal: its line in `authorized_k
 which starts only the status and the chat.
 
 1. Open the app. The setup screen shows `omh mobile pair '<public key>'`. The key is
-   ed25519, made on the first run and kept in the app's data folder (`chat_ed25519`, mode 0600;
-   `chat_ed25519.pub` beside it). The key of the app that had a terminal (`id_ed25519`) is deleted,
-   never used. The app never asks for or stores a password.
+   ed25519, made on the first run and kept in the app's data folder (`chat_key`, encrypted, mode 0600;
+   `chat_key.pub` beside it). A key that an earlier test build kept readable (`id_ed25519`, `chat_ed25519`) is
+   deleted, never used. The app never asks for or stores a password.
 2. Choose "Copy command" and run it on the computer after reviewing the access it grants. The command adds a
    tagged line to `~/.ssh/authorized_keys`, reports whether the SSH server is on, and prints the host candidates,
    port, user and host key fingerprints. "Copy key" copies the bare public key. Use the pairing command to install
@@ -98,10 +98,20 @@ temporary name and renamed into place.
 
 | File | Mode | What |
 | --- | --- | --- |
-| `chat_ed25519` | 0600 | the app's private key, OpenSSH format |
-| `chat_ed25519.pub` | 0644 | its public line |
+| `chat_key` | 0600 | the app's private key, encrypted on Android (below); on a computer in plain OpenSSH format |
+| `chat_key.pub` | 0644 | its public line |
 | `config.json` | 0600 | `{"link": {label, host, port, user}, "pins": {"host:port": {host, port, key, fingerprint}}}` (a single `pinned` from earlier builds is read into `pins`) |
 | `widget-snapshot.json` | 0600 | the last good status, for home-screen widgets (below) |
+
+### `chat_key`
+
+On Android the file is encrypted (AES-256-GCM) with a key that is made in the Android Keystore and never leaves it
+(`KeyboxPlugin.kt`, called from `src/keybox.rs` only; the page cannot call it). A copy of the file opens nothing.
+While the app runs, the opened key is in its memory.
+
+When the file cannot be opened any more, the app says so and connects to nothing. It never makes another key by
+itself: "Make a new key" on the setup screen does, and the phone is then paired again. The computer and its pinned
+host key stay. An error that may pass, such as a busy Keystore, is shown as an error and offers no new key.
 
 ### `widget-snapshot.json`
 
@@ -152,7 +162,7 @@ pnpm tauri android build --debug --target aarch64 --apk   # app/build/outputs/ap
 ```
 
 A debug build is for working on the app, not for handing out: anyone with the unlocked phone and USB debugging can
-copy the SSH key out of it (`adb shell run-as`), and that key can chat with the paired computer's bots until
+read the memory of the running app, where its SSH key is open, and that key can chat with the paired computer's bots until
 `omh mobile unpair`. Turn USB debugging off when you are done.
 Its name on the phone is "omh TEST".
 

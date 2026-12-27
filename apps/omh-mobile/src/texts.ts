@@ -28,6 +28,7 @@ export const TEXTS = {
     "在电脑的终端里运行这条命令。它会把手机的密钥加入 `~/.ssh/authorized_keys`，并显示主机、用户和指纹。",
   ],
   "setup.copyCommand": ["Copy command", "명령 복사", "コマンドをコピー", "复制命令"],
+  "setup.newKey": ["Make a new key", "새 키 만들기", "新しい鍵を作る", "创建新密钥"],
   "setup.copyKey": ["Copy key", "키 복사", "鍵をコピー", "复制密钥"],
   copied: ["Copied", "복사했어요", "コピーしました", "已复制"],
   "setup.computer": ["The computer", "컴퓨터", "コンピューター", "电脑"],
@@ -172,6 +173,12 @@ export const TEXTS = {
     "컴퓨터의 키가 바뀌었어요. 확인하기 전에는 연결하지 않아요.",
     "コンピューターの鍵が変わりました。確認するまで接続しません。",
     "电脑的密钥已更改。在你确认之前，应用不会连接。",
+  ],
+  "help.keyLost": [
+    "This phone can no longer open its key, so it can't connect. Make a new key and pair again.",
+    "이 폰이 자기 키를 더는 열 수 없어서 연결할 수 없어요. 새 키를 만들고 다시 페어링하세요.",
+    "このスマホは自分の鍵を開けなくなったため、接続できません。新しい鍵を作って、もう一度ペアリングしてください。",
+    "这部手机已无法打开自己的密钥，因此无法连接。请创建新密钥并重新配对。",
   ],
   "help.notPaired": [
     "The computer doesn't accept this phone. Pair it again.",

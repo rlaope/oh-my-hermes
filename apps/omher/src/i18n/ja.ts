@@ -4658,6 +4658,7 @@ export const ja: Record<Key, string> = {
   "phone.app.noNetwork": "スマホの設定により、このアプリは同じ Wi-Fi のコンピューターに接続できません。アプリの権限で「付近のデバイス」を許可してください。",
   "phone.app.noNotices": "アプリを閉じている間は通知が届きません。ボットの用件はアプリを開いて確認してください。",
   "phone.app.notConnected": "未接続",
+  "phone.app.keyLost": "このスマホは自分の鍵を開けなくなったため、接続できません。新しい鍵を作って、もう一度ペアリングしてください。",
   "phone.app.notPaired": "コンピューターがこのスマホを受け付けません。もう一度ペアリングしてください。",
   "phone.app.omhMissing": "コンピューターに omh が見つかりません。oh-my-hermes をインストールしてください。",
   "phone.app.omhOld": "コンピューターの oh-my-hermes がこのアプリに対して古すぎます。コンピューターで omh update を実行してください。",

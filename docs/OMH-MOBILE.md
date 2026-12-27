@@ -177,7 +177,9 @@ refused, and so is a key that differs from the one the app has pinned.
 
 - One computer per app install: a label, a host, a port and a user.
 - The app makes an ed25519 key on first run and keeps it in its own data
-  folder. Its "Copy command" button copies one command line,
+  folder, encrypted with a key that never leaves the Android Keystore. If the
+  phone can no longer open it, the app says so: choose "Make a new key" and pair
+  again. Remove the old key's line with `omh mobile unpair`. Its "Copy command" button copies one command line,
   `omh mobile pair 'ssh-ed25519 AAAA… omh-mobile'`, for the person to paste
   into a terminal on the computer or hand to their coding agent (Pairing,
   below). The app never asks for or stores a password.

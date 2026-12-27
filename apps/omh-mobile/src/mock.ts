@@ -66,6 +66,9 @@ export function mockBackend(q: URLSearchParams): Backend {
     async publicKey() {
       return KEY;
     },
+    async renewKey() {
+      return KEY;
+    },
     async readCode(text: string) {
       const q = new URL(text.trim()).searchParams;
       if (!q.get("h")) throw { kind: "bad_code", message: "" };

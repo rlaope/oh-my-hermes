@@ -52,9 +52,9 @@ export function Setup({ be, config, code: opened, onDone, onForget, onCancel }: 
   const candidate = { label, host, port: Number(port), user };
   const resultRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    be.publicKey().then(setKey, (e) => setKeyError(asLinkError(e)));
-  }, [be]);
+  const loadKey = (from: Promise<string>) =>
+    from.then((k) => (setKey(k), setKeyError(null)), (e) => setKeyError(asLinkError(e)));
+  useEffect(() => void loadKey(be.publicKey()), [be]);
 
   const readCode = async (text: string) => {
     setProbe(null);
@@ -144,7 +144,15 @@ export function Setup({ be, config, code: opened, onDone, onForget, onCancel }: 
         <section aria-label={t("setup.pair")}>
           <Rule step={1}>{t("setup.pair")}</Rule>
           {keyError ? (
-            <ErrorNotice error={keyError} />
+            <ErrorNotice error={keyError}>
+              {keyError.kind === "key_lost" && (
+                <div className="btn-row">
+                  <button className="btn small" onClick={() => void loadKey(be.renewKey())}>
+                    {t("setup.newKey")}
+                  </button>
+                </div>
+              )}
+            </ErrorNotice>
           ) : (
             <>
               <p className="step">{t("setup.trust")}</p>
@@ -322,7 +330,7 @@ export function Setup({ be, config, code: opened, onDone, onForget, onCancel }: 
 
       {!probe && (
         <footer className="dock">
-          <button className="btn primary" disabled={busy || !host.trim() || !user.trim()} onClick={() => void check()}>
+          <button className="btn primary" disabled={busy || !key || !host.trim() || !user.trim()} onClick={() => void check()}>
             {t(busy ? "checking" : code ? "code.connect" : "check")}
           </button>
         </footer>

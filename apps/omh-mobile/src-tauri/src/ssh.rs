@@ -381,7 +381,7 @@ mod tests {
 
     #[test]
     fn closing_every_chat_also_ends_one_that_was_still_opening() {
-        let state = AppState::new(std::path::PathBuf::new());
+        let state = AppState::new(std::path::PathBuf::new(), Box::new(crate::keybox::Unsealed));
         let chat = || {
             let (tx, rx) = mpsc::unbounded_channel();
             (Chat { tx }, rx)

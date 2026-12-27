@@ -4658,6 +4658,7 @@ export const ko: Record<Key, string> = {
   "phone.app.noNetwork": "폰이 이 앱을 Wi-Fi에 있는 컴퓨터에 연결하지 못하게 막고 있어요. 앱 권한에서 근처 기기를 허용하세요.",
   "phone.app.noNotices": "앱을 닫아 두면 알림이 오지 않아요. 봇이 기다리는 일은 앱을 열어 확인하세요.",
   "phone.app.notConnected": "연결되지 않음",
+  "phone.app.keyLost": "이 폰이 자기 키를 더는 열 수 없어서 연결할 수 없어요. 새 키를 만들고 다시 페어링하세요.",
   "phone.app.notPaired": "컴퓨터가 이 폰을 받아들이지 않아요. 다시 페어링하세요.",
   "phone.app.omhMissing": "컴퓨터에서 omh를 찾지 못했어요. 컴퓨터에 oh-my-hermes를 설치하세요.",
   "phone.app.omhOld": "컴퓨터의 oh-my-hermes가 이 앱보다 오래됐어요. 컴퓨터에서 omh update를 실행하세요.",

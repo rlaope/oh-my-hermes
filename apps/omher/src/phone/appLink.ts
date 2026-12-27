@@ -23,7 +23,7 @@ const android = (): OmhAndroid | undefined => (window as { omhAndroid?: OmhAndro
 
 /** What the person has to change first. The app does not ask the computer again by itself for these: a refused key sent
  *  every few seconds makes sshd block the phone's address. */
-const LASTING = new Set(["not_configured", "not_pinned", "host_key_mismatch", "auth_rejected", "not_paired", "omh_missing", "omh_old", "omher_old", "app_old"]);
+const LASTING = new Set(["not_configured", "not_pinned", "host_key_mismatch", "auth_rejected", "not_paired", "key_lost", "omh_missing", "omh_old", "omher_old", "app_old"]);
 const ASK_AGAIN_MS = 60_000;
 const WIDGETS_MS = 60_000;
 
@@ -63,6 +63,7 @@ const HELP: Record<string, Key> = {
   not_configured: "phone.app.noComputer",
   not_pinned: "phone.app.noComputer",
   host_key_mismatch: "phone.app.keyChanged",
+  key_lost: "phone.app.keyLost",
   auth_rejected: "phone.app.notPaired",
   not_paired: "phone.app.notPaired",
   omh_missing: "phone.app.omhMissing",
@@ -74,7 +75,7 @@ const HELP: Record<string, Key> = {
 /** What to do about it; an error with no words of its own shows what the computer said. */
 export const problemHelp = (p: AppProblem): Key => HELP[p.kind] ?? "phone.app.failed";
 /** Whether the app's own computer screen is where it is put right. */
-export const onComputerScreen = (p: AppProblem): boolean => ["phone.app.noComputer", "phone.app.keyChanged", "phone.app.notPaired"].includes(problemHelp(p));
+export const onComputerScreen = (p: AppProblem): boolean => ["phone.app.noComputer", "phone.app.keyChanged", "phone.app.keyLost", "phone.app.notPaired"].includes(problemHelp(p));
 
 /** Asks the computer again now. */
 export function tryAgain(): void {

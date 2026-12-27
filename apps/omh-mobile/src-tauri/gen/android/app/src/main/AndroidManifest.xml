@@ -7,7 +7,7 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
-    <!-- No backup and no device-to-device transfer: the app's data folder holds its SSH private key (chat_ed25519).
+    <!-- No backup and no device-to-device transfer: the app's data folder holds its SSH private key (chat_key).
          allowBackup false turns backup off, but Android 12+ still copies app data in a device transfer, so
          dataExtractionRules (12+) and fullBackupContent (11 and older) also exclude every domain. -->
     <application

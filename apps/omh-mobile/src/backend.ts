@@ -7,6 +7,8 @@ export interface Backend {
   readonly kind: "tauri" | "mock";
   configGet(): Promise<ConfigView>;
   publicKey(): Promise<string>;
+  /** Another key in place of one that is lost; one that opens stays. */
+  renewKey(): Promise<string>;
   readCode(text: string): Promise<Code>;
   /** With a code, only a computer that shows one of its fingerprints is let through. */
   connectProbe(link: Link, code: string[] | null): Promise<Probe>;
@@ -25,6 +27,9 @@ class TauriBackend implements Backend {
   }
   configGet() {
     return this.call<ConfigView>("config_get");
+  }
+  renewKey() {
+    return this.call<string>("renew_key");
   }
   publicKey() {
     return this.call<string>("public_key");

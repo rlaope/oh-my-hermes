@@ -38,6 +38,7 @@ const HELP: Partial<Record<LinkError["kind"], TextKey>> = {
   unreachable: "help.unreachable",
   timeout: "help.unreachable",
   no_network: "help.noNetwork",
+  key_lost: "help.keyLost",
   auth_rejected: "help.notPaired",
   host_key_mismatch: "help.keyChanged",
   not_pinned: "help.noComputer",
@@ -57,7 +58,7 @@ const HELP: Partial<Record<LinkError["kind"], TextKey>> = {
 
 /** Errors the setup screen settles (the host key, the link itself), as opposed to ones a retry may clear. */
 export function needsSetup(e: LinkError): boolean {
-  return e.kind === "host_key_mismatch" || e.kind === "not_pinned" || e.kind === "not_configured" || e.kind === "invalid_link";
+  return e.kind === "host_key_mismatch" || e.kind === "not_pinned" || e.kind === "not_configured" || e.kind === "invalid_link" || e.kind === "key_lost";
 }
 
 /** A computer that cannot be reached, told apart from a phone that does not let the app look for it. */

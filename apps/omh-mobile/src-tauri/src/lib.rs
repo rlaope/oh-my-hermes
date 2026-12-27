@@ -6,6 +6,7 @@ pub mod config;
 pub mod error;
 pub mod files;
 pub mod hostkey;
+pub mod keybox;
 pub mod keys;
 pub mod ssh;
 pub mod status;
@@ -25,6 +26,7 @@ use tauri::{Manager, State};
 use config::{AppConfig, Link, PinnedHostKey};
 use error::LinkError;
 use hostkey::Probe;
+use keybox::Keybox;
 use ssh::{Chat, ChatEvent, Connection, Target};
 
 pub const STATUS_COMMAND: &str = "omh mobile status --json";
@@ -47,10 +49,11 @@ pub struct AppState {
     /// Goes up when every chat is closed: one that was still opening then is not kept.
     chat_round: AtomicU32,
     key: Mutex<Option<Arc<PrivateKey>>>,
+    keybox: Box<dyn Keybox>,
 }
 
 impl AppState {
-    pub fn new(dir: PathBuf) -> Self {
+    pub fn new(dir: PathBuf, keybox: Box<dyn Keybox>) -> Self {
         AppState {
             dir,
             live: tokio::sync::Mutex::new(None),
@@ -59,6 +62,7 @@ impl AppState {
             next_chat: AtomicU32::new(1),
             chat_round: AtomicU32::new(0),
             key: Mutex::new(None),
+            keybox,
         }
     }
 
@@ -68,9 +72,20 @@ impl AppState {
             return Ok(k.clone());
         }
         files::ensure_dir(&self.dir).map_err(LinkError::storage)?;
-        let k = Arc::new(keys::ensure_key(&self.dir)?);
+        let k = Arc::new(keys::open_key(&self.dir, self.keybox.as_ref())?);
         *slot = Some(k.clone());
         Ok(k)
+    }
+
+    /// Another key in place of one that is lost, never of one that opens. The computer and its pinned key stay.
+    fn renew_key(&self) -> Result<Arc<PrivateKey>, LinkError> {
+        match self.key() {
+            Err(LinkError::KeyLost) => {
+                keys::forget_key(&self.dir)?;
+                self.key()
+            }
+            other => other,
+        }
     }
 
     fn view(&self, cfg: &AppConfig) -> ConfigView {
@@ -175,6 +190,11 @@ async fn config_get(state: State<'_, AppState>) -> Result<ConfigView, LinkError>
 #[tauri::command]
 async fn public_key(state: State<'_, AppState>) -> Result<String, LinkError> {
     keys::public_line(state.key()?.as_ref())
+}
+
+#[tauri::command]
+async fn renew_key(state: State<'_, AppState>) -> Result<String, LinkError> {
+    keys::public_line(state.renew_key()?.as_ref())
 }
 
 impl AppState {
@@ -347,16 +367,23 @@ fn own_pages_only<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(own_pages_only())
+    let app = tauri::Builder::default().plugin(own_pages_only());
+    #[cfg(target_os = "android")]
+    let app = app.plugin(keybox::android::plugin());
+    app
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
-            app.manage(AppState::new(dir));
+            #[cfg(target_os = "android")]
+            let keybox = keybox::android::Keystore(app.state::<tauri::plugin::PluginHandle<tauri::Wry>>().inner().clone());
+            #[cfg(not(target_os = "android"))]
+            let keybox = keybox::Unsealed;
+            app.manage(AppState::new(dir, Box::new(keybox)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             config_get,
             public_key,
+            renew_key,
             read_code,
             connect_probe,
             pin_host_key,
@@ -374,6 +401,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keybox::Unsealed;
 
     fn out(exit: Option<u32>, stdout: &str, stderr: &str) -> ssh::ExecOutput {
         ssh::ExecOutput { exit, stdout: stdout.into(), stderr: stderr.into() }
@@ -404,7 +432,7 @@ mod tests {
     #[tokio::test]
     async fn forgetting_the_computer_leaves_nothing_of_it() {
         let d = files::testdir::TestDir::new("forget");
-        let app = AppState::new(d.0.clone());
+        let app = AppState::new(d.0.clone(), Box::new(Unsealed));
         let old = public_line_of(&app);
         let host = keys::ensure_key(&d.0.join("host")).unwrap().public_key().clone();
         let link = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };
@@ -430,10 +458,26 @@ mod tests {
         keys::public_line(app.key().unwrap().as_ref()).unwrap()
     }
 
+    #[test]
+    fn only_a_lost_key_is_replaced_and_only_when_asked() {
+        let d = files::testdir::TestDir::new("renew");
+        let app = || AppState::new(d.0.clone(), Box::new(Unsealed));
+        let first = public_line_of(&app());
+        let same = app().renew_key().unwrap();
+        assert_eq!(keys::public_line(&same).unwrap(), first, "one that opens stays");
+        std::fs::write(d.0.join(keys::KEY_FILE), "damaged").unwrap();
+        let lost = app();
+        assert_eq!(lost.key().err().map(|e| e.kind()), Some("key_lost"));
+        assert_eq!(app().key().err().map(|e| e.kind()), Some("key_lost"), "opening the app again changes nothing");
+        let new = keys::public_line(lost.renew_key().unwrap().as_ref()).unwrap();
+        assert_ne!(new, first);
+        assert_eq!(public_line_of(&app()), new);
+    }
+
     #[tokio::test]
     async fn checking_a_known_computer_never_changes_the_active_link_until_confirmed() {
         let d = files::testdir::TestDir::new("staged-link");
-        let app = AppState::new(d.0.clone());
+        let app = AppState::new(d.0.clone(), Box::new(Unsealed));
         let a = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };
         let b = Link { label: "laptop".into(), host: "laptop.local".into(), port: 2222, user: "work".into() };
         let ka = keys::ensure_key(&d.0.join("a")).unwrap().public_key().clone();
@@ -473,7 +517,7 @@ mod tests {
     #[tokio::test]
     async fn a_code_adds_a_computer_and_never_changes_one() {
         let d = files::testdir::TestDir::new("code");
-        let app = AppState::new(d.0.clone());
+        let app = AppState::new(d.0.clone(), Box::new(Unsealed));
         let ours = keys::ensure_key(&d.0.join("a")).unwrap().public_key().clone();
         let theirs = keys::ensure_key(&d.0.join("b")).unwrap().public_key().clone();
         let link = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };
@@ -501,7 +545,7 @@ mod tests {
     #[tokio::test]
     async fn confirmation_is_bound_to_the_entire_checked_link_and_fingerprint() {
         let d = files::testdir::TestDir::new("pin-guard");
-        let app = AppState::new(d.0.clone());
+        let app = AppState::new(d.0.clone(), Box::new(Unsealed));
         let shown = keys::ensure_key(&d.0.join("a")).unwrap().public_key().clone();
         let other = keys::ensure_key(&d.0.join("b")).unwrap().public_key().clone();
         let link = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };

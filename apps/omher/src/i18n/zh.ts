@@ -4658,6 +4658,7 @@ export const zh: Record<Key, string> = {
   "phone.app.noNetwork": "手机不允许此应用连接同一 Wi-Fi 中的电脑。请在应用权限中允许“附近的设备”。",
   "phone.app.noNotices": "应用关闭时不会显示通知。请打开应用查看机器人需要什么。",
   "phone.app.notConnected": "未连接",
+  "phone.app.keyLost": "这部手机已无法打开自己的密钥，因此无法连接。请创建新密钥并重新配对。",
   "phone.app.notPaired": "电脑不接受这部手机。请重新配对。",
   "phone.app.omhMissing": "在电脑上找不到 omh。请在电脑上安装 oh-my-hermes。",
   "phone.app.omhOld": "电脑上的 oh-my-hermes 对此应用来说太旧。请在电脑上运行 omh update。",

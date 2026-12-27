@@ -4663,6 +4663,7 @@ export const en = {
   "phone.app.noNetwork": "The phone doesn't let this app reach your computer on this Wi-Fi. In the app's permissions, allow Nearby devices.",
   "phone.app.noNotices": "The app shows no notifications while it is closed. Open it to see what your bots need.",
   "phone.app.notConnected": "Not connected",
+  "phone.app.keyLost": "This phone can no longer open its key, so it can't connect. Make a new key and pair again.",
   "phone.app.notPaired": "The computer doesn't accept this phone. Pair it again.",
   "phone.app.omhMissing": "omh was not found on the computer. Install oh-my-hermes there.",
   "phone.app.omhOld": "oh-my-hermes on your computer is too old for this app. Run omh update there.",

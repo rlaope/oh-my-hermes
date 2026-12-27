@@ -31,6 +31,8 @@ pub enum LinkError {
     InvalidLink { detail: String },
     #[error("Could not read or write the app's files: {detail}")]
     Storage { detail: String },
+    #[error("This phone can no longer open the app's key. Make a new one on the setup screen and pair again.")]
+    KeyLost,
     #[error("omher is not open for phones. Open omher on the computer and turn on Settings > General > Phone app.")]
     OmherClosed,
     #[error("This phone is not paired with the computer any more. Pair it again.")]
@@ -66,6 +68,7 @@ impl LinkError {
             LinkError::BadPayload { .. } => "bad_payload",
             LinkError::InvalidLink { .. } => "invalid_link",
             LinkError::Storage { .. } => "storage",
+            LinkError::KeyLost => "key_lost",
             LinkError::OmherClosed => "omher_closed",
             LinkError::NotPaired => "not_paired",
             LinkError::OmhOld => "omh_old",

@@ -33,6 +33,7 @@ export type LinkErrorKind =
   | "host_key_mismatch"
   | "unreachable"
   | "auth_rejected"
+  | "key_lost"
   | "timeout"
   | "ssh"
   | "omh_missing"

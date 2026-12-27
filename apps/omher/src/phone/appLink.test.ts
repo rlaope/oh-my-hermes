@@ -98,7 +98,7 @@ describe("the app's way to the bridge", () => {
     const p = (kind: string) => ({ kind, message: "x" });
     expect(problemHelp(p("omher_closed"))).toBe("phone.app.omherClosed");
     expect(problemHelp(p("command_failed"))).toBe("phone.app.failed");
-    expect(["auth_rejected", "not_paired", "host_key_mismatch", "not_configured", "not_pinned"].every((k) => onComputerScreen(p(k)))).toBe(true);
+    expect(["auth_rejected", "not_paired", "key_lost", "host_key_mismatch", "not_configured", "not_pinned"].every((k) => onComputerScreen(p(k)))).toBe(true);
     expect(["unreachable", "omher_closed", "omh_old", "app_old", "ssh"].some((k) => onComputerScreen(p(k)))).toBe(false);
   });
 });
