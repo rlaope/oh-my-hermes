@@ -1706,7 +1706,8 @@ cat >/dev/null
         let b = Bridge::new();
         b.inner.lock().unwrap().python = Some(py.clone());
         b.start(None);
-        let first = b.url(Duration::from_secs(5)).unwrap();
+        // (macOS checks a new program the first time it runs, which can take seconds)
+        let first = b.url(Duration::from_secs(30)).unwrap();
         assert!(first.starts_with("ws://127.0.0.1:40001/?token="), "{first}");
         let deadline = Instant::now() + Duration::from_secs(10);
         let second = loop {

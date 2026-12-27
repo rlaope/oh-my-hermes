@@ -1948,8 +1948,10 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// Waits for what must come, for at most 30 s: macOS checks a new program (a stand-in) the first time it runs, which
+    /// takes seconds while many wait for it.
     fn wait_for(mut f: impl FnMut() -> Option<String>) -> Option<String> {
-        for _ in 0..100 {
+        for _ in 0..600 {
             if let Some(v) = f() {
                 return Some(v);
             }
