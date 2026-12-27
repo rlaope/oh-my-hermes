@@ -4,6 +4,19 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **A pasted run of spaces or dots no longer holds up an answer.** OMH reads each message
+  for a fitting skill before the model sees it. Tens of thousands of spaces, commas, dots
+  or line breaks in a row, as in a pasted table or log, took it many seconds, and the
+  gateway stood still meanwhile. Now it takes a fraction of a second.
+- **omher's remote address shows bots only.** Every browser there, on a phone or on a
+  computer, now gets a small page for bots and not the desktop page: chats and threads,
+  what needs your answer, Rooms to read and reply in, and settings.
+  - Terminals, coding agents, files, diffs, accounts and bot setup are in omher on the
+    computer. So are files a bot sent that are not a picture, video or sound, the `@`
+    file menu, making a room or changing its settings, and moving a thread to a project.
+  - Notifications no longer tell of account quotas or of a terminal that waits.
+  - The page can use only what one list in omher names. "Always allow", `/yolo`,
+    `/persistent` and a shell check in `/goal` are refused from there.
 - **omher shows every connection on one page.** Settings › Connections lists the
   messengers, apps, model providers, GitHub and GitLab accounts, password managers and
   plugin keys your bots use, with what needs you first. It only reads: it starts no bot
@@ -20,9 +33,16 @@ All notable changes will be documented here.
 - **Agents keep what a script already loaded.** OMH told every agent that `execute_code`
   forgets its variables between calls, so agents wrote files and read them again. Hermes
   keeps them for the whole conversation. The wrong advice is gone.
+- **omher runs on the Hermes you use.** With the Hermes desktop app installed, omher
+  still looked only for the older install in `~/.hermes/hermes-agent`: it ran on that old
+  Hermes, or said "Hermes not found" when there was none. It now follows your `hermes`
+  command to the app (macOS and Linux).
 - `omh codegraph tests --changed` now finds tests that depend on a changed
   module through a package's `__init__.py`, even when they import a different
   submodule of that package.
+- Two DAG runs starting together now share the same 16-run session limit.
+  A new plan that fails validation or cannot be saved leaves earlier runs
+  and their handoff reports intact.
 - **An objective with a number, a target and a budget.** With `omh handover on`,
   "get the start time below a second" becomes a proposal: the number a command of
   your project prints today, the target, and the most tokens it may use. Nothing
@@ -54,6 +74,10 @@ All notable changes will be documented here.
   package is, the tools answered `service_unavailable`, and `omh doctor` said nothing.
   Run `omh update` and restart the gateway once; until then `omh doctor` calls the
   plugin stale.
+- **`omh doctor` reads the Hermes you run.** After a move to the Hermes desktop app it
+  still compared the gateway with the older checkout in `~/.hermes/hermes-agent` and asked
+  for a restart that changed nothing, and it could not check whether Hermes loads OMH. It
+  now follows your `hermes` command to the app (macOS and Linux).
 
 - **Discord, Telegram and Slack hand project work over too.** After `omh setup`
   only the terminal chat and the app could file a card; in a messenger the chat did
@@ -64,6 +88,13 @@ All notable changes will be documented here.
   installed 7.0.0 runs `omh handover off` and then `omh handover on` once after the
   update.
 
+- **The PR delivery gate holds `hermes chat -q` and Kanban workers on current Hermes
+  too.** Hermes runs both through its gateway now and no longer sets the variable OMH
+  looked for, so OMH took them for a chat with a person in it. A command such as
+  `gh repo delete` ran there although the gate promises to refuse it. A Kanban worker
+  now needs `omh capability-policy pr-delivery on` to push its branch or open a pull
+  request, as every other run without a person does. A chat you are in is unchanged,
+  also when you resume such a run.
 - **Commit in omher's Diff tab takes only the files the diff shows.** With every file
   ticked it committed the whole folder as it was at that moment, so a file the bot
   wrote after you opened the diff, such as a `.env`, went in unseen. The tab now also

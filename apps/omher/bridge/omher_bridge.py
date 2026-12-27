@@ -122,6 +122,85 @@ def is_slash_confirm_reply(text: str) -> bool:
     return " ".join(text.strip().lstrip("!").lower().split()) in SLASH_CONFIRM_REPLIES
 
 
+# ---------------------------------------------------------------- what a phone may type (rule 113)
+# The slash commands a message from a phone may start with, by Hermes' own names, each with the arguments it may have.
+# None is the default; `forms` (a pattern) are the exact ones besides none; `text` lets one line of the person's words
+# follow, and is what the bot's Hermes must say of the command's arguments for that (its `args_hint`): a Hermes that
+# says something else has forms nobody read yet, so only the exact ones are left. One that has no such command gets none. `not_text` are first words its handler
+# takes as its own. A command, form or first word that is not here is refused, a later Hermes' too. Each handler was read
+# in Hermes 1.0.6 (a6a705983d); what the left-out ones do is in `tests/test_phone_guard.py`.
+PHONE_SLASH: dict[str, dict] = {
+    "clear": {}, "stop": {}, "status": {}, "usage": {}, "help": {}, "context": {}, "compress": {},
+    "new": {"hint": "[name]", "text": "[name]"},
+    "undo": {"hint": "[N]", "forms": r"[1-9]\d?"},
+    "title": {"hint": "[name]", "text": "[name]"},
+    "btw": {"hint": "<question>", "text": "<question>"},
+    "deny": {"hint": "[all] [reason]", "forms": "all", "text": "[all] [reason]", "not_text": {"all"}},
+    # sent as `/goal -- <text>`, Hermes' own form for words that are never a subcommand (`Bridge._phone_slash`)
+    "goal": {"hint": "[text | status | show | pause | clear]", "forms": "status|show|pause|clear", "text": "-- <text>", "not_text": {
+        "status", "show", "pause", "resume", "continue", "unpause", "clear", "stop", "done", "unwait", "subgoals", "add",
+        "remove", "wait", "gate", "draft"}},
+}
+# As Hermes' `MessageEvent._command_text`: attachment references before the text do not hide a command.
+_LEADING_REFS = re.compile(r"^(?:@(?:image|file|url):[^\n]+\n?)+", re.IGNORECASE)
+# Added to a phone's message that is only a word Hermes takes as "always allow" while a command waits for approval, so
+# it stays the person's words. Comes off again on read (`split_phone_note`).
+PHONE_NOTE = "[omher] Sent from a phone."
+# Put before a phone's `/skill words`: Hermes then reads the whole as a message, so no quick command, plugin command or
+# inline shell of that name can run, and the bot loads the skill itself as it does when asked in words.
+PHONE_SKILL_NOTE = "[omher] Sent from a phone, naming a skill of yours: load it and do what is asked."
+_ALWAYS_WORDS: set[str] = set()
+
+
+def always_words() -> set[str]:
+    """Every word Hermes reads as "always", in each language it ships (the profile's language is the bot's own)."""
+    if not _ALWAYS_WORDS:
+        words = {"always", "always approve", "approve always", "remember", "항상", "항상 승인", "기억", "常に", "常に承認",
+                 "記憶", "始终", "始终批准", "總是", "一律批准", "记住", "記住"}
+        with contextlib.suppress(Exception):  # an older Hermes: the words above
+            from agent.i18n import SUPPORTED_LANGUAGES, t
+            for lang in SUPPORTED_LANGUAGES:
+                for key in ("approval.inputs.always", "approval.inputs.confirm_always"):
+                    words |= {" ".join(w.lower().split()) for w in t(key, lang=lang).split(",")}
+        _ALWAYS_WORDS.update(words - {""})
+    return _ALWAYS_WORDS
+
+
+def is_always_word(text: str) -> bool:
+    return " ".join(text.strip().lstrip("!").lower().split()) in always_words()
+
+
+def split_phone_note(text: str) -> str:
+    """A user row sent with a phone note, back as what the person typed."""
+    if isinstance(text, str) and text.startswith(PHONE_SKILL_NOTE):
+        return text[len(PHONE_SKILL_NOTE):].lstrip()
+    return text[: -len(PHONE_NOTE)].rstrip() if isinstance(text, str) and text.endswith(PHONE_NOTE) else text
+
+
+def reads_as_handoff(text: str) -> bool:
+    """Whether Hermes could take *text* for a compaction summary with a message after it. `/retry` sends only that
+    message again, so one that starts with `/` would run as a command then."""
+    return any(m in text for m in (*_COMPACTION_MARKERS, "END OF CONTEXT SUMMARY"))
+
+
+def slash_command(text: str) -> tuple[str, str]:
+    """The command *text* starts with, as Hermes finds it, under its registry name, and its arguments; ("", "") for
+    none (a file path is none)."""
+    text = _LEADING_REFS.sub("", text.lstrip()).lstrip()
+    if not text.startswith("/"):
+        return "", ""
+    head, *rest = text.split(maxsplit=1)
+    name = head[1:].lower().split("@", 1)[0].replace("_", "-")
+    if not name or "/" in name:
+        return "", ""
+    with contextlib.suppress(Exception):
+        from hermes_cli.commands import resolve_command
+        found = resolve_command(name)
+        if found is not None:
+            name = found.name
+    return name, rest[0] if rest else ""
+
+
 # The read commands `chat.command` runs at once during a turn, through the same `slash.exec` (Claude Code runs its
 # `/cost` and `/status` mid-turn); every other command waits for the turn in the app's queue.
 COMMAND_NAME = re.compile(r"/([\w-]+)(?:\s|$)")
@@ -534,13 +613,35 @@ def hermes_root_of(home: Path) -> Path:
     return home
 
 
+HERMES_PAYLOAD_DIR = "agent-payload"  # Hermes' `bundled_app.PAYLOAD_DIR_NAME`
+
+
+def _payload_hermes_root(exe: Path) -> Path | None:
+    """The Hermes tree of the bundled app whose own Python is *exe* (`<payload>/tools/python-…/bin/python3`), as the
+    payload's `manifest.json` names it (`repo`); None for any other Python."""
+    payload = next((p for p in exe.parents if p.name == HERMES_PAYLOAD_DIR), None)
+    if payload is None:
+        return None
+    try:
+        repo = json.loads((payload / "manifest.json").read_text(encoding="utf-8-sig"))["repo"]
+    except (OSError, ValueError, RecursionError, KeyError, TypeError):
+        return None
+    if not isinstance(repo, str) or repo in ("", ".", "..") or Path(repo).name != repo:
+        return None
+    root = payload / repo
+    return root if (root / "hermes_cli").is_dir() else None
+
+
 def _default_hermes_root() -> Path:
     """The Hermes checkout whose venv runs this bridge (`<root>/venv/bin/python`, or `venv\\Scripts\\python.exe`
-    on Windows), else `<Hermes home>/hermes-agent`."""
+    on Windows), the Hermes tree of the app whose Python runs it, else `<Hermes home>/hermes-agent`."""
     exe = Path(sys.executable)
     for venv in (exe.parent.parent,):
         if venv.name in ("venv", ".venv") and (venv.parent / "hermes_cli").is_dir():
             return venv.parent
+    bundled = _payload_hermes_root(exe)
+    if bundled is not None:
+        return bundled
     return default_hermes_home() / "hermes-agent"
 
 
@@ -7017,8 +7118,8 @@ def gh_pr_view(repo: str, number: int, *, gh: str | None = None, timeout: float 
 
 
 def hermes_path(which=None, root: Path | None = None) -> str | None:
-    """Hermes' own command: on PATH, else the launcher or venv script of the Hermes checkout running this bridge
-    (an app opened from the Dock has a short PATH)."""
+    """Hermes' own command: on PATH, else the launcher or venv script of the Hermes checkout running this bridge, or
+    the launcher of the Hermes app running it (an app opened from the Dock has a short PATH)."""
     import shutil
     which = which or shutil.which
     found = which("hermes")
@@ -7029,8 +7130,10 @@ def hermes_path(which=None, root: Path | None = None) -> str | None:
         rel = (("venv", "Scripts", "hermes.exe"), (".venv", "Scripts", "hermes.exe"))
     else:
         rel = ((".hermes", "bin", "hermes"), ("venv", "bin", "hermes"), (".venv", "bin", "hermes"))
-    for parts in rel:
-        p = Path(root, *parts)
+    found_in = [Path(root, *parts) for parts in rel]
+    if root.parent.name == HERMES_PAYLOAD_DIR and os.name != "nt":
+        found_in.insert(0, root.parent / "bin" / "hermes")
+    for p in found_in:
         if p.is_file() and os.access(p, os.X_OK):
             return str(p)
     return None
@@ -14843,17 +14946,87 @@ def _agent_search_dirs(home: Path | None = None, environ: dict | None = None) ->
     return deduped
 
 
-def _discover_agent_bin(program: str, search_dirs: list[Path] | None = None) -> Path | None:
-    """Finds an executable file named `program` in `search_dirs` without invoking a shell."""
-    if not re.match(r"^[a-z0-9][a-z0-9_-]{0,31}$", program):
+_WIN_AGENT_EXTS: tuple[str, ...] = (".exe", ".cmd", ".bat")
+_WIN_CMD_META: frozenset[str] = frozenset("&|<>^()@")
+_WIN_CMD_UNQUOTED_DELIMS: frozenset[str] = frozenset(";,=")
+_WIN_CMD_FORBIDDEN: frozenset[str] = frozenset('%"!')
+
+
+def _windows_cmd(environ: dict[str, str] | None = None) -> str:
+    """Windows' own cmd.exe by absolute path (SystemRoot\\System32), never bare `cmd.exe` or an untrusted COMSPEC."""
+    env = os.environ if environ is None else environ
+    root = "C:\\Windows"
+    for key in ("SystemRoot", "SYSTEMROOT", "windir", "WINDIR"):
+        cand = (env.get(key) or "").strip()
+        drive, rest = ntpath.splitdrive(cand)
+        if (
+            len(drive) == 2
+            and drive[0].isascii()
+            and drive[0].isalpha()
+            and drive[1] == ":"
+            and rest.startswith(("\\", "/"))
+        ):
+            root = cand
+            break
+    return ntpath.join(root, "System32", "cmd.exe")
+
+
+def _windows_cmd_path_arg(path: str) -> str | None:
+    """Formats a Windows `.cmd`/`.bat` path for `cmd.exe /d /c` matching Rust `sessions::cmd_path_arg`, or returns None
+    if cmd.exe could split or expand it. Without spaces, `subprocess.list2cmdline` leaves the path unquoted so cmd
+    metacharacters and delimiters get a `^` escape. With spaces, `list2cmdline` quotes the path and cmd keeps those
+    quotes only when none of `&|<>^()@` appears inside; that combination, `%`, `!`, quotes, and control chars are refused."""
+    if not path:
         return None
+    if any(ord(c) < 0x20 or c in _WIN_CMD_FORBIDDEN for c in path):
+        return None
+    if " " in path:
+        if any(c in _WIN_CMD_META for c in path):
+            return None
+        return path
+    escape = _WIN_CMD_META | _WIN_CMD_UNQUOTED_DELIMS
+    return "".join(f"^{c}" if c in escape else c for c in path)
+
+
+def _agent_probe_argv(
+    bin_path: Path,
+    *,
+    windows: bool | None = None,
+    environ: dict[str, str] | None = None,
+) -> list[str] | None:
+    """Builds the allow-listed `--version` argv for `bin_path` (wrapping `.cmd`/`.bat` in `cmd.exe /d /c` on Windows),
+    or returns None if a Windows batch shim path cannot be passed safely to `cmd.exe`."""
+    is_windows = (os.name == "nt") if windows is None else windows
+    raw = str(bin_path)
+    if is_windows and ntpath.splitext(raw)[1].lower() in (".cmd", ".bat"):
+        safe_path = _windows_cmd_path_arg(raw)
+        if safe_path is None:
+            return None
+        return [_windows_cmd(environ), "/d", "/c", safe_path, "--version"]
+    return [raw, "--version"]
+
+
+def _discover_agent_bin(
+    program: str,
+    search_dirs: list[Path] | None = None,
+    *,
+    windows: bool | None = None,
+) -> Path | None:
+    """Finds an executable file named `program` in `search_dirs` without invoking a shell.
+    On Windows searches `.exe`, `.cmd`, `.bat` in order (matching Rust `sessions::file_names`),
+    never `.ps1` or an extensionless npm shell shim."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", program):
+        return None
+    is_windows = (os.name == "nt") if windows is None else windows
+    names = tuple(f"{program}{ext}" for ext in _WIN_AGENT_EXTS) if is_windows else (program,)
     for folder in (search_dirs if search_dirs is not None else _agent_search_dirs()):
-        cand = folder / program
-        try:
-            if cand.is_file() and os.access(cand, os.X_OK):
-                return cand
-        except OSError:
-            continue
+        for name in names:
+            cand = folder / name
+            try:
+                if cand.is_file() and (is_windows or os.access(cand, os.X_OK)):
+                    return cand
+            except OSError:
+                continue
     return None
 
 
@@ -14863,12 +15036,18 @@ def _probe_agent_version(
     *,
     timeout_s: float = AGENT_PROBE_TIMEOUT_S,
     max_bytes: int = AGENT_PROBE_MAX_BYTES,
+    windows: bool | None = None,
 ) -> tuple[str, str]:
     """Runs allow-listed `[bin_path, '--version']` with shell=False, DEVNULL stdin/stderr, strict timeout, and streaming
     bounded stdout capture. Returns `(status, version_or_error)` where status is `'installed'` or `'error'`."""
     if agent_id not in _AGENT_SPEC_BY_ID:
         raise BridgeError("bad_request", f"unknown agent {agent_id}")
-    argv = [str(bin_path), "--version"]
+    argv = _agent_probe_argv(bin_path, windows=windows)
+    if argv is None:
+        return "error", "cannot probe batch shim through cmd.exe: unsafe path characters"
+    popen_kw: dict[str, Any] = {}
+    if os.name == "nt":
+        popen_kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
     try:
         proc = subprocess.Popen(
             argv,
@@ -14876,6 +15055,7 @@ def _probe_agent_version(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            **popen_kw,
         )
     except OSError as exc:
         return "error", _one_line(str(exc), 120)
@@ -17372,7 +17552,7 @@ def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozens
     steered = steered or display_kind == "steer"
     if not text:
         return "", None, steered, None, files
-    text, reply = split_reply_block(split_term_links(split_peer_hint(split_thread_hint(text))))
+    text, reply = split_reply_block(split_phone_note(split_term_links(split_peer_hint(split_thread_hint(text)))))
     return text, reply, steered, None, files
 
 
@@ -17539,6 +17719,16 @@ def _attach_work_logs(rows: list, answers: dict[int, dict], running: bool, recei
                 answer = i
             if row.get("role") == "tool" or row.get("tool_calls") or _row_text(row):
                 can_finish = False  # Only the last substantive row in this turn can be the final answer.
+
+
+def _latest_answer_id(messages: list[dict]) -> str:
+    """Return the id of the newest non-hidden assistant message with visible text, else ''."""
+    for row in reversed(messages):
+        if isinstance(row, dict) and not row.get("kind") and row.get("role") == "assistant" and str(row.get("text") or "").strip():
+            rid = row.get("id")
+            if rid is not None and str(rid):
+                return str(rid)
+    return ""
 
 
 def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), running: bool = False,
@@ -18227,12 +18417,19 @@ THREAD_HINT_HEAD = "[omher] Open threads:"
 # without saying so, it often put the JSON on the opening fence line and closed the fence on the next line;
 # split_blocks accepts that shape as well. The rule also says to end the turn right after the blocks: work done in
 # main after them is work the thread should have done (the bridge acts on blocks in any answer of the turn).
-# Sizes: SPLIT 321 + ROUTE 174 characters; the note with no open thread is 349, with one open thread at most ~690;
-# past that thread_hint shortens last lines and drops rows from the end to stay under THREAD_HINT_MAX.
-THREAD_HINT_SPLIT = ("If this request has several independent parts or is long work, reply with one fenced block per "
+# Keep the previous notes for exact readback of saved main-chat messages.
+_OLD_HINT_SPLIT = ("If this request has several independent parts or is long work, reply with one fenced block per "
                      "part, written on one line as ```omher-thread {\"title\": \"...\", \"task\": \"...\"}``` "
                      "(max 3) and a one-line note, then end your turn with no tool call; omher opens a thread for "
                      "each. Answer simple questions directly, with no block.")
+_OLD_HINT_SHORT = (f"{THREAD_HINT_HEAD} as in the last note. Same rules: ```omher-thread {{\"title\": \"...\", "
+                     "\"task\": \"...\"}``` per independent part (max 3), ```omher-thread-route {\"thread\": \"<id>\"}``` "
+                     "for an open thread.")
+_THREAD_BLOCK = '```omher-thread {"title":"…","task":"…","project":"…"}```'
+_PROJECT_RULE = "project: explicit target name only; omit comparisons/quotes/paths."
+THREAD_HINT_SPLIT = ("For long work or several independent parts, one block per part (max 3), "
+                     f"written on one line as {_THREAD_BLOCK}. {_PROJECT_RULE} "
+                     "Add a one-line note, then stop without tools; omher opens each thread. Answer simple questions directly.")
 THREAD_HINT_ROUTE = ("If this message continues an open thread, reply only ```omher-thread-route {\"thread\": \"<id>\"}```, "
                      "written on one line, and one sentence; omher asks the user before moving it.")
 # The full note goes on a main-chat message only when the open threads (ids and titles) or what one of them does (its
@@ -18240,9 +18437,8 @@ THREAD_HINT_ROUTE = ("If this message continues an open thread, reply only ```om
 # main-chat message, and after a slash command (`/new` starts a session that never saw a note). Threads that only run on
 # or change places do not count. Any other message carries this one line instead: the bot has that list, and the block
 # syntax stays in every message, so a rule pushed out by Hermes' context compression is still in front of the model.
-THREAD_HINT_SHORT = (f"{THREAD_HINT_HEAD} as in the last note. Same rules: ```omher-thread {{\"title\": \"...\", "
-                     "\"task\": \"...\"}``` per independent part (max 3), ```omher-thread-route {\"thread\": \"<id>\"}``` "
-                     "for an open thread.")
+THREAD_HINT_SHORT = (f"{THREAD_HINT_HEAD} {_THREAD_BLOCK} per independent part (≤3). {_PROJECT_RULE} "
+                     '```omher-thread-route {"thread":"<id>"}```')
 # Sent once when the person switches Thread mode off in a main chat whose history already carries a split hint, so
 # the model stops emitting ```omher-thread``` / ```omher-thread-route``` blocks and handles work directly in main.
 THREAD_HINT_OFF = (f"{THREAD_HINT_HEAD} off. Thread mode is disabled for this chat. Do not emit omher-thread or "
@@ -18299,13 +18495,17 @@ def _thread_hint_kind(text: str) -> tuple[int, str] | None:
     """Return ``(start_index, 'on' | 'off')`` when ``text`` ends with one of omher's thread notes, else None."""
     if not isinstance(text, str):
         return None
-    at = text.rfind(THREAD_HINT_HEAD)
+    # Match the separator we send, not an inline quote or a marker in a thread title.
+    at = text.rfind("\n\n" + THREAD_HINT_HEAD)
     if at < 0:
         return None
+    at += 2
     tail = text[at:].rstrip()
     if tail == THREAD_HINT_OFF:
         return at, "off"
-    if tail.endswith(THREAD_HINT_SPLIT) or tail.endswith(THREAD_HINT_ROUTE) or tail == THREAD_HINT_SHORT:
+    if tail in (THREAD_HINT_SHORT, _OLD_HINT_SHORT):
+        return at, "on"
+    if tail.endswith((THREAD_HINT_SPLIT, _OLD_HINT_SPLIT, THREAD_HINT_ROUTE)):
         return at, "on"
     return None
 
@@ -19679,6 +19879,8 @@ class FolderChat:
         self.pending_model: DeferredModel | None = None
         self.model_lock = asyncio.Lock()  # an outcome can arrive before its mutation RPC returns
         self.last_reset_target: str | None = None  # dedupe chat.reset between RPC return and session.updated
+        self.last_answer_id: str | None = None  # last assistant message id emitted or loaded for this chat
+        self.gap_cut = False  # True while a running turn survived a session.replay_gap mid-stream
 
     @property
     def ids(self) -> set[str]:
@@ -19960,6 +20162,8 @@ class Conn:
         self.pending_model: DeferredModel | None = None
         self.model_lock = asyncio.Lock()  # an outcome can arrive before its mutation RPC returns
         self.last_reset_target: str | None = None  # dedupe chat.reset between RPC return and session.updated
+        self.last_answer_id: str | None = None  # last assistant message id emitted or loaded for this chat
+        self.gap_cut = False  # True while a running turn survived a session.replay_gap mid-stream
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
         self.clarify_batch: bool | None = None  # the gateway asks a multi-question clarify as one request
@@ -20200,7 +20404,8 @@ class Bridge:
             "skills.list": self.op_skills_list, "commands.list": self.op_commands_list, "links.places": self.op_links_places, "tasks.linear": self.op_tasks_linear,
             "folder.open": self.op_folder_open, "folder.close": self.op_folder_close,
             "folder.resume": self.op_folder_resume,
-            "thread.create": self.op_thread_create, "thread.list": self.op_thread_list,
+            "thread.create": self.op_thread_create, "thread.project": self.op_thread_create,
+            "thread.list": self.op_thread_list,
             "thread.open": self.op_thread_open, "thread.remove": self.op_thread_remove,
             "thread.move": self.op_thread_move, "thread.prs": self.op_thread_prs,
             "projects.list": self.op_projects_list,
@@ -20285,6 +20490,7 @@ class Bridge:
         }
         self.peers: dict[str, PeerLink] = {}
         self._peers_seen: set[str] = set()  # peer ids attached before: a later attach is the same bots coming back
+        self._phone_refs: set[str] = set()  # helper sessions an answer to a phone named (rule 113)
         self.announce_media = False  # amain: tell the app (stdout) which files it may open
         self._restarting: set[str] = set()      # bots whose restart command runs now
         self._apps_busy: set[str] = set()       # bots whose `hermes mcp` run (rule 41) runs now
@@ -20371,20 +20577,119 @@ class Bridge:
 
     # ------------------------------------------------------------ websocket side
 
-    # Bridge ops refused when the connection comes from a phone through the remote web server
-    # (`X-Omher-Client: phone` added by `remote/server.mjs`): destructive or host-privilege mutations.
-    # Desktop connections never carry this header and stay unchanged.
-    PHONE_REFUSED_OPS = frozenset({
-        "bots.routes_set",
-        "bots.delete",
-        "computer.toggle",
-        "computer.install",
-        "computer.grant",
-        "machines.set",
-        "device.authorize",
-        "device.exec",
-        "connections.status",
+    # The only bridge ops a connection from a phone through the remote web server may ask for
+    # (`X-Omher-Client: phone`, added by `remote/server.mjs`); every other op, a new one too, is refused.
+    # A copy of `apps/omher/remote/phone-allow.json`, which says why each is here and has the one place for
+    # login and code answers; `bridge/tests/test_phone_guard.py` holds the two equal. Desktop connections
+    # never carry the header and stay unchanged.
+    PHONE_OPS = frozenset({
+        "hello", "bots.list", "bots.avatar", "bots.ready",
+        "chat.open", "chat.send", "chat.attach", "chat.interrupt", "chat.steer", "chat.command", "chat.persistent", "chat.discard", "chat.set_model", "models.options", "media.read",
+        "approval.respond", "clarify.respond",
+        "thread.create", "thread.list", "thread.open", "thread.prs", "projects.list",
+        "voice.info", "voice.lease", "voice.set_mode", "voice.live_status", "voice.live_session", "voice.transcribe", "voice.speak", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
+        "rooms.list", "rooms.state", "rooms.log", "rooms.send",
+        "skills.list", "commands.list", "plugins.list", "links.places",
+        "elsewhere.list", "routines.list", "automations.list", "automations.pause", "automations.remove", "runs.node_session",
     })
+
+    async def _phone_frame(self, p: dict) -> None:
+        """What an allowed op may not ask for from a phone (rule 113), checked before the frame runs here or goes on to
+        another computer's bridge. Raises, or narrows *p* in place."""
+        op = p["op"]
+        if op not in self.PHONE_OPS:
+            raise BridgeError("forbidden", f"{op} is not available from a phone")
+        # `_target` then takes the main chat and threads only. An approval or a question is answered wherever it was
+        # asked: the page's Needs you list and the push show a folder chat's too.
+        p["phone"] = op not in ("approval.respond", "clarify.respond")
+        if op == "approval.respond" and p.get("choice") == "always":
+            raise BridgeError("forbidden", "Always allow is not available from a phone. Allow it once or for this "
+                                           "session, or answer on the computer.")
+        if op == "thread.create" and p.get("cwd") is not None:
+            raise BridgeError("forbidden", "A folder on the computer cannot be chosen from a phone.")
+        if op == "runs.node_session":
+            # a CLI's own conversation (a TERMINALS row's too) only when a bot's session named it as its helper
+            ref = p.get("ref")
+            if not isinstance(p.get("bot"), str) or (
+                    isinstance(ref, str) and ref.partition(":")[0] in NS_ALL_CLI_KINDS and ref not in self._phone_refs):
+                raise BridgeError("forbidden", "A terminal's conversation is not available from a phone.")
+        text = p.get("text")
+        if op in ("chat.send", "chat.steer", "chat.command", "rooms.send") and isinstance(text, str):
+            await self._phone_slash(p, text)
+            if "omher://terminal/" in text.lower():  # refused here: an older omher over SSH would read that terminal
+                raise BridgeError("forbidden", "A link to a terminal on the computer cannot be sent from a phone.")
+            if reads_as_handoff(text):
+                raise BridgeError("forbidden", "This message reads as Hermes' own summary of a chat. Leave its first lines out.")
+        if op == "chat.persistent":
+            if p.get("action") not in ("input", "status", "pause", "stop", "leave"):
+                raise BridgeError("forbidden", "Persistent Mode is started and resumed on the computer.")
+        if op == "chat.send" and isinstance(text, str) and is_always_word(text):
+            p["text"] = f"{text.rstrip()}\n\n{PHONE_NOTE}"
+
+    async def _phone_slash(self, p: dict, text: str) -> None:
+        """Hold a message that starts with a slash command to `PHONE_SLASH`. Raises, or rewrites ``p["text"]``."""
+        name, args = slash_command(text)
+        if not name:
+            return
+        bot, refused = p.get("bot"), BridgeError("forbidden", f"/{name} is not available from a phone. Run it on the computer.")
+        rule = PHONE_SLASH.get(name)
+        if rule is None:
+            try:
+                from hermes_cli.commands import resolve_command
+                known = resolve_command(name) is not None
+            except Exception:
+                known = False
+            if known or name not in await self._skill_names(bot):
+                raise refused
+            p["text"] = f"{PHONE_SKILL_NOTE}\n\n{text.strip()}"
+            return
+        if p["op"] not in ("chat.send", "chat.command") or not text.lstrip().startswith("/"):
+            raise refused  # a room or a running turn takes words; a command behind an attachment is no command to a person
+        if name == "clear":  # a terminal's name for it: Hermes answers `/new` in a chat
+            name = "new"
+        said = (await self._commands(bot)).get(name)
+        if said is None:
+            raise refused  # the bot's own Hermes, maybe an older one over SSH, may have a quick command of that name
+        given = args.strip()
+        # `/goal -- <text>` as typed: the words after it are held to the same rules
+        args = re.sub(r"^(?:--|\u2014)[ \t]+", "", given) if name == "goal" else given
+        # as Hermes reads a command's arguments: a long dash is `--`, and case does not count
+        read = args.replace("\u2014", "--").replace("\u2013", "-").lower()
+        if args == given and (not read or re.fullmatch(rule.get("forms", ""), read)):
+            p["text"] = f"/{name} {given}".rstrip()  # its registry name: an alias may be no command there
+            return
+        first = read.split()[0]
+        # a goal's words are safe wherever `--` is known; any other command must say exactly what it said when read
+        same = rule["text"] in said if name == "goal" else rule.get("text") == said
+        if (not same or len(args.splitlines()) != 1 or first[0] in "-/!$@" or first in rule.get("not_text", ())
+                or (name == "goal" and is_always_word(args))):  # a goal's words are also its first message
+            raise BridgeError("forbidden", f"/{name} with these words is not available from a phone. Run it on the computer.")
+        p["text"] = f"/goal -- {args}" if name == "goal" else f"/{name} {args}"
+
+    async def _commands(self, bot) -> dict[str, str]:
+        """The commands the bot's Hermes has, here or on its own computer, and what it says each one takes."""
+        if isinstance(bot, str) and ":" in bot:
+            rows = (await self._peer_op({"op": "commands.list", "bot": bot}) or {}).get("commands")
+        else:
+            rows = await asyncio.to_thread(read_commands, self._bot(bot)["path"])
+        return {str(r.get("name")): str(r.get("hint") or "") for r in rows or [] if isinstance(r, dict)}
+
+    async def _skill_names(self, bot) -> set[str]:
+        """The bot's skills, as `skills.list` answers them, here or on its own computer."""
+        if isinstance(bot, str) and ":" in bot:
+            rows = (await self._peer_op({"op": "skills.list", "bot": bot}) or {}).get("skills")
+        else:
+            rows = await asyncio.to_thread(read_skills, self._bot(bot)["path"])
+        return {str(r.get("name")) for r in rows or [] if isinstance(r, dict)}
+
+    def _phone_reply(self, op: str, out) -> None:
+        """Narrow *out*, an op's answer to a phone, and remember the helper sessions it names."""
+        if op == "commands.list" and isinstance(out, dict):
+            out["commands"] = [{**c, "hint": PHONE_SLASH[c["name"]].get("hint", "")} for c in out.get("commands") or []
+                               if c.get("name") in PHONE_SLASH]
+        if op == "runs.node_session" and isinstance(out, dict) and isinstance(out.get("session"), dict):
+            named = {str(i.get("ref")) for i in out["session"].get("items") or [] if isinstance(i, dict) and i.get("ref")}
+            self._phone_refs |= named | ({out["session"]["ref"]} if out["session"].get("ref") else set())
 
     def _is_phone_ws(self, ws) -> bool:
         req = getattr(ws, "request", None)
@@ -20453,13 +20758,15 @@ class Bridge:
                 await ws.send(obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False))
 
     async def emit(self, event: str, bot: str, **fields) -> None:
-        if not self.clients:
+        # rule 113: a login, code, key or sudo card (a sudo command's text too) is never told to a phone
+        clients = {ws for ws in self.clients if not self._is_phone_ws(ws)} if event.startswith("secure.") else self.clients
+        if not clients:
             return
         frame = {"event": event, "bot": bot, **fields}
         # Keep the common one-page path inline. If a second page just left, an earlier broadcast
         # may still be scheduled and an inline send would overtake it before it acquired its lock.
-        if len(self.clients) == 1 and not self._broadcasts:
-            await self._send(next(iter(self.clients)), frame)
+        if len(clients) == 1 and not self._broadcasts:
+            await self._send(next(iter(clients)), frame)
             return
         # A slow page must not delay this event reaching another. Keep per-page order, and wait for
         # all writes before the gateway pump reads the next event so background sends cannot pile up.
@@ -20469,7 +20776,7 @@ class Bridge:
             return
         self._broadcasts += 1
         try:
-            await asyncio.gather(*(self._send(ws, encoded) for ws in self.clients))
+            await asyncio.gather(*(self._send(ws, encoded) for ws in clients))
         finally:
             self._broadcasts -= 1
 
@@ -20489,8 +20796,9 @@ class Bridge:
                 rid = frame["id"]
             if not isinstance(frame, dict) or rid is None or not isinstance(frame.get("op"), str):
                 raise BridgeError("bad_request", "need string id and op")
-            if self._is_phone_ws(ws) and frame["op"] in self.PHONE_REFUSED_OPS:
-                raise BridgeError("forbidden", f"{frame['op']} is not available from a phone")
+            phone = self._is_phone_ws(ws)
+            if phone:
+                await self._phone_frame(frame)
             fn = self.ops.get(frame["op"])
             if fn is None:
                 raise BridgeError("unknown_op", f"no such op: {frame['op']}")
@@ -20509,6 +20817,8 @@ class Bridge:
             after = None
             if isinstance(out, Reply):
                 out, after = out.result, out.after
+            if phone:
+                self._phone_reply(frame["op"], out)
             await self._send(ws, {"id": rid, "ok": True, "result": out})
             if after is not None:
                 await after()
@@ -20766,6 +21076,8 @@ class Bridge:
         conn.main_pick = None
         conn.pending_model = None
         conn.lost_turns = {}
+        conn.last_answer_id = None
+        conn.gap_cut = False
         # whose turn runs and which sends wait for theirs is not known across a reconnect: a turn whose start the
         # bridge then misses is nobody's (`_split_answer`), and no send from before is handed to a later turn
         conn.split_turn, conn.split_asked, conn.split_sends, conn.split_steers = [], None, [], []
@@ -21215,6 +21527,7 @@ class Bridge:
         """``suggestion``: the next prompt a turn that ended complete offers the composer (rule 96), or None."""
         t = chat or conn
         t.waking = False
+        t.gap_cut = False
         t.next.reset()
         t.turn_seen = self.clock()
         if chat is None:
@@ -21310,6 +21623,9 @@ class Bridge:
                 except Exception:
                     conn.persistent.hold("Persistent Mode could not read this turn")
                     log.warning("Persistent Mode paused after a gateway event", exc_info=True)
+        if typ == "session.replay_gap":
+            await self._handle_replay_gap(conn, chat)
+            return
         if typ == "session.updated" and p.get("operation") == "model":
             # A stale outcome must not move the chat's live mutation fences backwards.
             async with t.model_lock:
@@ -21331,6 +21647,12 @@ class Bridge:
         if typ == "message.start":
             # Hermes sends a turn's start again on a reconnect or a second socket: what it says is said once
             aid = _event_admission(params, p)
+            duplicate_start = t.in_turn and (
+                (t.resume_admission and aid == t.resume_admission)
+                or (isinstance(aid, str) and aid in t.woken)
+            )
+            if not duplicate_start:
+                t.gap_cut = False
             if t.resume_admission and aid and aid != t.resume_admission:
                 t.resume_admission = None
                 t.prompt_replay.clear()
@@ -21508,6 +21830,8 @@ class Bridge:
                         return
                 await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
         elif typ == "message.complete":
+            was_gap_cut = t.gap_cut
+            t.gap_cut = False
             t.prompt_replay.clear()  # the final answer can take several reads before _end_turn
             t.resume_admission = None
             await self._leftover_steer(conn, chat, p)
@@ -21558,8 +21882,12 @@ class Bridge:
             # instead be intentional silence (for example Bot Chat's NO_REPLY), so don't promote it.
             if (text.strip() and not quiet) or (settles_progress and "text" in p and raw is None):
                 watch = await self._watch_tag(conn, turn) if chat is None else None
+                t.last_answer_id = str(mid)
                 await out("message", id=str(mid), text=text, **({"watch": watch} if watch else {}),
                           **({"settles_progress": True} if settles_progress else {}))
+            final_id = turn.get("final_assistant_row_id")
+            if status not in ("interrupted", "error") and not quiet and type(final_id) is int and final_id > 0:
+                t.last_answer_id = str(final_id)
             if status == "interrupted":
                 await self._end_turn(conn, "interrupted", chat=chat)
             elif status == "error":
@@ -21574,8 +21902,11 @@ class Bridge:
                 finally:
                     await self._end_turn(conn, "done", chat=chat, quiet=quiet, suggestion=suggestion,
                                          answer_id=turn.get("final_assistant_row_id"))
+            if was_gap_cut:
+                await out("chat.resync")
         elif typ == "error":
             if t.in_turn:
+                t.gap_cut = False
                 t.prompt_replay.clear()
                 t.resume_admission = None
                 await self._next_segment_end(conn, chat, final=False)  # rule 96: what was held back is still shown
@@ -21618,6 +21949,166 @@ class Bridge:
             if p.get("operation") == "reset":
                 sid = str(p.get("session_id") or (chat.runtime_id if chat is not None else conn.main_id) or "")
                 await self._apply_session_reset(conn, sid, chat, p)
+
+    async def _expire_stale_asks(self, conn: Conn, chat: FolderChat | None, *,
+                                 keep_prompts: frozenset[str], keep_batches: frozenset[str],
+                                 keep_secure: frozenset[str]) -> None:
+        t = chat or conn
+        for pid in list(t.prompts):
+            if pid not in keep_prompts:
+                t.replying.pop(pid, None)
+                t.prompt_replay.pop(("prompt", pid), None)
+                await self._settle_prompt(conn, chat, pid, self.clock())
+        for rid in list(t.batches):
+            if rid not in keep_batches:
+                t.batches.pop(rid, None)
+                t.prompt_replay.pop(("batch", rid), None)
+                await self._emit_expired(conn, rid, "cancelled", chat)
+        session_tag = chat.id if chat is not None else None
+        for rid in list(conn.secure):
+            ask = conn.secure.get(rid)
+            if ask is not None and ask.session == session_tag and rid not in keep_secure:
+                await self._secure_end(conn, rid, "cancelled")
+
+    async def _handle_replay_gap(self, conn: Conn, chat: FolderChat | None) -> None:
+        """Hermes retired this chat's event subscription after buffer overflow (``session.replay_gap``):
+        re-attach with ``session.resume``, reconcile running turn / missed answer / open asks, and ask
+        connected pages to reload so missed intermediate state is restored."""
+        t = chat or conn
+        stored = (chat.stored_id or chat.runtime_id) if chat is not None else (conn.main_stored or conn.main_id)
+        if not stored or not conn.connected:
+            return
+        dropped, client = conn.dropped, conn.client
+        was_in_turn, prev_answer_id, reset_target = t.in_turn, t.last_answer_id, t.last_reset_target
+
+        async def out(event, **fields):
+            await self._chat_emit(conn, chat, event, **fields)
+
+        try:
+            snap = await self._read_call(conn, "session.resume", session_id=stored)
+        except Exception as exc:
+            if conn.dropped is not dropped or dropped.is_set() or conn.client is not client:
+                return
+            if chat is not None and conn.folders.get(chat.id) is not chat:
+                return
+            if t.last_reset_target != reset_target:
+                return
+            log.warning("session.replay_gap reattach failed bot=%s session=%s: %s", conn.name, stored, exc)
+            await self._expire_stale_asks(conn, chat, keep_prompts=frozenset(), keep_batches=frozenset(), keep_secure=frozenset())
+            if t.in_turn:
+                if t.steered:
+                    t.steered = False
+                    await out("steer.leftover", unknown=True)
+                await self._end_turn(conn, "interrupted", "lost live event stream", chat=chat)
+            return
+
+        if conn.dropped is not dropped or dropped.is_set() or conn.client is not client:
+            return
+        if chat is not None and conn.folders.get(chat.id) is not chat:
+            return
+        if t.last_reset_target != reset_target:
+            return
+
+        info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
+        if chat is None:
+            conn.main_id = str(snap.get("session_id") or conn.main_id or stored)
+            conn.main_stored = str(snap.get("stored_session_id") or conn.main_stored or stored)
+            if conn.persistent:
+                conn.persistent_queued = _persistent_queue_blocked(conn.persistent, snap.get("pending") or [])
+                if conn.persistent_queued:
+                    conn.persistent.hold("Another message is waiting")
+        else:
+            chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
+            if snap.get("stored_session_id"):
+                chat.stored_id = str(snap["stored_session_id"])
+            if snap.get("subscription_id"):
+                chat.subscription_id = str(snap["subscription_id"])
+            if not chat.cwd and info.get("cwd"):
+                chat.cwd = str(info["cwd"])
+        if snap.get("execution_generation") is not None:
+            t.generation = snap["execution_generation"]
+        if type(snap.get("revision")) is int:
+            t.revision = snap["revision"]
+            if chat is not None:
+                chat.revision_known = True
+        t.cli_turns = _cli_viewer(snap)
+        t.next.reset()
+        t.waking = False
+
+        watch_names = conn.watch_names if chat is None else frozenset()
+        lost, shown, _ = pending_turns(snap, watch_names, t.queued_seen)
+        if lost != t.lost_turns:
+            t.lost_turns = lost
+            await out("chat.lost", lost=shown)
+        if isinstance(snap.get("pending"), list):
+            t.pending_inputs = dict([
+                (r["admission_id"], r["input_id"]) for r in snap["pending"]
+                if isinstance(r, dict) and isinstance(r.get("admission_id"), str) and isinstance(r.get("input_id"), str)
+            ][:64])
+
+        live_prompts = frozenset(
+            str(x["prompt_id"]) for x in (snap.get("prompts") or [])
+            if isinstance(x, dict) and x.get("prompt_id")
+        )
+        open_asks = self._open_asks(snap)
+        live_batches = frozenset(x["id"] for x in open_asks if x.get("method") == "clarify")
+        live_secure = frozenset(x["id"] for x in open_asks if x.get("method") in SECURE_TIMEOUTS)
+        await self._expire_stale_asks(conn, chat, keep_prompts=live_prompts, keep_batches=live_batches, keep_secure=live_secure)
+
+        running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
+        if running:
+            t.gap_cut = True
+            if not was_in_turn:
+                await self._begin_turn(conn, chat, admission_id=_started_admission(snap))
+            else:
+                t.turn_seen = self.clock()
+            replay = self._resume_prompts(conn, snap, chat)
+            if replay is not None:
+                await replay()
+        else:
+            t.gap_cut = False
+            msgs = chat_messages(snap.get("messages"), watch_names, running=False, main=(chat is None))
+            plain = [m for m in msgs if isinstance(m, dict) and not m.get("kind")]
+            last = (
+                plain[-1]
+                if plain and plain[-1].get("role") == "assistant" and str(plain[-1].get("text") or "").strip()
+                else None
+            )
+            last_id = str(last["id"]) if last is not None and last.get("id") is not None else ""
+            has_new_answer = bool(last is not None and last_id and last_id != (prev_answer_id or ""))
+            if was_in_turn:
+                if t.steered:
+                    t.steered = False
+                    await out("steer.leftover", unknown=True)
+                if has_new_answer and last is not None:
+                    if chat is not None:
+                        chat.last = (str(last["text"]).strip().splitlines() or [""])[-1]
+                    t.last_answer_id = last_id
+                    await out("message", id=last_id, text=last["text"], **({"watch": last["watch"]} if last.get("watch") else {}))
+                    await self._end_turn(conn, "done", chat=chat, answer_id=int(last_id) if last_id.isdigit() else None)
+                else:
+                    if chat is not None:
+                        chat.last = ""
+                    await self._end_turn(conn, "interrupted", chat=chat)
+            else:
+                if has_new_answer and last is not None and prev_answer_id is not None:
+                    if chat is not None:
+                        chat.last = (str(last["text"]).strip().splitlines() or [""])[-1]
+                    t.last_answer_id = last_id
+                    await out("message", id=last_id, text=last["text"], **({"watch": last["watch"]} if last.get("watch") else {}))
+                sid = chat.runtime_id if chat is not None else conn.main_id
+                bg_res = await self._session_bg_waiting(conn, sid)
+                if bg_res is not None and bg_res != t.bg_waiting:
+                    t.bg_waiting = bg_res
+                    await out("chat.bg", bg_waiting=bg_res)
+                    if bg_res > 0:
+                        self._ensure_bg_watch(conn)
+            t.last_answer_id = _latest_answer_id(msgs)
+            replay = self._resume_prompts(conn, snap, chat)
+            if replay is not None:
+                await replay()
+
+        await out("chat.resync")
 
     def _bot_names(self) -> dict[str, str]:
         """This computer's bots, profile name -> display name, as the sidebar names them (rule 59)."""
@@ -21930,6 +22421,8 @@ class Bridge:
         conn.persistent_queued = _persistent_queue_blocked(conn.persistent, snap.get("pending") or [])
         if conn.main_id != snap["session_id"] or conn.main_stored != (snap.get("stored_session_id") or snap["session_id"]):
             conn.last_reset_target = None
+            conn.last_answer_id = None
+            conn.gap_cut = False
         conn.main_id = snap["session_id"]
         conn.main_stored = snap.get("stored_session_id") or conn.main_id
         conn.lost_turns = pending_turns(snap, conn.watch_names, conn.queued_seen)[0]
@@ -21939,6 +22432,7 @@ class Bridge:
             conn.revision = snap["revision"]
         conn.cli_turns = _cli_viewer(snap)
         if "messages" in snap:
+            conn.last_answer_id = _latest_answer_id(chat_messages(snap.get("messages"), conn.watch_names, main=True))
             prior_hint = _thread_hint_state(snap.get("messages"))
             if prior_hint == "on":
                 conn.hint_saw_split = True
@@ -22053,6 +22547,9 @@ class Bridge:
                     messages = chat_messages(snap.get("messages"), conn.watch_names, running, main=True, bots=bots, senders=senders,
                                              acked=acked, sent=sent, work_receipts=receipts, work_timings=timings,
                                              active_steps=len(active.get("active_work", {}).get("steps", ())))
+                    conn.last_answer_id = _latest_answer_id(messages)
+                    if not running:
+                        conn.gap_cut = False
                     conn.acked = {**acked, **conn.acked}
                     await self._own_acks(conn, sent)
             except (asyncio.TimeoutError, TimeoutError):
@@ -22096,6 +22593,8 @@ class Bridge:
         chat = conn.folders.get(fid) if isinstance(fid, str) else None
         if chat is None:
             raise BridgeError("not_found", "no such folder chat")
+        if p.get("phone") is True and chat.kind != "thread":  # rule 113
+            raise BridgeError("forbidden", "A chat in a folder is not available from a phone. Use it on the computer.")
         return chat.runtime_id, chat
 
     async def _stop_persistent_admission(self, conn, mode):
@@ -22122,6 +22621,10 @@ class Bridge:
         text = p.get("text", "")
         if not isinstance(text, str) or (action == "input" and not text.strip()):
             raise BridgeError("bad_request", "Missing composer input")
+        if action == "input" and p.get("phone") is True:
+            if conn.persistent:
+                conn.persistent.hold("New user input")
+            return {"handled": False}
         if action == "leave":
             mode = conn.persistent
             if mode and mode.owner is not None and mode.owner is not ws:
@@ -22418,6 +22921,8 @@ class Bridge:
         kick = await self._goal_command(conn, main, chat, text) if goal else None
         if kick is not None:  # /goal ran through slash.exec: what goes now is the goal's first turn, if it has one
             text = kick
+            if p.get("phone") is True and slash_command(kick)[0]:
+                raise BridgeError("forbidden", "A goal that is a command is not available from a phone.")
         attachments = _take_staged_attachments(conn, main, attachment_ids)
         if asked is not None and attachments:
             asked["pictures"] = attachments  # the threads its turn opens get them with their task (`_split_effects`)
@@ -22600,6 +23105,8 @@ class Bridge:
         t.batches.clear()
         t.lost_turns.clear()
         t.queued_seen.clear()
+        t.last_answer_id = ""
+        t.gap_cut = False
         t.pending_inputs.clear()
         t.acked.clear()
         t.woken.clear()
@@ -23754,6 +24261,7 @@ class Bridge:
             fid = "f" + uuid.uuid4().hex[:10]
             chat = FolderChat(fid, cwd, str(snap["session_id"]), str(snap.get("stored_session_id") or snap["session_id"]),
                               str(snap.get("subscription_id") or ""))
+            chat.last_answer_id = ""
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
             chat.cli_turns = _cli_viewer(snap)
@@ -23866,6 +24374,8 @@ class Bridge:
             self._keep_chat(conn, chat)
         else:
             chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
+            if snap.get("subscription_id"):
+                chat.subscription_id = str(snap["subscription_id"])
         if snap.get("execution_generation") is not None:
             chat.generation = snap["execution_generation"]
         chat.cli_turns = _cli_viewer(snap)
@@ -23875,11 +24385,15 @@ class Bridge:
         replay = self._resume_prompts(conn, snap, chat)
         chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen)
         waiting = await self._waiting_pictures(conn, snap, waiting, seen=chat.queued_seen)
+        messages = chat_messages(snap.get("messages"), running=running) + waiting
+        chat.last_answer_id = _latest_answer_id(messages)
+        if not running:
+            chat.gap_cut = False
         result = {"session": chat.id, "stored": stored, "cwd": str(info.get("cwd") or cwd),
                   "model": str(info.get("model") or conn.bot["model"]),
                   "provider": str(info.get("provider") or conn.bot["provider"]),
                   "reasoning": str(info.get("reasoning_effort") or conn.bot["reasoning"]),
-                  "messages": chat_messages(snap.get("messages"), running=running) + waiting, "running": running,
+                  "messages": messages, "running": running,
                   "lost": lost}
         return Reply(result, replay)
 
@@ -24031,6 +24545,10 @@ class Bridge:
         gateway answers a create whose title an open session already has with THAT session, so creating under the
         name would put a new thread into an old one."""
         title, cwd, key = p.get("title"), p.get("cwd"), p.get("key")
+        by_project = p.get("op") == "thread.project"
+        pid = p.get("project_id")
+        if by_project and ("cwd" in p or not isinstance(pid, str) or not pid.strip()):
+            raise BridgeError("bad_request", "choose a registered project by id only")
         if title is not None and (not isinstance(title, str) or not title.strip()):
             raise BridgeError("bad_request", "title must be text")
         if cwd is not None and (not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd)):
@@ -24040,6 +24558,13 @@ class Bridge:
         conn = await self._conn(p.get("bot"))
         name = _one_line(title, THREAD_TITLE * 2) if title else ""
         async with conn.thread_create_lock:
+            # A distinct op: an older bridge would silently ignore a new field on thread.create.
+            if by_project:
+                _, projects, _ = await self._fetch_bot_projects(conn)
+                matches = [proj for proj in projects if proj["id"] == pid and not proj["is_auto"]]
+                cwd = matches[0]["path"] if len(matches) == 1 else None
+                if not cwd or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+                    raise BridgeError("bad_request", "project folder unavailable for this bot")
             return await self._create_thread(conn, name, cwd, key, announce)
 
     async def _create_thread(self, conn: Conn, name: str, cwd: str | None, key: str | None, announce: bool) -> dict:
@@ -24084,6 +24609,7 @@ class Bridge:
             known = thread_name((conn.threads.get(stored) or {}).get("title") or "")
             chat = FolderChat(stored, str(info.get("cwd") or cwd or ""), str(snap["session_id"]), stored,
                               str(snap.get("subscription_id") or ""), kind="thread", title=known)
+            chat.last_answer_id = ""
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
             chat.cli_turns = _cli_viewer(snap)
@@ -24356,6 +24882,9 @@ class Bridge:
             active = _resumed_work(snap, receipts, timings) if running else {}
             messages = chat_messages(snap.get("messages"), running=running, split=rec, work_receipts=receipts, work_timings=timings,
                                      active_steps=len(active.get("active_work", {}).get("steps", ()))) + waiting
+            chat.last_answer_id = _latest_answer_id(messages)
+            if not running:
+                chat.gap_cut = False
             chat.split = chat.split or rec is not None
             bg_res = 0 if running else await self._session_bg_waiting(conn, chat.runtime_id)
             bg_waiting = chat.bg_waiting if bg_res is None else bg_res
@@ -24436,6 +24965,9 @@ class Bridge:
             if any(isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("text"), str) and m["text"].startswith(HER_NOTE_TAG) for m in raw_msgs):
                 chat.her_primed = True
             messages = _strip_her_note(raw_msgs)
+            chat.last_answer_id = _latest_answer_id(messages)
+            if not running:
+                chat.gap_cut = False
             result = {
                 "session": chat.id,
                 "session_id": chat.stored_id,
@@ -24797,7 +25329,7 @@ class Bridge:
     async def _resolve_bot_project_cwd(self, conn: Conn, project_ref: str) -> str | None:
         """Resolve an `omher-thread` project name strictly against projects Hermes listed for ``conn``'s profile."""
         needle = project_ref.strip().casefold()
-        if not needle:
+        if not needle or needle in (".", "..", "~") or "/" in needle or "\\" in needle or re.match(r"^[a-z]:", needle):
             return None
         if conn.projects is None:
             try:
@@ -24805,13 +25337,13 @@ class Bridge:
             except Exception as e:
                 log.debug("projects.tree during split %s: %s", conn.name, e)
                 return None
-        for proj in (conn.projects or ()):
-            if proj["name"].casefold() == needle or proj["id"].casefold() == needle:
-                candidates = ([proj["path"]] if proj.get("path") else []) + list(proj.get("folders") or ())
-                for folder in candidates:
-                    if isinstance(folder, str) and os.path.isabs(folder) and os.path.isdir(folder):
-                        return folder
-                return None
+        matches = [p for p in (conn.projects or ()) if needle in (p["name"].casefold(), p["id"].casefold())]
+        if len(matches) != 1:
+            return None
+        # _fetch_bot_projects puts the primary path first, followed by the other registered folders.
+        for folder in matches[0]["folders"]:
+            if os.path.isabs(folder) and os.path.isdir(folder):
+                return folder
         return None
 
     async def op_projects_list(self, p) -> dict:
@@ -29019,11 +29551,8 @@ class Bridge:
 
     async def op_peers_attach(self, p) -> Reply:
         """Attach a forwarded peer (the desktop shell's link is up): `hello` and `bots.list` on it, then its bots
-        join this bridge's list. Attaching an id again replaces the old link."""
+        join this bridge's list. Attaching an id again replaces the old link once the new one answers."""
         peer, label, host, url = self._peer_args(p)
-        old = self.peers.pop(peer, None)
-        if old is not None:
-            await old.close()
         link = PeerLink(peer, label, host, url)
         link.on_event, link.on_lost = self._peer_event, self._peer_lost
         await link.open()
@@ -29034,11 +29563,13 @@ class Bridge:
             await link.close()
             raise
         link.running = {r["name"] for r in link.rows if r["running"]}
+        # the new link answers: only now does the old one go, so a failed attach leaves a working link as it was
+        old, self.peers[peer] = self.peers.get(peer), link
         if old is not None:
+            await old.close()
             # the same computer again: its platforms keep their interval across the reconnect (rule 45)
             link.platforms, link.platforms_at = old.platforms, old.platforms_at
             await self._peer_turns_end(old, f"lost the link to {old.label}")
-        self.peers[peer] = link
         back = peer in self._peers_seen
         self._peers_seen.add(peer)
 
@@ -29087,7 +29618,7 @@ class Bridge:
         if session is not None and not (
             op in PEER_SESSION_OPS
             and isinstance(session, str)
-            and (session in link.threads.get(name, ()) or session == link.her.get(name))
+            and (session in link.threads.get(name, ()) or (session == link.her.get(name) and p.get("phone") is not True))
         ):
             raise BridgeError("remote_bot", PEER_REFUSED["folder.open"].format(label=link.label))
         if op == "bots.restart_scope":

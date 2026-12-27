@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerSlot, answerSoFar, activityText, askText, chatRoute, chatTarget, createStore, folderKey, setChatRoute, initialState, reduce, replyChipFor, selectTimeline, type Action, type AppState, type BridgeLike, type MessageItem } from "./store";
+import { threadKey } from "../threads/types";
 import type { Away, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import { chatScrollKey, getScroll, saveScroll } from "../chat/parts/scrollMemory";
 import { setDraft } from "../app/drafts";
@@ -558,6 +559,22 @@ describe("unread", () => {
     expect(s.unread.friren).toBe(0);
   });
 
+  it("counts the chat the person left for home or a room, until it is on the screen again", () => {
+    const say = (st: AppState, id: string) => run(st, [{ event: "message", bot: "kami", id, text: "done" }]);
+    const inChat = reduce(initialState(), { type: "select", bot: "kami" });
+    const home = say(reduce(inChat, { type: "ui.home" }), "h1");
+    expect(home.unread.kami).toBe(1);
+    expect(reduce(home, { type: "select", bot: "kami" }).unread.kami).toBe(0);
+    expect(reduce(home, { type: "ui.workspace" }).unread.kami).toBe(0); // home's own way back to the chat
+    const room = say(reduce(inChat, { type: "ui.rooms", roomId: "r1" }), "h2");
+    expect(room.unread.kami).toBe(1);
+    expect(reduce(room, { type: "ui.closeSettings" }).unread.kami).toBe(0);
+    const thread = reduce(reduce(inChat, { type: "ui.thread", bot: "kami", thread: "t1" }), { type: "ui.home" });
+    const told = run(thread, [{ event: "message", bot: threadKey("kami", "t1"), id: "h3", text: "done" }]);
+    expect(told.unread[threadKey("kami", "t1")]).toBe(1);
+    expect(reduce(told, { type: "ui.workspace" }).unread[threadKey("kami", "t1")]).toBe(0);
+  });
+
   it("a routine run that went fine draws no line and no unread; a failed one does", () => {
     let s = reduce(initialState(), { type: "select", bot: "kami" });
     for (const status of ["ok", "success", "done", "completed", "", "silent"])
@@ -595,6 +612,104 @@ describe("unread", () => {
     s = run(s, [ev, ev]);
     expect(s.unread.friren).toBe(1);
     expect(s.chats.friren.messages).toHaveLength(1);
+  });
+
+  it("counts answers for the selected bot while another view or the Kanban board covers its chat", () => {
+    const covering: Action[] = [
+      { type: "ui.settings" },
+      { type: "ui.tasks" },
+      { type: "ui.home" },
+      { type: "ui.session", id: "term-1" },
+      { type: "ui.automations" },
+      { type: "ui.plugins" },
+      { type: "ui.apps" },
+      { type: "ui.threads" },
+      { type: "ui.space", id: "sp-1" },
+      { type: "ui.rooms", roomId: "r-1" },
+      { type: "ui.kanbanBoard", show: true },
+    ];
+    for (let i = 0; i < covering.length; i++) {
+      let s = reduce(initialState(), { type: "select", bot: "kami" });
+      s = reduce(s, covering[i]);
+      s = run(s, [{ event: "message", bot: "kami", id: `m-${i}`, text: "answered while covered" }]);
+      expect(s.unread.kami, `view action ${covering[i].type}`).toBe(1);
+    }
+
+    // With chat on screen and Kanban closed, answers for the selected bot still stay at 0.
+    let shown = reduce(initialState(), { type: "select", bot: "kami" });
+    shown = run(shown, [{ event: "message", bot: "kami", id: "m-shown", text: "visible" }]);
+    expect(shown.unread.kami ?? 0).toBe(0);
+  });
+
+  it("clears covered unread when returning to the chat and preserves it while still covered", () => {
+    const answer = (s: AppState, id: string) => run(s, [{ event: "message", bot: "kami", id, text: id }]);
+
+    // ui.closeSettings back to chat clears it
+    let s = reduce(initialState(), { type: "select", bot: "kami" });
+    s = reduce(s, { type: "ui.settings" });
+    s = answer(s, "k-settings");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.closeSettings" });
+    expect(s.ui.view).toBe("chat");
+    expect(s.unread.kami).toBe(0);
+
+    // ui.closeSettings back to home keeps it unread until chat is shown
+    s = reduce(s, { type: "ui.home" });
+    s = reduce(s, { type: "ui.settings" });
+    s = answer(s, "k-home-settings");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.closeSettings" });
+    expect(s.ui.view).toBe("home");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.workspace" });
+    expect(s.ui.view).toBe("chat");
+    expect(s.unread.kami).toBe(0);
+
+    // ui.session(id: null) back to chat clears it
+    s = reduce(s, { type: "ui.session", id: "term-1" });
+    s = answer(s, "k-term");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.session", id: null });
+    expect(s.ui.view).toBe("chat");
+    expect(s.unread.kami).toBe(0);
+
+    // ui.kanbanBoard(show: false) clears it
+    s = reduce(s, { type: "ui.kanbanBoard", show: true });
+    s = answer(s, "k-kanban");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "ui.kanbanBoard", show: false });
+    expect(s.unread.kami).toBe(0);
+
+    // select without keepView clears it; select with keepView while covered preserves it
+    s = reduce(s, { type: "ui.tasks" });
+    s = answer(s, "k-tasks");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "select", bot: "kami", keepView: true });
+    expect(s.ui.view).toBe("tasks");
+    expect(s.unread.kami).toBe(1);
+    s = reduce(s, { type: "select", bot: "kami" });
+    expect(s.ui.view).toBe("chat");
+    expect(s.unread.kami).toBe(0);
+  });
+
+  it("counts and clears open thread answers and watch.missed when another view covers chat", () => {
+    const tKey = threadKey("kami", "th-1");
+    let s = reduce(initialState(), { type: "ui.thread", bot: "kami", thread: "th-1" });
+    s = reduce(s, { type: "ui.settings" });
+    s = run(s, [{ event: "message", bot: "kami", session: "th-1", id: "th-m1", text: "thread reply" }]);
+    expect(s.unread[tKey]).toBe(1);
+    s = reduce(s, { type: "ui.closeSettings" });
+    expect(s.unread[tKey]).toBe(0);
+
+    // watch.missed counts when chat is covered or when a thread covers the main chat, and stays 0 when main chat is shown
+    s = reduce(initialState(), { type: "select", bot: "kami" });
+    s = reduce(s, { type: "watch.missed", bot: "kami", count: 2 });
+    expect(s.unread.kami ?? 0).toBe(0);
+    s = reduce(s, { type: "ui.home" });
+    s = reduce(s, { type: "watch.missed", bot: "kami", count: 2 });
+    expect(s.unread.kami).toBe(2);
+    s = reduce(s, { type: "ui.workspace" });
+    expect(s.unread.kami).toBe(0);
   });
 });
 

@@ -2,7 +2,7 @@
 // the bot runs things, omher shows what it ran and what it changed.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import type { Bot, DiffExtMode, ExtendedDiffFile, ExtendedDiffResult, GitLogCommit, Routine, TerminalRun, Worktree, WorktreeDiff } from "../lib/protocol";
-import { getStore, useStore } from "../state/store";
+import { getStore, useBridgeConnection, useStore } from "../state/store";
 import { shortTime } from "../app/time";
 import { t, tx, type Key } from "../i18n";
 import { SourceIcon, Spinner } from "../ui";
@@ -340,14 +340,21 @@ export function onPanelRowDoubleClick(e: { target: EventTarget | null; currentTa
   togglePanelMax();
 }
 
-/** Load once per (bot, tab open); `reload` re-reads. */
-function useLoad<T>(key: string, load: () => Promise<T>): { data: T | null; error: string | null; reload: () => void } {
+/** Load once per (bot, tab open); `reload` re-reads, and a bridge reconnect re-reads automatically. */
+function useLoad<T>(key: string, load: (reconnected: boolean) => Promise<T>): { data: T | null; error: string | null; reload: () => void } {
+  const connection = useBridgeConnection();
   const [state, setState] = useState<{ key: string; data: T | null; error: string | null }>({ key: "", data: null, error: null });
   const [n, setN] = useState(0);
+  const seenOpen = useRef(false);
+  const prevConn = useRef(connection);
   useEffect(() => {
+    const reconnected = connection !== null && prevConn.current !== connection;
+    prevConn.current = connection;
+    if (connection !== null) seenOpen.current = true;
+    else if (seenOpen.current) return;
     let live = true;
-    setState((s) => (s.key === key ? s : { key, data: null, error: null }));
-    load().then(
+    setState((s) => (s.key === key ? { key, data: s.data, error: null } : { key, data: null, error: null }));
+    load(reconnected).then(
       (data) => live && setState({ key, data, error: null }),
       (e) => live && setState({ key, data: null, error: String(e?.message ?? e) }),
     );
@@ -355,14 +362,21 @@ function useLoad<T>(key: string, load: () => Promise<T>): { data: T | null; erro
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, n]);
+  }, [key, n, connection]);
   return { data: state.key === key ? state.data : null, error: state.key === key ? state.error : null, reload: () => setN((x) => x + 1) };
 }
 
 const act = () => getStore().actions;
 
-function Loading({ error, empty }: { error: string | null; empty?: string }) {
-  if (error) return <div className="pn-empty bad">{error}</div>;
+function Loading({ error, empty, onRetry }: { error: string | null; empty?: string; onRetry?: () => void }) {
+  if (error) {
+    return (
+      <div className="pn-empty bad">
+        <span>{error}</span>
+        {onRetry && <Refresh onClick={onRetry} />}
+      </div>
+    );
+  }
   if (empty) return <div className="pn-empty">{empty}</div>;
   return (
     <div className="pn-empty">
@@ -443,7 +457,7 @@ export function TerminalTab(props: PanelTarget) {
   }, [running]);
   const [open, setOpen] = useState<string | null>(null);
   if (!target) return <Loading error={null} />;
-  if (!data) return <Loading error={error} />;
+  if (!data) return <Loading error={error} onRetry={reload} />;
   const runs: TerminalRun[] = data.runs;
   return (
     <div className="pn-body" data-testid="panel-terminal">
@@ -572,12 +586,16 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
   const sessState = useSessions();
   const fresh = useRef(false); // Refresh reads again; opening the tab reuses the shared list
   const loadKey = !target ? "w:none" : target.kind === "session" ? `ws:${target.session.cwd}` : `w:${target.bot.name}`;
-  const { data, error, reload } = useLoad(loadKey, () => {
-    const f = fresh.current;
+  const { data, error, reload } = useLoad(loadKey, (reconnected) => {
+    const f = fresh.current || reconnected;
     fresh.current = false;
     if (!target) return Promise.resolve({ worktrees: [] as Worktree[] });
     return target.kind === "session" ? loadSessionTrees(target.session.cwd, f) : loadTrees(target.bot.name, f);
   });
+  const refresh = () => {
+    fresh.current = true;
+    reload();
+  };
   // right-click a row: its menu ("Hand to <bot>"), then the handover card at the same place
   const [menu, setMenu] = useState<{ x: number; y: number; w: Worktree } | null>(null);
   const [hand, setHand] = useState<{ at: { x: number; y: number }; from: HandoverFrom } | null>(null);
@@ -608,7 +626,7 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
     (el) => !el.closest('[data-testid="panel-tree"]'),
     !!data,
   );
-  if (!data) return <Loading error={error} />;
+  if (!data) return <Loading error={error} onRetry={refresh} />;
   const baseList: Worktree[] = data.worktrees;
   const seenPaths = new Set(baseList.map((w) => w.path));
   const list: Worktree[] = [...addedTrees.filter((w) => !seenPaths.has(w.path)), ...baseList].filter((w) => !removedPaths.includes(w.path));
@@ -725,12 +743,7 @@ export function WorktreesTab(props: PanelTarget & { onOpenDiff: (path: string) =
             + {t("wt.new")}
           </button>
         )}
-        <Refresh
-          onClick={() => {
-            fresh.current = true;
-            reload();
-          }}
-        />
+        <Refresh onClick={refresh} />
       </div>
       {wtMsg && (
         <div className={`wt-msg ${wtMsg.kind}`} role="status" data-testid="worktree-feedback">
@@ -877,10 +890,21 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
   const bot = targetObj.kind === "bot" ? targetObj.bot : undefined;
   const owner = targetObj.kind === "session" ? `session:${targetObj.session.id}` : targetObj.bot.name;
   const label = targetObj.kind === "session" ? targetObj.session.label : targetObj.bot.display_name;
+  const connection = useBridgeConnection();
+  const seenOpen = useRef(false);
+  const treesFresh = useRef(false);
   const trees = useLoad(
     targetObj.kind === "session" ? `ws:${targetObj.session.cwd}` : `w:${targetObj.bot.name}`,
-    () => (targetObj.kind === "session" ? loadSessionTrees(targetObj.session.cwd) : loadTrees(targetObj.bot.name)),
+    (reconnected) => {
+      const f = treesFresh.current || reconnected;
+      treesFresh.current = false;
+      return targetObj.kind === "session" ? loadSessionTrees(targetObj.session.cwd, f) : loadTrees(targetObj.bot.name, f);
+    },
   );
+  const reloadTrees = () => {
+    treesFresh.current = true;
+    trees.reload();
+  };
   const target = path ?? trees.data?.worktrees[0]?.path ?? null;
 
   const [mode, setMode] = useState<DiffExtMode>("working");
@@ -902,6 +926,8 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
   }, [target]);
 
   useEffect(() => {
+    if (connection !== null) seenOpen.current = true;
+    else if (seenOpen.current) return;
     if (mode !== "commit" || !target) return;
     let live = true;
     const req =
@@ -921,7 +947,7 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
     return () => {
       live = false;
     };
-  }, [mode, target, targetObj.kind, targetObj.kind === "bot" ? targetObj.bot.name : targetObj.session.cwd]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, target, targetObj.kind, targetObj.kind === "bot" ? targetObj.bot.name : targetObj.session.cwd, connection]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const diffKey =
     targetObj.kind === "session"
@@ -1023,7 +1049,7 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
     setNote(null);
   }, [ckey, stamp]);
 
-  if (!trees.data) return <Loading error={trees.error} />;
+  if (!trees.data) return <Loading error={trees.error} onRetry={reloadTrees} />;
   if (!target) return <div className="pn-empty">{t("pn.noTrees", { bot: label })}</div>;
   const d = diff.data;
   const tree = trees.data.worktrees.find((w) => w.path === target);
@@ -1258,7 +1284,16 @@ function ExtendedDiffTab({ targetObj, path, onPick }: { targetObj: ResolvedTarge
 }
 
 function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; onPick: (p: string) => void }) {
-  const trees = useLoad(`w:${bot.name}`, () => loadTrees(bot.name));
+  const treesFresh = useRef(false);
+  const trees = useLoad(`w:${bot.name}`, (reconnected) => {
+    const f = treesFresh.current || reconnected;
+    treesFresh.current = false;
+    return loadTrees(bot.name, f);
+  });
+  const reloadTrees = () => {
+    treesFresh.current = true;
+    trees.reload();
+  };
   const target = path ?? trees.data?.worktrees[0]?.path ?? null;
   const [scope, setScope] = useState<"uncommitted" | "branch">("uncommitted");
   const scopeTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -1285,7 +1320,7 @@ function DesktopDiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
     setMenuOpen(false);
     setNote(null);
   }, [ckey, stamp]);
-  if (!trees.data) return <Loading error={trees.error} />;
+  if (!trees.data) return <Loading error={trees.error} onRetry={reloadTrees} />;
   if (!target) return <div className="pn-empty">{t("pn.noTrees", { bot: bot.display_name })}</div>;
   const d = diff.data;
   const tree = trees.data.worktrees.find((w) => w.path === target);

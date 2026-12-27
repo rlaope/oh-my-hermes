@@ -27,6 +27,7 @@ BRIDGE_EXTRAS: dict[str, str] = {
     "thread.list": "src/threads/types.ts ThreadOps",
     "thread.move": "src/threads/types.ts ThreadOps",
     "thread.open": "src/threads/types.ts ThreadOps",
+    "thread.project": "src/threads/types.ts ThreadOps",
     "thread.prs": "src/threads/types.ts ThreadOps",
     "thread.remove": "src/threads/types.ts ThreadOps",
     "kanban.list": "src/items/client.ts",

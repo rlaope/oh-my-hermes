@@ -8,10 +8,12 @@ const inspectMainChat = vi.fn(() => ({ chats: {} }));
 vi.mock("../state/store", () => ({
   onBridgeEvent: (fn: typeof event) => { event = fn; return () => {}; },
   getStore: () => ({ getState: inspectMainChat, actions: { runsList: reads } }),
+  useBridgeConnection: () => 1,
 }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useSyncExternalStore: (_subscribe: unknown, snapshot: () => unknown) => snapshot(),
+  useRef: <T,>(v: T) => ({ current: v }),
   useEffect: (effect: () => void) => effect(),
 }));
 

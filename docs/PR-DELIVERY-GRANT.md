@@ -26,7 +26,8 @@ secrets behind environments with required reviewers (see the list below). The
 gate refuses the obvious self-grant spellings, but that list is not complete.
 
 **What changes when this ships.** In a cron job (a PR watch included), a
-webhook or `api_server` run, a `hermes chat -q` run or a delegated child:
+webhook or `api_server` run, a `hermes chat -q` run, a Kanban worker or a
+delegated child:
 
 - A command that pushes a branch or opens a PR is refused with a hand-off
   until the person runs `omh capability-policy pr-delivery on` for that
@@ -129,7 +130,10 @@ A session counts as unattended when it is one of these:
 - a cron turn (Hermes builds every cron agent with `platform="cron"`, and OMH
   records the platform `pre_llm_call` passes);
 - a delegated child (`platform="subagent"`, or reported by `subagent_start`);
-- a single-query `hermes chat -q` process.
+- a single-query `hermes chat -q` run, as a process of its own or through the
+  gateway;
+- a Kanban worker, which the gateway admits the same way
+  (`gateway.session_finite`).
 
 | Command class | Attended chat | Unattended | Delegated child |
 | --- | --- | --- | --- |
@@ -143,30 +147,68 @@ A session counts as unattended when it is one of these:
 | destination not named (`git push`, `git push origin HEAD`, `git push origin bot/x`, `gh pr create` without `--head`, `gh pr comment 12` without `--repo`) | Hermes approvals | refused | refused |
 | unclassifiable (see below) | Hermes approvals | refused (fails closed) | refused |
 
-Unclassifiable covers:
+Unclassifiable covers (every refusal names what triggered it in a `Trigger:`
+clause containing only rule names, variable names, flag names, basenames, or
+matched closed-set keywords, never environment values or secrets):
 
 - an unbalanced quote, a backquote, `env -S`, or a heredoc in a multi-line
   command that names git or gh;
-- a `$` word, or a quoted or escaped command word, beside a forge verb;
+- an expandable `$` (outside single quotes; ANSI-C `$'...'` stays refused), or
+  a quoted or escaped command word, beside a forge verb. Single-quoted `$`
+  literal text inside `git` or `gh` arguments (for example `git commit -m
+  'drop the 10$ rebate'`) is allowed because the shell does not expand it;
 - `-c`, `--config-env` or `--exec-path` on git, and a `GIT_*`, `GH_*`,
-  `GITHUB_*`, `PATH`, `HOME` or `XDG_CONFIG_HOME` assignment or export;
+  `GITHUB_*`, `PATH`, `HOME`, `XDG_CONFIG_HOME`, `LD_PRELOAD` or
+  `DYLD_INSERT_LIBRARIES` assignment or export. Single-command prefix
+  overrides with `=` before a command are allowed only for exact no-op helper
+  values: `EDITOR`/`VISUAL`/`GIT_EDITOR`/`GIT_SEQUENCE_EDITOR`/`GH_EDITOR` set
+  to `true`, `:`, `/bin/true` or `/usr/bin/true`, and
+  `PAGER`/`GIT_PAGER`/`GH_PAGER`/`MANPAGER` set to `""`, `cat`, `/bin/cat` or
+  `/usr/bin/cat`. Bare assignments, `+=`, `export`, and overrides on
+  protected-path readers stay refused. In particular, **`export HOME=...`
+  (including `export HOME=/tmp/empty; make test`) stays refused**: Hermes'
+  persistent shell retains exported variables across subsequent commands in
+  the session, redirecting `.gitconfig`, `.config/git/config`, `gh/config.yml`,
+  `gh/hosts.yml` and `.ssh/config` (or executable lookup and library
+  preloading for `PATH`/`LD_PRELOAD`/`DYLD_INSERT_LIBRARIES`) for later `git`
+  and `gh` calls;
 - `--upload-pack`, `--receive-pack`, `--exec`, `--extcmd`, `ext::` or `fd::`;
 - a write to any `git config` key but `user.name` and `user.email`, and any
   `git remote` change;
 - a git subcommand or alias the table does not know, and `difftool`;
-- `gh auth` other than a plain `status` (`gh auth token` prints a
-  credential), a named forge token variable (`GH_TOKEN`, `GITHUB_TOKEN`),
-  gh's `hosts.yml` or git's `.git-credentials`, and an unknown `gh` group;
-- a comment (`#` word), and command or process substitution (`$(...)`,
-  backquotes, `<(...)`) in a command that names git or gh;
+- `gh auth` other than `status` with read-only flags (`-a`/`--active`,
+  `--no-refresh`, `-h`/`--hostname <host>`, `--help`; `-t`/`--show-token`,
+  combined short flags, positionals and other `gh auth` verbs stay refused),
+  a named forge token variable (`GH_TOKEN`, `GITHUB_TOKEN`), gh's `hosts.yml`
+  or git's `.git-credentials`, and an unknown `gh` group;
+- a comment (`#` word) beside git or gh unless it is a single-line unquoted
+  trailing comment free of quotes and shell metacharacters on a purely local
+  command; and command or process substitution (`$(...)`, backquotes, `<(...)`,
+  `>(...)`) in a command that names git or gh unless it is a single-line `echo`
+  or `printf` (without `-v`) whose plain `$(...)` inner commands all classify as
+  local with no pipes, redirections, other `$` expansions, or prefix assignments;
+- `command` wrapping git or gh unless it is a lookup-only `command -v` or
+  `command -V` with a single operand (flags limited to `p`, `v`, `V` before
+  `--` or the operand);
 - a function or alias named git or gh;
-- git or gh beside a forge verb under another program;
+- git or gh beside a forge verb under another program (plain unpiped
+  `grep`/`egrep`/`fgrep` searches without output redirections, env
+  assignments or expandable `$` are allowed);
 - a shell that reads its commands from stdin (`sh -s`, `bash -xs a`, `sh /dev/stdin`). A `-s` after a script
   file that is written out (`sh x.sh -s`) belongs to the script and is not refused;
-- `execute_code` naming them, a `process` write that is not a whole line,
-  and a file-tool write to a file git or gh reads as configuration or runs
-  as a hook (anything under `.git/` in any letter case, `.gitconfig`,
-  `~/.config/git/config`, `.gitmodules`, gh's `config.yml` and `hosts.yml`);
+- `execute_code` naming git or gh beside a forge verb unless it matches a
+  strict pure-Python AST allowlist (no imports, attributes, file writes,
+  dunder names, or calls outside closed pure builtins, and no forge word+verb
+  pair in string literals). **File writes inside `execute_code` that name git
+  or gh beside a forge verb (for example
+  `open('n.txt','w').write('git notes: merge and rebase')`) stay refused**:
+  `execute_code` bypasses `write_file` and `patch`'s symlink and
+  protected-path resolution and can write hooks or executable scripts; use
+  `write_file` or `patch` for file edits instead;
+- a `process` write that is not a whole line, and a file-tool write to a file
+  git or gh reads as configuration or runs as a hook (anything under `.git/`
+  in any letter case, `.gitconfig`, `~/.config/git/config`, `.gitmodules`,
+  gh's `config.yml` and `hosts.yml`);
 - an operator run joined to its neighbours (`;(`, `&&(`), and a
   backslash-newline inside a word, which are read the way bash reads them.
 
@@ -342,8 +384,8 @@ there, held by tests that run on every platform through fakes.
   creation) are a best-effort
   list. A merge bot that reads other words or labels is not covered.
 - A commit message or command argument that reads as a forge command, or
-  holds a `$`, can be refused in an unattended session. This is the
-  fail-closed direction.
+  holds an expandable `$` outside single quotes, can be refused in an
+  unattended session. This is the fail-closed direction.
 - The gate reads a command as text, so it stops accidents and plain
   attempts, not a determined program. These pass it: words fed to a
   program on stdin (`xargs git <<< "push origin main"`), characters erased
