@@ -1108,6 +1108,15 @@ def terminal_backend() -> str:
     return name if name in REMOTE_BACKENDS else ""
 
 
+def _own_report(record: Mapping[str, Any], node: str, path: Path) -> bool:
+    """Whether this host's file is the newest attempt's. A retry of an older OMH, still out after the update, has no
+    report name of its own: a file written before it went out is what the attempt before it left."""
+    attempt = (next(item for item in record["nodes"] if item["id"] == node).get("attempts") or [{}])[-1]
+    return path.is_file() and not path.is_symlink() and (
+        attempt.get("n", 1) == 1 or "report" in attempt
+        or path.lstat().st_mtime >= attempt.get("opened_at", attempt["handed_out_at"]))
+
+
 def read_handoff(record: Mapping[str, Any], omh_home: Path, node: str, task_id: str) -> tuple[bool, str]:
     """A node's handoff, (found, unread).
 
@@ -1123,7 +1132,7 @@ def read_handoff(record: Mapping[str, Any], omh_home: Path, node: str, task_id: 
     if record.get("handoff_root"):
         return backend_handoff(dag_run.node_handoff(record, omh_home, node), task_id)
     path = Path(dag_run.node_handoff(record, omh_home, node))
-    if path.is_file() and not path.is_symlink():
+    if _own_report(record, node, path):
         head = _host_head(path)
         return True, dag_run.handoff_signal(head) if head is not None else ""
     if record.get("backend") not in REMOTE_BACKENDS:
@@ -1154,7 +1163,7 @@ def read_handoff_criteria(record: Mapping[str, Any], omh_home: Path, node: str,
     if record.get("handoff_root"):
         return backend_criterion_lines(dag_run.node_handoff(record, omh_home, node), task_id)
     path = Path(dag_run.node_handoff(record, omh_home, node))
-    if path.is_file() and not path.is_symlink():
+    if _own_report(record, node, path):
         head = _host_head(path)
         if head is None:
             return False, dag_run.HANDOFF_UNREADABLE, []

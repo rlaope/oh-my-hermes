@@ -1772,7 +1772,7 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
             return (1 + ("waiting_resume" in child) if child.get("stop_asked_at") else 3), 0.0
         if child.get("lost") and all(other.get("host") == child.get("host") for other in matched[matched.index(child):]):
             return 0, float("inf")
-        return 0, _number((child.get("stop") or {}).get("observed_at")) or 0.0
+        return 0, _number((child.get("stop") or {}).get("observed_at")) or _number(child.get("exit_observed_at")) or 0.0
 
     return max(reversed(matched), key=standing, default=None)
 
