@@ -181,6 +181,18 @@ class RunGateTests(unittest.TestCase):
                 self.assertTrue(self.wrapper(run_id)["verification_observed"])
                 self.assertEqual(self.wrapper(run_id)["unobserved_gaps"], [])
 
+    def test_a_later_verification_does_not_carry_a_failure(self) -> None:
+        for failure in ("blocked", "failed", "cancelled"):
+            for said, completion in (((), "unknown"), (("--completion-status", "completed"), "completed")):
+                with self.subTest(failure=failure, said=said), redirect_stdout(io.StringIO()):
+                    run_id = self.verified_run()
+                    self.assertEqual(self.runtime("wrapper", run_id, "--completion-status", failure), 0)
+                    self.assertEqual(self.runtime("wrapper", run_id, "--message", "note"), 0)
+                    self.assertEqual(self.wrapper(run_id)["completion_status"], failure)
+
+                    self.assertEqual(self.runtime("wrapper", run_id, "--verification-observed", *said), 0)
+                    self.assertEqual(self.wrapper(run_id)["completion_status"], completion)
+
     @requires_enforced_file_lock
     def test_a_result_is_not_replaced_by_the_other_way_to_write_one(self) -> None:
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):

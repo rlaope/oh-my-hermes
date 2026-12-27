@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
+from _cli_harness import run_cli
 from _local_package import load_local_package
 from _platform_support import requires_enforced_file_lock
 from test_runtime_artifacts import race
@@ -23,7 +27,15 @@ from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE
 from project_identity_fixture import memory_paths as resolve_paths
 from omh.profiles.setup import write_setup_profile
 from omh.runtime.artifacts import show_run
+from omh.system import local_store
 from omh.wrapper import lifecycle
+from omh.wrapper.executor_sessions import ExecutorSessionError, open_executor_session, record_executor_session_result
+from omh.wrapper.sessions import (
+    create_or_resume_wrapper_session,
+    prepare_wrapper_session_handoff,
+    record_plan_decision,
+    select_wrapper_session_executor,
+)
 from omh.coding.executor_capability_snapshots import (
     build_executor_capability_snapshot,
     executor_capability_snapshot_path,
@@ -360,6 +372,83 @@ class CodingLifecycleTests(unittest.TestCase):
             self.assertEqual(
                 report_codex_delegation_lifecycle(paths, run_id)["next_action"], "report_completion_with_evidence"
             )
+
+
+@contextmanager
+def busy(path: Path) -> Iterator[None]:
+    """Another command holds ``path``, and whoever waits for it gives up at once."""
+    acquire = local_store._acquire_os_file_lock
+    with local_store.file_lock(path, private=True), mock.patch.object(
+        local_store, "_acquire_os_file_lock", lambda *args, **kwargs: acquire(*args, **{**kwargs, "deadline": 0.0})
+    ):
+        yield
+
+
+@requires_enforced_file_lock
+class BusyRunTests(unittest.TestCase):
+    """A run or a record another command holds is a plain error, and nothing of the refused call is stored."""
+
+    def setUp(self) -> None:
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.paths = resolve_paths(self.home / ".omh", self.home / ".hermes")
+
+    def lifecycle(self, step: str, run_id: str, *args: str) -> tuple[int, str]:
+        homes = ["--omh-home", str(self.paths.omh_home), "--hermes-home", str(self.home / ".hermes")]
+        code, _, stderr = run_cli([*homes, "coding", "lifecycle", step, "--run", run_id, *args])
+        return code, stderr
+
+    def stored(self, run_id: str) -> dict[str, bytes]:
+        run_dir = self.paths.runtime_runs_dir / run_id
+        return {path.name: path.read_bytes() for path in run_dir.iterdir() if path.is_file()}
+
+    def test_a_verify_that_cannot_lock_the_wrapper_record_publishes_nothing(self) -> None:
+        contract = {
+            "postconditions": [{"id": "tests", "command": "python -m unittest"}],
+            "output_shape": {"format": "json", "required_fields": ["status"]},
+        }
+        started = start_codex_delegation_lifecycle(
+            self.paths, "Fix the failing parser test in src/parser.py", handoff_contract=contract
+        )
+        run_id = started["run"]["run_id"]
+        record_codex_dispatch(self.paths, run_id)
+        record_codex_result(self.paths, run_id, result="completed", evidence_refs=["log:1"])
+        lifecycle.write_wrapper_contract(self.paths.runtime_runs_dir / run_id, {"verification_observed": True})
+        before = self.stored(run_id)
+
+        with busy(self.paths.runtime_runs_dir / run_id / "wrapper.json"):
+            code, stderr = self.lifecycle("verify", run_id, "--gap", "missing", "--postcondition-exit", "tests=0")
+
+        self.assertEqual(self.stored(run_id), before)
+        next_action = report_codex_delegation_lifecycle(self.paths, run_id)["next_action"]
+        self.assertEqual(next_action, "record_verification_evidence")
+        self.assertEqual(code, 2)
+        self.assertIn("wrapper.json", stderr)
+
+    def test_a_busy_run_is_a_plain_error_at_every_step(self) -> None:
+        run_id = start_codex_delegation_lifecycle(self.paths, "diagnose installation health")["run"]["run_id"]
+        for step, args in (("dispatch", ()), ("result", ("--result", "completed")), ("verify", ())):
+            with self.subTest(step=step):
+                with busy(self.paths.runtime_runs_dir / run_id / "run.json"):
+                    code, stderr = self.lifecycle(step, run_id, *args)
+                self.assertEqual(code, 2)
+                self.assertIn("run.json", stderr)
+            self.assertEqual(self.lifecycle(step, run_id, *args)[0], 0)
+
+    def test_an_executor_session_is_told_that_its_run_is_busy(self) -> None:
+        started = create_or_resume_wrapper_session(self.paths, "risky refactor", source="discord")
+        session_id = str(started["session"]["session_id"])
+        record_plan_decision(self.paths, session_id, "accept")
+        select_wrapper_session_executor(self.paths, session_id, "codex")
+        prepared = prepare_wrapper_session_handoff(self.paths, session_id, "risky refactor")
+        run_file = self.paths.runtime_runs_dir / str(prepared["session"]["current_run_id"]) / "run.json"
+        steps = (
+            lambda: open_executor_session(self.paths, session_id, observed=True, external_session_ref="thread-1"),
+            lambda: record_executor_session_result(self.paths, session_id, result="completed", evidence_refs=["log:1"]),
+        )
+        for number, step in enumerate(steps):
+            with self.subTest(step=number), busy(run_file), self.assertRaisesRegex(ExecutorSessionError, "run.json"):
+                step()
+            step()
 
 
 if __name__ == "__main__":
