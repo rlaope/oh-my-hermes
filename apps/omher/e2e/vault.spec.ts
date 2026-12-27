@@ -692,5 +692,15 @@ test("recent use: a history that cannot be read is no empty one, a late answer f
   await page.getByTestId("vl-use").click();
   await expect(page.getByTestId("vl-used")).toHaveCount(1); // the bot is off all the time
   await expect(page.getByTestId("vl-used")).not.toContainText("not in the list above"); // nobody read it
-  await expect(page.getByTestId("vl-use-names")).toContainText("the list of logins was not read");
+  await expect(page.getByTestId("vl-use-names")).toHaveText("The usernames are missing here because the list of logins was not read.");
+});
+
+test("recent use while the page asks about Chrome does not blame a bot that is on", async ({ page }) => {
+  await open(page, { browser: true, rows: [ROW], uses: [USE] });
+  await expect(page.getByTestId("vl-browser")).toBeVisible();
+  await page.getByTestId("vl-use").click();
+  await expect(page.getByTestId("vl-used")).toHaveCount(1);
+  await expect(page.getByTestId("vl-use-names")).toHaveText("The usernames are missing here because the list of logins was not read.");
+  await page.getByTestId("vl-browser-yes").click();
+  await expect(page.getByTestId("vl-use-names")).toHaveCount(0);
 });

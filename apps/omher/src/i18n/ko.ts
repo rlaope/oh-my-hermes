@@ -532,7 +532,7 @@ export const ko: Record<Key, string> = {
   "vl.use.now": "지금 저장된 아이디: {user}",
   "vl.use.gone": "이 로그인은 위 목록에 없어요",
   "vl.use.moved": "이 로그인은 지금 다른 사이트용으로 저장돼 있어요",
-  "vl.use.names": "로그인 목록을 읽지 않아서 아이디는 보이지 않아요. 목록은 봇({bot})이 켜져 있을 때 읽을 수 있어요.",
+  "vl.use.names": "로그인 목록을 읽지 않아서 아이디는 보이지 않아요.",
   "vl.use.from": "가져온 곳: {name}",
   "vl.use.browser": "내 브라우저에서 가져옴",
   "vl.use.none": "대화 기록의 최근 부분에서 사용한 기록을 찾지 못했어요.",

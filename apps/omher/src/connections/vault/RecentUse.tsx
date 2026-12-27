@@ -63,7 +63,7 @@ export function RecentUse({ bot, botName, rows }: { bot: string; botName: string
             )}
           </div>
           <p className="st-note" data-testid="vl-use-about">{t("vl.use.about")}</p>
-          {!rows && uses?.some((u) => u.login) && <p className="st-note" data-testid="vl-use-names">{t("vl.use.names", { bot: botName })}</p>}
+          {!rows && uses?.some((u) => u.login) && <p className="st-note" data-testid="vl-use-names">{t("vl.use.names")}</p>}
         </div>
       )}
     </>

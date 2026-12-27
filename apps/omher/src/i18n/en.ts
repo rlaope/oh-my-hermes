@@ -534,7 +534,7 @@ export const en = {
   "vl.use.now": "now saved with {user}",
   "vl.use.gone": "this login is not in the list above",
   "vl.use.moved": "this login is now saved for another site",
-  "vl.use.names": "The usernames are missing here because the list of logins was not read. It can be read while {bot} is on.",
+  "vl.use.names": "The usernames are missing here because the list of logins was not read.",
   "vl.use.from": "from {name}",
   "vl.use.browser": "from your own browser",
   "vl.use.none": "No use found in the newest part of the chat history.",
