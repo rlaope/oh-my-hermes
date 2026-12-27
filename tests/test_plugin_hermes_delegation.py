@@ -2190,6 +2190,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
 
     def test_a_child_without_a_session_end_ends_with_its_stop_or_its_delegation(self):
         from _delegation_state import PARENT, dispatched, homes, start, stop
+        from test_dag_tool import ask_stop
 
         from omh.plugin_bundle.omh.delegation_graph import build_delegation_graph
 
@@ -2204,6 +2205,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
             (None, "running", "running", False),
             ("stalled", "running", "failed", True),
             (None, "stalled", "failed", True),
+            ("asked", "error", "failed", False),  # Hermes answers a stop with "not running": that is no outcome
         ):
             for parent, scope in ((PARENT, PARENT), ("nested-parent", None)):
                 with self.subTest(stopped=stopped, delegation=delegation, scope=scope, closed=closed), homes() as home:
@@ -2221,13 +2223,15 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                     home.delegation("deleg-1", ["Run the suite"])
                     home.execute("UPDATE async_delegations SET state = ?, dispatched_at = ?", (delegation, NOW - 799))
                     home.usage("child-a", "m1", last_seen=NOW - 365)
-                    if stopped:
+                    if stopped == "asked":
+                        ask_stop(home, "sa-1", {"error": "No live subagent"}, session=parent, now=NOW - 360)
+                    elif stopped:
                         stop(home, "child-a", stopped, parent=parent, now=NOW - 360)
                     payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=scope)
                     (row,) = (row for row in payload["rows"] if row["task_id"] == "child-a")
                     self.assertEqual(row["state"], state)
                     self.assertEqual(row["elapsed_seconds"], 440.0 if stopped or closed else 800.0 if state == "running" else 435.0)
-                    if stopped and scope:
+                    if stopped and scope and stopped != "asked":  # the graph reads that one as unknown
                         graph = build_delegation_graph(home.omh, home.hermes, PARENT, now=NOW)
                         (lane,) = (node for node in graph["nodes"] if node["kind"] != "root")
                         self.assertEqual(lane["state"], state)

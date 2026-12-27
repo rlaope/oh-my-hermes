@@ -1754,7 +1754,7 @@ def _runs(child: Mapping[str, Any]) -> bool:
 
 def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
     """The child that speaks for this attempt: one that still runs before one that ended, one nobody asked to stop
-    before one asked, and of those the newest."""
+    before one asked, one Hermes still means to resume before others asked, and of those the newest."""
     out = _number(attempt.get("handed_out_at")) or 0.0
     # A short park can end within the normal binding slack: its old child must not take the fresh attempt.
     slack = 0.0 if attempt.get("resume_handle") else BIND_SLACK_SECONDS
@@ -1764,7 +1764,8 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
     matched = [child for child in children if (_number(child.get("started_at")) or 0.0) >= out - slack
                and child.get("subagent_id") not in barred
                and (child.get("dag") or {}).get("attempt") in (None, attempt.get("n"))]
-    return max(reversed(matched), key=lambda child: _runs(child) and 2 - bool(child.get("stop_asked_at")), default=None)
+    return max(reversed(matched), key=lambda child: _runs(child) and (
+        1 + ("waiting_resume" in child) if child.get("stop_asked_at") else 3), default=None)
 
 
 def stop_targets(attempt: Mapping[str, Any]) -> list[str]:
