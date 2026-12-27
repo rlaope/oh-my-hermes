@@ -22,12 +22,14 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from _local_package import load_local_package
 
 load_local_package()
 
 from omh.coding.coding_delegation import build_coding_delegation_payload  # noqa: E402
+from omh.commands import coding  # noqa: E402
 from omh.commands.coding import (  # noqa: E402
     _link_delegation_continuity_run,
     _record_delegation_continuity,
@@ -37,6 +39,7 @@ from omh.goal_ledger import (  # noqa: E402
     build_goal_completion_gate,
     build_goal_continuation,
     cancel_goal_ledger,
+    create_goal_ledger,
     read_goal_ledger,
     record_goal_checkpoint,
 )
@@ -166,6 +169,25 @@ class LedgerCreationTests(unittest.TestCase):
             self.assertEqual(read_goal_ledger(paths, record["goal_id"])["linked_runtime_runs"], ["run-abc"])
             self.assertEqual([item["recorded"] for item in records], [True, True])
             self.assertEqual(sorted((item["created"], item["linked"]) for item in records), [(False, True), (True, False)])
+
+    def test_a_goal_made_by_hand_right_before_the_delegation_makes_its_own_is_linked(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            payload = _merge_payload()
+
+            def after_a_person(*args: object, **kwargs: object) -> dict[str, object]:
+                create_goal_ledger(paths, "My own goal", ["Mine"], goal_id=kwargs["goal_id"])
+                record_goal_checkpoint(paths, kwargs["goal_id"], "By hand", criteria_refs=["AC001"], evidence_refs=["log:1"])
+                return create_goal_ledger(*args, **kwargs)
+
+            with patch.object(coding, "create_goal_ledger", after_a_person):
+                record = payload["delegation_continuity_record"] = _record_delegation_continuity(paths, payload)
+            self.assertEqual((record["recorded"], record.get("created"), record.get("linked")), (True, False, True))
+            _link_delegation_continuity_run(paths, payload, "run-b")
+            goal = read_goal_ledger(paths, record["goal_id"])
+            self.assertEqual(goal["linked_runtime_runs"], ["run-b"])
+            self.assertEqual([item["summary"] for item in goal["checkpoints"]][0], "By hand")
+            self.assertEqual([(item["summary"], item["status"]) for item in goal["acceptance_criteria"]], [("Mine", "satisfied")])
 
     def test_a_linked_run_is_an_in_progress_checkpoint_not_a_completion(self) -> None:
         with TemporaryDirectory() as tmp:

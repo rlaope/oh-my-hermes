@@ -412,8 +412,9 @@ def create_goal_ledger(
     objective_summary: str | None = None,
     linked_runtime_runs: Iterable[str] | None = None,
     outcome: dict[str, Any] | None = None,
+    link_existing: bool = False,
 ) -> dict[str, Any]:
-    """Make a goal once: the same call again returns the stored goal (`outcome["replayed"]`), another one is refused."""
+    """Make a goal once: the same call again returns the stored goal (`outcome["replayed"]`), another one is refused unless `link_existing`."""
     if not objective.strip():
         raise ValueError("objective is required")
     goal_id = _storage_id(goal_id or new_goal_id(objective), "goal_id")
@@ -444,13 +445,14 @@ def create_goal_ledger(
         # Never the progress. A loop may have added AC-SLOP since.
         return [record.get(key) for key in ("objective_hash", "objective_summary", "source")] + [
             (item["id"], item["summary"], item["required"]) for item in record["acceptance_criteria"]
-            if item["id"] in given or item["id"] != SLOP_CLEANUP_CRITERION_ID
+            if item["id"] in given or any(item[key] != value for key, value in slop_cleanup_obligation_criterion().items())
         ]
 
     def mutate(current: dict[str, Any]) -> dict[str, Any] | None:
         if current:
             _raise_goal_validation_errors(current)
-            if made_from(current) != made_from(goal) or not set(goal["linked_runtime_runs"]) <= set(current["linked_runtime_runs"]):
+            if not link_existing and (
+                    made_from(current) != made_from(goal) or not set(goal["linked_runtime_runs"]) <= set(current["linked_runtime_runs"])):
                 raise ValueError(f"goal {goal_id} exists and was made from other inputs; it stays as it is, use another goal id")
         _record_goal_outcome(outcome, current or goal, replayed=bool(current), applied=True)
         return None if current else goal

@@ -13,7 +13,7 @@ What lives under ``<omh_home>/runtime/kanban_lifecycle/<board_ref>/``:
     records written only after OMH runs the contract's verification commands
     through ``tools/evidence_tool.py::run_verification_command`` against a clean
     git worktree and verifies that ``HEAD`` stayed unchanged before and after
-    the commands ran.
+    the commands ran. ``<task_id>.refused`` beside it: a later look that was refused before any command ran.
 
 Authority boundary (stated plainly):
   - Within Hermes agent sessions where the OMH plugin is loaded,
@@ -1095,7 +1095,9 @@ def _persist_and_return_receipt(
     }
     if refusal_reason:
         receipt["refusal_reason"] = refusal_reason
-    if not checks:  # nothing was checked, so what an earlier check proved stands
+    path = _receipt_path(omh_home, board, task_id, hermes_home)
+    if not checks:  # nothing was checked: what an earlier check proved stands, and the refusal is kept beside it until the next check
+        _atomic_write_json(path.with_suffix(".refused"), receipt)
         return receipt
     envelope = {
         "schema_version": RECEIPT_LEDGER_SCHEMA_VERSION,
@@ -1110,7 +1112,8 @@ def _persist_and_return_receipt(
             check.pop("command_digest", None)
         if _is_too_large(envelope):
             del receipt["workdir_ref"]
-    _atomic_write_json(_receipt_path(omh_home, board, task_id, hermes_home), envelope)
+    _atomic_write_json(path, envelope)
+    path.with_suffix(".refused").unlink(missing_ok=True)
 
     # Record run head SHA on binding so downstream children and read-only views can bind strictly.
     bpath = _binding_path(omh_home, board, task_id, hermes_home)
@@ -1304,7 +1307,10 @@ def evaluate_completion_gate(
             oldest = snapshot.get("work_run_id") or target_run_id
         except (OSError, ValueError) as exc:
             return False, "check_not_run", str(exc)
-    receipt = receipt or load_task_receipt(omh_home=omh_home, board=board_name, task_id=clean_tid, hermes_home=hermes_home)
+    refused = _receipt_path(omh_home, board_name, clean_tid, hermes_home).with_suffix(".refused")
+    if receipt is None or receipt["ok"]:  # its own refusal counts at once; its own pass only while no later look says otherwise
+        receipt = contract.get("reads") and _read_json(refused) or load_task_receipt(
+            omh_home=omh_home, board=board_name, task_id=clean_tid, hermes_home=hermes_home)
     if receipt is None:
         return (
             False,
@@ -1349,6 +1355,7 @@ def evaluate_completion_gate(
                 ref = None
             if ws.is_symlink() or ref != check["artifact_refs"][0]:
                 return False, "deliverable_changed", f"a declared output for {clean_tid} is missing or changed"
+    refused.unlink(missing_ok=True)  # what that look refused is in order now
     return True, "", ""
 
 
@@ -1529,7 +1536,8 @@ def reopen_unverified_card(*, omh_home: str | Path, hermes_home: str | Path, boa
     if code == "workspace_unavailable":  # Hermes removes a finished card's scratch workspace before this hook
         receipt = load_task_receipt(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
         worked = (_read_hermes_task_snapshot(hermes_home, board, task_id) or {}).get("work_run_id") or run_id
-        allowed = (receipt.get("ok") is True and isinstance(worked, int) and receipt.get("run_id", 0) >= worked
+        allowed = (not _receipt_path(omh_home, board, task_id, hermes_home).with_suffix(".refused").exists()
+                   and receipt.get("ok") is True and isinstance(worked, int) and receipt.get("run_id", 0) >= worked
                    and receipt.get("checks_digest") == contract.get("checks_digest"))
     if allowed:
         _note_check(board, task_id, load_task_receipt(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {})

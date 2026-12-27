@@ -876,12 +876,68 @@ class PureOmhUnifiedKanbanLifecycleTests(unittest.TestCase):
 
         def meanwhile(**look: object) -> dict:
             (wt / "stray.txt").touch()
-            return verify(**look)
+            own = verify(**look)
+            (wt / "stray.txt").unlink()
+            self.assertTrue(verify(**task)["ok"])  # another look that passes does not undo this refusal
+            return own
 
         with mock.patch.object(kanban_lifecycle, "load_task_contract", return_value=contract):
             self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
             with mock.patch.object(kanban_lifecycle, "verify_kanban_task", meanwhile):
                 self.assertFalse(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+
+    def test_a_later_look_that_says_no_while_the_gate_looks_keeps_the_card_open(self) -> None:
+        """Mutation: the gate judges its own pass and not what is stored when it decides."""
+        tid = "t_6666ffff"
+        wt = self._compiled_task_without_create_hook(tid)
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        contract = {**kanban_lifecycle.load_task_contract(**task), "reads": True}
+        verify = kanban_lifecycle.verify_kanban_task
+
+        def a_check_fails() -> None:
+            with mock.patch.object(kanban_lifecycle, "run_check", return_value={"outcome": "completed", "exit_code": 1, "output": ""}):
+                self.assertFalse(verify(**task)["ok"])
+
+        def the_folder_is_dirty() -> None:
+            (wt / "stray.txt").touch()
+            self.assertFalse(verify(**task)["ok"])
+
+        for later in (a_check_fails, the_folder_is_dirty):
+            def look(**kwargs: object) -> dict:
+                own = verify(**kwargs)
+                self.assertTrue(own["ok"])
+                later()
+                return own
+
+            with self.subTest(later=later.__name__), mock.patch.object(kanban_lifecycle, "load_task_contract", return_value=contract), \
+                    mock.patch.object(kanban_lifecycle, "verify_kanban_task", look):
+                self.assertFalse(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+
+    def test_a_refused_look_is_still_known_when_the_scratch_folder_is_gone(self) -> None:
+        tid = "t_77770000"
+        wt = self._compiled_task_without_create_hook(tid)
+        gone = wt.with_name(f"{wt.name}-gone")
+        task = dict(omh_home=self.omh_home, hermes_home=self.hermes_home, board="default", task_id=tid)
+        contract = {**kanban_lifecycle.load_task_contract(**task), "card": True}
+        for settled_by, reopened in (("nothing", True), ("a new check", False), ("the close gate", False)):
+            with self.subTest(settled_by=settled_by), \
+                    mock.patch.object(kanban_lifecycle, "load_task_contract", return_value=contract), \
+                    mock.patch.object(kanban_lifecycle, "_note_check") as note, \
+                    mock.patch.object(kanban_lifecycle, "_block_card", return_value=True) as block:
+                passed = verify_kanban_task(**task)
+                self.assertTrue(passed["ok"])
+                (wt / "stray.txt").touch()
+                self.assertEqual(verify_kanban_task(**task)["refusal_reason"], "dirty_worktree")
+                self.assertEqual(kanban_lifecycle.load_task_receipt(**task), passed)
+                (wt / "stray.txt").unlink()
+                if settled_by == "a new check":
+                    self.assertTrue(verify_kanban_task(**task)["ok"])
+                if settled_by == "the close gate":
+                    self.assertTrue(kanban_lifecycle.evaluate_completion_gate(**task, tool_name="kanban_complete")[0])
+                wt.rename(gone)
+                self.assertEqual(bool(kanban_lifecycle.reopen_unverified_card(**task, run_id=passed["run_id"])), reopened)
+                self.assertEqual((block.call_count, note.call_count), (1, 0) if reopened else (0, 1))
+                gone.rename(wt)
 
     def test_verify_task_honours_declared_timeout(self) -> None:
         tid = "t_6666cccc"

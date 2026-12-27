@@ -455,6 +455,13 @@ class GoalLedgerTests(unittest.TestCase):
                     create_goal_ledger(paths, **{**first, **other}, goal_id="used")
                 self.assertEqual(goal_ledger_path(paths, "used").read_bytes(), stored)
 
+    def test_a_cleanup_criterion_of_ones_own_is_not_taken_for_the_one_a_loop_adds(self) -> None:
+        with TemporaryDirectory() as tmp:
+            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            create_goal_ledger(paths, "Ship it", ["publish", {"id": "AC-SLOP", "summary": "Require human approval"}], goal_id="own")
+            with self.assertRaisesRegex(ValueError, "own"):
+                create_goal_ledger(paths, "Ship it", ["publish"], goal_id="own")
+
     def test_validation_flags_raw_objective_and_bad_shape(self) -> None:
         validation = validate_goal_ledger(
             {
