@@ -63,5 +63,7 @@ export const unread = (code: string): Key =>
 
 /** The program each manager's own maker ships, which Hermes calls. */
 export const PROGRAM: Record<string, string> = { onepassword: "op", bitwarden: "bw" };
+/** Their names, for a use found in the chat history: the bot can be off, and its list of managers not there. */
+export const MANAGER = { onepassword: "1Password", bitwarden: "Bitwarden" } as const;
 export const managerText = (m: LoginManager): Key =>
   !m.installed ? "vl.m.missing" : !m.enabled ? "vl.m.off" : !m.unlocked ? "vl.m.locked" : m.items === null ? "vl.m.open" : "vl.m.openN";

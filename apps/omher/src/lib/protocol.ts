@@ -574,6 +574,20 @@ export interface LoginsAnswer {
   managers: LoginManager[];
 }
 
+/** The last time a bot's chat history shows a login filled in on a site, or saved for one. */
+export interface LoginUse {
+  /** Unix seconds. */
+  at: number;
+  action: "fill" | "save_login";
+  /** The bot's own vault, a password manager, or the person's own browser. */
+  backend: "local" | "onepassword" | "bitwarden" | "browser";
+  origin: string;
+  host: string;
+  reads_as?: string;
+  /** The id of a login of the bot's own vault, also of one removed since. */
+  login?: string;
+}
+
 /** One MCP app of a bot: a catalog entry, or a server only its config has (`apps.list`, BOUNDARY rule 41). `state` comes from the bot's
  *  `mcp_servers` and whether Hermes keeps a sign-in for it; `unknown` when the bot's config could not be read. */
 export type ConnectionSource = "messengers" | "apps" | "models" | "plugins" | "managers";
@@ -1443,6 +1457,8 @@ export interface OpMap {
     result: Record<string, never>;
   };
   "logins.remove": { params: { bot: string; login: string }; result: { removed: boolean } };
+  /** Read from the bot's own chat history, also while it is off. It is history, not proof. */
+  "logins.used": { params: { bot: string }; result: { rows: LoginUse[] } };
   "managers.set": { params: { bot: string; name: string; enabled: boolean }; result: Record<string, never> };
   "managers.unlock": { params: { bot: string; name: string; password: string }; result: Record<string, never> };
   "managers.lock": { params: { bot: string; name: string }; result: Record<string, never> };
@@ -1459,6 +1475,12 @@ export interface OpMap {
   };
   /** Rule 121: this page is a secure context and draws the secure cards. Sent on every new socket, before a chat is opened. */
   "secure.ready": { params: Record<string, never>; result: Record<string, never> };
+  /** Rule 121: only the web server's own push watcher may send it, never a page: whether a push service took the notice of
+   *  one login or code prompt, so that the prompt waits for the phone (`accepted`), or is declined when no page is open. */
+  "secure.hold": {
+    params: { bot: string; request_id: string; kind: SecureKind; session?: string; accepted: boolean };
+    result: { held: boolean };
+  };
   /** Rule 121: the one op that carries a login (`identifier` and `password`), or a code, key or password (`value`). It
    *  goes into Hermes' response and nowhere else, and it is never sent again. `decline` alone answers "no". */
   "secure.respond": {
@@ -2464,6 +2486,8 @@ export type BridgeEvent =
     })
   /** Rule 121: Hermes asks the person for a login, a code, a manager's password, a skill's key or the sudo password. */
   | (EventBase & SecureAskFields & { event: "secure.request"; request_id: string })
+  /** Rules 113 and 121: all a phone hears of a secure prompt it cannot answer, and all the push watcher hears of any. */
+  | (EventBase & { event: "secure.waiting"; request_id: string; kind: SecureKind; left_s?: number })
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `answers`: the
    *  bridge handed over the kept picks and Hermes took them as the answer; null for a question left out. */
   | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; answers?: ClarifyAnswers;

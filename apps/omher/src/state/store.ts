@@ -114,6 +114,7 @@ import type {
   PrThreadsResult,
   PrViewResult,
   SecureAskFields,
+  SecureKind,
   SystemTelemetry,
   TermQueueItem,
 } from "../lib/protocol";
@@ -423,10 +424,13 @@ export type SecureItem = {
   ask: SecureAskFields;
   /** When Hermes stops waiting (ms since epoch); absent when the bridge does not know. */
   until?: number;
+  /** Only a phone hears of it this way: that a bot waits and for which kind. It is answered on the computer. */
+  waiting?: true;
   sending?: boolean;
   outcome?: "taken" | "declined" | "unconfirmed";
   expired?: AskExpiry;
 };
+export type SecureWay = "cloudflare" | "unknown" | "insecure";
 export type VaultOp = Extract<Op, `logins.${string}` | `managers.${string}`>;
 /** Longer than the slowest answer the bridge waits for, so its own word for a failure is the one shown. */
 const VAULT_WAIT_MS = 180_000;
@@ -809,6 +813,9 @@ export interface Chat {
   pendingTurn?: string | null;
   /** The bridge dropped: the chat is re-read (chat.open) before anything held goes out. */
   stale?: boolean;
+  /** A restored checkpoint took messages out of the history: when (ms), and the ids of the rows shown then that may
+   *  go with them (`ofTurns`). Until a read that started after it said which. */
+  restored?: { at: number; shown: Set<string> };
   /** The held row being steered right now: nothing goes out until Hermes answers. */
   steering?: string | null;
   /** Rows steered into the running turn that it has not read yet (no tool step ended and no message came since):
@@ -951,6 +958,8 @@ export interface AppState {
   bots: Bot[];
   /** The bot list has come back from the bridge at least once (`bots.list`); until then an empty `bots` says nothing. */
   botsRead: boolean;
+  /** Why this phone page may send no login or code (rule 121), in the bridge's words; null when it may, or when that is not known (an older bridge, a lost link). */
+  secureWay: SecureWay | null;
   selectedBot: string | null;
   /** The removed computer whose bot's chat was open: Home (a phone's list) says why it closed. null = none. */
   computerGone: string | null;
@@ -1295,6 +1304,7 @@ export function initialState(): AppState {
     lastError: null,
     bots: [],
     botsRead: false,
+    secureWay: null,
     selectedBot: null,
     computerGone: null,
     uninvited: false,
@@ -1802,6 +1812,13 @@ function resumedAnswer(chat: Chat, turn: Turn | UnobservedEnd, messages: Msg[]):
   return crossed || id === turn.answerId ? updated : patchTurnById(updated, turn.id, (t) => ({ ...t, answerId: id }));
 }
 
+/** The ids of the rows that are part of some turn. Not a message that is held, was refused or waits in Hermes' queue,
+ *  not an ask still open, and not what omher or a routine said beside the turns. */
+const ofTurns = (items: ChatItem[]) => items.flatMap((i) =>
+  (i.kind === "user" && (i.held || i.error || i.waiting)) || i.kind === "routine" || i.kind === "briefNotice" ||
+  (i.kind === "system" && !i.notice) || ((i.kind === "approval" || i.kind === "clarify" || i.kind === "secure") && askOpen(items, i))
+    ? [] : [i.id]);
+
 function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: string, since = Infinity, botChat = true): Chat {
   // rows that are no message (rule 59: a teammate card, its reply line, a teammate's message, a finished process)
   // take their place among the messages and nothing else below reads them
@@ -1858,7 +1875,25 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   const removed = new Set(chat.items.flatMap((i) => i.kind === "assistant" && i.workLog && !byId.has(i.id) ? [i.id] : []));
   const removedTurns = new Set(removed.size ? chat.items.flatMap((i) =>
     i.kind === "activity" && i.turn.outcome === "done" && i.turn.answerId && removed.has(i.turn.answerId) ? [i.id] : []) : []);
+  // the first read after a restored checkpoint: of the rows noted at the restore, a message of the person below the
+  // history's last row (or the task a thread began with) was taken out, with all after it. What stands before that
+  // message (a card under the answer that stays) stays. By row, not time: the clocks may differ.
+  const takenOut = new Set<string>();
+  const counts = !!chat.restored && since >= chat.restored.at;
+  if (counts) {
+    const after: string[] = [];
+    for (let at = chat.items.length - 1; at >= 0; at--) {
+      const i = chat.items[at];
+      if (!chat.restored?.shown.has(i.id)) continue;
+      if ((i.kind === "user" ? sends.get(i) : byId.get(i.id) ?? teammates.get(i.id)) || streamed.has(i.id)) break;
+      after.push(i.id);
+      if (i.kind === "user" || i.kind === "splitTask") for (const id of after.splice(0)) takenOut.add(id);
+    }
+    // a question saved with a later time than its turn's start stands below that turn's steps
+    for (const i of chat.items) if (i.kind === "activity" && i.turn.answerId && takenOut.has(i.turn.answerId)) takenOut.add(i.id);
+  }
   const keep = chat.items.filter((i) => {
+    if (takenOut.has(i.id)) return false;
     if (i.kind === "activity" && removedTurns.has(i.id)) return false;
     if (i.kind === "approval" && i.turnId && i.resolved && removedTurns.has(i.turnId)) return false;
     // what the live events drew of a teammate message (rule 59): the history's copy replaces it, and what it covers
@@ -1908,7 +1943,9 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   let next: Chat = {
     ...withItems(chat, foldQuietWakes(mergeByTs(serverAll, keep))),
     unobservedEnd: chat.unobservedEnd && chat.unobservedEnd.at >= since ? chat.unobservedEnd : undefined,
-    ...(chat.lastTurn && removedTurns.has(chat.lastTurn.id) ? { lastTurn: null, lastDone: undefined } : {}),
+    // a read that was out at the restore may give the rows shown then their saved ids
+    restored: counts || !chat.restored ? undefined : { ...chat.restored, shown: new Set([...chat.restored.shown, ...ofTurns(serverAll)]) },
+    ...(chat.lastTurn && (removedTurns.has(chat.lastTurn.id) || takenOut.has(chat.lastTurn.id)) ? { lastTurn: null, lastDone: undefined } : {}),
     modelRestore: sameSession && (staleRoute || chat.modelDecision?.status === "deferred") ? chat.modelRestore : undefined,
     modelDecision: sameSession ? chat.modelDecision : undefined,
     model: staleRoute ? chat.model : res.model,
@@ -2046,8 +2083,10 @@ export type Action =
   | { type: "hello"; hello: HelloResult }
   | { type: "error"; message: string | null }
   | { type: "bots"; bots: Bot[] }
+  | { type: "secure.way"; way: SecureWay | null }
   | { type: "select"; bot: string; keepView?: boolean; restoring?: boolean }
   | { type: "ui.kanbanBoard"; show: boolean }
+  | { type: "chat.restored"; bot: string; now: number; before: ChatItem[] }
   | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number; thread?: boolean }
   | { type: "chat.persistent"; bot: string; session: string; present: boolean }
   | { type: "persistent.submit"; bot: string; session: string; id: number; phase: "begin" | "settle"; key?: string }
@@ -2744,13 +2783,15 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // the note now lives in its own row: it is not the answer still being written
         return c.turn?.askNote ? patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined, askNote: undefined })) : base;
       });
+    case "secure.waiting":
     case "secure.request": {
-      const { event: _e, bot: _b, session: _s, request_id, left_s, ...ask } = ev;
+      const { event, bot: _b, session: _s, request_id, left_s, ...ask } = ev;
       return touchChat(state, bot, (c) => {
         const old = c.items.find((i): i is SecureItem => i.kind === "secure" && i.request_id === request_id);
         const item: SecureItem = {
           kind: "secure", id: `secure-${request_id}`, ts: old?.ts ?? now / 1000, request_id, ask,
           ...(left_s === undefined ? {} : { until: now + left_s * 1000 }),
+          ...(event === "secure.waiting" ? { waiting: true as const } : {}),
         };
         // the bridge raises it again only while Hermes still waits (a reload, a reconnect): a closed card reopens
         const items = old ? c.items.map((i) => (i === old ? item : i)) : [...c.items, item];
@@ -2971,7 +3012,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
 /** Bridge events that reset the stall clock here. Text and thinking chunks do it in their own update. */
 const LIVE_EVENTS = new Set<string>([
   "turn.start", "status", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill",
-  "progress", "message", "approval.request", "clarify.request", "clarify.saved", "secure.request", "prompt.expired", "plan", "command.output", "steer.leftover",
+  "progress", "message", "approval.request", "clarify.request", "clarify.saved", "secure.request", "secure.waiting", "prompt.expired", "plan", "command.output", "steer.leftover",
 ]);
 
 /** The chat on screen has seen its last end and unread count: no done mark or unread badge on its row. */
@@ -3069,6 +3110,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, hello: a.hello };
     case "error":
       return { ...state, lastError: a.message };
+    case "secure.way":
+      return state.secureWay === a.way ? state : { ...state, secureWay: a.way };
     case "bots":
       return { ...state, bots: a.bots, botsRead: true };
     case "ui.kanbanBoard":
@@ -3193,6 +3236,14 @@ function reduceAction(state: AppState, a: Action): AppState {
       return a.count > 0 && a.bot !== openChatKey(state)
         ? { ...state, unread: { ...state.unread, [a.bot]: (state.unread[a.bot] ?? 0) + a.count } }
         : state;
+    case "chat.restored":
+      return touchChat(state, a.bot, (c) => {
+        // what the person sent (or sent again) while the restore ran came after it, with all below that was not there
+        const had = new Set(ofTurns(a.before));
+        const ids = ofTurns(c.items);
+        const sent = ids.findIndex((id) => id.startsWith("local-") && !had.has(id));
+        return { ...c, restored: { at: a.now, shown: new Set(ids.filter((id, at) => sent < 0 || at < sent || had.has(id))) } };
+      });
     case "chat.opened":
       return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since, !!a.thread || !isSessionChat(a.bot)), openError: null }));
     case "persistent.submit":
@@ -4202,7 +4253,12 @@ export function approvalTool(it: Pick<ApprovalItem, "command" | "plan">): string
 export const keptJobs = (it: ApprovalItem): ApprovalJob[] => (it.jobs ?? []).filter((j) => !it.off?.includes(j.index));
 
 /** What a secure card asks for, in omher's own words. */
-export function secureTitle(a: SecureAskFields): string {
+const ANY_TITLE: Record<Exclude<SecureKind, "sudo">, Key> = {
+  "vault.save_login": "secure.loginAny", "vault.code": "secure.codeAny", "vault.unlock_prompt": "secure.unlockAny", secret: "secure.secretAny",
+};
+/** `waiting`: only the kind is known, so the title names no site, manager or key. */
+export function secureTitle(a: SecureAskFields, waiting?: boolean): string {
+  if (waiting && a.kind !== "sudo") return tr(ANY_TITLE[a.kind]);
   switch (a.kind) {
     case "vault.save_login": return tr("secure.login", { site: a.host ?? "" });
     case "vault.code": return tr("secure.code", { site: a.host ?? "" });
@@ -4214,7 +4270,7 @@ export function secureTitle(a: SecureAskFields): string {
 
 /** One plain line for an ask: the requested tool, command or first question. */
 export function askText(it: Ask["item"]): string {
-  if (it.kind === "secure") return secureTitle(it.ask);
+  if (it.kind === "secure") return secureTitle(it.ask, it.waiting);
   if (it.kind === "approval") {
     if (it.jobs) return tr("ask.scheduleJobs", { n: it.jobs.length, names: jobNames(it.jobs) });
     const tool = approvalTool(it);
@@ -6213,8 +6269,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         });
         if (status === "open") {
           // rule 121: before any chat is opened, so a prompt Hermes still waits on finds a page that can take it. A
-          // bridge that does not know it goes on declining those prompts. A phone takes none yet (rule 113).
-          if (globalThis.isSecureContext && !phonePage()) void bridge.request("secure.ready", {}).catch(() => {});
+          // bridge that does not know it goes on declining those prompts. A phone's may refuse: the way it came in can
+          // be read by others.
+          if (globalThis.isSecureContext)
+            void bridge.request("secure.ready", {}).then(
+              () => dispatch({ type: "secure.way", way: null }),
+              (e: { code?: unknown } | null) =>
+                dispatch({ type: "secure.way", way: e?.code === "way_cloudflare" ? "cloudflare" : e?.code === "way_unknown" ? "unknown" : null }),
+            );
+          else dispatch({ type: "secure.way", way: "insecure" });
           if (opened) void resync().then(() => opts.onSettled?.());
           opened = true;
         }
@@ -6709,7 +6772,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async respondSecure(requestId, answer, bot) {
       const b = botArg(bot);
       const it = b ? state.chats[b]?.items.find((i): i is SecureItem => i.kind === "secure" && i.request_id === requestId) : undefined;
-      if (!b || !it || it.sending || !askOpen([], it)) return null;
+      if (!b || !it || it.sending || it.waiting || !askOpen([], it)) return null;
       dispatch({ type: "secure.sending", bot: b, request_id: requestId, on: true });
       try {
         // immediate: a socket that is down refuses now instead of keeping the value until it is back
@@ -7447,12 +7510,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     rollbackList: (bot, session) => bridge.request("rollback.list", session ? { bot, session } : { bot }),
     rollbackDiff: (bot, hash, session) => bridge.request("rollback.diff", session ? { bot, hash, session } : { bot, hash }),
     rollbackRestore: async (bot, hash, opts) => {
-      const at = navigation;
+      const thread = opts?.session;
+      const key = thread ? threadKey(bot, thread) : bot;
+      const before = state.chats[key]?.items ?? [];
       const res = await bridge.request("rollback.restore", { bot, hash, ...(opts ?? {}) });
-      if (res.success && res.history_removed > 0) {
-        if (opts?.session) {
-          if (at === navigation) void actions.openThread(bot, opts.session); // not over a view opened meanwhile
-        } else void readChat(bot).catch(() => {});
+      // read it again behind whatever is on screen by now; a read already out may still bring the old history
+      if (res.success && res.history_removed > 0 && state.chats[key]?.loaded) {
+        dispatch({ type: "chat.restored", bot: key, now: now(), before });
+        if (thread) {
+          if (threadOpens.has(key)) threadResyncPending.add(key);
+          else void openOnce(bot, thread);
+        } else if (reading.has(key)) rereadPending.add(key);
+        else void readChat(key).catch(() => {});
       }
       return res;
     },

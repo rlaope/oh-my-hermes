@@ -1353,6 +1353,34 @@
         }
       }
     },
+    "secure.waiting": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "kind": {
+          "optional": false,
+          "type": "SecureKind"
+        },
+        "left_s": {
+          "optional": true,
+          "type": "number"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
     "session.title": {
       "fields": {
         "bot": {
@@ -3243,6 +3271,15 @@
       },
       "result": "Record<string, never>"
     },
+    "logins.used": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ rows: LoginUse[] }"
+    },
     "machines.list": {
       "params": {},
       "result": "HermesMachines"
@@ -4375,6 +4412,31 @@
         }
       },
       "result": "{ runs: AgentRunSummary[] }"
+    },
+    "secure.hold": {
+      "params": {
+        "accepted": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "kind": {
+          "optional": false,
+          "type": "SecureKind"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ held: boolean }"
     },
     "secure.ready": {
       "params": {},
