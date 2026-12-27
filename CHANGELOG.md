@@ -20,6 +20,11 @@ All notable changes will be documented here.
   the field, with a warning when it is not the provider's own. omher keeps no copy and never
   shows a saved key. OpenRouter and a few others still use Add key in Settings › Providers.
   Not on a phone.
+- **omher adds an app by its address and saves its key.** Settings › Connections has an App
+  keys view for each bot that is running: add an app with a name, an address and, if it needs
+  one, a key, or set the key of an app that is there. An address that Hermes would fill a
+  stored key into is refused. Apps that start a program, sign in through the browser or send
+  other headers keep their ways in Hermes. omher keeps no copy. Not on a phone.
 - **A paired run no longer loses a cell to its own git calls.** The two arms added and
   removed their worktrees at the same moment, and now and then git refused one: the cell
   crashed, or its worktree stayed behind. These git calls now take turns.

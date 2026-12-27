@@ -7,6 +7,8 @@ import { useEffect, useRef, useState } from "react";
 import type { AppRow, AppSkill, Bot, McpRuntimeServer, McpStatusResult, McpTestResult } from "../lib/protocol";
 import { useStore } from "../state/store";
 import { t, type Key } from "../i18n";
+import { phonePage } from "../app/remote";
+import { late } from "../connections/vault/late";
 import { SearchIcon } from "../ui";
 import { BrandIcon } from "../ui/brandIcons";
 import { AskBox, BotChip, errorLine, PageHead } from "../pages/kit";
@@ -372,6 +374,19 @@ export function AppsPage() {
                     <button type="button" className="pg-btn" onClick={() => openShellAt(null)} data-testid="apps-add-terminal">
                       {t("tasks.openTerminal")}
                     </button>
+                    {scope && !phonePage() && !scope.name.includes(":") && (
+                      <button
+                        type="button"
+                        className="pg-btn"
+                        onClick={() => {
+                          late.show({ bot: scope.name, about: "apps" });
+                          s.openSettings("connections");
+                        }}
+                        data-testid="apps-add-key"
+                      >
+                        {t("ak.byKey")}
+                      </button>
+                    )}
                   </div>
                   <p className="pg-foot">{t("apps.addNote")}</p>
                 </section>

@@ -3,11 +3,12 @@
 import { useSyncExternalStore } from "react";
 import type { SavedLogin } from "../../lib/protocol";
 
+export type About = "keys" | "apps";
 export interface Late {
   n: number;
   bot: string;
-  /** Set for the model keys view; otherwise it is about the site logins. */
-  about?: "keys";
+  /** Set for the views of model keys and app keys; otherwise it is about the site logins. */
+  about?: About;
   name: string;
   text: string;
   bad: boolean;
@@ -17,7 +18,7 @@ export interface Late {
 interface State {
   items: readonly Late[];
   /** The bot whose view the person asked to see. */
-  show: { bot: string; about?: "keys" } | null;
+  show: { bot: string; about?: About } | null;
 }
 let state: State = { items: [], show: null };
 let made = 0;

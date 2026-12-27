@@ -19,7 +19,7 @@ function Notice({ x }: { x: Late }) {
   return (
     <div className="ss-toast vl-late" role={x.bad ? "alert" : "status"} data-testid="vl-late">
       <span>
-        <b>{t(x.about ? "kv.title" : "vl.title", { bot: x.name })}</b>
+        <b>{t(x.about === "apps" ? "ak.title" : x.about ? "kv.title" : "vl.title", { bot: x.name })}</b>
         <span className={x.bad ? "vl-said bad" : "vl-said"}>{x.text}</span>
       </span>
       {x.bad && (

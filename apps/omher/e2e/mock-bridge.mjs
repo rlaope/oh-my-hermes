@@ -1946,6 +1946,10 @@ const vaultOf = (bot) =>
       { id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: false, word: "made-up-master", count: 12 },
       { id: "bitwarden", name: "Bitwarden", installed: false, enabled: false, unlocked: false },
     ],
+    apps: [
+      { name: "linear", saved: false, why: "", seen: "h1", site: { origin: "https://mcp.linear.app", host: "mcp.linear.app" } },
+      { name: "files", saved: false, why: "program", seen: "", site: null },
+    ],
     keys: [
       { id: "deepseek", name: "DeepSeek", saved: true, locked: false, shared: [], address: "default", sites: [{ origin: "https://api.deepseek.com", host: "api.deepseek.com" }] },
       { id: "alibaba", name: "Alibaba Cloud", saved: false, locked: false, shared: ["Alibaba Coding Plan"], address: "default", sites: [{ origin: "https://dashscope.example", host: "dashscope.example" }] },
@@ -1960,7 +1964,7 @@ const vault = (p, op) => {
 };
 /** `after: {op: code}`: the change is made, then its answer is this failure. */
 const vaultLater = () => {
-  for (const op of ["logins.add", "logins.update", "logins.remove", "managers.set", "managers.unlock", "managers.lock", "keys.model_set", "keys.model_remove"]) {
+  for (const op of ["logins.add", "logins.update", "logins.remove", "managers.set", "managers.unlock", "managers.lock", "keys.model_set", "keys.model_remove", "apps.add", "apps.key_set"]) {
     const run = OPS[op];
     OPS[op] = async (p) => {
       const v = vaults[p.bot];
@@ -2723,6 +2727,21 @@ const OPS = {
     const r = vault(p, "keys.model_remove").keys.find((x) => x.id === p.provider);
     if (!r) throw new OpError("not_found", "Hermes has no such provider.");
     r.saved = false;
+    return {};
+  },
+  "apps.keys": (p) => ({ bot: p.bot, rows: structuredClone(vault(p, "apps.keys").apps) }),
+  "apps.add": (p) => {
+    const v = vault(p, "apps.add");
+    if (v.apps.some((x) => x.name === p.name)) throw new OpError("exists", "The bot has an app with this name.");
+    const u = new URL(p.address.includes("://") ? p.address : `https://${p.address}`);
+    v.apps.push({ name: p.name, saved: !!p.key, why: "", seen: `h${v.apps.length + 1}`, site: { origin: u.origin, host: u.host } });
+    return {};
+  },
+  "apps.key_set": (p) => {
+    const r = vault(p, "apps.key_set").apps.find((x) => x.name === p.name);
+    if (!r) throw new OpError("not_found", "Read the list again.");
+    if (r.why || r.seen !== p.seen) throw new OpError("changed", "The settings of this app changed.");
+    r.saved = true;
     return {};
   },
   "connections.status": (p) => {
