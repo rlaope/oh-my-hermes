@@ -258,6 +258,9 @@ export function themeForFile(mode: "dark" | "light", t: TermTheme, s: TermSettin
   }
   if (t.id === CUSTOM_THEME_ID) return { name: t.name, kind: t.kind, colors: { ...s.custom?.colors } };
   if (t.id === "omher-dark" || t.id === "omher-light") return { name: t.name, kind: t.kind, colors: {} };
+  // what its file says: as drawn it has omher's colours and a fainter selection too, which a file has no field for
+  const file = t.id.startsWith(FILE_PREFIX) ? themeFile(t.id.slice(FILE_PREFIX.length))?.theme : undefined;
+  if (file) return { name: t.name, kind: t.kind, colors: { ...file.colors } };
   return { name: t.name, kind: t.kind, colors: { ...(t.theme as NonNullable<FileTheme["colors"]>) } };
 }
 

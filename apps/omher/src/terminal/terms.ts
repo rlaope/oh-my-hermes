@@ -80,17 +80,10 @@ interface PanelTerm {
   waiting?: () => void;
   /** retries starting the pane after an unmounted drive is mounted */
   retryDrive?: () => void;
-  /** remote-web local channel index when connected through phone.js */
-  localChannel?: number;
 }
 
 const terms = new Map<number, PanelTerm>();
 
-export function paneForChannel(id: number, channel: number): number | undefined {
-  for (const [key, pane] of terms) {
-    if (pane.id === id && pane.localChannel === channel) return key;
-  }
-}
 let look: "dark" | "light" = "dark";
 
 function refit(p: PanelTerm): void {

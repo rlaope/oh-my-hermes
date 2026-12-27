@@ -29,7 +29,7 @@ import {
   type TermSettings,
 } from "../../sessions/term/settings";
 import { useShells } from "../../sessions/newMenu";
-import { onThemeFiles, themeFiles, type FileLook } from "../../sessions/term/theme-files";
+import { onThemeFiles, themeFiles, type FileLook, type ThemeFile } from "../../sessions/term/theme-files";
 import { ANSI_NORMAL, CUSTOM_THEME_ID, customTermTheme, EDITED_THEME_ID, editedTermTheme, fileTermTheme, pickedFile, TERM_THEMES, termLook, termThemeAsDrawn, termThemePick, writeTermLook, type TermTheme } from "../../sessions/term/themes";
 import { themeHost } from "../../sessions/theme-host";
 import { Row, Stepper } from "./rows";
@@ -60,11 +60,23 @@ export function useTermSettings(): TermSettings {
   return useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings);
 }
 
-function ThemeRow({ theme, on, onPick, name }: { theme: TermTheme; on: boolean; onPick: () => void; name?: string }) {
+/** The part of each picture that its row shows (src-tauri/themes/make.py). */
+const STRIPS = import.meta.glob<string>("../../../src-tauri/themes/*/strip.jpg", { eager: true, import: "default", query: "?url" });
+
+/** What is behind the text under a theme that comes with omher, as its row shows it: as much of it as in a terminal. */
+function strip(f: ThemeFile, own: string | undefined): string | undefined {
+  const b = f.theme?.background;
+  if (!b || b.type === "none") return undefined;
+  const cover = `color-mix(in srgb, ${own} ${b.veil * 100}%, transparent)`;
+  const under = b.type === "gradient" ? `linear-gradient(${b.angle}deg, ${b.from}, ${b.to})` : `url("${STRIPS[`../../../src-tauri/themes/${f.id}/strip.jpg`]}") center / cover`;
+  return `linear-gradient(${cover}, ${cover}), ${under}`;
+}
+
+function ThemeRow({ theme, on, onPick, name, behind }: { theme: TermTheme; on: boolean; onPick: () => void; name?: string; behind?: string }) {
   const c = theme.theme;
   return (
     <button type="button" role="radio" aria-checked={on} className={`tm-row${on ? " on" : ""}`} onClick={onPick} title={name ?? theme.name} data-testid={`term-theme-${theme.id}`}>
-      <span className="tm-sw" aria-hidden="true" style={{ background: c.background, color: c.foreground }}>
+      <span className={`tm-sw${behind ? " tm-sw-wide" : ""}`} aria-hidden="true" style={{ background: behind ?? c.background, color: c.foreground }}>
         {ANSI_NORMAL.map((k) => (
           <i key={k} style={{ background: c[k] }} />
         ))}
@@ -105,11 +117,12 @@ export function TerminalPage() {
   const editedName = edited ? t("term.cEdited", { name: edited.name }) : "";
   const needle = compact(q);
   const fits = (name: string) => !needle || compact(name).includes(needle);
-  const mineFiles = files.map(fileTermTheme).filter((th): th is TermTheme => !!th && fits(th.name));
+  const mineFiles = files.filter((f) => !f.bundled).map(fileTermTheme).filter((th): th is TermTheme => !!th && fits(th.name));
   const broken = files.filter((f) => f.problems.length > 0 && fits(f.theme?.name ?? f.id));
   const shown = needle ? TERM_THEMES.filter((th) => compact(th.name).includes(needle)) : TERM_THEMES;
   // the kind that suits the app theme being picked for comes first
   const kinds: Mode[] = slot === "light" ? ["light", "dark"] : ["dark", "light"];
+  const withBackground = kinds.flatMap((kind) => files.filter((f) => f.bundled && f.theme?.kind === kind && fits(f.theme.name)));
   const pick = (id: string) => writeTermSettings(slot === "light" ? { themeLight: id } : { themeDark: id });
   const set = (patch: Partial<TermSettings>) => void writeTermSettings(patch);
   const setLook = (patch: FileLook) => writeTermLook(patch, slot);
@@ -191,6 +204,17 @@ export function TerminalPage() {
             ))}
           </div>
         )}
+        {withBackground.length > 0 && (
+          <div data-testid="term-themes-bundled">
+            <div className="tm-gh">{t("term.withBg")}</div>
+            <div className="tm-grid">
+              {withBackground.map((f) => {
+                const th = fileTermTheme(f)!;
+                return <ThemeRow key={th.id} theme={th} on={th.id === picked.id} onPick={() => pick(th.id)} behind={strip(f, th.theme.background)} />;
+              })}
+            </div>
+          </div>
+        )}
         {kinds.map((kind) => {
           const list = shown.filter((th) => th.kind === kind);
           if (!list.length) return null;
@@ -205,7 +229,7 @@ export function TerminalPage() {
             </div>
           );
         })}
-        {shown.length === 0 && !(mine && fits(mine.name)) && !(edited && fits(editedName)) && mineFiles.length === 0 && broken.length === 0 && (
+        {shown.length === 0 && !(mine && fits(mine.name)) && !(edited && fits(editedName)) && mineFiles.length === 0 && broken.length === 0 && withBackground.length === 0 && (
           <div className="tm-none" data-testid="term-themes-none">
             {t("term.noMatch", { q: q.trim() })}
           </div>

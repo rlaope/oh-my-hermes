@@ -179,6 +179,7 @@ const NOT_OFFERED: Partial<Record<keyof typeof SETTING_ROWS, Record<string, stri
   connections: {
     "set.connections": "the page's own title: the page is the entry",
     "cn.agents": "a link line to Accounts, which is an entry",
+    "vl.logins": "a line for each bot that opens its site logins; the page's own entry answers to login, password and the managers' names",
   },
   providers: { "set.providers": "the page's own title: the page is the entry" },
   computer: {

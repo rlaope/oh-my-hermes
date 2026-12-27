@@ -1849,7 +1849,8 @@ class DocPins(unittest.TestCase):
         # 121: Hermes' secure prompts on a card in the chat; the value goes only into the response frame, never stored.
         # 122: Settings › Connections, one read-only op that starts no gateway and unlocks nothing; refused to a phone.
         # 123: picked answers of a question card are saved one by one, never submitted, and reach the bot when time runs out.
-        self.assertTrue(6 <= len(rules) <= 123, len(rules))
+        # 124: site logins and password managers, seven ops for this computer's own page; a value goes into one Hermes call.
+        self.assertTrue(6 <= len(rules) <= 124, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -5204,7 +5205,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         # rule 52: a peer bot's computer use would act on that computer's screen; rule 54: voice is for a bot here only;
         # rule 71: a bot's backup models are set on the computer it runs on, rule 123: and its waiting time; rule 73: its credential pool is read there;
         # rule 74: its Kanban items; rule 76: a bot is deleted there too; rule 75: its routes are read there; rule 78: and
-        # changed there; rule 121: a login, code, key or password is entered on that computer
+        # changed there; rule 121: a login, code, key or password is entered on that computer; rule 124: and saved there
         self.assertEqual(re.findall(r'^    "([a-z._]+)":', refused, re.M),
                          ["folder.open", "folder.close", "folder.resume", "bots.restart", "computer.bot", "computer.toggle",
                           "voice.info", "voice.transcribe", "voice.speak",
@@ -5213,7 +5214,8 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
                           "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
                           "fallback.get", "fallback.set", "clarify.limit", "clarify.limit_set", "accounts.pool",
                           "kanban.list", "kanban.show", "kanban.comment", "kanban.unblock", "bots.delete", "bots.routes",
-                          "bots.routes_set", "secure.respond"])
+                          "bots.routes_set", "secure.respond", "secure.hold", "logins.list", "logins.add", "logins.update", "logins.remove", "logins.used",
+                          "managers.set", "managers.unlock", "managers.lock"])
         forward = self.bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
         for op in ("folder.open", "folder.close", "folder.resume", "bots.restart", "accounts.list", "sessions.start", "usage.read"):
             self.assertNotIn(f'"{op}"', forward, op)
@@ -8527,8 +8529,8 @@ class TerminalFileLinks(unittest.TestCase):
         self.assertIn("export const FILE_PROBE_WAIT_MS = 2000;", code)
         self.assertIn("export const FILE_PROBE_KEEP_MS = 2000;", code)
         self.assertIn("export const FILE_PATH_MAX = 1024;", code)
-        # asked from the hovered or touched link only; opened only with the modifier, the setting on and a yes from the shell
-        self.assertEqual(code.count("probeFileLink("), 2)
+        # asked from the hovered link only; opened only with the modifier, the setting on and a yes from the shell
+        self.assertEqual(code.count("probeFileLink("), 1)
         self.assertIn("open: typeof openFileLink = openFileLink,", code)
         # asked from the hovered link only (and again for it alone, once an ask that was out settles)
         self.assertEqual(code.count("ask(key, place, l.found.path,"), 1)
@@ -8546,7 +8548,7 @@ class TerminalFileLinks(unittest.TestCase):
         for bad in ("invoke(", "@tauri-apps", "window.open", "fetch(", "localStorage"):
             self.assertNotIn(bad, code, bad)
         host = (UI_SRC / "lib" / "fileLinks.ts").read_text(encoding="utf-8")
-        self.assertEqual(sorted(re.findall(r'invoke(?:<[^>]*>)?\("(\w+)"', host)), ["term_path_open", "term_path_probe", "term_path_read"])
+        self.assertEqual(sorted(re.findall(r'invoke(?:<[^>]*>)?\("(\w+)"', host)), ["term_path_open", "term_path_probe"])
         settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
         self.assertIn("fileLinks: true,", settings)
 
@@ -9605,6 +9607,7 @@ class ReadOnlyCommandLine(unittest.TestCase):
             self.assertEqual(code.count("atomic_write_owner_only"), 1 if name == "theme_cli.rs" else 0, name)
         cli = (SHELL / "theme_cli.rs").read_text(encoding="utf-8")
         self.assertIn("term_themes::root(home).join(id).join(PREVIEW)", cli)
+        self.assertIn('if e.bundled { layout::config_dir(home).join(format!(".theme-preview-{id}.png")) }', cli)
         self.assertIn("term_choice::apply(home, theme)", cli)
 
     def test_open_is_one_checked_url_and_no_shell(self) -> None:
@@ -10716,7 +10719,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
     NEVER_OP_GROUPS = (
         "term.", "term_queue.", "accounts.", "panel.", "files.", "apps.", "mcp.", "computer.", "device.", "machines.",
         "cloud.", "peers.", "fallback.", "folder.", "rollback.", "subagents.", "kanban.", "vault.",
-        "connections.",
+        "connections.", "logins.", "managers.",
     )
 
     @classmethod
@@ -10767,8 +10770,10 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
             self.assertFalse(op.startswith(self.NEVER_OP_GROUPS), f"{op} is the computer's")
         for group in allow["server"] + allow["commands"] + allow["ops"]:
             self.assertGreater(len(group["why"]), 20)
-        # the login cards' ops wait for the phone's login sheets; until then their one place is empty
-        self.assertEqual([(g["slot"], g["names"]) for g in allow["ops"] if "slot" in g], [("login_and_code", [])])
+        # a site login and a code have one place, and `secure.hold` (the push watcher's) is in no list
+        self.assertEqual([(g["slot"], g["names"]) for g in allow["ops"] if "slot" in g],
+                         [("login_and_code", ["secure.ready", "secure.respond"])])
+        self.assertEqual([op for op in named if op.startswith("secure.")], ["secure.ready", "secure.respond"])
 
         server_src = (self.remote / "server.mjs").read_text(encoding="utf-8")
         self.assertIn("!phoneMayAsk(parsed.op)", server_src)
@@ -10798,7 +10803,11 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
                          {"undo": r"[1-9]\d?", "deny": "all", "goal": "status|show|pause|clear"})
         # a phone's folder chats and the login cards' events stop at the one place every op and event passes
         self.assertIn("p.get('phone') is True and chat.kind != 'thread'", ast.unparse(self.fns["_target"]))
-        self.assertIn("if event.startswith('secure.') else self.clients", ast.unparse(self.fns["emit"]))
+        self.assertIn("if event.startswith('secure.'):", ast.unparse(self.fns["emit"]))
+        self.assertIn("for ws, f in self._secure_frames(event, bot, fields)", ast.unparse(self.fns["emit"]))
+        frames = ast.unparse(self.fns["_secure_frames"])
+        self.assertIn("kind in SECURE_PHONE_KINDS and self.secure_pages.get(ws) is True and (not self._is_push_ws(ws))", frames)
+        self.assertIn("for k in ('session', 'left_s') if k in fields", frames)  # all of the prompt a phone hears otherwise
 
     def test_the_computer_attaches_its_ssh_links_and_tells_no_phone(self) -> None:
         remote_rs = (SHELL / "remote_web.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
@@ -10877,7 +10886,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
     def test_rule_122_connections_only_read(self) -> None:
         """Settings › Connections: one read-only op that starts no gateway, unlocks nothing and is refused to a phone."""
         doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
-        for pin in ("122. Settings › Connections shows what the bots and this computer are signed in to and changes nothing",
+        for pin in ("122. The list of Settings › Connections shows what the bots and this computer are signed in to and changes nothing",
                     "it never calls `_conn`", "never `vault.list` or `vault.unlock`",
                     "A phone gets neither the page nor the op"):
             self.assertIn(pin, doc)
@@ -10894,14 +10903,60 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertEqual(asked, {"vault.sources", "list"})
         allowed = (ROOT / "apps" / "omher" / "remote" / "phone-allow.json").read_text(encoding="utf-8")
         self.assertNotIn("connections.", allowed)
-        page = (ROOT / "apps" / "omher" / "src" / "settings" / "Settings.slot.tsx").read_text(encoding="utf-8")
-        self.assertIn('phonePage() ? APP_PAGES.filter((p) => p.id !== "connections")', page)
+        # and the phone's page has neither the page nor a Settings page that could show it: its build fails on both
+        build = (ROOT / "apps" / "omher" / "vite.phone.config.ts").read_text(encoding="utf-8")
+        self.assertIn(r"/\/src\/settings\/(?:(?:agents|providers)\/|Settings\.slot\.tsx$)/i", build)
+        self.assertIn(r"/\/src\/connections\/ConnectionsPage\.tsx$/i", build)
+
+    def test_rule_124_site_logins(self) -> None:
+        """Saved logins: seven ops, each with its own fixed RPCs, on a running bot, and one that reads the chat history, for a
+        page on this computer."""
+        doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
+        for pin in ("124. Settings › Connections › site logins adds, changes and removes the logins",
+                    "none forwards a method or a parameter the page names", "none starts a bot",
+                    "It is history and not proof", "never from the text of a result",
+                    "never the key, a note or another field", "refuses a changed address or username without the password typed again",
+                    "the person is asked each time the view is opened", "omher installs nothing",
+                    "it lasts until Lock or until the bot stops",
+                    "a password typed for one site never reaches a login that is for another by then"):
+            self.assertIn(pin, doc)
+        bridge = (ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
+        ops = {"logins.list", "logins.add", "logins.update", "logins.remove", "managers.set", "managers.unlock", "managers.lock"}
+        fns = {n.name: n for n in ast.walk(ast.parse(bridge)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and (n.name in {"op_" + o.replace(".", "_") for o in ops}
+                    or n.name in ("_login_conn", "_login_rpc", "_login_once", "_logins_read", "_login_known", "_login_fields", "_manager"))}
+        self.assertEqual(len(fns), 14)
+        calls = [n for f in fns.values() for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+        self.assertFalse({n.func.attr for n in calls} & {"_conn", "_eager_connect", "_call", "_broadcast", "warning", "info", "exception"})
+        self.assertEqual({n.args[1].value for n in calls if n.func.attr == "_login_rpc"},
+                         {"vault.list", "vault.sources", "vault.add", "vault.update", "vault.remove", "vault.source.set",
+                          "vault.unlock", "vault.lock"})
+        for op in ops:
+            fn = fns["op_" + op.replace(".", "_")]
+            secret = ast.unparse(fn).count("secret=True")
+            self.assertEqual(secret, int(op in ("logins.add", "logins.update", "managers.unlock")), op)
+            self.assertIn("self._login_conn(p, ws, secret=", ast.unparse(fn))
+        fn = next(n for n in ast.walk(ast.parse(bridge)) if getattr(n, "name", "") == "op_logins_used")
+        used = ast.unparse(fn)
+        self.assertLess(used.index("_is_phone_ws"), used.index("read_login_use"))
+        names = {getattr(n, "attr", getattr(n, "id", "")) for n in ast.walk(fn)}  # what it uses, not what its words say
+        self.assertFalse(names & {"_conn", "_login_conn", "_login_rpc", "_call", "rpc", "log", "_attached"})
+        self.assertIn("read_login_use", names)
+        reader = next(ast.unparse(n) for n in ast.walk(ast.parse(bridge)) if getattr(n, "name", "") == "read_login_use")
+        self.assertIn("sqlite3.connect(ro_uri(db), uri=True", reader)
+        gate = ast.unparse(fns["_login_conn"])
+        self.assertLess(gate.index("_is_phone_ws"), gate.index("_attached"))
+        self.assertIn("self.secure_pages.get(ws) is not False", gate)
+        phone = next(n for n in ast.walk(ast.parse(bridge)) if isinstance(n, ast.Assign)
+                     and getattr(n.targets[0], "id", "") == "PHONE_OPS")
+        self.assertFalse((ops | {"logins.used"}) & set(ast.literal_eval(phone.value.args[0])))
 
     def test_rule_120_terminal_theme_files_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
         for snippet in (
             "120. A terminal theme may be kept as files (Settings › Terminal): a folder `~/.omher/term-themes/<id>/` with `theme.json` and the picture it names, which a person in Settings and an agent outside omher edit alike.",
             "The settings hold only the picked id.",
+            "they have no folder and are never written, a change in Settings makes the person's own copy of one, and a folder with the same id is used instead of it, also while its file is not valid.",
             "a file that is not valid keeps the last look that was, is never written over from Settings, and Settings says why.",
             "Whatever a file says, the page raises the veil over a background until body text reads at 4.5:1.",
             "is picked in the system's own file dialog, which the desktop shell opens: the page never names or hears a path.",
@@ -10932,8 +10987,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         # one change at a time in every process, and no lock taken through a link
         self.assertIn("layout::ensure_safe_target(home, &at)", choice)
         self.assertIn("let _turn = turn(home)?;\n    let was = read(home);", choice)
-        host = (self.omher / "src" / "sessions" / "theme-host.ts").read_text(encoding="utf-8")
-        self.assertIn('typeof window === "undefined" || phonePage()) return null', host)
+        build = (self.omher / "vite.phone.config.ts").read_text(encoding="utf-8")
+        self.assertIn(r"/\/src\/sessions\/theme-host\.ts$/i", build)
 
     def test_rule_119_spaces_projects_and_thread_move_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
@@ -11088,7 +11143,12 @@ class SecurePromptsAreRule121(unittest.TestCase):
             "otherwise it declines at once with `-32601`",
             "A phone (rule 113) may answer only `vault.save_login` and `vault.code`",
             "With only a phone connected those three are declined at once",
-            "until then a phone gets no card, both ops are refused for it",
+            "only a phone page that said `secure.ready` gets their cards",
+            "waits for a phone only when a push service took the notice of it",
+            "The bridge takes `secure.hold` from a connection with the watcher's own mark only",
+            "refuses `secure.ready` and `secure.respond` on any way but `tailscale`",
+            "Closing the sheet answers nothing",
+            "a notice says only that the bot waits for one",
             "A bot of another computer (rule 13) gets no card here",
             "never words a model wrote",
             "A chat has at most 8 prompts open at once (`SECURE_MAX`), and a bot at most 32 over its chats other than the main one (`SECURE_BOT_MAX`)",
@@ -11100,9 +11160,10 @@ class SecurePromptsAreRule121(unittest.TestCase):
         self.assertEqual(ast.literal_eval(self._const("SECURE_TIMEOUTS")), self.KINDS)
         self.assertEqual(ast.unparse(self._const("SECURE_PHONE_KINDS")),
                          "frozenset({'vault.save_login', 'vault.code'})")
+        self.assertEqual(ast.unparse(self._const("SECURE_WAYS")), "frozenset({'tailscale', 'local'})")
         self.assertEqual(ast.literal_eval(self._const("SECURE_MAX")), 8)
         self.assertEqual(ast.literal_eval(self._const("SECURE_BOT_MAX")), 32)
-        self.assertIn("secure.respond", ast.literal_eval(self._const("PEER_REFUSED")))
+        self.assertLessEqual({"secure.respond", "secure.hold"}, set(ast.literal_eval(self._const("PEER_REFUSED"))))
         self.assertNotIn("secure.", ast.unparse(self._const("PEER_FORWARD")))
 
     def test_one_function_holds_the_value_and_only_writes_it_into_the_response(self) -> None:

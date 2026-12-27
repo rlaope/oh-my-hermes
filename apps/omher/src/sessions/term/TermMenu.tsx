@@ -13,10 +13,8 @@ import { getTermPanel } from "../../terminal/state";
 import { MAX_PANES, panesOf } from "../../terminal/layout";
 import { TERM_MENU_EVENT, type TermMenuRequest } from "./menu-event";
 import { openExternal } from "../../lib/openExternal";
-import { downloadFileLink } from "../../lib/fileLinks";
-import { phoneNotice } from "../../lib/notifyClick";
 
-type ItemKey = "openLink" | "copyLink" | "downloadFile" | "copy" | "paste" | "selectAll" | "find" | "clear" | "reset" | "splitRight" | "splitDown";
+type ItemKey = "openLink" | "copyLink" | "copy" | "paste" | "selectAll" | "find" | "clear" | "reset" | "splitRight" | "splitDown";
 
 type MenuOs = "mac" | "win" | "linux";
 /** The key shown beside an item on this platform ("" for none): macOS, Windows, Linux (engine-input.ts has the keys). */
@@ -24,7 +22,6 @@ function termMenuShortcut(k: ItemKey, os: MenuOs): string {
   const keys: Record<ItemKey, [string, string, string]> = {
     openLink: ["", "", ""],
     copyLink: ["", "", ""],
-    downloadFile: ["", "", ""],
     copy: ["⌘C", "Ctrl+C", "Ctrl+Shift+C"],
     paste: ["⌘V", "Ctrl+V", "Ctrl+Shift+V"],
     selectAll: ["⌘A", "Ctrl+Shift+A", "Ctrl+Shift+A"],
@@ -129,7 +126,6 @@ export function TermMenu() {
   const to = splitTarget(host);
   const full = !!to && splitFull(to);
   const link = req.link;
-  const file = req.file;
   const items: { key: ItemKey; label: Key; run: () => void; disabled?: boolean; gap?: boolean }[] = [
     ...(link
       ? [
@@ -137,22 +133,10 @@ export function TermMenu() {
           { key: "copyLink" as const, label: "tmenu.copyLink" as Key, run: () => void navigator.clipboard?.writeText(link).catch(() => undefined) },
         ]
       : []),
-    ...(file
-      ? [
-          {
-            key: "downloadFile" as const,
-            label: "tmenu.downloadFile" as Key,
-            run: () => {
-              if (!file.current()) return phoneNotice("downloadFailed");
-              void downloadFileLink(file.place.pty, file.path, file.place.cwd);
-            },
-          },
-        ]
-      : []),
     {
       key: "copy",
       label: "tmenu.copy",
-      gap: !!(link || file),
+      gap: !!link,
       disabled: !term.hasSelection(),
       run: () => void navigator.clipboard?.writeText(term.getSelection()).catch(() => undefined),
     },

@@ -1,6 +1,6 @@
 // After Hermes deleted a bot (BOUNDARY rule 76): what omher itself kept about it goes too, from this computer's storage
 // for the app and the page's memory only: its place in the sidebar list and the pins, its pending steps, the face it
-// was given and its threads' rows; then the bot list is read again, which moves an open chat of it to another bot.
+// was given and its threads' rows; then the bot list is read again, which closes an open chat of it to Home.
 // No file of Hermes is touched here.
 import { ROSTER_KEY, type Store } from "../state/store";
 import { forgetFace } from "../ui/Avatar";
