@@ -3776,13 +3776,16 @@ def read_hermes_native_subagents(
         # How it ended is what Hermes' hook reported, which the delegation graph
         # reads too, else its delegation. The session row knows only when.
         stop = ledger_entry.get("stop") or {}
-        ended_at = child.get("ended_at") or stop.get("observed_at")
+        delegated = state["delegation_states"].get(ledger_entry.get("delegation_id", ""), delegation_state)
+        # "Not running" is also said of one that waits for its turn.
+        waits = delegated == "running" and not _delegation_ledger.has_own_stop(ledger_entry)
+        ended_at = child.get("ended_at") or (None if waits else stop.get("observed_at"))
         if _delegation_ledger.has_own_stop(ledger_entry):
             delegation_state = stop["status"]
         elif ended := ledger_entry.get("exit"):  # the call that waited for it returned
             delegation_state = ended.get("exit_reason") if ended.get("exit_reason") in _FAILED_ENDS else "completed"
         else:
-            delegation_state = state["delegation_states"].get(ledger_entry.get("delegation_id", ""), delegation_state)
+            delegation_state = delegated
         last_activity = max(
             child["started_at"],
             usage.get("last_seen") or 0.0,

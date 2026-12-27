@@ -2236,6 +2236,26 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                         (lane,) = (node for node in graph["nodes"] if node["kind"] != "root")
                         self.assertEqual(lane["state"], state)
 
+    def test_a_child_that_waits_for_its_turn_is_not_done_because_no_live_one_was_found(self):
+        """Mutation: take the moment somebody asked to stop it for its end."""
+        from _delegation_state import PARENT, dispatched, homes, start
+        from omh.plugin_bundle.omh.delegation_ledger import observe_delegate_call
+
+        with homes() as home:
+            for column in ("input_tokens", "output_tokens", "cache_read_tokens", "actual_cost_usd", "estimated_cost_usd"):
+                home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")
+            home.session(PARENT, "main-model", started=NOW - 90)
+            home.session("first", "m1", parent=PARENT, started=NOW - 30)
+            start(home, "first", "sa-1", "Run the suite", now=NOW - 30)
+            dispatched(home, ["sa-1"], now=NOW - 30)
+            home.execute("INSERT INTO async_delegations VALUES ('deleg-1', ?, 'running', ?, '{}')", (PARENT, NOW - 30))
+            observe_delegate_call({
+                "tool_name": "delegate_task", "session_id": PARENT, "turn_id": "turn-3", "tool_call_id": "call-2",
+                "args": {"action": "stop", "subagent_id": "sa-1"},
+                "result": json.dumps({"error": "No live subagent 'sa-1'"}), **home.hooks()}, now=NOW - 20)
+            payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=PARENT)
+        self.assertEqual([row["state"] for row in payload["rows"]], ["running"])
+
     def test_a_child_whose_call_returned_is_not_running_without_a_stop(self):
         """Mutation: read the stop and the session's end alone: a finished child runs for ever."""
         from _delegation_state import PARENT, homes, start

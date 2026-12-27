@@ -2,7 +2,7 @@
 // pictures are drawn here (a bright, a dark and a busy one). A stand-in for the shell's theme host keeps the folders, so
 // a test edits a theme as an agent does, from outside the page. What the person sees is read from the screen's pixels. Screenshots go to e2e/__shots__ (or OMHER_SHOTS=<dir>).
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
@@ -20,6 +20,8 @@ type Rgb = [number, number, number];
 type Win = {
   __omherTerms?: Set<{ element?: HTMLElement; options: { allowTransparency?: boolean; theme?: { background?: string } } }>;
   __pick: string | null;
+  /** The disk takes no new folder. */
+  __full?: boolean;
   __disk: Record<string, Record<string, string | number[]>>;
   __draw(name: string): Promise<ArrayBuffer>;
   __keep(): void;
@@ -33,10 +35,22 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
+/** The themes that come with omher, as the shell has them (bundled_themes.rs). */
+const THEMES = join(dirname(fileURLToPath(import.meta.url)), "../src-tauri/themes");
+const BUNDLED = readdirSync(THEMES, { withFileTypes: true })
+  .filter((d) => d.isDirectory() && !d.name.startsWith("__"))
+  .map(({ name: id }) => {
+    const theme = JSON.parse(readFileSync(join(THEMES, id, "theme.json"), "utf8")) as { id: string; name: string; kind: string; background: { type: string; file?: string } };
+    return { id, theme, picture: theme.background.file ? readFileSync(join(THEMES, id, theme.background.file)).toString("base64") : "" };
+  });
+
+/** The colours a theme's file may name, from the shell's own list. */
+const COLOURS = [.../COLORS: [^=]*= \[([^\]]*)\]/.exec(readFileSync(join(THEMES, "../src/term_themes.rs"), "utf8"))![1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+
 /** The shell's side: `__pick` names the picture the "dialog" gives (null: closed), `__disk` holds the theme folders and
  *  their files, over a reload too, and `__keep` is what the watcher does after a change. */
-async function shell(page: Page) {
-  await page.addInitScript(() => {
+async function shell(page: Page, bundled: typeof BUNDLED = []) {
+  await page.addInitScript(([ours, colours]) => {
     const w = window as unknown as Win;
     w.__disk = JSON.parse(sessionStorage.getItem("__disk") ?? "{}") as Win["__disk"];
     const told = new Set<() => void>();
@@ -100,7 +114,10 @@ async function shell(page: Page) {
       if (tell) changed();
     };
     w.__omherThemeHost = {
-      read: async () => Object.keys(w.__disk).sort().map(check),
+      read: async () => [
+        ...Object.keys(w.__disk).sort().map(check),
+        ...ours.filter((b) => !w.__disk[b.id]).map((b) => ({ id: b.id, theme: b.theme, problems: [], stamp: b.id, picture: b.picture && b.id, spare: null, bundled: true })),
+      ],
       onChange: (fn: () => void) => void told.add(fn),
       // term_choice.rs: the choice, kept over a reload; `__apply` is `omher theme apply`
       choice: async (act: { act: string; slot: "dark" | "light"; id: string; dark: string; light: string }) => {
@@ -116,9 +133,12 @@ async function shell(page: Page) {
         sessionStorage.setItem("__choice", JSON.stringify(c));
         return c;
       },
-      save: async (theme: { id: string; background: { file?: string } }, stamp: string | null, drop: string | null) => {
+      save: async (theme: { id: string; colors?: Record<string, string>; background: { file?: string } }, stamp: string | null, drop: string | null) => {
+        const other = Object.keys(theme.colors ?? {}).find((c) => !colours.includes(c));
+        if (other) throw `colors.${other}: not a field here`;
         const files = w.__disk[theme.id];
         if (stamp === null && files) throw "exists";
+        if (stamp === null && w.__full) throw "theme unavailable";
         if (stamp !== null && files?.["theme.json"] !== stamp) throw "changed";
         if (theme.background.file && !files?.[theme.background.file]) throw "background.file: missing";
         const next = { ...files, "theme.json": JSON.stringify(theme) };
@@ -129,7 +149,7 @@ async function shell(page: Page) {
         keep();
         return check(theme.id);
       },
-      picture: async (id: string) => new Uint8Array(w.__disk[id][check(id).theme!.background.file] as number[]).buffer,
+      picture: async (id: string) => !w.__disk[id] ? Uint8Array.from(atob(ours.find((b) => b.id === id)!.picture), (c) => c.charCodeAt(0)).buffer : new Uint8Array(w.__disk[id][check(id).theme!.background.file] as number[]).buffer,
       pickPicture: async () => (w.__pick ? draw(w.__pick) : null),
       putPicture: async (id: string, jpeg: Uint8Array) => {
         const name = `background-${++n}.jpg`;
@@ -137,7 +157,7 @@ async function shell(page: Page) {
         return name;
       },
     };
-  });
+  }, [bundled, COLOURS] as const);
 }
 
 type Theme = { background: Record<string, unknown> } & Record<string, unknown>;
@@ -771,3 +791,115 @@ test("a dark theme applied while omher is in its light look shows there, and Set
   await expect(page.getByTestId("term-theme-omher-light")).toHaveAttribute("aria-checked", "true");
   expect((await stored(page)).themeDark).not.toBe("file:rain");
 });
+
+test("the themes that come with omher have a group with what is behind them; a change to one makes the person's own copy", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await shell(page, BUNDLED);
+  await openApp(page);
+  await newTerminal(page);
+  await feed(page, SCREEN);
+  await settings(page);
+  const group = page.getByTestId("term-themes-bundled");
+  await expect(group.getByRole("radio")).toHaveCount(BUNDLED.length);
+  await expect(page.getByTestId("term-themes-custom")).toHaveCount(0);
+  // each row shows its own: a picture that is there, or a gradient
+  const strips = await group.locator(".tm-sw").evaluateAll((all) =>
+    Promise.all(all.map(async (e) => {
+      const css = getComputedStyle(e).backgroundImage;
+      const url = /url\("([^"]+)"\)/.exec(css)?.[1];
+      const img = new Image();
+      if (url) await ((img.src = url), img.decode());
+      return url ? `${url.slice(-60)} ${img.naturalWidth}` : css;
+    })),
+  );
+  expect(new Set(strips).size).toBe(BUNDLED.length);
+  await page.getByTestId("term-themes").scrollIntoViewIfNeeded();
+  await group.screenshot({ path: join(SHOTS, "term-bundled-rows.png"), animations: "disabled" });
+
+  await page.getByTestId("term-theme-file:moonlit-ridge").click();
+  await expect(page.getByTestId("term-preview")).toHaveCSS("background-image", /blob:/);
+  await expect(page.getByTestId("term-bg-row")).toContainText("Comes with omher");
+  expect(await disk(page)).toEqual({});
+  // dragged: many changes, one copy, and the last one holds
+  await page.getByTestId("term-bg-visible").evaluate((e) => {
+    const input = e as HTMLInputElement;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    for (const v of ["60", "50", "40"]) (set.call(input, v), input.dispatchEvent(new Event("input", { bubbles: true })));
+  });
+  await expect(page.getByTestId("term-theme-file:my-moonlit-ridge")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("term-bg-visible")).toHaveValue("40");
+  expect(Object.keys(await disk(page))).toEqual(["my-moonlit-ridge"]);
+  const ours = BUNDLED.find((b) => b.id === "moonlit-ridge")!;
+  const copy = await theme(page, "my-moonlit-ridge");
+  expect(copy).toMatchObject({ name: "My Moonlit Ridge", kind: "dark", background: { type: "image", fit: "cover", veil: 0.6 } });
+  expect(copy.colors).toEqual((ours.theme as unknown as Theme).colors);
+  expect(Buffer.from((await disk(page))["my-moonlit-ridge"][copy.background.file as string] as number[]).toString("base64")).toBe(ours.picture);
+  await expect(group.getByRole("radio")).toHaveCount(BUNDLED.length);
+
+  // a colour of one that is a gradient, and it stays a gradient
+  await page.getByTestId("term-theme-file:ember").click();
+  await page.getByTestId("term-colors-open").click();
+  await page.getByTestId("term-color-cursor-hex").fill("#00ff00");
+  await expect(page.getByTestId("term-theme-file:my-ember")).toHaveAttribute("aria-checked", "true");
+  await expect.poll(async () => ((await theme(page, "my-ember")).colors as Record<string, string>).cursor).toBe("#00ff00");
+  expect((await theme(page, "my-ember")).background).toEqual(BUNDLED.find((b) => b.id === "ember")!.theme.background);
+
+  // no copy can be made: the colours say so, and the theme stays as it is
+  await page.getByTestId("term-theme-file:deep-tide").click();
+  await page.evaluate(() => void ((window as unknown as Win).__full = true));
+  await expect(page.getByTestId("term-colors-unsaved")).toHaveCount(0);
+  await page.getByTestId("term-color-cursor-hex").fill("#00ff00");
+  await expect(page.getByTestId("term-colors-unsaved")).toHaveText("The change could not be saved to the theme’s file.");
+  await expect(page.getByTestId("term-theme-file:deep-tide")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("term-colors").screenshot({ path: join(SHOTS, "term-colors-unsaved.png"), animations: "disabled" });
+  await page.evaluate(() => void ((window as unknown as Win).__full = false));
+  await page.getByTestId("term-color-cursor-hex").fill("#00ff11");
+  await expect(page.getByTestId("term-theme-file:my-deep-tide")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("term-colors-unsaved")).toHaveCount(0);
+
+  // a removed picture does not stay in the copy
+  await page.getByTestId("term-theme-file:northern-lights").click();
+  await page.getByTestId("term-bg-remove").click();
+  await expect(page.getByTestId("term-theme-file:my-northern-lights")).toHaveAttribute("aria-checked", "true");
+  await expect.poll(async () => (await theme(page, "my-northern-lights")).background).toEqual({ type: "none" });
+  expect(await pictures(page, "my-northern-lights")).toEqual([]);
+
+  // the person's own by the same name takes its place
+  await outside(page, "deep-tide", JSON.stringify({ version: 1, id: "deep-tide", name: "Mine", kind: "dark", background: { type: "none" } }));
+  await expect(page.getByTestId("term-themes-custom").getByTestId("term-theme-file:deep-tide")).toContainText("Mine");
+  await expect(group.getByRole("radio")).toHaveCount(BUNDLED.length - 1);
+  await page.getByTestId("term-search").fill("harbour");
+  await expect(page.getByTestId("term-themes").getByRole("radio")).toHaveCount(1);
+});
+
+for (const gpu of ["on", "off"] as const)
+  test(`GPU ${gpu}: from one picture theme to another, each picture shows behind the text`, async ({ page }) => {
+    await shell(page, BUNDLED);
+    await openApp(page, { term: { gpu: "off", cursorBlink: false } });
+    await newTerminal(page);
+    await feed(page, SCREEN);
+    const pickTheme = (id: string) =>
+      page.evaluate(
+        async ([theme, g]) => {
+          const { writeTermSettings } = (await import("/src/sessions/term/settings.ts" as string)) as { writeTermSettings: (p: unknown) => void };
+          writeTermSettings({ themeDark: `file:${theme}`, gpu: g });
+        },
+        [id, gpu] as const,
+      );
+    const seen: Buffer[] = [];
+    for (const id of ["moonlit-ridge", "harbour-lights", "northern-lights", "moonlit-ridge"]) {
+      await pickTheme(id);
+      await expect.poll(async () => { const f = await inForce(page); return [f.clear, f.gpu]; }).toEqual([true, gpu === "on"]);
+      await page.waitForTimeout(700);
+      const g = await grid(page);
+      const clip = { x: g.x, y: g.y + g.h * (g.rows - 6), width: g.w * g.cols, height: g.h * 5 };
+      const png = await page.screenshot({ animations: "disabled", clip });
+      if (process.env.OMHER_SHOTS) await page.screenshot({ path: join(SHOTS, `term-switch-${gpu}-${seen.length}.png`) });
+      // the rows under the text: one flat colour is no picture
+      const at = Array.from({ length: 60 }, (_, i) => ({ x: ((i * 37) % 97) / 97 * clip.width, y: (i / 60) * clip.height }));
+      expect(new Set((await pixels(page, at, png)).map(String)).size, id).toBeGreaterThan(4);
+      seen.push(png);
+    }
+    expect(seen[1].equals(seen[0])).toBe(false);
+    expect(seen[3].equals(seen[0])).toBe(true);
+  });

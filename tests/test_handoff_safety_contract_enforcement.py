@@ -572,8 +572,8 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "`tmux list-sessions -F <format>`), no shell, stdin closed, a two-second timeout each; spawns no "
         "agent and makes no network call. Its `run_probe` also runs the fixed read-only probes of explicit "
         "`omh mobile pair` (`src/surfaces/mobile_pair.py`: `launchctl print-disabled system`, `systemctl is-active "
-        "ssh.service sshd.service ssh.socket`, `scutil --get LocalHostName`, `ifconfig`, `ip -o -4 addr show`). "
-        "Stated in docs/IMPLEMENTATION-BOUNDARIES.md (omh-mobile)."
+        "ssh.service sshd.service ssh.socket`, `scutil --get LocalHostName`, `ifconfig`, `ip -o -4 addr show`) and the one `ps` of explicit "
+        "`omh mobile unpair`. Stated in docs/IMPLEMENTATION-BOUNDARIES.md (omh-mobile)."
     ),
     "src/commands/mobile.py": (
         "explicit `omh mobile session`, which the omh-mobile phone app runs over SSH on a terminal: one "

@@ -1046,12 +1046,17 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
     for child in unread:
         state, completed, stored = rows.get(child["delegation_id"], ("unknown", None, None))
         # A finished unit may keep no entry: then its state is all it says.
-        entry = result_entries(stored).get(child.get("task_index", 0)) or {"status": state}
+        told = result_entries(stored).get(child.get("task_index", 0))
+        entry = told or {"status": state}
         if ended := exit_of(entry):
             child["exit"] = ended
-        if was_continued(child) and not has_own_stop(child) and entry.get("status") not in OPEN_DELEGATIONS:
+        if has_own_stop(child):
+            continue
+        if (told or was_continued(child)) and entry.get("status") not in OPEN_DELEGATIONS:
             seconds = _number(entry.get("duration_seconds")) or 0.0
-            child["stop"] = _call_end(entry, _number(completed) or child["resumed_at"] + seconds)
+            child["stop"] = _call_end(entry, _number(completed) or (child.get("resumed_at") or child["started_at"]) + seconds)
+        elif state in OPEN_DELEGATIONS and state != "unknown":  # "not running" was said of one that waits for its turn
+            child.pop("stop", None)
     return current
 
 

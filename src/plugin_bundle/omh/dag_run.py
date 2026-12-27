@@ -2784,6 +2784,9 @@ def _stopped_line(record: Mapping[str, Any], node: Mapping[str, Any], stopped: M
     """What a fresh attempt is told when the person stopped the one before it: nothing of that attempt was accepted
     and nothing was rolled back, so it looks before it writes and repeats no side effect."""
     handoff = node_handoff(record, omh_home, str(node["id"]), stopped)
+    aside = Path(handoff).with_name(f"{node['id']}.stopped-{stopped.get('n')}.md")  # where an older OMH moved it
+    if "report" not in stopped and not record.get("handoff_root") and aside.is_file():
+        handoff = str(aside)
     # `shlex.quote` is POSIX shell quoting; a Windows shell reads those quotes differently.
     shown, left = _fit([shlex.quote(path) for path in node["write_scope"]], LEFTOVER_PATHS_CHARS, " ")
     more = f" (+{left} more paths)" if left else ""

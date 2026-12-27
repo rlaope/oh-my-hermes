@@ -31,7 +31,7 @@ from _module_patch import patch_modules
 
 load_local_package()
 
-from _delegation_state import PARENT, homes, start, stop  # noqa: E402
+from _delegation_state import PARENT, dispatched, homes, start, stop  # noqa: E402
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_contracts import FANOUT_SPAWN_PLAN_FIELDS, FANOUT_SPAWN_PLAN_THRESHOLD  # noqa: E402
 from omh.coding.executors import EXTERNAL_CLI_PROFILES  # noqa: E402
@@ -3017,6 +3017,29 @@ class AutoResumeTests(unittest.TestCase):
                 os.utime(report, (moment - 20, moment - 20))
                 own = call(action="settle", run="feat", node="api", outcome="accepted")
         self.assertEqual((left.get("reason"), own["status"]), ("handoff_missing", "ok"), left)
+
+    def test_not_live_ends_a_helper_only_as_far_as_hermes_store_agrees(self) -> None:
+        """Mutation: take "No live subagent" for the end: of a helper that waits for its turn, or over the end that the
+        batch has stored already while its slowest helper works."""
+        moment = time.time()
+        for first, second, reason in (("error", "completed", None), ("completed", "error", "child_reported_failure"),
+                                      ("completed", None, "child_running")):
+            with self.subTest(first=first, second=second), homes() as home:
+                self.out(home, moment, probes=hermes_process(1000))
+                home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+                told = [{"task_index": 0, "status": second, "exit_reason": second, "duration_seconds": 20.0}] if second else []
+                home.execute("INSERT INTO async_delegations VALUES ('deleg-1', ?, 'running', 0, '{}', 1000, ?)",
+                             (PARENT, json.dumps({"partial": True, "results": told})))
+                with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
+                    start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 10)
+                    dispatched(home, ["sa-b"], now=moment + 10)
+                    stop(home, "child-api", first, duration_ms=19_000, now=moment + 20)
+                    ask_stop(home, "sa-b", NOT_LIVE, now=moment + 50)
+                    handoff(home, "feat", "api", "half of it")
+                    reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                    self.assertEqual(reply.get("reason"), reason, reply)
+                    if second is None:  # it can still be given up
+                        self.assertEqual(call(action="settle", run="feat", node="api", outcome="failed", reason="stuck")["status"], "ok")
 
     def test_a_late_notice_of_a_good_end_does_not_hide_a_newer_failure(self) -> None:
         """Mutation: order the ends by when Hermes told them: it tells those of a batch when its slowest is done."""

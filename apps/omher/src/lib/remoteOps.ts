@@ -43,6 +43,7 @@ const HERE: Key = "remote.notHere";
 const SCREEN: Key = "cu.offRemote";
 const VOICE: Key = "voice.offRemote";
 const BACKUP: Key = "backup.offRemote";
+const WAIT: Key = "wait.offRemote";
 const DELETE: Key = "del.offRemote";
 const ROUTES: Key = "wr.offRemote";
 
@@ -78,6 +79,13 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "clarify.save": ok("the person's answers"),
   "secure.ready": ok("no fields"),
   "secure.respond": ok("what the person typed into a secure card of that server's bot (rule 121)"),
+  "logins.list": ok("bot name and the person's yes to a browser read (rule 124)"),
+  "logins.add": ok("the login the person typed for that server's bot (rule 124)"),
+  "logins.update": ok("what the person typed over a login that server listed (rule 124)"),
+  "logins.remove": ok("id the server listed"),
+  "managers.set": ok("a password manager's name and on or off"),
+  "managers.unlock": ok("the master password the person typed for that server's manager (rule 124)"),
+  "managers.lock": ok("a password manager's name"),
   "device.declare": ok("declares or withdraws this computer via local Tauri authority (rule 92, default off)"),
   "device.respond": ok("answers a pending device.* ask from the remote backend via local Tauri authority (rule 92)"),
   "folder.open": { send: "never", key: FOLDER, why: "cwd is a folder of this computer" },
@@ -172,6 +180,9 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   // rule 71: a bot's backup model is in its own config, set on the computer it runs on
   "fallback.get": { send: "never", key: BACKUP, why: "a bot's backup model is set on the computer it runs on" },
   "fallback.set": { send: "never", key: BACKUP, why: "runs `hermes config set` on the computer the bot runs on" },
+  // rule 123: how long a bot's question waits is in its own config too
+  "clarify.limit": { send: "never", key: WAIT, why: "a bot's waiting time is set on the computer it runs on" },
+  "clarify.limit_set": { send: "never", key: WAIT, why: "runs `hermes config set` on the computer the bot runs on" },
   "models.options": ok("bot name only"),
   "bots.ready": ok("bot and provider ids"),
   "chat.set_model": ok("model, provider and level ids the server listed"),

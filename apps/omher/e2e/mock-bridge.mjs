@@ -782,6 +782,7 @@ let bots, history, models, profiles, turns, pending, idSeq, queues, avatars, fol
 let automations, automationsProof, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
+let attachDelay = 0; // mock.attachDelay {ms}: peers.attach takes ms to answer, as a computer that is slow to connect
 let threadCreateRule = null; // mock.threadCreate: {delay_ms, line}
 let threadOpenDelay = 0; // mock.threadOpen: ms a thread.open takes to answer
 let threadListRule = { delay_ms: 0, fails: 0, bot: "" }; // mock.threadList: thread.list's delay and failures still to come
@@ -957,6 +958,8 @@ let hermesMachines = [], machinesOld = false, machinesNext = null;
 // A bot's backup models (fallback.*, BOUNDARY rule 71): bot -> { chain, editable, fail } in memory; `fail` is the line
 // Hermes refuses the next set with. mock.fallback seeds or changes one.
 let fallbacks;
+// How long a bot's question waits (clarify.limit*, BOUNDARY rule 123): bot -> { seconds, old, fail }. mock.limit changes one.
+let limits;
 // Voice (voice.*, BOUNDARY rule 54): what voice.info answers, the next transcript, the next failure, and the delay.
 let voiceInfo, voiceTranscript, voiceProvider, voiceNext, voiceMs, voiceParts, voiceQueue, voiceBusy, voiceBusyMax;
 const VOICE_INFO = () => ({
@@ -1199,7 +1202,7 @@ function accountsList() {
     }),
   };
 }
-const acctUpdate = () => setTimeout(() => broadcast({ event: "accounts.update", bot: "" }), 0);
+const acctUpdate = (auto) => setTimeout(() => broadcast({ event: "accounts.update", bot: "", ...(auto ? { auto: true } : {}) }), 0);
 // A bot's Hermes credential pool (accounts.pool, BOUNDARY rule 73), shaped as the real bridge parses
 // `hermes -p <bot> auth list`: Kami and Friren reach Claude through a local CLIProxyAPI (claude-proxy), so their pool
 // is codex + openrouter (one env row, one manual in use); the default bot ("Hermes") runs on anthropic with one
@@ -1294,6 +1297,7 @@ let mockMemoryLineage = {};
 let mockNamedBoards = {};
 let mockDisplays = {};
 let cloudState = null;
+let vaults = {}; // logins.*, managers.*: bot -> {rows, others, managers, browser, off, fail: {op: code}, wait}
 let connections = null; // connections.status: bot -> source -> {why, rows, ago, hang}
 let mcpLiveState = null;
 let mockRooms = new Map();
@@ -1329,6 +1333,7 @@ function v1AdoptionReset() {
   };
   mcpLiveState = { supported: false, servers: {}, probes: {} };
   connections = null;
+  vaults = {};
   mockRooms = new Map();
   mockRoomsCanEdit = true;
   mockRoomsMade = null;
@@ -1469,6 +1474,7 @@ function reset() {
   computerMs = 200;
   computerBusy = 0;
   fallbacks = new Map();
+  limits = new Map();
   voiceInfo = VOICE_INFO();
   voiceTranscript = "check the deploy logs";
   voiceProvider = "local";
@@ -1486,6 +1492,7 @@ function reset() {
   stagedPictures = new Map();
   userPictures = new Map();
   peers = new Map(); // SSH peer id -> { label, host }
+  attachDelay = 0;
   peerBots = null; // the mock other computer's bots (null: PEER_BOTS_SEED)
 }
 reset();
@@ -1722,6 +1729,10 @@ const PROVIDER_ALIAS = { openai: "openrouter" };
 const providerId = (slug) => PROVIDER_ALIAS[String(slug).trim().toLowerCase()] ?? String(slug).trim().toLowerCase();
 // models.options: each provider with its id, as the bridge adds it for the backup picker (rule 71)
 const withIds = (providers) => providers.map((pr) => ({ ...pr, id: providerId(pr.slug) }));
+const limitOf = (b) => {
+  const { seconds = 90, old = false } = limits.get(b.name) ?? {};
+  return { seconds, old };
+};
 const fallbackOf = (b) => fallbacks.get(b.name) ?? { chain: [], editable: true, fail: "" };
 const fallbackRead = (b) => {
   const chain = structuredClone(fallbackOf(b).chain);
@@ -1924,6 +1935,40 @@ function nodeSessionOp(p) {
   return pick(`hermes:${node}`);
 }
 
+/** A bot's saved logins, as the bridge would answer: made-up values, and no password is kept. */
+const vaultOf = (bot) =>
+  (vaults[bot] ??= {
+    rows: [],
+    others: 0,
+    managers: [
+      { id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: false, word: "made-up-master", count: 12 },
+      { id: "bitwarden", name: "Bitwarden", installed: false, enabled: false, unlocked: false },
+    ],
+  });
+const vault = (p, op) => {
+  const v = vaultOf(needBotAny(p).name);
+  if (v.off) throw new OpError("bot_offline", "the bot is off");
+  if (v.fail?.[op]) throw new OpError(v.fail[op], "It failed.");
+  return v;
+};
+/** `after: {op: code}`: the change is made, then its answer is this failure. */
+const vaultLater = () => {
+  for (const op of ["logins.add", "logins.update", "logins.remove", "managers.set", "managers.unlock", "managers.lock"]) {
+    const run = OPS[op];
+    OPS[op] = async (p) => {
+      const v = vaults[p.bot];
+      if (v?.slow) await new Promise((r) => setTimeout(r, v.slow));
+      const out = await run(p);
+      if (v?.after?.[op]) throw new OpError(v.after[op], "It failed.");
+      return out;
+    };
+  }
+};
+const vaultRow = (p, row) => {
+  const u = p.address === undefined ? new URL(row.origin) : new URL(p.address.includes("://") ? p.address : `https://${p.address}`);
+  return { ...row, origin: u.origin, host: u.host, label: u.host, identifier: (p.identifier ?? row.identifier).trim() };
+};
+
 const OPS = {
   "updates.component": ({ component, mode }) => ({
     installed: component === "omh" ? "5.0.0" : "0.20.0",
@@ -1941,7 +1986,17 @@ const OPS = {
       bots: (peerBots ?? PEER_BOTS_SEED).map(({ name, display_name, model, provider, status }) => ({ name, display_name, model, provider, status })),
     };
   },
+  "mock.attachDelay": (p) => {
+    attachDelay = p.ms;
+    return {};
+  },
   "peers.attach": (p) => {
+    if (!attachDelay) return OPS["peers.attach.now"](p);
+    return new Promise((resolve, reject) => setTimeout(() => {
+      try { resolve(OPS["peers.attach.now"](p)); } catch (e) { reject(e); }
+    }, attachDelay));
+  },
+  "peers.attach.now": (p) => {
     if (typeof p.peer !== "string" || !PEER_ID.test(p.peer)) throw new OpError("bad_request", "peer must be a peer id");
     if (typeof p.label !== "string" || !p.label.trim() || p.label.length > 40) throw new OpError("bad_request", "label must be 1 to 40 characters");
     if (typeof p.host !== "string" || !PEER_HOST.test(p.host)) throw new OpError("bad_request", "host must be an ssh alias or user@host");
@@ -1961,10 +2016,16 @@ const OPS = {
     setTimeout(() => broadcast({ event: "bots.update", bot: "" }), 0);
     return { peer: p.peer, bots: remoteKeys().filter((k) => k.startsWith(`${p.peer}:`)).map((k) => publicBot(bots[k])) };
   },
+  // the bridge restarted: it knows no computer until omher attaches each one again
+  "mock.forgetPeer": (p) => {
+    dropPeer(p.peer);
+    broadcast({ event: "bots.update", bot: "" });
+    return {};
+  },
   "peers.detach": (p) => {
     if (typeof p.peer !== "string" || !PEER_ID.test(p.peer)) throw new OpError("bad_request", "peer must be a peer id");
     dropPeer(p.peer);
-    setTimeout(() => broadcast({ event: "bots.update", bot: "" }), 0);
+    setTimeout(() => broadcast({ event: "bots.update", bot: "", removed: p.peer }), 0);
     return {};
   },
   "chat.open": (p) => {
@@ -2573,6 +2634,61 @@ const OPS = {
   "apps.install": (p) => appRun(p, "install"),
   "apps.login": (p) => appRun(p, "login"),
   "apps.remove": (p) => appRun(p, "remove"),
+  "logins.list": async (p) => {
+    if (vaults[p.bot]?.slowList) await new Promise((r) => setTimeout(r, vaults[p.bot].slowList));
+    const v = vault(p, "logins.list");
+    const needs = !!v.browser && p.browser_ok !== true;
+    return {
+      bot: p.bot,
+      needs_browser: needs,
+      rows: needs ? [] : structuredClone(v.rows),
+      others: needs ? 0 : v.others,
+      managers: v.managers.map(({ word, count, ...m }) => ({ ...m, items: !needs && m.enabled && m.unlocked ? (count ?? 0) : null })),
+    };
+  },
+  "logins.add": (p) => {
+    const v = vault(p, "logins.add");
+    v.rows.push(vaultRow(p, { id: `vault_mock${v.rows.length + 1}`, revision: 0, has_otp: !!p.otp }));
+    return {};
+  },
+  "logins.update": (p) => {
+    const v = vault(p, "logins.update");
+    const at = v.rows.findIndex((r) => r.id === p.login);
+    if (at < 0) throw new OpError("not_found", "Read the list again.");
+    if (v.rows[at].revision !== p.revision || v.rows[at].origin !== p.site) throw new OpError("changed", "This login changed meanwhile.");
+    const moved = p.address !== undefined || p.identifier !== undefined;
+    if (moved && !p.password) throw new OpError("needs_password", "Type the password.");
+    v.rows[at] = { ...vaultRow(p, v.rows[at]), revision: p.revision + 1, has_otp: p.otp !== undefined ? !!p.otp : v.rows[at].has_otp && !moved };
+    return {};
+  },
+  "logins.remove": (p) => {
+    const v = vault(p, "logins.remove");
+    const n = v.rows.length;
+    v.rows = v.rows.filter((r) => r.id !== p.login);
+    return { removed: v.rows.length < n };
+  },
+  "managers.set": (p) => {
+    const m = vault(p, "managers.set").managers.find((x) => x.id === p.name);
+    if (!m?.installed) throw new OpError("not_installed", "Its command line program is not on this computer.");
+    Object.assign(m, { enabled: p.enabled, unlocked: p.enabled && m.unlocked });
+    return {};
+  },
+  "managers.unlock": async (p) => {
+    const v = vault(p, "managers.unlock");
+    const m = v.managers.find((x) => x.id === p.name);
+    const locks = m.locks;
+    if (v.wait) await new Promise((r) => setTimeout(r, v.wait));
+    if (m.locks !== locks) throw new OpError("locked", "Lock was pressed meanwhile.");
+    if (p.password !== m.word) throw new OpError("refused", "Hermes did not accept it.");
+    m.unlocked = true;
+    return {};
+  },
+  "managers.lock": (p) => {
+    const m = vault(p, "managers.lock").managers.find((x) => x.id === p.name);
+    m.unlocked = !!m.token;
+    m.locks = (m.locks ?? 0) + 1;
+    return {};
+  },
   "connections.status": (p) => {
     const b = needBotAny(p);
     const seed = connections?.[b.name]?.[p.source] ?? { why: "", rows: [] };
@@ -3003,6 +3119,11 @@ const OPS = {
   },
   "voice.tts.stop": () => ({}),
   "fallback.get": (p) => fallbackRead(fallbackBot(p)),
+  "clarify.limit": async (p) => {
+    const b = needBotAny(p);
+    await limits.get(b.name)?.run; // as the bridge: a change on its way ends first
+    return limitOf(b);
+  },
   "kanban.list": (p) => {
     kanbanCheck(p, false);
     return { tasks: p.bot === "kami" ? Object.values(kanban).map(kanbanRow) : [] };
@@ -3134,6 +3255,19 @@ const OPS = {
     memoryState.discord_emoji_synced = true;
     memoryState.recall_glyphs.discord = glyph;
     return { ok: true, bot: typeof p.bot === "string" && p.bot ? p.bot : "default", emoji_name: "omh_book", emoji_id: "123456789012345678", glyph, created };
+  },
+  "clarify.limit_set": (p) => {
+    const b = needBotAny(p);
+    if (![90, 300, 900, 0].includes(p.seconds)) throw new OpError("bad_request", "seconds is one of the waiting times omher offers");
+    const now = limits.get(b.name) ?? {};
+    if (now.old) throw new OpError("older_key", `clarify.timeout in ${b.display_name}'s config.yaml wins over this setting`);
+    const run = new Promise((res) => setTimeout(res, 300));
+    limits.set(b.name, { ...now, run });
+    return run.then(() => {
+      if (now.fail) return { outcome: "failed", line: now.fail, ...limitOf(b) };
+      limits.set(b.name, { seconds: p.seconds });
+      return { outcome: "ok", ...limitOf(b) };
+    });
   },
   "fallback.set": (p) => {
     const b = fallbackBot(p);
@@ -3619,7 +3753,7 @@ const OPS = {
   "accounts.set_active": (p) => {
     acctFind(p);
     acctActive[p.cli] = p.account;
-    acctUpdate();
+    acctUpdate(p.auto === true);
     return {};
   },
   "accounts.label": (p) => {
@@ -4062,6 +4196,11 @@ const OPS = {
     if (typeof p.busy === "number") computerBusy = p.busy;
     return {};
   },
+  // mock.limit {bot, seconds, old?, fail?}: a bot's waiting time as its config holds it, and what Hermes refuses the next set with
+  "mock.limit": (p) => {
+    limits.set(needBotAny(p).name, { seconds: p.seconds, old: p.old === true, fail: p.fail });
+    return {};
+  },
   // mock.fallback {bot, chain?, editable?, fail?}: a bot's backup models as its config holds them (an entry may carry
   // `custom: true`), whether omher may rewrite them, and the line Hermes refuses the next set with ("" clears it)
   "mock.fallback": (p) => {
@@ -4086,6 +4225,10 @@ const OPS = {
       self_machine_id: typeof p.self_machine_id === "string" ? p.self_machine_id : null,
       accounts: Array.isArray(p.accounts) ? structuredClone(p.accounts) : [],
     };
+    return {};
+  },
+  "mock.vault": (p) => {
+    vaults[p.bot] = { ...vaultOf(p.bot), ...structuredClone(p.set) };
     return {};
   },
   "mock.connections": (p) => {
@@ -4454,6 +4597,7 @@ const OPS = {
     return { request_id };
   },
 };
+vaultLater();
 
 function handleFrame(sock, text) {
   let msg;

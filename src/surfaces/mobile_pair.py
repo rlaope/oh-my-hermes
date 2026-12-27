@@ -17,6 +17,9 @@ Host facts come from local reads and fixed read-only commands only (`launchctl p
 is-active`, `scutil --get LocalHostName`, `ifconfig`, `ip -o -4 addr show`, `tailscale status --json`), run through
 `run_probe` with no shell, no stdin and a two-second timeout. Nothing here opens a connection, not even to the loopback
 SSH port, and nothing runs sudo or edits the SSH server's configuration.
+
+Removing a key does not close what it already opened, so `omh mobile unpair` then ends this account's sshd processes that
+run the phone's command (`end_phone_connections()`), found with one fixed `ps`.
 """
 
 from __future__ import annotations
@@ -30,8 +33,11 @@ import json
 import os
 import re
 import shlex
+import signal
 import struct
 import tempfile
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -689,6 +695,8 @@ def unpair(target: str | None, *, home: Path, remove_all: bool, dry_run: bool) -
         "changed": False,
         "authorized_keys": str(path),
         "removed": [],
+        "paired": None,
+        "connections": None,
         "error": None,
     }
     fingerprint: str | None = None
@@ -711,6 +719,7 @@ def unpair(target: str | None, *, home: Path, remove_all: bool, dry_run: bool) -
         {"line_number": number, "key_type": line.key_type, "fingerprint": _fingerprint_of(line)}
         for number, line in zip(plan.line_numbers, removed)
     ]
+    payload["paired"] = len(paired_lines(plan.lines))
     if plan.changes and not dry_run:
         try:
             write_atomic(path, _encode(plan.lines))
@@ -720,3 +729,97 @@ def unpair(target: str | None, *, home: Path, remove_all: bool, dry_run: bool) -
             return payload, 1
         payload["changed"] = True
     return payload, 0
+
+
+# ---------------------------------------------------------------------------
+# open connections
+
+PS_COMMAND = ["ps", "-axww", "-o", "pid=,ppid=,uid=,etime=,command="]
+_CONNECTION_END_SECONDS = 2.0
+
+
+@dataclass(frozen=True)
+class Process:
+    pid: int
+    ppid: int
+    uid: int
+    elapsed: str
+    command: str
+
+    @property
+    def is_connection(self) -> bool:
+        """The process sshd runs as the signed-in account for one connection; not its listener or privileged parent."""
+        return self.command.startswith(("sshd: ", "sshd-session: ")) and "[" not in self.command
+
+    @property
+    def is_phone_command(self) -> bool:
+        """The forced command of a paired key (or the shell that starts it), as `forced_command()` writes it."""
+        return " -m omh.cli " in self.command and self.command.endswith(f" {' '.join(SSH_COMMAND)}")
+
+
+def parse_processes(text: str) -> dict[int, Process]:
+    processes = {}
+    for line in text.splitlines():
+        fields = line.split(None, 4)
+        if len(fields) == 5 and all(field.isdigit() for field in fields[:3]):
+            pid, ppid, uid = (int(field) for field in fields[:3])
+            processes[pid] = Process(pid, ppid, uid, fields[3], fields[4].strip())
+    return processes
+
+
+def end_phone_connections(*, run: Runner, kill: Callable[[int, int], None], uid: int, own_pid: int,
+                          dry_run: bool) -> dict[str, Any]:
+    """End this account's SSH connections that run the phone's command, and name every one that stays open.
+
+    sshd does not tell which key opened a connection, so the connections of every phone end; one that is still paired
+    connects again. A connection that runs nothing at the moment looks like any other SSH connection of the account: it
+    is listed under `others`, never ended.
+    """
+    report: dict[str, Any] = {"checked": False, "ended": [], "still_open": [], "others": []}
+    result = run(PS_COMMAND)
+    if result is None or result[0] != 0:
+        return report
+    processes = parse_processes(result[1])
+    report["checked"] = True
+    connections = {pid for pid, process in processes.items() if process.uid == uid and process.is_connection}
+    phones = {process.ppid for process in processes.values() if process.is_phone_command} & connections
+    own: set[int] = set()
+    pid = own_pid
+    while pid in processes and pid not in own:
+        own.add(pid)
+        pid = processes[pid].ppid
+
+    def row(number: int, **extra: str) -> dict[str, Any]:
+        return {"pid": number, "open_for": processes[number].elapsed, **extra}
+
+    report["others"] = [row(number) for number in sorted(connections - phones - own)]
+    waiting = []
+    for number in sorted(phones):
+        if number in own:
+            report["still_open"].append(row(number, reason="runs_this_command"))
+        elif dry_run:
+            report["ended"].append(row(number))
+        else:
+            try:
+                kill(number, signal.SIGTERM)
+                waiting.append(number)
+            except ProcessLookupError:
+                report["ended"].append(row(number))
+            except OSError:
+                report["still_open"].append(row(number, reason="could_not_end"))
+    deadline = time.monotonic() + _CONNECTION_END_SECONDS
+    while waiting:
+        for number in list(waiting):
+            try:
+                kill(number, 0)
+            except ProcessLookupError:
+                waiting.remove(number)
+                report["ended"].append(row(number))
+            except OSError:
+                pass
+        if time.monotonic() >= deadline:
+            break
+        if waiting:
+            time.sleep(0.05)
+    report["still_open"] += [row(number, reason="could_not_end") for number in waiting]
+    return report
