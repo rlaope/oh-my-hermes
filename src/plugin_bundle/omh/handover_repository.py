@@ -112,7 +112,7 @@ def current(home: Path, profile: str, cwd: Path | None) -> Project | None:
             owner = projects_db.project_for_path(conn, str(root), profile=profile)
             if not owner or owner.id != project.id:
                 continue
-            code, output = kanban_lifecycle._git_read(root, ["git", "--no-optional-locks", "rev-parse", "--show-toplevel"])
+            code, output = kanban_lifecycle._git_read(root, ["git", "-c", "core.fsmonitor=false", "--no-optional-locks", "rev-parse", "--show-toplevel"])
             if code == 0 and Path(output.strip()) == root:
                 roots.append(root)
         board = project.board_slug or kanban_board_reader.current_board(home)
