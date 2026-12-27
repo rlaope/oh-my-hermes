@@ -43,25 +43,21 @@ payload = {
 }
 print("OMH_PLUGIN_LOADER_OBSERVATION=" + json.dumps(payload, sort_keys=True))
 """
-_BOARD_SCRIPT = r"""
+_ASK_SCRIPT = r"""
 import json
 import sys
-
+{}
+print("OMH_PLUGIN_LOADER_OBSERVATION=" + json.dumps({{"said": said}}, default=str, skipkeys=True))
+"""
+_BOARD = """
 from hermes_cli.config import load_config
 from hermes_cli.tools_config import _get_platform_tools
-
 config = load_config()
-print("OMH_PLUGIN_LOADER_OBSERVATION=" + json.dumps({"board": [place for place in sys.argv[1:] if "kanban" in _get_platform_tools(config, place)]}))
-"""
-_MANAGED_SCRIPT = r"""
-import json
-import sys
-
+said = [place for place in sys.argv[1:] if "kanban" in _get_platform_tools(config, place)]"""
+_MANAGED = """
 from hermes_cli.managed_scope import load_managed_config, load_managed_env
-
 managed = {**load_managed_env(), **load_managed_config(strict=True)}
-print("OMH_PLUGIN_LOADER_OBSERVATION=" + json.dumps({"managed": {key: managed[key] for key in sys.argv[1:] if key in managed}}, default=str, skipkeys=True))
-"""
+said = {key: managed[key] for key in sys.argv[1:] if key in managed}"""
 
 
 def observe_real_loader_registration(
@@ -159,22 +155,22 @@ def observe_real_loader_registration(
 
 def places_with_board(config_text: str, places: list[str], hermes_home: Path) -> list[str] | None:
     """Those of `places` (`cli`, `discord`) whose sessions get Hermes' `kanban` tools under this config, asked of Hermes; None without an answer."""
-    return (_asked(_BOARD_SCRIPT, places, config_text, hermes_home) or {}).get("board")
+    return _asked(_BOARD, places, config_text, hermes_home)
 
 
 def managed_settings(keys: Iterable[str], hermes_home: Path) -> dict[str, Any] | None:
     """What an administrator's config and `.env` hold under these top keys, as Hermes itself parses them; None where he has a folder and Hermes gives no answer."""
-    return (_asked(_MANAGED_SCRIPT, keys, "", hermes_home) or {}).get("managed") if managed_config_layer()[0] else {}
+    return _asked(_MANAGED, keys, "", hermes_home) if managed_config_layer()[0] else {}
 
 
-def _asked(script: str, words: Iterable[str], config_text: str, hermes_home: Path) -> dict[str, Any] | None:
+def _asked(question: str, words: Iterable[str], config_text: str, hermes_home: Path) -> Any:
     root = resolve_hermes_code_root(hermes_home)
     with TemporaryDirectory(prefix="omh-hermes-tools-") as tmp:
         (Path(tmp) / "config.yaml").write_text(config_text, encoding="utf-8")
         env = _probe_env(Path(tmp), root) | {key: value for key, value in os.environ.items() if key == "HERMES_MANAGED_DIR"}
         try:
-            command = _loader_command(None, root, subprocess_runner_exact_env, env, 60, script)
-            return _parse_observation(subprocess_runner_exact_env([*command, *words], 60, env))
+            command = _loader_command(None, root, subprocess_runner_exact_env, env, 60, _ASK_SCRIPT.format(question))
+            return (_parse_observation(subprocess_runner_exact_env([*command, *words], 60, env)) or {}).get("said")
         except (_RuntimeUnavailable, OSError, subprocess.TimeoutExpired):
             return None
 

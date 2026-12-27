@@ -209,7 +209,7 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
             raise CannotHandOver(f"your administrator's config sets `{path}`, and that goes before what OMH would write here")
     if card_contract.worker(home, text) == profile:
         leaves["delegation.oneshot_max_children"] = "3"
-        if not any(_given(own, "delegation", key) or _holds(managed, f"delegation.{key}") not in _NOTHING for key in ROUTE_KEYS):
+        if not any(_given(own, path) or _holds(managed, path) not in _NOTHING for path in (f"delegation.{key}" for key in ROUTE_KEYS)):
             leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who set anything of the helpers' route keeps it
     leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
     leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items() for chat in chats
@@ -319,11 +319,6 @@ def _line(lines: list[str], path: str) -> int | None:
     return chain[-1] if chain else None
 
 
-def _unset(lines: list[str], *path: str) -> bool:
-    """Whether the person left this key out for sure: OMH could write it there."""
-    return adapter._insert_block_leaf(lines, path, "x") is not None
-
-
 def _holds(config: Any, path: str) -> Any:
     """What a parsed config holds at this path. One value in place of a section stands for all of it."""
     for key in path.split("."):
@@ -340,14 +335,15 @@ def _chosen(own: list[str], managed: dict[str, Any], home: Path, key: str, chat:
                 home / ".env", home / ".op.env", resolve_hermes_code_root(home) / ".env")):
             return True
         places += [f"display.tool_progress_overrides.{chat}", _PROGRESS]
-    return any(not _unset(own, *path.split(".")) or _holds(managed, path) not in _NOTHING for path in places)
+    # A key OMH could write is one the person left out for sure.
+    return any(adapter._insert_block_leaf(own, tuple(path.split(".")), "x") is None or _holds(managed, path) not in _NOTHING for path in places)
 
 
-def _given(lines: list[str], section: str, key: str) -> bool:
+def _given(lines: list[str], path: str) -> bool:
     """Whether this key holds something, or may; what Hermes itself writes for "not set" is nothing."""
-    at = _line(lines, f"{section}.{key}")
+    at = _line(lines, path)
     if at is None:
-        return not _unset(lines, section, key)
+        return adapter._insert_block_leaf(lines, tuple(path.split(".")), "x") is None
     below = next((line for line in lines[at + 1 :] if adapter._yaml_code(line).strip()), "")
     depth, own = (len(line) - len(line.lstrip()) for line in (below, lines[at]))
     return _value(lines[at]) not in ("", "null", "~", "{}") or depth > own or (depth == own and below.lstrip().startswith("- "))
