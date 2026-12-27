@@ -154,6 +154,7 @@ pnpm tauri android build --debug --target aarch64 --apk   # app/build/outputs/ap
 A debug build is for working on the app, not for handing out: anyone with the unlocked phone and USB debugging can
 copy the SSH key out of it (`adb shell run-as`), and that key can chat with the paired computer's bots until
 `omh mobile unpair`. Turn USB debugging off when you are done.
+Its name on the phone is "omh TEST".
 
 A release build cannot be read that way, and phones install it only when it is signed. The key belongs to the owner
 and is never in this repository. `src-tauri/gen/android/keystore.properties` (ignored by git) says where it is:

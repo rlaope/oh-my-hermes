@@ -1,0 +1,4 @@
+<resources>
+    <!-- a debug build says so under its icon: it is for testing, and its SSH key can be copied over USB -->
+    <string name="app_name">"omh TEST"</string>
+</resources>
