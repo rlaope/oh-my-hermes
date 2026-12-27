@@ -356,6 +356,11 @@ class OneReceiptTests(unittest.TestCase):
                 )
                 self.assertEqual((status, stdout), (2, ""))
                 self.assertIn("invalid", stderr)
+        record.write_text(_RELEASED_OBSERVATION, encoding="utf-8")
+        for body in (_RELEASED_SIGNATURE.replace("/v1", "/v2"), _RELEASED_SIGNATURE.replace("{", '{"more": 1, ')):
+            with self.subTest(signature=body[-40:]), self.assertRaises(ReceiptVerificationError):
+                record.with_name("observation.signature.json").write_text(body, encoding="utf-8")
+                load_hermes_child_receipt(self.omh_home, "run-1")
 
 
 class ObservationKeyCreationTests(unittest.TestCase):

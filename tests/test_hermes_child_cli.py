@@ -9,11 +9,18 @@ import sys
 from tempfile import TemporaryDirectory
 import textwrap
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from _cli_harness import run_cli
 from _platform_support import requires_posix
+from omh.coding.paired_run_dispatch_model import PairedRunDispatchCell
+from omh.coding.paired_run_execution_model import PairedRunRunnerFailure
+from omh.coding.paired_run_hermes_adapter import run_hermes_paired_cell
+from omh.coding.paired_run_local_models import PairedRunLocalRunnerConfig
+from omh.quality.paired_run_model import ArmRole
+from omh.system.paths import resolve_paths
 
 
 _FAKE_HERMES = r"""
@@ -188,6 +195,23 @@ class HermesChildCliTests(unittest.TestCase):
         status, stdout, stderr = run_cli([*dispatch, str(self.hermes)], stdin_text="work")
         self.assertEqual(status, 0, stderr)
         self.assertEqual(json.loads(stdout)["status"], "completed")
+
+    def test_a_paired_cell_refused_by_its_preflight_leaves_its_id_free(self) -> None:
+        cell = PairedRunDispatchCell("task-a", ArmRole.BASELINE, "a" * 64, "rev-1", "hermes", "p", "m", "cell-1", 1, None)
+        arm = SimpleNamespace(exposed_skills=())
+        decision = SimpleNamespace(
+            tasks=(SimpleNamespace(task_id="task-a", acceptance_criteria_ref="criteria-a"),), baseline=arm, variant=arm
+        )
+
+        def run(hermes: Path):
+            config = PairedRunLocalRunnerConfig(resolve_paths(self.omh_home, self.root / ".hermes"), self.root, "p", str(hermes))
+            return run_hermes_paired_cell("decision-1", cell, "work", self.root, decision, config)
+
+        with self.assertRaisesRegex(PairedRunRunnerFailure, "paired-run Hermes child failed"):
+            run(self.root / "missing")
+        self.assertEqual(run(self.hermes).receipt.status, "completed")
+        with self.assertRaisesRegex(PairedRunRunnerFailure, "already exists: cell-1"):
+            run(self.hermes)
 
     def test_prepare_is_default_safe_action_and_writes_no_prompt(self) -> None:
         secret = "SECRET_PREPARE_PROMPT_91"
@@ -469,6 +493,11 @@ class HermesChildCliTests(unittest.TestCase):
         self.assertEqual(status, 0, stderr)
         kill.assert_called_once_with(43210, signal.SIGTERM)
         self.assertEqual(json.loads(stdout)["status"], "prepared")
+        with patch("omh.commands.hermes_child._process_identity", side_effect=ProcessLookupError):
+            status, _, stderr = self.act("cancel")
+        self.assertEqual(status, 2)
+        self.assertIn("no longer active", stderr)
+        self.assertTrue(active_path.exists(), "only the dispatch that holds the id removes this record")
 
     def test_stale_or_forged_process_identity_never_signals_unrelated_pid(self) -> None:
         run_cli(self.base("prepare"), stdin_text="cancel target")

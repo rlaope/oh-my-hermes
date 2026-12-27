@@ -62,19 +62,12 @@ def run_hermes_paired_cell(
         exposure_digest(arm.exposed_skills),
         cell.execution_revision,
     )
-    try:
-        run_dir = hermes_child_run_dir(
-            config.paths.omh_home,
-            cell.workspace_id,
-            create_root=True,
-        )
-        reserve_hermes_child_run(run_dir)
-    except (OSError, ReceiptVerificationError) as exc:
-        raise PairedRunRunnerFailure("paired-run child reservation failed") from exc
     terminal: HermesChildObservation | None = None
 
     def observe(item: HermesChildObservation) -> None:
         nonlocal terminal
+        if item.status == "prepared":  # the preflight passed: a refused start leaves the cell's id free
+            reserve_hermes_child_run(run_dir)
         observation = _child_observation(
             config,
             cell,
@@ -90,6 +83,7 @@ def run_hermes_paired_cell(
             terminal = item
 
     try:
+        run_dir = hermes_child_run_dir(config.paths.omh_home, cell.workspace_id, create_root=True)
         result = dispatch_hermes_child(
             HermesChildRequest(
                 prompt=prompt,
@@ -109,6 +103,8 @@ def run_hermes_paired_cell(
             confirmed=True,
             observe=observe,
         )
+    except ReceiptVerificationError as exc:
+        raise PairedRunRunnerFailure(str(exc)) from exc
     except (
         DispatchConfirmationError,
         DispatchRecursionError,
