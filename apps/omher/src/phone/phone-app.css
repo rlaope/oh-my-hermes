@@ -128,6 +128,27 @@
 .window.phone .thread {
   overflow-x: hidden;
 }
+/* copy and read aloud hang 22px under their answer: room for them, or the next bubble covers them and the last pair
+   lies on the message box's coloured line */
+.window.phone .msg.a .b:has(> .msg-copy) {
+  margin-bottom: 14px;
+}
+/* a thread: the bot's whole face over its answer, as in the main chat */
+.window.phone.narrow .msg.a.face > span.msg-face {
+  width: 28px;
+  height: 28px;
+}
+/* and one line at the top: the bot's name stays, the thread's title ends in "…" */
+.window.phone.narrow .main .th-head {
+  flex-wrap: nowrap;
+}
+.window.phone.narrow .main .th-head .who-btn {
+  flex: none;
+  max-width: 45%;
+}
+.window.phone.narrow .main .th-head-title {
+  flex: 1 1 0;
+}
 
 /* ---- a tab: title, list, tabs ---- */
 .ph-top {

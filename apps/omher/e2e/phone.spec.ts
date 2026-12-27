@@ -1063,3 +1063,51 @@ test("the bridge does not know the open bot's computer for a moment: the chat an
   await mock("peers.detach", { peer: "mac" });
   await page.context().close();
 });
+
+for (const width of [390, 320])
+  test(`a chat and its thread keep the bot's name, its face and the last buttons clear, ${width}px`, async ({ browser }) => {
+    const title = "Easy walk on Saturday with the dog, about two hours, along the lake or through the forest";
+    await mock("thread.create", { bot: "kami", title });
+    const { thread } = (await mock("thread.list", { bot: "kami" })).threads.find((r: { title: string }) => r.title === title);
+    const page = await open(browser, { width, theme: "dark" });
+    // longer than the screen, so its end lies on the message box
+    const says = async (bot: string, where: string) => {
+      const text = `The end of the ${where}.`;
+      await mock("mock.emit", { held: true, events: [{ event: "turn.start", bot },
+        ...[1, 2, 3, 4].map((n) => ({ event: "message", bot, id: `${where}${width}${n}`, role: "assistant", ts: Date.now() / 1000, text: n < 4 ? "A line of the answer.\n\n".repeat(6) : text })),
+        { event: "turn.end", bot, outcome: "done" }] });
+      await expect(page.getByText(text)).toBeInViewport();
+      await expect(page.getByTestId("copy-answer").last()).toBeInViewport();
+      await shot(page, `clear-${where}-${width}`);
+      return page.evaluate(() => {
+        const box = (e: Element) => e.getBoundingClientRect();
+        const lowest = (sel: string, from: ParentNode) => Math.max(...[...from.querySelectorAll(sel)].map((e) => box(e).bottom));
+        const row = [...document.querySelectorAll(".msg.a.face")].find((e) => e.querySelector(".msg-face:not(.blank)"))!;
+        const head = document.querySelector(".head")!;
+        const name = head.querySelector(".who-btn > .head-title")!;
+        const last = [...document.querySelectorAll(".msg.a.face")].at(-1)!;
+        return {
+          nameCut: name.scrollWidth - name.clientWidth,
+          pastScreen: Math.max(...[...head.querySelectorAll("*")].map((e) => box(e).right)) - innerWidth,
+          underFace: box(row.querySelector(".msg-col")!).top - lowest(".msg-face, .msg-face *", row), // the picture, not only its box
+          // an answer's buttons to the next answer
+          underEach: Math.min(...[...document.querySelectorAll(".msg.a.face")].slice(-4, -1).map((e, i, all) => box((all[i + 1] ?? last).querySelector(".b")!).top - lowest(".copy-btn svg", e))),
+          underButtons: box(document.querySelector(".composer")!).top - lowest(".copy-btn svg", last),
+        };
+      });
+    };
+    await page.getByTestId("phone-bot-kami").tap();
+    const chat = await says("kami", "chat");
+    await page.getByTestId("phone-threads").tap();
+    await page.getByTestId(`phone-thread-${thread}`).tap();
+    await expect(page.getByTestId("thread-title")).toHaveText(title);
+    const inThread = await says(`fold:kami:${thread}`, "thread");
+    for (const at of [chat, inThread]) {
+      expect(at.nameCut).toBeLessThanOrEqual(0);
+      expect(at.pastScreen).toBeLessThanOrEqual(0);
+      expect(at.underFace).toBeGreaterThanOrEqual(2);
+      expect(at.underEach).toBeGreaterThanOrEqual(4);
+      expect(at.underButtons).toBeGreaterThanOrEqual(14); // the coloured line over the box is up to 10px high
+    }
+    await page.context().close();
+  });
