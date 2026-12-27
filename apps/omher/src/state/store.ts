@@ -3062,7 +3062,8 @@ function reduceAction(state: AppState, a: Action): AppState {
         ...state,
         selectedBot: a.bot,
         unread: shown ? { ...state.unread, [a.bot]: 0 } : state.unread,
-        ui: { ...state.ui, view, thread: null, kanbanBoard },
+        // a view kept for the same bot keeps the thread open in it (one opened while the app was still starting)
+        ui: { ...state.ui, view, thread: a.keepView && a.bot === state.selectedBot ? state.ui.thread : null, kanbanBoard },
       };
     }
     case "her.session":
@@ -6383,18 +6384,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
         const threadJob = first && !threadsListed.has(first) && !threadsInFlight.has(first) ? loadThreads(first) : undefined;
-        const loading = first ? selectBot(first, false, true, threadJob) : Promise.resolve();
+        // the person already went somewhere while the bots were not known (Settings, a page, a bot, a session link):
+        // the last bot and its panel come back behind that view, which stays
+        const moved = state.ui.view !== (opts.startAtHome ? "home" : "chat") || (!!first && first === state.selectedBot);
+        const loading = first ? selectBot(first, moved, true, threadJob) : Promise.resolve();
         // Restore a cached selection now. Its first listing opens it if it is still selected.
-        const thread = !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
+        const thread = !moved && !state.ui.kanbanBoard && back?.bot && back.bot === first && back.view === "chat" ? back.thread : null;
         const has = () => !!thread && !!first && (state.threads[first] ?? []).some((r) => r.thread === thread);
         const cachedSelection = has();
         if (thread && first && cachedSelection) dispatch({ type: "ui.thread", bot: first, thread });
         if (back?.bot && back.bot === first) {
           const { panelOpen, panelTab, runsFull, runId } = back;
           // a TERMINALS session comes back open (sessions/entry.ts)
-          const session = SESSIONS_ENTRY ? back.session : null;
+          const session = SESSIONS_ENTRY && !moved ? back.session : null;
           dispatch({ type: "ui.restore", ui: { panelOpen, panelTab, runsFull, runId, session } });
-        } else if (back?.session && SESSIONS_ENTRY) dispatch({ type: "ui.session", id: back.session });
+        } else if (back?.session && SESSIONS_ENTRY && !moved) dispatch({ type: "ui.session", id: back.session });
         if (!cachedSelection && thread && first) pendingThreadRestore = { bot: first, thread, nav: navigation };
         // Saved store state (bots, roster, selected bot, cached threads, panel, session, pending held queues,
         // and any pending uncached thread) is back now: let resume saving and startup consumers proceed without
