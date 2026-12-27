@@ -8,7 +8,7 @@ puts it on every card, ``off`` on none. Comments wake nobody and send no message
 
 ``independent`` is said only when the records show it plainly. A conversation
 (a run of the card, or a session delegated from one, however deep) is a clean
-review when it was asked to review, completed, delegated nothing, called only
+review when it was asked to review, completed within its steps, delegated nothing, called only
 tools in ``_READS``, got something back from one in ``_LOOKS``, and has a model with a known maker on
 record for every segment. Every other conversation counts as writing. The card
 is independent when the maker of a clean review wrote nothing on it and the
@@ -33,7 +33,7 @@ from typing import Any, Final
 from . import card_contract, kanban_lifecycle, runtime_paths
 from .dag_run import handoff_path
 from .delegation_backend_mode import OMH_BACKEND, read_backend_mode
-from .delegation_ledger import read_ledger
+from .delegation_ledger import out_of_steps, read_ledger, with_background_exits
 from .hermes_delegation import _conversation_session_ids
 from .kanban_board_reader import _worker_state_db, hermes_root
 from .sqlite_readonly import connect_readonly
@@ -138,6 +138,9 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
                                          for segment in conversations[0][0]}
                 if "stop" in child:
                     stops.add((name, child["stop"]["status"]))
+            # Its stop can be on another segment's record. One that ran out of steps read only a part, whatever its status says.
+            readers = [{"stop": {}, **child} for child in children.values() if child["review"]]
+            stops |= {(child["child_session_id"], "out of steps") for child in with_background_exits(state_db.parent, readers) if out_of_steps(child)}
             stops |= {(stop["child_session_id"], stop["status"]) for stop in ledger["unjoined_stops"]}
             if children.keys() - seen:  # a child whose session is gone
                 judged.append(({_UNKNOWN}, False, False, ""))
@@ -220,9 +223,10 @@ def review_line(runs: Iterable[Any], review_runs: set[int | None], hermes_home: 
                 writers.append(models)
     wrote = set().union(*writers) or {_UNKNOWN}
     makers = set(map(maker, wrote))
-    independent = "" not in makers and any(not makers & set(map(maker, models)) for models, same in reviews if same)
-    reviewed = f"reviewed by {', '.join(sorted(set().union(*(models for models, _ in reviews))))}" if reviews else "no clean review"
-    if reviews and not any(same for _, same in reviews):
+    final = [(models, same) for models, same in reviews if same]  # who read what the card closed with; else everybody, and the line says so
+    independent = "" not in makers and any(not makers & set(map(maker, models)) for models, _ in final)
+    reviewed = f"reviewed by {', '.join(sorted(set().union(*(models for models, _ in final or reviews))))}" if reviews else "no clean review"
+    if reviews and not final:
         reviewed += ", OMH cannot tell whether the code changed since" if None in (same for _, same in reviews) else ", the code changed after that"
     return f"Written by {', '.join(sorted(wrote))} · {reviewed} · {'independent' if independent else 'not independent'}"
 

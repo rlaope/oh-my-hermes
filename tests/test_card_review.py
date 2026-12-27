@@ -28,7 +28,8 @@ from _module_patch import patch_modules  # noqa: E402
 from test_kanban_lifecycle_e2e import _commit_file, _init_repo  # noqa: E402
 
 from omh.plugin_bundle.omh import kanban_lifecycle  # noqa: E402
-from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_stop  # noqa: E402
+from omh.plugin_bundle.omh import delegation_ledger  # noqa: E402
+from omh.plugin_bundle.omh.delegation_ledger import observe_delegate_call, observe_subagent_stop  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import append_delegation_route_provenance  # noqa: E402
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks, session_hooks  # noqa: E402
 
@@ -193,6 +194,27 @@ class ReviewLineTest(_Card):
         self.child("failed", GPT, goal=REVIEW, status="failed")
         self.assertEqual(self.line(), f"Written by {OPUS}, {GPT} · no clean review · not independent")
 
+    def test_a_review_that_ran_out_of_steps_is_none(self) -> None:
+        """Hermes calls it completed; only its result says so, of a call that was waited for or in the background's store.
+        Mutation: count it, and nobody reads the change."""
+        self.home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+        for background in (False, True):
+            for reason in ("completed", "max_iterations"):
+                name = f"review-{background}-{reason}"
+                with self.subTest(background=background, reason=reason):
+                    self.child(name, GPT, goal=REVIEW)
+                    result = {"results": [{"task_index": 0, "status": "completed", "exit_reason": reason,
+                                           "truncated": reason != "completed", "subagent_id": f"sa-{name}"}]}
+                    if background:
+                        self.home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, dispatched_at, result_json) "
+                                          "VALUES (?, ?, 'completed', 0, ?)", (name, PARENT, json.dumps(result)))
+                        result = {"status": "dispatched", "delegation_id": name, "subagent_ids": [f"sa-{name}"]}
+                    observe_delegate_call({"tool_name": "delegate_task", "session_id": PARENT, "turn_id": "turn-3", "tool_call_id": name,
+                                           "args": {"tasks": [{"goal": REVIEW}]}, "result": json.dumps(result), **self.home.hooks()}, now=time.time() + 1)
+                    self.assertEqual(self.line().split(" · ")[2], "independent" if reason == "completed" else "not independent")
+                    self.home.execute("DELETE FROM sessions WHERE id = ?", (name,))
+                    delegation_ledger.ledger_path(self.home.omh, PARENT).unlink()
+
     def test_a_dag_check_that_edited_counts_as_writing_whatever_its_role(self) -> None:
         dag_tests.slots_table(self.home)
         nodes = [dag_tests.node("review", category="review-deep", role="review", scope=("b.py",)),
@@ -339,7 +361,7 @@ class ReviewLineTest(_Card):
         _commit_file(repo, "app.py", "VALUE = 3\n", "a repair nobody read")
         self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {GPT}, the code changed after that · not independent")
         self.reads("second", GEMINI)
-        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {GEMINI}, {GPT} · independent")
+        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {GEMINI} · independent")
 
     def reads(self, name: str, model: str) -> None:
         """A reader started in the card's worker, as Hermes' own hooks report it."""

@@ -124,7 +124,7 @@ import unicodedata
 
 from . import dag_core, dag_workspace
 from .awareness_delivery import LOCK_MECHANISM_NONE, _awareness_delivery_lock, _with_windows_retry
-from .delegation_ledger import exit_of, ledger_key
+from .delegation_ledger import exit_of, ledger_key, out_of_steps
 from .hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS, MIXTURE_CATEGORY_ALIASES
 from .iso_datetime import strict_fromisoformat
 from .omh_identities import IDENTITY_REFERENCE_RE, resolve_identity
@@ -3422,8 +3422,7 @@ def settle(
             f"Hermes reported node {node_id}'s child {stop.get('status')}; settle it failed or blocked, not accepted.",
         )
     ended = child_exit(child)
-    if outcome == "accepted" and ended is not None and (ended.get("truncated") is True
-                                                        or ended.get("exit_reason") == "max_iterations"):
+    if outcome == "accepted" and ended is not None and out_of_steps(child):
         # Hermes keeps status "completed" for a child that ran out of iterations with a summary in hand; only
         # `exit_reason`/`truncated` say the budget ended it, not the work (#3309).
         raise DagRefusal(
