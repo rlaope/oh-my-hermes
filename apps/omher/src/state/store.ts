@@ -114,6 +114,7 @@ import type {
   PrThreadsResult,
   PrViewResult,
   SecureAskFields,
+  SecureKind,
   SystemTelemetry,
   TermQueueItem,
 } from "../lib/protocol";
@@ -423,10 +424,13 @@ export type SecureItem = {
   ask: SecureAskFields;
   /** When Hermes stops waiting (ms since epoch); absent when the bridge does not know. */
   until?: number;
+  /** Only a phone hears of it this way: that a bot waits and for which kind. It is answered on the computer. */
+  waiting?: true;
   sending?: boolean;
   outcome?: "taken" | "declined" | "unconfirmed";
   expired?: AskExpiry;
 };
+export type SecureWay = "cloudflare" | "unknown" | "insecure";
 export type VaultOp = Extract<Op, `logins.${string}` | `managers.${string}`>;
 /** Longer than the slowest answer the bridge waits for, so its own word for a failure is the one shown. */
 const VAULT_WAIT_MS = 180_000;
@@ -951,6 +955,8 @@ export interface AppState {
   bots: Bot[];
   /** The bot list has come back from the bridge at least once (`bots.list`); until then an empty `bots` says nothing. */
   botsRead: boolean;
+  /** Why this phone page may send no login or code (rule 121), in the bridge's words; null when it may, or when that is not known (an older bridge, a lost link). */
+  secureWay: SecureWay | null;
   selectedBot: string | null;
   /** The removed computer whose bot's chat was open: Home (a phone's list) says why it closed. null = none. */
   computerGone: string | null;
@@ -1295,6 +1301,7 @@ export function initialState(): AppState {
     lastError: null,
     bots: [],
     botsRead: false,
+    secureWay: null,
     selectedBot: null,
     computerGone: null,
     uninvited: false,
@@ -2046,6 +2053,7 @@ export type Action =
   | { type: "hello"; hello: HelloResult }
   | { type: "error"; message: string | null }
   | { type: "bots"; bots: Bot[] }
+  | { type: "secure.way"; way: SecureWay | null }
   | { type: "select"; bot: string; keepView?: boolean; restoring?: boolean }
   | { type: "ui.kanbanBoard"; show: boolean }
   | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number; thread?: boolean }
@@ -2744,13 +2752,15 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // the note now lives in its own row: it is not the answer still being written
         return c.turn?.askNote ? patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined, askNote: undefined })) : base;
       });
+    case "secure.waiting":
     case "secure.request": {
-      const { event: _e, bot: _b, session: _s, request_id, left_s, ...ask } = ev;
+      const { event, bot: _b, session: _s, request_id, left_s, ...ask } = ev;
       return touchChat(state, bot, (c) => {
         const old = c.items.find((i): i is SecureItem => i.kind === "secure" && i.request_id === request_id);
         const item: SecureItem = {
           kind: "secure", id: `secure-${request_id}`, ts: old?.ts ?? now / 1000, request_id, ask,
           ...(left_s === undefined ? {} : { until: now + left_s * 1000 }),
+          ...(event === "secure.waiting" ? { waiting: true as const } : {}),
         };
         // the bridge raises it again only while Hermes still waits (a reload, a reconnect): a closed card reopens
         const items = old ? c.items.map((i) => (i === old ? item : i)) : [...c.items, item];
@@ -2971,7 +2981,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
 /** Bridge events that reset the stall clock here. Text and thinking chunks do it in their own update. */
 const LIVE_EVENTS = new Set<string>([
   "turn.start", "status", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill",
-  "progress", "message", "approval.request", "clarify.request", "clarify.saved", "secure.request", "prompt.expired", "plan", "command.output", "steer.leftover",
+  "progress", "message", "approval.request", "clarify.request", "clarify.saved", "secure.request", "secure.waiting", "prompt.expired", "plan", "command.output", "steer.leftover",
 ]);
 
 /** The chat on screen has seen its last end and unread count: no done mark or unread badge on its row. */
@@ -3069,6 +3079,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, hello: a.hello };
     case "error":
       return { ...state, lastError: a.message };
+    case "secure.way":
+      return state.secureWay === a.way ? state : { ...state, secureWay: a.way };
     case "bots":
       return { ...state, bots: a.bots, botsRead: true };
     case "ui.kanbanBoard":
@@ -4202,7 +4214,12 @@ export function approvalTool(it: Pick<ApprovalItem, "command" | "plan">): string
 export const keptJobs = (it: ApprovalItem): ApprovalJob[] => (it.jobs ?? []).filter((j) => !it.off?.includes(j.index));
 
 /** What a secure card asks for, in omher's own words. */
-export function secureTitle(a: SecureAskFields): string {
+const ANY_TITLE: Record<Exclude<SecureKind, "sudo">, Key> = {
+  "vault.save_login": "secure.loginAny", "vault.code": "secure.codeAny", "vault.unlock_prompt": "secure.unlockAny", secret: "secure.secretAny",
+};
+/** `waiting`: only the kind is known, so the title names no site, manager or key. */
+export function secureTitle(a: SecureAskFields, waiting?: boolean): string {
+  if (waiting && a.kind !== "sudo") return tr(ANY_TITLE[a.kind]);
   switch (a.kind) {
     case "vault.save_login": return tr("secure.login", { site: a.host ?? "" });
     case "vault.code": return tr("secure.code", { site: a.host ?? "" });
@@ -4214,7 +4231,7 @@ export function secureTitle(a: SecureAskFields): string {
 
 /** One plain line for an ask: the requested tool, command or first question. */
 export function askText(it: Ask["item"]): string {
-  if (it.kind === "secure") return secureTitle(it.ask);
+  if (it.kind === "secure") return secureTitle(it.ask, it.waiting);
   if (it.kind === "approval") {
     if (it.jobs) return tr("ask.scheduleJobs", { n: it.jobs.length, names: jobNames(it.jobs) });
     const tool = approvalTool(it);
@@ -6213,8 +6230,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         });
         if (status === "open") {
           // rule 121: before any chat is opened, so a prompt Hermes still waits on finds a page that can take it. A
-          // bridge that does not know it goes on declining those prompts. A phone takes none yet (rule 113).
-          if (globalThis.isSecureContext && !phonePage()) void bridge.request("secure.ready", {}).catch(() => {});
+          // bridge that does not know it goes on declining those prompts. A phone's may refuse: the way it came in can
+          // be read by others.
+          if (globalThis.isSecureContext)
+            void bridge.request("secure.ready", {}).then(
+              () => dispatch({ type: "secure.way", way: null }),
+              (e: { code?: unknown } | null) =>
+                dispatch({ type: "secure.way", way: e?.code === "way_cloudflare" ? "cloudflare" : e?.code === "way_unknown" ? "unknown" : null }),
+            );
+          else dispatch({ type: "secure.way", way: "insecure" });
           if (opened) void resync().then(() => opts.onSettled?.());
           opened = true;
         }
@@ -6709,7 +6733,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async respondSecure(requestId, answer, bot) {
       const b = botArg(bot);
       const it = b ? state.chats[b]?.items.find((i): i is SecureItem => i.kind === "secure" && i.request_id === requestId) : undefined;
-      if (!b || !it || it.sending || !askOpen([], it)) return null;
+      if (!b || !it || it.sending || it.waiting || !askOpen([], it)) return null;
       dispatch({ type: "secure.sending", bot: b, request_id: requestId, on: true });
       try {
         // immediate: a socket that is down refuses now instead of keeping the value until it is back

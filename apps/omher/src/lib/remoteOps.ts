@@ -79,6 +79,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "clarify.save": ok("the person's answers"),
   "secure.ready": ok("no fields"),
   "secure.respond": ok("what the person typed into a secure card of that server's bot (rule 121)"),
+  "secure.hold": { send: "never", key: "remote.notHere", why: "the web server's push watcher sends it, no page does (rule 121)" },
   "logins.list": ok("bot name and the person's yes to a browser read (rule 124)"),
   "logins.add": ok("the login the person typed for that server's bot (rule 124)"),
   "logins.update": ok("what the person typed over a login that server listed (rule 124)"),

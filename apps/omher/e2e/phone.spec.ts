@@ -30,8 +30,8 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
   return reply.result;
 }
 
-type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string; slow?: string[]; refuse?: Record<string, object>; init?: () => void };
-async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<string>; urls: string[]; late: Awaited<ReturnType<typeof slow>> }> {
+type Look = { width?: number; height?: number; lang?: string; theme?: string; storage?: Record<string, string>; path?: string; slow?: string[]; refuse?: Record<string, object>; init?: () => void; route?: (page: Page) => Promise<void> };
+async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<string>; sent: Record<string, unknown>[]; urls: string[]; late: Awaited<ReturnType<typeof slow>> }> {
   const context = await browser.newContext({
     baseURL: ORIGIN,
     viewport: { width: o.width ?? 390, height: o.height ?? 844 },
@@ -45,15 +45,18 @@ async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<s
       }).map(([name, value]) => ({ name, value })) }],
     },
   });
-  const page = (await context.newPage()) as Page & { ops: Set<string>; urls: string[]; late: Awaited<ReturnType<typeof slow>> };
+  const page = (await context.newPage()) as Page & { ops: Set<string>; sent: Record<string, unknown>[]; urls: string[]; late: Awaited<ReturnType<typeof slow>> };
   if (o.slow) page.late = await slow(page, o.slow, o.refuse);
   page.ops = new Set();
+  page.sent = [];
   page.urls = [];
   page.on("request", (r) => page.urls.push(r.url()));
   page.on("websocket", (ws) => ws.on("framesent", (f) => {
     try {
-      const op = JSON.parse(String(f.payload)).op;
-      if (ws.url().includes(`:${MOCK}`) && op) page.ops.add(op);
+      const frame = JSON.parse(String(f.payload));
+      if (!ws.url().includes(`:${MOCK}`) || !frame.op) return;
+      page.ops.add(frame.op);
+      page.sent.push(frame);
     } catch { /* not a request */ }
   }));
   await page.addInitScript(({ url, allowed }) => {
@@ -73,6 +76,7 @@ async function open(browser: Browser, o: Look = {}): Promise<Page & { ops: Set<s
     };
   }, { url: `ws://127.0.0.1:${MOCK}/?token=e2e`, allowed: COMMANDS });
   if (o.init) await page.addInitScript(o.init);
+  await o.route?.(page);
   await page.goto(o.path ?? "/");
   await expect(page.getByTestId("phone-bot-kami").or(page.getByTestId("header"))).toBeVisible();
   return page;
@@ -194,15 +198,167 @@ test("send words and a picture, answer from Needs you, and use only ops on the a
   await page.context().close();
 });
 
-test("a computer's password has no field on a phone, and the page never says it can take a value", async ({ browser }) => {
+test("a login opens in a sheet, by a tap only: closing answers nothing, Not now declines, and it is sent once", async ({ browser }) => {
   const page = await open(browser);
   await page.getByTestId("phone-bot-kami").tap();
   await expect(page.getByTestId("composer")).toBeVisible();
-  // the bridge sends a phone no such event (rule 113); a page that got one anyway still takes nothing
-  await mock("mock.ask", { bot: "kami", kind: "secure", card: { kind: "sudo" } });
-  await expect(page.getByTestId("secure-elsewhere")).toHaveText("Enter this on your computer. A phone cannot take it, and with only a phone connected the bot is told no at once.");
-  await expect(page.getByTestId("card-secure").locator("input, button")).toHaveCount(0);
-  expect([...page.ops].filter((op) => op.startsWith("secure."))).toEqual([]);
+  await page.getByTestId("composer").tap();
+  await mock("mock.ask", { bot: "kami", kind: "secure", card: { origin: "https://xn--pypal-4ve.example", host: "xn--pypal-4ve.example", reads_as: "pаypal.example" } });
+  const row = page.getByTestId("secure-ask"), sheet = page.getByTestId("phone-ask-sheet"), entry = page.getByTestId("secure-open");
+  await expect(row).toContainText("xn--pypal-4ve.example");
+  await expect(row.locator("input")).toHaveCount(0);
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByTestId("composer")).toBeFocused(); // nothing took the keyboard
+  await entry.tap();
+  await expect(sheet.getByTestId("secure-site")).toContainText("https://xn--pypal-4ve.example");
+  await expect(sheet.getByTestId("secure-reads")).toContainText("pаypal.example");
+  await expect(sheet.getByRole("heading")).toHaveText("Kami");
+  await expect(sheet.getByTestId("secure-left")).toBeVisible();
+  await expect(sheet.locator("input:focus")).toHaveCount(0);
+  for (const b of await sheet.locator("button:visible, input:visible").all()) {
+    const box = (await b.boundingBox())!;
+    expect(box.height, await b.evaluate((e) => e.outerHTML.slice(0, 90))).toBeGreaterThanOrEqual((await b.getAttribute("data-testid")) === "secure-eye" ? 38 : 44); // Show sits inside its field
+  }
+  const x = async (l: Locator) => (await l.boundingBox())!.x;
+  expect(await x(sheet.getByTestId("secure-enter"))).toBe(await x(sheet.locator("input").first()));
+  // three ways to close it: none answers
+  for (const close of [() => page.getByTestId("phone-ask-close").tap(), () => page.goBack(), () => page.touchscreen.tap(20, 20)]) {
+    await close();
+    await expect(sheet).toHaveCount(0);
+    await expect(row).toBeVisible();
+    await entry.tap();
+    await expect(sheet).toBeVisible();
+  }
+  expect([...page.ops]).not.toContain("secure.respond");
+  await sheet.locator("input").first().fill("kim@example.test");
+  await sheet.locator("input").nth(1).fill("not-a-real-one");
+  await sheet.getByTestId("secure-enter").tap();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByTestId("phone-notice")).toHaveText("Answered");
+  expect(page.sent.filter((f) => f.op === "secure.respond").map(({ id: _, ...f }) => f)).toEqual([
+    { op: "secure.respond", bot: "kami", request_id: expect.any(String), kind: "vault.save_login", identifier: "kim@example.test", password: "not-a-real-one" },
+  ]);
+  expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).not.toMatch(/not-a-real-one|kim@example/);
+  // from the list of what waits, and declined
+  await mock("mock.ask", { bot: "kami", kind: "secure", card: { kind: "vault.code" } });
+  await page.getByTestId("phone-back").tap();
+  await page.getByTestId("phone-tab-needs").tap();
+  await page.getByTestId("phone-need").getByTestId("secure-open").tap();
+  await sheet.getByTestId("secure-decline").tap();
+  await expect(page.getByTestId("phone-notice")).toContainText("You did not enter it");
+  expect(page.sent.filter((f) => f.op === "secure.respond").at(-1)).toMatchObject({ kind: "vault.code", decline: true });
+  await page.context().close();
+});
+
+test("an open sheet goes with a line when the login is answered elsewhere or runs out", async ({ browser }) => {
+  const page = await open(browser);
+  await page.getByTestId("phone-bot-kami").tap();
+  await expect(page.getByTestId("composer")).toBeVisible();
+  const { request_id } = await mock("mock.ask", { bot: "kami", kind: "secure" });
+  await page.getByTestId("secure-open").tap();
+  await expect(page.getByTestId("phone-ask-sheet")).toBeVisible();
+  await mock("secure.respond", { bot: "kami", request_id, kind: "vault.save_login", decline: true });
+  await expect(page.getByTestId("phone-ask-sheet")).toHaveCount(0);
+  await expect(page.getByTestId("phone-notice")).toContainText("Answered elsewhere");
+  await mock("mock.ask", { bot: "kami", kind: "secure", timeout_ms: 2500 });
+  await page.getByTestId("secure-open").tap();
+  await expect(page.getByTestId("phone-ask-sheet")).toBeVisible();
+  await expect(page.getByTestId("phone-notice")).toContainText("Time ran out");
+  await expect(page.getByTestId("phone-ask-sheet")).toHaveCount(0);
+  await page.context().close();
+});
+
+test("a notice tapped over an open sheet closes it: nothing typed goes to the first bot's request", async ({ browser }) => {
+  const page = await open(browser);
+  await expect(page.getByTestId("phone-bot-friren")).toBeVisible();
+  await page.getByTestId("phone-bot-kami").tap();
+  await expect(page.getByTestId("composer")).toBeVisible();
+  await mock("mock.ask", { bot: "kami", kind: "secure" });
+  const tap = (data: object) => page.evaluate((d) => {
+    navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "omher:notification-click", ...d } }));
+  }, data);
+  const sheet = page.getByTestId("phone-ask-sheet");
+  for (const data of [{ bot: "friren" }, { session: "an-old-terminal-notice" }]) {
+    if (!(await page.getByTestId("secure-open").isVisible())) {
+      await page.getByTestId("phone-back").tap();
+      await page.getByTestId("phone-bot-kami").tap();
+    }
+    await page.getByTestId("secure-open").tap();
+    await sheet.locator("input").first().tap();
+    await page.keyboard.type("kim");
+    await tap(data);
+    await expect(sheet).toHaveCount(0);
+    await page.keyboard.type("private");
+    if ("bot" in data) await expect(page.getByTestId("header")).toContainText("Friren");
+  }
+  await page.getByTestId("phone-bot-kami").tap();
+  await page.getByTestId("secure-open").tap();
+  for (const field of await sheet.locator("input").all()) await expect(field).toHaveValue("");
+  expect(page.sent.filter((f) => f.op === "secure.respond")).toEqual([]);
+  await page.context().close();
+});
+
+test("an open sheet stays through a lost link and takes the code when the bridge raises it again", async ({ browser }) => {
+  let drop = () => {};
+  const page = await open(browser, { route: (p) => p.routeWebSocket(new RegExp(`:${MOCK}/`), (ws) => {
+    const server = ws.connectToServer();
+    drop = () => { void ws.close({ code: 1011 }); void server.close(); };
+  }) });
+  await page.getByTestId("phone-bot-kami").tap();
+  await expect(page.getByTestId("composer")).toBeVisible();
+  await mock("mock.ask", { bot: "kami", kind: "secure", card: { kind: "vault.code" } });
+  await page.getByTestId("secure-open").tap();
+  const sheet = page.getByTestId("phone-ask-sheet");
+  await sheet.locator("input").fill("12");
+  drop();
+  await expect(sheet.getByTestId("secure-err")).toContainText("What you typed was cleared", { timeout: 20_000 });
+  await expect(sheet.locator("input")).toHaveValue("");
+  await expect(sheet.locator("input")).toBeEditable();
+  await sheet.locator("input").fill("123456");
+  await sheet.getByTestId("secure-enter").tap();
+  await expect(page.getByTestId("phone-notice")).toHaveText("Answered");
+  expect(page.sent.filter((f) => f.op === "secure.respond").map((f) => f.value)).toEqual(["123456"]);
+  await page.context().close();
+});
+
+for (const [way, says] of [
+  ["cloudflare", "Answer on your computer, or open omher over Tailscale. This page came through Cloudflare, which could read what you type."],
+  ["unknown", "Answer on your computer, or open omher over Tailscale. On this connection someone else could read what you type."],
+  ["other", "Answer on your computer. This phone cannot take it right now."], // refused for a reason this page does not know
+] as const)
+  test(`a phone the bridge takes no login from says why (${way})`, async ({ browser }) => {
+    await mock("mock.secure_way", { way });
+    const page = await open(browser);
+    await page.getByTestId("phone-bot-kami").tap();
+    await expect(page.getByTestId("composer")).toBeVisible();
+    await mock("mock.ask", { bot: "kami", kind: "secure" });
+    const card = page.getByTestId("card-secure");
+    await expect(card).toContainText("Log in to a site");
+    await expect(card.getByTestId("secure-left")).toBeVisible();
+    await expect(card.getByTestId("secure-elsewhere")).toHaveText(says);
+    await expect(card.locator("input, button")).toHaveCount(0);
+    expect([...page.ops]).not.toContain("secure.respond");
+    await page.context().close();
+  });
+
+test("a password of the computer has no field on a phone, only a line that a bot waits for it", async ({ browser }) => {
+  const page = await open(browser);
+  await page.getByTestId("phone-bot-kami").tap();
+  await expect(page.getByTestId("composer")).toBeVisible();
+  for (const [card, title] of [
+    [{ kind: "sudo", waiting: true }, "Enter the sudo password"],
+    [{ kind: "vault.unlock_prompt", waiting: true }, "Unlock a password manager"],
+    [{ kind: "secret", waiting: true }, "Enter a key"],
+    [{ kind: "sudo" }, "Enter the sudo password"], // the bridge sends a phone no such event: a page that got one still takes nothing
+  ] as const) {
+    await mock("mock.ask", { bot: "kami", kind: "secure", card });
+    const last = page.getByTestId("card-secure").last();
+    await expect(last).toContainText(title);
+    await expect(last.getByTestId("secure-elsewhere")).toHaveText("Enter this on your computer. A phone cannot take it, and with only a phone connected the bot is told no at once.");
+    await expect(page.getByTestId("card-secure").locator("input, button")).toHaveCount(0);
+    await mock("mock.endTurn", { bot: "kami" });
+  }
+  expect([...page.ops]).not.toContain("secure.respond");
   await page.context().close();
 });
 
