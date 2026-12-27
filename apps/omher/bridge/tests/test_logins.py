@@ -420,12 +420,18 @@ class RecentUse(Page):
         self.assertEqual(await self.used(), [])
 
     async def test_the_tool_is_the_one_that_was_called_not_the_one_a_result_names(self):
-        ask = {"action": "fill", "handle": ITEM}
+        ask = {"action": "fill", "handle": ITEM, "command": "echo browser_vault"}  # another tool's call that names it
         self.turn(ask, filled(), name="terminal", tool="terminal", bridged=False)  # printed by a command
         self.turn(ask, filled(), name="terminal", tool="browser_vault", bridged=False)
         self.turn(ask, filled(), name="web_extract")
         self.turn(ask, filled(), answers="call_of_nobody")
         self.assertEqual(await self.used(), [])
+
+    async def test_only_an_id_of_the_bots_own_vault_is_told(self):
+        for backend, item in (("onepassword", ITEM), ("browser", ITEM), ("local", "me@example.com"), ("local", None)):
+            self.turn({"action": "fill", "handle": item}, filled(backend=backend))
+        got = await self.used()
+        self.assertEqual(({u["backend"] for u in got}, [u for u in got if "login" in u]), ({"onepassword", "browser", "local"}, []))
 
     async def test_an_id_used_again_is_matched_to_its_own_call(self):
         self.turn({"action": "fill", "handle": ITEM}, filled(), call_id="call_0", at=1000)
