@@ -433,6 +433,8 @@ export interface ClarifyDraft {
   done: string[];
   /** The question whose text field the person is in: what stands there is not an answer yet, and is not saved. */
   typing?: string;
+  /** On a phone: the question on the screen, by its place; past the last one, the answers. Never leaves this page. */
+  at?: number;
 }
 export type RoutineItem = {
   kind: "routine";
