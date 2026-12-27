@@ -42,7 +42,6 @@ import sqlite3
 import tempfile
 import time
 from collections.abc import Mapping
-from contextlib import suppress
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -1158,28 +1157,74 @@ _PROVIDER_SOURCE_RANK: dict[str, int] = {
 }
 
 
-def excluded_among(providers: Iterable[str], omh_home: str | Path | None) -> set[str]:
-    """Which of these the person excluded, under whatever name. The one answer: every choice OMH makes asks here.
+def _account(name: str, config: Mapping[str, Any], aliases: Mapping[str, str]) -> set[Any]:
+    """What Hermes runs this name on, by its own resolvers in its own order (`resolve_runtime_provider`), without a login, a call
+    or an install: config entry or registry id, addresses, keys. Empty where it cannot be told. A key is only compared, here in memory."""
+    # Hermes host modules, not bundle siblings.
+    from agent.custom_entry_pool import bare_custom_owner
+    from hermes_cli import auth, runtime_provider as runtime, runtime_provider_backends as backends, runtime_provider_custom as custom
+    from hermes_cli.config import get_env_value_prefer_dotenv as env
+    from hermes_cli.route_identity import normalize_route_base_url
 
-    A provider is its own name and what Hermes runs that name on: the person's endpoint, by its place in the config, else what
-    an alias stands for. `custom` alone is no provider: every local server answers to it."""
-    excluded = (load_provider_entitlements(omh_home)[0] or {}).get("excluded_providers")
-    if not excluded:
+    name, model = name.strip().lower(), config["model"] if isinstance(config.get("model"), dict) else {}
+    if name in ("", "auto", "moa"):  # whatever is there, or several at once
         return set()
-    config, aliases, endpoint = {}, {}, lambda name, config: None
-    with suppress(ImportError, OSError, RuntimeError, ValueError):  # outside Hermes
-        # Hermes host modules, not bundle siblings. The table, not `resolve_provider`: that refuses a name whose plugin a real run installs first.
-        from hermes_cli.auth import _plugin_aliases
-        from hermes_cli.config import load_config
-        from hermes_cli.runtime_provider_custom import named_custom_provider_config_path
-        config, aliases, endpoint = load_config(), _plugin_aliases(), named_custom_provider_config_path
+    provider = "vertex" if name in runtime._VERTEX_NAMES else aliases.get(name, name)
+    found = None if provider in ("vertex", "azure-foundry") else custom._select_named_custom_provider(name, config=config, resolve_credentials=False)
+    if runtime._maybe_apply_codex_app_server_runtime(provider="custom" if found else provider, api_mode="", model_cfg=model, requested_provider=name):
+        return {"openai-codex"} if {name, provider} & {"openai", "openai-codex"} else set()  # Codex's own login, or an entry of its own config
+    entry, marks, urls, keys = {}, set(), [], []
+    if found:
+        entry, marks, urls = found[0], {found[1]}, [found[0]["base_url"]]
+    elif (direct := custom.expand_direct_api_alias(name, None))[0] == "custom" or provider == "custom":
+        of_model = str(model.get("base_url") or "")
+        trusted = runtime._config_base_url_trustworthy_for_bare_custom(of_model, str(model.get("provider") or ""))
+        urls = [direct[1] or env("CUSTOM_BASE_URL") or (of_model if trusted else "")]
+        if name in custom._LLAMACPP_ALIASES or not urls[0]:  # a server Hermes manages, or no address: Hermes would take OpenRouter's
+            return set()
+        entry = (bare_custom_owner(urls[0], config) or ("", {}))[1]
+        keys = [model.get("api_key"), model.get("api"), env(str(model.get("key_env") or model.get("api_key_env") or ""))]
+    elif provider == "openrouter":
+        urls = [backends._openrouter_endpoint(provider, model, None)[0]]
+        marks, keys = {provider}, [backends._openrouter_env_key(urls[0])]
+    elif row := auth._registry_lookup(provider):
+        marks, urls = {row.id}, [runtime._config_base_url_for_provider(model, provider)]
+        if row.auth_type == "api_key":  # a login is known by its provider alone
+            urls += [row.inference_base_url, env(row.base_url_env_var or "")]
+            keys = [env(variable) for variable in row.api_key_env_vars]
+    keys += [entry.get("api_key"), entry.get("key_cmd"), env(str(entry.get("key_env") or ""))]
+    urls = [str(url).strip() for url in urls if url]
+    keys += [key for url in urls for key in runtime._host_gated_env_key_candidates(url, ollama=True)]
+    return marks | {("at", normalize_route_base_url(url)) for url in urls} | {
+        ("key", key.strip()) for key in keys if auth.has_usable_secret(key) and key != "no-key-required"}
+
+
+def excluded_among(providers: Iterable[str], omh_home: str | Path | None) -> set[str]:
+    """Which of these run on an account the person excluded, or on one OMH cannot tell. The one answer: every choice OMH makes asks here.
+
+    Two names are one account when they share a config entry, a registry id, an address or a key. Outside Hermes, where nothing
+    runs, only the names are compared."""
+    excluded = (load_provider_entitlements(omh_home)[0] or {}).get("excluded_providers")
+    asked = set(providers) if excluded else set()
+    if not asked:
+        return asked
 
     def names(provider: str) -> set[Any]:
-        runs = endpoint(provider, config) or aliases.get(provider.strip().casefold(), "")
-        return {provider.strip().casefold().removeprefix("custom:"), *({runs} - {"", "custom"})}
+        return {provider.strip().casefold().removeprefix("custom:")}
 
     out = set().union(*map(names, excluded))
-    return {provider for provider in providers if not names(provider).isdisjoint(out)}
+    try:
+        import hermes_cli  # noqa: F401
+    except ImportError:
+        return {provider for provider in asked if names(provider) & out}
+    try:
+        from hermes_cli import auth, runtime_provider
+        config, aliases = runtime_provider.load_config(), auth._plugin_aliases()
+        out |= set().union(*(_account(provider, config, aliases) for provider in excluded))
+        accounts = {provider: _account(provider, config, aliases) for provider in asked}
+    except Exception:  # noqa: BLE001 - a Hermes that cannot be asked tells no account
+        return asked
+    return {provider for provider, account in accounts.items() if not account or (account | names(provider)) & out}
 
 
 def is_excluded(provider: str, omh_home: str | Path | None) -> bool:
@@ -1223,7 +1268,7 @@ def effective_provider_entitlements(
     recorded_providers: dict[str, str] = dict(recorded["providers"]) if recorded is not None else {}
     detected = detect_linked_providers(hermes_home)
     relays, blocks = route_only_provider_ids(hermes_home), local_route_provider_ids(hermes_home)
-    excluded = excluded_among([*(row["id"] for row in detected), *relays, *blocks], omh_home)
+    excluded = excluded_among([*(row["id"] for row in detected), *relays, *blocks, *recorded_providers], omh_home)
     rows: dict[str, dict[str, str]] = {
         row["id"]: {"id": row["id"], "kind": row["kind"], "source": row["source"], "evidence": row["evidence"]}
         for row in detected
@@ -1232,7 +1277,9 @@ def effective_provider_entitlements(
     excluded_kinds = {row["id"]: row["kind"] for row in detected if row["id"] in excluded}
     clis: list[str] = []
     if recorded is not None:
-        for provider_id, kind in recorded["providers"].items():
+        for provider_id, kind in recorded_providers.items():
+            if provider_id in excluded:
+                continue
             rows[provider_id] = {
                 "id": provider_id,
                 "kind": kind,

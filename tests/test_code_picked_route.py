@@ -33,9 +33,87 @@ from test_local_session_status import _Host  # noqa: E402
 
 from omh.plugin_bundle.omh import card_review, dag_run, delegation_ledger, delegation_provider, register  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import read_ledger  # noqa: E402
-from omh.plugin_bundle.omh.hermes_delegation import MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, PROVIDER_ENTITLEMENTS_SCHEMA_VERSION  # noqa: E402
+from omh.plugin_bundle.omh.hermes_delegation import MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, is_excluded  # noqa: E402
 
 GPT, LUNA = "gpt-6.2-sol", "gpt-6-luna"
+
+# (config, environment, excluded, names that count as excluded, names that do not). `probes/account_names.py` asks the real Hermes the same.
+_AT, _KEYS = "https://one.example", {"OPENAI_API_KEY": "openai-key-1", "GEMINI_API_KEY": "gemini-key-1", "DASHSCOPE_API_KEY": "dash-key-1"}
+_OWN = {"providers": {"google": {"base_url": "https://relay.example/v1"}, "lab": {"name": "The Lab", "base_url": f"{_AT}:8001/v1"},
+                      "paid": {"api": f"{_AT}:8002/v1", "key_env": "PAID"}, "paid-claude": {"base_url": "https://two.example/anthropic", "key_env": "PAID_TOO"},
+                      "direct": {"base_url": "https://API.openai.com/v1/", "api_key": "another-key"}},
+        "custom_providers": [{"name": "Old One", "base_url": f"{_AT}:8003/v1"}]}
+_BARE = {**_OWN, "providers": {**_OWN["providers"], "custom": {"models": {"gpt-6.2-sol": {}}}}}
+ACCOUNTS = (
+    ({}, _KEYS, "openai", ("openai", "openai-api"), ("anthropic", "openai-codex", "openrouter")),
+    ({}, _KEYS, "openai-api", ("openai", "custom:openai"), ("anthropic", "openai-codex")),
+    ({}, {}, "claude", ("anthropic", "claude-code"), ("chatgpt", "openai-api")),
+    ({}, {}, "openai-codex", ("chatgpt",), ("openai", "openai-api")),
+    ({"model": {"openai_runtime": "codex_app_server"}}, _KEYS, "openai-codex", ("chatgpt", "openai"), ("openai-api", "anthropic")),
+    ({}, _KEYS, "alibaba", ("alibaba-coding-plan",), ("anthropic",)),  # both take one key
+    ({}, {}, "minimax", ("minimax",), ("minimax-oauth",)),  # one address, a key and a login
+    ({}, {}, "anthropic", ("", "auto", "moa", "custom", "ollama", "llamacpp", "nobody", "custom:nobody"), ("openrouter",)),  # nobody can tell
+    ({}, {}, "ollama", ("ollama", "vllm", "custom"), ("openrouter", "ollama-cloud")),
+    (_OWN, _KEYS, "openai", ("openai-api", "direct", "custom:direct"), ("lab", "paid", "google")),
+    (_OWN, _KEYS, "google", ("google", "custom:google"), ("lab", "openai-api")),
+    (_OWN, {}, "lab", ("the-lab", "custom:lab", "Lab"), ("paid", "custom:paid", "old-one")),
+    (_OWN, {}, "old-one", ("custom:old-one", "Old One"), ("lab", "paid")),
+    (_OWN, {"PAID": "paid-key-1", "PAID_TOO": "paid-key-1"}, "paid", ("paid-claude",), ("lab", "direct")),
+    (_OWN, {"PAID": "paid-key-1", "PAID_TOO": "paid-key-2"}, "paid", ("paid",), ("paid-claude",)),
+    ({**_BARE, "model": {"provider": "custom", "base_url": f"{_AT}:8002/v1/"}}, {}, "paid", ("custom", "ollama"), ("lab",)),
+    ({**_BARE, "model": {"provider": "custom", "base_url": f"{_AT}:8001/v1"}}, {}, "paid", ("paid",), ("custom", "lab")),
+    ({**_BARE, "model": {"provider": "lab", "base_url": f"{_AT}:8001/v1"}}, {}, "paid", ("custom",), ("lab",)),  # an address Hermes does not take
+    (_BARE, {"CUSTOM_BASE_URL": f"{_AT}:8002/v1"}, "paid", ("custom", "openrouter"), ("lab",)),
+    ({**_OWN, "model": {"provider": "anthropic", "base_url": f"{_AT}:8002/v1"}}, {}, "paid", ("anthropic",), ("openai-api",)),
+)
+
+
+def _hermes(config: dict, environ: dict | None = None) -> dict:
+    """Hermes' resolvers as far as `_account` asks them, for a suite that runs without Hermes."""
+    values = (environ or {}).get
+    aliases = {"google": "gemini", "claude": "anthropic", "claude-code": "anthropic", "chatgpt": "openai-codex", "ollama": "custom", "vllm": "custom", "llamacpp": "custom"}
+    rows = {name: NS(id=name, auth_type=kind, inference_base_url=url, api_key_env_vars=keys, base_url_env_var="") for name, kind, url, keys in (
+        ("openai-api", "api_key", "https://api.openai.com/v1", ("OPENAI_API_KEY",)), ("anthropic", "api_key", "https://api.anthropic.com", ()),
+        ("openai-codex", "oauth_external", "https://chatgpt.com/backend-api/codex", ()), ("gemini", "api_key", "https://gemini.example", ("GEMINI_API_KEY",)),
+        ("alibaba", "api_key", "https://dash.example/v1", ("DASHSCOPE_API_KEY",)), ("alibaba-coding-plan", "api_key", "https://dash.example/plan", ("DASHSCOPE_API_KEY",)),
+        ("minimax", "api_key", "https://api.minimax.io", ()), ("minimax-oauth", "oauth_minimax", "https://api.minimax.io", ()),
+        ("ollama-cloud", "api_key", "https://ollama.com/v1", ()))}
+    entries = [(("providers", key), {"name": entry.get("name", key), "key": key, "base_url": entry.get("base_url") or entry.get("api"), **{
+        field: entry[field] for field in ("api_key", "key_env") if field in entry}}) for key, entry in (config.get("providers") or {}).items() if entry.get("base_url") or entry.get("api")]
+    entries += [(("custom_providers", at), {**entry, "key": ""}) for at, entry in enumerate(config.get("custom_providers") or ())]
+
+    def slug(name: str, key: str = "") -> str:
+        return f"custom:{(key or name).lower().replace(' ', '-')}"
+
+    def plain(url: str) -> str:
+        scheme, _, rest = url.rstrip("/").partition("://")
+        host, slash, path = rest.partition("/")
+        return f"{scheme}://{host.lower()}{slash}{path}"
+
+    def select(name: str, **_: object) -> tuple | None:
+        wanted = name.lower().replace(" ", "-").removeprefix("custom:")
+        return next(((entry, path) for path, entry in entries if wanted in (slug(entry["name"])[7:], entry["key"])), None)
+
+    def codex(provider: str, api_mode: str, model_cfg: dict, requested_provider: str) -> str:
+        own = {provider, requested_provider} & {"openai", "openai-codex"} or provider == "custom" and select(requested_provider)
+        return "codex_app_server" if own and model_cfg.get("openai_runtime") == "codex_app_server" else api_mode
+
+    return {
+        "agent": NS(), "agent.custom_entry_pool": NS(bare_custom_owner=lambda url, _: next(
+            ((entry["name"], entry) for _, entry in entries if plain(entry["base_url"]) == plain(url)), None)),
+        "hermes_cli": NS(__name__="hermes_cli"), "hermes_cli.auth": NS(_plugin_aliases=lambda: aliases, _registry_lookup=rows.get, has_usable_secret=lambda key: len(key or "") > 3),
+        "hermes_cli.config": NS(get_env_value_prefer_dotenv=values, get_compatible_custom_providers=lambda: [{**entry, "provider_key": entry["key"]} for _, entry in entries]),
+        "hermes_cli.providers": NS(custom_provider_slug=slug), "hermes_cli.route_identity": NS(normalize_route_base_url=plain),
+        "hermes_cli.runtime_provider": NS(
+            load_config=lambda: config, _VERTEX_NAMES=("vertex",), _maybe_apply_codex_app_server_runtime=codex,
+            _config_base_url_trustworthy_for_bare_custom=lambda url, provider: bool(url) and aliases.get(provider, provider) == "custom",
+            _config_base_url_for_provider=lambda model, provider: model.get("base_url", "") if model.get("provider") == provider else "",
+            _host_gated_env_key_candidates=lambda url, ollama: [values("OPENAI_API_KEY") if "//api.openai.com" in url.lower() else ""]),
+        "hermes_cli.runtime_provider_backends": NS(_openrouter_endpoint=lambda *_: (values("CUSTOM_BASE_URL") or "https://openrouter.ai/api/v1",),
+                                                   _openrouter_env_key=lambda url: values("OPENROUTER_API_KEY")),
+        "hermes_cli.runtime_provider_custom": NS(
+            _select_named_custom_provider=select, _LLAMACPP_ALIASES=("llamacpp",),
+            expand_direct_api_alias=lambda name, _: ("custom", "https://api.openai.com/v1") if name == "openai" and not select(name) else (name, None))}
 CONFIG = """\
 model:
   provider: house
@@ -339,26 +417,21 @@ class ReviewerTest(_Routes):
             self.routes(chosen[1])
 
     def test_an_excluded_provider_is_excluded_under_every_name_hermes_runs_it_by(self) -> None:
-        """The stand-in answers as Hermes does: an endpoint of the person's own first, then the alias."""
-        own = {"google": ("providers", "google"), "lab": ("providers", "lab"), "custom:lab": ("providers", "lab"),
-               "the-lab": ("providers", "lab"), "paid": ("providers", "paid"), "custom:paid": ("providers", "paid")}
-
-        aliases = {"google": "gemini", "ollama": "custom", "vllm": "custom"}
-        def hermes(entries: dict) -> dict:
-            return {"hermes_cli": NS(), "hermes_cli.auth": NS(_plugin_aliases=lambda: aliases), "hermes_cli.config": NS(load_config=lambda: entries),
-                    "hermes_cli.runtime_provider_custom": NS(named_custom_provider_config_path=lambda name, config: config.get(name))}
-
-        for entries, excluded, provider, expected in (
-                ({}, "gemini", "google", True), ({}, "google", "gemini", True), ({}, "Gemini", "google", True), ({}, "gemini", "openrouter", False),
-                (own, "gemini", "google", False), (own, "google", "gemini", False), (own, "lab", "the-lab", True), (own, "lab", "paid", False),
-                (own, "paid", "custom:paid", True), ({}, "ollama", "vllm", False), ({}, "ollama", "custom", False), ({}, "gemini", "", False), ({}, "gemini", "auto", False)):
-            with self.subTest(excluded=excluded, provider=provider, own=bool(entries)), patch_modules(hermes(entries)):
+        """Mutations: compare names; compare addresses without keys; let a name Hermes cannot place pass."""
+        for config, environ, excluded, out, free in ACCOUNTS:
+            with self.subTest(excluded=excluded, model=config.get("model"), own="providers" in config), patch_modules(_hermes(config, environ)):
                 self.exclude(excluded)
-                self.assertEqual(delegation_provider.is_excluded(provider, self.home.omh), expected)
+                self.assertEqual({name for name in out + free if is_excluded(name, self.home.omh)}, set(out))
+        with patch_modules({"hermes_cli": NS()}):
+            self.exclude("gemini")
+            self.assertTrue(is_excluded("house", self.home.omh), "a Hermes without these resolvers tells nothing")
+            Path(self.home.omh, "routing", "providers.json").unlink()
+            self.assertFalse(is_excluded("house", self.home.omh), "nobody excluded anything")
+        house = {"providers": {"house": {"base_url": "http://127.0.0.1:1/v1"}}}
         config = Path(self.home.hermes, "config.yaml")
         config.write_text(f"model:\n  provider: google\n  default: {GEMINI}\nproviders:\n  google:\n    models:\n      - {GEMINI}\n", encoding="utf-8")
         Path(self.home.omh, "routing", "model-providers.json").unlink()
-        with patch_modules(hermes({})):
+        with patch_modules(_hermes(house)):
             self.exclude("other")
             self.assertEqual(self.routes({"goal": cards.REVIEW})[0].get("provider"), "google", "what is left without the exclusion")
             self.exclude("gemini")
@@ -368,13 +441,33 @@ class ReviewerTest(_Routes):
             with self.assertRaisesRegex(delegation_provider.DelegationRouteError, "you excluded google"):
                 self.routes({"goal": cards.REVIEW})
 
+    def test_no_review_or_node_is_picked_on_an_excluded_account(self) -> None:
+        """The two routes of the ninth reading: the same OpenAI account under its other name, and a bare `custom` at an excluded address."""
+        self.define(dag_tests.node("a", category="unspecified-high", scope=("a.py",)))
+        tasks = {"goal": cards.REVIEW}, {"goal": "Node a [dag:feat/a]"}
+        house = {"house": {"base_url": "http://127.0.0.1:1/v1", "models": {OPUS: {}}}}
+        paid = {**house, "paid": {"base_url": f"{_AT}:8002/v1"}, "custom": {"models": {GPT: {}}}}
+        for config, named, excluded in (({"providers": {**house, "openai-api": {"models": {GPT: {}}}}}, "openai-api", "openai"),
+                                        ({"model": {"provider": "custom", "base_url": f"{_AT}:8002/v1"}, "providers": paid}, "custom", "paid")):
+            lines = [f"{section}:\n" + "".join(f"  {key}: {json.dumps(value)}\n" if section == "model" else f"  {key}:\n" + "".join(
+                f"    {field}: {json.dumps(held)}\n" for field, held in value.items()) for key, value in config[section].items()) for section in config]
+            Path(self.home.hermes, "config.yaml").write_text("".join(lines), encoding="utf-8")
+            Path(self.home.omh, "routing", "model-providers.json").write_text(json.dumps({"schema_version": "model_provider_routes/v1", "models": {
+                OPUS: {"provider": "house", "model": OPUS}, GPT: {"provider": named, "model": GPT}}}), encoding="utf-8")
+            with self.subTest(excluded=excluded), patch_modules(_hermes(config, _KEYS)):
+                self.exclude("nobody-here")
+                self.assertEqual(self.routes(tasks[0])[0].get("provider"), named, "what is picked without the exclusion")
+                self.exclude(excluded)
+                for found in self.routes(*tasks):
+                    self.assertNotIn(named, [found.get("provider"), *(item["provider"] for item in found.get("fallback_providers", ()))])
+
     def test_hermes_own_table_is_the_one_that_is_asked(self) -> None:
         try:
             import hermes_cli.auth  # noqa: F401
         except ImportError:
             self.skipTest("Hermes is not here")
         self.exclude("gemini", "anthropic")
-        self.assertEqual([delegation_provider.is_excluded(name, self.home.omh) for name in ("google", "claude", "chatgpt")], [True, True, False])
+        self.assertEqual([is_excluded(name, self.home.omh) for name in ("google", "claude", "chatgpt")], [True, True, False])
 
     def test_a_caller_hermes_only_calls_custom_is_known_by_its_whole_endpoint(self) -> None:
         """Hermes says which entries it has, whatever key names their address; the stand-in here answers as it does."""
@@ -382,16 +475,14 @@ class ReviewerTest(_Routes):
         config = Path(self.home.hermes, "config.yaml")
         config.write_text(config.read_text(encoding="utf-8").replace("providers:\n", (
             "providers:\n  lab:\n    base_url: https://one.example:8001/v1\n  paid:\n    api: https://one.example:8002/v1\n"), 1), encoding="utf-8")
-        entries = [{"name": name, "provider_key": key, "base_url": f"https://one.example:{port}"} for name, key, port in (
-            ("The Lab", "lab", "8001/v1"), ("Paid", "paid", "8002/v1"), ("Old One", "", "8003/v1"), ("a", "a", "8004/v1"), ("b", "b", "8004/v1"))]
-        hermes = {"hermes_cli": NS(), "hermes_cli.config": NS(get_compatible_custom_providers=lambda: entries),
-                  "hermes_cli.providers": NS(custom_provider_slug=lambda name, key="": f"custom:{(key or name).lower().replace(' ', '-')}"),
-                  "hermes_cli.route_identity": NS(normalize_route_base_url=lambda url: url.rstrip("/"))}
+        ports = {"lab": "8001/v1", "paid": "8002/v1", "a": "8004/v1", "b": "8004/v1"}
+        hermes = _hermes({"providers": {key: {"base_url": f"{_AT}:{port}"} for key, port in ports.items()},
+                          "custom_providers": [{"name": "Old One", "base_url": f"{_AT}:8003/v1"}]})
         unknown, nobody = "cannot read which provider", dict.fromkeys(hermes)
         for host, provider, end, excluded, said in (
                 (hermes, "custom", "8002/v1/", "paid", "you excluded custom:paid"), (hermes, "custom", "8001/v1", "paid", ""),
                 (hermes, "custom", "8001/v2", "paid", unknown), (hermes, "custom", "8003/v1", "old-one", "you excluded custom:old-one"),
-                (hermes, "custom", "8004/v1", "custom:b", "you excluded custom:b"), (hermes, "", "", "paid", unknown),
+                (hermes, "custom", "8004/v1", "custom:b", "you excluded custom:a, custom:b"), (hermes, "", "", "paid", unknown),
                 (hermes, "custom", "", "paid", unknown), (nobody, "custom", "8001/v1", "paid", unknown)):
             with self.subTest(end=end, excluded=excluded, asked=host is hermes), patch_modules(host):
                 self.runs_on(provider, end and f"https://one.example:{end}")

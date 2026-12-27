@@ -1416,7 +1416,8 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
                 result["skipped_unserved"] = skipped_unserved
             result["evidence_boundary"] = _EVIDENCE_BOUNDARY
             following = str(read_delegation_route(hermes_home).get("provider") or read_session_provider(hermes_home))
-            say = f"No model is left for this part: you excluded {following}, where it would run now." if is_excluded(following, omh_home) else route_say(result)
+            say = (f"No model is left for this part: you excluded {following}, where it would run now, or OMH cannot tell its account."
+                   if following and is_excluded(following, omh_home) else route_say(result))
             return json.dumps(attach_public_observation(with_say(result, say), observation), ensure_ascii=False, sort_keys=True)
         if "/" in wire_model and not next_provider:
             payload = {
@@ -1623,7 +1624,7 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
                         "status": "error",
                         "error": (
                             f"{alias} would inherit this session's provider {serving!r}, "
-                            f"which {'you excluded' if is_excluded(serving, omh_home) else 'does not serve it'}. Pass an explicit provider with its wire model, "
+                            f"which {'you excluded, or whose account OMH cannot tell' if is_excluded(serving, omh_home) else 'does not serve it'}. Pass an explicit provider with its wire model, "
                             f"or {remedy}."
                         ),
                         "alias": alias,

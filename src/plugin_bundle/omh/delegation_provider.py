@@ -24,7 +24,7 @@ from typing import Any
 from . import card_review, runtime_paths
 from .delegation_ledger import asks_for_review, bound_node, current_call, dag_binding, root_session
 from .hermes_delegation import (
-    canonical_mixture_category, effective_mixture_category_chains, is_excluded, load_mixture_chain_overrides, load_provider_entitlements)
+    canonical_mixture_category, effective_mixture_category_chains, excluded_among, load_mixture_chain_overrides, load_provider_entitlements)
 from .sqlite_readonly import connect_readonly
 from .tools.delegate_route_tool import reachable_positions
 
@@ -219,9 +219,8 @@ def _refuse_excluded_caller() -> None:
     names = {used} - {"", "custom"} or _endpoints_at(url)  # `custom`: Hermes keeps the address, not the name
     if not names:
         raise DelegationRouteError("OMH cannot read which provider this chat runs on, and you excluded some. Nothing was started.")
-    for own in sorted(names):
-        if is_excluded(own, omh_home):
-            raise DelegationRouteError(f"no model is left for this task: you excluded {own}, the caller's own provider.")
+    if own := ", ".join(sorted(excluded_among(names, omh_home))):
+        raise DelegationRouteError(f"no model is left for this task: you excluded {own}, the caller's own provider, or OMH cannot tell its account.")
 
 
 class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]
