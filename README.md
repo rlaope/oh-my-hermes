@@ -31,6 +31,12 @@ It never patches or replaces Hermes, and it never reports planned work as done.
 
 </div>
 
+| Interface | What you can do |
+| --- | --- |
+| [`omh`](#install) | Run agents and follow DAGs in your terminal. |
+| [`omher`](#omher-desktop) | Manage Hermes bots, threads and Multi-Bot Rooms in one desktop app. |
+| [`omh-desktop`](apps/omh-desktop/DESKTOP.md) | Resume local Hermes sessions by project or status in a standalone desktop app. |
+
 ## Install
 
 ```sh

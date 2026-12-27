@@ -1,7 +1,7 @@
 import "./chat.css";
 import "./phone.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { selectAsks, useStore, type MessageItem } from "../state/store";
+import { askingIn, selectAsks, useStore, type MessageItem } from "../state/store";
 import { Header } from "./parts/Header";
 import { Timeline } from "./parts/Timeline";
 import { Composer } from "./parts/Composer";
@@ -164,7 +164,7 @@ export function Chat() {
           voiceFallback={narrow}
           voiceDefaultTidy={narrow}
           running={!!chat?.turn}
-          asking={asking && selectAsks(s).some((a) => a.bot === bot.name && a.item.kind === "secure") ? "secure" : asking}
+          asking={askingIn(s, bot.name)}
           offline={bot.status === "offline" || away}
           mayType={away || !!bot.host} // the link is coming back: the words wait in the box
           offlineText={away ? t("chat.connecting") : undefined}

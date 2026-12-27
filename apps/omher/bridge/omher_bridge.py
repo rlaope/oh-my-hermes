@@ -586,7 +586,7 @@ GUARDED_READ_OPS = frozenset({
     "skills.detail", "links.places", "routines.list", "automations.list", "automations.proof", "runs.list",
     "runs.get", "runs.prs", "runs.cli", "runs.node_session", "tasks.linear", "thread.list", "thread.prs", "projects.list",
     "elsewhere.list", "inbox.list", "rooms.list", "rooms.state", "rooms.log", "panel.terminal", "panel.worktrees",
-    "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get",
+    "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get", "clarify.limit",
     "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
     "display.thumbnail", "memory.summary", "memory.list", "memory.lineage", "kanban.list", "kanban.show", "voice.info", "voice.live_status",
     "agents.catalog", "files.tree", "files.search", "files.read",
@@ -7689,9 +7689,9 @@ def run_hermes_profile_delete(hermes: str, name: str, home: Path, timeout: float
 def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int | None, str]:
     """Run one pinned Hermes argv and return (exit code, its output); the code is None for a run stopped at *timeout*
     (`_stop_run`), whose output so far is still returned. Only run_hermes_mcp, run_hermes_profile_create,
-    run_hermes_profile_delete, run_hermes_computer, run_hermes_machines, run_hermes_fallback, run_hermes_routes_get
-    and run_hermes_routes_set call it, each with its own checked argv (mcp_argv, profile_create_argv, profile_delete_argv, computer_argv,
-    machines_argv, fallback_argv, routes_get_argv, routes_set_argv). No shell, nothing on stdin (so Hermes asks nothing:
+    run_hermes_profile_delete, run_hermes_computer, run_hermes_machines, run_hermes_fallback, run_hermes_clarify_limit,
+    run_hermes_routes_get and run_hermes_routes_set call it, each with its own checked argv (mcp_argv, profile_create_argv, profile_delete_argv,
+    computer_argv, machines_argv, fallback_argv, clarify_limit_argv, routes_get_argv, routes_set_argv). No shell, nothing on stdin (so Hermes asks nothing:
     a value it needs is refused in its own words), the Hermes root as HERMES_HOME, none of the gateway's own markers
     and no TUI gateway address (so Hermes acts here, not through a gateway the address names), and UTF-8 output on
     every system. The output goes to a temporary file, not a pipe, so a helper Hermes left running (a browser it
@@ -17990,7 +17990,7 @@ PEER_FORWARD = frozenset({
     "rollback.list", "rollback.diff", "rollback.restore",
     "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
     "subagents.roster", "delegation.status", "delegation.pause",
-    "approval.respond", "clarify.respond", "device.declare", "device.respond", "chat.attach",
+    "approval.respond", "clarify.respond", "clarify.save", "device.declare", "device.respond", "chat.attach",
     "chat.set_model", "models.options", "bots.ready", "bots.rename", "bots.avatar", "bots.set_avatar", "bots.info", "skills.list",
     "commands.list", "bots.page", "thread.create", "thread.list", "thread.open", "thread.remove", "projects.list", "her.open",
     "links.places", "tasks.linear", "elsewhere.list", "routines.list", "runs.list", "runs.get", "runs.prs",
@@ -18012,7 +18012,7 @@ PEER_SESSION_OPS = frozenset({
     "chat.compress", "chat.reset", "session.context",
     "rollback.list", "rollback.diff", "rollback.restore",
     "subagents.list", "subagents.tail", "subagents.steer", "subagents.interrupt",
-    "approval.respond", "clarify.respond", "chat.set_model", "chat.attach",
+    "approval.respond", "clarify.respond", "clarify.save", "chat.set_model", "chat.attach",
 })
 # Ops that need this computer: refused for a peer's bot, with the reason the person reads.
 PEER_REFUSED = {
@@ -18041,6 +18041,9 @@ PEER_REFUSED = {
     # rule 71: a bot's backup model is in its own config, set on the computer it runs on
     "fallback.get": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
     "fallback.set": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
+    # rule 123: how long a bot's question waits is in its own config too
+    "clarify.limit": "A bot's waiting time is set on the computer it runs on; {label}'s bots run on another one.",
+    "clarify.limit_set": "A bot's waiting time is set on the computer it runs on; {label}'s bots run on another one.",
     # rule 73: a bot's credential pool is read by that computer's Hermes
     "accounts.pool": "A bot's subscriptions are read on the computer it runs on; {label}'s bots run on another one.",
     # rule 74: a bot's Kanban board is read and written by the Hermes on the computer it runs on
@@ -19694,6 +19697,9 @@ SECURE_COMMAND_MAX = 64 * 1024  # a longer sudo command is declined, never shown
 SECURE_GRACE = 10.0    # how long an open card waits for a page that can answer it (a reload) before it is declined
 SECURE_POLL = 1.0      # how often an open card looks for such a page and at its deadline
 SECURE_CONFIRM = 5.0   # how long an answer waits for Hermes to say it took it
+INTERVIEWS_MAX = 64         # open question cards whose picks the bridge keeps
+PHONE_PICK_MAX = 16_000  # characters of one pick a phone may have kept before Submit: it waits in memory and goes to every page
+INTERVIEW_LEAD = 1.5        # seconds before Hermes stops waiting when a held last pick goes to it
 SECURE_SEEN_MAX = 256
 # Open prompts per chat; one more is declined. Each holds an agent thread of Hermes for up to three minutes, and a person
 # types into one card at a time: 8 leaves room for a turn with its subagents and stops a loop from filling the chat.
@@ -19808,6 +19814,96 @@ class SecureAsk:
     def end(self, reason: str) -> None:
         if not self.settled.done():
             self.settled.set_result(reason)
+
+
+# Words that ask for something no chat message should carry (rule 123). The page has the same list, in
+# src/chat/cards/secretWords.json; a test keeps the two equal.
+SECRET_WORDS = (
+    r"\b(?:passwords?|passcodes?|passphrases?|(?:one[- ]time|verification|security|recovery|backup) codes?|2fa|otps?)\b",
+    r"(?:\b|_)(?:api|access|secret|private)[- _]?keys?\b|\bcv[vc]2?\b|\b(?:api|access|auth|bearer|refresh)[- _]?tokens?\b|\bpin (?:codes?|numbers?)\b",
+    r"\bwhat(?:['’]s| is) (?:your|the)(?: [\w-]+){0,2} token\b(?! (?:budgets?|limits?|counts?|usage|sizes?))",
+    r"비밀 ?번호|비번|패스워드|암호(?!화)|인증 ?(?:번호|코드)|보안 ?코드|일회용 ?(?:번호|코드)|핀 ?번호|(?:API|액세스|접근|비밀|시크릿) ?(?:키|토큰)",
+    r"パスワード|パスコード|パスフレーズ|(?:認証|確認|セキュリティ|ワンタイム) ?コード|暗証番号|(?:API|アクセス|シークレット|秘密) ?(?:キー|鍵|トークン)",
+    r"密码|密碼|口令|验证码|驗證碼|[密金][钥鑰]|私[钥鑰]|(?:访问|訪問|存取) ?(?:令牌|权杖|權杖)|API ?令牌",
+    r"\b(?:paste|enter|send|give|provide|type|share)(?: me| us| in)?(?: the| your| a| this)?(?: [\w-]+)? tokens?\b(?! (?:budgets?|limits?|counts?|usage|costs?|sizes?|prices?)\b)",
+    r"토큰(?:을|를)? ?(?:붙여|입력|보내|알려)|トークンを(?:貼|入力|送|教え)|(?:粘贴|貼上|输入|輸入|发送|發送|提供) ?(?:你的|您的)? ?(?:令牌|token)",
+)
+SECRET_NAMES = (r"\bPINs?\b", r"\b[A-Z][A-Z0-9_]*_(?:TOKEN|SECRET|PASSWORD|PASSWD)\b")  # as written: "pin this" is about something else
+
+
+def asks_secret(question: str) -> bool:
+    """Whether a question seems to ask for a password, a code or a key. ASCII classes, as in the page's JavaScript: a
+    Korean particle right after "password" ends the word."""
+    return bool(re.search("|".join(SECRET_WORDS), question, re.ASCII | re.IGNORECASE)
+                or re.search("|".join(SECRET_NAMES), question, re.ASCII))
+
+
+CLARIFY_LIMITS = (90, 300, 900, 0)  # the waiting times omher sets, in seconds; 0: no limit
+CLARIFY_LIMIT_KEY = "agent.clarify_timeout"
+CLARIFY_LIMIT_TIMEOUT = 60.0        # seconds `hermes config set` may take
+
+
+def clarify_limit_argv(hermes: str, bot: str, seconds: int) -> list[str]:
+    """`hermes -p <bot> config set agent.clarify_timeout <seconds>` as a fixed argv: the key is the bridge's own, the
+    number one of CLARIFY_LIMITS."""
+    if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
+        raise ValueError(f"not a profile id: {bot!r}")
+    if type(seconds) is not int or seconds not in CLARIFY_LIMITS:
+        raise ValueError("not a waiting time omher sets")
+    return [hermes, "-p", bot, "config", "set", CLARIFY_LIMIT_KEY, str(seconds)]
+
+
+def run_hermes_clarify_limit(hermes: str, bot: str, seconds: int, home: Path, timeout: float) -> tuple[int | None, str]:
+    """Rule 123: one `hermes -p <bot> config set agent.clarify_timeout <seconds>` (clarify_limit_argv) through `_run_hermes_argv`."""
+    return _run_hermes_argv(clarify_limit_argv(hermes, bot, seconds), home, timeout)
+
+
+def clarify_limit(profile_dir: Path) -> float | None:
+    """Seconds Hermes waits for an answer in this bot. None: no limit, or a config that does not parse."""
+    read = clarify_limit_read(profile_dir)
+    return float(read["seconds"]) if read and read["seconds"] else None
+
+
+def clarify_limit_read(profile_dir: Path) -> dict | None:
+    """`seconds` Hermes waits for an answer in this bot (its ``resolve_clarify_timeout``: a set ``clarify.timeout`` wins
+    over ``agent.clarify_timeout``, 90 by default), 0 for no limit, and `old`: whether that older key is the one that
+    counts. None: a config that does not parse."""
+    cfg = _routes_config(profile_dir)
+    if cfg is None:
+        return None
+    old, agent = cfg.get("clarify"), cfg.get("agent")
+    raw = old.get("timeout") if isinstance(old, dict) else None
+    wins = raw is not None
+    if not wins:
+        raw = agent.get("clarify_timeout", 90) if isinstance(agent, dict) else 90
+    try:
+        limit = int(raw)
+        float(limit)
+    except (TypeError, ValueError, OverflowError):
+        limit = 90
+    return {"seconds": max(0, limit), "old": wins}
+
+
+class Interview:
+    """The answers a person has picked on one open ``clarify`` request, before Submit. ``locked`` are with Hermes
+    (``clarify.lock``), which hands them to the bot when time runs out. ``held`` stay in this bridge's memory: Hermes
+    takes the lock of the last open question as Submit, and an ask with no known end sends nothing before Submit."""
+
+    def __init__(self, qids: list[str], until: float | None, secret: frozenset[str] = frozenset()):
+        self.qids, self.until = qids, until  # until: this bridge's clock when Hermes stops waiting, if known
+        self.secret = secret  # questions that seem to ask for a secret: nothing is kept for them
+        self.handing: dict[str, str | None] = {}  # the pick on its way to Hermes that is not a Submit of the person
+        self.locked: dict[str, str | None] = {}
+        self.held: dict[str, str] = {}
+        self.revs: dict[str, int] = {}  # per question: how often its pick changed; a save based on an older one is refused
+        self.lock = asyncio.Lock()  # one change at a time: two at once could each take the other's question for open
+
+    def answer(self, qid: str) -> str | None:
+        return self.held[qid] if qid in self.held else self.locked.get(qid)
+
+    def order(self) -> list[str]:
+        """Every question, the locked ones first: the lock that leaves none open ends the ask."""
+        return sorted(self.qids, key=lambda q: q not in self.locked)
 
 
 class PromptReply:
@@ -20356,6 +20452,7 @@ class Bridge:
         self.clients: set = set()
         self.secure_pages: dict[object, bool] = {}  # rule 121: pages that said they can take a value -> is it a phone
         self._secure_gone: dict[bool, float] = {}  # is it a phone -> when the last page of that kind left
+        self._interviews: dict[tuple[str, str], Interview] = {}  # (bot, request id) -> the picks so far; outlives a reopen
         self._secure_seen: dict[tuple[str, str], float] = {}  # (bot, request id) -> when its frame first came
         self._send_locks: dict[object, asyncio.Lock] = {}
         self._broadcasts = 0
@@ -20389,6 +20486,7 @@ class Bridge:
             "subagents.roster": self.op_subagents_roster,
             "delegation.status": self.op_delegation_status, "delegation.pause": self.op_delegation_pause,
             "approval.respond": self.op_approval_respond, "clarify.respond": self.op_clarify_respond,
+            "clarify.save": self.op_clarify_save,
             "secure.ready": self.op_secure_ready, "secure.respond": self.op_secure_respond,
             "device.declare": self.op_device_declare, "device.respond": self.op_device_respond,
             "elsewhere.list": self.op_elsewhere_list,
@@ -20476,6 +20574,7 @@ class Bridge:
             "cloud.start": self.op_cloud_start, "cloud.connect": self.op_cloud_connect,
             "acp.registry": self.op_acp_registry, "acp.icon": self.op_acp_icon,
             "fallback.get": self.op_fallback_get, "fallback.set": self.op_fallback_set,
+            "clarify.limit": self.op_clarify_limit, "clarify.limit_set": self.op_clarify_limit_set,
             "kanban.list": self.op_kanban_list, "kanban.show": self.op_kanban_show,
             "kanban.comment": self.op_kanban_comment, "kanban.unblock": self.op_kanban_unblock,
             "bots.restart": self.op_bots_restart, "bots.restart_scope": self.op_bots_restart_scope,
@@ -20502,6 +20601,7 @@ class Bridge:
         self._connections_busy: dict[tuple[str, str], asyncio.Task] = {}
         self._connections_next: dict[tuple[str, str], asyncio.Task] = {}  # the read a `fresh` ask waits for meanwhile
         self._connections_slots = asyncio.Semaphore(CONNECTIONS_SLOTS)
+        self._limit_busy: dict[str, asyncio.Future] = {}  # bots whose `hermes config set agent.clarify_timeout` (rule 123) runs now
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
         self._models_inflight: dict[str, asyncio.Future] = {}  # bot -> in-flight models.options future (coalesces concurrent picker opens)
@@ -20585,7 +20685,7 @@ class Bridge:
     PHONE_OPS = frozenset({
         "hello", "bots.list", "bots.avatar", "bots.ready",
         "chat.open", "chat.send", "chat.attach", "chat.interrupt", "chat.steer", "chat.command", "chat.persistent", "chat.discard", "chat.set_model", "models.options", "media.read",
-        "approval.respond", "clarify.respond",
+        "approval.respond", "clarify.respond", "clarify.save",
         "thread.create", "thread.list", "thread.open", "thread.prs", "projects.list",
         "voice.info", "voice.lease", "voice.set_mode", "voice.live_status", "voice.live_session", "voice.transcribe", "voice.speak", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
         "rooms.list", "rooms.state", "rooms.log", "rooms.send",
@@ -20601,7 +20701,9 @@ class Bridge:
             raise BridgeError("forbidden", f"{op} is not available from a phone")
         # `_target` then takes the main chat and threads only. An approval or a question is answered wherever it was
         # asked: the page's Needs you list and the push show a folder chat's too.
-        p["phone"] = op not in ("approval.respond", "clarify.respond")
+        p["phone"] = op not in ("approval.respond", "clarify.respond", "clarify.save")
+        if op == "clarify.save" and isinstance(p.get("answer"), str) and len(p["answer"]) > PHONE_PICK_MAX:
+            raise BridgeError("too_big", "This answer is too long to be kept before Submit.")
         if op == "approval.respond" and p.get("choice") == "always":
             raise BridgeError("forbidden", "Always allow is not available from a phone. Allow it once or for this "
                                            "session, or answer on the computer.")
@@ -21093,8 +21195,9 @@ class Bridge:
         conn.folders.clear()
         for f in folders:
             f.replying.clear()
+            self._clear_batches(conn, f)
         conn.asked.clear()
-        conn.batches.clear()
+        self._clear_batches(conn, conn)
         conn.clarify_batch = None
         conn.device_bridge = None
         dropped_device = list(conn.device_requests.items())
@@ -21543,7 +21646,7 @@ class Bridge:
         t.approval_targets.clear()
         t.approval_jobs.clear()
         t.asked.clear()
-        t.batches.clear()
+        self._clear_batches(conn, t)
         sid = chat.runtime_id if chat else conn.main_id
         # Leave the turn open through the probe so _drop can end it on a lost connection.
         client = conn.client
@@ -21936,7 +22039,14 @@ class Bridge:
             if rid in t.batches:
                 t.batches.pop(rid, None)
                 reason = str(p.get("reason") or "")
-                await self._emit_expired(conn, rid, {"timeout": "timeout", "resolved": "resolved"}.get(reason, "cancelled"), chat)
+                iv = self._interviews.get((conn.name, rid))
+                # resolved while this bridge's own last pick was on its way: that pick did it
+                went = {**iv.locked, **iv.handing} if reason == "resolved" and iv is not None and iv.handing else {}
+                more: dict[str, Any] = {"answers": went} if went and iv is not None and all(q in went for q in iv.qids) else {}
+                if reason == "timeout" and iv is not None:  # what Hermes had is what the bot got
+                    more["got"] = {q: a for q, a in iv.locked.items() if a is not None}
+                self._forget_picks(conn.name, rid)
+                await self._emit_expired(conn, rid, {"timeout": "timeout", "resolved": "resolved"}.get(reason, "cancelled"), chat, **more)
         elif typ == "btw.complete":
             await out(
                 "btw.answer",
@@ -22269,12 +22379,17 @@ class Bridge:
             fields["choices"] = [str(c) for c in p["choices"]]
             if p.get("multi_select") is True:
                 fields["multi_select"] = True
+        end = p.get("deadline_at")  # this computer's wall clock: Hermes runs here
+        if isinstance(end, (int, float)) and not isinstance(end, bool):
+            fields["left_s"] = round(max(0.0, end - time.time()), 1)
         await self._chat_emit(conn, chat, "clarify.request", **fields, **self._timeout(conn, pid, p, chat))
 
-    async def _batch_clarify(self, conn: Conn, frame: dict) -> None:
+    async def _batch_clarify(self, conn: Conn, frame: dict, *, replay: bool = False) -> None:
         """Hermes' clarify tool asking several questions at once (a server->client ``clarify`` request with
         ``questions``): one interview card. Only the main chat's and this bridge's folder chats' asks are
-        shown; omher answers them per question with ``clarify.lock`` (op_clarify_respond)."""
+        shown; omher answers them per question with ``clarify.lock`` (op_clarify_respond, op_clarify_save). A session
+        read hands an open one over again (``replay``) with the answers Hermes has. The request names no time limit, so
+        it is read from the bot's config when the ask is raised, and is unknown for one raised before this bridge."""
         params = frame.get("params") if isinstance(frame.get("params"), dict) else {}
         sid = params.get("session_id")
         chat = None
@@ -22300,10 +22415,101 @@ class Bridge:
         first = questions[0]
         fields = {"request_id": rid, "question": first["question"]}
         if len(questions) == 1:
-            fields.update({k: first[k] for k in ("choices", "multi_select") if k in first})
+            fields.update({k: first[k] for k in ("qid", "choices", "multi_select") if k in first})
         else:
             fields["questions"] = questions
+        key, now = (conn.name, rid), self.clock()
+        iv = self._interviews.get(key)
+        if iv is None:
+            limit = None if replay else await asyncio.to_thread(clarify_limit, Path(conn.bot["path"]))
+            if rid not in (chat or conn).batches:
+                return  # it ended while the config was read
+            iv = Interview([q["qid"] for q in questions], None if limit is None else now + limit,
+                           frozenset(q["qid"] for q in questions if asks_secret(q["question"])))
+            if len(self._interviews) >= INTERVIEWS_MAX:
+                for old in [k for k in self._interviews if not self._ask_open(*k)]:
+                    self._forget_picks(*old)
+            if len(self._interviews) < INTERVIEWS_MAX:  # else this card keeps no picks, and does not say that it does
+                self._interviews[key] = iv
+                if iv.until is not None:
+                    self._spawn(self._interview_last(key, iv, chat.id if chat else None))
+        got = params.get("answers")
+        if isinstance(got, dict):
+            iv.locked = {q: v for q, v in got.items() if q in iv.qids and (v is None or isinstance(v, str))}
+        answers = {q: v for q, v in {**iv.locked, **iv.held}.items() if v is not None}
+        if answers:
+            fields["answers"] = answers
+        if iv.until is not None:
+            fields["left_s"] = round(max(0.0, iv.until - self.clock()), 1)
+        if self._interviews.get(key) is iv:
+            if iv.revs:
+                fields["revs"] = dict(iv.revs)
+            fields["saves"] = "submit" if iv.until is None else "timeout"
         await self._chat_emit(conn, chat, "clarify.request", **fields, **self._timeout(conn, rid, params, chat))
+
+    def _ask_open(self, name: str, rid: str) -> bool:
+        conn = self.conns.get(name)
+        return conn is not None and any(rid in t.batches for t in (conn, *conn.folders.values()))
+
+    def _forget_picks(self, name: str, rid: str) -> None:
+        """The ask is over: its picks leave this bridge's memory, also where a waiting _interview_last still has them."""
+        iv = self._interviews.pop((name, rid), None)
+        if iv is not None:
+            iv.held.clear()
+            iv.locked.clear()
+
+    def _clear_batches(self, conn: Conn, t: Conn | FolderChat) -> None:
+        for rid in t.batches:
+            self._forget_picks(conn.name, rid)
+        t.batches.clear()
+
+    async def _interview_last(self, key: tuple[str, str], iv: Interview, session: str | None) -> None:
+        """Just before Hermes stops waiting: hand over the pick this bridge still holds, as the card said it would."""
+        await asyncio.sleep(max(0.0, iv.until - INTERVIEW_LEAD - self.clock()))
+        name, rid = key
+        conn = self.conns.get(name)
+        chat = conn.folders.get(session) if conn is not None and session else None
+        t = chat or conn
+        async with iv.lock:
+            if t is None or (session and chat is None) or not iv.held or self._interviews.get(key) is not iv or rid not in t.batches:
+                return
+            try:
+                for qid, answer in list(iv.held.items()):
+                    await self._lock_answer(conn, chat, rid, iv, qid, answer)
+            except Exception as e:  # noqa: BLE001 - the ask ends by itself in a moment; the card then says so
+                log.info("last picks not handed over: %s", type(e).__name__)
+
+    async def _lock_answer(self, conn: Conn, chat: FolderChat | None, rid: str, iv: Interview, qid: str,
+                           answer: str | None, *, submit: bool = False) -> bool:
+        """One ``clarify.lock``. True when it ended the ask (no question is left open). Refused, with the card closed,
+        when Hermes had already stopped waiting: it says that as a result, not as an error. A lock that ends the ask
+        without the person's Submit tells the page what went, so that nothing is offered to be sent again."""
+        t = chat or conn
+        iv.handing = {} if submit else {qid: answer}
+        try:
+            got = await self._call(conn, "clarify.lock", request_id=rid, question_id=qid, answer=answer)
+        finally:
+            iv.handing = {}
+        status = got.get("status") if isinstance(got, dict) else None
+        if status != "expired":
+            iv.locked[qid] = answer
+            iv.held.pop(qid, None)
+            if any(q not in iv.locked for q in iv.qids):
+                return False
+        went = dict(iv.locked)
+        self._forget_picks(conn.name, rid)
+        if t.batches.pop(rid, None) is not None:  # else its request.cancel closed the card meanwhile
+            t.prompt_replay.pop(("batch", rid), None)
+            if status == "expired":
+                late = iv.until is not None and self.clock() >= iv.until - INTERVIEW_LEAD
+                await self._emit_expired(conn, rid, "timeout" if late else "cancelled", chat,
+                                         **({"got": {q: a for q, a in went.items() if a is not None}} if late else {}))
+            elif not submit:
+                await self._emit_expired(conn, rid, "resolved", chat, answers=went)
+        t.asked.pop(rid, None)
+        if status == "expired":
+            raise BridgeError("already_resolved", "This request is no longer pending.")
+        return True
 
     async def _settle_prompt(self, conn: Conn, chat: FolderChat | None, pid: str, settled_at: float) -> None:
         t = chat or conn
@@ -22316,9 +22522,9 @@ class Bridge:
             reason = "timeout" if settled_at - asked_at >= timeout - 1.0 else "resolved"
         await self._emit_expired(conn, pid, reason, chat)
 
-    async def _emit_expired(self, conn: Conn, pid: str, reason: str, chat: FolderChat | None = None) -> None:
+    async def _emit_expired(self, conn: Conn, pid: str, reason: str, chat: FolderChat | None = None, **more: Any) -> None:
         (chat or conn).asked.pop(pid, None)
-        await self._chat_emit(conn, chat, "prompt.expired", request_id=pid, reason=reason)
+        await self._chat_emit(conn, chat, "prompt.expired", request_id=pid, reason=reason, **more)
 
     async def _watch_tag(self, conn: Conn, turn: dict) -> dict | None:
         """``{name, ts}`` when the main-chat turn that just ended answered an automation's delivered result: its user
@@ -22459,7 +22665,7 @@ class Bridge:
 
     async def _replay_ask(self, conn: Conn, ask: dict) -> None:
         if ask["method"] == "clarify":
-            await self._batch_clarify(conn, ask)
+            await self._batch_clarify(conn, ask, replay=True)
         else:
             await self._secure_request(conn, ask, replay=True)
 
@@ -23102,7 +23308,7 @@ class Bridge:
         t.approval_targets.clear()
         t.approval_jobs.clear()
         t.asked.clear()
-        t.batches.clear()
+        self._clear_batches(conn, t)
         t.lost_turns.clear()
         t.queued_seen.clear()
         t.last_answer_id = ""
@@ -23882,11 +24088,13 @@ class Bridge:
         if qids is not None:
             # An interview: lock every question (null = skipped); the last lock hands Hermes the whole set.
             got = answers if answers is not None else {qids[0]: answer}
-            for qid in qids:
-                await self._call(conn, "clarify.lock", request_id=rid, question_id=qid, answer=got.get(qid))
-            t.prompt_replay.pop(("batch", rid), None)
-            t.batches.pop(rid, None)
-            t.asked.pop(rid, None)
+            iv = self._interviews.get((conn.name, rid)) or Interview(qids, None)
+            async with iv.lock:
+                if rid not in t.batches:
+                    raise BridgeError("already_resolved", "This request is no longer pending.")
+                for qid in iv.order():
+                    if qid not in iv.locked or iv.locked[qid] != got.get(qid):
+                        await self._lock_answer(conn, chat, rid, iv, qid, got.get(qid), submit=True)
             return {}
         if answer is None:  # one gateway card per question: only the first answer applies
             answer = next((v for v in answers.values() if v is not None), "")
@@ -23897,6 +24105,42 @@ class Bridge:
 
         await self._reply_prompt(conn, main, chat, rid, send)
         return {}
+
+    async def op_clarify_save(self, p) -> dict:
+        """Keep one picked answer of an open interview before Submit (``answer`` null: taken back). It never submits:
+        the last open question's answer waits in this bridge, until just before Hermes stops waiting. ``rev`` is the
+        revision of the pick the page showed. Another page changed it since: nothing is kept, and the reply is that newer
+        pick. Every page is told of a kept one."""
+        rid, qid, answer, rev = p.get("request_id"), p.get("question_id"), p.get("answer"), p.get("rev")
+        if (not isinstance(rid, str) or not rid or not isinstance(qid, str) or not (answer is None or isinstance(answer, str))
+                or type(rev) is not int):
+            raise BridgeError("bad_request", "need request_id, question_id, rev and an answer (text or null)")
+        conn = await self._conn(p.get("bot"))
+        _main, chat = await self._target(conn, p)
+        t, iv = chat or conn, self._interviews.get((conn.name, rid))
+        if iv is None or rid not in t.batches:
+            raise BridgeError("already_resolved", "This request is no longer pending.")
+        if qid not in iv.qids:
+            raise BridgeError("bad_request", "no such question")
+        if qid in iv.secret:
+            raise BridgeError("bad_request", "this question seems to ask for a secret: its answer goes only with Submit")
+        async with iv.lock:
+            if rid not in t.batches:
+                raise BridgeError("already_resolved", "This request is no longer pending.")
+            now = iv.revs.get(qid, 0)
+            if rev != now:
+                return {"saved": False, "rev": now, "answer": iv.answer(qid)}
+            last = all(q in iv.locked for q in iv.qids if q != qid)
+            if qid not in iv.locked and answer is None:
+                iv.held.pop(qid, None)
+            elif qid not in iv.locked and (iv.until is None or (last and self.clock() < iv.until - INTERVIEW_LEAD)):
+                iv.held[qid] = answer
+            else:
+                await self._lock_answer(conn, chat, rid, iv, qid, answer)
+            iv.revs[qid] = now + 1
+            if rid in t.batches:  # else that lock ended the ask, and the page was told what went
+                await self._chat_emit(conn, chat, "clarify.saved", request_id=rid, question_id=qid, answer=answer, rev=now + 1)
+        return {"saved": True, "rev": now + 1}
 
     # ------------------------------------------------------------ secure prompts (rule 121)
 
@@ -24408,6 +24652,7 @@ class Bridge:
         chat = conn.folders.pop(fid, None) if isinstance(fid, str) else None
         if chat is None:
             raise BridgeError("not_found", "no such folder chat")
+        self._clear_batches(conn, chat)
         if chat.subscription_id:
             try:
                 await self._call(conn, "session.detach", session_id=chat.runtime_id, subscription_id=chat.subscription_id,
@@ -25415,7 +25660,7 @@ class Bridge:
                 chat.replying.clear()
                 chat.prompt_replay.clear()
                 chat.resume_admission = None
-                chat.batches.clear()
+                self._clear_batches(conn, chat)
                 chat.asked.clear()
             await self._set_meta(conn, chat.stored_id if chat else tid, "archive", chat, archived=True)
             await asyncio.to_thread(_update_approvals, self.omher_home, conn.name, chat.stored_id if chat else tid)
@@ -28726,6 +28971,56 @@ class Bridge:
             line = said or f"Hermes exited with code {code}."
         return {"outcome": "failed", "line": line, **after}
 
+    # ------------------------------------------------------------ how long a question waits (BOUNDARY rule 123)
+
+    async def _clarify_limit_read(self, bot: dict) -> dict:
+        read = await asyncio.to_thread(clarify_limit_read, Path(bot["path"]))
+        if read is None:
+            raise BridgeError("unreadable", f"omher could not read {bot['display_name']}'s config.yaml, so it shows and "
+                                            "changes no waiting time")
+        return read
+
+    async def op_clarify_limit(self, p) -> dict:
+        bot = self._profile_bot(p)
+        if run := self._limit_busy.get(bot["name"]):
+            await asyncio.wait([run])  # a page whose link dropped during its change asks again: the time after it
+        return await self._clarify_limit_read(bot)
+
+    async def op_clarify_limit_set(self, p) -> dict:
+        """Set how long a bot's question waits: `hermes -p <bot> config set agent.clarify_timeout <seconds>`, then the
+        time read back. The page sends the bot and one of CLARIFY_LIMITS. Nothing runs while the older
+        `clarify.timeout` counts, as the change would have no effect."""
+        bot = self._profile_bot(p)
+        name, seconds = bot["name"], p.get("seconds")
+        if type(seconds) is not int or seconds not in CLARIFY_LIMITS:
+            raise BridgeError("bad_request", "seconds is one of the waiting times omher offers")
+        if name in self._limit_busy:
+            raise BridgeError("busy", f"omher is still saving {bot['display_name']}'s waiting time")
+        # shielded: when the page's request is dropped `hermes` runs on, and the bot stays taken until it ends
+        run = self._limit_busy[name] = asyncio.ensure_future(self._clarify_limit_write(bot, seconds))
+        run.add_done_callback(lambda f: (self._limit_busy.pop(name, None), f.cancelled() or f.exception()))
+        return await asyncio.shield(run)
+
+    async def _clarify_limit_write(self, bot: dict, seconds: int) -> dict:
+        if (await self._clarify_limit_read(bot))["old"]:
+            raise BridgeError("older_key", f"clarify.timeout in {bot['display_name']}'s config.yaml wins over this setting")
+        hermes = hermes_path()
+        if not hermes:
+            raise BridgeError("no_hermes", "Hermes is not on this computer.")
+        code, output = await asyncio.to_thread(
+            run_hermes_clarify_limit, hermes, bot["name"], seconds, self.home, CLARIFY_LIMIT_TIMEOUT)
+        after = await self._clarify_limit_read(bot)
+        if code == 0 and after == {"seconds": seconds, "old": False}:
+            return {"outcome": "ok", **after}
+        said = hermes_said(output)
+        if code is None:
+            line = f"Hermes did not finish in {int(CLARIFY_LIMIT_TIMEOUT)} seconds." + (f"\n{said}" if said else "")
+        elif code == 0:
+            line = f"Hermes finished, but {bot['display_name']}'s config.yaml reads another time."
+        else:
+            line = said or f"Hermes exited with code {code}."
+        return {"outcome": "failed", "line": line, **after}
+
     # ------------------------------------------------------------ Hermes Kanban items (BOUNDARY rule 74)
 
     def _kanban_hermes(self) -> str:
@@ -30077,6 +30372,20 @@ def _watch_stdin(loop, stop: asyncio.Event) -> None:
     threading.Thread(target=run, daemon=True, name="stdin-eof").start()
 
 
+def _token_from_stdin(limit: int = 256) -> str:
+    """The launch token: one line on stdin, "" when the pipe ends first. Read byte by byte from the descriptor, so
+    nothing after the line is taken from `_watch_stdin`."""
+    line = b""
+    while len(line) < limit:
+        byte = os.read(0, 1)
+        if not byte:
+            return ""
+        if byte == b"\n":
+            return line.decode("ascii", "replace").strip()
+        line += byte
+    return ""
+
+
 def _stop_on_signals(loop, stop: asyncio.Event) -> None:
     """Stop cleanly on SIGTERM/SIGINT. Windows' event loop has no signal handlers (NotImplementedError); there
     the app's stdin EOF (`--exit-on-stdin-eof`) and process kill are what stop the bridge."""
@@ -30115,6 +30424,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="omher local bridge")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--token", default=os.environ.get("OMHER_BRIDGE_TOKEN", ""))
+    # how the omher app hands the token over: `ps` shows a process's argv, and on macOS its environment (`ps eww`)
+    ap.add_argument("--token-stdin", action="store_true", help="read the token from the first line of stdin")
     ap.add_argument("--hermes-home", default="")
     ap.add_argument("--hermes-root", default="")
     ap.add_argument("--eager", action="store_true")
@@ -30128,6 +30439,10 @@ def main(argv=None) -> int:
     # the launch token is not handed down: git, gh, omh, hermes and a gateway this bridge starts (and the agents in it)
     # would otherwise inherit it from the environment and could drive this bridge
     os.environ.pop("OMHER_BRIDGE_TOKEN", None)
+    if args.token_stdin:
+        args.token = _token_from_stdin()
+        if not args.token:
+            ap.error("--token-stdin found no token on stdin")
     if not args.token:
         ap.error("--token is required")
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="omher-bridge %(levelname)s %(message)s")
