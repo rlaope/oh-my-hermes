@@ -3097,6 +3097,27 @@ class AutoResumeTests(unittest.TestCase):
                 reply = call(action="settle", run="feat", node="api", outcome="accepted")
         self.assertEqual(reply["status"], "ok", reply)
 
+    def test_a_helper_hermes_cut_off_did_not_end_when_it_began(self) -> None:
+        """Mutation: read Hermes' filler of 0 ms as a running time: the good end before the cut decides."""
+        moment = time.time()
+        for status in ("interrupted", "error"):
+            for noticed in (True, False):  # or only stored so far, while its batch goes on
+                with self.subTest(status=status, noticed=noticed), homes() as home:
+                    self.out(home, moment, probes=hermes_process(1000))
+                    home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+                    cut = {"task_index": 0, "status": status, "summary": None, "duration_seconds": 0}
+                    home.execute("INSERT INTO async_delegations VALUES ('deleg-1', ?, 'running', 0, '{}', 1000, ?)",
+                                 (PARENT, json.dumps({"partial": True, "results": [cut]})))
+                    with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
+                        start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 2)
+                        dispatched(home, ["sa-b"], now=moment + 2)
+                        stop(home, "child-api", "completed", duration_ms=9_000, now=moment + 10)
+                        if noticed:
+                            stop(home, "child-b", status, duration_ms=0, now=moment + 20)
+                        handoff(home, "feat", "api", "half of it")
+                        reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                    self.assertEqual(reply.get("reason"), "child_reported_failure", reply)
+
     def test_a_refused_task_keeps_its_place_so_no_helper_gets_anothers_result(self) -> None:
         """Mutation: count the helpers that started from 0: the one that works reads as ended, by its sibling's result."""
         moment = time.time()

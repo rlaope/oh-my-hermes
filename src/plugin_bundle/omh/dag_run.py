@@ -1788,6 +1788,8 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
         seen = stop.get("observed_at") if stop.get("status") != "not_running" else None
         told = _number(seen) or _number(child.get("exit_observed_at")) or began
         ran = _number(stop.get("duration_ms"))  # Hermes tells the ends of a batch together, when its slowest is done
+        if ran == 0:  # Hermes' filler for a run it cut off or that raised: when is not known, so the newest start decides
+            return told if child is matched[-1] else began
         return told if ran is None else min(told, began + ran / 1000.0)
 
     def standing(child: Mapping[str, Any]) -> tuple[int, float]:

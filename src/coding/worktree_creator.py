@@ -562,5 +562,5 @@ def _partial_add_state(worktree_path: Path) -> str:
     an explicit operator `rm -rf` remain the recovery path).
     """
     if worktree_path.exists():
-        return f"partially created worktree directory {worktree_path} (not deleted; run `git worktree prune` after removing it)"
+        return f"partially created worktree directory {worktree_path} (not deleted; it may hold work, so look at it before you run this unit again)"
     return "nothing on disk"

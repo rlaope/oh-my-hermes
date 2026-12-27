@@ -3639,17 +3639,16 @@ def _iso_utc(epoch: float) -> str:
         return ""
 
 
-def _ledger_children(omh_home: str | Path | None, parents: set[str]) -> Any:
+def _ledger_children(omh_home: str | Path | None, state_db: Path, parents: set[str]) -> Any:
     """``child session -> its entry in OMH's delegation ledger``: its observed route, its delegation and its stop.
 
-    The stop is joined by the rule the delegation graph reads it through. No
+    The stop, or the end Hermes stored for this child of a batch, is read by the rules of the delegation graph. No
     OMH home, or an unreadable ledger, reports none.
     """
     home = Path(omh_home).expanduser() if omh_home is not None else None
     ledgers = [_delegation_ledger.read_ledger(home, parent) or {} for parent in parents] if home else []
     listed = [child for ledger in ledgers for child in ledger.get("children", [])]
-    # A child continued after its parent was compacted is in both segments' ledgers: its later start speaks.
-    children = {child["child_session_id"]: child for child in sorted(listed, key=lambda child: child["started_at"])}
+    children = {child["child_session_id"]: child for child in _delegation_ledger.current_children(state_db, listed)}
     stops = [stop for ledger in ledgers for stop in ledger.get("unjoined_stops", [])]
     return lambda session: _delegation_ledger.with_unjoined_stop(
         children.get(session, {"child_session_id": session}), stops
@@ -3695,7 +3694,7 @@ def read_hermes_native_subagents(
         return payload
     # A ledger is filed under the conversation's first session. These parents
     # hold it for a nested child too, whose own parent is one of the children.
-    ledger_child = _ledger_children(omh_home, state["ledgers"] | state["owners"])
+    ledger_child = _ledger_children(omh_home, home / "state.db", state["ledgers"] | state["owners"])
     # The host manifests carry neither parent nor child session identity.
     # Timestamp/task-order matching cannot establish ownership when dispatches
     # overlap. Keep legacy global context, but never borrow it for a session.
@@ -3777,9 +3776,7 @@ def read_hermes_native_subagents(
         # reads too, else its delegation. The session row knows only when.
         stop = ledger_entry.get("stop") or {}
         delegated = state["delegation_states"].get(ledger_entry.get("delegation_id", ""), delegation_state)
-        # "Not running" is also said of one that waits for its turn.
-        waits = delegated == "running" and not _delegation_ledger.has_own_stop(ledger_entry)
-        ended_at = child.get("ended_at") or (None if waits else stop.get("observed_at"))
+        ended_at = child.get("ended_at") or stop.get("observed_at")
         if _delegation_ledger.has_own_stop(ledger_entry):
             delegation_state = stop["status"]
         elif ended := ledger_entry.get("exit"):  # the call that waited for it returned
