@@ -256,6 +256,7 @@ class AppKeys(Page):
             ("model: {provider: custom, base_url: 'https://api.mcp-x.example/v1'}", "", True),
             ("providers: {y: {api: 'https://api.mcp-x.example/v1'}}", "", True),
             ("custom_providers: [{name: y, base_url: 'https://${HOST}/v1'}]", "HOST=api.mcp-x.example", True),
+            ("model: {provider: custom}", "CUSTOM_BASE_URL=https://api.mcp-x.example/v1", True),
             ("custom_providers: [{name: y, base_url: 'https://mcp-x.evil.example/v1'}]", "", False),
             ("  y: {url: 'https://api.mcp-x.example/mcp'}", "", False),  # an app gets no key by its host
         ):
