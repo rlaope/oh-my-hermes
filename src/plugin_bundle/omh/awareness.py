@@ -46,6 +46,7 @@ from .installed_skills import skill_not_installed
 from .native_tools import NATIVE_TODO_TOOL, OMH_TODO_HELD_PLANS, native_tool_presence_clause
 from .spend_signals import SPEND_GATE_PHRASES, spend_request_phrases
 from .show_reel_cues import SHOW_REEL_PHRASES, show_reel_request_admitted, show_reel_request_phrases
+from .terminal_theme_cues import terminal_theme_hint_phrases
 from .code_review_cues import code_review_request_guard_applies, request_sentences
 from .command_verb import DIRECT_CODING_EDIT_VERBS, command_words, commanded_words, leads_with_code_edit
 from .text_fold import message_cache, routing_text_scope, _compact_cue_text, normalized_phrase as _fold_phrase
@@ -959,6 +960,7 @@ _WORKFLOW_CONTEXT_CARD_BY_WORKFLOW = {
     "visual-qa": "materials_and_visuals",
     "show-reel": "materials_and_visuals",
     "sprite-forge": "materials_and_visuals",
+    "terminal-theme": "materials_and_visuals",
     "content-operator": "materials_and_visuals",
     "media-input-operator": "materials_and_visuals",
     "localization-review": "materials_and_visuals",
@@ -1077,6 +1079,14 @@ _AWARENESS_MESSAGE_MARKERS = (
     "pair my phone",
     "pair the phone",
     "모바일 페어링",
+    # A look for omher's terminals: whole phrases only; "terminal theme" alone
+    # is also a prop in somebody's code.
+    "omher theme",
+    "terminal theme for omher",
+    "theme for my terminal",
+    "make my terminal look like",
+    "make my terminal feel like",
+    "터미널 테마 만들어",
     "뭐 돌고 있어",
     "뭐가 돌고 있어",
     "뭐 돌고있어",
@@ -2198,6 +2208,25 @@ _ROUTE_HINT_RULES = (
         ),
         "tokens": (),
         "adjacent_workflows": ("materials-package", "img-summary", "operating-rhythm"),
+    },
+    {
+        "id": "terminal_theme",
+        "workflow": "terminal-theme",
+        "lane": "materials_and_visuals",
+        "next_action": "make_terminal_theme",
+        "reason": "The user wants omher's terminals to look another way.",
+        "fallback_action": "make_terminal_theme",
+        "phrases": (
+            "omher theme",
+            "terminal theme for omher",
+            "theme for my terminal",
+            "make my terminal look like",
+            "make my terminal feel like",
+            "터미널 테마 만들어",
+        ),
+        # No bare token: `terminal` and `theme` alone belong to everyday requests.
+        "tokens": (),
+        "adjacent_workflows": ("frontend", "img-summary"),
     },
     {
         "id": "materials_revenue_report",
@@ -6287,6 +6316,7 @@ _ROUTE_HINT_PHRASE_READERS: dict[str, Callable[[str, list[str]], list[str]]] = {
     "show_reel_production": show_reel_request_phrases,
     "spend_gate": spend_request_phrases,
     "data_share_review": data_share_phrases_said,
+    "terminal_theme": terminal_theme_hint_phrases,
 }
 
 
@@ -7017,6 +7047,7 @@ def awareness_primer_payload() -> dict[str, object]:
             "skills": [
                 "show-reel",
                 "sprite-forge",
+                "terminal-theme",
                 "apple-design",
                 "frontend",
                 "accessibility-audit",
@@ -7533,6 +7564,7 @@ _DIRECT_WORKFLOW_NEXT_ACTIONS = {
     "visual-qa": "prepare_visual_qa",
     "show-reel": "prepare_show_reel",
     "sprite-forge": "prepare_sprite_forge",
+    "terminal-theme": "make_terminal_theme",
     "workspace-file-operator": "prepare_workspace_file_operator_card",
     "workspace-audit": "prepare_workspace_audit",
     "production-audit": "prepare_production_audit",

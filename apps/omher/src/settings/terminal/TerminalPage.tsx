@@ -33,7 +33,7 @@ import { onThemeFiles, themeFiles, type FileLook } from "../../sessions/term/the
 import { ANSI_NORMAL, CUSTOM_THEME_ID, customTermTheme, EDITED_THEME_ID, editedTermTheme, fileTermTheme, pickedFile, TERM_THEMES, termLook, termThemeAsDrawn, termThemePick, writeTermLook, type TermTheme } from "../../sessions/term/themes";
 import { themeHost } from "../../sessions/theme-host";
 import { Row, Stepper } from "./rows";
-import { TermBackgroundRows, ThemeFileProblems } from "./TermBackground";
+import { TermAppliedOutside, TermBackgroundRows, ThemeFileProblems } from "./TermBackground";
 import { TermColors } from "./TermColors";
 import { TermPreview } from "./TermPreview";
 import { TermImport, type ImportCandidate } from "./TermImport";
@@ -154,6 +154,7 @@ export function TerminalPage() {
   return (
     <div className="st-page st-wide tm" data-testid="term-settings">
       <div className="st-gh st-gh0">{t("term.theme")}</div>
+      <TermAppliedOutside />
       <TermPreview theme={candidate?.theme ?? picked} settings={candidate?.settings ?? look} />
       <div className="tm-bar">
         <div className="tm-slot">

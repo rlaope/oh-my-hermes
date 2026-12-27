@@ -239,6 +239,18 @@ class OutputCompactorTests(unittest.TestCase):
             self.assertIn("[OMH delegation]", res5)
             self.assertIn("OMH search compacted", res5)
 
+    def test_a_script_gets_the_whole_output_of_its_calls(self) -> None:
+        import types
+
+        tracking = types.ModuleType("tools.builtin.files.tracking")
+        host = {name: types.ModuleType(name) for name in ("tools", "tools.builtin", "tools.builtin.files")}
+        call = {"tool_name": "terminal", "session_id": "s-script", "result": json.dumps({"output": "\n".join(map(str, range(1, 1001))), "exit_code": 0})}
+        with tempfile.TemporaryDirectory() as tmp, patch_modules({**host, "tools.builtin.files.tracking": tracking}):
+            for in_a_script in (True, False):
+                tracking.is_programmatic_read = lambda: in_a_script
+                read = json.loads(result_transforms.transform_tool_result(**call, omh_home=tmp, hermes_home=tmp) or call["result"])
+                self.assertEqual(sum(int(line) for line in read["output"].split() if line.isdigit()) == 500500, in_a_script)
+
     def test_osc_stripping_preserves_visible_output_and_spill(self) -> None:
         link = "\x1b]8;;https://example.org\x1b\\docs\x1b]8;;\x1b\\"
         padding = "log entry\n" * 300

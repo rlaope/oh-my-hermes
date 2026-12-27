@@ -2691,6 +2691,39 @@ class HermesPath(unittest.TestCase):
             finally:
                 sys.executable = real
 
+    def test_default_root_comes_from_the_hermes_app_whose_python_runs_the_bridge(self):
+        import omher_bridge
+        with tempfile.TemporaryDirectory() as d:
+            payload = Path(d) / "Hermes Agent.app" / "Contents" / "Resources" / "agent-payload"
+            root = payload / "hermes-agent"
+            (root / "hermes_cli").mkdir(parents=True)
+            exe = payload / "tools" / "python-3.14.9" / "bin" / "python3"
+            manifest = payload / "manifest.json"
+            home = Path(d) / "home"
+            with mock.patch.object(sys, "executable", str(exe)), \
+                    mock.patch.dict(os.environ, {"HERMES_HOME": str(home)}):
+                manifest.write_text(json.dumps({"repo": "hermes-agent"}), encoding="utf-8")
+                self.assertEqual(omher_bridge._default_hermes_root(), root)
+                # a manifest that is damaged or names a folder outside the app is not followed
+                for bad in ("{", "[]", "{}", '{"repo": 3}', '{"repo": ".."}', '{"repo": "/tmp"}', '{"repo": "a/b"}',
+                            '{"repo": "gone"}'):
+                    manifest.write_text(bad, encoding="utf-8")
+                    self.assertEqual(omher_bridge._default_hermes_root(), home / "hermes-agent", bad)
+
+    @unittest.skipIf(os.name == "nt", "the app's launcher is a POSIX script")
+    def test_the_hermes_command_of_the_app_is_found_without_a_path(self):
+        import omher_bridge
+        with tempfile.TemporaryDirectory() as d:
+            for parent, found in (("agent-payload", True), ("elsewhere", False)):
+                root = Path(d) / parent / "hermes-agent"
+                root.mkdir(parents=True)
+                launcher = root.parent / "bin" / "hermes"
+                launcher.parent.mkdir()
+                launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+                launcher.chmod(0o755)
+                got = omher_bridge.hermes_path(which=lambda _: None, root=root)
+                self.assertEqual(got, str(launcher) if found else None)
+
     def test_default_root_comes_from_the_interpreter_venv(self):
         import omher_bridge
         with tempfile.TemporaryDirectory() as d:
@@ -6725,6 +6758,24 @@ class Peers(BridgeCase):
             dead = "ws://127.0.0.1:1/?token=" + "c" * 32
             r = await s.req("peers.attach", peer="mac", label="Mac mini", host="mini", url=dead)
             self.assertEqual(r["error"]["code"], "peer_unreachable")
+
+    async def test_a_failed_attach_leaves_the_working_link(self):
+        from contextlib import AsyncExitStack
+        async with AsyncExitStack() as stack:
+            local, remote, url = await self._two(stack)
+            s = await self.open(local)
+            await self._attach(s, url)
+            link = local.bridge.peers["mac"]
+            for port in (1, local.port):  # a closed port, and one that answers but refuses the token
+                r = await s.req("peers.attach", peer="mac", label="Mac mini", host="mini",
+                                url=f"ws://127.0.0.1:{port}/?token=" + "c" * 32)
+                self.assertFalse(r["ok"], r)
+            self.assertIs(local.bridge.peers["mac"], link)
+            self.assertTrue((await s.req("chat.open", bot="mac:mini"))["ok"])
+            await self._attach(s, url)  # a good one replaces it
+            self.assertIsNot(local.bridge.peers["mac"], link)
+            self.assertFalse(link.connected)
+            self.assertTrue((await s.req("chat.open", bot="mac:mini"))["ok"])
 
     async def test_automations_of_a_peer_are_listed_under_its_namespace(self):
         from contextlib import AsyncExitStack

@@ -20,11 +20,12 @@ import { Seg } from "../chat/model/Seg";
 import { reasoningPill } from "../chat/model/levels";
 import { Appearance } from "./Appearance";
 import { AccountsPage } from "./accounts/AccountsPage";
+import { ConnectionsPage } from "../connections/ConnectionsPage";
 import { ProvidersPage } from "./providers/ProvidersPage";
 import { TerminalPage } from "./terminal/TerminalPage";
 import { SshMarker } from "../peers/SshMarker";
 import { RemoteMachines } from "../peers/RemoteMachines";
-import { openChangeServer, serverLabel, useServerMode } from "../app/remote";
+import { openChangeServer, phonePage, serverLabel, useServerMode } from "../app/remote";
 import { gateShell } from "../app/BridgeGate";
 import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
@@ -61,6 +62,7 @@ const APP_PAGES: { id: string; label: Key }[] = [
   { id: "usage", label: "set.usage" },
   { id: "terminal", label: "set.terminal" },
   { id: "agents", label: "set.agents" },
+  { id: "connections", label: "set.connections" },
   { id: "providers", label: "set.providers" },
   { id: "memory", label: "set.memory" },
   { id: "computer", label: "set.computer" },
@@ -72,11 +74,13 @@ export const statusText = (status: string) => (STATUS[status] ? t(STATUS[status]
 
 export default function Settings({ page }: SlotProps["settings"]) {
   const s = useStore();
+  // a phone gets neither the Connections page nor its op (rule 122)
+  const appPages = phonePage() ? APP_PAGES.filter((p) => p.id !== "connections") : APP_PAGES;
   const botName = page.startsWith("bot:") ? page.slice(4) : null;
   const bot = botName ? s.bots.find((b) => b.name === botName) : undefined;
   const current = bot
     ? `bot:${bot.name}`
-    : page === "bots" || page === "accounts" || APP_PAGES.some((p) => p.id === page)
+    : page === "bots" || page === "accounts" || appPages.some((p) => p.id === page)
       ? page
       : "general";
   const [q, setQ] = useState("");
@@ -88,7 +92,7 @@ export default function Settings({ page }: SlotProps["settings"]) {
   const remote = useServerMode().mode === "remote";
   const shells = useShells();
   const results = q.trim()
-    ? searchSettings(settingsEntries({ mac: isMacPlatform(), remote, shells: !!shells?.length, themes: !!themeHost(), bots: s.bots }), q)
+    ? searchSettings(settingsEntries({ mac: isMacPlatform(), remote, shells: !!shells?.length, themes: !!themeHost(), phone: phonePage(), bots: s.bots }), q)
     : null;
 
   // ⌘F / Ctrl+F while Settings is the surface in use (nothing focused, or focus in it); a terminal or the chat keeps
@@ -250,7 +254,7 @@ export default function Settings({ page }: SlotProps["settings"]) {
               </NavItem>
             ))}
             <div className="st-sh st-sh2">{t("set.app")}</div>
-            {APP_PAGES.map((p) => (
+            {appPages.map((p) => (
               <NavItem key={p.id} id={p.id} current={current} onPick={s.openSettings}>
                 {t(p.label)}
               </NavItem>
@@ -273,6 +277,8 @@ export default function Settings({ page }: SlotProps["settings"]) {
           <TerminalPage />
         ) : current === "agents" ? (
           <AgentsPage />
+        ) : current === "connections" ? (
+          <ConnectionsPage />
         ) : current === "providers" ? (
           <ProvidersPage />
         ) : current === "computer" ? (

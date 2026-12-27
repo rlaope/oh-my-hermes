@@ -373,6 +373,22 @@
         }
       }
     },
+    "chat.resync": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
     "clarify.request": {
       "fields": {
         "bot": {
@@ -2715,6 +2731,23 @@
         }
       },
       "result": "ComputerToggle"
+    },
+    "connections.status": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "fresh": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "source": {
+          "optional": false,
+          "type": "ConnectionSource"
+        }
+      },
+      "result": "ConnectionsAnswer"
     },
     "delegation.pause": {
       "params": {

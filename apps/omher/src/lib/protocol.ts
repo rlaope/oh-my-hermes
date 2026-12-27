@@ -544,6 +544,58 @@ export interface PluginRow {
 
 /** One MCP app of a bot: a catalog entry, or a server only its config has (`apps.list`, BOUNDARY rule 41). `state` comes from the bot's
  *  `mcp_servers` and whether Hermes keeps a sign-in for it; `unknown` when the bot's config could not be read. */
+export type ConnectionSource = "messengers" | "apps" | "models" | "plugins" | "managers";
+/** Why a source could not say: the bot is off, no answer in time, an error, a Hermes without it, no Hermes here. */
+export type ConnectionWhy = "" | "offline" | "timeout" | "failed" | "unsupported" | "missing";
+export interface ConnectionMessenger {
+  id: string;
+  status: PlatformStatus;
+  /** The reason kind OMH read (`discord_token_rejected`, ...), "" when none. */
+  reason: string;
+}
+/** One MCP server: what the bot's files say, and what its running gateway says ("" with `live_why` when it does not). */
+export interface ConnectionApp {
+  id: string;
+  config: AppState;
+  live: string;
+  live_why: ConnectionWhy;
+  needs_auth: boolean;
+  disabled: boolean;
+}
+/** One provider of the bot's credential pool: how many credentials Hermes calls ok, resting, signed out, or other. */
+export interface ConnectionModel {
+  id: string;
+  ok: number;
+  exhausted: number;
+  dead: number;
+  unknown: number;
+  /** When the first resting one is tried again (seconds). */
+  resets_at: number | null;
+}
+/** One plugin that asks for a key: how many are set, and the names of those that are not (`optional`: it runs without). */
+export interface ConnectionPlugin {
+  id: string;
+  enabled: boolean;
+  saved: number;
+  missing: string[];
+  missing_n: number;
+  optional: string[];
+  optional_n: number;
+}
+export interface ConnectionManager {
+  id: string;
+  name: string;
+  enabled: boolean;
+  unlocked: boolean;
+}
+type ConnectionRead<S extends ConnectionSource, R> = { bot: string; source: S; why: ConnectionWhy; checked_at: number; rows: R[] };
+export type ConnectionsAnswer =
+  | ConnectionRead<"messengers", ConnectionMessenger>
+  | ConnectionRead<"apps", ConnectionApp>
+  | ConnectionRead<"models", ConnectionModel>
+  | ConnectionRead<"plugins", ConnectionPlugin>
+  | ConnectionRead<"managers", ConnectionManager>;
+
 export type AppState = "available" | "installed" | "disabled" | "needs_signin" | "unknown";
 export interface AppRow {
   name: string;
@@ -1636,6 +1688,9 @@ export interface OpMap {
   "apps.install": { params: { bot: string; name: string }; result: AppRun };
   "apps.login": { params: { bot: string; name: string }; result: AppRun };
   "apps.remove": { params: { bot: string; name: string }; result: AppRun };
+  /** What one source says about one bot's services (Settings › Connections, rule 122). Facts only: the page decides the
+   *  state. `fresh` reads again. Refused to a phone. */
+  "connections.status": { params: { bot: string; source: ConnectionSource; fresh?: boolean }; result: ConnectionsAnswer };
   /** Live MCP server runtime status, tool probe, and gateway reload via Hermes 1.0.0+ RPCs (rule 90). */
   "mcp.status": { params: { bot: string }; result: McpStatusResult };
   "mcp.test": { params: { bot: string; name: string; refresh?: boolean }; result: McpTestResult };
@@ -2366,6 +2421,8 @@ export type BridgeEvent =
   /** omher accounts changed (added, removed, made active); the Accounts views re-read accounts.list. */
   | (EventBase & { event: "accounts.update" })
   | (EventBase & { event: "folder.closed"; reason?: string })
+  /** The bridge re-attached after a Hermes event replay gap; reload the chat for missed state. */
+  | (EventBase & { event: "chat.resync" })
   | (EventBase & {
       event: "routine.ran";
       routine_id: string;

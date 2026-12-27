@@ -28,6 +28,7 @@ function shell() {
     picture: vi.fn(async () => new ArrayBuffer(0)),
     pickPicture: async () => null,
     putPicture: async () => "p.jpg",
+    choice: async () => ({ version: 1, dark: null, light: null, mode: null, undo: [] }),
   } satisfies ThemeHost;
   vi.stubGlobal("window", { __omherThemeHost: host });
   /** As an agent would: the file, then the watcher. */

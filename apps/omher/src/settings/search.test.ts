@@ -167,6 +167,7 @@ const PAGE_SOURCE: Record<keyof typeof SETTING_ROWS, string[]> = {
   memory: [read("settings/memory/MemoryPage.tsx")],
   terminal: [read("settings/terminal/TerminalPage.tsx")],
   agents: [read("settings/agents/AgentsPage.tsx")],
+  connections: [read("connections/ConnectionsPage.tsx")],
   providers: [read("settings/providers/ProvidersPage.tsx")],
   computer: [read("settings/computer/ComputerPage.tsx")],
 };
@@ -175,6 +176,10 @@ const PAGE_SOURCE: Record<keyof typeof SETTING_ROWS, string[]> = {
 const NOT_OFFERED: Partial<Record<keyof typeof SETTING_ROWS, Record<string, string>>> = {
   accounts: { "nav.accounts": "the page's own title: the page is the entry" },
   agents: { "ag.addTitle": "the add form's heading, shown only while the form is open" },
+  connections: {
+    "set.connections": "the page's own title: the page is the entry",
+    "cn.agents": "a link line to Accounts, which is an entry",
+  },
   providers: { "set.providers": "the page's own title: the page is the entry" },
   computer: {
     "set.computer": "the page's own title: the page is the entry",

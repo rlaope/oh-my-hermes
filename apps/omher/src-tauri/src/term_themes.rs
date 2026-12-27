@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter};
 
-/// Something under `~/.omher/term-themes` changed: the page reads the themes again.
+/// Something under `~/.omher/term-themes`, or the choice of a theme, changed: the page reads both again.
 pub const EVENT: &str = "omher-term-themes-changed";
 /// The largest `theme.json`: a full one is about 1 KB.
 pub const MAX_FILE: u64 = 16 * 1024;
@@ -400,7 +400,7 @@ pub fn root(home: &Path) -> PathBuf {
     layout::config_dir(home).join("term-themes")
 }
 
-fn is_plain_dir(path: &Path) -> bool {
+pub(crate) fn is_plain_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink() && !layout::is_reparse_point(&m))
 }
 
@@ -411,7 +411,7 @@ fn folder(home: &Path, id: &str) -> Option<PathBuf> {
 }
 
 /// The bytes of the plain file `path`, at most `max`.
-fn read_plain(path: &Path, max: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_plain(path: &Path, max: u64) -> Option<Vec<u8>> {
     layout::open_regular_no_follow(path).ok().and_then(|f| read_capped(f, max))
 }
 
@@ -502,10 +502,10 @@ fn picture_stamp(dir: &Path, file: &str) -> Result<String, Problem> {
 /// Beside `theme.json`, while the theme uses no picture: the name of the one it used last.
 const LAST: &str = ".last-picture";
 
-/// The last picture the theme in `dir` used, when it is still there.
+/// The last picture the theme in `dir` used, when it can still be used.
 fn last_picture(dir: &Path) -> Option<String> {
     let name = String::from_utf8(read_plain(&dir.join(LAST), 100)?).ok()?;
-    (valid_picture_name(&name) && fs::symlink_metadata(dir.join(&name)).is_ok_and(|m| m.is_file())).then_some(name)
+    (valid_picture_name(&name) && picture_stamp(dir, &name).is_ok()).then_some(name)
 }
 
 /// The theme in folder `id`, checked, its picture too. Nothing holds up a change meanwhile: one that came between the
@@ -693,12 +693,14 @@ pub fn save(home: &Path, theme: &Value, base: Option<&str>, drop: Option<&str>) 
         }
         _ => None,
     };
-    // before the theme: it says nothing while the theme uses a picture
+    // before the theme: it says nothing while the theme uses a picture. Something else by that name (a link, a folder)
+    // is left alone, and then no picture is offered to go back to
     if let (Some(was), None) = (&was, used) {
-        if drop == Some(was) {
-            let _ = fs::remove_file(dir.join(LAST));
-        } else {
-            layout::atomic_write_owner_only(home, &dir.join(LAST), was.as_bytes()).map_err(|_| UNAVAILABLE)?;
+        let note = dir.join(LAST);
+        if drop != Some(was) {
+            let _ = layout::atomic_write_owner_only(home, &note, was.as_bytes());
+        } else if fs::symlink_metadata(&note).is_ok_and(|m| m.is_file()) {
+            let _ = fs::remove_file(note);
         }
     }
     let body = serde_json::to_string_pretty(&theme).map_err(|e| e.to_string())? + "\n";
@@ -732,11 +734,14 @@ fn look(home: &Path) -> Seen {
         }
         seen.push((format!("{id}/"), None));
     }
+    // which theme is in use, as `omher theme apply` changes it (term_choice.rs)
+    let choice = crate::term_choice::path(home);
+    seen.push((String::new(), fs::symlink_metadata(choice).ok().map(|m| mark(&m))));
     seen.sort();
     seen
 }
 
-/// Tells the page when a theme folder changed, whoever changed it.
+/// Tells the page when a theme folder or the choice of one changed, whoever changed it.
 pub struct Watcher(Arc<AtomicBool>);
 
 impl Watcher {
@@ -769,7 +774,7 @@ impl Watcher {
 /// One change to the folders at a time. Reading them waits for nobody ([`check`]).
 static IO: Mutex<()> = Mutex::new(());
 
-async fn off_main<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(crate) async fn off_main<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
@@ -1149,6 +1154,54 @@ mod tests {
         fs::remove_dir_all(home).unwrap();
     }
 
+    #[test]
+    fn a_note_of_the_last_picture_that_cannot_be_written_holds_up_no_save() {
+        let home = home("note");
+        let image = with(minimal("a"), "background", json!({"type": "image", "file": "p.jpg"}));
+        let none = with(minimal("a"), "background", json!({"type": "none"}));
+        write(&home, "a", "theme.json", image.to_string().as_bytes());
+        write(&home, "a", "p.jpg", &jpeg(5, 5));
+        let note = root(&home).join("a").join(LAST);
+        let mine = home.join("mine");
+        fs::write(&mine, "mine").unwrap();
+        for case in if cfg!(unix) { &["folder", "link"][..] } else { &["folder"][..] } {
+            if *case == "folder" {
+                fs::create_dir(&note).unwrap();
+            } else {
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&mine, &note).unwrap();
+            }
+            let e = save(&home, &image, Some(&check(&home, "a").stamp), None).unwrap();
+            let e = save(&home, &none, Some(&e.stamp), None).unwrap_or_else(|why| panic!("{case}: {why}"));
+            assert_eq!((e.problems.len(), e.spare), (0, None), "{case}");
+            // removed in Settings: the note goes, what is not one stays
+            let e = save(&home, &image, Some(&check(&home, "a").stamp), None).unwrap();
+            save(&home, &none, Some(&e.stamp), Some("p.jpg")).unwrap();
+            assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
+            if *case == "folder" {
+                fs::remove_dir(&note).unwrap();
+            } else {
+                #[cfg(unix)]
+                assert!(fs::symlink_metadata(&note).unwrap().file_type().is_symlink());
+            }
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_last_picture_that_cannot_be_used_now_is_not_offered() {
+        let home = home("spare-bad");
+        write(&home, "a", "theme.json", minimal("a").to_string().as_bytes());
+        write(&home, "a", "p.jpg", &jpeg(5, 5));
+        fs::write(root(&home).join("a").join(LAST), "p.jpg").unwrap();
+        assert_eq!(check(&home, "a").spare.as_deref(), Some("p.jpg"));
+        for bad in [&b"not a picture"[..], &jpeg(9000, 9000)] {
+            write(&home, "a", "p.jpg", bad);
+            assert_eq!(check(&home, "a").spare, None);
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
+
     /// macOS and Windows find a file whatever the case of its name.
     #[cfg(any(target_os = "macos", windows))]
     #[test]
@@ -1278,6 +1331,8 @@ mod tests {
         write(&home, "a", "p.jpg", &jpeg(6, 6));
         assert!(changed());
         fs::remove_dir_all(root(&home).join("a")).unwrap();
+        assert!(changed() && !changed());
+        fs::write(crate::term_choice::path(&home), "{}").unwrap();
         assert!(changed() && !changed());
         fs::remove_dir_all(home).unwrap();
     }

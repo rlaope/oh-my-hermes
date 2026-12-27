@@ -16,6 +16,7 @@ import { getDraft, MAX_LEN, onDraftChange, setDraft } from "../../app/drafts";
 import { t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { useNarrow, usePhone } from "../../app/narrow";
+import { phonePage } from "../../app/remote";
 import { commandLike, suggestionKey } from "./nextPrompt";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
 import { useVoiceMic } from "../voice/useVoiceMic";
@@ -236,6 +237,11 @@ export function Composer({
   // where an ArrowUp/ArrowDown walk through `history` stands (promptHistory.ts)
   const recall = useRef<Recall>(null);
   // leaving this chat mid-walk keeps the text typed before the walk as the draft, not the prompt on show
+  // Chrome ignores typing after an arrow key was pressed in the read-only box, until the selection is set again
+  useEffect(() => {
+    const el = ref.current;
+    if (!offline && el && document.activeElement === el) el.setSelectionRange(el.selectionStart, el.selectionEnd);
+  }, [offline]);
   useEffect(() => () => void (recall.current && setDraft(bot.name, recall.current.draft)), [bot.name]);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
@@ -266,7 +272,7 @@ export function Composer({
   const fileBot = fileTarget ? fileTarget.bot : /^(s|fold):/.test(bot.name) ? undefined : bot.name;
   const fileCwd = fileTarget?.cwd;
   const mentionQuery = useMemo(() => {
-    if (!narrow || !focused || caret === null || (!fileBot && !fileCwd)) return null;
+    if (!narrow || phonePage() || !focused || caret === null || (!fileBot && !fileCwd)) return null;
     const match = /(?:^|\s)@([^\s@]{0,80})$/.exec(text.slice(0, caret));
     if (!match) return null;
     return { start: caret - match[1].length - 1, end: caret, params: { bot: fileBot, cwd: fileCwd, query: match[1], limit: 8 } };
@@ -469,6 +475,7 @@ export function Composer({
   useLayoutEffect(() => {
     // The bot list can arrive after the person has already started a sidebar search.
     if (document.activeElement?.matches('[data-testid="bot-search"]')) return;
+    if (phonePage() && !reply) return; // opening a chat to read it does not raise a phone's keyboard
     ref.current?.focus();
   }, [bot.name, reply?.session_id]);
 
@@ -562,7 +569,7 @@ export function Composer({
     const end = el ? el.selectionEnd : cur.length;
     const put = insertTranscript(cur, start, end, words);
     prefilledText.current = put.text;
-    if (el && !el.disabled) {
+    if (el && !el.readOnly) {
       el.focus();
       el.setSelectionRange(start, end);
       if (document.execCommand?.("insertText", false, put.insert) && el.value === put.text) return;
@@ -875,7 +882,9 @@ export function Composer({
               ref={ref}
               rows={1}
               value={text}
-              disabled={offline}
+              // not `disabled`: that drops the focus, and what is typed after the link is back would go nowhere
+              readOnly={offline}
+              aria-disabled={offline || undefined}
               autoCapitalize="off"
               autoCorrect="off"
               placeholder={
@@ -904,6 +913,7 @@ export function Composer({
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
               onPaste={(e) => {
+                if (offline) return;
                 const files = filesFromTransfer(e.clipboardData);
                 if (files.length && onSendFiles) {
                   e.preventDefault();
@@ -919,6 +929,7 @@ export function Composer({
                 }
               }}
               onKeyDown={(e) => {
+                if (offline) return;
                 const composing = imeComposing(e);
                 if (mentionQuery && mentionHits.length > 0 && !composing) {
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {

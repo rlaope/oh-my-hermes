@@ -684,6 +684,14 @@ CHAT_CARD_COVERAGE_CASES: tuple[ChatCardCoverageCase, ...] = (
         "apply_capability_toggle",
     ),
     ChatCardCoverageCase(
+        "terminal-theme",
+        "Terminal theme",
+        "make a terminal theme for omher",
+        "terminal-theme",
+        "terminal_theme",
+        "make_terminal_theme",
+    ),
+    ChatCardCoverageCase(
         "mobile-pair",
         "Mobile pair",
         "pair my phone with this computer",

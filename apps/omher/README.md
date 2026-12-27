@@ -28,6 +28,7 @@ When connected to Hermes Agent `v1.0.0` or newer (with automatic fallback on old
 
 - **Hermes Cloud machines** (Settings › General, TERMINALS 3-tier tree, and `⌘N` device rail): auto-discovers logged-in Cloud machines over your local gateway loopback API, with one-click Wake and Connect ([rule 88](../../docs/OMHER-BOUNDARY.md)).
 - **Live Multi-Bot Rooms member editing**: add or remove bots in an existing room without losing history, guarded by revision fencing ([rule 89](../../docs/OMHER-BOUNDARY.md)).
+- **Connections** (Settings › Connections): one read-only list of what the bots and this computer are signed in to, with what needs you first, one detail per service and Check again; it starts no bot, unlocks nothing and is not on a phone ([rule 122](../../docs/OMHER-BOUNDARY.md)).
 - **Unified live MCP management** (Apps page): live per-server runtime badges, non-catalog configured servers, safe tool-probe `Test`, and `Reload MCP` ([rule 90](../../docs/OMHER-BOUNDARY.md)).
 - **Launch at login & subagent delegation controls**: cross-platform background tray startup (Settings › General › System) and profile-wide active subagent roster with Pause/Resume spawns ([rule 91](../../docs/OMHER-BOUNDARY.md)).
 - **Your computer (remote agents)** (opt-in, default **Off**): lets connected remote or Hermes Cloud agents ask to run tools on this computer through omher's Rust execution authority with per-action consent cards, single-use/chat-scoped grants, stripped secret env vars, and an instant **Revoke all & Stop** kill-switch ([rule 92](../../docs/OMHER-BOUNDARY.md)).
@@ -110,9 +111,12 @@ Check a download against `SHA256SUMS.txt` on the same release:
 ### Where omher looks for Hermes
 
 1. `OMHER_HERMES_PYTHON`, if set (any Python that can import Hermes).
-2. `HERMES_HOME/hermes-agent/venv` (then `.venv`), if `HERMES_HOME` is set.
-3. The installer's default home: `~/.hermes/hermes-agent/venv/bin/python` on macOS and Linux,
+2. `HERMES_HOME/hermes-agent/venv` (then `.venv`), if `HERMES_HOME` is set to a home of your own.
+3. The Hermes desktop app your `hermes` command belongs to (macOS and Linux): the app keeps
+   `~/.local/bin/hermes` a link into itself, and omher reads that link.
+4. The installer's default home: `~/.hermes/hermes-agent/venv/bin/python` on macOS and Linux,
    `%LOCALAPPDATA%\hermes\hermes-agent\venv\Scripts\python.exe` on Windows.
+5. `Hermes Agent.app` in `/Applications` or `~/Applications` (macOS), if it never made that link.
 
 ### No Hermes here: connect to a server
 
@@ -133,32 +137,43 @@ Cloudflare Tunnel or Tailscale, or on a trusted loopback/LAN bind).
   the desktop window open alongside a hidden `"remote-host"` webview). Phone clients authenticate via a bearer token or
   Cloudflare Access JWT; per-request CSP nonces guard the injected bootstrap, and `window.__OMHER_PHONE_TOKEN__` is
   deleted immediately after capture ([rule 113](../../docs/OMHER-BOUNDARY.md)).
-- **Hardened phone boundary**: Rust `phone_gate` refuses all 41 desktop-only Tauri commands on phone webviews, and both
-  `remote/server.mjs` and `bridge/omher_bridge.py` refuse 8 destructive/host-privilege bridge ops (`bots.routes_set`,
-  `bots.delete`, `computer.toggle`, `computer.install`, `computer.grant`, `machines.set`, `device.authorize`,
-  `device.exec`).
-- **Mobile workspace & terminal UX**: responsive `< 700px` layout with Home dashboard, swipe drawer, mobile terminal
-  key bar (`TermKeys`), `TermChat` conversational view + ordered `term_queue`, offline message outbox, self-hosted
-  RFC 8030/8291/8292 Web Push notifications (no third-party webhooks; [rule 114](../../docs/OMHER-BOUNDARY.md)),
-  loopback-only sandboxed Web Preview reverse proxy ([rule 115](../../docs/OMHER-BOUNDARY.md)), safe Git worktree
-  create/remove ([rule 116](../../docs/OMHER-BOUNDARY.md)), and strictly read-only Workspace Files, Extended Diff, and
-  Pull Request inspection ([rule 117](../../docs/OMHER-BOUNDARY.md), [rule 118](../../docs/OMHER-BOUNDARY.md)).
+- **A page for bots only**: every browser at the remote address, on a computer too, gets the phone's own page
+  (`src/phone`, built by `vite.phone.config.ts`) and not the desktop page. It has four things:
+  the bots and their chats and threads, what needs your answer, Rooms to read and reply in, and settings. Terminals,
+  coding agents, files, diffs, previews, accounts and bot setup stay on the computer. Opening the page starts, stops or
+  resizes no terminal there. A web link opens in the browser and pictures, video and sound show in the chat; any other
+  file a bot sent opens on the computer. Bots of a computer you connected over SSH show in the
+  list too; omher on the computer makes that connection.
+- **An allow list**: a phone may use only the commands and bridge ops that `remote/phone-allow.json` names, each group
+  with its reason. Everything else is refused by the web server, by the app and by the bridge, a new op too. A phone
+  cannot allow a command for good, turn approvals off (`/yolo`, `/approvals`), give a goal a shell check
+  (`/goal gate`) or pick a folder. The slash commands it has are `/new`, `/clear`, `/stop`, `/status`, `/usage`, `/help`,
+  `/undo`, `/context`, `/title`, `/btw`, `/deny`, `/compress` and `/goal` with plain words, `status`, `show`, `pause` or
+  `clear`; a bot's skills work by name. Everything else, a new Hermes command too, is for the computer. It writes in a
+  bot's chat and threads, not in a chat you opened in a folder. A login, code, key or password a bot asks for is entered
+  on the computer; a phone shows no card for it yet. It can still have a bot run things: by asking in a chat,
+  where a bot can also be asked to add an automation, and by allowing a command once or for the session. Give the
+  address and sign-in only to people you would let do that ([rule 113](../../docs/OMHER-BOUNDARY.md)).
+- **Notifications**: self-hosted Web Push tells of a bot's approvals, questions, failures and finished turns, and a tap
+  opens that chat. No third-party webhooks ([rule 114](../../docs/OMHER-BOUNDARY.md)).
 
 ## Command line
 
 The omher binary answers a few read-only commands, so an agent or a script can ask what runs without opening the
 window. They never start the app, the bridge or anything on the network, and write nothing
+but what `omher theme` is asked for: a drawing of a theme, and which theme is in use
 ([boundary rule 80](../../docs/OMHER-BOUNDARY.md)).
 
 ```sh
 omher ls [--json]        # TERMINALS sessions: link id, state, CLI, title, folder (--json adds wait_kind, written_at, stale)
 omher status [--json]    # counts by state, SSH peers, custom agents, whether the app runs
 omher open <link id>     # or omher://terminal/<id>: asks the OS to open that terminal in omher
+omher theme help         # terminal themes: list, check, preview, apply, undo
 omher --skill            # the full manual for agents: every command, its JSON fields and exit codes
 omher help               # short usage
 ```
 
-Exit codes: 0 ok, 1 read error, 2 usage error. `ls` and `status` read only omher's own owner-only files under
+Exit codes: 0 ok, 1 read error, 2 usage error (`omher theme help` lists its three more). `ls` and `status` read only omher's own owner-only files under
 `~/.omher` (the TERMINALS status files, `peers.json`, `custom-agents.json`), and of a terminal only what its status
 file already holds for bots; never its output, a command or a dialog's text. Status files are kept on macOS and Linux
 only, so `ls` is empty on Windows. Typing into a terminal is not a command here: a bot asks through its

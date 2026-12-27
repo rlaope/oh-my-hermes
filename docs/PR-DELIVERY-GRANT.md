@@ -26,7 +26,8 @@ secrets behind environments with required reviewers (see the list below). The
 gate refuses the obvious self-grant spellings, but that list is not complete.
 
 **What changes when this ships.** In a cron job (a PR watch included), a
-webhook or `api_server` run, a `hermes chat -q` run or a delegated child:
+webhook or `api_server` run, a `hermes chat -q` run, a Kanban worker or a
+delegated child:
 
 - A command that pushes a branch or opens a PR is refused with a hand-off
   until the person runs `omh capability-policy pr-delivery on` for that
@@ -129,7 +130,10 @@ A session counts as unattended when it is one of these:
 - a cron turn (Hermes builds every cron agent with `platform="cron"`, and OMH
   records the platform `pre_llm_call` passes);
 - a delegated child (`platform="subagent"`, or reported by `subagent_start`);
-- a single-query `hermes chat -q` process.
+- a single-query `hermes chat -q` run, as a process of its own or through the
+  gateway;
+- a Kanban worker, which the gateway admits the same way
+  (`gateway.session_finite`).
 
 | Command class | Attended chat | Unattended | Delegated child |
 | --- | --- | --- | --- |

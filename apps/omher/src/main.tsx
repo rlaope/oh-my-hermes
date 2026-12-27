@@ -9,6 +9,7 @@ import { bootResume } from "./app/resumeBoot";
 import { listenSessionEnd } from "./app/sessionEnd";
 import { startTermLinks } from "./sessions/termLinkOpen";
 import { startTermShare } from "./sessions/termShare";
+import { startThemeChoice } from "./sessions/term/theme-choice";
 import { resolveTheme } from "./app/theme";
 import { readTheme } from "./state/store";
 import { learnThisHost } from "./terminal/host";
@@ -40,6 +41,8 @@ function launch() {
   startTermLinks();
   // the status files bots holding a terminal link read, and the requests they leave (shown as cards, typed only on Allow)
   startTermShare();
+  // a terminal theme applied from outside (`omher theme apply`), now or while omher was closed
+  startThemeChoice();
   createRoot(document.getElementById("root")!).render(
     <BridgeGate>
       <App />

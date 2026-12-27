@@ -620,10 +620,9 @@ pub fn read_state(home: &Path) -> LayoutState {
     }
 }
 
-/// Write `body` atomically to `target` (temp file + rename, mode `0o600` on Unix).
-pub(crate) fn atomic_write_owner_only(home: &Path, target: &Path, body: &[u8]) -> Result<(), String> {
-    ensure_safe_target(home, target)?;
-    let dir = config_dir(home);
+/// `~/.omher` is there and is a folder of its own, never a link; made for the owner alone when it is not.
+pub(crate) fn ensure_dir_owner_only(home: &Path) -> Result<(), String> {
+    let dir = ensure_safe_dir(home)?;
     if !dir.exists() {
         fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
         #[cfg(unix)]
@@ -633,6 +632,14 @@ pub(crate) fn atomic_write_owner_only(home: &Path, target: &Path, body: &[u8]) -
         }
         ensure_safe_dir(home)?;
     }
+    Ok(())
+}
+
+/// Write `body` atomically to `target` (temp file + rename, mode `0o600` on Unix).
+pub(crate) fn atomic_write_owner_only(home: &Path, target: &Path, body: &[u8]) -> Result<(), String> {
+    ensure_safe_target(home, target)?;
+    ensure_dir_owner_only(home)?;
+    let dir = config_dir(home);
     let name = target.file_name().and_then(|n| n.to_str()).unwrap_or("layout.json");
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = dir.join(format!(".{name}.tmp.{}.{seq}", std::process::id()));

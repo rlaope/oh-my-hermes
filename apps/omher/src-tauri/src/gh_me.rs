@@ -48,6 +48,8 @@ pub struct GhAccount {
     pub active: bool,
     /// gh's own word: `success` when the login works; anything else (`error`, `timeout`) means sign in again
     pub state: String,
+    /// Why it is not `success`, one fixed word (`why_of`), never gh's own text: "" for `success`.
+    pub why: &'static str,
     pub scopes: Vec<String>,
 }
 
@@ -55,10 +57,13 @@ pub struct GhAccount {
 pub struct GhAccounts {
     /// gh was found
     pub installed: bool,
+    /// gh gave its list; false when it did not answer, so an empty one is not read as signed out
+    pub read: bool,
     pub accounts: Vec<GhAccount>,
 }
 
-/// One account row of `gh auth status --json hosts`: only these five fields are read. Any other field the CLI prints
+/// One account row of `gh auth status --json hosts`: only these six fields are read, and `error` leaves
+/// only as one fixed word (`why_of`). Any other field the CLI prints
 /// (a token, should a gh version print one) is skipped by the parser and never becomes a value in omher.
 #[derive(Deserialize)]
 struct StatusRow {
@@ -70,6 +75,9 @@ struct StatusRow {
     active: bool,
     #[serde(default)]
     state: String,
+    /// used only when it is a string: gh may print `null`, and that must not lose the list
+    #[serde(default)]
+    error: Option<Value>,
     #[serde(default)]
     scopes: Option<Value>,
 }
@@ -113,7 +121,23 @@ pub fn status_argv() -> Vec<String> {
     vec!["auth".into(), "status".into(), "--json".into(), "hosts".into()]
 }
 
-/// The accounts of a `gh auth status --json hosts` answer: host, login, active, state and scopes, nothing else.
+/// Why gh did not confirm an account: `refused` (GitHub answered 401: sign in again), `other` (GitHub answered another
+/// refusal), or `unreachable` (no usable answer: offline, a proxy, a timeout, a rate limit, a server error), which says
+/// nothing about the sign-in.
+fn why_of(state: &str, error: &str) -> &'static str {
+    if state == "success" {
+        return "";
+    }
+    let code = error.strip_prefix("HTTP ").and_then(|e| e.get(..3)).and_then(|c| c.parse::<u16>().ok());
+    match code {
+        Some(401) => "refused",
+        Some(407 | 408 | 429) => "unreachable",
+        Some(400..=499) if !error.to_ascii_lowercase().contains("rate limit") => "other",
+        _ => "unreachable",
+    }
+}
+
+/// The accounts of a `gh auth status --json hosts` answer: host, login, active, state, why and scopes, nothing else.
 /// A row whose host or login is not well formed is left out.
 pub fn parse_auth_status(out: &str) -> Result<Vec<GhAccount>, String> {
     let doc: StatusDoc = serde_json::from_str(out.trim()).map_err(|_| "gh answered something that is not its account list".to_string())?;
@@ -131,7 +155,12 @@ pub fn parse_auth_status(out: &str) -> Result<Vec<GhAccount>, String> {
             };
             let scopes = scopes.into_iter().filter(|s: &String| s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-'))).take(30).collect();
             let state = if r.state.chars().all(|c| c.is_ascii_lowercase()) && r.state.len() <= 16 { r.state } else { "error".into() };
-            all.push(GhAccount { host, login: r.login, active: r.active, state, scopes });
+            let error = Zeroizing::new(match r.error {
+                Some(Value::String(s)) => s,
+                _ => String::new(),
+            });
+            let why = why_of(&state, &error);
+            all.push(GhAccount { host, login: r.login, active: r.active, state, why, scopes });
         }
     }
     Ok(all)
@@ -537,7 +566,7 @@ impl Me {
     /// The GitHub accounts gh is signed in to (kept 60 seconds; `fresh` asks again). gh missing: none, `installed`
     /// false.
     pub fn accounts(&self, fresh: bool) -> GhAccounts {
-        self.detect(fresh).unwrap_or_else(|| GhAccounts { installed: self.exe().is_some(), accounts: vec![] })
+        self.detect(fresh).unwrap_or_else(|| GhAccounts { installed: self.exe().is_some(), read: false, accounts: vec![] })
     }
 
     fn exe(&self) -> Option<PathBuf> {
@@ -555,12 +584,12 @@ impl Me {
             }
         }
         let got = match self.exe() {
-            None => GhAccounts { installed: false, accounts: vec![] },
+            None => GhAccounts { installed: false, read: true, accounts: vec![] },
             Some(exe) => {
                 // an inherited token would make gh list its owner as active and gh's own logins as not
                 let ran = self.run(&exe, &status_argv(), &[]).ok()?;
                 let out = Zeroizing::new(ran.out);
-                GhAccounts { installed: true, accounts: dedupe(parse_auth_status(&out).ok()?) }
+                GhAccounts { installed: true, read: true, accounts: dedupe(parse_auth_status(&out).ok()?) }
             }
         };
         if let Ok(mut g) = self.accounts.lock() {
@@ -755,18 +784,50 @@ mod tests {
     }
 
     #[test]
-    fn auth_status_keeps_five_fields_and_never_the_token() {
+    fn why_gh_did_not_confirm_an_account_is_one_fixed_word() {
+        // the texts of gh 2.97.0
+        for (state, error, why) in [
+            ("success", "", ""),
+            ("error", "HTTP 401: Bad credentials (https://api.github.com/)", "refused"),
+            ("error", "Get \"https://api.github.com/\": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused", "unreachable"),
+            ("error", "Get \"https://api.github.com/\": dial tcp: lookup api.github.com: no such host", "unreachable"),
+            ("timeout", "", "unreachable"),
+            ("error", "", "unreachable"),
+            ("error", "HTTP 403: API rate limit exceeded (https://api.github.com/)", "unreachable"),
+            ("error", "HTTP 429: slow down", "unreachable"),
+            ("error", "HTTP 407: Proxy Authentication Required", "unreachable"),
+            ("error", "HTTP 408: Request Timeout", "unreachable"),
+            ("error", "HTTP 502: Bad Gateway", "unreachable"),
+            ("error", "HTTP 403: Resource protected by organization SAML enforcement", "other"),
+            ("error", "HTTP \u{d55c}\u{ae00}", "unreachable"),
+        ] {
+            assert_eq!(why_of(state, error), why, "{state} {error}");
+        }
+    }
+
+    #[test]
+    fn an_error_that_is_not_text_does_not_lose_the_accounts() {
+        let doc = r#"{"hosts":{"github.com":[
+            {"login":"octo","host":"github.com","active":true,"state":"success","error":null},
+            {"login":"work","host":"github.com","active":false,"state":"error","error":{"code":401}}]}}"#;
+        let got = parse_auth_status(doc).unwrap();
+        assert_eq!(got.iter().map(|a| (a.login.as_str(), a.why)).collect::<Vec<_>>(), vec![("octo", ""), ("work", "unreachable")]);
+    }
+
+    #[test]
+    fn auth_status_keeps_six_fields_and_never_the_token() {
         let fake = "gho_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE";
         assert!(AUTH.contains(fake), "the fixture carries a token field");
         let got = parse_auth_status(AUTH).unwrap();
         assert_eq!(got.len(), 3);
-        assert_eq!(got[0], GhAccount { host: "ghe.example.com".into(), login: "octo-corp".into(), active: true, state: "error".into(), scopes: vec![] });
+        assert_eq!(got[0], GhAccount { host: "ghe.example.com".into(), login: "octo-corp".into(), active: true, state: "error".into(), why: "refused", scopes: vec![] });
         assert_eq!(got[1].login, "octo");
         assert!(got[1].active);
         assert_eq!(got[1].scopes, vec!["gist", "read:org", "repo", "workflow"]);
         assert_eq!((got[2].login.as_str(), got[2].active, got[2].state.as_str()), ("octo-work", false, "success"));
         let dump = format!("{got:?}{}", serde_json::to_string(&got).unwrap());
         assert!(!dump.contains(fake) && !dump.contains("gho_") && !dump.contains("token"), "{dump}");
+        assert!(!dump.contains("HTTP") && !dump.contains("credentials"), "gh's own words stay here: {dump}");
         // a row with a hostile login is left out; junk is an error, not a panic
         let hostile = r#"{"hosts":{"github.com":[{"login":"--show-token","host":"github.com","active":false,"state":"success"}]}}"#;
         assert!(parse_auth_status(hostile).unwrap().is_empty());
@@ -881,7 +942,7 @@ mod tests {
         assert!(!me.search_slot("a@github.com", 2), "26 + 2 passes 27");
         assert!(me.search_slot("a@github.com", 1));
         assert!(me.search_slot("b@github.com", 2), "each account has its own minute");
-        let acc = |l: &str, active: bool| GhAccount { host: "github.com".into(), login: l.into(), active, state: "success".into(), scopes: vec![] };
+        let acc = |l: &str, active: bool| GhAccount { host: "github.com".into(), login: l.into(), active, state: "success".into(), why: "", scopes: vec![] };
         assert_eq!(dedupe(vec![acc("octo", true), acc("Octo", false), acc("work", false)]).iter().map(|a| a.login.as_str()).collect::<Vec<_>>(), vec!["octo", "work"]);
         assert!(repo_account_ok("octo@github.com").is_ok());
         assert!(repo_account_ok("octo@ghe.example.com").is_err());

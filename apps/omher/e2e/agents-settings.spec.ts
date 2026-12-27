@@ -85,10 +85,11 @@ test("the page lists every offered agent read-only with its tier and whether it 
   // nothing on the built-in rows can be changed
   await expect(page.locator("[data-testid=agents-builtins] button, [data-testid=agents-builtins] input")).toHaveCount(0);
   await expect(page.getByTestId("agents-mine")).toContainText("No agents of your own yet");
-  // the page sits between Terminal and Providers
+  // the page sits between Terminal and Connections, which Providers follows
   const names = await page.locator(".st-nav button").allTextContents();
   expect(names.indexOf("Agents")).toBe(names.indexOf("Terminal") + 1);
-  expect(names.indexOf("Providers")).toBe(names.indexOf("Agents") + 1);
+  expect(names.indexOf("Connections")).toBe(names.indexOf("Agents") + 1);
+  expect(names.indexOf("Providers")).toBe(names.indexOf("Connections") + 1);
 });
 
 test("Save opens the confirm card with the exact command; Cancel writes nothing", async ({ page }) => {

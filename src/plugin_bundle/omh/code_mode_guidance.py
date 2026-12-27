@@ -10,10 +10,8 @@ success in the next model turn.
 This module carries that discipline as a bounded, static guidance block that
 ``transform_tool_result`` appends into the first ``execute_code`` result of a
 session, under its own JSON key so the host's result parsing is untouched.
-The rules were derived from reading the host implementation
-(``tools/code_execution_tool.py``): each ``execute_code`` run is a fresh
-child process, so state persists only through files, and the host surfaces
-``exit_code`` but cannot see whether the script verified its own effects.
+The host surfaces ``exit_code`` but cannot see whether the script verified its
+own effects.
 
 The guidance is prepared instruction only. Injecting it is not evidence that
 a script followed it, and an ``exit_code`` of 0 in an annotated result is
@@ -38,16 +36,13 @@ CODE_MODE_DISCIPLINE_RULES: Final[tuple[str, ...]] = (
     "Never swallow failures: no bare except or except-pass; let errors "
     "propagate so they surface as a non-zero exit_code.",
     "exit_code 0 is not verified success. After a script mutates files or "
-    "state, re-read the mutated target and confirm the change before "
-    "reporting it done.",
+    "state, confirm the change before reporting it done, unless the tool "
+    "already returned verified: true.",
     "Route every derived number (counts, sums, set differences, date math) "
     "through code and print it; never report a figure the script did not "
     "print.",
     "Destructive operations run as a dry run first: print the affected set, "
     "then mutate only after it is confirmed.",
-    "Scripts do not share variables — each execute_code run is a fresh "
-    "process. Persist intermediate state to files and read it back instead "
-    "of re-fetching the same data.",
 )
 
 _GUIDANCE_HEADER: Final = "[OMH Code-Mode Discipline]"
