@@ -6,6 +6,7 @@
 //! The person picks a picture in the system's own dialog, which this module opens, so the page never names a path; the
 //! page draws it again and hands back a JPEG, which is what the folder keeps. A thread looks at the folders once a
 //! second, as layout.rs does for its file, and tells the page when something in them changed.
+use crate::bundled_themes::{self, Bundled};
 use crate::layout;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -394,6 +395,8 @@ pub struct Entry {
     pub picture: String,
     /// the last picture the theme used, when it uses none now and the file is still there: Picture goes back to it
     pub spare: Option<String>,
+    /// comes with omher (bundled_themes.rs): it has no folder, and a change to it is made in a copy
+    pub bundled: bool,
 }
 
 pub fn root(home: &Path) -> PathBuf {
@@ -508,9 +511,29 @@ fn last_picture(dir: &Path) -> Option<String> {
     (valid_picture_name(&name) && picture_stamp(dir, &name).is_ok()).then_some(name)
 }
 
-/// The theme in folder `id`, checked, its picture too. Nothing holds up a change meanwhile: one that came between the
+/// The theme `id` that comes with omher, unless something of that name is in the person's folders: theirs is used then.
+fn bundled(home: &Path, id: &str) -> Option<&'static Bundled> {
+    bundled_themes::find(id).filter(|b| fs::symlink_metadata(root(home).join(b.id)).is_err())
+}
+
+impl Bundled {
+    fn entry(&self) -> Entry {
+        let (theme, problems) = match serde_json::from_slice(self.file).map(|v| validate(&v, self.id)) {
+            Ok(Ok(theme)) => (Some(theme), Vec::new()),
+            Ok(Err(problems)) => (None, problems),
+            Err(_) => (None, Vec::new()),
+        };
+        let picture = self.picture.map(|b| stamp_of(Some(b))).unwrap_or_default();
+        Entry { id: self.id.into(), theme, problems, stamp: stamp_of(Some(self.file)), picture, spare: None, bundled: true }
+    }
+}
+
+/// The theme `id`, checked, its picture too. Nothing holds up a change meanwhile: one that came between the
 /// file and its picture is looked at again.
 pub fn check(home: &Path, id: &str) -> Entry {
+    if let Some(b) = bundled(home, id) {
+        return b.entry();
+    }
     let mut entry = look_at(home, id);
     for _ in 0..3 {
         let now = || folder(home, id).map(|dir| stamp_of(read_plain(&dir.join("theme.json"), MAX_FILE).as_deref()));
@@ -523,7 +546,7 @@ pub fn check(home: &Path, id: &str) -> Entry {
 }
 
 fn look_at(home: &Path, id: &str) -> Entry {
-    let mut entry = Entry { id: id.into(), theme: None, problems: Vec::new(), stamp: String::new(), picture: String::new(), spare: None };
+    let mut entry = Entry { id: id.into(), theme: None, problems: Vec::new(), stamp: String::new(), picture: String::new(), spare: None, bundled: false };
     let mut refuse = |field: &str, wrong, accepted: &str| entry.problems.push(Problem { field: field.into(), wrong, accepted: accepted.into() });
     if !valid_id(id) {
         refuse("folder", Wrong::Refused, "a name of a-z, 0-9 and -, at most 64 characters");
@@ -592,8 +615,13 @@ fn ids(home: &Path) -> Vec<String> {
     out
 }
 
-/// Every theme folder, by name.
+/// Every theme folder, by name, and then the themes that come with omher.
 pub fn read_all(home: &Path) -> Vec<Entry> {
+    let ours = bundled_themes::ALL.iter().filter_map(|b| bundled(home, b.id)).map(Bundled::entry);
+    read_own(home).into_iter().chain(ours).collect()
+}
+
+fn read_own(home: &Path) -> Vec<Entry> {
     let all: Vec<Entry> = ids(home).iter().map(|id| check(home, id)).collect();
     PICTURES.lock().unwrap().retain(|path, _| !path.starts_with(root(home)) || path.exists());
     all
@@ -601,6 +629,9 @@ pub fn read_all(home: &Path) -> Vec<Entry> {
 
 /// The bytes of theme `id`'s picture.
 pub fn picture(home: &Path, id: &str) -> Result<Vec<u8>, String> {
+    if let Some(b) = bundled(home, id) {
+        return b.picture.map(<[u8]>::to_vec).ok_or(UNAVAILABLE.into());
+    }
     match (folder(home, id), check(home, id).theme.map(|t| t.background)) {
         (Some(dir), Some(Background::Image { file, .. })) => read_picture(&dir, &file).map_err(|p| p.to_string()),
         _ => Err(UNAVAILABLE.into()),
@@ -985,7 +1016,7 @@ mod tests {
     #[test]
     fn the_folders_are_read_and_a_bad_one_says_why() {
         let home = home("read");
-        assert_eq!(read_all(&home), []);
+        assert_eq!(read_own(&home), []);
         write(&home, "good", "theme.json", format!("\u{feff}{}", minimal("good")).as_bytes());
         write(&home, "half", "theme.json", b"{\"version\": 1,");
         write(&home, "empty", "notes.txt", b"");
@@ -1000,7 +1031,7 @@ mod tests {
         picture("pic-gone", None);
         picture("pic-half", Some(&jpeg(9, 9)[..12]));
         picture("pic-huge", Some(&jpeg(9000, 9000)));
-        let all: Vec<(String, String)> = read_all(&home).iter().map(|e| (e.id.clone(), e.problems.iter().map(Problem::to_string).collect::<Vec<_>>().join("|"))).collect();
+        let all: Vec<(String, String)> = read_own(&home).iter().map(|e| (e.id.clone(), e.problems.iter().map(Problem::to_string).collect::<Vec<_>>().join("|"))).collect();
         let want = [
             ("Bad Name", "folder: not accepted; use a name of a-z, 0-9 and -, at most 64 characters"),
             ("big", "theme.json: not accepted; use a file of at most 16 KB, not a link"),
@@ -1259,7 +1290,7 @@ mod tests {
         }
         let read = || {
             READS.set(0);
-            let all = read_all(&home);
+            let all = read_own(&home);
             (READS.get(), all.into_iter().map(|e| e.picture).collect::<Vec<_>>())
         };
         // one that was just written may change once more under the same times: it is not remembered yet
@@ -1307,7 +1338,7 @@ mod tests {
         let moved = home.join("moved");
         fs::rename(root(&home), &moved).unwrap();
         symlink(&moved, root(&home)).unwrap();
-        assert_eq!(read_all(&home), []);
+        assert_eq!(read_own(&home), []);
         assert!(save(&home, &minimal("new"), None, None).is_err() && !moved.join("new").exists());
         fs::remove_dir_all(home).unwrap();
     }
@@ -1334,6 +1365,53 @@ mod tests {
         assert!(changed() && !changed());
         fs::write(crate::term_choice::path(&home), "{}").unwrap();
         assert!(changed() && !changed());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn what_comes_with_omher_is_what_its_folder_holds() {
+        let themes = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes");
+        let mut folders: Vec<String> = fs::read_dir(&themes).unwrap().map(|e| e.unwrap()).filter(|e| e.path().is_dir()).map(|e| e.file_name().into_string().unwrap()).filter(|n| valid_id(n)).collect();
+        folders.sort();
+        assert_eq!(bundled_themes::ALL.iter().map(|b| b.id).collect::<Vec<_>>(), folders);
+        let home = home("bundled");
+        for b in &bundled_themes::ALL {
+            let e = check(&home, b.id);
+            assert!(e.bundled && e.problems.is_empty(), "{e:?}");
+            let theme = e.theme.unwrap();
+            // the person's own font, size and cursor hold under each of them, and no copy is needed to change those
+            let look = Theme { name: theme.name.clone(), author: theme.author.clone(), license: theme.license.clone(), colors: theme.colors.clone(), background: theme.background.clone(), ..validate(&minimal(b.id), b.id).unwrap() };
+            assert_eq!(theme, Theme { kind: theme.kind.clone(), ..look });
+            let Background::Image { file, .. } = &theme.background else {
+                assert!(b.picture.is_none() && super::picture(&home, b.id).is_err());
+                continue;
+            };
+            assert_eq!(super::picture(&home, b.id).unwrap(), fs::read(themes.join(b.id).join(file)).unwrap());
+            // a copy of it can be made: its picture is one the page may hand back
+            assert!(matches!(probe(b.picture.unwrap()), Some((Kind::Jpeg, w, h)) if w.max(h) <= MAX_SIDE));
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_person_s_own_theme_is_used_before_one_of_the_same_name_that_comes_with_omher() {
+        let home = home("own");
+        let ember = |home: &Path| read_all(home).into_iter().filter(|e| e.id == "ember").map(|e| (e.bundled, e.theme.map(|t| t.name))).collect::<Vec<_>>();
+        assert_eq!(ember(&home), [(true, Some("Ember".to_string()))]);
+        // it is not written to: there is no folder of it, and none is made
+        let was = check(&home, "ember");
+        assert_eq!(save(&home, &minimal("ember"), Some(&was.stamp), None), Err(UNAVAILABLE.into()));
+        assert_eq!(put_picture(&home, "ember", &jpeg(9, 9)), Err(UNAVAILABLE.into()));
+        assert!(!root(&home).exists());
+        let file = write(&home, "ember", "theme.json", minimal("ember").to_string().as_bytes());
+        assert_eq!(ember(&home), [(false, Some("Night harbour".to_string()))]);
+        // also one that is not valid now: another look than the person's is not put in its place
+        fs::write(&file, "{").unwrap();
+        assert_eq!(ember(&home), [(false, None)]);
+        write(&home, "moonlit-ridge", "theme.json", minimal("moonlit-ridge").to_string().as_bytes());
+        assert!(super::picture(&home, "moonlit-ridge").is_err() && super::picture(&home, "paper-hills").is_ok());
+        fs::remove_dir_all(root(&home).join("ember")).unwrap();
+        assert_eq!(ember(&home), [(true, Some("Ember".to_string()))]);
         fs::remove_dir_all(home).unwrap();
     }
 }

@@ -19891,6 +19891,7 @@ class Interview:
 
     def __init__(self, qids: list[str], until: float | None, secret: frozenset[str] = frozenset()):
         self.qids, self.until = qids, until  # until: this bridge's clock when Hermes stops waiting, if known
+        self.over = False  # the hand-over before that end has begun; its timer can wake before the clock says so
         self.secret = secret  # questions that seem to ask for a secret: nothing is kept for them
         self.handing: dict[str, str | None] = {}  # the pick on its way to Hermes that is not a Submit of the person
         self.locked: dict[str, str | None] = {}
@@ -22466,6 +22467,7 @@ class Bridge:
     async def _interview_last(self, key: tuple[str, str], iv: Interview, session: str | None) -> None:
         """Just before Hermes stops waiting: hand over the pick this bridge still holds, as the card said it would."""
         await asyncio.sleep(max(0.0, iv.until - INTERVIEW_LEAD - self.clock()))
+        iv.over = True
         name, rid = key
         conn = self.conns.get(name)
         chat = conn.folders.get(session) if conn is not None and session else None
@@ -22501,9 +22503,8 @@ class Bridge:
         if t.batches.pop(rid, None) is not None:  # else its request.cancel closed the card meanwhile
             t.prompt_replay.pop(("batch", rid), None)
             if status == "expired":
-                late = iv.until is not None and self.clock() >= iv.until - INTERVIEW_LEAD
-                await self._emit_expired(conn, rid, "timeout" if late else "cancelled", chat,
-                                         **({"got": {q: a for q, a in went.items() if a is not None}} if late else {}))
+                await self._emit_expired(conn, rid, "timeout" if iv.over else "cancelled", chat,
+                                         **({"got": {q: a for q, a in went.items() if a is not None}} if iv.over else {}))
             elif not submit:
                 await self._emit_expired(conn, rid, "resolved", chat, answers=went)
         t.asked.pop(rid, None)
@@ -24133,7 +24134,7 @@ class Bridge:
             last = all(q in iv.locked for q in iv.qids if q != qid)
             if qid not in iv.locked and answer is None:
                 iv.held.pop(qid, None)
-            elif qid not in iv.locked and (iv.until is None or (last and self.clock() < iv.until - INTERVIEW_LEAD)):
+            elif qid not in iv.locked and (iv.until is None or (last and not iv.over)):
                 iv.held[qid] = answer
             else:
                 await self._lock_answer(conn, chat, rid, iv, qid, answer)
@@ -29884,7 +29885,8 @@ class Bridge:
             return Reply({})
         await link.close()
         await self._peer_turns_end(link, f"{link.label} was disconnected")
-        return Reply({}, lambda: self.emit("bots.update", ""))
+        # `removed`: a page tells a computer that is gone from one this bridge does not know yet (after a restart)
+        return Reply({}, lambda: self.emit("bots.update", "", removed=peer))
 
     async def _peer_bots(self, link: PeerLink) -> list[dict]:
         """The peer's rows for bots.list, read fresh when the link is up (else the last ones, offline)."""

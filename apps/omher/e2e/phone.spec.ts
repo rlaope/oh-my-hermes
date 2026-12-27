@@ -1023,3 +1023,43 @@ test("the message box stays above the on-screen keyboard", async ({ browser }) =
   expect(box.y + box.height).toBeLessThanOrEqual(300);
   await page.context().close();
 });
+
+test("the open bot's computer is removed while the person types: the list, and the words wait for that bot", async ({ browser }) => {
+  const link = { peer: "mac", label: "Mac mini", host: "demo@mini.local", url: `ws://127.0.0.1:5999/?token=${"0".repeat(32)}` };
+  await mock("peers.attach", link);
+  const page = await open(browser);
+  const row = page.locator('[data-testid^="phone-bot-mac:"]').first();
+  await row.tap();
+  await page.getByTestId("composer").tap();
+  await page.keyboard.type("private words");
+  await mock("peers.detach", { peer: "mac" });
+  await expect(page.getByTestId("phone")).toHaveAttribute("data-view", "home");
+  await expect(row).toHaveCount(0);
+  await expect(page.getByTestId("phone-computer-gone")).toContainText("Mac mini was removed from omher");
+  await shot(page, "computer-removed");
+  await mock("peers.attach", link);
+  await row.tap();
+  await expect(page.getByTestId("composer")).toHaveValue("private words");
+  await mock("peers.detach", { peer: "mac" });
+  await page.context().close();
+});
+
+test("the bridge does not know the open bot's computer for a moment: the chat and the words stay", async ({ browser }) => {
+  const link = { peer: "mac", label: "Mac mini", host: "demo@mini.local", url: `ws://127.0.0.1:5999/?token=${"0".repeat(32)}` };
+  await mock("peers.attach", link);
+  const page = await open(browser);
+  await page.locator('[data-testid^="phone-bot-mac:"]').first().tap();
+  const box = page.getByTestId("composer");
+  await box.tap();
+  await page.keyboard.type("private words");
+  await mock("mock.forgetPeer", { peer: "mac" });
+  await expect(page.getByTestId("send")).toBeDisabled();
+  await page.keyboard.type(" and more");
+  await expect(box).toHaveValue("private words and more");
+  await expect(page.getByTestId("header")).toContainText("Mac mini");
+  await shot(page, "computer-not-attached");
+  await mock("peers.attach", link);
+  await expect(page.getByTestId("send")).toBeEnabled();
+  await mock("peers.detach", { peer: "mac" });
+  await page.context().close();
+});

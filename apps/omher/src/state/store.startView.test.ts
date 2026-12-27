@@ -21,6 +21,7 @@ function starting(last: { thread?: string; session?: string }, held: Held = "bot
   const at = async (step: Held) => {
     if (waits.delete(step)) await gate;
   };
+  let names = ["kami", "friren"];
   let status!: (s: BridgeStatus) => void;
   let emit!: (ev: BridgeEvent) => void;
   const bridge: BridgeLike = {
@@ -31,7 +32,7 @@ function starting(last: { thread?: string; session?: string }, held: Held = "bot
       if (op === "hello") await at("hello");
       if (op === "bots.list") await at("bots.list");
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/tmp/demo" } };
-      if (op === "bots.list") return { bots: [bot("kami"), bot("friren")] };
+      if (op === "bots.list") return { bots: names.map(bot) };
       if (op === "chat.open") return { session_id: `s-${params.bot}`, messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "" };
       if (op === "thread.list") return { threads: params.bot === "friren" ? [{ thread: "t-last", title: "Last", last: 1, count: 1 }] : [] };
       if (op === "elsewhere.list") return { sessions: [] };
@@ -61,6 +62,13 @@ function starting(last: { thread?: string; session?: string }, held: Held = "bot
       }
       await tick();
       expect(store.getState().selectedBot).toBe("friren");
+    },
+    /** The bridge now lists `next`, and says so. */
+    list: async (...next: string[]) => {
+      await tick();
+      names = next;
+      emit({ event: "bots.update" } as BridgeEvent);
+      await tick();
     },
     finish: async () => {
       await tick();
@@ -162,4 +170,48 @@ describe("a view opened while the app is starting", () => {
       }
     },
   );
+
+  // the open bot is gone: its chat closes to Home by itself, and the store picks another one behind it
+  it("Home shown because an automatically picked bot is gone does not keep the last thread or terminal away", async () => {
+    for (const lists of [[["kami"], ["friren"]], [["friren"], [], ["friren", "kami"]]]) {
+      const t = starting({ thread: "t-last" });
+      for (const l of lists) await t.list(...l);
+      expect(t.ui().view).toBe("home");
+      await t.finish();
+      expect(t.store.getState().selectedBot).toBe("friren");
+      expect(t.ui()).toMatchObject({ view: "chat", thread: "t-last" });
+    }
+    const s = starting({ session: "s-last" });
+    await s.list("friren");
+    await s.list("kami");
+    expect(s.ui().view).toBe("home");
+    await s.finish();
+    expect(s.ui()).toMatchObject({ view: "session", session: "s-last" });
+  });
+
+  it("Home stays when the last bot is gone for good, or when the person had picked the bot that is gone", async () => {
+    const gone = starting({ thread: "t-last" });
+    await gone.list("friren");
+    await gone.list("kami");
+    await gone.finish();
+    expect(gone.store.getState().selectedBot).toBe("kami");
+    expect(gone.ui().view).toBe("home");
+
+    const theirs = starting({ thread: "t-last" });
+    await theirs.list("friren", "kami");
+    void theirs.a.selectBot("kami");
+    await theirs.list("friren");
+    await theirs.finish();
+    expect(theirs.store.getState().selectedBot).toBe("friren");
+    expect(theirs.ui().view).toBe("home");
+  });
+
+  it("a view the person opened after that Home stays", async () => {
+    const t = starting({ thread: "t-last" });
+    await t.list("kami");
+    await t.list("friren");
+    t.a.openSettings();
+    await t.finish();
+    expect(t.ui().view).toBe("settings");
+  });
 });
