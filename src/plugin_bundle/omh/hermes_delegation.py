@@ -1157,9 +1157,10 @@ _PROVIDER_SOURCE_RANK: dict[str, int] = {
 }
 
 
-def _account(name: str, config: Mapping[str, Any], aliases: Mapping[str, str]) -> set[Any]:
+def _account(name: str, config: Mapping[str, Any], aliases: Mapping[str, str], at: str = "") -> set[Any]:
     """What Hermes runs this name on, by its own resolvers in its own order (`resolve_runtime_provider`), without a login, a call
-    or an install: config entry or registry id, addresses, keys. Empty where it cannot be told. A key is only compared, here in memory."""
+    or an install: config entry or registry id, addresses, keys. Empty where it cannot be told. A key is only compared, here in memory.
+    ``at`` is the address a chat on this provider was last served from, which goes before what the config says by now."""
     # Hermes host modules, not bundle siblings.
     from agent.custom_entry_pool import bare_custom_owner
     from hermes_cli import auth, runtime_provider as runtime, runtime_provider_backends as backends, runtime_provider_custom as custom
@@ -1173,41 +1174,49 @@ def _account(name: str, config: Mapping[str, Any], aliases: Mapping[str, str]) -
     found = None if provider in ("vertex", "azure-foundry") else custom._select_named_custom_provider(name, config=config, resolve_credentials=False)
     if runtime._maybe_apply_codex_app_server_runtime(provider="custom" if found else provider, api_mode="", model_cfg=model, requested_provider=name):
         return {"openai-codex"} if {name, provider} & {"openai", "openai-codex"} else set()  # Codex's own login, or an entry of its own config
-    entry, marks, urls, keys = {}, set(), [], []
+
+    def place(url: object) -> str:
+        """An address as Hermes finally uses it: for Anthropic's wire it takes a `/v1` off the end, so that end tells no two places apart."""
+        return normalize_route_base_url(re.sub(r"/v1/?$", "", str(url or "").strip()))
+
+    marks, urls, keys, entries, own = set(), [], [], [], []
     if found:
-        entry, marks, urls = found[0], {found[1]}, [found[0]["base_url"]]
+        entries, marks, urls = [found[0]], {found[1]}, [at or found[0]["base_url"]]
     elif (direct := custom.expand_direct_api_alias(name, None))[0] == "custom" or provider == "custom":
         of_model = str(model.get("base_url") or "")
         trusted = runtime._config_base_url_trustworthy_for_bare_custom(of_model, str(model.get("provider") or ""))
-        urls = [direct[1] or env("CUSTOM_BASE_URL") or (of_model if trusted else "")]
+        urls = [at or direct[1] or env("CUSTOM_BASE_URL") or (of_model if trusted else "")]
         if name in custom._LLAMACPP_ALIASES or not urls[0]:  # a server Hermes manages, or no address: Hermes would take OpenRouter's
             return set()
-        entry = (bare_custom_owner(urls[0], config) or ("", {}))[1]
         keys = [model.get("api_key"), model.get("api"), env(str(model.get("key_env") or model.get("api_key_env") or ""))]
     elif provider == "openrouter":
-        urls = [backends._openrouter_endpoint(provider, model, None)[0]]
-        marks, keys, entry = {provider}, [backends._openrouter_env_key(urls[0])], (bare_custom_owner(urls[0], config) or ("", {}))[1]
+        urls = [at or backends._openrouter_endpoint(provider, model, None)[0]]
+        marks, keys = {provider}, [backends._openrouter_env_key(urls[0])]
     elif row := auth._registry_lookup(provider):
-        marks, urls = {row.id}, [runtime._config_base_url_for_provider(model, provider)]
-        if urls[0] and urls[0] != str(row.inference_base_url or "").rstrip("/"):  # moved: the entry at that address lends its key
-            entry = (bare_custom_owner(urls[0], config) or ("", {}))[1]
+        moved = at or runtime._config_base_url_for_provider(model, provider)
+        marks, urls = {row.id}, [moved] if place(moved) != place(row.inference_base_url) else []  # at its own address no entry lends a key
         if row.auth_type == "api_key":  # a login is known by its provider alone
-            urls += [row.inference_base_url, env(row.base_url_env_var or "")]
+            own = [] if at and urls else [row.inference_base_url, env(row.base_url_env_var or "")]
             keys = [env(variable) for variable in row.api_key_env_vars]
-        if provider == "anthropic" and runtime.base_url_host_matches(urls[0], "azure.com"):  # the one built-in that takes the key of `model`
+        if provider == "anthropic" and runtime.base_url_host_matches(moved, "azure.com"):  # the one built-in that takes the key of `model`
             keys.append(runtime._azure_anthropic_env_key(model))
-    keys += [entry.get("api_key"), entry.get("key_cmd"), env(str(entry.get("key_env") or ""))]
-    urls = [str(url).strip() for url in urls if url]
+    owners = [owner[1] for url in urls if url for end in ("", "/v1") if (owner := bare_custom_owner(f"{url}{end}", config))]
+    if at and not (marks or owners):  # `custom` at an address nobody wrote down
+        return set()
+    for entry in entries + owners:
+        keys += [entry.get("api_key"), entry.get("key_cmd"), env(str(entry.get("key_env") or ""))]
+    urls = [str(url).strip() for url in urls + own if url]
     keys += [key for url in urls for key in runtime._host_gated_env_key_candidates(url, ollama=True)]
-    return marks | {("at", normalize_route_base_url(url)) for url in urls} | {
+    return marks | {("at", place(url)) for url in urls} | {
         ("key", key.strip()) for key in keys if auth.has_usable_secret(key) and key != "no-key-required"}
 
 
-def excluded_among(providers: Iterable[str], omh_home: str | Path | None) -> set[str]:
-    """Which of these run on an account the person excluded, or on one OMH cannot tell. The one answer: every choice OMH makes asks here.
+def excluded_among(providers: Iterable[str], omh_home: str | Path | None, at: str = "") -> set[str]:
+    """Which of these run on an account the person excluded, or on one OMH cannot tell. The one answer: every choice OMH makes asks here,
+    and every provider a helper would inherit, with the address its chat was served ``at``.
 
     Two names are one account when they share a config entry, a registry id, an address or a key. Outside Hermes, where nothing
-    runs, only the names are compared."""
+    runs, only the names are compared, and `custom` names nobody."""
     excluded = (load_provider_entitlements(omh_home)[0] or {}).get("excluded_providers")
     asked = set(providers) if excluded else set()
     if not asked:
@@ -1220,12 +1229,12 @@ def excluded_among(providers: Iterable[str], omh_home: str | Path | None) -> set
     try:
         import hermes_cli  # noqa: F401
     except ImportError:
-        return {provider for provider in asked if names(provider) & out}
+        return {provider for provider in asked if names(provider) & (out | {"custom"})}
     try:
         from hermes_cli import auth, runtime_provider
         config, aliases = runtime_provider.load_config(), auth._plugin_aliases()
         out |= set().union(*(_account(provider, config, aliases) for provider in excluded))
-        accounts = {provider: _account(provider, config, aliases) for provider in asked}
+        accounts = {provider: _account(provider, config, aliases, at) for provider in asked}
     except Exception:  # noqa: BLE001 - a Hermes that cannot be asked tells no account
         return asked
     return {provider for provider, account in accounts.items() if not account or (account | names(provider)) & out}

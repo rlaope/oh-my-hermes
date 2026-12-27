@@ -27,6 +27,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from .memory_session_lens import SURFACE_OPERATOR_CONSOLE, lens_surface_class, read_session_lens
 from .sqlite_readonly import connect_readonly
 
 _SAFE_SESSION_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
@@ -72,16 +73,17 @@ def session_origin(hermes_home: str | Path, session_id: object, only: str = "") 
     return {**origin, "source": row.get("source"), "created_source": row.get("created_source")} if row and isinstance(origin, dict) else {}
 
 
-def filing_origin(hermes_home: str | Path, session_id: object) -> dict[str, object]:
-    """Whose memory a card filed from this session may see; an auto-created thread stands in its parent channel. Empty for the Bot Chat.
+def filing_access(omh_home: str | Path, hermes_home: str | Path, session_id: object) -> dict[str, object]:
+    """What the turn that files a card may read, as its memory provider published it (`memory_session_lens`): its worker gets that, no more.
 
-    Hermes relabels a terminal's session `local` after a turn, and the desktop's and an editor's too: what created it tells them apart."""
-    origin = session_origin(hermes_home, session_id, _NOT_THE_BOT_CHAT)
+    Empty for the Bot Chat and where no provider said it. A console counts only as the terminal: Hermes relabels its session `local`
+    after a turn, and the desktop's and an editor's too, so what created it tells them apart."""
+    origin, lens = session_origin(hermes_home, session_id, _NOT_THE_BOT_CHAT), read_session_lens(omh_home, str(session_id or ""))
     terminal = ((origin.get("created_source") or origin.get("source")) in ("cli", "tui") and origin.get("source") in ("cli", "tui", "local")
                 and origin.get("platform") in (None, "local"))
-    fields = ("platform", "chat_type", "chat_id", "user_id", "thread_id", "chat_name")
-    return {**{field: origin.get(field) for field in fields}, "chat_id": _parent_channel(origin) or origin.get("chat_id"),
-            "terminal": terminal, "hermes_home": os.path.realpath(hermes_home)} if origin else {}
+    if not origin or lens is None or (lens_surface_class(lens) == SURFACE_OPERATOR_CONSOLE and not terminal):
+        return {}
+    return {"surface_class": lens_surface_class(lens), "channel_scope": lens.get("channel_scope"), "hermes_home": os.path.realpath(hermes_home)}
 
 
 def auto_thread_parent_channel(hermes_home: str | Path, session_id: object) -> str | None:

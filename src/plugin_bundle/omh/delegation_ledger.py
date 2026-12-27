@@ -995,16 +995,12 @@ def with_unjoined_stop(
     return {**child, "stop": attached}
 
 
-# A background unit's stored result is read only up to this size (`delegation_graph.RESULT_JSON_BYTES`).
-EXIT_RESULT_JSON_BYTES = 1_048_576
-
-
 def with_background_exits(hermes_home: Path | None, children: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """``children`` with how each returned background dag child or reviewer ended, read from Hermes' own stored result.
 
     A synchronous call's result names it at once (`observe_delegate_call`); a background one's
     arrives later, kept per unit in `state.db` ``async_delegations.result_json`` with each task's ``exit_reason``,
-    ``truncated`` and ``schema_valid``. Read-only and bounded; a Hermes without the column, a store this cannot read,
+    ``truncated`` and ``schema_valid``. Read-only, and every unit is read: one left out would count as finished. A Hermes without the column, a store this cannot read,
     or no ``hermes_home`` adds nothing, which leaves settle reading the stop status alone (#3309).
     """
     wanted = [child for child in children if ("dag" in child or child.get("review")) and isinstance(child.get("stop"), dict)
@@ -1014,7 +1010,7 @@ def with_background_exits(hermes_home: Path | None, children: list[dict[str, Any
     state_db = Path(hermes_home) / "state.db"
     if not state_db.is_file():
         return children
-    ids = sorted({str(child["delegation_id"]) for child in wanted})[:32]
+    ids = json.dumps(sorted({str(child["delegation_id"]) for child in wanted}))
     try:
         connection = connect_readonly(state_db, timeout=0.25)
         try:
@@ -1022,9 +1018,7 @@ def with_background_exits(hermes_home: Path | None, children: list[dict[str, Any
             if "result_json" not in columns:
                 return children
             rows = connection.execute(
-                f"SELECT delegation_id, CASE WHEN length(result_json) <= {EXIT_RESULT_JSON_BYTES} THEN result_json END "
-                f"FROM async_delegations WHERE delegation_id IN ({', '.join('?' for _ in ids)})", ids,
-            ).fetchall()
+                "SELECT delegation_id, result_json FROM async_delegations WHERE delegation_id IN (SELECT value FROM json_each(?))", (ids,)).fetchall()
         finally:
             connection.close()
     except sqlite3.Error:
@@ -1038,7 +1032,7 @@ def with_background_exits(hermes_home: Path | None, children: list[dict[str, Any
         if not isinstance(result, dict):
             continue
         listed = result.get("results")
-        reported = _indexed(listed[:64] if isinstance(listed, list) else [result])
+        reported = _indexed(listed if isinstance(listed, list) else [result])
         named = any(_text(entry.get("subagent_id")) for _, entry in reported)
         for index, entry in reported:
             if ended := exit_of(entry):

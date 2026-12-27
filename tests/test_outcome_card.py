@@ -195,6 +195,8 @@ class OutcomeCase(GoalCase):
         self.run_of(tid)
         self.number += 1
         self.sessions.create_session(f"run-{self.number}", source="kanban")
+        with kbc.connect_closing() as conn, kb.write_txn(conn):  # `gateway/session_kanban.py` notes whom it let work on the claim
+            kb._append_event(conn, tid, "owner_admitted", {"session_id": f"run-{self.number}"}, run_id=int(self.runs[tid]))
         with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": tid, "HERMES_KANBAN_RUN_ID": self.runs[tid]}):
             return main_session.open_turn(session_id=f"run-{self.number}", turn_id="w1", hermes_home=str(self.home), user_message="work kanban task")
 

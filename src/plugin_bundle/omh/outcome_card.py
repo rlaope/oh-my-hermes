@@ -559,4 +559,4 @@ def _end(conn: sqlite3.Connection, task: str, now: State, board: str, fails: str
     if not _put(conn, task, "blocked", reason=how, stuck=True):  # Hermes completes no parked card; one that a worker has just taken waits for the next look
         return
     kanban_db.complete_task(conn, task, summary=report, fire_lifecycle_hook=False)  # that hook would hold the card against its contract
-    card_review.note_finished_card(task, board, {session: run for session, (run, _) in now.sessions.items()})
+    card_review.note_finished_card(task, board)

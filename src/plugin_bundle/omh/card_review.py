@@ -21,7 +21,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from contextlib import closing, suppress
-from dataclasses import replace
 import json
 import logging
 import os
@@ -172,15 +171,18 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
     return judged
 
 
-def _card_runs(kanban_db: Any, connection: Any, task_id: str) -> tuple[list[Any], set[int | None]]:
-    """A card's runs, and the ids of those claimed as the review."""
-    return kanban_db.list_runs(connection, task_id), {
-        event.run_id for event in kanban_db.list_events(connection, task_id)
-        if event.kind == "claimed" and (event.payload or {}).get("source_status") == "review"}
+def _card_runs(kanban_db: Any, connection: Any, task_id: str) -> tuple[list[tuple[Any, str]], set[int | None]]:
+    """A card's runs, each with the session Hermes itself let work on that claim ("" for none), and the ids of those claimed as the review.
+    What a completion says of its session is not read: anybody who closes a card can write another card's there."""
+    events = kanban_db.list_events(connection, task_id)
+    admitted = {event.run_id: str((event.payload or {}).get("session_id") or "") for event in events if event.kind == "owner_admitted"}
+    return [(run, admitted.get(run.id, "")) for run in kanban_db.list_runs(connection, task_id)], {
+        event.run_id for event in events if event.kind == "claimed" and (event.payload or {}).get("source_status") == "review"}
 
 
-def _judged_run(run: Any, review_runs: set[int | None], hermes_home: Path, omh_home: Path, code: str = "") -> list[tuple[set[str], bool, bool, str]]:
-    session, state_db = (run.metadata or {}).get("worker_session_id"), _worker_state_db(hermes_root(hermes_home), run.profile or "")
+def _judged_run(run: Any, session: str, review_runs: set[int | None], hermes_home: Path, omh_home: Path,
+                code: str = "") -> list[tuple[set[str], bool, bool, str]]:
+    state_db = _worker_state_db(hermes_root(hermes_home), run.profile or "")
     if not session or state_db is None:
         return [({_UNKNOWN}, False, False, "")]
     return _judged(state_db, session, omh_home, run.id in review_runs, run.outcome, code)
@@ -195,7 +197,7 @@ def author_makers(hermes_home: Path, session: str, omh_home: Path) -> set[str]:
             from hermes_cli import kanban_db, kanban_db_connect  # Hermes host modules, not bundle siblings
             with kanban_db_connect.connect_closing(board=None) as connection:  # the worker's own board
                 runs, review_runs = _card_runs(kanban_db, connection, card)
-            judged += [item for run in runs for item in _judged_run(run, review_runs, hermes_home, omh_home)]
+            judged += [item for run, held in runs for item in _judged_run(run, held, review_runs, hermes_home, omh_home)]
         except _BOARD_ERRORS as error:
             _LOG.warning("the earlier runs of card %s are not counted: %s", card, type(error).__name__)
     return {maker(model) for models, reading, _clean, _code in judged if not reading for model in models}
@@ -209,14 +211,14 @@ def was_read(code: str, state_db: Path, session: str, omh_home: Path) -> bool:
         return False
 
 
-def review_line(runs: Iterable[Any], review_runs: set[int | None], hermes_home: Path, omh_home: Path,
+def review_line(runs: Iterable[tuple[Any, str]], review_runs: set[int | None], hermes_home: Path, omh_home: Path,
                 code: str = "", run_codes: Mapping[str, str] | None = None) -> str:
     """``Written by A · reviewed by B · independent``, or ``not independent``, from the card's runs, the ``code`` it closed with
     and the code each run claimed as the review started on."""
     writers: list[set[str]] = []  # the models of each conversation
     reviews: list[tuple[set[str], bool | None]] = []  # and whether it read what the card closed with
-    for run in runs:
-        for models, _reading, clean, read in _judged_run(run, review_runs, hermes_home, omh_home, (run_codes or {}).get(str(run.id), "")):
+    for run, session in runs:
+        for models, _reading, clean, read in _judged_run(run, session, review_runs, hermes_home, omh_home, (run_codes or {}).get(str(run.id), "")):
             if clean:
                 reviews.append((models, same_code(code, read)))
             else:
@@ -231,10 +233,8 @@ def review_line(runs: Iterable[Any], review_runs: set[int | None], hermes_home: 
     return f"Written by {', '.join(sorted(wrote))} · {reviewed} · {'independent' if independent else 'not independent'}"
 
 
-def note_finished_card(task_id: str, board: str, sessions: Mapping[str, int] | None = None) -> None:
-    """Put the line on a card that just closed (`hooks.ecosystem_hooks`). A failure is logged, never raised.
-
-    ``sessions`` names the run of each session of an Outcome (`outcome_card`): Hermes keeps none for a run that ends parked."""
+def note_finished_card(task_id: str, board: str) -> None:
+    """Put the line on a card that just closed (`hooks.ecosystem_hooks`, `outcome_card`). A failure is logged, never raised."""
     try:
         hermes_home, omh_home = runtime_paths.plugin_home(hermes=True), runtime_paths.plugin_home()
         said = card_contract.setting(hermes_home, SETTING)
@@ -248,8 +248,6 @@ def note_finished_card(task_id: str, board: str, sessions: Mapping[str, int] | N
             if task is None or task.status != "done":
                 return
             runs, review_runs = _card_runs(kanban_db, connection, task_id)
-            if sessions is not None:
-                runs = [replace(run, metadata={"worker_session_id": name}) for name, number in sessions.items() for run in runs if run.id == number]
             line = review_line(runs, review_runs, hermes_home, omh_home,
                                kanban_lifecycle.code_state(getattr(task, "workspace_path", "")) or note.get("card_code", ""),  # a scratch one is gone by now
                                note.get("card_codes"))

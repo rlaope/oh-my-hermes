@@ -80,6 +80,13 @@ class WorkerMemoryOriginTests(_Messenger):
             self.gateway(name, platform, **{field: value for field, value in place.items() if field != "platform"})
             self.facts[name] = str(self.capture(name, f"Reviews in {name} use the release checklist.")["record_id"])
 
+    def chat(self, session: str, source: str, origin: object = None, created: str | None = None, **stored: object):
+        """A session Hermes stored, with the memory provider of its last turn: that one says what the turn may read."""
+        store_session(self.hermes, session, source, origin, created, **stored)
+        place = {**origin} if isinstance(origin, dict) else {}
+        said = place.pop("platform", source)
+        return self.gateway(session, created or source if said == "local" else said if origin else source, **place)
+
     def worker(self, card: str, *, terminal: bool = False, session: str = "", board_db: object = ""):
         """The process Hermes' gateway starts for a card (`agent/managed_worker.py`): its own session is its `chat_id`, the account its `user_id`.
 
@@ -102,51 +109,51 @@ class WorkerMemoryOriginTests(_Messenger):
         for number, (name, source, origin, expected, *creator) in enumerate(ORIGINS):
             with self.subTest(name=name):
                 card, session = f"t_{number:08x}", f"filed-{number}"
-                store_session(self.hermes, session, source, origin, *creator)
+                self.chat(session, source, origin, *creator)
                 file_card(self.home, self.hermes, card, session)
                 self.assert_gets(card, expected)
 
     def test_a_session_named_by_the_chat_decides_nothing(self) -> None:
         """Hermes stores the `session_id` a chat passes to `kanban_create`: filed from the channel in the name of the terminal, it is the channel's."""
-        store_session(self.hermes, "console", "cli")
-        store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
+        self.chat("console", "cli")
+        self.chat("chat-b", "discord", discord(CHANNEL))
         store_card(self.hermes, "t_00000001", stamped="console")
         created(self.home, self.hermes, "t_00000001", "chat-b", session_id="console")
         self.assert_gets("t_00000001", "channel")
 
     def test_only_the_first_filing_counts(self) -> None:
-        store_session(self.hermes, "console", "cli")
-        store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
+        self.chat("console", "cli")
+        self.chat("chat-b", "discord", discord(CHANNEL))
         file_card(self.home, self.hermes, "t_00000001", "chat-b")
         created(self.home, self.hermes, "t_00000001", "console", idempotency_key="k")
         self.assert_gets("t_00000001", "channel")
 
     def test_a_create_with_a_key_is_nobodys(self) -> None:
         """Hermes may answer it with the card another channel filed a moment ago, even in this chat's name, and does not say so."""
-        store_session(self.hermes, "console", "cli")
-        store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
+        self.chat("console", "cli")
+        self.chat("chat-b", "discord", discord(CHANNEL))
         for card, session in (("t_00000001", "chat-b"), ("t_00000002", "console")):
             store_card(self.hermes, card, stamped=session, key="shared")
             created(self.home, self.hermes, card, session, idempotency_key="shared")
             self.assert_gets(card, "nothing")
 
     def test_a_card_without_a_key_is_noted_however_late_the_hook_runs(self) -> None:
-        store_session(self.hermes, "console", "cli")
+        self.chat("console", "cli")
         store_card(self.hermes, "t_00000001", stamped="console", age=60)
         created(self.home, self.hermes, "t_00000001", "console")
         self.assert_gets("t_00000001", "owner")
 
     def test_a_bot_chat_hands_nothing_on(self) -> None:
         """A peer bot, a relay and a cron job write into it: by its name on any segment, or as it was made when somebody renamed it."""
-        store_session(self.hermes, "named", "cli", title="Bot Chat")
-        store_session(self.hermes, "segment", "local", LOCAL, "tui", parent="named")
-        store_session(self.hermes, "before", "cli")
-        store_session(self.hermes, "head", "cli", title="Bot Chat", parent="before")
-        store_session(self.hermes, "renamed", "local", LOCAL, "cli", title="Plans", made_as_bot_chat=True)
-        store_session(self.hermes, "aside", "cli", title="Bot Chat (cli aside)")
-        store_session(self.hermes, "desktop", "local", LOCAL, "desktop", title="Bot Chat")
-        store_session(self.hermes, "handed-off", "slack", SLACK_CHAT, "cli", title="Bot Chat")
-        store_session(self.hermes, "plain", "local", LOCAL, "cli", title="Plans for the bot")
+        self.chat("named", "cli", title="Bot Chat")
+        self.chat("segment", "local", LOCAL, "tui", parent="named")
+        self.chat("before", "cli")
+        self.chat("head", "cli", title="Bot Chat", parent="before")
+        self.chat("renamed", "local", LOCAL, "cli", title="Plans", made_as_bot_chat=True)
+        self.chat("aside", "cli", title="Bot Chat (cli aside)")
+        self.chat("desktop", "local", LOCAL, "desktop", title="Bot Chat")
+        self.chat("handed-off", "slack", SLACK_CHAT, "cli", title="Bot Chat")
+        self.chat("plain", "local", LOCAL, "cli", title="Plans for the bot")
         for number, (session, expected) in enumerate((
                 ("named", "nothing"), ("segment", "nothing"), ("before", "nothing"), ("renamed", "nothing"), ("aside", "nothing"),
                 ("desktop", "nothing"), ("handed-off", "nothing"), ("plain", "owner"))):
@@ -155,7 +162,7 @@ class WorkerMemoryOriginTests(_Messenger):
                 self.assert_gets(f"t_{number:08x}", expected)
 
     def test_a_title_that_cannot_be_read_is_nothing(self) -> None:
-        store_session(self.hermes, "console", "cli")
+        self.chat("console", "cli")
         with closing(sqlite3.connect(self.hermes / "state.db")) as db, db:
             db.execute("ALTER TABLE sessions DROP COLUMN title")
         file_card(self.home, self.hermes, "t_00000001", "console")
@@ -163,19 +170,19 @@ class WorkerMemoryOriginTests(_Messenger):
 
     def test_a_session_that_moves_later_changes_nothing(self) -> None:
         """`/resume` and `/handoff` rewrite the row of the session: here a channel's becomes the owner's, and a terminal's a channel's."""
-        store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
-        store_session(self.hermes, "console", "cli")
+        self.chat("chat-b", "discord", discord(CHANNEL))
+        self.chat("console", "cli")
         file_card(self.home, self.hermes, "t_00000001", "chat-b")
         file_card(self.home, self.hermes, "t_00000002", "console")
-        store_session(self.hermes, "chat-b", "slack", SLACK_CHAT)
-        store_session(self.hermes, "console", "discord", discord(OTHER))
+        self.chat("chat-b", "slack", SLACK_CHAT)
+        self.chat("console", "discord", discord(OTHER))
         self.assert_gets("t_00000001", "channel")
         self.assert_gets("t_00000002", "owner")
 
     def test_a_note_belongs_to_one_creation_of_a_card(self) -> None:
         """A deleted card's id comes back within the same second: filed elsewhere, or by nobody OMH saw."""
-        store_session(self.hermes, "console", "cli")
-        store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
+        self.chat("console", "cli")
+        self.chat("chat-b", "discord", discord(CHANNEL))
         for session, expected in (("chat-b", "channel"), ("", "nothing")):
             file_card(self.home, self.hermes, "t_00000001", "console")
             self.assert_gets("t_00000001", "owner")
@@ -191,7 +198,7 @@ class WorkerMemoryOriginTests(_Messenger):
         self.assert_gets("t_00000002", "nothing")
 
     def test_a_note_belongs_to_one_board_file(self) -> None:
-        store_session(self.hermes, "console", "cli")
+        self.chat("console", "cli")
         file_card(self.home, self.hermes, "t_00000001", "console")
         other = self.hermes.parent / "other-board.db"
         store_card(self.hermes, "t_00000001", board_db=other)
@@ -210,6 +217,7 @@ class WorkerMemoryOriginTests(_Messenger):
         first = self.hermes / "profiles" / "first"
         first.mkdir(parents=True)
         store_session(first, "console", "cli")
+        self.console("console")
         store_card(self.hermes, "t_00000001", stamped="console")
         created(self.home, first, "t_00000001", "console")
         self.assert_gets("t_00000001", "nothing")
@@ -220,7 +228,7 @@ class WorkerMemoryOriginTests(_Messenger):
             self.assertEqual(KanbanClient({"HERMES_HOME": str(self.hermes), "PATH": "", **environ}).omh_home, resolve_homes(hermes_home=self.hermes)[0])
 
     def test_no_note_or_no_such_session_here_is_nothing(self) -> None:
-        store_session(self.hermes, "console", "cli")
+        self.chat("console", "cli")
         store_card(self.hermes, "t_00000001", stamped="console")  # `hermes kanban create` in a shell, or a profile without OMH
         file_card(self.home, self.hermes, "t_00000002", "a-session-of-another-profile")
         file_card(self.home, self.hermes, "t_00000003", "")
@@ -228,9 +236,9 @@ class WorkerMemoryOriginTests(_Messenger):
             self.assert_gets(card, "nothing")
 
     def test_a_card_a_worker_files_is_the_first_chats(self) -> None:
-        store_session(self.hermes, "chat-b", "discord", discord(CHANNEL))
-        store_session(self.hermes, "worker", "kanban")
-        store_session(self.hermes, "cron", "cron")
+        self.chat("chat-b", "discord", discord(CHANNEL))
+        self.chat("worker", "kanban")
+        self.chat("cron", "cron")
         file_card(self.home, self.hermes, "t_00000001", "chat-b")
         with patch_modules({"agent": NS(), "agent.delegation_context": NS(owned_kanban_task=lambda: os.environ["HERMES_KANBAN_TASK"])}):
             file_card(self.home, self.hermes, "t_00000002", "worker", stamped="chat-b", worker_of="t_00000001")
@@ -242,18 +250,36 @@ class WorkerMemoryOriginTests(_Messenger):
             file_card(self.home, self.hermes, "t_00000005", "cron", worker_of="t_00000001")
         self.assert_gets("t_00000005", "nothing")
 
-    def test_a_second_person_ends_the_owners_dm_for_its_worker_too(self) -> None:
-        store_session(self.hermes, "dm", "slack", SLACK_CHAT)
-        file_card(self.home, self.hermes, "t_00000001", "dm")
-        live, first = self.worker("t_00000001")
-        self.assertEqual(rendered_ids(first), [self.facts["owner"]])
-        self.write_pairing("slack", "U02OTHER")
-        with patch.dict(os.environ, {"HERMES_KANBAN_TASK": "t_00000001"}):
-            self.assertEqual(rendered_ids(self.turn(live, 2, "release checklist")), [])
+    def test_a_worker_gets_what_the_turn_that_filed_its_card_had(self) -> None:
+        """The only one allowed to write is a bot, or somebody else wrote this turn: the chat withheld the owner's memory, so the worker gets none.
+        Mutation: ask once more who may write there."""
+        live = self.chat("own", "slack", SLACK_CHAT)
+        for number, (author, bot, expected) in enumerate(((SLACK_OWNER, True, "nothing"), ("U02OTHER", False, "nothing"), (SLACK_OWNER, False, "owner"))):
+            with self.subTest(author=author, bot=bot):
+                self.turn(live, number + 1, "release checklist", author_id=author, author_is_bot=bot)
+                file_card(self.home, self.hermes, f"t_0000000{number}", "own")
+                self.assert_gets(f"t_0000000{number}", expected)
+        self.write_pairing("slack", "U02OTHER")  # from the next turn on it is no longer the owner's alone
+        self.turn(live, 4, "release checklist", author_id=SLACK_OWNER)
+        file_card(self.home, self.hermes, "t_00000009", "own")
+        self.assert_gets("t_00000009", "nothing")
+        self.assert_gets("t_00000002", "owner")
+
+    def test_a_turn_nobody_described_hands_nothing_on(self) -> None:
+        """No memory provider said what the chat may read, or the note is from before OMH kept that."""
+        store_session(self.hermes, "console", "cli")
+        file_card(self.home, self.hermes, "t_00000001", "console")
+        self.assert_gets("t_00000001", "nothing")
+        self.chat("console", "cli")
+        file_card(self.home, self.hermes, "t_00000002", "console")
+        self.assert_gets("t_00000002", "owner")
+        (note,) = (self.home / "runtime" / "kanban_lifecycle" / "filed").rglob("t_00000002-*.json")
+        note.write_text(json.dumps({"terminal": True, "platform": None, "hermes_home": json.loads(note.read_text(encoding="utf-8"))["hermes_home"]}), encoding="utf-8")
+        self.assert_gets("t_00000002", "nothing")
 
     def from_the_terminal(self, cards: tuple[str, ...], *, there: str = "") -> None:
         """One card by each way the terminal has; with `there` somebody else files it under the same key, before OMH looks or while Hermes starts."""
-        store_session(self.hermes, "console", "cli")
+        self.chat("console", "cli")
         env = {"HERMES_HOME": str(self.hermes), "OMH_HOME": str(self.home), "PATH": ""}
 
         def hermes(card: str, status: str):
@@ -310,7 +336,7 @@ class WorkerMemoryOriginTests(_Messenger):
 
     def test_a_note_is_no_contract(self) -> None:
         """A card that has only this note reads as one OMH knows nothing of, as before."""
-        store_session(self.hermes, "console", "cli")
+        self.chat("console", "cli")
         file_card(self.home, self.hermes, "t_00000001", "console")
         self.assertIsNone(kanban_lifecycle.load_task_contract(
             omh_home=self.home, board="default", task_id="t_00000001", hermes_home=self.hermes))

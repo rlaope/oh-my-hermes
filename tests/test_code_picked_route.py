@@ -34,12 +34,12 @@ from test_local_session_status import _Host  # noqa: E402
 from omh.coding.work_campaign import resolve_campaign_routes  # noqa: E402
 from omh.plugin_bundle.omh import card_review, dag_run, delegation_ledger, delegation_provider, register  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import read_ledger  # noqa: E402
-from omh.plugin_bundle.omh.hermes_delegation import MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, effective_provider_entitlements, is_excluded  # noqa: E402
+from omh.plugin_bundle.omh.hermes_delegation import MIXTURE_CHAIN_OVERRIDES_SCHEMA_VERSION, PROVIDER_ENTITLEMENTS_SCHEMA_VERSION, effective_provider_entitlements, excluded_among, is_excluded  # noqa: E402
 
 GPT, LUNA = "gpt-6.2-sol", "gpt-6-luna"
 
-# (config, environment, excluded, names that count as excluded, names that do not). `probes/account_names.py` asks the real Hermes the same.
-_AT, _KEYS = "https://one.example", {"OPENAI_API_KEY": "openai-key-1", "GEMINI_API_KEY": "gemini-key-1", "DASHSCOPE_API_KEY": "dash-key-1"}
+# (config, environment, excluded, names that count as excluded, names that do not); `<name> at <address>` is a chat Hermes served there. `probes/account_names.py` asks the real Hermes the same.
+_AZURE, _AT, _KEYS = "https://mine.services.ai.azure.com/anthropic", "https://one.example", {"OPENAI_API_KEY": "openai-key-1", "GEMINI_API_KEY": "gemini-key-1", "DASHSCOPE_API_KEY": "dash-key-1"}
 _OWN = {"providers": {"google": {"base_url": "https://relay.example/v1"}, "lab": {"name": "The Lab", "base_url": f"{_AT}:8001/v1"},
                       "paid": {"api": f"{_AT}:8002/v1", "key_env": "PAID"}, "paid-claude": {"base_url": "https://two.example/anthropic", "key_env": "PAID_TOO"},
                       "direct": {"base_url": "https://API.openai.com/v1/", "api_key": "another-key"}},
@@ -75,7 +75,21 @@ ACCOUNTS = (
       for key, environ in (({"api_key": "shared-key-1"}, {}), ({"key_env": "MINE"}, {"MINE": "shared-key-1"}), ({}, {"AZURE_ANTHROPIC_KEY": "shared-key-1"}))),
     ({**_TWINS, "model": {"provider": "anthropic", "base_url": f"{_AT}:8007", "api_key": "shared-key-1"}}, {}, "paid", ("twin",), ("anthropic",)),  # not sent there
     ({**_TWINS, "model": {"provider": "openai-api", "base_url": "https://api.openai.com/v1"}}, _KEYS, "paid", ("home-twin",), ("openai-api",)),  # its own address: no entry lends a key
+    # Hermes takes the `/v1` off for Anthropic's wire, after it read the address.
+    *(({"providers": {"paid": {"base_url": f"{_AZURE}{end}", "api_key": "paid-key-1"}}, "model": {"provider": "azure-foundry", "base_url": f"{_AZURE}{other}", "api_mode": "anthropic_messages"}},
+       {"AZURE_FOUNDRY_API_KEY": "foundry-key-1"}, "paid", ("azure-foundry", f"azure-foundry at {_AZURE}"), ("anthropic", f"azure-foundry at {_AZURE}/v2"))
+      for end, other in (("", "/v1"), ("/v1", ""), ("", "/v1/"))),
+    # Where a chat was served, whatever its provider's name stands for by now, and the key of the entry there.
+    (_TWINS, {}, "paid", (f"openai-api at {_AT}:8002/v1", f"openai-api at {_AT}:8002", f"openai-api at {_AT}:8005/v1", f"home at {_AT}:8005", f"openrouter at {_AT}:8002/v1",
+                          f"custom at {_AT}:8002/v1", f"custom at {_AT}:8002", f"custom at {_AT}:8009/v1"),
+     (f"openai-api at {_AT}:8006/v1", "openai-api at https://api.openai.com/v1", f"home at {_AT}:8006/v1", f"custom at {_AT}:8006/v1", f"custom at {_AT}:8006")),
+    ({**_TWINS, "model": {"provider": "openai-api", "base_url": f"{_AT}:8002/v1"}}, {}, "paid", ("openai-api",), ("openai-api at https://api.openai.com/v1",)),
+    ({}, _KEYS, "openai", ("openai-api at https://api.openai.com/v1",), ("openai-codex at https://chatgpt.com/backend-api/codex",)),
 )
+
+
+def told_excluded(names: tuple[str, ...], omh_home: object) -> set[str]:
+    return {name for name in names for provider, _, at in (name.partition(" at "),) if excluded_among((provider,), omh_home, at)}
 
 
 def _hermes(config: dict, environ: dict | None = None) -> dict:
@@ -87,7 +101,7 @@ def _hermes(config: dict, environ: dict | None = None) -> dict:
         ("openai-codex", "oauth_external", "https://chatgpt.com/backend-api/codex", ()), ("gemini", "api_key", "https://gemini.example", ("GEMINI_API_KEY",)),
         ("alibaba", "api_key", "https://dash.example/v1", ("DASHSCOPE_API_KEY",)), ("alibaba-coding-plan", "api_key", "https://dash.example/plan", ("DASHSCOPE_API_KEY",)),
         ("minimax", "api_key", "https://api.minimax.io", ()), ("minimax-oauth", "oauth_minimax", "https://api.minimax.io", ()),
-        ("ollama-cloud", "api_key", "https://ollama.com/v1", ()))}
+        ("ollama-cloud", "api_key", "https://ollama.com/v1", ()), ("azure-foundry", "api_key", "", ("AZURE_FOUNDRY_API_KEY",)))}
     entries = [(("providers", key), {"name": entry.get("name", key), "key": key, "base_url": entry.get("base_url") or entry.get("api"), **{
         field: entry[field] for field in ("api_key", "key_env") if field in entry}}) for key, entry in (config.get("providers") or {}).items() if entry.get("base_url") or entry.get("api")]
     entries += [(("custom_providers", at), {**entry, "key": ""}) for at, entry in enumerate(config.get("custom_providers") or ())]
@@ -433,7 +447,7 @@ class ReviewerTest(_Routes):
         for config, environ, excluded, out, free in ACCOUNTS:
             with self.subTest(excluded=excluded, model=config.get("model"), own="providers" in config), patch_modules(_hermes(config, environ)):
                 self.exclude(excluded)
-                self.assertEqual({name for name in out + free if is_excluded(name, self.home.omh)}, set(out))
+                self.assertEqual(told_excluded(out + free, self.home.omh), set(out))
         with patch_modules({"hermes_cli": NS()}):
             self.exclude("gemini")
             self.assertTrue(is_excluded("house", self.home.omh), "a Hermes without these resolvers tells nothing")
@@ -502,12 +516,12 @@ class ReviewerTest(_Routes):
         ports = {"lab": "8001/v1", "paid": "8002/v1", "a": "8004/v1", "b": "8004/v1"}
         hermes = _hermes({"providers": {key: {"base_url": f"{_AT}:{port}"} for key, port in ports.items()},
                           "custom_providers": [{"name": "Old One", "base_url": f"{_AT}:8003/v1"}]})
-        unknown, nobody = "cannot read which provider", dict.fromkeys(hermes)
+        unknown, untold, nobody = "cannot read which provider", "you excluded custom, .* or OMH cannot tell its account", dict.fromkeys(hermes)
         for host, provider, end, excluded, said in (
-                (hermes, "custom", "8002/v1/", "paid", "you excluded custom:paid"), (hermes, "custom", "8001/v1", "paid", ""),
-                (hermes, "custom", "8001/v2", "paid", unknown), (hermes, "custom", "8003/v1", "old-one", "you excluded custom:old-one"),
-                (hermes, "custom", "8004/v1", "custom:b", "you excluded custom:a, custom:b"), (hermes, "", "", "paid", unknown),
-                (hermes, "custom", "", "paid", unknown), (nobody, "custom", "8001/v1", "paid", unknown)):
+                (hermes, "custom", "8002/v1/", "paid", "you excluded custom,"), (hermes, "custom", "8001/v1", "paid", ""),
+                (hermes, "custom", "8001/v2", "paid", untold), (hermes, "custom", "8003/v1", "old-one", untold),
+                (hermes, "custom", "8004/v1", "custom:b", untold), (hermes, "", "", "paid", unknown),
+                (hermes, "custom", "", "paid", untold), (nobody, "custom", "8001/v1", "paid", untold)):
             with self.subTest(end=end, excluded=excluded, asked=host is hermes), patch_modules(host):
                 self.runs_on(provider, end and f"https://one.example:{end}")
                 self.exclude(excluded, "other", "house")
@@ -516,6 +530,16 @@ class ReviewerTest(_Routes):
                     with self.assertRaisesRegex(delegation_provider.DelegationRouteError, said):
                         self.routes({"goal": cards.REVIEW})
                 else:
+                    self.assertIn("caller's model", self.routes({"goal": cards.REVIEW})[0]["label"])
+
+    def test_a_caller_with_a_name_is_known_by_where_it_was_served_too(self) -> None:
+        """The review inherits that address, also where the config says another one by now. Mutation: ask for the name alone."""
+        self.serve()
+        with patch_modules(_hermes(_TWINS, _KEYS)):
+            self.exclude("paid", "other", "house")
+            for end, refused in (("8002/v1", True), ("8002", True), ("8005/v1", True), ("8006/v1", False)):
+                self.runs_on("openai-api", f"{_AT}:{end}")
+                with self.subTest(end=end), self.assertRaisesRegex(delegation_provider.DelegationRouteError, "you excluded openai-api") if refused else contextlib.nullcontext():
                     self.assertIn("caller's model", self.routes({"goal": cards.REVIEW})[0]["label"])
 
     def test_other_work_inherits_whatever_is_excluded_or_unreadable(self) -> None:

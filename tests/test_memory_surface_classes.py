@@ -216,10 +216,10 @@ class KanbanWorkerTests(_Homes):
         self.scratch = self.repo.parent / "kanban-workspace"
         self.scratch.mkdir()
         store_session(self.hermes, "seed", "cli")
-        file_card(self.home, self.hermes, "t_00007f3a", "seed")
         # Hermes memory nearly full, so the attended seed session raises a brief.
         write_memory(self.hermes, "MEMORY.md", *(entry(index) for index in range(10)))
         seed = self.start("seed", platform="cli", cwd=self.repo)
+        file_card(self.home, self.hermes, "t_00007f3a", "seed")
         self.in_repo = self.tool("capture", "seed", self.repo, summary="Kanban workers run the release suite before moving a card.")
         self.personal = self.tool("capture", "seed", self.outside, summary="The operator wants kanban card titles in sentence case.")
         self.assertEqual((self.in_repo["status"], self.personal["status"]), ("remembered", "remembered"))

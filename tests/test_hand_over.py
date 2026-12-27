@@ -182,7 +182,10 @@ class SwitchTests(HandOverCase):
                                  ("", {managed / "config.yaml": "display:\n  tool_progress: all\n"}, ["tool_progress"]),
                                  ("", {managed / "config.yaml": "display: {interim_assistant_messages: true}\n"}, ["interim_assistant_messages", "tool_progress"]),
                                  ("", {managed / "config.yaml": "\"display\":\n  'tool_progress': all\n"}, ["tool_progress"]),
-                                 ("", {managed / "config.yaml": '{"display": {"tool_progress": "all"}}\n'}, ["interim_assistant_messages", "tool_progress"])):
+                                 ("", {managed / "config.yaml": '{"display": {"tool_progress": "all"}}\n'}, ["interim_assistant_messages", "tool_progress"]),
+                                 *(("", {managed / "config.yaml": f"{before}{{display: {{tool_progress: all}}}}\n"}, ["interim_assistant_messages", "tool_progress"])
+                                   for before in ("---\n", "# ours\n---\n# all of it\n", "%YAML 1.1\n---\n", "\ufeff---\n", "--- ", "--- # ours\n")),
+                                 ("", {managed / "config.yaml": "%YAML 1.1\n---\ndisplay:\n  tool_progress: all\n...\n"}, ["tool_progress"])):
             with self.subTest(own=own, files=files), mock.patch.dict(os.environ, {"HERMES_MANAGED_DIR": str(managed)}):
                 self.write(FRESH + own)
                 for path, text in files.items():
@@ -295,13 +298,13 @@ class SwitchTests(HandOverCase):
         managed = self.root / "managed"
         managed.mkdir()
         for text, backend in ((None, "omh"), ("delegation:\n  model: haiku\n", None), ("'delegation':\n  \"model\": haiku\n", None), ("delegation:\n  max_iterations: 9\n", "omh"),
-                              ("kanban:\n  default_assignee: default\n  auto_decompose: false\n", "omh"), ('{"display": {"skin": "ours"}}\n', None)):
+                              ("kanban:\n  default_assignee: default\n  auto_decompose: false\n", "omh"), ('{"display": {"skin": "ours"}}\n', None), ("---\n{delegation: {model: haiku}}\n", None)):
             with self.subTest(text=text), mock.patch.dict(os.environ, {"HERMES_MANAGED_DIR": str(managed)}):
                 (managed / "config.yaml").write_text(text or "", encoding="utf-8")
                 self.write(FRESH)
                 self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
                 self.assertEqual(config_scalar_text(self.text(), ("delegation", "backend")), backend)
-        for text in ("kanban:\n  default_assignee: coder\n", "kanban:\n  auto_decompose: true\n", "kanban: {default_assignee: coder}\n"):
+        for text in ("kanban:\n  default_assignee: coder\n", "kanban:\n  auto_decompose: true\n", "kanban: {default_assignee: coder}\n", "--- {kanban: {default_assignee: coder}}\n"):
             with self.subTest(text=text), mock.patch.dict(os.environ, {"HERMES_MANAGED_DIR": str(managed)}):
                 (managed / "config.yaml").write_text(text, encoding="utf-8")
                 self.write(FRESH)

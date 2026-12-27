@@ -44,7 +44,9 @@ REVIEW = "Review the diff: is it right?"
 
 
 def run(number: int = 1, session: str = PARENT, **fields: object) -> types.SimpleNamespace:
+    """A run of the card. ``admitted`` is the session Hermes let work on it, which it notes at the claim; the metadata is what the close said."""
     return types.SimpleNamespace(**{
+        "admitted": session,
         "id": number, "profile": "default", "started_at": time.time(), "outcome": "completed", "worker_pid": 7,
         "metadata": {"worker_session_id": session} if session else None, **fields})
 
@@ -102,11 +104,14 @@ class _Card(unittest.TestCase):
     def board(self, runs: tuple[types.SimpleNamespace, ...], reviews: tuple[int, ...] = (), status: str = "done",
               comments: list[tuple] | None = None) -> object:
         """Hermes' board modules, holding this one card."""
+        runs = runs or (run(),)
         events = [types.SimpleNamespace(kind="claimed", run_id=item.id,
                                         payload={"source_status": "review"} if item.id in reviews else None) for item in runs]
+        events += [types.SimpleNamespace(kind="owner_admitted", run_id=item.id, payload={"session_id": item.admitted} if isinstance(item.admitted, str) else item.admitted)
+                   for item in runs if item.admitted]
         board = types.SimpleNamespace(
             get_task=lambda connection, task: types.SimpleNamespace(status=status, workspace_path=self.workspace),
-            list_events=lambda connection, task: events, list_runs=lambda connection, task: list(runs or (run(),)),
+            list_events=lambda connection, task: events, list_runs=lambda connection, task: list(runs),
             add_comment=lambda connection, *comment: comments.append(comment))
         connect = types.SimpleNamespace(connect_closing=lambda board: nullcontext(board))
         # With a real Hermes on the path its other `hermes_cli` modules must stay importable under the stand-in.
@@ -242,6 +247,19 @@ class ReviewLineTest(_Card):
                     for name in names:
                         self.home.execute("DELETE FROM sessions WHERE id = ?", (name,))
                     delegation_ledger.ledger_path(self.home.omh, PARENT).unlink()
+
+    def test_the_end_of_every_helper_is_read(self) -> None:
+        """However many a run had, and however long what they said is. Mutation: stop at a number."""
+        self.home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+        for units, tasks, said in ((40, 1, ""), (1, 70, ""), (1, 1, "x" * 1_100_000)):
+            with self.subTest(units=units, tasks=tasks, said=len(said)):
+                children = [{"dag": {}, "stop": {}, "delegation_id": f"d-{unit:03}-{tasks}{bool(said)}", "task_index": task, "subagent_id": f"sa-{unit}-{task}"}
+                            for unit in range(units) for task in range(tasks)]
+                for name in {child["delegation_id"] for child in children}:
+                    self.home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, dispatched_at, result_json) VALUES (?, ?, 'completed', 0, ?)", (
+                        name, PARENT, json.dumps({"results": [{"task_index": task, "exit_reason": "max_iterations", "summary": said} for task in range(tasks)]})))
+                found = delegation_ledger.with_background_exits(self.home.hermes, children)
+                self.assertEqual([child for child in found if not delegation_ledger.out_of_steps(child)], [])
 
     def test_a_dag_check_that_edited_counts_as_writing_whatever_its_role(self) -> None:
         dag_tests.slots_table(self.home)
@@ -461,6 +479,18 @@ class ReviewLineTest(_Card):
         self.assertNotIndependent(run(1), run(2, "a-session-that-is-gone"))
 
 
+    def test_a_session_only_the_close_names_is_nobodys_work_on_this_card(self) -> None:
+        """Whoever closes a card writes what he likes into its metadata, another card's session too. Hermes notes itself whom it let work on a claim.
+        Mutation: believe the metadata."""
+        self.child("review", GPT, goal=REVIEW)
+        self.assertIndependent()
+        nobody = "Written by an unknown model · no clean review · not independent"
+        self.assertEqual(self.line(run(admitted="")), nobody, "never claimed, or closed by hand")
+        self.worked("other", GEMINI)
+        self.assertEqual(self.line(run(admitted="other")), f"Written by {GEMINI} · no clean review · not independent", "claimed, and closed in another's name")
+        self.assertIndependent(run(1, outcome="crashed", metadata=None), run(2, "other"))
+
+
 class FinishedCardTest(_Card):
     def test_the_line_is_a_comment_and_only_where_it_was_switched_on_or_omh_asked_for_a_reader(self) -> None:
         line = [(CARD, "omh", f"Written by {OPUS} · no clean review · not independent")]
@@ -477,7 +507,7 @@ class FinishedCardTest(_Card):
 
     def test_a_failure_is_logged_and_never_raised(self) -> None:
         with self.assertLogs("omh.card_review", "WARNING"):
-            self.assertEqual(self.finish("on", run(metadata=["not a mapping"])), [])
+            self.assertEqual(self.finish("on", run(admitted=["not a mapping"])), [])
         self.home.execute("DROP TABLE session_model_usage")
         with self.assertLogs("omh.card_review", "WARNING"):
             self.assertEqual(self.finish("on"), [])

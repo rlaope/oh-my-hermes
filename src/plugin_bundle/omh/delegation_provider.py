@@ -189,19 +189,6 @@ def _named(task: Mapping[str, Any], key: str, known: tuple[str, ...]) -> str:
     return named
 
 
-def _endpoints_at(url: str) -> set[str]:
-    """Every custom provider Hermes has at exactly this endpoint; none where OMH cannot ask it."""
-    try:
-        from hermes_cli.config import get_compatible_custom_providers  # Hermes host modules, not bundle siblings
-        from hermes_cli.providers import custom_provider_slug
-        from hermes_cli.route_identity import normalize_route_base_url
-    except ImportError:
-        return set()
-    at = normalize_route_base_url(str(url or "").strip())
-    return {custom_provider_slug(str(entry.get("name") or ""), str(entry.get("provider_key") or ""))
-            for entry in get_compatible_custom_providers() if at and normalize_route_base_url(entry.get("base_url")) == at}
-
-
 def _refuse_excluded_caller() -> None:
     """Refuse a child OMH found no model for when the person excluded its caller's own provider, or OMH cannot read which it is."""
     try:
@@ -216,11 +203,10 @@ def _refuse_excluded_caller() -> None:
                                    "ORDER BY last_seen DESC LIMIT 1", (current_call().get("session"),)).fetchone() or ("", "")
     except (OSError, sqlite3.Error):
         used = url = ""
-    names = {used} - {"", "custom"} or _endpoints_at(url)  # `custom`: Hermes keeps the address, not the name
-    if not names:
+    if not used:
         raise DelegationRouteError("OMH cannot read which provider this chat runs on, and you excluded some. Nothing was started.")
-    if own := ", ".join(sorted(excluded_among(names, omh_home))):
-        raise DelegationRouteError(f"no model is left for this task: you excluded {own}, the caller's own provider, or OMH cannot tell its account.")
+    if excluded_among((used,), omh_home, str(url or "")):
+        raise DelegationRouteError(f"no model is left for this task: you excluded {used}, the caller's own provider, or OMH cannot tell its account.")
 
 
 class OmhDelegationProvider(_DelegationBase):  # type: ignore[misc]

@@ -9,7 +9,7 @@ What lives under ``<omh_home>/runtime/kanban_lifecycle/<board_ref>/``:
   - ``bindings/<task_id>.json``: host-observed bindings from a concrete Hermes
     task id (``t_xxxxxxxx``) to its contract, declared parent task ids, and
     recorded completion commit SHAs.
-  - ``filed/<board file>/<task_id>.json``, beside the boards: where the session that filed the card stood (`note_filing`).
+  - ``filed/<board file>/<task_id>.json``, beside the boards: what the turn that filed the card could read (`note_filing`).
   - ``receipts/<task_id>.json``: OMH-minted ``kanban_verification_receipt/v1``
     records written only after OMH runs the contract's verification commands
     through ``tools/evidence_tool.py::run_verification_command`` against a clean
@@ -70,7 +70,7 @@ from .kanban_receipt_store import (
     load_lifecycle_receipt,
     load_lifecycle_recorded_head_sha,
 )
-from .memory_thread_parent import filing_origin
+from .memory_thread_parent import filing_access
 from .local_deliverable import WorkspaceFileStamp, open_workspace_file, validate_workspace_relative, workspace_file_stamp
 from .pr_delivery_gate import _segments, _tokens
 from .sqlite_readonly import connect_readonly
@@ -481,7 +481,7 @@ def pinned_board_db(hermes_home: str | Path, board: object = "") -> Path | None:
 
 
 def note_filing(*, omh_home: str | Path, hermes_home: str | Path, board_db: Path | None, task_id: object, session_id: str) -> None:
-    """Note once where the session that filed a card stood then: a worker's memory follows it, wherever the session moves later.
+    """Note once what the turn that files a card may read: its worker may read the same, whatever becomes of the session or of who may write there.
 
     Only for a card the caller knows it made: Hermes answers a create under a used idempotency key with somebody's older card.
     A chat can write any `session_id` on a card, so that is not read. A worker files for whoever filed its own card.
@@ -493,7 +493,7 @@ def note_filing(*, omh_home: str | Path, hermes_home: str | Path, board_db: Path
             own = owned_kanban_task()
         except ImportError:
             pass
-    note = filing_note(omh_home, hermes_home, own) if own else filing_origin(hermes_home, session_id)
+    note = filing_note(omh_home, hermes_home, own) if own else filing_access(omh_home, hermes_home, session_id)
     path = _filed_path(omh_home, board_db, task_id) if note and task_id and board_db else None
     if path is None:
         return
@@ -507,7 +507,7 @@ def note_filing(*, omh_home: str | Path, hermes_home: str | Path, board_db: Path
 
 
 def filing_note(omh_home: str | Path, hermes_home: str | Path, task_id: object) -> dict[str, Any]:
-    """Where the session that filed this card of the current board stood, or {}."""
+    """What the turn that filed this card of the current board could read, or {}."""
     task_id, board_db = _clean_task_id(task_id), pinned_board_db(hermes_home)
     path = _filed_path(omh_home, board_db, task_id) if task_id and board_db else None
     return path and _read_json(path) or {}

@@ -537,7 +537,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
             or bool(os.environ.get(KANBAN_WORKER_ENV_TASK))
             or os.environ.get(KANBAN_WORKER_ENV_SOURCE[0]) == KANBAN_WORKER_ENV_SOURCE[1]
         )
-        if self._conversation is not None or self._unattended:
+        if self._conversation is not None:
             self._authorization = HermesAuthorization(self._hermes_home)
         if self._conversation is not None and self._conversation.kind == CHANNEL:
             self._channel_scope = self._derive_channel_scope(self._conversation, self._session_id)
@@ -897,18 +897,15 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._bind_conversation()
 
     def _filed_from(self) -> tuple[str, dict[str, str] | None]:
-        """A worker's class and channel: what the chat that filed its card saw, by OMH's own note (`note_filing`), else nothing personal."""
+        """A worker's class and channel: what the turn that filed its card had, by OMH's own note (`note_filing`), else nothing personal."""
         home = self._hermes_home
-        origin = kanban_lifecycle.filing_note(self._omh_home, home, os.environ.get(KANBAN_WORKER_ENV_TASK)) if home is not None else {}
-        if home is None or origin.get("hermes_home") != os.path.realpath(home):  # no note, or another profile's session
+        note = kanban_lifecycle.filing_note(self._omh_home, home, os.environ.get(KANBAN_WORKER_ENV_TASK)) if home is not None else {}
+        if home is None or note.get("hermes_home") != os.path.realpath(home):  # no note, or another profile's session
             return SURFACE_SHARED, None
-        if origin.get("terminal"):
-            return SURFACE_OPERATOR_CONSOLE, None
-        chat = classify_conversation(origin.get("platform"), hermes_home=home, **{field: origin.get(field) for field in _MESSENGER_IDENTITY_KWARGS})
-        if chat is not None and chat.kind == CHANNEL and (scope := self._derive_channel_scope(chat)) is not None:
+        filed, scope = note.get("surface_class"), note.get("channel_scope")
+        if filed == SURFACE_CHANNEL and isinstance(scope, dict):
             return SURFACE_CHANNEL, scope
-        owners = chat is not None and self._authorization is not None and self._authorization.owner(chat)
-        return SURFACE_OPERATOR_CONSOLE if owners else SURFACE_SHARED, None
+        return SURFACE_OPERATOR_CONSOLE if filed in OWNER_SURFACE_CLASSES else SURFACE_SHARED, None
 
     def _messenger_class(self) -> str:
         """The class of the verified conversation as Hermes authorizes it right now; shared when unverifiable."""
@@ -1121,9 +1118,6 @@ class OmhMemoryProvider(_MemoryProviderBase):
             self._turn_author = (str(kwargs.get("author_id") or "").strip(), bool(kwargs.get("author_is_bot", False)))
             self._bind_conversation()
         else:
-            if self._unattended and self._declared_class == SURFACE_OPERATOR_CONSOLE and self._filed_from()[0] != SURFACE_OPERATOR_CONSOLE:
-                self._session_class = SURFACE_SHARED
-                self._settle_class()
             self._principal_context = parse_principal_context(
                 kwargs.get("principal_context"),
                 expected_profile=self._profile_ref,

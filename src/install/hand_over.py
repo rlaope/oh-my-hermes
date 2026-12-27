@@ -325,7 +325,8 @@ def _unset(lines: list[str], *path: str) -> bool:
 
 def _managed() -> list[str]:
     """The administrator's config, which Hermes lays over this one; it is only read, so a quoted key is the plain one it means."""
-    return [re.sub(r"""(^\s*|[{,]\s*)(["'])([\w.-]+)\2(?=\s*:)""", r"\1\3", line) for line in (managed_config_layer()[1] or "").splitlines()]
+    body = adapter._document_body(re.sub(r"(?m)^---[ \t]+(?=[^#\s])", "---\n", managed_config_layer()[1] or ""))  # it may begin beside its marker
+    return [re.sub(r"""(^\s*|[{,]\s*)(["'])([\w.-]+)\2(?=\s*:)""", r"\1\3", line) for line in body.splitlines()]
 
 
 def _chosen(own: list[str], home: Path, key: str, chat: str) -> bool:
