@@ -1109,23 +1109,33 @@ for (const width of [390, 320])
       expect(at.underEach).toBeGreaterThanOrEqual(4);
       expect(at.underButtons).toBeGreaterThanOrEqual(14); // the coloured line over the box is up to 10px high
     }
-    // a name or a title is cut only where the two do not fit, and never for the other's empty half
-    for (const [name, short, nameCut, titleCut] of [
-      ["Kami", "Plan", false, false],
-      ["Weekend planner two", "Plan", false, false],
-      ["Kami", title, false, true],
-      ["Weekend planner for the whole family and friends", title, true, true],
-    ] as const) {
-      const got = await page.evaluate(([n, t]) => {
-        const head = document.querySelector(".head")!;
-        const els = [head.querySelector(".who-btn > .head-title")!, head.querySelector(".th-head-title")!];
-        els[0].firstChild!.nodeValue = n;
-        els[1].firstChild!.nodeValue = t;
-        return { cut: els.map((e) => e.scrollWidth > e.clientWidth), past: Math.max(...[...head.querySelectorAll("*")].map((e) => e.getBoundingClientRect().right)) - innerWidth, high: head.getBoundingClientRect().height };
-      }, [name, short]);
-      expect(got, `${name} / ${short}`).toEqual({ cut: [nameCut, titleCut], past: expect.any(Number), high: 48 });
-      expect(got.past).toBeLessThanOrEqual(0);
-    }
+    // a name or a title is cut only when the two do not fit the line, and then no room on it is left. The runner's font
+    // decides which ones fit, so the letters are also set wider
+    for (const spacing of ["normal", "0.05em", "0.15em"])
+      for (const [name, short] of [
+        ["Kami", "Plan"],
+        ["Weekend planner two", "Plan"],
+        ["Kami", title],
+        ["Weekend planner for the whole family and friends", title],
+        ["Weekend planner for the whole family and friends", "Plan"],
+      ]) {
+        const got = await page.evaluate(([n, t, wide]) => {
+          const head = document.querySelector<HTMLElement>(".head")!;
+          const els = [head.querySelector(".who-btn > .head-title")!, head.querySelector(".th-head-title")!] as HTMLElement[];
+          els.forEach((e, i) => {
+            e.firstChild!.nodeValue = i ? t : n;
+            e.style.letterSpacing = wide;
+          });
+          const box = (e: Element) => e.getBoundingClientRect();
+          const end = box(head).right - parseFloat(getComputedStyle(head).paddingRight);
+          return { cut: els.map((e) => e.scrollWidth > e.clientWidth + 1), need: els.map((e) => e.scrollWidth), free: end - box(els[1]).right, high: box(head).height };
+        }, [name, short, spacing]);
+        const what = `${name} / ${short}, letters ${spacing}: ${JSON.stringify(got)}`;
+        expect(got.high, what).toBe(48);
+        expect(got.free, what).toBeGreaterThanOrEqual(0);
+        if (got.cut.includes(true)) expect(got.free, what).toBeLessThanOrEqual(5); // the header's gap at its end is 4px
+        if (got.cut[0] !== got.cut[1]) expect(got.need[got.cut.indexOf(true)], what).toBeGreaterThan(got.need[got.cut.indexOf(false)]); // the longer one gives way
+      }
     // the text being read stays where it is when the finished answer gets its buttons
     const bot = `fold:kami:${thread}`;
     const line = page.getByText("Still writing.");
