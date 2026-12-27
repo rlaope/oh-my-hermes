@@ -606,6 +606,8 @@ class SetupProfilePackCliTests(_PackFixture):
         """Mutation: set the pack's families after the look whether anything changed."""
         with tempfile.TemporaryDirectory() as tmp:
             target, _said = self._apply_with_locks(Path(tmp), local_store._acquire_os_file_lock)
+            profile = json.loads(target.setup_profile_path.read_text(encoding="utf-8"))
+            target.setup_profile_path.write_text(json.dumps({**profile, "updated_at": "2026-01-01T00:00:00Z"}), encoding="utf-8")
             before = target.setup_profile_path.read_bytes()
             self._apply_with_locks(Path(tmp), local_store._acquire_os_file_lock)
             self.assertEqual(target.setup_profile_path.read_bytes(), before)
