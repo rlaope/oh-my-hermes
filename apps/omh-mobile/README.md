@@ -159,6 +159,10 @@ Requirements: JDK 17, the Android SDK and NDK (`ANDROID_HOME`, `NDK_HOME`), and 
 pnpm tauri android build --debug --target aarch64 --apk   # app/build/outputs/apk/universal/debug/
 ```
 
+A debug build is for working on the app, not for handing out: anyone with the unlocked phone and USB debugging can
+copy the SSH key out of it (`adb shell run-as`), and that key opens a terminal on the paired computer until
+`omh mobile unpair`. Turn USB debugging off when you are done.
+
 What the generated project adds, all under `app/src/main`:
 
 - `MainActivity.kt`: dark system bars, and the page kept clear of the status bar, navigation bar and soft keyboard

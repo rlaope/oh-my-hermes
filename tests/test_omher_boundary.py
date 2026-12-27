@@ -593,7 +593,7 @@ RULES = (
     " commands of rules 29 (`hermes -p <profile> gateway restart --detach`), 41 (`hermes -p <bot> mcp"
     " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52 (`hermes"
     " computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config set fallback_providers"
-    " <list>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default"
+    " <list>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default"
     " profile delete -y <name>`), 78 (`hermes -p default config get gateway.profile_routes --json` and `hermes -p"
     " default config set gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
     " default machines list --json` and `hermes -p default machines add|allow|deny`), and the read-only `omh` of rules"
@@ -936,7 +936,7 @@ RULES = (
     "The provider id is checked against `^[a-z0-9][a-z0-9_-]{0,40}$` and passed as one argument;",
     "Hermes asks for the key in that terminal and stores it itself: omher never sees the key.",
     "never runs this in its own pseudo-terminal, so no keystroke passes through omher.",
-    "There are eight exceptions. The first two are a bot's automations and plugins, which omher changes only by asking"
+    "There are nine exceptions. The first two are a bot's automations and plugins, which omher changes only by asking"
     " that bot's own gateway (rules 24 and 25); omher writes no file of either itself, with one exception of its own:",
     "never signals a process (the exceptions are its own runs past their time, stopped through `_stop_run`, which only"
     " three functions call: `_run_hermes_argv`, for rule 41's `hermes mcp` run, rule 44's `hermes profile create` run,"
@@ -1210,6 +1210,9 @@ RULES = (
     "The eighth is where a bot replies (rule 78): on the person's confirmed press, Hermes' own `hermes -p default config"
     " set gateway.profile_routes <list>` writes the default profile's `config.yaml` `gateway.profile_routes` with exactly"
     " one route added, removed or replaced; omher itself writes none of it.",
+    # rule 123: how long a bot's question waits, one number set through one `config set`
+    "The ninth is how long a bot's question waits (rule 123): on the person's press, Hermes' own `hermes -p <bot> config set"
+    " agent.clarify_timeout <seconds>` writes that profile's `config.yaml` `agent.clarify_timeout`; omher itself writes none of it.",
     # rule 76: deleting a bot, only on the person's typed confirmation, only through Hermes' own delete
     "The seventh is deleting a bot (rule 76): on the person's typed confirmation, Hermes' own `hermes -p default profile"
     " delete -y <name>` removes that profile with its folder and files; omher itself removes none of them.",
@@ -1846,7 +1849,8 @@ class DocPins(unittest.TestCase):
         # 121: Hermes' secure prompts on a card in the chat; the value goes only into the response frame, never stored.
         # 122: Settings › Connections, one read-only op that starts no gateway and unlocks nothing; refused to a phone.
         # 123: picked answers of a question card are saved one by one, never submitted, and reach the bot when time runs out.
-        self.assertTrue(6 <= len(rules) <= 123, len(rules))
+        # 124: site logins and password managers, seven ops for this computer's own page; a value goes into one Hermes call.
+        self.assertTrue(6 <= len(rules) <= 124, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -5199,18 +5203,19 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
     def test_the_bridge_refuses_this_computers_ops_and_probes_read_only(self) -> None:
         refused = self.bridge.split("PEER_REFUSED = {", 1)[1].split("\n}\n", 1)[0]
         # rule 52: a peer bot's computer use would act on that computer's screen; rule 54: voice is for a bot here only;
-        # rule 71: a bot's backup models are set on the computer it runs on; rule 73: its credential pool is read there;
+        # rule 71: a bot's backup models are set on the computer it runs on, rule 123: and its waiting time; rule 73: its credential pool is read there;
         # rule 74: its Kanban items; rule 76: a bot is deleted there too; rule 75: its routes are read there; rule 78: and
-        # changed there; rule 121: a login, code, key or password is entered on that computer
+        # changed there; rule 121: a login, code, key or password is entered on that computer; rule 124: and saved there
         self.assertEqual(re.findall(r'^    "([a-z._]+)":', refused, re.M),
                          ["folder.open", "folder.close", "folder.resume", "bots.restart", "computer.bot", "computer.toggle",
                           "voice.info", "voice.transcribe", "voice.speak",
                           "voice.live_status", "voice.live_session", "voice.lease", "voice.set_mode",
                           "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel",
                           "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
-                          "fallback.get", "fallback.set", "accounts.pool",
+                          "fallback.get", "fallback.set", "clarify.limit", "clarify.limit_set", "accounts.pool",
                           "kanban.list", "kanban.show", "kanban.comment", "kanban.unblock", "bots.delete", "bots.routes",
-                          "bots.routes_set", "secure.respond"])
+                          "bots.routes_set", "secure.respond", "logins.list", "logins.add", "logins.update", "logins.remove", "logins.used",
+                          "managers.set", "managers.unlock", "managers.lock"])
         forward = self.bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
         for op in ("folder.open", "folder.close", "folder.resume", "bots.restart", "accounts.list", "sessions.start", "usage.read"):
             self.assertNotIn(f'"{op}"', forward, op)
@@ -6137,11 +6142,11 @@ class BackupModelThroughHermesOwnConfigSet(unittest.TestCase):
         body = self._body("fallback_argv")
         self.assertIn("PROFILE_ID.fullmatch(bot)", body)
         self.assertIn("return [hermes, '-p', bot, 'config', 'set', FALLBACK_KEY, fallback_literal(fallback_check(chain))]", body)
-        # the only lists naming `config` are fallback_argv's and rule 78's two route argv; only run_hermes_fallback
+        # the only lists naming `config` are fallback_argv's, rule 123's and rule 78's two route argv; only run_hermes_fallback
         # builds the first, for op_fallback_set
         lists = {n for n, f in self.fns.items() for lst in ast.walk(f) if isinstance(lst, ast.List)
                  and any(isinstance(c, ast.Constant) and c.value == "config" for c in lst.elts)}
-        self.assertEqual(lists, {"fallback_argv", "routes_get_argv", "routes_set_argv"})
+        self.assertEqual(lists, {"clarify_limit_argv", "fallback_argv", "routes_get_argv", "routes_set_argv"})
         self.assertEqual(self._callers("fallback_argv"), ["run_hermes_fallback"])
         self.assertEqual(self._body("run_hermes_fallback"), "return _run_hermes_argv(fallback_argv(hermes, bot, chain), home, timeout)")
         self.assertEqual(self._callers("run_hermes_fallback"), ["op_fallback_set"])
@@ -6814,7 +6819,7 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
         # the runner rule 44's profile create, rule 52's computer-use commands, rule 71's config set, rule 73's auth list
         # and rule 76's profile delete share: it takes only an argv one of the six checked builders made
         self.assertEqual(self._callers("_run_hermes_argv"),
-                         ["run_hermes_computer", "run_hermes_fallback", "run_hermes_machines", "run_hermes_mcp",
+                         ["run_hermes_clarify_limit", "run_hermes_computer", "run_hermes_fallback", "run_hermes_machines", "run_hermes_mcp",
                           "run_hermes_pool_list", "run_hermes_profile_create", "run_hermes_profile_delete",
                           "run_hermes_routes_get", "run_hermes_routes_set"])  # run_hermes_machines: rule 105
         body = self._body("_run_hermes_argv")
@@ -8050,7 +8055,8 @@ class DeleteBotThroughHermesOwnDelete(unittest.TestCase):
                          "rules 29 (`hermes -p <profile> gateway restart --detach`), 41 (`hermes -p <bot> mcp"
                          " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52"
                          " (`hermes computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config"
-                         " set fallback_providers <list>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban"
+                         " set fallback_providers <list>`), 123 (`hermes -p <bot> config set agent.clarify_timeout <seconds>`), 73"
+                         " (`hermes -p <bot> auth list`), 74 (`hermes kanban"
                          " list|show|comment|unblock`), 109 (`hermes kanban create`), 76 (`hermes -p default profile delete -y <name>`), 78 (`hermes -p"
                          " default config get gateway.profile_routes --json` and `hermes -p default config set"
                          " gateway.profile_routes <list>`) and 105 (`hermes -p default machines --help`, `hermes -p"
@@ -8206,7 +8212,7 @@ class RouteAssignThroughHermesOwnConfig(unittest.TestCase):
                     "`hermes -p <bot> auth list`", "`hermes -p default profile delete -y <name>`"):
             self.assertIn(cmd, rule10)
         # every builder that `_run_hermes_argv` runs is named by a rule in that list
-        runners = {"run_hermes_computer": "52", "run_hermes_fallback": "71", "run_hermes_mcp": "41",
+        runners = {"run_hermes_clarify_limit": "123", "run_hermes_computer": "52", "run_hermes_fallback": "71", "run_hermes_mcp": "41",
                    "run_hermes_pool_list": "73", "run_hermes_profile_create": "44", "run_hermes_profile_delete": "76",
                    "run_hermes_routes_get": "78", "run_hermes_routes_set": "78", "run_hermes_machines": "105"}
         self.assertEqual(sorted(n for n, f in self.fns.items() if n != "_run_hermes_argv"
@@ -8523,8 +8529,8 @@ class TerminalFileLinks(unittest.TestCase):
         self.assertIn("export const FILE_PROBE_WAIT_MS = 2000;", code)
         self.assertIn("export const FILE_PROBE_KEEP_MS = 2000;", code)
         self.assertIn("export const FILE_PATH_MAX = 1024;", code)
-        # asked from the hovered or touched link only; opened only with the modifier, the setting on and a yes from the shell
-        self.assertEqual(code.count("probeFileLink("), 2)
+        # asked from the hovered link only; opened only with the modifier, the setting on and a yes from the shell
+        self.assertEqual(code.count("probeFileLink("), 1)
         self.assertIn("open: typeof openFileLink = openFileLink,", code)
         # asked from the hovered link only (and again for it alone, once an ask that was out settles)
         self.assertEqual(code.count("ask(key, place, l.found.path,"), 1)
@@ -8542,7 +8548,7 @@ class TerminalFileLinks(unittest.TestCase):
         for bad in ("invoke(", "@tauri-apps", "window.open", "fetch(", "localStorage"):
             self.assertNotIn(bad, code, bad)
         host = (UI_SRC / "lib" / "fileLinks.ts").read_text(encoding="utf-8")
-        self.assertEqual(sorted(re.findall(r'invoke(?:<[^>]*>)?\("(\w+)"', host)), ["term_path_open", "term_path_probe", "term_path_read"])
+        self.assertEqual(sorted(re.findall(r'invoke(?:<[^>]*>)?\("(\w+)"', host)), ["term_path_open", "term_path_probe"])
         settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
         self.assertIn("fileLinks: true,", settings)
 
@@ -9601,6 +9607,7 @@ class ReadOnlyCommandLine(unittest.TestCase):
             self.assertEqual(code.count("atomic_write_owner_only"), 1 if name == "theme_cli.rs" else 0, name)
         cli = (SHELL / "theme_cli.rs").read_text(encoding="utf-8")
         self.assertIn("term_themes::root(home).join(id).join(PREVIEW)", cli)
+        self.assertIn('if e.bundled { layout::config_dir(home).join(format!(".theme-preview-{id}.png")) }', cli)
         self.assertIn("term_choice::apply(home, theme)", cli)
 
     def test_open_is_one_checked_url_and_no_shell(self) -> None:
@@ -10712,7 +10719,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
     NEVER_OP_GROUPS = (
         "term.", "term_queue.", "accounts.", "panel.", "files.", "apps.", "mcp.", "computer.", "device.", "machines.",
         "cloud.", "peers.", "fallback.", "folder.", "rollback.", "subagents.", "kanban.", "vault.",
-        "connections.",
+        "connections.", "logins.", "managers.",
     )
 
     @classmethod
@@ -10873,7 +10880,7 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
     def test_rule_122_connections_only_read(self) -> None:
         """Settings › Connections: one read-only op that starts no gateway, unlocks nothing and is refused to a phone."""
         doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
-        for pin in ("122. Settings › Connections shows what the bots and this computer are signed in to and changes nothing",
+        for pin in ("122. The list of Settings › Connections shows what the bots and this computer are signed in to and changes nothing",
                     "it never calls `_conn`", "never `vault.list` or `vault.unlock`",
                     "A phone gets neither the page nor the op"):
             self.assertIn(pin, doc)
@@ -10890,14 +10897,60 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         self.assertEqual(asked, {"vault.sources", "list"})
         allowed = (ROOT / "apps" / "omher" / "remote" / "phone-allow.json").read_text(encoding="utf-8")
         self.assertNotIn("connections.", allowed)
-        page = (ROOT / "apps" / "omher" / "src" / "settings" / "Settings.slot.tsx").read_text(encoding="utf-8")
-        self.assertIn('phonePage() ? APP_PAGES.filter((p) => p.id !== "connections")', page)
+        # and the phone's page has neither the page nor a Settings page that could show it: its build fails on both
+        build = (ROOT / "apps" / "omher" / "vite.phone.config.ts").read_text(encoding="utf-8")
+        self.assertIn(r"/\/src\/settings\/(?:(?:agents|providers)\/|Settings\.slot\.tsx$)/i", build)
+        self.assertIn(r"/\/src\/connections\/ConnectionsPage\.tsx$/i", build)
+
+    def test_rule_124_site_logins(self) -> None:
+        """Saved logins: seven ops, each with its own fixed RPCs, on a running bot, and one that reads the chat history, for a
+        page on this computer."""
+        doc = (ROOT / "docs" / "OMHER-BOUNDARY.md").read_text(encoding="utf-8")
+        for pin in ("124. Settings › Connections › site logins adds, changes and removes the logins",
+                    "none forwards a method or a parameter the page names", "none starts a bot",
+                    "It is history and not proof", "never from the text of a result",
+                    "never the key, a note or another field", "refuses a changed address or username without the password typed again",
+                    "the person is asked each time the view is opened", "omher installs nothing",
+                    "it lasts until Lock or until the bot stops",
+                    "a password typed for one site never reaches a login that is for another by then"):
+            self.assertIn(pin, doc)
+        bridge = (ROOT / "apps" / "omher" / "bridge" / "omher_bridge.py").read_text(encoding="utf-8")
+        ops = {"logins.list", "logins.add", "logins.update", "logins.remove", "managers.set", "managers.unlock", "managers.lock"}
+        fns = {n.name: n for n in ast.walk(ast.parse(bridge)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and (n.name in {"op_" + o.replace(".", "_") for o in ops}
+                    or n.name in ("_login_conn", "_login_rpc", "_login_once", "_logins_read", "_login_known", "_login_fields", "_manager"))}
+        self.assertEqual(len(fns), 14)
+        calls = [n for f in fns.values() for n in ast.walk(f) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+        self.assertFalse({n.func.attr for n in calls} & {"_conn", "_eager_connect", "_call", "_broadcast", "warning", "info", "exception"})
+        self.assertEqual({n.args[1].value for n in calls if n.func.attr == "_login_rpc"},
+                         {"vault.list", "vault.sources", "vault.add", "vault.update", "vault.remove", "vault.source.set",
+                          "vault.unlock", "vault.lock"})
+        for op in ops:
+            fn = fns["op_" + op.replace(".", "_")]
+            secret = ast.unparse(fn).count("secret=True")
+            self.assertEqual(secret, int(op in ("logins.add", "logins.update", "managers.unlock")), op)
+            self.assertIn("self._login_conn(p, ws, secret=", ast.unparse(fn))
+        fn = next(n for n in ast.walk(ast.parse(bridge)) if getattr(n, "name", "") == "op_logins_used")
+        used = ast.unparse(fn)
+        self.assertLess(used.index("_is_phone_ws"), used.index("read_login_use"))
+        names = {getattr(n, "attr", getattr(n, "id", "")) for n in ast.walk(fn)}  # what it uses, not what its words say
+        self.assertFalse(names & {"_conn", "_login_conn", "_login_rpc", "_call", "rpc", "log", "_attached"})
+        self.assertIn("read_login_use", names)
+        reader = next(ast.unparse(n) for n in ast.walk(ast.parse(bridge)) if getattr(n, "name", "") == "read_login_use")
+        self.assertIn("sqlite3.connect(ro_uri(db), uri=True", reader)
+        gate = ast.unparse(fns["_login_conn"])
+        self.assertLess(gate.index("_is_phone_ws"), gate.index("_attached"))
+        self.assertIn("self.secure_pages.get(ws) is not False", gate)
+        phone = next(n for n in ast.walk(ast.parse(bridge)) if isinstance(n, ast.Assign)
+                     and getattr(n.targets[0], "id", "") == "PHONE_OPS")
+        self.assertFalse((ops | {"logins.used"}) & set(ast.literal_eval(phone.value.args[0])))
 
     def test_rule_120_terminal_theme_files_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
         for snippet in (
             "120. A terminal theme may be kept as files (Settings › Terminal): a folder `~/.omher/term-themes/<id>/` with `theme.json` and the picture it names, which a person in Settings and an agent outside omher edit alike.",
             "The settings hold only the picked id.",
+            "they have no folder and are never written, a change in Settings makes the person's own copy of one, and a folder with the same id is used instead of it, also while its file is not valid.",
             "a file that is not valid keeps the last look that was, is never written over from Settings, and Settings says why.",
             "Whatever a file says, the page raises the veil over a background until body text reads at 4.5:1.",
             "is picked in the system's own file dialog, which the desktop shell opens: the page never names or hears a path.",
@@ -10928,8 +10981,8 @@ class RemoteWebAndMobileBoundariesRules113To118(unittest.TestCase):
         # one change at a time in every process, and no lock taken through a link
         self.assertIn("layout::ensure_safe_target(home, &at)", choice)
         self.assertIn("let _turn = turn(home)?;\n    let was = read(home);", choice)
-        host = (self.omher / "src" / "sessions" / "theme-host.ts").read_text(encoding="utf-8")
-        self.assertIn('typeof window === "undefined" || phonePage()) return null', host)
+        build = (self.omher / "vite.phone.config.ts").read_text(encoding="utf-8")
+        self.assertIn(r"/\/src\/sessions\/theme-host\.ts$/i", build)
 
     def test_rule_119_spaces_projects_and_thread_move_boundary(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
@@ -11017,7 +11070,9 @@ class SavedAnswersAreRule123(unittest.TestCase):
                       "the bridge refuses to keep it (`asks_secret`, the page's own word list)",
                       "Picks leave the bridge's memory with their ask",
                       "an older one is refused and answered with the newer pick", "a page sends only what the person changes there",
-                      "Text counts once the person has left its field; a field that is only drawn again", "of at most 16,000 characters (`PHONE_PICK_MAX`)"):
+                      "Text counts once the person has left its field; a field that is only drawn again", "of at most 16,000 characters (`PHONE_PICK_MAX`)",
+                      "changes it only when the person presses one of four choices, 90 seconds, 5 minutes, 15 minutes or no limit",
+                      "The page sends only the bot and one of those four numbers", "omher never writes or removes that entry"):
             self.assertIn(words, text)
 
     def test_only_the_lock_helper_sends_a_pick_and_nothing_stores_one(self) -> None:
@@ -11031,7 +11086,34 @@ class SavedAnswersAreRule123(unittest.TestCase):
             for word in ("log.", "write", "open(", "print("):
                 self.assertNotIn(word, body)
         self.assertIn('log.info("last picks not handed over: %s", type(e).__name__)', last)
-        self.assertNotIn("write", ast.get_source_segment(self.src, self.fns["clarify_limit"]) or "")
+        for name in ("clarify_limit", "clarify_limit_read"):
+            self.assertNotIn("write", ast.get_source_segment(self.src, self.fns[name]) or "")
+
+    def test_the_waiting_time_is_one_fixed_command_on_a_press(self) -> None:
+        def callers(name: str) -> list[str]:
+            return sorted(n for n, f in self.fns.items() if n != name
+                          and any(isinstance(c, ast.Name) and c.id == name for c in ast.walk(f)))
+
+        argv, op, write = (ast.get_source_segment(self.src, self.fns[n]) or ""
+                           for n in ("clarify_limit_argv", "op_clarify_limit_set", "_clarify_limit_write"))
+        self.assertIn('return [hermes, "-p", bot, "config", "set", CLARIFY_LIMIT_KEY, str(seconds)]', argv)
+        self.assertIn('CLARIFY_LIMIT_KEY = "agent.clarify_timeout"\n', self.src)
+        self.assertIn("CLARIFY_LIMITS = (90, 300, 900, 0)", self.src)
+        self.assertEqual(callers("clarify_limit_argv"), ["run_hermes_clarify_limit"])
+        self.assertEqual(callers("run_hermes_clarify_limit"), ["_clarify_limit_write"])
+        self.assertEqual(sorted(n for n, f in self.fns.items() if "self._clarify_limit_write(" in (ast.get_source_segment(self.src, f) or "")),
+                         ["op_clarify_limit_set"])
+        self.assertLess(op.index("seconds not in CLARIFY_LIMITS"), op.index("self._limit_busy[name] = "))
+        self.assertLess(write.index('["old"]'), write.index("run_hermes_clarify_limit"))
+        self.assertEqual(set(re.findall(r'p\.get\("(\w+)"\)', op)), {"seconds"})
+        ops = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        page = (UI_SRC / "settings" / "WaitTime.tsx").read_text(encoding="utf-8")
+        allow = (UI_SRC.parent / "remote" / "phone-allow.json").read_text(encoding="utf-8")
+        for name in ("clarify.limit", "clarify.limit_set"):
+            self.assertIn(f'"{name}": {{ send: "never", key: WAIT,', ops)
+            self.assertNotIn(f'"{name}"', allow)
+        self.assertEqual(page.count("s.clarifyLimitSet("), 1)
+        self.assertIn("onChange={(v) => void save(", page)
 
 
 class SecurePromptsAreRule121(unittest.TestCase):

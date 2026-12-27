@@ -15,6 +15,9 @@ agent-skills/**/*.md text eol=lf
 # scripts/protocol-schema.mjs makes (LF). A Windows autocrlf checkout turned them into CRLF and failed the test.
 apps/omher/api/*.json text eol=lf
 docs/omher/api.md text eol=lf
+# omher's own themes: their digests are kept beside them (tests/test_omher_themes.py).
+apps/omher/src-tauri/themes/*.py text eol=lf
+apps/omher/src-tauri/themes/**/*.json text eol=lf
 # Canonical and projected UTF-8 companion bytes are digest-bound on every OS.
 src/skills/ai_job_search_toolkit/** text eol=lf
 skills/omh-ai-job-search/toolkit/** text eol=lf

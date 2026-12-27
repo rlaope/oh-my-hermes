@@ -586,7 +586,7 @@ GUARDED_READ_OPS = frozenset({
     "skills.detail", "links.places", "routines.list", "automations.list", "automations.proof", "runs.list",
     "runs.get", "runs.prs", "runs.cli", "runs.node_session", "tasks.linear", "thread.list", "thread.prs", "projects.list",
     "elsewhere.list", "inbox.list", "rooms.list", "rooms.state", "rooms.log", "panel.terminal", "panel.worktrees",
-    "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get",
+    "panel.diff", "panel.ship_state", "media.read", "usage.read", "accounts.list", "accounts.pool", "fallback.get", "clarify.limit",
     "models.options", "mcp.status", "plugins.list", "plugins.catalog", "plugins.audit", "display.status",
     "display.thumbnail", "memory.summary", "memory.list", "memory.lineage", "kanban.list", "kanban.show", "voice.info", "voice.live_status",
     "agents.catalog", "files.tree", "files.search", "files.read",
@@ -7689,9 +7689,9 @@ def run_hermes_profile_delete(hermes: str, name: str, home: Path, timeout: float
 def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int | None, str]:
     """Run one pinned Hermes argv and return (exit code, its output); the code is None for a run stopped at *timeout*
     (`_stop_run`), whose output so far is still returned. Only run_hermes_mcp, run_hermes_profile_create,
-    run_hermes_profile_delete, run_hermes_computer, run_hermes_machines, run_hermes_fallback, run_hermes_routes_get
-    and run_hermes_routes_set call it, each with its own checked argv (mcp_argv, profile_create_argv, profile_delete_argv, computer_argv,
-    machines_argv, fallback_argv, routes_get_argv, routes_set_argv). No shell, nothing on stdin (so Hermes asks nothing:
+    run_hermes_profile_delete, run_hermes_computer, run_hermes_machines, run_hermes_fallback, run_hermes_clarify_limit,
+    run_hermes_routes_get and run_hermes_routes_set call it, each with its own checked argv (mcp_argv, profile_create_argv, profile_delete_argv,
+    computer_argv, machines_argv, fallback_argv, clarify_limit_argv, routes_get_argv, routes_set_argv). No shell, nothing on stdin (so Hermes asks nothing:
     a value it needs is refused in its own words), the Hermes root as HERMES_HOME, none of the gateway's own markers
     and no TUI gateway address (so Hermes acts here, not through a gateway the address names), and UTF-8 output on
     every system. The output goes to a temporary file, not a pipe, so a helper Hermes left running (a browser it
@@ -15795,8 +15795,12 @@ def _write_json(root: Path, name: str, data: dict) -> None:
         raise
 
 
-def set_active_account(cli, account_id, user_home: Path | None = None) -> None:
-    """The account new sessions of `cli` start with. Running sessions are never touched."""
+AUTO_SWITCH_GAP = 10.0  # seconds after one automatic switch of a CLI in which another is refused
+
+
+def set_active_account(cli, account_id, user_home: Path | None = None, *, auto: bool = False) -> None:
+    """The account new sessions of `cli` start with. Running sessions are never touched. ``auto``: an automatic switch to
+    the account in use already is refused, as another page made it and said so."""
     with _ACCOUNTS_LOCK:
         if account_id != "default":
             if not _account_folder(cli, account_id, user_home).is_dir():
@@ -15805,6 +15809,8 @@ def set_active_account(cli, account_id, user_home: Path | None = None) -> None:
             raise BridgeError("bad_request", "unknown cli")
         root = omher_accounts_root(user_home)
         active = _read_active(root)
+        if auto and active.get(cli) == account_id:
+            raise BridgeError("switched", "another page switched to it already")
         active[cli] = account_id
         _write_json(root, "active.json", active)
 
@@ -18041,6 +18047,9 @@ PEER_REFUSED = {
     # rule 71: a bot's backup model is in its own config, set on the computer it runs on
     "fallback.get": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
     "fallback.set": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
+    # rule 123: how long a bot's question waits is in its own config too
+    "clarify.limit": "A bot's waiting time is set on the computer it runs on; {label}'s bots run on another one.",
+    "clarify.limit_set": "A bot's waiting time is set on the computer it runs on; {label}'s bots run on another one.",
     # rule 73: a bot's credential pool is read by that computer's Hermes
     "accounts.pool": "A bot's subscriptions are read on the computer it runs on; {label}'s bots run on another one.",
     # rule 74: a bot's Kanban board is read and written by the Hermes on the computer it runs on
@@ -18055,6 +18064,15 @@ PEER_REFUSED = {
     "bots.routes_set": "Where a bot replies is set on the computer it runs on; {label}'s bots run on another one.",
     # rule 121: a login, code, key or password is taken only by the omher on the computer the bot runs on
     "secure.respond": "A login, code, key or password for {label}'s bots is entered in omher on {label} itself.",
+    # rule 124: saved logins and password managers are changed only on the computer the bot runs on
+    "logins.list": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "logins.add": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "logins.update": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "logins.remove": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "logins.used": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "managers.set": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "managers.unlock": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "managers.lock": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
 }
 
 
@@ -19800,6 +19818,167 @@ def secure_value(kind: str, p: dict) -> str | None:
     return fields[0]
 
 
+# ---------------------------------------------------------------- saved logins and password managers (rule 124)
+# Settings › Connections adds, changes and removes the site logins in a bot's own Hermes vault, and unlocks the password
+# managers Hermes reads. A value goes from the page's op into the one RPC that needs it and nowhere else: never an event,
+# a log line, an error text (every failure is a fixed code), a file, or a second try.
+
+LOGIN_MANAGERS = ("onepassword", "bitwarden")
+LOGIN_ID = re.compile(r"vault_[A-Za-z0-9]{1,64}")
+LOGIN_LABEL_MAX = 80
+LOGIN_USE_ROWS = 20           # lines of recent use, which the page says
+LOGINS_TIMEOUT = 90.0         # `vault.list` may run `op` and `bw` (30 s each) and start Chrome (30 s)
+LOGIN_WRITE_TIMEOUT = 20.0
+MANAGER_UNLOCK_TIMEOUT = 45.0  # past the 30 s Hermes gives the manager's own program, so none is left running
+_LOGIN_LOCAL = re.compile(r"localhost|127(?:\.\d{1,3}){3}|\[::1\]")
+_LOGIN_OTP = re.compile(r"(?i:otpauth://totp/\S+)|(?:[A-Za-z2-7][\s-]*){16,}=*")  # 16 letters: a six-digit code is not a key
+_LOGIN_PHONE = re.compile(r"(?:\(\s*)?\+?[\d\s().-]+")
+
+
+def login_site(text) -> dict | None:
+    """`secure_site` of an address a person typed or pasted: its origin only, https unless it is this computer."""
+    if not isinstance(text, str) or len(text) > 2048 or _SECURE_CONTROL.search(text):
+        return None
+    text = text.strip()
+    try:
+        parts = urlsplit(text if "://" in text else f"https://{text}")
+    except ValueError:
+        return None
+    if "\\" in text or any(c.isspace() for c in parts.netloc):
+        return None
+    site = secure_site(f"{parts.scheme}://{parts.netloc}")
+    if site is None or parts.scheme == "https":
+        return site
+    return site if _LOGIN_LOCAL.fullmatch(site["host"].rsplit(":", 1)[0] if not site["host"].endswith("]") else site["host"]) else None
+
+
+def login_text(value) -> str | None:
+    """A username, password or key as typed, or None when it is not one a site could take."""
+    if not isinstance(value, str) or not value.strip() or len(value) > SECURE_VALUE_MAX or _SECURE_CONTROL.search(value):
+        return None
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return value
+
+
+def login_who(identifier: str) -> dict:
+    """Hermes' own two fields of a username, typed as its `browser_vault` types one."""
+    who = identifier.strip()
+    phone = _LOGIN_PHONE.fullmatch(who) and sum(c.isdigit() for c in who) >= 7
+    return {"identifier_type": "email" if "@" in who else "phone" if phone else "username", "identifier": who}
+
+
+def login_row(item: dict) -> dict:
+    """What the page may show of one saved login. A 2FA key, a note or any other field is never read, only `has_otp`."""
+    site = secure_site(item.get("origin")) or {}
+    revision = item.get("revision")
+    return {"id": item["id"], "origin": site.get("origin", ""), "host": site.get("host", ""),
+            **({"reads_as": site["reads_as"]} if "reads_as" in site else {}),
+            "label": secure_words(item.get("label"), LOGIN_LABEL_MAX), "identifier": secure_words(item.get("identifier"), 254),
+            "has_otp": item.get("has_otp") is True, "revision": revision if type(revision) is int else 0}
+
+
+def _vault_call(call) -> dict | None:
+    """The arguments of one stored `browser_vault` call: made by its own name, or as the one entry of Hermes' `tool_call`,
+    which it is behind by default. None for any other tool."""
+    fn = call.get("function") if isinstance(call, dict) else None
+    if not isinstance(fn, dict):
+        return None
+    name, args = fn.get("name"), _json_obj(fn.get("arguments")) or {}
+    if name == "tool_call":
+        inner = args.get("calls")
+        if not isinstance(inner, list) or len(inner) != 1 or not isinstance(inner[0], dict):
+            return None
+        name, args = inner[0].get("name"), inner[0].get("arguments")
+        args = args if isinstance(args, dict) else _json_obj(args) or {}
+    return args if name == "browser_vault" else None
+
+
+def _vault_result(content) -> dict:
+    """The JSON Hermes answered a `browser_vault` call with. Its stored form has a notice before it and maybe a warning
+    after it (agent/tool_dispatch_helpers.py); a row that compression shortened has none, and counts as nothing."""
+    text = content if isinstance(content, str) else ""
+    if text.startswith("<untrusted_tool_result"):
+        text = text.partition("\n\n")[2]
+    try:
+        out = json.JSONDecoder().raw_decode(text)[0]
+    except ValueError:
+        return {}
+    return out if isinstance(out, dict) else {}
+
+
+def read_login_use(profile_dir: Path) -> list[dict]:
+    """When this bot's Hermes last filled in or saved a site login, newest first, from the bot's own state.db (read-only):
+    the action and the login from the call, matched to its result by id; that it worked, where, and by which manager from
+    the result. One row for each login, site and action, which also joins the copies compression makes. Only the newest
+    messages are read. Raises when the file cannot be read; a bot without one has had no chat."""
+    import sqlite3
+    db = profile_dir / "state.db"
+    if not db.exists():
+        return []
+    with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
+        lo = max(0, (con.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0) - PANEL_WINDOW)
+        results = con.execute(
+            "SELECT id, session_id, tool_call_id, content, timestamp FROM messages WHERE id > ? AND role = 'tool'"
+            " AND tool_name = 'browser_vault' ORDER BY id DESC", (lo,)).fetchall()
+        asked = con.execute(
+            "SELECT id, session_id, tool_calls FROM messages WHERE id > ? AND role = 'assistant'"
+            " AND tool_calls LIKE '%browser_vault%' ORDER BY id DESC", (lo,)).fetchall()
+    calls: dict[tuple[str, str], list[tuple[int, dict]]] = {}
+    for row_id, session, raw in asked:
+        try:
+            items = json.loads(raw)
+        except ValueError:
+            continue
+        for call in items if isinstance(items, list) else []:
+            args = _vault_call(call)
+            for key in {call.get("id"), call.get("call_id")} if args is not None else ():
+                calls.setdefault((session, str(key)), []).append((row_id, args))
+    uses: dict[tuple, dict] = {}
+    for row_id, session, call_id, content, at in results:
+        # tool ids can repeat in a resumed chat: the nearest call before the result is its own
+        args = next((a for n, a in calls.get((session, str(call_id)), ()) if n < row_id), {})
+        action, out = args.get("action"), _vault_result(content)
+        if action not in ("fill", "save_login") or out.get("success") is not True or not (isinstance(at, (int, float)) and 0 < at < 1e11):
+            continue
+        backend, item = ("local", out.get("handle")) if action == "save_login" else (out.get("backend"), args.get("handle"))
+        site = secure_site(out.get("origin"))
+        if site is None or backend not in ("local", "browser", *LOGIN_MANAGERS) or (action == "fill" and out.get("kind") != "login"):
+            continue  # a card or an address is no login
+        use = {"at": int(at), "action": action, "backend": backend, **site}
+        if backend == "local" and isinstance(item, str) and LOGIN_ID.fullmatch(item):
+            use["login"] = item  # no other backend's: theirs can hold a name
+        key = (action, backend, use["origin"], use.get("login"))
+        if key not in uses or uses[key]["at"] < use["at"]:
+            uses[key] = use
+    return sorted(uses.values(), key=lambda u: -u["at"])[:LOGIN_USE_ROWS]
+
+
+def may_start_browser(profile_dir: Path) -> bool:
+    """Whether Hermes' `vault.list` also reads the person's real browser profile, which can start Chrome: said in the
+    bot's config, or in the one an administrator puts over it (HERMES_MANAGED_DIR, else /etc/hermes). Any of them saying
+    yes counts, as the gateway's environment may not be this one's."""
+    managed = os.environ.get("HERMES_MANAGED_DIR", "").strip()
+    return any(_real_browser(d) for d in (profile_dir, Path("/etc/hermes"), *([Path(managed)] if managed else [])))
+
+
+def _real_browser(folder: Path) -> bool:
+    """`browser.use_real_profile` in one folder's config.yaml. A file that cannot be read counts as yes: the person is asked."""
+    path = folder / "config.yaml"
+    cfg = _load_yaml(path)
+    if not cfg:
+        try:
+            return path.stat().st_size > 0
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+    browser = cfg.get("browser")
+    return bool(browser.get("use_real_profile")) if isinstance(browser, dict) else False
+
+
 class SecureAsk:
     """One open secure prompt of a connection: what it is, whose chat it was raised in and when. Never a value."""
 
@@ -19835,21 +20014,50 @@ def asks_secret(question: str) -> bool:
                 or re.search("|".join(SECRET_NAMES), question, re.ASCII))
 
 
+CLARIFY_LIMITS = (90, 300, 900, 0)  # the waiting times omher sets, in seconds; 0: no limit
+CLARIFY_LIMIT_KEY = "agent.clarify_timeout"
+CLARIFY_LIMIT_TIMEOUT = 60.0        # seconds `hermes config set` may take
+
+
+def clarify_limit_argv(hermes: str, bot: str, seconds: int) -> list[str]:
+    """`hermes -p <bot> config set agent.clarify_timeout <seconds>` as a fixed argv: the key is the bridge's own, the
+    number one of CLARIFY_LIMITS."""
+    if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
+        raise ValueError(f"not a profile id: {bot!r}")
+    if type(seconds) is not int or seconds not in CLARIFY_LIMITS:
+        raise ValueError("not a waiting time omher sets")
+    return [hermes, "-p", bot, "config", "set", CLARIFY_LIMIT_KEY, str(seconds)]
+
+
+def run_hermes_clarify_limit(hermes: str, bot: str, seconds: int, home: Path, timeout: float) -> tuple[int | None, str]:
+    """Rule 123: one `hermes -p <bot> config set agent.clarify_timeout <seconds>` (clarify_limit_argv) through `_run_hermes_argv`."""
+    return _run_hermes_argv(clarify_limit_argv(hermes, bot, seconds), home, timeout)
+
+
 def clarify_limit(profile_dir: Path) -> float | None:
-    """Seconds Hermes waits for an answer in this bot (its ``resolve_clarify_timeout``: a set ``clarify.timeout`` wins
-    over ``agent.clarify_timeout``, 90 by default). None: no limit, or a config that does not parse."""
+    """Seconds Hermes waits for an answer in this bot. None: no limit, or a config that does not parse."""
+    read = clarify_limit_read(profile_dir)
+    return float(read["seconds"]) if read and read["seconds"] else None
+
+
+def clarify_limit_read(profile_dir: Path) -> dict | None:
+    """`seconds` Hermes waits for an answer in this bot (its ``resolve_clarify_timeout``: a set ``clarify.timeout`` wins
+    over ``agent.clarify_timeout``, 90 by default), 0 for no limit, and `old`: whether that older key is the one that
+    counts. None: a config that does not parse."""
     cfg = _routes_config(profile_dir)
     if cfg is None:
         return None
     old, agent = cfg.get("clarify"), cfg.get("agent")
     raw = old.get("timeout") if isinstance(old, dict) else None
-    if raw is None:
+    wins = raw is not None
+    if not wins:
         raw = agent.get("clarify_timeout", 90) if isinstance(agent, dict) else 90
     try:
-        limit = float(int(raw))
+        limit = int(raw)
+        float(limit)
     except (TypeError, ValueError, OverflowError):
-        limit = 90.0
-    return limit if limit > 0 else None
+        limit = 90
+    return {"seconds": max(0, limit), "old": wins}
 
 
 class Interview:
@@ -19859,6 +20067,7 @@ class Interview:
 
     def __init__(self, qids: list[str], until: float | None, secret: frozenset[str] = frozenset()):
         self.qids, self.until = qids, until  # until: this bridge's clock when Hermes stops waiting, if known
+        self.over = False  # the hand-over before that end has begun; its timer can wake before the clock says so
         self.secret = secret  # questions that seem to ask for a secret: nothing is kept for them
         self.handing: dict[str, str | None] = {}  # the pick on its way to Hermes that is not a Submit of the person
         self.locked: dict[str, str | None] = {}
@@ -20456,6 +20665,9 @@ class Bridge:
             "approval.respond": self.op_approval_respond, "clarify.respond": self.op_clarify_respond,
             "clarify.save": self.op_clarify_save,
             "secure.ready": self.op_secure_ready, "secure.respond": self.op_secure_respond,
+            "logins.list": self.op_logins_list, "logins.add": self.op_logins_add, "logins.update": self.op_logins_update,
+            "logins.remove": self.op_logins_remove, "logins.used": self.op_logins_used, "managers.set": self.op_managers_set,
+            "managers.unlock": self.op_managers_unlock, "managers.lock": self.op_managers_lock,
             "device.declare": self.op_device_declare, "device.respond": self.op_device_respond,
             "elsewhere.list": self.op_elsewhere_list,
             "routines.list": self.op_routines_list, "models.options": self.op_models_options,
@@ -20542,6 +20754,7 @@ class Bridge:
             "cloud.start": self.op_cloud_start, "cloud.connect": self.op_cloud_connect,
             "acp.registry": self.op_acp_registry, "acp.icon": self.op_acp_icon,
             "fallback.get": self.op_fallback_get, "fallback.set": self.op_fallback_set,
+            "clarify.limit": self.op_clarify_limit, "clarify.limit_set": self.op_clarify_limit_set,
             "kanban.list": self.op_kanban_list, "kanban.show": self.op_kanban_show,
             "kanban.comment": self.op_kanban_comment, "kanban.unblock": self.op_kanban_unblock,
             "bots.restart": self.op_bots_restart, "bots.restart_scope": self.op_bots_restart_scope,
@@ -20568,6 +20781,11 @@ class Bridge:
         self._connections_busy: dict[tuple[str, str], asyncio.Task] = {}
         self._connections_next: dict[tuple[str, str], asyncio.Task] = {}  # the read a `fresh` ask waits for meanwhile
         self._connections_slots = asyncio.Semaphore(CONNECTIONS_SLOTS)
+        self._login_ids: dict[str, dict[str, str]] = {}  # bot -> the logins it listed, the only ids an edit may name -> site
+        self._logins_busy: dict[tuple[str, str], asyncio.Task] = {}  # one list per bot, one unlock per bot and manager
+        self._logins_locking: list[tuple[str, str]] = []  # the Locks on their way, so an unlock knows one overtook it
+        self._auto_switched: dict[str, float] = {}  # CLI -> when a page last switched its account by itself
+        self._limit_busy: dict[str, asyncio.Future] = {}  # bots whose `hermes config set agent.clarify_timeout` (rule 123) runs now
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
         self._models_inflight: dict[str, asyncio.Future] = {}  # bot -> in-flight models.options future (coalesces concurrent picker opens)
@@ -20878,7 +21096,7 @@ class Bridge:
                 out = await self.op_chat_persistent(frame, ws)
             elif frame["op"] == "runs.node_session_sub":
                 out = await self.op_runs_node_session_sub(frame, ws)
-            elif frame["op"] in ("secure.ready", "secure.respond") and fn != self._peer_op:
+            elif frame["op"].startswith(("secure.", "logins.", "managers.")) and fn != self._peer_op:
                 out = await fn(frame, ws)
             else:
                 out = await fn(frame)
@@ -22432,6 +22650,7 @@ class Bridge:
     async def _interview_last(self, key: tuple[str, str], iv: Interview, session: str | None) -> None:
         """Just before Hermes stops waiting: hand over the pick this bridge still holds, as the card said it would."""
         await asyncio.sleep(max(0.0, iv.until - INTERVIEW_LEAD - self.clock()))
+        iv.over = True
         name, rid = key
         conn = self.conns.get(name)
         chat = conn.folders.get(session) if conn is not None and session else None
@@ -22467,9 +22686,8 @@ class Bridge:
         if t.batches.pop(rid, None) is not None:  # else its request.cancel closed the card meanwhile
             t.prompt_replay.pop(("batch", rid), None)
             if status == "expired":
-                late = iv.until is not None and self.clock() >= iv.until - INTERVIEW_LEAD
-                await self._emit_expired(conn, rid, "timeout" if late else "cancelled", chat,
-                                         **({"got": {q: a for q, a in went.items() if a is not None}} if late else {}))
+                await self._emit_expired(conn, rid, "timeout" if iv.over else "cancelled", chat,
+                                         **({"got": {q: a for q, a in went.items() if a is not None}} if iv.over else {}))
             elif not submit:
                 await self._emit_expired(conn, rid, "resolved", chat, answers=went)
         t.asked.pop(rid, None)
@@ -24099,7 +24317,7 @@ class Bridge:
             last = all(q in iv.locked for q in iv.qids if q != qid)
             if qid not in iv.locked and answer is None:
                 iv.held.pop(qid, None)
-            elif qid not in iv.locked and (iv.until is None or (last and self.clock() < iv.until - INTERVIEW_LEAD)):
+            elif qid not in iv.locked and (iv.until is None or (last and not iv.over)):
                 iv.held[qid] = answer
             else:
                 await self._lock_answer(conn, chat, rid, iv, qid, answer)
@@ -24235,6 +24453,231 @@ class Bridge:
         if reason in ("timeout", "cancelled"):
             raise BridgeError("expired", "The request ended before the answer arrived.")
         return {"status": "unconfirmed" if reason == "lost" else "declined" if declined else "taken"}
+
+    # ------------------------------------------------------------ saved logins and password managers (rule 124)
+
+    def _login_conn(self, p, ws, *, secret: bool) -> Conn:
+        """The running gateway of the page's bot, for a page on this computer; ``secret``: one that may take a value."""
+        if self._is_phone_ws(ws):
+            raise BridgeError("forbidden", "This is done on your computer.")
+        if secret and self.secure_pages.get(ws) is not False:
+            raise BridgeError("forbidden", "This page may not take a password.")
+        return self._attached(self._profile_bot(p))
+
+    async def _login_rpc(self, conn: Conn, method: str, timeout: float, *, client=None, **params) -> dict:
+        """One vault RPC, tried once. Every failure is a fixed code with none of Hermes' words, as they could repeat a
+        value. A slow answer does not drop the bot, unlike `_call`."""
+        code = "unknown"
+        try:
+            res = await (client or conn.client).rpc(method, _timeout=timeout, profile=conn.name, **params)
+            return res if isinstance(res, dict) else {}
+        except Exception as e:
+            if _named(e, "GatewayRPCError"):
+                number = getattr(e, "code", None)
+                code = "changed" if number == 5195 else "unsupported" if number == -32601 else "refused"
+            elif isinstance(e, TimeoutError):
+                code = "timeout"
+        raise BridgeError(code, {
+            "changed": "This login changed meanwhile.", "unsupported": "This Hermes version cannot do this.",
+            "refused": "Hermes did not accept it.", "timeout": "Hermes did not answer in time.",
+            "unknown": "The link to Hermes dropped, so it is not known whether it was done."}[code])
+
+    def _login_once(self, key: tuple[str, str], work) -> asyncio.Task:
+        """`work` in a task of its own, so it ends by itself when the page that asked is gone."""
+        task = self._logins_busy[key] = self._spawn(work)
+        task.add_done_callback(lambda t: self._logins_busy.pop(key, None) if self._logins_busy.get(key) is t else None)
+        return task
+
+    async def op_logins_list(self, p, ws) -> dict:
+        """The site logins of the bot's own vault, and of everything else only how many there are. ``browser_ok``: the
+        person agreed that this read may start Chrome; without it such a bot is not read (`needs_browser`)."""
+        conn = self._login_conn(p, ws, secret=False)
+        if p.get("browser_ok") is not True and await asyncio.to_thread(may_start_browser, Path(conn.bot["path"])):
+            return {**await self._logins_read(conn, items=False), "needs_browser": True}
+        task = self._logins_busy.get((conn.name, "list")) or self._login_once((conn.name, "list"), self._logins_read(conn))
+        return await asyncio.shield(task)
+
+    async def _logins_read(self, conn: Conn, *, items: bool = True) -> dict:
+        res = await self._login_rpc(conn, "vault.list", LOGINS_TIMEOUT) if items else {}
+        read = items
+        items = [i for i in res.get("items") or [] if isinstance(i, dict)]
+        rows = [login_row(i) for i in items if i.get("backend") == "local" and i.get("kind") == "login"
+                and isinstance(i.get("id"), str) and LOGIN_ID.fullmatch(i["id"])]
+        if read:
+            self._login_ids[conn.name] = {r["id"]: r["origin"] for r in rows}
+        count: dict[str, int] = {}
+        for i in items:
+            count[str(i.get("backend"))] = count.get(str(i.get("backend")), 0) + 1
+        # read after the list: a manager that refused its session was left out of it, and is locked now
+        said = await self._login_rpc(conn, "vault.sources", LOGIN_WRITE_TIMEOUT)
+        managers = [{"id": r["name"], "name": secure_words(r.get("display_name"), 60) or r["name"],
+                     **{k: r.get(k) is True for k in ("installed", "enabled", "unlocked")},
+                     "items": count.get(r["name"], 0) if read and r.get("enabled") is True and r.get("unlocked") is True else None}
+                    for r in said.get("sources") or [] if isinstance(r, dict) and r.get("name") in LOGIN_MANAGERS]
+        return {"bot": conn.name, "needs_browser": False, "rows": rows, "others": count.get("local", 0) - len(rows),
+                "managers": managers}
+
+    def _login_known(self, conn: Conn, p) -> str:
+        """An edit names a login this bridge listed for this bot: never a card, an address or another bot's item."""
+        item = p.get("login")  # not `id`: that is the request's own
+        if not isinstance(item, str) or item not in self._login_ids.get(conn.name, ()):
+            raise BridgeError("not_found", "Read the list again.")
+        return item
+
+    @staticmethod
+    def _login_fields(p, *, new: bool) -> dict:
+        """The RPC fields of an add or an edit. A changed address or username is a login for somewhere else: it needs its
+        password typed again, and drops the saved 2FA key unless a new one is typed, so that a saved secret is never
+        filled in at an address it was not saved for."""
+        out, secret = {}, {}
+        moved = new or p.get("address") is not None or p.get("identifier") is not None
+        if new or p.get("address") is not None:
+            site = login_site(p.get("address"))
+            if site is None:
+                raise BridgeError("bad_address", "That is not an address a login can be saved for.")
+            out["origin"] = site["origin"]
+        if new or p.get("identifier") is not None:
+            who = login_text(p.get("identifier"))
+            if who is None:
+                raise BridgeError("bad_username", "That is not a username.")
+            secret.update(login_who(who))
+        if p.get("password") is not None or moved:
+            word = login_text(p.get("password"))
+            if word is None:
+                raise BridgeError("needs_password", "Type the password.")
+            secret["password"] = word
+        if p.get("otp") is not None and p.get("otp") != "":
+            otp = login_text(p.get("otp"))
+            if otp is None or not _LOGIN_OTP.fullmatch(otp.strip()):
+                raise BridgeError("bad_otp", "That is not a 2FA key.")
+            secret["otp_secret"] = otp
+        elif (moved and not new) or p.get("otp") == "":
+            secret["otp_secret"] = ""  # Hermes removes it
+        if "origin" in out or p.get("label") is not None:  # a name for the old address would be wrong for the new one
+            label = secure_words(p.get("label"), LOGIN_LABEL_MAX) or (secure_site(out.get("origin")) or {}).get("host", "")
+            if label:
+                out["label"] = label
+        return {**out, **({"secret": secret} if secret else {})}
+
+    async def op_logins_used(self, p, ws) -> dict:
+        """When the bot filled in or saved a login, from its own chat history: the page asks only when the person opens that
+        part. Needs no gateway. Whatever fails is one fixed word, so nothing of the history reaches an error or a log."""
+        if self._is_phone_ws(ws):
+            raise BridgeError("forbidden", "This is done on your computer.")
+        bot = self._profile_bot(p)
+        try:
+            return {"rows": await asyncio.to_thread(read_login_use, Path(bot["path"]))}
+        except Exception:
+            raise BridgeError("unreadable", "The chat history could not be read.") from None
+
+    async def op_logins_add(self, p, ws) -> dict:
+        conn = self._login_conn(p, ws, secret=True)
+        res = await self._login_rpc(conn, "vault.add", LOGIN_WRITE_TIMEOUT, kind="login", **self._login_fields(p, new=True))
+        if isinstance(res.get("id"), str):
+            self._login_ids.setdefault(conn.name, {})[res["id"]] = ""  # no list has shown it yet
+        return {}
+
+    async def op_logins_update(self, p, ws) -> dict:
+        conn = self._login_conn(p, ws, secret=True)
+        item, revision = self._login_known(conn, p), p.get("revision")
+        if type(revision) is not int:
+            raise BridgeError("bad_request", "revision is missing")
+        # `site`: where the login was for when the person typed. A password for one site never lands on a login that is for
+        # another by now; `expected_revision` says the same of a change no list has shown yet.
+        if p.get("site") != self._login_ids[conn.name][item]:
+            raise BridgeError("changed", "This login changed meanwhile.")
+        fields = self._login_fields(p, new=False)
+        if fields:
+            await self._login_rpc(conn, "vault.update", LOGIN_WRITE_TIMEOUT, id=item, expected_revision=revision, **fields)
+        return {}
+
+    async def op_logins_remove(self, p, ws) -> dict:
+        conn = self._login_conn(p, ws, secret=False)
+        res = await self._login_rpc(conn, "vault.remove", LOGIN_WRITE_TIMEOUT, id=self._login_known(conn, p))
+        return {"removed": res.get("removed") is True}
+
+    async def _manager(self, conn: Conn, p) -> dict:
+        """Hermes' own row of the manager the page names, or why it cannot be used. omher installs nothing."""
+        name = p.get("name")
+        if name not in LOGIN_MANAGERS:
+            raise BridgeError("bad_request", "unknown password manager")
+        said = await self._login_rpc(conn, "vault.sources", LOGIN_WRITE_TIMEOUT)
+        row = next((r for r in said.get("sources") or [] if isinstance(r, dict) and r.get("name") == name), None)
+        if row is None or row.get("installed") is not True:
+            raise BridgeError("not_installed", "Its command line program is not on this computer.")
+        return row
+
+    async def op_managers_set(self, p, ws) -> dict:
+        conn = self._login_conn(p, ws, secret=False)
+        if type(p.get("enabled")) is not bool:
+            raise BridgeError("bad_request", "enabled is missing")
+        row = await self._manager(conn, p)
+        await self._login_rpc(conn, "vault.source.set", LOGIN_WRITE_TIMEOUT, name=row["name"], enabled=p["enabled"])
+        return {}
+
+    async def op_managers_unlock(self, p, ws) -> dict:
+        """One unlock per bot and manager at a time; it lasts until Lock or until the bot's gateway stops, as Hermes
+        takes no time limit."""
+        conn = self._login_conn(p, ws, secret=True)
+        word = login_text(p.get("password"))
+        if word is None:
+            raise BridgeError("needs_password", "Type the master password.")
+        key = (conn.name, str(p.get("name")))
+        if key in self._logins_busy:
+            raise BridgeError("busy", "It is being unlocked already.")
+
+        async def unlock() -> None:
+            row = await self._manager(conn, p)
+            if row.get("enabled") is not True:
+                raise BridgeError("off", "It is turned off for this bot.")
+            # Hermes answers what comes over one socket in turn, and this one may take 30 s: on the bot's own socket Stop
+            # and every answer would wait behind it. `endpoint`: a gateway that runs, so this never starts one.
+            async with AsyncExitStack() as stack:
+                try:
+                    endpoint = await self.gateway_probe(conn.bot["path"])
+                    client = endpoint and await asyncio.wait_for(
+                        self.gateway_factory(stack, conn.bot["path"], endpoint=endpoint), self.connect_timeout)
+                except Exception:
+                    client = None
+                if not client:
+                    raise BridgeError("bot_offline", "the bot is off")
+                refusal = None
+                try:
+                    await self._login_rpc(conn, "vault.unlock", MANAGER_UNLOCK_TIMEOUT, client=client, name=row["name"], password=word)
+                except BridgeError as e:
+                    if e.code != "refused":
+                        raise
+                    refusal = e
+                # Hermes turns down an unlock that a Lock overtook with the words of a wrong password, and one that still
+                # got through is locked again by that Lock: neither says anything about the password
+                if key in self._logins_locking:
+                    raise BridgeError("locked", "Lock was pressed meanwhile.")
+                if refusal:
+                    raise refusal
+        await asyncio.shield(self._login_once(key, unlock()))
+        return {}
+
+    async def op_managers_lock(self, p, ws) -> dict:
+        conn = self._login_conn(p, ws, secret=False)
+        if p.get("name") not in LOGIN_MANAGERS:  # never without a name: Hermes would lock them all
+            raise BridgeError("bad_request", "unknown password manager")
+        key = (conn.name, p["name"])
+        self._logins_locking.append(key)
+        done = False
+        try:
+            with contextlib.suppress(BridgeError):
+                await self._login_rpc(conn, "vault.lock", LOGIN_WRITE_TIMEOUT, name=p["name"])
+                done = True
+            # an unlock on its way may not have reached Hermes yet, and would open what was just locked: lock after it too.
+            # Also when the first call failed, as an unlock may have ended while it waited; the last one says what came of it
+            if pending := self._logins_busy.get(key):
+                await asyncio.wait([pending])
+                done = False
+            if not done:
+                await self._login_rpc(conn, "vault.lock", LOGIN_WRITE_TIMEOUT, name=p["name"])
+        finally:
+            self._logins_locking.remove(key)
+        return {}
 
     # ------------------------------------------------------------ reverse user_device bridge (rule 92)
 
@@ -26521,8 +26964,22 @@ class Bridge:
         return Reply({}, lambda: self.emit("accounts.update", ""))
 
     async def op_accounts_set_active(self, p) -> Reply:
-        await asyncio.to_thread(set_active_account, p.get("cli"), p.get("account"))
-        return Reply({}, lambda: self.emit("accounts.update", ""))
+        """``auto``: a page's auto-switch. Every open page runs its own, so one that comes within AUTO_SWITCH_GAP of
+        another's is refused, and the event says ``auto`` so that they all only read."""
+        cli, auto = p.get("cli"), p.get("auto") is True
+        if not auto or cli not in ACCOUNT_CLIS:
+            await asyncio.to_thread(set_active_account, cli, p.get("account"))
+            return Reply({}, lambda: self.emit("accounts.update", ""))
+        last = self._auto_switched.get(cli)
+        if last is not None and self.clock() - last < AUTO_SWITCH_GAP:
+            raise BridgeError("switched", "another page switched just now")
+        self._auto_switched[cli] = self.clock()  # before the wait: two pages may ask at the same moment
+        try:
+            await asyncio.to_thread(set_active_account, cli, p.get("account"), auto=True)
+        except BaseException:
+            self._auto_switched.pop(cli, None)
+            raise
+        return Reply({}, lambda: self.emit("accounts.update", "", auto=True))
 
     async def op_accounts_label(self, p) -> Reply:
         await asyncio.to_thread(label_account, p.get("cli"), p.get("account"), p.get("label"))
@@ -28937,6 +29394,56 @@ class Bridge:
             line = said or f"Hermes exited with code {code}."
         return {"outcome": "failed", "line": line, **after}
 
+    # ------------------------------------------------------------ how long a question waits (BOUNDARY rule 123)
+
+    async def _clarify_limit_read(self, bot: dict) -> dict:
+        read = await asyncio.to_thread(clarify_limit_read, Path(bot["path"]))
+        if read is None:
+            raise BridgeError("unreadable", f"omher could not read {bot['display_name']}'s config.yaml, so it shows and "
+                                            "changes no waiting time")
+        return read
+
+    async def op_clarify_limit(self, p) -> dict:
+        bot = self._profile_bot(p)
+        if run := self._limit_busy.get(bot["name"]):
+            await asyncio.wait([run])  # a page whose link dropped during its change asks again: the time after it
+        return await self._clarify_limit_read(bot)
+
+    async def op_clarify_limit_set(self, p) -> dict:
+        """Set how long a bot's question waits: `hermes -p <bot> config set agent.clarify_timeout <seconds>`, then the
+        time read back. The page sends the bot and one of CLARIFY_LIMITS. Nothing runs while the older
+        `clarify.timeout` counts, as the change would have no effect."""
+        bot = self._profile_bot(p)
+        name, seconds = bot["name"], p.get("seconds")
+        if type(seconds) is not int or seconds not in CLARIFY_LIMITS:
+            raise BridgeError("bad_request", "seconds is one of the waiting times omher offers")
+        if name in self._limit_busy:
+            raise BridgeError("busy", f"omher is still saving {bot['display_name']}'s waiting time")
+        # shielded: when the page's request is dropped `hermes` runs on, and the bot stays taken until it ends
+        run = self._limit_busy[name] = asyncio.ensure_future(self._clarify_limit_write(bot, seconds))
+        run.add_done_callback(lambda f: (self._limit_busy.pop(name, None), f.cancelled() or f.exception()))
+        return await asyncio.shield(run)
+
+    async def _clarify_limit_write(self, bot: dict, seconds: int) -> dict:
+        if (await self._clarify_limit_read(bot))["old"]:
+            raise BridgeError("older_key", f"clarify.timeout in {bot['display_name']}'s config.yaml wins over this setting")
+        hermes = hermes_path()
+        if not hermes:
+            raise BridgeError("no_hermes", "Hermes is not on this computer.")
+        code, output = await asyncio.to_thread(
+            run_hermes_clarify_limit, hermes, bot["name"], seconds, self.home, CLARIFY_LIMIT_TIMEOUT)
+        after = await self._clarify_limit_read(bot)
+        if code == 0 and after == {"seconds": seconds, "old": False}:
+            return {"outcome": "ok", **after}
+        said = hermes_said(output)
+        if code is None:
+            line = f"Hermes did not finish in {int(CLARIFY_LIMIT_TIMEOUT)} seconds." + (f"\n{said}" if said else "")
+        elif code == 0:
+            line = f"Hermes finished, but {bot['display_name']}'s config.yaml reads another time."
+        else:
+            line = said or f"Hermes exited with code {code}."
+        return {"outcome": "failed", "line": line, **after}
+
     # ------------------------------------------------------------ Hermes Kanban items (BOUNDARY rule 74)
 
     def _kanban_hermes(self) -> str:
@@ -29800,7 +30307,8 @@ class Bridge:
             return Reply({})
         await link.close()
         await self._peer_turns_end(link, f"{link.label} was disconnected")
-        return Reply({}, lambda: self.emit("bots.update", ""))
+        # `removed`: a page tells a computer that is gone from one this bridge does not know yet (after a restart)
+        return Reply({}, lambda: self.emit("bots.update", "", removed=peer))
 
     async def _peer_bots(self, link: PeerLink) -> list[dict]:
         """The peer's rows for bots.list, read fresh when the link is up (else the last ones, offline)."""

@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import shlex
+import signal
 import struct
 import sys
 import tempfile
@@ -579,6 +580,92 @@ class PairCliTests(_Home):
         self.assertEqual((code, json.loads(stdout)["status"]), (0, "unpaired"))
         code, stdout, _ = self.cli("pair", "--list")
         self.assertIn("No phone is paired", stdout)
+
+    def test_unpair_says_when_it_could_not_look_for_open_connections(self) -> None:
+        self.cli("pair", "--allow-interactive", _app_line())
+        code, stdout, _ = self.cli("unpair", "--all")
+        self.assertEqual(code, 0)
+        self.assertIn("The phone may still be connected", stdout)
+
+    def test_unpair_looks_again_only_when_no_phone_is_left(self) -> None:
+        self.cli("pair", "--allow-interactive", _app_line(1))
+        _, stdout, _ = self.cli("unpair", "--json", mobile_pair.key_fingerprint(_blob(2)))
+        self.assertIsNone(json.loads(stdout)["connections"])
+        self.cli("unpair", "--all")
+        _, stdout, _ = self.cli("unpair", "--all", "--json")
+        self.assertFalse(json.loads(stdout)["connections"]["checked"])
+
+
+class OpenConnectionsTests(unittest.TestCase):
+    """`unpair` ends the connections that run the phone's command and names the ones it leaves open."""
+
+    PHONE = "/bin/zsh -lc /opt/omh python/bin/python -P -m omh.cli --omh-home /h/.omh mobile ssh-command"
+    TABLE = "\n".join([
+        "    1     0     0 30-00:00:00 /sbin/launchd",
+        "  100     1   501    10:00 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+        "  200   100     0    05:00 sshd-session: me [priv]",
+        "  201   200   501    05:00 sshd-session: me@ttys001",
+        f"  202   201   501    05:00 {PHONE}",
+        "  301   100   501    02:00 sshd: me@pts/3",
+        "  302   301   501    02:00 -zsh",
+        "  303   302   501    02:00 grep -r -m omh.cli mobile ssh-command",
+        "  401   100   502    01:00 sshd-session: other@notty",
+        f"  402   401   502    01:00 {PHONE}",
+        "  500     1   501    00:10 -zsh",
+        "  501   500   501    00:01 omh mobile unpair --all",
+    ])
+
+    def end(self, *, table: str | None = TABLE, own_pid: int = 501, dry_run: bool = False, refuse: bool = False):
+        gone: set[int] = set()
+        self.signals: list[tuple[int, int]] = []
+
+        def kill(pid: int, number: int) -> None:
+            if number:
+                self.signals.append((pid, number))
+                if refuse:
+                    raise PermissionError
+                gone.add(pid)
+            elif pid in gone:
+                raise ProcessLookupError
+
+        return mobile_pair.end_phone_connections(
+            run=lambda argv: None if table is None else (0, table, ""), kill=kill, uid=501, own_pid=own_pid,
+            dry_run=dry_run,
+        )
+
+    def test_only_this_accounts_phone_connection_ends(self) -> None:
+        report = self.end()
+        self.assertEqual(self.signals, [(201, signal.SIGTERM)])
+        self.assertEqual(report["ended"], [{"pid": 201, "open_for": "05:00"}])
+        self.assertEqual(report["others"], [{"pid": 301, "open_for": "02:00"}])
+        self.assertEqual(report["still_open"], [])
+
+    def test_a_dry_run_ends_nothing(self) -> None:
+        report = self.end(dry_run=True)
+        self.assertEqual((self.signals, [row["pid"] for row in report["ended"]]), ([], [201]))
+
+    def test_the_connection_it_runs_in_and_a_refused_one_are_named(self) -> None:
+        report = self.end(own_pid=202)
+        self.assertEqual(self.signals, [])
+        self.assertEqual(report["still_open"], [{"pid": 201, "open_for": "05:00", "reason": "runs_this_command"}])
+        report = self.end(refuse=True)
+        self.assertEqual((report["ended"], report["still_open"][0]["reason"]), ([], "could_not_end"))
+
+    def test_a_connection_that_does_not_go_away_is_named(self) -> None:
+        with mock.patch.object(mobile_pair, "_CONNECTION_END_SECONDS", 0):
+            report = mobile_pair.end_phone_connections(
+                run=lambda argv: (0, self.TABLE, ""), kill=lambda pid, number: None, uid=501, own_pid=501,
+                dry_run=False,
+            )
+        self.assertEqual((report["ended"], report["still_open"][0]["reason"]), ([], "could_not_end"))
+
+    def test_no_process_list_is_reported_as_not_checked(self) -> None:
+        self.assertFalse(self.end(table=None)["checked"])
+
+    def test_the_forced_command_is_what_is_looked_for(self) -> None:
+        command = mobile_pair.forced_command(mobile_pair.omh_invocation("/opt/omh python/bin/python", []))
+        shell_line = shlex.split(command.replace("$SHELL", "/bin/zsh"))[1:]
+        self.assertTrue(mobile_pair.Process(1, 1, 1, "0", " ".join(shell_line)).is_phone_command)
 
 
 if __name__ == "__main__":

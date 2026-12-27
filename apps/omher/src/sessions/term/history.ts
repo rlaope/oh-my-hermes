@@ -9,10 +9,8 @@
 // that is called off (a cancelled logoff, a failed Restart to update) removes the history of each terminal closed
 // meanwhile, as its close would have.
 import type { IMarker, Terminal } from "@xterm/xterm";
-import { phonePage } from "../../app/remote";
 import { onEndCleared, onEndSave, sessionEnding } from "../../app/sessionEnd";
 import { locale, t } from "../../i18n";
-import { terminalStorageReady } from "../storageKeys";
 import { onTermSettings, readTermSettings } from "./settings";
 
 /** Lines kept of one terminal (the shell keeps at most this many, and 1 MB). */
@@ -28,10 +26,10 @@ export interface HistoryHost {
   historyRead(key: string, since?: number): Promise<{ text: string; at: number } | null>;
   historyRemove(key: string, since?: number): Promise<void>;
   historyPrune(keep: string[]): Promise<void>;
-  historyClear(through?: number): Promise<void>;
+  historyClear(): Promise<void>;
 }
 
-export const historyOn = (): boolean => terminalStorageReady() && readTermSettings().keepHistory;
+export const historyOn = (): boolean => readTermSettings().keepHistory;
 
 /** `text` drawn dim: faint from the start and again after every colour change (a reset would end it). */
 export function dimmed(text: string): string {
@@ -356,12 +354,12 @@ export function onHistoryClearStatus(fn: () => void) {
   };
 }
 export function retryHistoryClear() {
-  if (clearFailed && !clearing && terminalStorageReady()) retryClear?.();
+  if (clearFailed && !clearing) retryClear?.();
 }
 
-function clearHistory(h: HistoryHost, through?: number) {
+function clearHistory(h: HistoryHost) {
   const request = async () => {
-    await h.historyClear(through);
+    await h.historyClear();
   };
   const clear = clearing ? clearing.then(request) : request();
   const pending = clear
@@ -370,12 +368,12 @@ function clearHistory(h: HistoryHost, through?: number) {
         if (clearing !== pending) return;
         clearFailed = false;
         retryClear = null;
-        if (through === undefined && historyOn()) onSince = Date.now();
+        if (historyOn()) onSince = Date.now();
       },
       () => {
         if (clearing !== pending) return;
         clearFailed = true;
-        retryClear = () => clearHistory(h, through);
+        retryClear = () => clearHistory(h);
       },
     )
     .finally(() => {
@@ -392,28 +390,15 @@ function clearHistory(h: HistoryHost, through?: number) {
 let wasOn: boolean | null = null;
 export function watchHistorySetting(h: HistoryHost): void {
   if (wasOn !== null) return;
-  const web = phonePage();
-  let through = web ? (readTermSettings().historyThrough ?? 0) : 0;
   wasOn = historyOn();
-  if (web && terminalStorageReady()) {
-    onSince = through + 1;
-    if (through) clearHistory(h, through);
-    window.addEventListener("online", retryHistoryClear);
-    window.addEventListener("omher-relay-restored", retryHistoryClear);
-  }
   onTermSettings((s) => {
-    if (!terminalStorageReady()) return;
-    const changed = web && (s.historyThrough ?? 0) > through;
-    if (s.keepHistory === wasOn && !changed) return;
+    if (s.keepHistory === wasOn) return;
     wasOn = s.keepHistory;
     epoch++;
     tick();
-    if (changed || !s.keepHistory) {
-      if (web) through = changed ? s.historyThrough! : Math.max(Date.now(), through + 1);
-      clearHistory(h, web ? through : undefined);
-    }
+    if (!s.keepHistory) clearHistory(h);
     if (s.keepHistory) {
-      onSince = web ? through + 1 : Date.now();
+      onSince = Date.now();
       void loadSer();
       for (const tr of tracked.values()) {
         markPast(tr);
