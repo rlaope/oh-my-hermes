@@ -1780,11 +1780,14 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
         return 0, end(child)
 
     chosen = max(reversed(matched), key=standing, default=None)
-    # Hermes may hold a helper back before it runs, so `end` can be too early. A newest one that failed keeps its word
-    # until another is known to have ended after it, and one of a check step until another is known to have used tools.
-    if chosen and not _runs(chosen) and (cut_short(matched[-1]) and told_at(matched[-1]) > end(chosen)
-                                         or verify and child_tools(chosen) is None):
-        return matched[-1]
+    if not chosen or _runs(chosen):
+        return chosen
+    # Hermes may hold a helper back before it runs, so `end` can be too early. What speaks against the newest one stands
+    # until another is known to have ended after it, and to have used tools where the step is a check.
+    newest = matched[-1]
+    used = child_tools(newest) if verify else None
+    if (cut_short(newest) or used and not verify_ran(used)) and told_at(newest) > end(chosen) or verify and child_tools(chosen) is None:
+        return newest
     return chosen
 
 
