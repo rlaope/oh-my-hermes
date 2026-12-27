@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Backend } from "../backend";
 import { pairCommand } from "../pair";
-import { asLinkError, type ConfigView, type LinkError, type Probe } from "../types";
+import { asLinkError, type Code, type ConfigView, type LinkError, type Probe } from "../types";
 import { t } from "../texts";
 import { askNetwork, networkBlocked } from "../../../omher/src/phone/homeNetwork";
 import { ErrorNotice, Icon, PhoneSettings, Rule, whyNot, Words } from "../ui";
@@ -9,6 +9,8 @@ import { ErrorNotice, Icon, PhoneSettings, Rule, whyNot, Words } from "../ui";
 interface Props {
   be: Backend;
   config: ConfigView;
+  /** An `omhmobile://` link the app was opened with. */
+  code: string | null;
   onDone: (c: ConfigView) => void;
   onForget: (c: ConfigView) => void;
   onCancel: (() => void) | null;
@@ -33,7 +35,7 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
+export function Setup({ be, config, code: opened, onDone, onForget, onCancel }: Props) {
   const l = config.link;
   const [label, setLabel] = useState(l?.label ?? "");
   const [host, setHost] = useState(l?.host ?? "");
@@ -45,6 +47,7 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<LinkError | null>(null);
   const [probe, setProbe] = useState<Probe | null>(null);
+  const [code, setCode] = useState<Code | null>(null);
   const [forgetting, setForgetting] = useState(false);
   const candidate = { label, host, port: Number(port), user };
   const resultRef = useRef<HTMLDivElement>(null);
@@ -52,6 +55,26 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
   useEffect(() => {
     be.publicKey().then(setKey, (e) => setKeyError(asLinkError(e)));
   }, [be]);
+
+  const readCode = async (text: string) => {
+    setProbe(null);
+    setError(null);
+    try {
+      const { link, fingerprints } = await be.readCode(text);
+      if (l && (l.host !== link.host || l.port !== link.port || l.user !== link.user)) throw { kind: "other_computer", message: "" };
+      setCode({ link, fingerprints });
+      setLabel(link.label);
+      setHost(link.host);
+      setPort(String(link.port));
+      setUser(link.user);
+    } catch (e) {
+      setError(asLinkError(e));
+    }
+  };
+
+  useEffect(() => {
+    if (opened) void readCode(opened);
+  }, [opened]);
 
   const check = async () => {
     setBusy(true);
@@ -63,7 +86,9 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
       if (/\s/.test(user.trim())) throw { kind: "invalid_user", message: "" };
       if (!(candidate.port >= 1 && candidate.port <= 65535)) throw { kind: "invalid_port", message: "" };
       await askNetwork(host);
-      setProbe(await be.connectProbe(candidate));
+      const seen = await be.connectProbe(candidate, code?.fingerprints ?? null);
+      if (code) onDone(await be.pinHostKey(candidate, seen.fingerprint));
+      else setProbe(seen);
     } catch (e) {
       setError(whyNot(asLinkError(e), host));
     } finally {
@@ -94,12 +119,13 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
     }
   };
 
-  const edited = () => setProbe(null);
+  // what the person types is no longer what the code said
+  const edited = () => (setProbe(null), setCode(null));
 
   // the host-key check lands below the form: bring it into view
   useEffect(() => {
-    if (probe || error) resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [probe, error]);
+    if (probe || error || code) resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [probe, error, code]);
 
   return (
     <div className="screen">
@@ -160,6 +186,7 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
 
         <section aria-label={t("setup.computer")}>
           <Rule step={2}>{t("setup.computer")}</Rule>
+          <p className="lede">{t("code.hint")}</p>
           <label className="field">
             <span>{t("field.name")}</span>
             <input disabled={busy} value={label} placeholder="studio" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => (setLabel(e.target.value), edited())} />
@@ -167,6 +194,7 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
           <label className="field">
             <span>{t("field.host")}</span>
             <input disabled={busy} value={host} placeholder={t("field.hostHint")} inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => {
+              if (e.target.value.trim().startsWith("omhmobile:")) return void readCode(e.target.value);
               if (host === l?.host && label === l.label) setLabel("");
               setHost(e.target.value);
               edited();
@@ -195,6 +223,19 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
               </div>
             )}
           </ErrorNotice>
+        )}
+
+        {code && (
+          <section className="notice" aria-label={t("code.title", { name: code.link.label })}>
+            <div className="title">{t("code.title", { name: code.link.label })}</div>
+            <div className="fp-label">{`${code.link.user}@${code.link.host}:${code.link.port}`}</div>
+            {code.fingerprints.map((fp) => (
+              <div className="fp" key={fp}>
+                {fp}
+              </div>
+            ))}
+            <p className="hint">{t("code.help")}</p>
+          </section>
         )}
 
         {probe?.state === "new" && (
@@ -272,7 +313,7 @@ export function Setup({ be, config, onDone, onForget, onCancel }: Props) {
       {!probe && (
         <footer className="dock">
           <button className="btn primary" disabled={busy || !host.trim() || !user.trim()} onClick={() => void check()}>
-            {t(busy ? "checking" : "check")}
+            {t(busy ? "checking" : code ? "code.connect" : "check")}
           </button>
         </footer>
       )}

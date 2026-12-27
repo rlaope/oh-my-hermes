@@ -49,6 +49,10 @@ const HELP: Partial<Record<LinkError["kind"], TextKey>> = {
   invalid_user: "err.user",
   invalid_port: "err.port",
   storage: "err.storage",
+  bad_code: "err.badCode",
+  code_mismatch: "err.codeMismatch",
+  other_computer: "err.otherComputer",
+  app_old: "help.appOld",
 };
 
 /** Errors the setup screen settles (the host key, the link itself), as opposed to ones a retry may clear. */
@@ -71,7 +75,7 @@ export function PhoneSettings() {
 
 export function ErrorNotice({ error, children }: { error: LinkError; children?: ReactNode }) {
   const help = HELP[error.kind];
-  const typed = error.kind.startsWith("invalid_"); // about the form, not about a connection
+  const typed = error.kind.startsWith("invalid_") || error.kind === "bad_code" || error.kind === "other_computer"; // about the form, not about a connection
   return (
     <div className="notice bad" role="alert">
       {!typed && <div className="title">{t("err.title")}</div>}

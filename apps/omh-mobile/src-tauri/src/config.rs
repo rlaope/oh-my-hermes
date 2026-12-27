@@ -115,7 +115,7 @@ impl AppConfig {
     }
 }
 
-fn validate(link: Link) -> Result<Link, LinkError> {
+pub(crate) fn validate(link: Link) -> Result<Link, LinkError> {
     let bad = |detail: &str| Err(LinkError::InvalidLink { detail: detail.to_string() });
     let host = link.host.trim().to_string();
     let user = link.user.trim().to_string();

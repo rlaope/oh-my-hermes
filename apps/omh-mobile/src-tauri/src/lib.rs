@@ -1,6 +1,7 @@
 //! omh-mobile: links a phone to one computer over SSH, shows that computer's and OMH's state, and joins the
 //! bot chat of the omher that runs there (docs/OMH-MOBILE.md).
 
+pub mod code;
 pub mod config;
 pub mod error;
 pub mod files;
@@ -179,16 +180,25 @@ async fn public_key(state: State<'_, AppState>) -> Result<String, LinkError> {
 impl AppState {
     /// Serialize setup attempts, including a check that outlives its screen. The active link and its
     /// connection stay untouched until confirmation, even if this target already has a pin.
-    async fn check_link<F>(&self, link: Link, probe: impl FnOnce(Target) -> F) -> Result<Probe, LinkError>
+    /// `code` holds the fingerprints of a connection code (code.rs). A code adds a computer and never changes one: it is
+    /// refused while another is linked, for a key it does not name, and for a key that differs from a pin.
+    async fn check_link<F>(&self, link: Link, code: Option<&[String]>, probe: impl FnOnce(Target) -> F) -> Result<Probe, LinkError>
     where
         F: std::future::Future<Output = Result<PublicKey, LinkError>>,
     {
         let mut pending = self.last_probe.lock().await;
         *pending = None;
-        let cfg = config::load(&self.dir)?.with_link(link)?;
+        let saved = config::load(&self.dir)?;
+        let cfg = saved.with_link(link)?;
         let link = cfg.link.clone().ok_or(LinkError::NotConfigured)?;
+        if code.is_some() && saved.link.is_some_and(|l| (&l.host, l.port, &l.user) != (&link.host, link.port, &link.user)) {
+            return Err(LinkError::OtherComputer);
+        }
         let seen = probe(Target { host: link.host.clone(), port: link.port, user: link.user.clone() }).await?;
         let result = hostkey::judge(&cfg, &seen);
+        if code.is_some_and(|named| !named.contains(&result.fingerprint) || result.state == hostkey::HostKeyState::Mismatch) {
+            return Err(LinkError::CodeMismatch);
+        }
         *pending = Some((link, seen));
         Ok(result)
     }
@@ -239,8 +249,13 @@ impl AppState {
 }
 
 #[tauri::command]
-async fn connect_probe(state: State<'_, AppState>, link: Link) -> Result<Probe, LinkError> {
-    state.check_link(link, |target| async move { ssh::probe(&target).await }).await
+fn read_code(text: String) -> Result<code::Code, LinkError> {
+    code::read(&text)
+}
+
+#[tauri::command]
+async fn connect_probe(state: State<'_, AppState>, link: Link, code: Option<Vec<String>>) -> Result<Probe, LinkError> {
+    state.check_link(link, code.as_deref(), |target| async move { ssh::probe(&target).await }).await
 }
 
 #[tauri::command]
@@ -342,6 +357,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             config_get,
             public_key,
+            read_code,
             connect_probe,
             pin_host_key,
             status,
@@ -392,7 +408,7 @@ mod tests {
         let old = public_line_of(&app);
         let host = keys::ensure_key(&d.0.join("host")).unwrap().public_key().clone();
         let link = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };
-        app.check_link(link.clone(), |_| async { Ok(host.clone()) }).await.unwrap();
+        app.check_link(link.clone(), None, |_| async { Ok(host.clone()) }).await.unwrap();
         app.confirm_link(link.clone(), &config::fingerprint(&host)).await.unwrap();
         let status = serde_json::json!({ "schema_version": status::SCHEMA });
         app.save_snapshot(status.clone()).await.unwrap();
@@ -430,12 +446,12 @@ mod tests {
         // Cancel a check while the connection is pending. The saved target must never have changed.
         tokio::select! {
             biased;
-            _ = app.check_link(b.clone(), |_| std::future::pending()) => panic!("probe should still be pending"),
+            _ = app.check_link(b.clone(), None, |_| std::future::pending()) => panic!("probe should still be pending"),
             _ = std::future::ready(()) => assert_eq!(config::load(&d.0).unwrap(), saved),
         }
 
         // Back after a successful check also needs no compensating write.
-        let check = app.check_link(b.clone(), |target| {
+        let check = app.check_link(b.clone(), None, |target| {
             assert_eq!(target, Target { host: b.host.clone(), port: b.port, user: b.user.clone() });
             assert_eq!(config::load(&d.0).unwrap(), saved);
             async { Ok(kb.clone()) }
@@ -444,14 +460,42 @@ mod tests {
         assert_eq!(config::load(&d.0).unwrap(), saved);
 
         // A failed recheck clears the previous result and leaves the original computer selected.
-        assert!(app.check_link(b.clone(), |_| async { Err(LinkError::Timeout { what: "checking" }) }).await.is_err());
+        assert!(app.check_link(b.clone(), None, |_| async { Err(LinkError::Timeout { what: "checking" }) }).await.is_err());
         assert!(app.confirm_link(b.clone(), &check.fingerprint).await.is_err());
         assert_eq!(config::load(&d.0).unwrap(), saved);
 
-        app.check_link(b.clone(), |_| async { Ok(kb.clone()) }).await.unwrap();
+        app.check_link(b.clone(), None, |_| async { Ok(kb.clone()) }).await.unwrap();
         let view = app.confirm_link(b.clone(), &check.fingerprint).await.unwrap();
         assert_eq!(view.link.as_ref(), Some(&b));
         assert_eq!(config::load(&d.0).unwrap(), saved.with_link(b).unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_code_adds_a_computer_and_never_changes_one() {
+        let d = files::testdir::TestDir::new("code");
+        let app = AppState::new(d.0.clone());
+        let ours = keys::ensure_key(&d.0.join("a")).unwrap().public_key().clone();
+        let theirs = keys::ensure_key(&d.0.join("b")).unwrap().public_key().clone();
+        let link = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };
+        let named = [config::fingerprint(&ours)];
+
+        let e = app.check_link(link.clone(), Some(&named), |_| async { Ok(theirs.clone()) }).await.unwrap_err();
+        assert_eq!(e.kind(), "code_mismatch");
+        assert!(app.confirm_link(link.clone(), &config::fingerprint(&theirs)).await.is_err(), "a refused key cannot be pinned");
+        app.check_link(link.clone(), Some(&named), |_| async { Ok(ours.clone()) }).await.unwrap();
+        app.confirm_link(link.clone(), &named[0]).await.unwrap();
+        let saved = config::load(&d.0).unwrap();
+
+        // the same computer again, then a code that names another key for it, then one for another computer
+        app.check_link(link.clone(), Some(&named), |_| async { Ok(ours.clone()) }).await.unwrap();
+        let other = [config::fingerprint(&theirs)];
+        assert_eq!(app.check_link(link.clone(), Some(&other), |_| async { Ok(theirs.clone()) }).await.unwrap_err().kind(), "code_mismatch");
+        assert!(app.confirm_link(link.clone(), &other[0]).await.is_err());
+        for l in [Link { host: "elsewhere".into(), ..link.clone() }, Link { port: 23, ..link.clone() }, Link { user: "root".into(), ..link.clone() }] {
+            let e = app.check_link(l, Some(&other), |_| async { Err(LinkError::NotPinned) }).await.unwrap_err();
+            assert_eq!(e.kind(), "other_computer");
+        }
+        assert_eq!(config::load(&d.0).unwrap(), saved);
     }
 
     #[tokio::test]
@@ -463,7 +507,7 @@ mod tests {
         let link = Link { label: "studio".into(), host: "studio.local".into(), port: 22, user: "me".into() };
         let fp = config::fingerprint(&shown);
         assert!(app.confirm_link(link.clone(), &fp).await.is_err());
-        let check = app.check_link(link.clone(), |_| async { Ok(shown.clone()) }).await.unwrap();
+        let check = app.check_link(link.clone(), None, |_| async { Ok(shown.clone()) }).await.unwrap();
         assert_eq!(check.state, hostkey::HostKeyState::New);
         for changed in [
             Link { host: "elsewhere".into(), ..link.clone() },
@@ -479,7 +523,7 @@ mod tests {
         app.confirm_link(link.clone(), &fp).await.unwrap();
         assert!(app.confirm_link(link.clone(), &fp).await.is_err(), "confirmation is single-use");
 
-        let changed = app.check_link(link.clone(), |_| async { Ok(other.clone()) }).await.unwrap();
+        let changed = app.check_link(link.clone(), None, |_| async { Ok(other.clone()) }).await.unwrap();
         assert_eq!(changed.state, hostkey::HostKeyState::Mismatch);
         assert_eq!(config::load(&d.0).unwrap().pin().unwrap().fingerprint, fp);
         app.confirm_link(link, &other_fp).await.unwrap();

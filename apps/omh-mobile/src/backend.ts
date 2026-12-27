@@ -1,13 +1,15 @@
 // The page's one door to the Rust side (src-tauri/src/lib.rs). In a plain browser (no Tauri) the page runs against
 // the browser mock instead (mock.ts), so the screens can be looked at with `pnpm dev`.
 
-import type { ConfigView, Link, MobileStatus, Probe } from "./types";
+import type { Code, ConfigView, Link, MobileStatus, Probe } from "./types";
 
 export interface Backend {
   readonly kind: "tauri" | "mock";
   configGet(): Promise<ConfigView>;
   publicKey(): Promise<string>;
-  connectProbe(link: Link): Promise<Probe>;
+  readCode(text: string): Promise<Code>;
+  /** With a code, only a computer that shows one of its fingerprints is let through. */
+  connectProbe(link: Link, code: string[] | null): Promise<Probe>;
   pinHostKey(link: Link, fingerprint: string): Promise<ConfigView>;
   status(): Promise<MobileStatus>;
   widgetSnapshotSave(status: MobileStatus): Promise<void>;
@@ -27,8 +29,11 @@ class TauriBackend implements Backend {
   publicKey() {
     return this.call<string>("public_key");
   }
-  connectProbe(link: Link) {
-    return this.call<Probe>("connect_probe", { link });
+  readCode(text: string) {
+    return this.call<Code>("read_code", { text });
+  }
+  connectProbe(link: Link, code: string[] | null) {
+    return this.call<Probe>("connect_probe", { link, code });
   }
   pinHostKey(link: Link, fingerprint: string) {
     return this.call<ConfigView>("pin_host_key", { link, fingerprint });

@@ -72,6 +72,8 @@ which starts only the status and the chat.
    port, user and host key fingerprints. "Copy key" copies the bare public key. Use the pairing command to install
    it with the SSH dispatcher. The details are in
    [`docs/OMH-MOBILE.md`](../../docs/OMH-MOBILE.md) (Pairing).
+   With the code from omher (Settings > General > Phone app) steps 3 and 4 are one: the phone's camera opens
+   `omhmobile://add?…`, `src-tauri/src/code.rs` reads it, and the app pins only a key the code names.
 3. Enter the computer's name, one of the printed hosts, the port (22 by default) and the user, then "Check the
    computer". The active link stays unchanged until you confirm, even for a previously pinned computer.
 4. The app connects without signing in and shows the computer's host key fingerprint (`SHA256:…`). Compare it with

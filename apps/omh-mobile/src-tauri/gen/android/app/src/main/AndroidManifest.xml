@@ -30,6 +30,13 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- omher's connection code (src-tauri/src/code.rs), opened by the phone's camera or any page -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="omhmobile" android:host="add" />
+            </intent-filter>
         </activity>
 
         <receiver

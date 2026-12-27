@@ -66,8 +66,14 @@ export function mockBackend(q: URLSearchParams): Backend {
     async publicKey() {
       return KEY;
     },
-    async connectProbe(candidate: Link): Promise<Probe> {
+    async readCode(text: string) {
+      const q = new URL(text.trim()).searchParams;
+      if (!q.get("h")) throw { kind: "bad_code", message: "" };
+      return { link: { label: q.get("n")!, host: q.get("h")!, port: Number(q.get("p")), user: q.get("u")! }, fingerprints: q.getAll("k").map((k) => `SHA256:${k}`) };
+    },
+    async connectProbe(candidate: Link, code: string[] | null): Promise<Probe> {
       await wait(400);
+      if (code && !code.includes(FP)) throw { kind: "code_mismatch", message: "" };
       if (mode === "mismatch") return { fingerprint: FP_NEW, state: "mismatch", pinned_fingerprint: FP };
       return cfg.link?.host === candidate.host && cfg.link.port === candidate.port && cfg.pinned_fingerprint ? { fingerprint: FP, state: "pinned", pinned_fingerprint: FP } : { fingerprint: FP, state: "new", pinned_fingerprint: null };
     },

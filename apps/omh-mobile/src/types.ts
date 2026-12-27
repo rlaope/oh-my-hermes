@@ -15,6 +15,12 @@ export interface ConfigView {
 
 export type HostKeyState = "new" | "pinned" | "mismatch";
 
+/** omher's connection code, as src-tauri/src/code.rs read it. */
+export interface Code {
+  link: Link;
+  fingerprints: string[];
+}
+
 export interface Probe {
   fingerprint: string;
   state: HostKeyState;
@@ -34,6 +40,10 @@ export type LinkErrorKind =
   | "bad_payload"
   | "invalid_link"
   | "no_network"
+  | "app_old"
+  | "bad_code"
+  | "code_mismatch"
+  | "other_computer"
   | "invalid_host"
   | "invalid_user"
   | "invalid_port"

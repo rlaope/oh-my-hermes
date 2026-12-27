@@ -24,6 +24,8 @@ import java.util.concurrent.atomic.AtomicReference
 class MainActivity : TauriActivity() {
   /** The screen a widget tap asked for, until the page takes it (src/App.tsx). */
   private val launchTarget = AtomicReference<String?>(null)
+  /** omher's connection code, until the setup screen takes it. */
+  private val connectionCode = AtomicReference<String?>(null)
   private var webView: WebView? = null
   private var snapshotWatch: FileObserver? = null
   private val networkQuestion = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -77,9 +79,15 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 
-  /** This activity is exported (the launcher starts it), so a target counts only with the widget's token. */
+  /** This activity is exported (the launcher starts it), so a target counts only with the widget's token. A connection
+   *  code may come from anywhere: it opens the setup screen, which shows what it says and asks. */
   private fun takeLaunch(intent: Intent?): Boolean {
     if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+    if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "omhmobile") {
+      connectionCode.set(intent.dataString?.take(2048))
+      launchTarget.set("setup")
+      return true
+    }
     val target = intent.getStringExtra(OmhWidget.EXTRA_OPEN)
     val token = intent.getStringExtra(OmhWidget.EXTRA_TOKEN)
     intent.removeExtra(OmhWidget.EXTRA_OPEN)
@@ -94,6 +102,9 @@ class MainActivity : TauriActivity() {
   inner class PageBridge {
     @JavascriptInterface
     fun takeLaunchTarget(): String? = launchTarget.getAndSet(null)
+
+    @JavascriptInterface
+    fun takeConnectionCode(): String? = connectionCode.getAndSet(null)
 
     /** Opens a web link of a chat in the browser. False when it is not one, or no app takes it. */
     @JavascriptInterface

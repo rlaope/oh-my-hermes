@@ -41,6 +41,12 @@ pub enum LinkError {
     OmherOld,
     #[error("This app is too old for the omher on the computer. Update the app.")]
     AppOld,
+    #[error("This is not a connection code from omher.")]
+    BadCode,
+    #[error("The computer shows another key than the code. The app will not connect.")]
+    CodeMismatch,
+    #[error("This phone is connected to another computer. Forget it first.")]
+    OtherComputer,
     #[error("The chat {id} is closed.")]
     NoChat { id: u32 },
 }
@@ -65,6 +71,9 @@ impl LinkError {
             LinkError::OmhOld => "omh_old",
             LinkError::OmherOld => "omher_old",
             LinkError::AppOld => "app_old",
+            LinkError::BadCode => "bad_code",
+            LinkError::CodeMismatch => "code_mismatch",
+            LinkError::OtherComputer => "other_computer",
             LinkError::NoChat { .. } => "no_chat",
         }
     }

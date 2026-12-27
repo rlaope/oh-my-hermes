@@ -14,6 +14,7 @@ export interface AppProblem {
 
 /** The app's Android side (MainActivity.kt). Absent when the app runs on a computer for development. */
 interface OmhAndroid {
+  /** "chat", "home" or, for a connection code, "setup" (the setup screen takes the code itself). */
   takeLaunchTarget(): string | null;
   openLink?(url: string): boolean;
   setPageLook?(red: number, green: number, blue: number, light: boolean): void;
@@ -174,7 +175,8 @@ export function startAppLink(): void {
     void refreshWidgets();
   });
   window.addEventListener("omh-launch", () => {
-    if (android()?.takeLaunchTarget() === "home") openAppScreen("home");
+    const target = android()?.takeLaunchTarget();
+    if (target === "home" || target === "setup") openAppScreen(target);
   });
   new MutationObserver(followLook).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette"] });
   requestAnimationFrame(followLook);

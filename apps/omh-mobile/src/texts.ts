@@ -45,6 +45,20 @@ export const TEXTS = {
   ],
   check: ["Check the computer", "컴퓨터 확인하기", "コンピューターを確認", "检查电脑"],
   checking: ["Checking the computer…", "컴퓨터 확인 중…", "コンピューターを確認中…", "正在检查电脑…"],
+  "code.hint": [
+    "Or scan the code in omher: Settings > General > Phone app. You can also paste its link into Host.",
+    "omher의 설정 > 일반 > 폰 앱에 있는 코드를 스캔해도 돼요. 코드의 링크를 호스트 칸에 붙여 넣어도 돼요.",
+    "omher の「設定 > 一般 > スマホアプリ」にあるコードをスキャンすることもできます。コードのリンクを「ホスト」に貼り付けてもかまいません。",
+    "也可以扫描 omher 中“设置 > 通用 > 手机应用”里的二维码，或把其中的链接粘贴到“主机”。",
+  ],
+  "code.title": ["Connect to {name}?", "{name} 컴퓨터에 연결할까요?", "{name} に接続しますか？", "连接到 {name}？"],
+  "code.help": [
+    "Go on only if you scanned this code on your own computer. The app connects only to a computer that shows this fingerprint.",
+    "내 컴퓨터 화면에서 직접 스캔한 코드일 때만 계속하세요. 앱은 이 지문을 보여 주는 컴퓨터에만 연결해요.",
+    "自分のコンピューターの画面でスキャンしたコードの場合だけ続けてください。アプリは、このフィンガープリントを示すコンピューターにだけ接続します。",
+    "只有当这个二维码是从你自己的电脑上扫描的时才继续。应用只会连接显示此指纹的电脑。",
+  ],
+  "code.connect": ["Connect", "연결하기", "接続", "连接"],
   "key.new": ["Check the computer's fingerprint", "컴퓨터의 지문을 확인하세요", "フィンガープリントを確認", "核对电脑的指纹"],
   "key.shown": ["This computer shows", "이 컴퓨터의 지문", "このコンピューターの表示", "这台电脑显示"],
   "key.compare": [
@@ -125,6 +139,19 @@ export const TEXTS = {
   ],
   "err.user": ["The user name can't contain spaces.", "사용자 이름에는 공백을 쓸 수 없어요.", "ユーザー名に空白は使えません。", "用户名不能包含空格。"],
   "err.checkAgain": ["The computer changed since the check. Check it again.", "확인한 뒤에 컴퓨터가 바뀌었어요. 다시 확인하세요.", "確認した後にコンピューターが変わりました。もう一度確認してください。", "检查后电脑发生了变化。请重新检查。"],
+  "err.badCode": ["This is not a connection code from omher.", "omher의 연결 코드가 아니에요.", "omher の接続コードではありません。", "这不是 omher 的连接码。"],
+  "err.codeMismatch": [
+    "This computer doesn't show the fingerprint from the code, so the app didn't connect. Open the code on your computer again and scan it.",
+    "이 컴퓨터의 지문이 코드의 지문과 달라서 연결하지 않았어요. 컴퓨터에서 코드를 다시 열고 스캔하세요.",
+    "このコンピューターのフィンガープリントがコードと異なるため、接続しませんでした。コンピューターでコードを開き直してスキャンしてください。",
+    "这台电脑的指纹与连接码中的不一致，因此应用没有连接。请在电脑上重新打开二维码并扫描。",
+  ],
+  "err.otherComputer": [
+    "This phone is already connected to a computer. To use the code, forget that computer first.",
+    "이 폰은 이미 다른 컴퓨터에 연결돼 있어요. 코드를 쓰려면 먼저 그 컴퓨터를 지우세요.",
+    "このスマホはすでに別のコンピューターに接続されています。コードを使うには、先にそのコンピューターを削除してください。",
+    "这部手机已连接到另一台电脑。要使用此连接码，请先移除那台电脑。",
+  ],
   "err.storage": ["The app couldn't save or read its files on this phone.", "앱이 폰에 파일을 저장하거나 읽지 못했어요.", "アプリがスマホのファイルを保存または読み取れませんでした。", "应用无法在手机上保存或读取文件。"],
   "err.status": ["The computer answered, but its status couldn't be read.", "컴퓨터가 답했지만 상태를 읽지 못했어요.", "コンピューターは応答しましたが、状態を読み取れませんでした。", "电脑有响应，但无法读取其状态。"],
   "help.unreachable": [
@@ -158,6 +185,7 @@ export const TEXTS = {
     "コンピューターに omh が見つかりません。oh-my-hermes をインストールしてください。",
     "在电脑上找不到 omh。请在电脑上安装 oh-my-hermes。",
   ],
+  "help.appOld": ["This app is too old for the omher on your computer. Update the app.", "이 앱이 컴퓨터의 omher보다 오래됐어요. 앱을 업데이트하세요.", "このアプリは、コンピューターの omher に対して古すぎます。アプリを更新してください。", "此应用对电脑上的 omher 来说太旧。请更新应用。"],
   "help.failed": ["The computer answered with an error: {error}", "컴퓨터에서 오류가 났어요: {error}", "コンピューターでエラーが発生しました: {error}", "电脑返回错误：{error}"],
 } as const satisfies Record<string, readonly [string, string, string, string]>;
 export type TextKey = keyof typeof TEXTS;

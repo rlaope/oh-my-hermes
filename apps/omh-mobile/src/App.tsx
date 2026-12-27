@@ -14,7 +14,7 @@ const linked = (c: ConfigView) => !!c.link && !!c.pinned_fingerprint;
 declare global {
   interface Window {
     /** Android only: MainActivity's bridge (src-tauri/gen/android). */
-    omhAndroid?: { takeLaunchTarget(): string | null; setPageLook?(red: number, green: number, blue: number, light: boolean): void };
+    omhAndroid?: { takeLaunchTarget(): string | null; takeConnectionCode?(): string | null; setPageLook?(red: number, green: number, blue: number, light: boolean): void };
   }
 }
 
@@ -26,6 +26,12 @@ function takeLaunchTarget(): string | null {
     return null;
   }
 }
+
+/** omher's connection code that opened the app, once, or null. */
+const takeCode = (): { text: string; at: number } | null => {
+  const text = window.omhAndroid?.takeConnectionCode?.();
+  return text ? { text, at: Date.now() } : null;
+};
 
 /** The bot chat is omher's own phone page, built into the app (apps/omher/vite.phone-app.config.ts). It leads back here
  *  with `/index.html#home` and `/index.html#setup`. The browser mock has no computer to chat with. */
@@ -54,6 +60,7 @@ export function App() {
   const [be, setBe] = useState<Backend | null>(null);
   const [config, setConfig] = useState<ConfigView | null>(null);
   const [screen, setScreen] = useState<Screen>("home");
+  const [code, setCode] = useState<{ text: string; at: number } | null>(null);
   const [fatal, setFatal] = useState<LinkError | null>(null);
   useVisualViewport();
 
@@ -70,6 +77,7 @@ export function App() {
         const target = takeLaunchTarget() ?? location.hash.slice(1);
         if (linked(c) && target !== "home" && target !== "setup" && openChat(b)) return;
         setBe(b);
+        setCode(takeCode());
         setConfig(c);
         setScreen(linked(c) && target !== "setup" ? "home" : "setup");
       })
@@ -81,6 +89,10 @@ export function App() {
     const onLaunch = () => {
       const target = takeLaunchTarget();
       if (be && target === "chat" && screen === "home") openChat(be);
+      if (be && target === "setup") {
+        setCode(takeCode());
+        setScreen("setup");
+      }
     };
     window.addEventListener("omh-launch", onLaunch);
     return () => window.removeEventListener("omh-launch", onLaunch);
@@ -99,13 +111,15 @@ export function App() {
   if (screen === "setup")
     return (
       <Setup
-        key={config.link ? "linked" : "new"}
+        key={`${config.link ? "linked" : "new"} ${code?.at ?? ""}`}
+        code={code?.text ?? null}
         be={be}
         config={config}
         onDone={(c) => {
           const [was, is] = [config.link, c.link];
           if (was && is && (was.host !== is.host || was.port !== is.port || was.user !== is.user)) dropSavedChat();
           setConfig(c);
+          setCode(null);
           if (!openChat(be)) setScreen("home");
         }}
         onForget={(c) => {
