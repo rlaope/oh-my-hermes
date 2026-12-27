@@ -214,6 +214,7 @@ function UnlockForm({ bot, m, busy, end, filled, onUnlock, onClose }: FormProps 
   );
 }
 
+const NO_LATE = { text: "", cleared: "" };
 export function VaultView({ bot, botName, onBack }: { bot: string; botName: string; onBack: () => void }) {
   const s = useStore();
   const server = useServerMode();
@@ -237,7 +238,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
   const waiting = useLate();
   const seen = useRef(0); // the last late result this view took
   const mine = waiting.items.find((x) => x.bot === bot && x.n > seen.current);
-  const lateText = useRef({ text: "", cleared: "" }); // said again beside what the next list shows: the change may be that very save
+  const lateText = useRef(NO_LATE); // said again beside what the next list shows: the change may be that very save
   /** The list as Hermes has it now. One that could not be read leaves the last one, and an open form, as they are. */
   const read = async (): Promise<LoginsAnswer | null> => {
     const n = ++latest.current;
@@ -267,6 +268,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
 
   const close = () => {
     filled.current = "";
+    lateText.current = NO_LATE;
     setOpen(null);
     setDraft({});
     setAsking(null);
@@ -283,6 +285,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     const at = document.activeElement as HTMLElement | null;
     leave(() => {
       from.current = at;
+      lateText.current = NO_LATE; // it is about the form that was open before
       setSaid(null);
       setDraft({});
       setAsking(null);
@@ -310,7 +313,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
     const now = data.rows.find((r) => r.id === open.id);
     const tell = (at: Place, text: string) => !busy && told.current !== data && setSaid({ at, bad: true, text: filled.current === "secret" ? `${text} ${t("vl.e.cleared")}` : text });
     const own = lateText.current;
-    lateText.current = { text: "", cleared: "" };
+    lateText.current = NO_LATE;
     if (now) {
       if (open.on === "edit" && row && (row.origin !== now.origin || row.identifier !== now.identifier)) {
         const shown = { site: now.origin, user: now.identifier };
