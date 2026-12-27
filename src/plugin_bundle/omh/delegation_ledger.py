@@ -1065,7 +1065,7 @@ def with_unjoined_stop(
     since then is named by its continuation. ``stops`` are the
     ``unjoined_stops`` of every segment of the conversation; the delegation
     graph and `omh_dag` read a child's stop through this one rule. A child
-    takes only a stop observed since it started, or since Hermes resumed it;
+    Hermes resumed (``resumed_at``) takes only a stop observed since then;
     one a call continued (`current_children`) only once Hermes said that it is
     not running, or its process is gone: then the newest stop is its last run's.
     """
@@ -1073,7 +1073,7 @@ def with_unjoined_stop(
         return child
     names = {child["child_session_id"], *later}
     # A resumed child is answered only by a stop of the run that resumed it, not one an earlier run left behind.
-    since = _number(child.get("resumed_at") or child.get("started_at"))
+    since = _number(child.get("resumed_at"))
     found = [stop for stop in stops if stop["child_session_id"] in names
              and (since is None or (_number(stop.get("observed_at")) or 0.0) >= since)]
     if not found:

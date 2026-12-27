@@ -54,6 +54,7 @@ from ..system.paths import OmhPaths
 from ..workflows.observation_journal import (
     canonical_observation_event,
     failure_diagnostic_text,
+    last_attempt_is_verified,
     project_bound_failure_diagnostic,
     project_run_failure_diagnostic,
     project_run_lifecycle,
@@ -580,7 +581,8 @@ def _unit_id_for_event(event: Mapping[str, Any], fanout_id: str) -> str:
 
 def _unit_row(unit_id: str, events: list[dict[str, Any]], fanout_id: str, stored: Mapping[str, Any]) -> dict[str, Any]:
     ordered = sorted(events, key=lambda event: str(event.get("observed_at", "")))
-    projection = project_run_lifecycle(ordered, run_id=f"{fanout_id}-{unit_id}")
+    projection = {**project_run_lifecycle(ordered, run_id=f"{fanout_id}-{unit_id}"),
+                  "unit_verification_observed": last_attempt_is_verified(ordered)}
     results = [event.get("attempt_id") for event in ordered
                if canonical_observation_event(str(event.get("event", ""))) == "executor_result_observed"]
     if (stored.get("unit_state_reason") == PASS_TAKEN_BACK or gave_up(stored)) and results[-1:] == [stored.get("attempt_id")]:

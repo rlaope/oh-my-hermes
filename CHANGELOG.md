@@ -17,8 +17,8 @@ All notable changes will be documented here.
     merging a unit keeps its pass, changing its check does not. `omh coding fanout status`
     says the same. Finished work survives a dispatcher that died, and no message advises
     removing a worktree. A second dispatch of a running unit starts nothing and exits 75,
-    with or without a repair budget. An older OMH started on a unit that this version is
-    already dispatching is not held off; the other way round it is.
+    with or without a repair budget. That holds between dispatches of this version; an
+    older OMH locks only a unit whose checks it runs with a repair budget.
   - **Child agents (`omh coding hermes-child`):** a run has one signed file. A damaged one is
     reported as invalid, `cancel` says "asked to stop" until the run really ended, and an
     ID whose start was refused can be used again. An older OMH cannot read the runs this
