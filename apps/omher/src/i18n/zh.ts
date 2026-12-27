@@ -536,6 +536,7 @@ export const zh: Record<Key, string> = {
   "vl.offline": "{bot} 已关闭。要查看其已保存的登录信息，请先开启它；此页面不会启动它。",
   "vl.reading": "正在读取已保存的登录信息…",
   "vl.browser": "{bot} 还会使用你自己浏览器中的登录信息。读取列表时可能会打开 Chrome。",
+  "vl.kept": "你输入的内容还在。读取列表后会重新打开。",
   "vl.browserYes": "读取列表",
   "vl.none": "{bot} 没有已保存的网站登录信息。",
   "vl.has2fa": "已保存两步验证密钥",

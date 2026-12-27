@@ -31,6 +31,8 @@ function Notice({ x }: { x: Late }) {
               if (!x.form) late.drop(x);
               late.show(x.bot);
               s.openSettings("connections");
+              // already there, and the form waits for this button
+              document.querySelector<HTMLElement>("[data-testid=vl-browser-yes]")?.focus();
             };
             if (!heldBack(go)) go(); // another bot's form may be open there
           }}
@@ -48,9 +50,10 @@ function Notice({ x }: { x: Late }) {
 
 export function LateNotice() {
   const { items } = useLate();
+  const settings = useStore().ui.view === "settings";
   if (!items.length) return null;
   return createPortal(
-    <div className="ss-toasts vl-lates">
+    <div className={settings ? "ss-toasts" : "ss-toasts vl-lates"}>
       {items.map((x) => (
         <Notice key={x.n} x={x} />
       ))}
