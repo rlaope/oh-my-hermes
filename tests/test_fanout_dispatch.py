@@ -755,7 +755,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
             for index in range(26):
                 append_journal_observation(
                     paths,
-                    {**base, "event": "worker_result", "summary": f"filler {index}"},
+                    {**base, "event": "worktree_creation_observed", "summary": f"filler {index}"},
                 )
 
             self.assertNotIn(

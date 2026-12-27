@@ -592,6 +592,7 @@ def parse_ledger(raw: object) -> dict[str, Any] | None:
                 "child_session_id": _text(item.get("child_session_id")),
                 "status": _text(item.get("status"), WORD_LIMIT),
                 "observed_at": _number(item.get("observed_at")),
+                "duration_ms": _duration(item.get("duration_ms")),
             }
             tools = tools_of(item.get("tools"))
             if tools:
@@ -974,7 +975,7 @@ def observe_subagent_stop(kwargs: dict[str, object], *, now: float | None = None
                 entry["stop"] = stop
                 return True
         # A stop naming a session no start named: the child's id moved (compaction) or its start was lost.
-        unjoined: dict[str, Any] = {"child_session_id": child, "status": stop["status"], "observed_at": moment}
+        unjoined: dict[str, Any] = {"child_session_id": child, **{key: stop[key] for key in ("status", "observed_at", "duration_ms")}}
         if tools:
             unjoined["tools"] = tools
         record["unjoined_stops"].append(unjoined)
@@ -1080,7 +1081,8 @@ def with_unjoined_stop(
         return child
     # Stops of a continued child do not say which run they end, so one that failed outranks a later success.
     stop = max(found, key=lambda item: (was_continued(child) and item["status"] != "completed", item["observed_at"]))
-    attached: dict[str, Any] = {"status": stop["status"], "observed_at": stop["observed_at"], "duration_ms": None}
+    attached: dict[str, Any] = {"status": stop["status"], "observed_at": stop["observed_at"],
+                                "duration_ms": stop.get("duration_ms")}
     tools = tools_of(stop.get("tools"))
     if tools:
         attached["tools"] = tools

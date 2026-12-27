@@ -2975,7 +2975,8 @@ class AutoResumeTests(unittest.TestCase):
     def test_the_helper_that_ended_last_answers_for_a_shared_report(self) -> None:
         """Mutation: let the helper that started last answer: a continued one hides that the other cut the report short."""
         moment = time.time()
-        for last, reason in (("error", "child_reported_failure"), ("completed", None), ("spent", "child_budget_exhausted")):
+        for last, reason in (("error", "child_reported_failure"), ("completed", None), ("max_iterations", "child_budget_exhausted"),
+                             ("interrupted", "child_reported_failure")):
             with self.subTest(last=last), homes() as home:
                 self.out(home, moment, probes=hermes_process(1000))
                 with patch_modules(hermes_process(1000)):
@@ -2983,11 +2984,11 @@ class AutoResumeTests(unittest.TestCase):
                     stop(home, "child-api", "error" if last == "completed" else "completed", now=moment + 10)
                     start(home, "child-api", "sa-api", "Node api [dag:feat/api]", turn="", now=moment + 20)
                     stop(home, "child-api", "error" if last == "completed" else "completed", now=moment + 30)
-                    if last == "spent":  # a call that was waited for, whose stop never came
+                    if last in ("max_iterations", "interrupted"):  # a call that was waited for, whose stop never came
                         observe_delegate_call({
                             "tool_name": "delegate_task", "session_id": PARENT, "turn_id": "turn-3", "tool_call_id": "call-b",
-                            "result": json.dumps({"results": [{"task_index": 0, "status": "completed", "truncated": True,
-                                                               "exit_reason": "max_iterations", "subagent_id": "sa-b"}]}),
+                            "result": json.dumps({"results": [{"task_index": 0, "status": "completed", "exit_reason": last,
+                                                               "subagent_id": "sa-b"}]}),
                             **home.hooks()}, now=moment + 40)
                     else:
                         stop(home, "child-b", last, now=moment + 40)
@@ -3016,6 +3017,59 @@ class AutoResumeTests(unittest.TestCase):
                 os.utime(report, (moment - 20, moment - 20))
                 own = call(action="settle", run="feat", node="api", outcome="accepted")
         self.assertEqual((left.get("reason"), own["status"]), ("handoff_missing", "ok"), left)
+
+    def test_a_late_notice_of_a_good_end_does_not_hide_a_newer_failure(self) -> None:
+        """Mutation: order the ends by when Hermes told them: it tells those of a batch when its slowest is done."""
+        moment = time.time()
+        for compacted in (False, True):
+            for good_ran, reason in ((10, "child_reported_failure"), (50, None)):
+                with self.subTest(compacted=compacted, good_ran=good_ran), homes() as home:
+                    self.out(home, moment, probes=hermes_process(1000))
+                    with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
+                        start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 2)
+                        stop(home, "child-b", "error", duration_ms=28_000, now=moment + 30)
+                        parent = PARENT
+                        if compacted:
+                            parent = "20261228_010000_later"
+                            home.session(PARENT, "claude-opus-5-5")
+                            home.rotate(PARENT, parent, at=moment + 60)
+                        stop(home, "child-api", "completed", parent=parent, duration_ms=good_ran * 1000, now=moment + 80)
+                        handoff(home, "feat", "api", "half of it")
+                        reply = json.loads(dag_tool.omh_dag_handler(
+                            {"action": "settle", "run": "feat", "node": "api", "outcome": "accepted"}, session_id=parent))
+                    self.assertEqual(reply.get("reason"), reason, reply)
+
+    def test_a_restart_does_not_undo_the_end_a_call_reported(self) -> None:
+        """Mutation: call a helper lost that has an exit and no stop: it hides the failure that came after it."""
+        moment = time.time()
+        with homes() as home:
+            self.out(home, moment, probes=hermes_process(1000))
+            with patch_modules(hermes_process(1000)):
+                start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 2)
+                observe_delegate_call({
+                    "tool_name": "delegate_task", "session_id": PARENT, "turn_id": "turn-3", "tool_call_id": "call-b",
+                    "result": json.dumps({"results": [{"task_index": 0, "status": "completed", "exit_reason": "completed",
+                                                       "subagent_id": "sa-b"}]}), **home.hooks()}, now=moment + 10)
+                stop(home, "child-api", "error", now=moment + 30)
+                handoff(home, "feat", "api", "half of it")
+            with patch_modules(hermes_process(5000)), patch.object(dag_tool.time, "time", return_value=moment + 60):
+                reply = call(action="settle", run="feat", node="api", outcome="accepted")
+        self.assertEqual(reply.get("reason"), "child_reported_failure", reply)
+
+    def test_a_helper_a_restart_cut_off_does_not_hide_the_other_ones_failure(self) -> None:
+        """Mutation: let the one cut off answer whatever the other did. Over a good end it does: half a report is there."""
+        moment = time.time()
+        for ended, reason in (("error", "child_reported_failure"), ("completed", None)):
+            with self.subTest(ended=ended), homes() as home:
+                self.out(home, moment, probes=hermes_process(1000))
+                with patch_modules(hermes_process(1000)):
+                    start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 2)
+                    stop(home, "child-b", ended, now=moment + 30)
+                    handoff(home, "feat", "api", "half of it")
+                with patch_modules(hermes_process(5000)), patch.object(dag_tool.time, "time", return_value=moment + 60):
+                    held = call(action="status", run="feat")["nodes"][0]
+                    reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual((reply.get("reason"), "lost_handoff" in held), (reason, reason is None), reply)
 
     def test_a_late_not_running_does_not_outrank_the_other_helpers_failure(self) -> None:
         """Mutation: take the time of that answer for the helper's end. One that began after the failure replaced it."""

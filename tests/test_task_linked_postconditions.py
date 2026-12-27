@@ -340,7 +340,7 @@ class DispatcherTests(unittest.TestCase):
             task_linked_test_runner=_RUNNER,
         )
 
-        self.assertTrue(_unit_verification_is_observed(paths, core["run_ref"]))
+        self.assertFalse(_unit_verification_is_observed(paths, core["run_ref"]))
         self.assertEqual(core["verification_status"], "failed")
         self.assertFalse(core["unit_verification_observed"])
         self.assertEqual(core["unit_state"], "failed")

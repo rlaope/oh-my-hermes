@@ -832,6 +832,20 @@ def child_exit(child: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return dict(value) if isinstance(value, Mapping) and value else None
 
 
+def child_failure(child: Mapping[str, Any] | None) -> str:
+    """The word Hermes ended this child with if it is a failure, else "". Its stop says so, or without one its exit."""
+    status = ((child or {}).get("stop") or {}).get("status", "not_running")
+    word = (child_exit(child) or {}).get("exit_reason") if status == "not_running" else status
+    return word if word in CHILD_FAILURE_STOPS else ""
+
+
+def ended_badly(child: Mapping[str, Any]) -> bool:
+    """Whether `settle` refuses ``accepted`` for how this child ended."""
+    ended = child_exit(child) or {}
+    return bool(child_failure(child)) or ended.get("truncated") is True or ended.get("exit_reason") == "max_iterations" \
+        or ended.get("schema_valid") is False
+
+
 def child_tools(child: Mapping[str, Any] | None) -> dict[str, int] | None:
     """Metadata-only tool call counts from `subagent_stop`'s `tool_call_history`, or None when not reported."""
     if not isinstance(child, Mapping):
@@ -1755,8 +1769,8 @@ def _runs(child: Mapping[str, Any]) -> bool:
 def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
     """The child that speaks for this attempt: one that still runs before one that ended, one nobody asked to stop
     before one asked, one Hermes still means to resume before others asked, and of those the newest. Of the ended
-    ones the last to end, for it left the report; a restart ended a lost one, unless a later process replaced it. An
-    end nobody saw (the answer to a stop, "not running") says only that it began before."""
+    ones the last to end, for it left the report; a restart ended a lost one, unless a later process replaced it or
+    another one failed after it began. An end nobody saw (the answer to a stop, "not running") says only that it began before."""
     out = _number(attempt.get("handed_out_at")) or 0.0
     # A short park can end within the normal binding slack: its old child must not take the fresh attempt.
     slack = 0.0 if attempt.get("resume_handle") else BIND_SLACK_SECONDS
@@ -1768,14 +1782,21 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
                and (number := (child.get("dag") or {}).get("attempt")) in (None, attempt.get("n"))
                and (number and not child.get("lost") or (_number(child.get("started_at")) or 0.0) >= out - slack)]
 
+    def end(child: Mapping[str, Any]) -> float:
+        stop = child.get("stop") or {}
+        began = _number(child.get("resumed_at")) or _number(child.get("started_at")) or 0.0
+        seen = stop.get("observed_at") if stop.get("status") != "not_running" else None
+        told = _number(seen) or _number(child.get("exit_observed_at")) or began
+        ran = _number(stop.get("duration_ms"))  # Hermes tells the ends of a batch together, when its slowest is done
+        return min(told, began + ran / 1000.0) if ran else told
+
     def standing(child: Mapping[str, Any]) -> tuple[int, float]:
         if _runs(child):
             return (1 + ("waiting_resume" in child) if child.get("stop_asked_at") else 3), 0.0
-        if child.get("lost") and all(other.get("host") == child.get("host") for other in matched[matched.index(child):]):
+        if child.get("lost") and not any(
+                end(other) > end(child) and (ended_badly(other) or other.get("host") != child.get("host")) for other in matched):
             return 0, float("inf")
-        stop = child.get("stop") or {}
-        seen = stop.get("observed_at") if stop.get("status") != "not_running" else None
-        return 0, _number(seen) or _number(child.get("exit_observed_at")) or _number(child.get("started_at")) or 0.0
+        return 0, end(child)
 
     return max(reversed(matched), key=standing, default=None)
 
@@ -3434,10 +3455,10 @@ def settle(
         dag_workspace.finish(record, nodes[node_id], outcome, child_tools(child), read_workspace)
         return result
     stop = child.get("stop") if isinstance(child, Mapping) else None
-    if outcome == "accepted" and isinstance(stop, Mapping) and stop.get("status") in CHILD_FAILURE_STOPS:
+    if outcome == "accepted" and (failure := child_failure(child)):
         raise DagRefusal(
             "child_reported_failure",
-            f"Hermes reported node {node_id}'s child {stop.get('status')}; settle it failed or blocked, not accepted.",
+            f"Hermes reported node {node_id}'s child {failure}; settle it failed or blocked, not accepted.",
         )
     ended = child_exit(child)
     if outcome == "accepted" and ended is not None and (ended.get("truncated") is True

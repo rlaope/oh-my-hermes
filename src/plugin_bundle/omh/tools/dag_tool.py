@@ -921,7 +921,7 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
         if has_own_stop(child) or "dag" not in child:
             continue
         host = child.get("host")
-        if "stop" in child or host is None:
+        if "stop" in child or "exit" in child or host is None:  # its call returned: a restart later took nothing
             continue
         key = (host["pid"], host["started"], host["machine"])
         if key not in alive:
@@ -932,8 +932,7 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
     # (`delegation.auto_resume`): it is waiting, not lost or returned, and offering its node again would run the
     # same work twice beside the resumed child.
     asked = [index for index, child in enumerate(children) if "dag" in child and (
-        index in gone or (isinstance(child.get("stop"), dict)
-                          and child["stop"].get("status") in dag_run.CHILD_FAILURE_STOPS))]
+        index in gone or dag_run.child_failure(child))]
     waiting = _resume_promises(hermes_home, [children[index]["subagent_id"] for index in asked]) if asked else {}
     for index in asked:
         promise = waiting.get(children[index]["subagent_id"])

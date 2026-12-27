@@ -582,8 +582,8 @@ def _unit_id_for_event(event: Mapping[str, Any], fanout_id: str) -> str:
 def _unit_row(unit_id: str, events: list[dict[str, Any]], fanout_id: str, stored: Mapping[str, Any]) -> dict[str, Any]:
     ordered = sorted(events, key=lambda event: str(event.get("observed_at", "")))
     projection = {**project_run_lifecycle(ordered, run_id=f"{fanout_id}-{unit_id}"),
-                  "unit_verification_observed": last_attempt_is_verified(ordered)}
-    results = [event.get("attempt_id") for event in ordered
+                  "unit_verification_observed": last_attempt_is_verified(events)}  # as appended: a clock can be set back
+    results = [event.get("attempt_id") for event in events
                if canonical_observation_event(str(event.get("event", ""))) == "executor_result_observed"]
     if (stored.get("unit_state_reason") == PASS_TAKEN_BACK or gave_up(stored)) and results[-1:] == [stored.get("attempt_id")]:
         projection = {**projection, "unit_verification_observed": False,
