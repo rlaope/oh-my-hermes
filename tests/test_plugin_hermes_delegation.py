@@ -2199,6 +2199,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
             ("timeout", "completed", "failed"),
             (None, "completed", "done"),
             (None, "error", "failed"),
+            (None, "stalled", "failed"),
             (None, "running", "running"),
         ):
             for parent, scope in ((PARENT, PARENT), ("nested-parent", None)):
