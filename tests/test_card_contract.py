@@ -314,10 +314,62 @@ class CardGateTests(CardBoard):
                        (reader, json.dumps([{"id": "c", "function": {"name": "terminal", "arguments": "{}"}}])))
             db.execute("INSERT INTO messages (session_id, role, tool_call_id, content) VALUES (?, 'tool', 'c', ?)", (reader, result))
 
-    def test_a_retry_pays_for_no_second_reading_of_the_same_patch(self) -> None:
+    def with_sessions(self) -> None:
         with closing(sqlite3.connect(self.hermes / "state.db")) as db:
             db.executescript(SCHEMA + "ALTER TABLE messages ADD COLUMN tool_calls TEXT; ALTER TABLE messages ADD COLUMN tool_call_id TEXT;"
                              "ALTER TABLE session_model_usage ADD COLUMN task TEXT NOT NULL DEFAULT '';")
+
+    def test_a_change_read_in_this_session_before_the_close_goes_to_no_other_reader(self) -> None:
+        self.with_sessions()
+        self.claim()
+        self.fix()
+        self.read_by(2, '{"output": "+VALUE = 2", "exit_code": 0, "error": null}')
+        self.assertEqual(self.attempt(2), "")
+        self.assertEqual(self.attempt(3), "", "nor in a retry, though OMH never asked for that reader")
+        _commit_file(self.repo, "more.py", "x = 1\n", "more")
+        self.assertIn(f"`Review {TASK}", self.attempt(4))
+
+    def close_hears(self) -> str:
+        self.assertTrue(self.verify())
+        with mock.patch.dict(os.environ, {"HERMES_KANBAN_TASK": TASK}):
+            return self.refusal("kanban_complete", {"task_id": TASK, "summary": "done"})
+
+    def test_older_commits_the_card_brought_in_are_read_from_where_its_work_started(self) -> None:
+        start, branch = _git(self.repo, "rev-parse", "HEAD"), _git(self.repo, "branch", "--show-current")
+        _git(self.repo, "checkout", "-q", "-b", "theirs")
+        with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": f"@{int(time.time()) - 86400} +0000"}):
+            self.fix()
+        _git(self.repo, "checkout", "-q", branch)
+        self.claim()
+        self.worker_turn()
+        _git(self.repo, "merge", "-q", "--ff-only", "theirs")
+        self.worker_turn()  # a later turn does not move the start
+        self.claim(run=2)
+        self.worker_turn(run=2)  # nor does a later run
+        self.assertIn(f"`Review {TASK}: read {shlex.join(['git', '-C', str(self.repo), 'diff'])} {start} HEAD against the card", self.close_hears())
+
+    def test_an_edit_the_card_took_back_needs_no_reader(self) -> None:
+        self.fix()
+        self.claim()
+        self.worker_turn()
+        _commit_file(self.repo, "more.py", "x = 1\n", "more")
+        _git(self.repo, "revert", "--no-edit", "HEAD")
+        _commit_file(self.repo, "docs/notes.md", "text\n", "notes")
+        self.assertEqual(self.close_hears(), "")
+
+    def test_without_a_known_start_the_commit_times_decide_as_before(self) -> None:
+        self.claim()
+        self.fix()
+        self.claim(run=2)
+        self.worker_turn(run=2)  # the first run's worker never told OMH where it began
+        self.assertIn(" log --since=@", self.close_hears())
+        note = kanban_lifecycle._binding_path(self.omh, "default", TASK, self.hermes)
+        self.claim(run=3)
+        note.write_text(json.dumps({**json.loads(note.read_text(encoding="utf-8")), "card_start": "f" * 40}), encoding="utf-8")
+        self.assertIn(" log --since=@", self.close_hears(), "a commit this folder does not have, such as after a new scratch folder")
+
+    def test_a_retry_pays_for_no_second_reading_of_the_same_patch(self) -> None:
+        self.with_sessions()
         ask, read, longer = f"`Review {TASK}", '{"output": "+VALUE = 2", "exit_code": 0, "error": null}', CARD + "\nIt also logs the value.\n"
         self.claim()
         self.fix()

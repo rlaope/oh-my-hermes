@@ -33,6 +33,7 @@ from omh.plugin_bundle.omh.hermes_delegation import append_delegation_route_prov
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks, session_hooks  # noqa: E402
 
 CARD = "t_1"
+UNSURE = "OMH cannot tell whether the code changed since"
 OPUS, SONNET, GPT, GEMINI = "claude-opus-5-6", "claude-sonnet-5-5", "gpt-5.7-sol", "gemini-4-neon"
 REVIEW = "Review the diff: is it right?"
 
@@ -57,6 +58,11 @@ class _Card(unittest.TestCase):
                        "actual_cost_usd REAL", "estimated_cost_usd REAL", "cost_status TEXT"):
             self.home.execute(f"ALTER TABLE sessions ADD COLUMN {column}")
         self.worked(PARENT, OPUS, tools=("patch", "delegate_task"))
+        # Where a test gives the card no repository, the code stays the same from the reader's start to the close.
+        state = kanban_lifecycle.code_state
+        same = mock.patch.object(kanban_lifecycle, "code_state", lambda where: state(where) if where else "same")
+        same.start()
+        self.addCleanup(same.stop)
 
     def worked(self, session: str, *models: str, parent: str = "", tools: tuple[str, ...] = ()) -> None:
         self.home.session(session, models[0] if models else "", parent=parent)
@@ -78,7 +84,7 @@ class _Card(unittest.TestCase):
             append_delegation_route_provenance({"origin": "exhausted_to_inherit", "category": "review-deep",
                                                 "session_id": parent, "written_at": now}, self.home.omh)
         self.worked(name, *models, parent=parent, tools=tools)
-        start(self.home, name, f"sa-{name}", goal, parent=parent, now=now + 0.01)
+        start(self.home, name, f"sa-{name}", goal, parent=parent, now=now + 0.01, code=kanban_lifecycle.code_state(self.workspace))
         if status:
             self.stopped(name, status, tools, parent)
         append_delegation_route_provenance({"origin": "cleared", "session_id": parent, "written_at": time.time()},
@@ -116,6 +122,13 @@ class _Card(unittest.TestCase):
         ((card, author, line),) = self.finish("on", *runs, reviews=reviews)
         self.assertEqual((card, author), (CARD, "omh"))
         return line
+
+    def review_run(self, number: int, name: str, *tools: str) -> None:
+        """A run claimed as the review, with the note OMH takes before its worker's first model call."""
+        self.worked(name, GPT, tools=tools or ("read_file",))
+        row = {"current_run_id": number, "first_run_id": 1, "claimed_source_status": "review", "workspace_path": self.workspace}
+        with mock.patch.object(kanban_lifecycle, "_read_hermes_task_snapshot", return_value=row):
+            kanban_lifecycle._look_before_work(self.home.omh, self.home.hermes, "default", CARD)
 
     def assertIndependent(self, *runs: types.SimpleNamespace, reviews: tuple[int, ...] = ()) -> None:
         self.assertEqual(self.line(*runs, reviews=reviews).split(" · ")[2], "independent")
@@ -188,16 +201,16 @@ class ReviewLineTest(_Card):
         self.assertNotIndependent()
 
     def test_a_review_run_that_edited_counts_as_writing(self) -> None:
-        self.worked("run-2", GPT, tools=("kanban_show", "terminal", "kanban_complete"))
+        self.review_run(2, "run-2", "kanban_show", "terminal", "kanban_complete")
         runs = run(1, outcome="review_requested"), run(2, "run-2")
         self.assertEqual(self.line(*runs, reviews=(2,)), f"Written by {OPUS} · reviewed by {GPT} · independent")
         self.called("run-2", "patch")
         self.assertEqual(self.line(*runs, reviews=(2,)), f"Written by {OPUS}, {GPT} · no clean review · not independent")
 
     def test_a_review_run_that_asked_for_changes_counts_as_writing(self) -> None:
-        self.worked("run-2", GPT, tools=("read_file",))
+        self.review_run(2, "run-2")
         self.worked("run-3", OPUS, tools=("patch",))
-        self.worked("run-4", GPT, tools=("read_file",))
+        self.review_run(4, "run-4")
         rest = run(3, "run-3", outcome="review_requested"), run(4, "run-4")
         self.assertIndependent(run(1, outcome="review_requested"), *rest, reviews=(4,))
         self.assertNotIndependent(run(1, outcome="review_requested"), run(2, "run-2", outcome="changes_requested"), *rest,
@@ -272,22 +285,33 @@ class ReviewLineTest(_Card):
     def test_a_workspace_that_cannot_be_read_stops_nothing(self) -> None:
         self.workspace = str(self.home.omh / "gone")
         self.reads("review", GPT)
-        self.assertIndependent()
+        self.assertNotIndependent()
         with mock.patch.object(kanban_lifecycle, "_git_read", side_effect=UnicodeDecodeError("utf-8", b"\xff", 0, 1, "a file name")):
             self.assertEqual(kanban_lifecycle.code_state(self.workspace), "")
 
-    def test_a_run_that_wrote_after_the_review_run_is_said_too(self) -> None:
-        self.worked("run-2", GPT, tools=("read_file",))
-        self.worked("run-3", OPUS, tools=("patch",))
+    def test_a_run_claimed_as_the_review_counts_for_the_code_its_worker_started_on(self) -> None:
+        repo = self.repository()
+        self.review_run(2, "run-2")
         runs = run(1, outcome="review_requested"), run(2, "run-2")
         self.assertIndependent(*runs, reviews=(2,))
-        self.assertEqual(self.line(*runs, run(3, "run-3"), reviews=(2,)),
-                         f"Written by {OPUS} · reviewed by {GPT}, the code changed after that · not independent")
+        _commit_file(repo, "app.py", "VALUE = 3\n", "a repair nobody read")
+        self.review_run(2, "run-2")  # a later turn of the same run does not move it
+        self.assertEqual(self.line(*runs, reviews=(2,)), f"Written by {OPUS} · reviewed by {GPT}, the code changed after that · not independent")
 
-    def test_a_review_recorded_without_the_state_of_the_code_reads_as_before(self) -> None:
+    def test_a_review_of_code_omh_does_not_know_names_the_reader_and_is_not_independent(self) -> None:
         self.child("review", GPT, goal=REVIEW)
-        self.repository()
-        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {GPT} · independent")
+        self.assertIndependent()
+        self.workspace = str(self.home.omh / "gone")  # and nothing noted what the card closed with
+        self.assertEqual(self.line(), f"Written by {OPUS} · reviewed by {GPT}, {UNSURE} · not independent")
+
+    def test_a_record_from_before_omh_noted_the_code_loads_and_says_so(self) -> None:
+        with mock.patch.object(kanban_lifecycle, "code_state", return_value=""):
+            self.child("review", GPT, goal=REVIEW)
+        self.worked("run-2", OPUS, tools=("patch",))
+        self.worked("run-3", GPT, tools=("read_file",))
+        for runs, reviews in (((run(1),), ()), ((run(1), run(2, "run-2")), ()), ((run(2, "run-2"), run(3, "run-3")), (3,))):
+            with self.subTest(runs=len(runs), reviews=reviews):
+                self.assertEqual(self.line(*runs, reviews=reviews), f"Written by {OPUS} · reviewed by {GPT}, {UNSURE} · not independent")
 
     def test_every_other_child_counts_as_writing(self) -> None:
         self.child("review", GPT, goal=REVIEW)

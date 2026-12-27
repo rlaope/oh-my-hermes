@@ -132,13 +132,13 @@ def homes() -> Iterator[Homes]:
 
 
 def start(homes: Homes, child: str, subagent_id: str, goal: str, *, parent: str = PARENT, turn: str = "turn-3",
-          parent_subagent: str | None = None, now: float) -> bool:
+          parent_subagent: str | None = None, now: float, code: str = "same") -> bool:
     from omh.plugin_bundle.omh.delegation_ledger import observe_subagent_start
 
     return observe_subagent_start(
         {"parent_session_id": parent, "parent_turn_id": turn, "parent_subagent_id": parent_subagent,
          "child_session_id": child, "child_subagent_id": subagent_id, "child_role": "leaf", "child_goal": goal,
-         **homes.hooks()},
+         "code": code, **homes.hooks()},
         now=now,
     )
 

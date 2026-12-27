@@ -48,7 +48,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from typing import Any, Final
 
@@ -655,7 +655,8 @@ def _read_hermes_task_snapshot(
         task["latest_run"] = latest_run
         task["goal"] = card_contract.goal(conn, clean_tid, task.get("body"))
         task["outcome"] = card_contract.is_outcome(conn, clean_tid)
-        task["first_started_at"] = conn.execute("SELECT MIN(started_at) FROM task_runs WHERE task_id = ?", (clean_tid,)).fetchone()[0]
+        task["first_started_at"], task["first_run_id"] = conn.execute(
+            "SELECT MIN(started_at), MIN(id) FROM task_runs WHERE task_id = ?", (clean_tid,)).fetchone()
         task["parent_ids"] = parents
         task["review_requested_run_id"] = int(review_req["run_id"]) if review_req and isinstance(review_req["run_id"], int) else None
         task["claimed_source_status"] = claimed_src
@@ -952,22 +953,10 @@ def verify_kanban_task(
     head_before, clean_before, clean_err = _commit_state(ws, as_it_is)
     if not head_before and not as_it_is:
         raise ValueError(f"git_head_unreadable:{clean_tid}; {_COMMIT_FIRST}")
+    keep_receipt = partial(_persist_and_return_receipt, omh_home=omh_home, hermes_home=hermes_home, board=board_name, task_id=clean_tid,
+                           run_id=target_run_id, workdir_ref=workdir_ref, commit_sha=head_before, checks_digest=checks_digest)
     if not clean_before:
-        return _persist_and_return_receipt(
-            omh_home=omh_home,
-            hermes_home=hermes_home,
-            board=board_name,
-            task_id=clean_tid,
-            run_id=target_run_id,
-            workdir_ref=workdir_ref,
-            commit_sha=head_before,
-            checks_digest=checks_digest,
-            dirty=True,
-            ok=False,
-            checks=[],
-            lineage_parents={},
-            refusal_reason=clean_err or "dirty_worktree",
-        )
+        return keep_receipt(dirty=True, ok=False, checks=[], lineage_parents={}, refusal_reason=clean_err or "dirty_worktree")
 
     all_parents = _required_parents(snapshot, contract)
     lineage_ok, lineage_err, lineage_parents = _check_parent_lineage(
@@ -978,21 +967,7 @@ def verify_kanban_task(
         parent_ids=all_parents,
     )
     if not lineage_ok:
-        return _persist_and_return_receipt(
-            omh_home=omh_home,
-            hermes_home=hermes_home,
-            board=board_name,
-            task_id=clean_tid,
-            run_id=target_run_id,
-            workdir_ref=workdir_ref,
-            commit_sha=head_before,
-            checks_digest=checks_digest,
-            dirty=False,
-            ok=False,
-            checks=[],
-            lineage_parents=lineage_parents,
-            refusal_reason=lineage_err,
-        )
+        return keep_receipt(dirty=False, ok=False, checks=[], lineage_parents=lineage_parents, refusal_reason=lineage_err)
 
     # Pin every declaration before any check runs. A later check may replace
     # an earlier one's output even when git status stays clean.
@@ -1068,21 +1043,7 @@ def verify_kanban_task(
     elif not all_passed:
         refusal = "checks_failed"
 
-    return _persist_and_return_receipt(
-        omh_home=omh_home,
-        hermes_home=hermes_home,
-        board=board_name,
-        task_id=clean_tid,
-        run_id=target_run_id,
-        workdir_ref=workdir_ref,
-        commit_sha=head_before,
-        checks_digest=checks_digest,
-        dirty=dirty_final,
-        ok=final_ok,
-        checks=check_results,
-        lineage_parents=lineage_parents,
-        refusal_reason=refusal,
-    )
+    return keep_receipt(dirty=dirty_final, ok=final_ok, checks=check_results, lineage_parents=lineage_parents, refusal_reason=refusal)
 
 
 def _persist_and_return_receipt(
@@ -1439,23 +1400,29 @@ def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) ->
     Where OMH cannot tell, the card closes, and the same note gets it the line that nobody reviewed it (`card_review`)."""
     path, task = _binding_path(omh_home, board, task_id, hermes_home), _read_hermes_task_snapshot(hermes_home, board, task_id) or {}
     card, run, brief = _read_json(path) or {}, task.get("current_run_id") or 0, _sha256_text(str(task.get("body")))
-    if task_id != os.environ.get("HERMES_KANBAN_TASK") or not card.get("card") or task.get("claimed_source_status") == "review":
+    if task_id != os.environ.get("HERMES_KANBAN_TASK") or not card.get("card"):
         return ""
-    where, since, ask = str(task.get("workspace_path") or ""), task.get("first_started_at"), False
-    since = since and f"--since=@{int(since)}"
-    card["card_code"] = code_state(where)  # what the card's line holds a review against
-    if card.get("card_read_asked") != run:
-        code, files = _git_read(Path(where), [
-            "git", "-c", "core.fsmonitor=false", "log", "--no-show-signature", "--format=", "--name-only", "-z", since]) if where and since else (None, "")
-        if code == 0 and not dag_run.writes_code({"write_scope": list(filter(None, files.split("\0")))}):
-            return ""
-        card["card_read_asked"], ask = run, code == 0
-        asked = card.get("card_read_in")  # the session an earlier run was asked in, and the card as it was then
-        if ask and card["card_code"] and asked and asked[1] == brief:
-            with suppress(OSError, sqlite3.Error):
-                ask = not _card_review.was_read(card["card_code"], Path(hermes_home) / "state.db", asked[0], Path(omh_home))
-        if ask:
-            card["card_read_in"] = [os.environ.get("HERMES_SESSION_ID", ""), brief]
+    where, since, own = str(task.get("workspace_path") or ""), task.get("first_started_at"), os.environ.get("HERMES_SESSION_ID", "")
+    # What the card changed since its work started, or by commit time where OMH or this folder does not know the start.
+    spans = [["diff", card.get("card_start"), "HEAD"], ["log", f"--since=@{int(since or 0)}"]]
+    span: list[str] = []
+    code, ask = code_state(where), task.get("claimed_source_status") != "review" and card.get("card_read_asked") != run
+    if ask:
+        known, files = None, ""
+        for span in spans[not card.get("card_start"):1 + bool(since)] if where else ():
+            known, files = _git_read(Path(where), ["git", "-c", "core.fsmonitor=false", *span, "--no-show-signature", "--format=", "--no-renames",
+                                                   "--name-only", "-z"])
+            if known == 0:
+                break
+        ask = known == 0 and dag_run.writes_code({"write_scope": list(filter(None, files.split("\0")))})
+        if ask or known != 0:
+            card["card_read_asked"] = run
+    if ask:
+        before = card.get("card_read_in") or ["", ""]  # the session a reader was started in, and the card as it was then
+        read_in = next((session for session in (own, before[0] if before[1] == brief else "")
+                        if session and _card_review.was_read(code, Path(hermes_home) / "state.db", session, Path(omh_home))), "")
+        card["card_read_in"], ask = [read_in or own, brief], not read_in
+    card["card_code"] = "" if ask else code  # what it closes with; the workspace can be gone when the line is written
     try:
         _atomic_write_json(path, card)
     except OSError:  # without a note it would be sent away at every close
@@ -1463,7 +1430,8 @@ def _unread_change(omh_home: str, hermes_home: str, board: str, task_id: str) ->
     if not ask:
         return ""
     return (f"The check of {task_id} passed. Before OMH closes it, somebody else reads the change: start one delegate_task helper with the goal "
-            f"`Review {task_id}: read git -C {shlex.quote(where)} log {since} -p against the card, change nothing, name each fault with its line`. Settle what it "
+            f"`Review {task_id}: read git -C {shlex.quote(where)} {' '.join(span)}{' -p' * (span[0] == 'log')} against the card, change nothing, "
+            "name each fault with its line`. Settle what it "
             "finds, then call kanban_complete again. Without a helper that closes the card too, and OMH writes on it that nobody reviewed it.")
 
 
@@ -1540,12 +1508,23 @@ def start_worker_card(*, omh_home: str | Path, hermes_home: str | Path) -> str:
     return refusal
 
 
+def _note_start(path: Path, task: Mapping[str, Any]) -> None:
+    """Note once the commit a card's first run starts from, and the code a run claimed as the review starts on (`_unread_change`, `card_review`)."""
+    note, run, where = _read_json(path) or {}, task.get("current_run_id"), str(task.get("workspace_path") or "")
+    codes = note.get("card_codes") or {}
+    if task.get("claimed_source_status") == "review" and str(run) not in codes:
+        _atomic_write_json(path, {**note, "card_codes": {**codes, str(run): code_state(where)}})
+    elif note.get("card") and "card_start" not in note and where and run == task["first_run_id"]:
+        _atomic_write_json(path, {**note, "card_start": _git_head_sha(Path(where))})
+
+
 def _look_before_work(omh_home: str | Path, hermes_home: str | Path, board: str, task_id: str) -> None:
     """Say on the card when its checks pass before the work began: passing them again then proves nothing new.
 
     They run once, in the worker's own checkout, as they do at the close. No failure in here stops a card.
     """
     try:
+        _note_start(_binding_path(omh_home, board, task_id, hermes_home), _read_hermes_task_snapshot(hermes_home, board, task_id) or {})
         contract = load_task_contract(omh_home=omh_home, board=board, task_id=task_id, hermes_home=hermes_home) or {}
         if not contract.get("card") or contract.get("card_looked_at") == contract["checks_digest"]:
             return

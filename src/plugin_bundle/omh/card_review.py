@@ -13,8 +13,8 @@ tools in ``_READS``, got something back from one in ``_LOOKS``, and has a model 
 record for every segment. Every other conversation counts as writing. The card
 is independent when the maker of a clean review wrote nothing on it and the
 maker of everything written is known. What a terminal command changed is not
-on record. A review of a worker's helper counts for the code as it stood when
-the helper started (`kanban_lifecycle.code_state`); after a later change the line says so.
+on record. A review counts for the committed code its reader started on
+(`same_code`): after a later change, or where OMH does not know, the line says so.
 """
 
 from __future__ import annotations
@@ -96,7 +96,13 @@ def _parsed(content: object) -> object:
         return "" if text.startswith(("Error", "[Tool execution")) else text
 
 
-def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outcome: str) -> list[tuple[set[str], bool, bool, str]]:
+def same_code(closed: str, read: str) -> bool | None:
+    """Whether a reader started on this state of the code (`kanban_lifecycle.code_state`); None where either is not known."""
+    return closed == read if closed and read else None
+
+
+def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outcome: str,
+            code: str = "") -> list[tuple[set[str], bool, bool, str]]:
     """Per conversation of a card's run, or of a chat: its models, whether it is a review that wrote nothing so far,
     whether it is a clean review, and the state of the code it was started on."""
     judged = []
@@ -106,7 +112,7 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
         asked = {session} if asked_run else set()
         stops = {(session, outcome)}
         reports: dict[str, set[str]] = {}
-        codes: dict[str, str] = {}
+        codes = {session: code}
         for ledger in filter(None, (read_ledger(omh_home, segment) for segment in conversations[0][0])):
             children = {child["child_session_id"]: child for child in ledger["children"]}
             for name, child in children.items():
@@ -150,31 +156,36 @@ def author_makers(state_db: Path, session: str, omh_home: Path) -> set[str]:
 
 def was_read(code: str, state_db: Path, session: str, omh_home: Path) -> bool:
     """Whether a helper of ``session`` did a clean review of this state of the code."""
-    return any(clean and code == read for _models, _reading, clean, read in _judged(state_db, session, omh_home, False, ""))
+    try:
+        return any(clean and same_code(code, read) for _models, _reading, clean, read in _judged(state_db, session, omh_home, False, ""))
+    except (OSError, sqlite3.Error):
+        return False
 
 
-def review_line(runs: Iterable[Any], review_runs: set[int | None], hermes_home: Path, omh_home: Path, code: str = "") -> str:
-    """``Written by A · reviewed by B · independent``, or ``not independent``, from the card's runs and the ``code`` it closed with."""
+def review_line(runs: Iterable[Any], review_runs: set[int | None], hermes_home: Path, omh_home: Path,
+                code: str = "", run_codes: Mapping[str, str] | None = None) -> str:
+    """``Written by A · reviewed by B · independent``, or ``not independent``, from the card's runs, the ``code`` it closed with
+    and the code each run claimed as the review started on."""
     writers: list[set[str]] = []  # the models of each conversation
-    reviews: list[set[str]] = []
-    final: list[set[str]] = []  # the reviews of what the card closed with
-    runs = list(runs)
+    reviews: list[tuple[set[str], bool | None]] = []  # and whether it read what the card closed with
     for run in runs:
         session = (run.metadata or {}).get("worker_session_id")
         state_db = _worker_state_db(hermes_root(hermes_home), run.profile or "")
         if not session or state_db is None:
             writers.append({_UNKNOWN})
             continue
-        for models, _reading, clean, read in _judged(state_db, session, omh_home, run.id in review_runs, run.outcome):
-            (reviews if clean else writers).append(models)
-            # A run that reviews has no state of its own: only a later run can have changed the code after it. Older records have none either.
-            if clean and (code == read if code and read else run is runs[-1] or run.id not in review_runs):
-                final.append(models)
+        for models, _reading, clean, read in _judged(
+                state_db, session, omh_home, run.id in review_runs, run.outcome, (run_codes or {}).get(str(run.id), "")):
+            if clean:
+                reviews.append((models, same_code(code, read)))
+            else:
+                writers.append(models)
     wrote = set().union(*writers) or {_UNKNOWN}
     makers = set(map(maker, wrote))
-    independent = "" not in makers and any(not makers & set(map(maker, models)) for models in final)
-    reviewed = f"reviewed by {', '.join(sorted(set().union(*reviews)))}" if reviews else "no clean review"
-    reviewed += ", the code changed after that" if reviews and not final else ""
+    independent = "" not in makers and any(not makers & set(map(maker, models)) for models, same in reviews if same)
+    reviewed = f"reviewed by {', '.join(sorted(set().union(*(models for models, _ in reviews))))}" if reviews else "no clean review"
+    if reviews and not any(same for _, same in reviews):
+        reviewed += ", OMH cannot tell whether the code changed since" if None in (same for _, same in reviews) else ", the code changed after that"
     return f"Written by {', '.join(sorted(wrote))} · {reviewed} · {'independent' if independent else 'not independent'}"
 
 
@@ -200,7 +211,8 @@ def note_finished_card(task_id: str, board: str, sessions: Mapping[str, int] | N
             if sessions is not None:
                 runs = [replace(run, metadata={"worker_session_id": name}) for name, number in sessions.items() for run in runs if run.id == number]
             line = review_line(runs, review_runs, hermes_home, omh_home,
-                               kanban_lifecycle.code_state(getattr(task, "workspace_path", "")) or note.get("card_code", ""))  # a scratch one is gone by now
+                               kanban_lifecycle.code_state(getattr(task, "workspace_path", "")) or note.get("card_code", ""),  # a scratch one is gone by now
+                               note.get("card_codes"))
             kanban_db.add_comment(connection, task_id, "omh", line)
     except (AttributeError, ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error) as error:
         _LOG.warning("no review line for card %s: %s", task_id, type(error).__name__)

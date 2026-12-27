@@ -5091,7 +5091,8 @@ chats, but not Hermes' own terminal chat (`hermes`).
   the change read by a helper. With two makers' models set up the helper runs on the
   other one. A `review-deep` or `review-wide` chain you wrote yourself is used as it is,
   also when it names only the writer's maker. The finished card says who wrote it and who reviewed it, or that nobody
-  did. Code committed after the review is checked, not reviewed again, and the line says so.
+  did. Code committed after the review is checked, not reviewed again, and the line says so, or
+  that OMH cannot tell.
   `plugins.entries.omh.settings.card_review` set to `off` leaves that line out, and
   `on` puts it on every finished card, also without the hand-over.
 - A worker sees [what the chat that filed its card saw](MEMORY.md).
