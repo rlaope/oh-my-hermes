@@ -2316,6 +2316,14 @@ def could_be_drop(text: str) -> bool:
     )
 
 
+def unescaped_drop(text: str) -> str:
+    """A dropped POSIX path without the shell escapes the terminal put on it (`shot\\ \\(1\\).png`): Hermes reads only
+    `\\ `. Anything else, a Windows path included, is returned as it is."""
+    if not text.lstrip().startswith(("/", "~")):
+        return text
+    return re.sub(r"\\([^\w\n])", r"\1", text)
+
+
 def with_label(text: str, label: str) -> str:
     """`text` with an image's `label` after it, a space between them unless it ends in one."""
     return f"{text}{'' if not text or text[-1].isspace() else ' '}{label}"
@@ -7455,7 +7463,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.held_input.extend(self.decoder.feed(typed))
 
     def _attachment_input(self, event: Key | Paste) -> bool:
-        """Ctrl+V and a one-line paste shaped like a path (a drop); True when handled.
+        """Ctrl+V, an empty paste, and a one-line paste shaped like a path (a drop); True when handled.
+
+        A terminal with no text to paste may send an empty paste when the clipboard holds an image (Cmd+V), so
+        that asks Hermes for the image.
 
         Only a paste Hermes could take for a drop (`could_be_drop`) waits on
         its answer. Any other paste is typed at once, in order with the keys
@@ -7464,12 +7475,17 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         one must not land before it.
         """
         if isinstance(event, Paste):
+            if not event.text:
+                self.composer._clear_visual()
+                self.composer._invalidate_reselection()
+                self._paste("")
+                return True
             if "\n" in event.text or not could_be_drop(event.text) or not self.sid:
                 return False
             sid, text = self.sid, event.text
             self._intake(  # an image drop stages: as `/image` waits, so does this
                 "input.detect_drop",
-                {"session_id": sid, "text": text},
+                {"session_id": sid, "text": unescaped_drop(text)},
                 lambda result: self._on_drop(sid, text, result),
                 lambda error: self._on_drop_refused(text),
             )
