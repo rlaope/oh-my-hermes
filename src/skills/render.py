@@ -2163,13 +2163,12 @@ def memory_sync_reference_templates() -> list[SkillReferenceTemplate]:
         SkillReferenceTemplate(
             "memory-sync",
             MEMORY_SOURCE_RECOVERY_REFERENCE_PATH,
-            _memory_source_recovery_reference(),
+            _MEMORY_SOURCE_RECOVERY_REFERENCE,
         )
     ]
 
 
-def _memory_source_recovery_reference() -> str:
-    return """# Recovering From One Wrong Memory Source
+_MEMORY_SOURCE_RECOVERY_REFERENCE = """# Recovering From One Wrong Memory Source
 
 When a source turns out to be poisoned, wrong, or no longer trusted, recovery is not a record-by-record review. It starts with the one question the per-record commands cannot answer -- which records came from it -- and it closes on a recall report over this store, not on an exit code.
 
@@ -2589,14 +2588,13 @@ def wiki_reference_templates() -> list[SkillReferenceTemplate]:
         ("references/wiki-blueprint.md", _wiki_blueprint_reference()),
         ("references/wiki-patterns.md", _wiki_patterns_reference()),
         ("references/wiki-operations.md", _wiki_operations_reference()),
-        ("references/vault-knowledge.md", _vault_knowledge_reference()),
+        ("references/vault-knowledge.md", _VAULT_KNOWLEDGE_REFERENCE),
         ("references/wiki-ecosystem.md", _wiki_ecosystem_reference()),
         ("references/handover-artifacts.md", _handover_artifacts_reference()),
     )
 
 
-def _vault_knowledge_reference() -> str:
-    return """# Vault as Knowledge
+_VAULT_KNOWLEDGE_REFERENCE = """# Vault as Knowledge
 
 An Obsidian vault is a folder of Markdown notes. Hermes' bundled `obsidian`
 skill reads, searches, and writes it with file tools; this page says what the
@@ -3023,14 +3021,13 @@ progressive guidance. Block's Buzz relay and CLI own their runtime semantics.
 def buzz_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "buzz",
-        ("references/setup.md", _setup_reference()),
-        ("references/media.md", _media_reference()),
-        ("references/self-host.md", _self_host_reference()),
+        ("references/setup.md", _SETUP_REFERENCE),
+        ("references/media.md", _MEDIA_REFERENCE),
+        ("references/self-host.md", _SELF_HOST_REFERENCE),
     )
 
 
-def _setup_reference() -> str:
-    return """# Hermes Native Buzz Gateway Setup
+_SETUP_REFERENCE = """# Hermes Native Buzz Gateway Setup
 
 Use this lane to connect or repair a Hermes gateway that should participate as
 a native agent in a Buzz community. Hermes owns the adapter; do not build a
@@ -3097,8 +3094,7 @@ requests an operator-local artifact.
 """
 
 
-def _media_reference() -> str:
-    return """# Buzz Media Delivery
+_MEDIA_REFERENCE = """# Buzz Media Delivery
 
 Use this lane only for a local attachment destined for the active Buzz
 conversation. General media editing belongs to the media workflows.
@@ -3163,8 +3159,7 @@ prove relay acceptance.
 """
 
 
-def _self_host_reference() -> str:
-    return """# Self-hosted Buzz Relay
+_SELF_HOST_REFERENCE = """# Self-hosted Buzz Relay
 
 Use this lane to inspect or guide a Buzz relay deployed with the official
 Compose topology (the Compose file in the relay's own repository; if it cannot
@@ -4068,16 +4063,8 @@ APPLICATION_THREAT_MODEL_METHOD_REFERENCE_PATH = "references/threat-model-method
 
 
 def application_threat_model_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "application-threat-model",
-        (APPLICATION_THREAT_MODEL_METHOD_REFERENCE_PATH, _application_threat_model_method_reference()),
-    )
-
-
-def _application_threat_model_method_reference() -> str:
-    """The derivation detail a reader needs only while modeling, kept out of the always-loaded body."""
-
-    return """# Application Threat Model Method
+    # The derivation detail a reader needs only while modeling, kept out of the always-loaded body.
+    content = """# Application Threat Model Method
 
 The prompts, vocabularies, and test shapes the workflow body points at. Open this while modeling; the body carries the rules that must hold whether or not it is open.
 
@@ -4160,6 +4147,10 @@ The test names the observable that fails when the control is removed. A test tha
 
 Close with what remains: accepted scenarios, unverified controls, and every scenario whose test does not exist yet. The model is not a scan, a penetration test, or a compliance attestation; say which of the three the user still needs.
 """
+    return _reference_templates(
+        "application-threat-model",
+        (APPLICATION_THREAT_MODEL_METHOD_REFERENCE_PATH, content),
+    )
 
 
 TODO_CHECKLIST_DISCIPLINE_REFERENCE_PATH = "references/checklist-discipline.md"
@@ -4473,14 +4464,13 @@ APP_DEBUGGING_METHOD_REFERENCE_PATH = "references/hypothesis-and-race-method.md"
 def app_debugging_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "app-debugging",
-        (APP_DEBUGGING_METHOD_REFERENCE_PATH, _app_debugging_method_reference()),
-        ("references/debugging-skill-composition.md", _debugging_skill_composition_reference()),
+        (APP_DEBUGGING_METHOD_REFERENCE_PATH, _APP_DEBUGGING_METHOD_REFERENCE),
+        ("references/debugging-skill-composition.md", _DEBUGGING_SKILL_COMPOSITION_REFERENCE),
     )
 
 
-def _debugging_skill_composition_reference() -> str:
-    """Hermes-only: this skill's records when Hermes' own debugging skills drive the method."""
-    return """# Composing with Hermes' Debugging Skills
+# Hermes-only: this skill's records when Hermes' own debugging skills drive the method.
+_DEBUGGING_SKILL_COMPOSITION_REFERENCE = """# Composing with Hermes' Debugging Skills
 
 Hermes bundles `systematic-debugging` (MIT, adapted from obra/superpowers), a four-phase root-cause method. Two debugger guides, `python-debugpy` for pdb and debugpy and `node-inspect-debugger` for Node's inspector, are optional official skills that are not active unless installed; check `skills_list`, and when one is absent use `pdb` or `node inspect` directly as an observation. When one of them is loaded beside `app-debugging`, follow its method; this skill adds its records and its gates, never a second method.
 
@@ -4505,10 +4495,8 @@ Without these skills loaded, `references/hypothesis-and-race-method.md` is the m
 """
 
 
-def _app_debugging_method_reference() -> str:
-    """The hypothesis table, flaky-test tactics, and race patterns the body points at."""
-
-    return """# Hypothesis, Flaky-Test, and Race Method
+# The hypothesis table, flaky-test tactics, and race patterns the body points at.
+_APP_DEBUGGING_METHOD_REFERENCE = """# Hypothesis, Flaky-Test, and Race Method
 
 Load this while taking an application fault to a demonstrated root cause. OMH executes nothing: every run, probe, and read below is something the executor performs and reports back, and the record takes only what was observed.
 
@@ -4644,16 +4632,8 @@ AGENT_DEBUG_SESSION_FORENSICS_REFERENCE_PATH = "references/session-forensics.md"
 
 
 def agent_debug_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "agent-debug",
-        (AGENT_DEBUG_SESSION_FORENSICS_REFERENCE_PATH, _agent_debug_session_forensics_reference()),
-    )
-
-
-def _agent_debug_session_forensics_reference() -> str:
-    """Rules for reading a past agent session as evidence; Hermes-only (names state.db)."""
-
-    return """# Session Forensics Rules
+    # Rules for reading a past agent session as evidence; Hermes-only (names state.db).
+    content = """# Session Forensics Rules
 
 Load this before you open a Hermes session store, a JSON Lines session record, or a delegated child's transcript to explain what an agent run did. `omh quality-evidence agent-debug` already follows several of these rules for the rows it reads: it opens `state.db` with `mode=ro`, caps each cell with `--max-row-bytes`, and cites message ids or record lines. `omh quality-evidence session-usage` reports per-surface totals the same read-only way. These rules govern every read you make past those commands, and the report you write from either.
 
@@ -4714,19 +4694,18 @@ In a delegated child's transcript, every user-role turn is the parent agent's br
 
 A finding cites a session id plus message ids, or `record:line`; one without a citation is dropped, not softened. The cited rows go into the competing-hypotheses step of the quality bar as evidence for or against, and causation still needs the revert-verify step there.
 """
+    return _reference_templates(
+        "agent-debug",
+        (AGENT_DEBUG_SESSION_FORENSICS_REFERENCE_PATH, content),
+    )
 
 
 RELATIONAL_DB_REFERENCE_PATH = "references/engine-lock-tables.md"
 
 
 def relational_db_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("relational-db", (RELATIONAL_DB_REFERENCE_PATH, _relational_db_reference()))
-
-
-def _relational_db_reference() -> str:
-    """Per-engine lock tables, online-DDL rules, and index-type selection."""
-
-    return """# Engine Lock Tables
+    # Per-engine lock tables, online-DDL rules, and index-type selection.
+    content = """# Engine Lock Tables
 
 Load this while planning database work. OMH never connects to a database: every statement, plan, and lock wait below is something the executor or operator runs and reports back. Lock behaviour differs by engine and by version, so state both before reading a row here, and when the version is unknown plan for the most restrictive row.
 
@@ -4813,19 +4792,15 @@ Sections 1 and 2 cover the locks DDL takes. These rules cover two transactions w
 - **Retry the whole transaction, with a bound.** A serialization failure or a deadlock is retried by re-running the transaction from its start, with backoff and a maximum attempt count; retrying the failed statement alone runs it without the locks and effects of the statements before it, which the rollback already undid. On PostgreSQL every error aborts the transaction, so a whole-transaction retry always starts with `ROLLBACK`; a savepoint only lets you handle other errors inside the transaction, never `40001`/`40P01`. A MySQL lock wait timeout (1205) leaves the transaction open: retry that statement, or `ROLLBACK` first and retry the whole transaction, never resume as if nothing failed. Name the error codes that are retried; every other error is not.
 - **Keep the transaction short.** No network call, user wait, or model call happens while a transaction holds row locks.
 """
+    return _reference_templates("relational-db", (RELATIONAL_DB_REFERENCE_PATH, content))
 
 
 RELEASE_CUT_REFERENCE_PATH = "references/release-and-rollback-method.md"
 
 
 def release_cut_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("release-cut", (RELEASE_CUT_REFERENCE_PATH, _release_cut_reference()))
-
-
-def _release_cut_reference() -> str:
-    """The cut sequence, the rollout stage table, and rollback by mechanism."""
-
-    return """# Release And Rollback Method
+    # The cut sequence, the rollout stage table, and rollback by mechanism.
+    content = """# Release And Rollback Method
 
 Load this while deciding a release or a rollback. OMH prepares; the host, CI, or an operator tags, publishes, deploys, and rolls back, and each step is `prepared` until its output is observed.
 
@@ -4871,19 +4846,15 @@ A rollback trigger is a signal, a threshold, and a window: "5xx rate above 1% fo
 
 A rollback that crosses a schema migration needs the migration to be backward compatible (expand before contract), or the rollback is a restore, and the plan says which.
 """
+    return _reference_templates("release-cut", (RELEASE_CUT_REFERENCE_PATH, content))
 
 
 DATA_PIPELINES_REFERENCE_PATH = "references/pipeline-method.md"
 
 
 def data_pipelines_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("data-pipelines", (DATA_PIPELINES_REFERENCE_PATH, _data_pipelines_reference()))
-
-
-def _data_pipelines_reference() -> str:
-    """Idempotency patterns, schema compatibility, the replay procedure, and quality checks."""
-
-    return """# Pipeline Method
+    # Idempotency patterns, schema compatibility, the replay procedure, and quality checks.
+    content = """# Pipeline Method
 
 Load this while planning pipeline work. OMH prepares; the operator or the executor runs every job, query and check, and each step is `prepared` until its output is observed.
 
@@ -4943,19 +4914,15 @@ State the event-time column, the allowed lateness (how long a partition stays op
 
 "Exactly once" is at-least-once delivery plus an idempotent or transactional sink. Name the sink's mechanism: a key upsert, or the offset stored in the same transaction as the write. Broker-level exactly-once covers reads and writes inside the broker; a write to a warehouse or an API is still at-least-once unless the sink supplies one of those. A claim that rests on the broker alone is recorded as at-least-once.
 """
+    return _reference_templates("data-pipelines", (DATA_PIPELINES_REFERENCE_PATH, content))
 
 
 MODEL_FINETUNING_REFERENCE_PATH = "references/finetuning-method.md"
 
 
 def model_finetuning_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("model-finetuning", (MODEL_FINETUNING_REFERENCE_PATH, _model_finetuning_reference()))
-
-
-def _model_finetuning_reference() -> str:
-    """The decision ladder, the method table, the data checklist, and the promotion procedure."""
-
-    return """# Fine-Tuning Method
+    # The decision ladder, the method table, the data checklist, and the promotion procedure.
+    content = """# Fine-Tuning Method
 
 Load this while planning a fine-tune. OMH prepares; the operator trains, evaluates and serves, and each step is `prepared` until its output is observed.
 
@@ -5003,19 +4970,15 @@ Training on a larger model's outputs to teach a new behavior is SFT on teacher o
 3. Promote only when the candidate beats the baseline by the stated margin on the task metric and regresses no more than the stated tolerance elsewhere. State the held-out size and choose the margin from the baseline's run-to-run spread (repeat the baseline at least three times); a margin smaller than that spread, or measured on a few dozen items, is no difference.
 4. Keep the baseline serving, and keep it as the rollback, until the promoted checkpoint's live metrics are observed.
 """
+    return _reference_templates("model-finetuning", (MODEL_FINETUNING_REFERENCE_PATH, content))
 
 
 MOBILE_RELEASE_REFERENCE_PATH = "references/mobile-release-method.md"
 
 
 def mobile_release_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("mobile-release", (MOBILE_RELEASE_REFERENCE_PATH, _mobile_release_reference()))
-
-
-def _mobile_release_reference() -> str:
-    """Per-platform signing, privacy, beta, rollout and hotfix rules."""
-
-    return """# Mobile Release Method
+    # Per-platform signing, privacy, beta, rollout and hotfix rules.
+    content = """# Mobile Release Method
 
 Load this while planning a store release. OMH prepares; the operator or CI builds, signs, uploads and submits, and each step is `prepared` until the store console or crash reporting shows it. Store rules change: confirm limits and dates in the current App Store Connect and Play Console documentation before quoting them.
 
@@ -5064,19 +5027,15 @@ Each step also states the minimum number of sessions observed before its thresho
 3. Put a demo account with working credentials, and the way to reach any gated feature, in the review notes.
 4. Before resubmitting, check the usual causes against the shipped build: in-app account deletion, a reachable privacy policy URL, App Privacy answers that match the SDKs, and the toolchain minimum in section 1.
 """
+    return _reference_templates("mobile-release", (MOBILE_RELEASE_REFERENCE_PATH, content))
 
 
 INTERNAL_AUDIT_REFERENCE_PATH = "references/control-audit-method.md"
 
 
 def internal_audit_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("internal-audit", (INTERNAL_AUDIT_REFERENCE_PATH, _internal_audit_reference()))
-
-
-def _internal_audit_reference() -> str:
-    """Sample sizes by control frequency, the evidence hierarchy, and the severity decision table."""
-
-    return """# Control Audit Method
+    # Sample sizes by control frequency, the evidence hierarchy, and the severity decision table.
+    content = """# Control Audit Method
 
 Load this while planning a control test. OMH prepares; the auditor or control owner pulls the population, the evidence and the results, and each item stays `prepared` until its evidence is observed. Where the firm's or regulator's methodology differs from this page, the methodology governs; say which one was used.
 
@@ -5136,6 +5095,7 @@ Grade each deficiency from three stated inputs; show all three beside the grade:
 
 A restatement, fraud by senior management, or ineffective oversight by the audit committee are indicators of a material weakness whatever the table says. With any input missing, withhold the grade and name the missing input.
 """
+    return _reference_templates("internal-audit", (INTERNAL_AUDIT_REFERENCE_PATH, content))
 
 
 DATA_SHARE_REVIEW_REFERENCE_PATH = "references/data-share-method.md"
@@ -5437,13 +5397,8 @@ IAC_CHANGE_REFERENCE_PATH = "references/iac-change-method.md"
 
 
 def iac_change_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("iac-change", (IAC_CHANGE_REFERENCE_PATH, _iac_change_reference()))
-
-
-def _iac_change_reference() -> str:
-    """Per-tool drift, plan, health and rollback commands, and the replacement markers."""
-
-    return """# IaC Change Method
+    # Per-tool drift, plan, health and rollback commands, and the replacement markers.
+    content = """# IaC Change Method
 
 Load this while planning an infrastructure-as-code change. OMH prepares; the operator or the executor runs every command, and each step is `prepared` until its output is observed.
 
@@ -5486,19 +5441,15 @@ Estimate against the saved plan (Infracost or the provider's calculator) and rec
 
 Re-plan per environment and apply the saved plan for that environment. A stage without a health gate or a rollback is not a stage.
 """
+    return _reference_templates("iac-change", (IAC_CHANGE_REFERENCE_PATH, content))
 
 
 AGENT_INSTRUCTIONS_REFERENCE_PATH = "references/instruction-file-method.md"
 
 
 def agent_instructions_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("agent-instructions", (AGENT_INSTRUCTIONS_REFERENCE_PATH, _agent_instructions_reference()))
-
-
-def _agent_instructions_reference() -> str:
-    """Section order, the marker convention, command verification, and the drift rules."""
-
-    return """# Instruction File Method
+    # Section order, the marker convention, command verification, and the drift rules.
+    content = """# Instruction File Method
 
 Load this while writing or updating an agent instruction file. OMH prepares the text; the executor runs the commands and writes the file, and only inside the marked region.
 
@@ -5556,22 +5507,15 @@ When several exist, keep one source and point the others at it, so two files can
 
 The injected copy of an instruction file is a snapshot of the session start. A long session re-reads the file from the default branch before relying on it.
 """
+    return _reference_templates("agent-instructions", (AGENT_INSTRUCTIONS_REFERENCE_PATH, content))
 
 
 SECURITY_EVENT_RESPONSE_REFERENCE_PATH = "references/event-containment-order.md"
 
 
 def security_event_response_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "security-event-response",
-        (SECURITY_EVENT_RESPONSE_REFERENCE_PATH, _security_event_response_reference()),
-    )
-
-
-def _security_event_response_reference() -> str:
-    """Per-event containment order, severity adjustment, and license obligations."""
-
-    return """# Event Containment Order
+    # Per-event containment order, severity adjustment, and license obligations.
+    content = """# Event Containment Order
 
 Load this while responding to a security event. OMH never scans, never contacts a registry, and rotates nothing: every advisory, scanner result, revocation, and rewrite below is something the executor or operator runs and reports back. Each step is `prepared` until its output is observed, and the event stays open while any closing step is prepared.
 
@@ -5623,19 +5567,18 @@ An unfamiliar admin login, a possible account takeover, or data leaving that nob
 
 `event_closure_verdict/v1` is closed only when every closing step is observed: the rotation, the old credential's rejection and an empty persistence list for a secret, the fixed version in the shipped build for a CVE, the recorded decision for a license, and the observed refusal of the identity's sessions with an empty persistence list for unauthorized access. Name each step that is still prepared.
 """
+    return _reference_templates(
+        "security-event-response",
+        (SECURITY_EVENT_RESPONSE_REFERENCE_PATH, content),
+    )
 
 
 GIT_WORKFLOW_REFERENCE_PATH = "references/git-repair-method.md"
 
 
 def git_workflow_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("git-workflow", (GIT_WORKFLOW_REFERENCE_PATH, _git_workflow_reference()))
-
-
-def _git_workflow_reference() -> str:
-    """Conflict, bisect, rewrite, and stacked-branch procedures the body points at."""
-
-    return """# Git Repair Method
+    # Conflict, bisect, rewrite, and stacked-branch procedures the body points at.
+    content = """# Git Repair Method
 
 Load this while planning a conflict resolution, a bisect, a history rewrite, or a restack. OMH runs no git command: every command below is one the user or the executor runs, and the plan records only what its output showed.
 
@@ -5710,22 +5653,15 @@ Each starts with the pushed-state inventory and a recovery point.
 - Removing a worktree mid-rebase loses the rebase state; finish or abort the rebase first.
 - A commit that landed on the wrong branch is moved with `git branch -f` or a cherry-pick plus a reset on the wrong branch, and the other session's branch is repaired with `git update-ref`, never a `reset --hard` inside their checkout.
 """
+    return _reference_templates("git-workflow", (GIT_WORKFLOW_REFERENCE_PATH, content))
 
 
 COMMIT_PR_AUTHORING_REFERENCE_PATH = "references/commit-and-pr-conventions.md"
 
 
 def commit_pr_authoring_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "commit-pr-authoring",
-        (COMMIT_PR_AUTHORING_REFERENCE_PATH, _commit_pr_authoring_reference()),
-    )
-
-
-def _commit_pr_authoring_reference() -> str:
-    """How to read a repository's convention and project the evidence ledger into it."""
-
-    return """# Commit and PR Conventions
+    # How to read a repository's convention and project the evidence ledger into it.
+    content = """# Commit and PR Conventions
 
 Load this while drafting a commit message or a pull-request body. OMH writes the text only: the commit, the push, and opening the PR are the user's or the executor's, and nothing here runs a command.
 
@@ -5787,22 +5723,18 @@ The draft ends with the list of paths the message describes, read from the diff 
 - A path that is dirty and not on the list is reported as left out, with the reason; it is not staged to make the tree clean.
 - A generated file belongs on the list beside the source that produced it, or the commit records half of one change.
 """
+    return _reference_templates(
+        "commit-pr-authoring",
+        (COMMIT_PR_AUTHORING_REFERENCE_PATH, content),
+    )
 
 
 LIVE_INCIDENT_METHOD_REFERENCE_PATH = "references/incident-command-method.md"
 
 
 def live_incident_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "live-incident-response",
-        (LIVE_INCIDENT_METHOD_REFERENCE_PATH, _live_incident_method_reference()),
-    )
-
-
-def _live_incident_method_reference() -> str:
-    """Per-role and per-entry detail a reader needs only while an incident is open."""
-
-    return """# Live Incident Command Method
+    # Per-role and per-entry detail a reader needs only while an incident is open.
+    content = """# Live Incident Command Method
 
 The ladders, entry shapes, and cadences the workflow body points at. Open this while the incident is open; the body carries the rules that hold whether or not it is open.
 
@@ -5887,6 +5819,10 @@ An incident that outlives one shift hands over explicitly: the incoming commande
 
 Close when the recovery verification is on the record and every temporary mitigation is either removed or carried as a named follow-up. Then hand the record to `reliability-review`: the postmortem, the error-budget consequence, and the remediation tracking are its work, and the timeline is its source.
 """
+    return _reference_templates(
+        "live-incident-response",
+        (LIVE_INCIDENT_METHOD_REFERENCE_PATH, content),
+    )
 
 
 def _long_document_limits_reference() -> str:
@@ -6070,15 +6006,14 @@ def loop_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "loop",
         ("references/goal-constraint-discipline.md", _goal_constraint_discipline_reference()),
-        ("references/measured-loop-discipline.md", _measured_loop_discipline_reference()),
-        ("references/board-iteration.md", _board_iteration_reference()),
-        ("references/loop-design-review.md", _loop_design_review_reference()),
-        ("references/experiment-tree.md", _experiment_tree_reference()),
+        ("references/measured-loop-discipline.md", _MEASURED_LOOP_DISCIPLINE_REFERENCE),
+        ("references/board-iteration.md", _BOARD_ITERATION_REFERENCE),
+        ("references/loop-design-review.md", _LOOP_DESIGN_REVIEW_REFERENCE),
+        ("references/experiment-tree.md", _EXPERIMENT_TREE_REFERENCE),
     )
 
 
-def _board_iteration_reference() -> str:
-    return """# Board Iteration Recipe
+_BOARD_ITERATION_REFERENCE = """# Board Iteration Recipe
 
 Load this reference when a `loop` iteration cannot stay inside this chat session. Everything here is prepared through `omh_agent_board`. The create recipe, the main-session-only rule, the readback bounds, the provenance words, and the role table are in `ulw-work/references/kanban-lane.md` and are not repeated here. OMH calls no native tool itself, writes nothing to the board, and a prepared row is not an iteration that ran.
 
@@ -6206,8 +6141,7 @@ The constraint-first prioritization above adapts Eliyahu M. Goldratt's Theory of
 """
 
 
-def _measured_loop_discipline_reference() -> str:
-    return """# Measured Loop Discipline
+_MEASURED_LOOP_DISCIPLINE_REFERENCE = """# Measured Loop Discipline
 
 Load this reference when a loop's goal has a score: one command that judges the work and reports a number the loop is trying to move. Constraint discipline decides where the next unit of attention goes; this decides what survives once it has been spent.
 
@@ -6300,8 +6234,7 @@ The measured-loop discipline above adapts the operating practices of the `karpat
 """
 
 
-def _experiment_tree_reference() -> str:
-    return """# Experiment Tree
+_EXPERIMENT_TREE_REFERENCE = """# Experiment Tree
 
 Load this reference when a measured loop compares variants of code or configuration, such as training runs, evals, benchmarks, or sweeps, and each attempt can live on its own branch. `measured-loop-discipline.md` decides whether one attempt is kept. This reference decides where each attempt sits and what it may differ in, so results stay comparable across many attempts.
 
@@ -6368,8 +6301,7 @@ The experiment-tree discipline adapts practices of the `alphaXiv/OpenResearch` p
 """
 
 
-def _loop_design_review_reference() -> str:
-    return """# Loop Design Review
+_LOOP_DESIGN_REVIEW_REFERENCE = """# Loop Design Review
 
 Load this reference before a loop starts, and whenever the user asks whether a loop they already run will hold. It settles four questions ahead of the first iteration: what result tells the loop it is finished, what the loop may not touch on the way to that result, who other than the builder decides an iteration passed, and where a person must sign before the loop changes its own rules. How a loop runs once launched is in the skill body and the other loop references; nothing here repeats it.
 
@@ -6469,13 +6401,12 @@ The finish-line-with-fence pairing, the separate judge, the stricter review for 
 def context_budget_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "context-budget-review",
-        ("references/cache-placement.md", _cache_placement_reference()),
-        ("references/route-capacity.md", _route_capacity_reference()),
+        ("references/cache-placement.md", _CACHE_PLACEMENT_REFERENCE),
+        ("references/route-capacity.md", _ROUTE_CAPACITY_REFERENCE),
     )
 
 
-def _route_capacity_reference() -> str:
-    return """# Route-Bound Context Budget
+_ROUTE_CAPACITY_REFERENCE = """# Route-Bound Context Budget
 
 A context plan prepared under one provider/model can look valid after the host
 switches routes even though the window, output allowance, compaction reserve, or
@@ -6571,8 +6502,7 @@ any model received the must-keep pack.
 """
 
 
-def _cache_placement_reference() -> str:
-    return """# Cache Placement Discipline
+_CACHE_PLACEMENT_REFERENCE = """# Cache Placement Discipline
 
 Every major serving stack caches prompt prefixes by exact bytes: Anthropic prefix caching (explicit breakpoints, discounted reads), OpenAI automatic prefix caching, Gemini implicit caching, DeepSeek context caching. A single changed byte at position N re-bills everything at and after N. OMH never calls a provider; this card disciplines the text OMH generates and the guidance it prepares for the host.
 
@@ -6592,11 +6522,7 @@ Cache hit and creation counters are provider or host telemetry. Never claim a hi
 
 @_cached_reference_templates
 def idea_to_deploy_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("idea-to-deploy", ("references/project-bootstrap.md", _project_bootstrap_reference()))
-
-
-def _project_bootstrap_reference() -> str:
-    return """# Project Bootstrap Pass
+    content = """# Project Bootstrap Pass
 
 **A project that outlives the session earns its management files at birth, not on a later cleanup pass.** Load this reference when the app delivery loop opens on a directory that is empty, freshly `git init`-ed, or missing the base file set below. Skip it, explicitly, for a throwaway script or a scratch experiment that is not expected to survive the session - naming the skip is the decision; silence is not.
 
@@ -6671,6 +6597,7 @@ Explicitly say so instead of silently doing nothing: a quick scratch script or a
 
 The six-step ordering and per-step verify format adapt general, publicly documented conventions: the community `agents.md` standard for agent-facing context files (setup, build, test, style, and PR sections; nearest-file-wins resolution) and the SPDX license-identifier convention for machine-readable license declarations. No text is reproduced from either source; the wording, ordering, and verify contract above are OMH's own.
 """
+    return _reference_templates("idea-to-deploy", ("references/project-bootstrap.md", content))
 
 
 # Tests-first delivery contract spliced into the ultrawork skill body before
@@ -6705,13 +6632,12 @@ def ultraqa_reference_templates() -> list[SkillReferenceTemplate]:
 @lru_cache(maxsize=1)
 def _ultraqa_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
     return (
-        SkillReferenceTemplate("ultraqa", "references/board-fanin.md", _board_fanin_reference()),
+        SkillReferenceTemplate("ultraqa", "references/board-fanin.md", _BOARD_FANIN_REFERENCE),
         SkillReferenceTemplate("ultraqa", "references/manual-test-guide.md", _manual_test_guide_reference()),
     )
 
 
-def _board_fanin_reference() -> str:
-    return """# Board Fan-In Recipe
+_BOARD_FANIN_REFERENCE = """# Board Fan-In Recipe
 
 Load this reference when `ultraqa` probes cannot stay inside this chat session: a probe is destructive enough to need a Hermes-managed worktree, or the QA pass must outlive the session. Everything here is prepared through `omh_agent_board`. The create recipe, the main-session-only rule, the readback bounds, the provenance words, and the role table are in `ulw-work/references/kanban-lane.md` and are not repeated here. OMH calls no native tool itself, writes nothing to the board, and a prepared probe is not a probe that ran.
 
@@ -6896,18 +6822,17 @@ A completion claim citing this guide is therefore citing a plan. `verification-g
 def ultrawork_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "ultrawork",
-        ("references/tdd-red-green.md", _tdd_red_green_reference()),
-        ("references/dependency-topology.md", _dependency_topology_reference()),
-        ("references/campaign-orchestrator.md", _campaign_orchestrator_reference()),
+        ("references/tdd-red-green.md", _TDD_RED_GREEN_REFERENCE),
+        ("references/dependency-topology.md", _DEPENDENCY_TOPOLOGY_REFERENCE),
+        ("references/campaign-orchestrator.md", _CAMPAIGN_ORCHESTRATOR_REFERENCE),
         ("references/kanban-lane.md", _kanban_lane_reference()),
-        ("references/team-lane.md", _team_lane_reference()),
+        ("references/team-lane.md", _TEAM_LANE_REFERENCE),
         ("references/native-delegation.md", _native_delegation_reference()),
-        ("references/execution-rulings.md", _execution_rulings_reference()),
+        ("references/execution-rulings.md", _EXECUTION_RULINGS_REFERENCE),
     )
 
 
-def _team_lane_reference() -> str:
-    return """# Checked Team Lane
+_TEAM_LANE_REFERENCE = """# Checked Team Lane
 
 Load this reference when an accepted `ultrawork` plan splits into in-session `delegate_task` lanes and each lane must count as done only when its own check passes. This session holds the team: it dispatches the lanes, runs each lane's check command itself in this session's workspace once its helper is back, and sends a failing lane back for a fix. A helper's summary is never how a lane is accepted.
 
@@ -7000,8 +6925,7 @@ The rule follows the refusal, not a version: a host without the cap never sends 
 """
 
 
-def _execution_rulings_reference() -> str:
-    return """# Execution Rulings and Review Rounds
+_EXECUTION_RULINGS_REFERENCE = """# Execution Rulings and Review Rounds
 
 Load this reference while an accepted `ultrawork` plan is executing and a question comes up that the plan does not answer, or when a review sends work back. It covers three things: which mid-run questions the coordinator settles itself and how that settlement is recorded, how many review rounds a change gets and who runs them, and which earlier evidence a later increment may keep. The coordinator is whoever leads the run: the parent session, or the campaign orchestrator when the user selected `campaign-orchestrator` mode.
 
@@ -7211,8 +7135,7 @@ Specialist titles such as backend, SRE, or data are lane titles only. They name 
 """
 
 
-def _campaign_orchestrator_reference() -> str:
-    return """# Campaign Orchestrator Recipe
+_CAMPAIGN_ORCHESTRATOR_REFERENCE = """# Campaign Orchestrator Recipe
 
 Load this reference only after the user has explicitly selected `campaign-orchestrator` for an accepted `ultrawork` run. Nothing in ordinary `ulw-work` points here: there is no classifier, no recommendation step, no extra model call, and no plugin tool that decides work is "large enough" for a campaign. If the user did not name the mode, close this file and stay on the parent-led path.
 
@@ -7317,8 +7240,7 @@ No authorized provider campaign has run through this recipe, so Fable and Astra 
 """
 
 
-def _dependency_topology_reference() -> str:
-    return """# Dependency Topology Discipline
+_DEPENDENCY_TOPOLOGY_REFERENCE = """# Dependency Topology Discipline
 
 Load this reference before dispatch whenever an accepted `ultrawork` plan has more than one work unit. Resolve `dependency_topology` first; a prepared topology is still not dispatch, execution, verification, review, CI, or merge evidence.
 
@@ -7382,8 +7304,7 @@ On a host without native DAG support, run edge-free units as plain parallel nati
 """
 
 
-def _tdd_red_green_reference() -> str:
-    return """# TDD Red/Green Discipline
+_TDD_RED_GREEN_REFERENCE = """# TDD Red/Green Discipline
 
 Load this reference when a delivery run is tests-first: the user asked for TDD, tests first, or red-green, or a lane's acceptance criteria name a failing-test-first contract. The discipline binds every implementation lane in the run, whichever owner executes it.
 
@@ -7453,14 +7374,7 @@ This discipline adapts the red/green/refactor practice popularized by Kent Beck 
 
 @_cached_reference_templates
 def maestro_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "maestro",
-        ("references/executor-prompt-composition.md", _executor_prompt_composition_reference()),
-    )
-
-
-def _executor_prompt_composition_reference() -> str:
-    return """# Executor Prompt Composition
+    content = """# Executor Prompt Composition
 
 Load this reference once the coding owner is already explicitly chosen and a prompt needs to be composed from that owner's own installed skills. It never selects the owner and never dispatches; it only arranges what is already discovered into one prompt.
 
@@ -7518,6 +7432,10 @@ Dispatch ends at spawn and exit -- it never merges (`docs/FANOUT.md`, `DISPATCH_
 3. **The merge itself is an explicit operator or reviewing-agent action.** No OMH command merges branches -- not dispatch, not a status or brief command. Merging the unit branches, in the contract's `merge_order`, is a manual git operation the operator or reviewing agent performs after integration verification and review pass; a dispatch receipt is never merge evidence, the same boundary this engine already holds for dispatch itself.
 4. **Report merged/unmerged per unit in the closing brief.** State which units actually merged and which did not, alongside the run summary, rather than one aggregate "done" -- an integration-ready unit that has not yet been merged is not the same claim as a merged one.
 """
+    return _reference_templates(
+        "maestro",
+        ("references/executor-prompt-composition.md", content),
+    )
 
 
 @_cached_reference_templates
@@ -7642,11 +7560,11 @@ def _domain_engineering_reference_templates_cached() -> tuple[SkillReferenceTemp
     debugger session recipes live here and load only when the workflow runs.
     """
     return (
-        SkillReferenceTemplate("backend", "references/service-contract.md", _backend_service_contract_reference()),
-        SkillReferenceTemplate("backend", "references/schema-migration.md", _backend_schema_migration_reference()),
-        SkillReferenceTemplate("backend", "references/consumer-impact.md", _backend_consumer_impact_reference()),
-        SkillReferenceTemplate("backend", "references/contract-tests.md", _backend_contract_tests_reference()),
-        SkillReferenceTemplate("backend", "references/inbound-and-async.md", _backend_inbound_and_async_reference()),
+        SkillReferenceTemplate("backend", "references/service-contract.md", _BACKEND_SERVICE_CONTRACT_REFERENCE),
+        SkillReferenceTemplate("backend", "references/schema-migration.md", _BACKEND_SCHEMA_MIGRATION_REFERENCE),
+        SkillReferenceTemplate("backend", "references/consumer-impact.md", _BACKEND_CONSUMER_IMPACT_REFERENCE),
+        SkillReferenceTemplate("backend", "references/contract-tests.md", _BACKEND_CONTRACT_TESTS_REFERENCE),
+        SkillReferenceTemplate("backend", "references/inbound-and-async.md", _BACKEND_INBOUND_AND_ASYNC_REFERENCE),
         SkillReferenceTemplate("rust", "references/rust-discipline.md", _rust_discipline_reference()),
         SkillReferenceTemplate("rust", "references/ub-escalation.md", _rust_ub_escalation_reference()),
         SkillReferenceTemplate(
@@ -7675,8 +7593,7 @@ boundary are OMH's own, and OMH keeps its no-execution boundary: every command
 below is something the executor runs, never OMH."""
 
 
-def _backend_service_contract_reference() -> str:
-    return """# Backend Service Contract
+_BACKEND_SERVICE_CONTRACT_REFERENCE = """# Backend Service Contract
 
 Load this when preparing a server, API, or job surface. The always-loaded skill body states the rules; this is the filling order, the per-stack pointer table, and the failure modes that make a contract look complete while leaving the boundary undefined.
 
@@ -7796,8 +7713,7 @@ The thin-handler rule and the second-implementation test for an interface in sec
 """
 
 
-def _backend_inbound_and_async_reference() -> str:
-    return """# Inbound and Asynchronous Work
+_BACKEND_INBOUND_AND_ASYNC_REFERENCE = """# Inbound and Asynchronous Work
 
 Load this when the surface receives webhooks, consumes a message queue, or sizes a connection pool. These are the paths where a delivery the code did not expect to see twice becomes a double charge, and where a missing check is a security defect rather than a style issue.
 
@@ -7843,8 +7759,7 @@ Signature checks, delivery counts, and pool saturation are claims about a runnin
 """
 
 
-def _backend_schema_migration_reference() -> str:
-    return """# Schema and Migration Discipline
+_BACKEND_SCHEMA_MIGRATION_REFERENCE = """# Schema and Migration Discipline
 
 Load this when the prepared backend change touches storage. OMH writes no migration and applies none; this is the order the plan has to have before an executor runs anything.
 
@@ -8536,13 +8451,12 @@ Load `references/project-terms.md` for source grammar, authority, freshness, and
 def context_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "context",
-        ("references/project-terms.md", _context_project_terms_reference()),
+        ("references/project-terms.md", _CONTEXT_PROJECT_TERMS_REFERENCE),
         ("references/decision-frontier.md", _context_decision_frontier_reference()),
     )
 
 
-def _context_project_terms_reference() -> str:
-    return """# Project Terms Source and Review Boundary
+_CONTEXT_PROJECT_TERMS_REFERENCE = """# Project Terms Source and Review Boundary
 
 Load this reference for terminology lookup, source inspection, preview, staging, freshness, or profile authority questions.
 
@@ -8748,15 +8662,14 @@ before mutation unless that separate action is authorized.
 def docs_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "product-docs",
-        ("references/product-and-sources.md", _docs_product_reference()),
-        ("references/capability-map.md", _docs_capability_reference()),
-        ("references/model-routing-and-local-state.md", _docs_model_routing_and_local_state_reference()),
-        ("references/long-term-memory.md", _docs_memory_reference()),
+        ("references/product-and-sources.md", _DOCS_PRODUCT_REFERENCE),
+        ("references/capability-map.md", _DOCS_CAPABILITY_REFERENCE),
+        ("references/model-routing-and-local-state.md", _DOCS_MODEL_ROUTING_AND_LOCAL_STATE_REFERENCE),
+        ("references/long-term-memory.md", _DOCS_MEMORY_REFERENCE),
     )
 
 
-def _docs_product_reference() -> str:
-    return """# Official Sources and Product Identity
+_DOCS_PRODUCT_REFERENCE = """# Official Sources and Product Identity
 
 Load this reference for OMH identity, getting-started, architecture, command,
 or current-version questions.
@@ -8813,8 +8726,7 @@ retrieval gap and use fallback evidence only with its version/commit caveat.
 """
 
 
-def _docs_capability_reference() -> str:
-    return """# Capability and Public Skill Map
+_DOCS_CAPABILITY_REFERENCE = """# Capability and Public Skill Map
 
 Load this reference for questions about what OMH can do, which skill fits a
 task, the public ULW family, or how many skills are installed.
@@ -8878,8 +8790,7 @@ name by guessing from the canonical id.
 """
 
 
-def _docs_model_routing_and_local_state_reference() -> str:
-    return """# Model Routing and Safe Local State Inspection
+_DOCS_MODEL_ROUTING_AND_LOCAL_STATE_REFERENCE = """# Model Routing and Safe Local State Inspection
 
 Load this reference for model-chain behavior, coding-owner routing, capability
 policy, installed-profile questions, or where OMH stores local metadata.
@@ -8979,8 +8890,7 @@ with its own preview and verification contract.
 """
 
 
-def _docs_memory_reference() -> str:
-    return """# Long-term Memory
+_DOCS_MEMORY_REFERENCE = """# Long-term Memory
 
 Load this reference for questions about what OMH remembers, how reviewed
 project context differs from Hermes memory, and which read-only sources explain
@@ -9402,8 +9312,8 @@ NATIVE_REVIEW_CONTRACT_REFERENCE_PATH = "references/native-review-contract.md"
 def _code_review_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
     return (
         SkillReferenceTemplate("code-review", "references/review-dispatch.md", _review_dispatch_reference()),
-        SkillReferenceTemplate("code-review", "references/review-response.md", _review_response_reference()),
-        SkillReferenceTemplate("code-review", "references/smell-baseline.md", _review_smell_baseline_reference()),
+        SkillReferenceTemplate("code-review", "references/review-response.md", _REVIEW_RESPONSE_REFERENCE),
+        SkillReferenceTemplate("code-review", "references/smell-baseline.md", _REVIEW_SMELL_BASELINE_REFERENCE),
         SkillReferenceTemplate("code-review", NATIVE_REVIEW_CONTRACT_REFERENCE_PATH, _native_review_contract_reference()),
     )
 
@@ -9522,8 +9432,7 @@ def review_findings_output_schema_json() -> str:
     return json.dumps(REVIEW_FINDINGS_OUTPUT_SCHEMA, indent=2)
 
 
-def _review_smell_baseline_reference() -> str:
-    return """# Smell Baseline
+_REVIEW_SMELL_BASELINE_REFERENCE = """# Smell Baseline
 
 The named baseline for maintainability findings. A smell here is a judgement
 call to argue from evidence in the diff, never an automatic finding - and the
@@ -9734,8 +9643,7 @@ fix is not verification. Each step is observed only from its own fresh output.
 """
 
 
-def _review_response_reference() -> str:
-    return """# Receiving a Review
+_REVIEW_RESPONSE_REFERENCE = """# Receiving a Review
 
 Review feedback is a technical claim to evaluate, not a verdict to perform
 agreement with. Load this when findings arrive, before changing anything.
@@ -9940,13 +9848,12 @@ was right.
 def research_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "research",
-        ("references/briefing-format.md", _research_briefing_format_reference()),
-        ("references/evidence-records.md", _research_evidence_records_reference()),
+        ("references/briefing-format.md", _RESEARCH_BRIEFING_FORMAT_REFERENCE),
+        ("references/evidence-records.md", _RESEARCH_EVIDENCE_RECORDS_REFERENCE),
     )
 
 
-def _research_evidence_records_reference() -> str:
-    return """# Research Evidence Records
+_RESEARCH_EVIDENCE_RECORDS_REFERENCE = """# Research Evidence Records
 
 ## Audience and boundary
 
@@ -10132,8 +10039,7 @@ Illustrative metadata only, not observations of upstream sources:
 """
 
 
-def _research_briefing_format_reference() -> str:
-    return """# Briefing Document Format
+_RESEARCH_BRIEFING_FORMAT_REFERENCE = """# Briefing Document Format
 
 The rules below govern the briefing the research engine writes when the reader is a person. They do not govern the coding-agent handoff, which stays dense findings, exact symbols, and file paths with no narrative. Ask which one is wanted before retrieval starts, because the answer changes what the run records, not only how it is written up.
 
@@ -10249,11 +10155,7 @@ A briefing is prepared decision context. It is not execution, review, CI, merge-
 
 @_cached_reference_templates
 def ai_slop_cleaner_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("ai-slop-cleaner", ("references/cleanup-passes.md", _ai_slop_cleanup_passes_reference()))
-
-
-def _ai_slop_cleanup_passes_reference() -> str:
-    return """# Cleanup Passes
+    content = """# Cleanup Passes
 
 The pass contract for slop cleanup. One smell category per pass, verification
 between passes, never bundled - a diff that deletes dead code AND renames AND
@@ -10370,18 +10272,12 @@ The deletion test for needless abstraction adapts an idea from Matt Pocock's
 `codebase-design` skill at `mattpocock/skills@7739eaed7f8f3915437a8def198a6d0d7206dbc7`,
 MIT License, Copyright 2026 Matt Pocock.
 """
+    return _reference_templates("ai-slop-cleaner", ("references/cleanup-passes.md", content))
 
 
 @_cached_reference_templates
 def ai_slop_ui_review_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "ai-slop-cleaner",
-        ("references/ui-review-checklist.md", _ai_slop_ui_review_checklist_reference()),
-    )
-
-
-def _ai_slop_ui_review_checklist_reference() -> str:
-    return """# UI Review Checklist
+    content = """# UI Review Checklist
 
 Load this when the cleanup target is UI code. It lists the generic visual
 defaults that make a generated interface read as unreviewed. The reasoning
@@ -10424,19 +10320,22 @@ The six prompts and the review-mode split adapt concepts from the
 `ai-slop-cleaner` skill of `Yeachan-Heo/oh-my-claudecode@8262f9f` (MIT),
 reconstructed in OMH's own wording; the cleanup treatments are OMH's.
 """
+    return _reference_templates(
+        "ai-slop-cleaner",
+        ("references/ui-review-checklist.md", content),
+    )
 
 
 @_cached_reference_templates
 def frontend_refactor_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "frontend-refactor",
-        ("references/refactor-passes.md", _frontend_refactor_passes_reference()),
-        ("references/state-discipline.md", _frontend_state_discipline_reference()),
+        ("references/refactor-passes.md", _FRONTEND_REFACTOR_PASSES_REFERENCE),
+        ("references/state-discipline.md", _FRONTEND_STATE_DISCIPLINE_REFERENCE),
     )
 
 
-def _frontend_refactor_passes_reference() -> str:
-    return """# Refactor Passes
+_FRONTEND_REFACTOR_PASSES_REFERENCE = """# Refactor Passes
 
 The pass contract for behavior-preserving UI refactors. Preview is the default
 mode: analyze the whole target, emit the structured change plan, touch nothing.
@@ -10537,8 +10436,7 @@ report is never review, CI, or merge evidence.
 """
 
 
-def _frontend_state_discipline_reference() -> str:
-    return """# State Discipline
+_FRONTEND_STATE_DISCIPLINE_REFERENCE = """# State Discipline
 
 The state-management review ladder for UI code. Work the sections in order:
 an impossible-state fix or a derive-don't-store fix usually deletes the code a
@@ -10633,8 +10531,7 @@ merge evidence.
 """
 
 
-def _backend_consumer_impact_reference() -> str:
-    return """# Consumer Impact and Sunset
+_BACKEND_CONSUMER_IMPACT_REFERENCE = """# Consumer Impact and Sunset
 
 The contract's shape and the contract's evolution belong to the same owner.
 Split across two skills, the response envelope and the deprecation window drift
@@ -10715,8 +10612,7 @@ endpoint and not proof that anybody was told.
 """
 
 
-def _backend_contract_tests_reference() -> str:
-    return """# Backend Contract Tests
+_BACKEND_CONTRACT_TESTS_REFERENCE = """# Backend Contract Tests
 
 Load this when a backend handoff asks for tests. The contract tables say what the surface promises; this page ties each promise to the test that proves it, so the test plan in `backend_implementation_handoff/v1` is derived from the rows rather than improvised after the code exists.
 
@@ -10768,14 +10664,7 @@ One test per contract row, reading writes back through the interface, and stand-
 
 @_cached_reference_templates
 def legal_compliance_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "legal-compliance-review",
-        ("references/negotiation-preparation.md", _negotiation_preparation_reference()),
-    )
-
-
-def _negotiation_preparation_reference() -> str:
-    return """# Negotiation Preparation
+    content = """# Negotiation Preparation
 
 This is the output mode where the objective is a redline rather than an
 assessment: proposed language, fallbacks, and a concession order, prepared for
@@ -10850,18 +10739,15 @@ authority with an exact locator and status, exactly as in the issue matrix, and
 an unresolved hold blocks a final determination here as it does everywhere else
 in this workflow.
 """
+    return _reference_templates(
+        "legal-compliance-review",
+        ("references/negotiation-preparation.md", content),
+    )
 
 
 @_cached_reference_templates
 def security_safety_review_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "security-safety-review",
-        ("references/credential-rotation.md", _credential_rotation_reference()),
-    )
-
-
-def _credential_rotation_reference() -> str:
-    return """# Credential Rotation
+    content = """# Credential Rotation
 
 Finding the secret that needs rotating is the easy half. This is the order that
 keeps the service up while the credential changes, and the check that proves
@@ -10948,20 +10834,23 @@ sequence is not a rotation that happened, a planned verify step is not observed
 evidence, and a credential is reported rotated only from an observed failure
 with the old one.
 """
+    return _reference_templates(
+        "security-safety-review",
+        ("references/credential-rotation.md", content),
+    )
 
 
 @_cached_reference_templates
 def verification_gate_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "verification-gate",
-        ("references/generated-artifact-provenance.md", _generated_artifact_provenance_reference()),
-        ("references/adaptation-quality.md", _adaptation_quality_reference()),
-        ("references/test-authoring.md", _test_authoring_reference()),
+        ("references/generated-artifact-provenance.md", _GENERATED_ARTIFACT_PROVENANCE_REFERENCE),
+        ("references/adaptation-quality.md", _ADAPTATION_QUALITY_REFERENCE),
+        ("references/test-authoring.md", _TEST_AUTHORING_REFERENCE),
     )
 
 
-def _adaptation_quality_reference() -> str:
-    return """# Adaptation Quality Preservation
+_ADAPTATION_QUALITY_REFERENCE = """# Adaptation Quality Preservation
 
 Load this only when importing, porting, wrapping, or replacing an existing
 capability, meaning a skill, plugin, or tool whose output quality a user sees
@@ -11072,8 +10961,7 @@ validation, live-agent compliance, or that any future adaptation preserves quali
 """
 
 
-def _test_authoring_reference() -> str:
-    return """# Test Authoring
+_TEST_AUTHORING_REFERENCE = """# Test Authoring
 
 Load this before writing or changing a test in any lane, whether or not the run is tests-first. It is the shape a test must have before its result counts as evidence. A tests-first lane also follows `ulw-work`'s `references/tdd-red-green.md`, which adds the red-before-green order and the red-commit checkpoint on top of this page.
 
@@ -11145,8 +11033,7 @@ The seam named before the test, the coupled-to-internals shapes, fakes only at s
 """
 
 
-def _generated_artifact_provenance_reference() -> str:
-    return """# Generated-Artifact Provenance
+_GENERATED_ARTIFACT_PROVENANCE_REFERENCE = """# Generated-Artifact Provenance
 
 Editing a generated file is caught after the fact, if at all: the change looks
 correct, review passes, and the byte gate rejects it - or worse, nothing
@@ -11222,14 +11109,7 @@ observed evidence.
 
 @_cached_reference_templates
 def external_connector_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "external-connector-readiness",
-        ("references/memory-provider-trial.md", _memory_provider_trial_reference()),
-    )
-
-
-def _memory_provider_trial_reference() -> str:
-    return """# Trialling Memory Providers on Your Own Corpus
+    content = """# Trialling Memory Providers on Your Own Corpus
 
 A provider's declared posture says what it promises; a trial says what it did
 with your material. This is the `connector_trial_manifest/v1` pattern applied
@@ -11296,6 +11176,10 @@ installation, credential validation, a completed migration, a production
 cutover, or proof that the chosen provider behaves the same way on material the
 trial did not include.
 """
+    return _reference_templates(
+        "external-connector-readiness",
+        ("references/memory-provider-trial.md", content),
+    )
 
 
 @_cached_reference_templates
@@ -11582,7 +11466,7 @@ def app_work_intake_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "app-work-intake",
         ("references/spec-to-pr.md", _spec_to_pr_reference()),
-        ("references/inbox-to-work.md", _inbox_to_work_reference()),
+        ("references/inbox-to-work.md", _INBOX_TO_WORK_REFERENCE),
         ("references/alert-to-fix.md", _alert_to_fix_reference()),
     )
 
@@ -11682,8 +11566,7 @@ Report each step as prepared or observed, with the read-back that observed it.
 """
 
 
-def _inbox_to_work_reference() -> str:
-    return """# Inbox to Work
+_INBOX_TO_WORK_REFERENCE = """# Inbox to Work
 
 A mail message asks for work. It becomes a work thread or a Needs item, never
 a reply. Hermes' bundled `email-inbox-triage` skill owns inbox triage and reply
@@ -12223,14 +12106,13 @@ delivery from Hermes (`{NATIVE_CRON_TOOL}` list, `hermes cron runs`).
 def refactor_plan_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "refactor-plan",
-        ("references/refactor-phases.md", _refactor_phases_reference()),
-        ("references/dependency-upgrade.md", _dependency_upgrade_reference()),
-        ("references/interface-shaping.md", _interface_shaping_reference()),
+        ("references/refactor-phases.md", _REFACTOR_PHASES_REFERENCE),
+        ("references/dependency-upgrade.md", _DEPENDENCY_UPGRADE_REFERENCE),
+        ("references/interface-shaping.md", _INTERFACE_SHAPING_REFERENCE),
     )
 
 
-def _interface_shaping_reference() -> str:
-    return """# Interface Shaping
+_INTERFACE_SHAPING_REFERENCE = """# Interface Shaping
 
 For a chosen deepening candidate whose interface is not decided yet. This is
 the step between "deepen this module" and the phase plan: it produces the
@@ -12306,8 +12188,7 @@ place of a question loop.
 """
 
 
-def _dependency_upgrade_reference() -> str:
-    return """# Dependency and Framework Upgrades
+_DEPENDENCY_UPGRADE_REFERENCE = """# Dependency and Framework Upgrades
 
 A major upgrade is a boundary-changing refactor whose direction was decided by
 somebody else. The phase contract in `references/refactor-phases.md` carries
@@ -12425,8 +12306,7 @@ evidence.
 """
 
 
-def _refactor_phases_reference() -> str:
-    return """# Refactor Phases
+_REFACTOR_PHASES_REFERENCE = """# Refactor Phases
 
 The phase contract for a boundary-changing refactor whose direction is already
 decided. The plan is the deliverable; implementation starts only after the
@@ -12516,13 +12396,12 @@ make its phases' verification claims true in advance.
 def inference_serving_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "inference-serving",
-        ("references/serving-runbooks.md", _serving_runbooks_reference()),
-        ("references/serving-bench.md", _serving_bench_reference()),
+        ("references/serving-runbooks.md", _SERVING_RUNBOOKS_REFERENCE),
+        ("references/serving-bench.md", _SERVING_BENCH_REFERENCE),
     )
 
 
-def _serving_runbooks_reference() -> str:
-    return """# Serving Runbooks
+_SERVING_RUNBOOKS_REFERENCE = """# Serving Runbooks
 
 Engine choice, then deployment as an idempotent runbook. Every command here is
 prepared context: it counts only when its exit status and output are observed.
@@ -12618,8 +12497,7 @@ probe is not a benchmark, a capacity claim, review, CI, or merge evidence.
 """
 
 
-def _serving_bench_reference() -> str:
-    return """# Serving Benchmark Protocol
+_SERVING_BENCH_REFERENCE = """# Serving Benchmark Protocol
 
 The measurement contract for a serving endpoint. A number without its load
 shape, dataset, and metadata is an anecdote, not a benchmark.
@@ -12675,13 +12553,12 @@ capacity guarantee, review, CI, or merge evidence.
 def tech_debt_audit_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "tech-debt-audit",
-        ("references/debt-dimensions.md", _debt_dimensions_reference()),
-        ("references/architecture-deepening.md", _architecture_deepening_reference()),
+        ("references/debt-dimensions.md", _DEBT_DIMENSIONS_REFERENCE),
+        ("references/architecture-deepening.md", _ARCHITECTURE_DEEPENING_REFERENCE),
     )
 
 
-def _architecture_deepening_reference() -> str:
-    return """# Architecture Deepening
+_ARCHITECTURE_DEEPENING_REFERENCE = """# Architecture Deepening
 
 The audit's second reading. Instead of debt in general, it looks for places
 where a small interface could hide much more behaviour. Its output is still
@@ -12800,8 +12677,7 @@ candidates in its debt ledger and plans them behind one approval gate.
 """
 
 
-def _debt_dimensions_reference() -> str:
-    return """# Debt Dimensions and the Ledger Contract
+_DEBT_DIMENSIONS_REFERENCE = """# Debt Dimensions and the Ledger Contract
 
 The audit's full contract: what each dimension looks for, how findings are
 graded, and how a rerun reconciles. Detection commands here are prepared
@@ -12910,13 +12786,12 @@ evidence, and every fix it recommends is separate coding work.
 def strategy_brief_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "strategy-brief",
-        ("references/decision-records.md", _decision_records_reference()),
-        ("references/capacity-planning.md", _capacity_planning_reference()),
+        ("references/decision-records.md", _DECISION_RECORDS_REFERENCE),
+        ("references/capacity-planning.md", _CAPACITY_PLANNING_REFERENCE),
     )
 
 
-def _capacity_planning_reference() -> str:
-    return """# Worked Example: Capacity Planning
+_CAPACITY_PLANNING_REFERENCE = """# Worked Example: Capacity Planning
 
 Hire, outsource, or cut scope is an options-tradeoffs-decision question, and
 this skill's frame already fits it. What it needs is the quantification,
@@ -12988,8 +12863,7 @@ recommendation, not an approved hire, a signed contract, or a descoped roadmap.
 """
 
 
-def _decision_records_reference() -> str:
-    return """# Decision Records
+_DECISION_RECORDS_REFERENCE = """# Decision Records
 
 The full contract for durable decision records: when a decision earns one,
 what the file looks like, how its status moves, and what each stage's review
@@ -13076,14 +12950,7 @@ reviewed, or merged.
 
 @_cached_reference_templates
 def agent_evaluation_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "agent-evaluation",
-        ("references/self-evaluation-loops.md", _self_evaluation_loops_reference()),
-    )
-
-
-def _self_evaluation_loops_reference() -> str:
-    return """# Self-Evaluation Loops
+    content = """# Self-Evaluation Loops
 
 Comparing two executors is one question; an agent judging and improving its
 own output is another. This is the contract for the second: which loop shape
@@ -13204,15 +13071,15 @@ test evidence, review, CI, or merge evidence; a refined output is not a
 verified output; and an improved score is a statement about the rubric, not
 about the world.
 """
+    return _reference_templates(
+        "agent-evaluation",
+        ("references/self-evaluation-loops.md", content),
+    )
 
 
 @_cached_reference_templates
 def accessibility_audit_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("accessibility-audit", ("references/a11y-rules.md", _a11y_rules_reference()))
-
-
-def _a11y_rules_reference() -> str:
-    return """# Accessibility Rule IDs and the Fix Partition
+    content = """# Accessibility Rule IDs and the Fix Partition
 
 The finding vocabulary for an accessibility audit. Prose findings are not
 comparable across reruns and cannot be handed to an executor in parts; a rule
@@ -13339,18 +13206,12 @@ evidence the fix was applied. The audit verdict still requires observed
 keyboard and assistive-technology evidence after the change, and a scan that
 produced these findings is not a keyboard walk.
 """
+    return _reference_templates("accessibility-audit", ("references/a11y-rules.md", content))
 
 
 @_cached_reference_templates
 def agent_ops_review_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "agent-ops-review",
-        ("references/instrumentation-ladder.md", _instrumentation_ladder_reference()),
-    )
-
-
-def _instrumentation_ladder_reference() -> str:
-    return """# Instrumentation Ladder
+    content = """# Instrumentation Ladder
 
 The maturity scale, audit rubric, and anti-pattern checklist for agent
 observability. Vendor-neutral: tiers name what is recorded, never which
@@ -13419,15 +13280,15 @@ analysis of instrumentation as configured; it is not observed telemetry,
 billing truth, SLO evidence, incident closure, review, CI, or merge
 evidence.
 """
+    return _reference_templates(
+        "agent-ops-review",
+        ("references/instrumentation-ladder.md", content),
+    )
 
 
 @_cached_reference_templates
 def frontend_performance_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("frontend", ("references/web-vitals-budgets.md", _web_vitals_budgets_reference()))
-
-
-def _web_vitals_budgets_reference() -> str:
-    return """# Web Vitals Budgets
+    content = """# Web Vitals Budgets
 
 Thresholds, and the discipline that makes a number mean something. "Feels
 faster" is not a result; a metric with a budget, a device class, and an
@@ -13512,16 +13373,13 @@ Only an observed measurement run is evidence, a lab pass is never a claim
 about real users, and a metric that improved is not a claim that the page is
 fast for anyone in particular until the field percentile says so.
 """
+    return _reference_templates("frontend", ("references/web-vitals-budgets.md", content))
 
 
 
 @_cached_reference_templates
 def scroll_motion_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("frontend", ("references/scroll-motion-libraries.md", _scroll_motion_libraries_reference()))
-
-
-def _scroll_motion_libraries_reference() -> str:
-    return """# Scroll Motion Libraries
+    content = """# Scroll Motion Libraries
 
 Smooth scroll is a design decision that arrives with an accessibility bill
 attached. This reference is the record for taking a scroll library at all,
@@ -13657,6 +13515,7 @@ accessibility PASS, or a Core Web Vitals measurement. All of those stay
 `prepared_not_observed` until the selected coding owner supplies the observed
 project version, license review, teardown evidence, and rendered states.
 """
+    return _reference_templates("frontend", ("references/scroll-motion-libraries.md", content))
 
 
 @_cached_reference_templates
@@ -13664,15 +13523,14 @@ def frontend_design_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "frontend",
         ("references/component-registry-adoption.md", _component_registry_adoption_reference()),
-        ("references/chart-styling.md", _chart_styling_reference()),
-        ("references/forms-and-input.md", _forms_and_input_reference()),
+        ("references/chart-styling.md", _CHART_STYLING_REFERENCE),
+        ("references/forms-and-input.md", _FORMS_AND_INPUT_REFERENCE),
         ("references/mobile-density-gate.md", mobile_density_gate_reference()),
         ("references/editorial-layout.md", editorial_layout_reference()),
     )
 
 
-def _forms_and_input_reference() -> str:
-    return """# Forms and Input
+_FORMS_AND_INPUT_REFERENCE = """# Forms and Input
 
 Load this before writing a form, a text composer (chat box, comment field),
 or a dialog. The `accessibility-audit` skill's FORM rules check the same ground
@@ -14016,8 +13874,7 @@ rendered states - including reduced motion and keyboard-only traversal.
 """
 
 
-def _chart_styling_reference() -> str:
-    return """# Chart Styling
+_CHART_STYLING_REFERENCE = """# Chart Styling
 
 A chart should preserve the meaning of its marks across themes and exports.
 
@@ -14146,11 +14003,7 @@ the supported modes and applicable loading, no-data, and error states.
 
 @_cached_reference_templates
 def rendered_scene_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("frontend", ("references/rendered-scene-craft.md", _rendered_scene_craft_reference()))
-
-
-def _rendered_scene_craft_reference() -> str:
-    return """# Rendered Scene Craft
+    content = """# Rendered Scene Craft
 
 Judge the first frame and the promised experience separately. A WebGL
 landscape, an unlit diagram and a generative canvas can succeed with very
@@ -14224,15 +14077,12 @@ frame, a frame-rate measurement, or a visual-QA PASS. Those stay
 `prepared_not_observed` until the selected coding owner or wrapper supplies
 captures from the target revision.
 """
+    return _reference_templates("frontend", ("references/rendered-scene-craft.md", content))
 
 
 @_cached_reference_templates
 def playable_check_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("visual-qa", ("references/playable-check.md", _playable_check_reference()))
-
-
-def _playable_check_reference() -> str:
-    return """# Playable Check
+    content = """# Playable Check
 
 A game or interactive scene can have a clean layout, a fine still frame, and
 still not be playable: it boots to a blank canvas, ignores the key it
@@ -14279,22 +14129,22 @@ A probe plan is not a probe. The table is observed evidence only for rows
 whose capture paths exist from the target revision; the rest stay
 `prepared_not_observed`.
 """
+    return _reference_templates("visual-qa", ("references/playable-check.md", content))
 
 
 @_cached_reference_templates
 def apple_design_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "apple-design",
-        ("references/platform-foundations.md", _apple_platform_foundations_reference()),
-        ("references/materials-and-accessibility.md", _apple_materials_and_accessibility_reference()),
-        ("references/product-visual-production.md", _apple_product_visual_production_reference()),
-        ("references/web-production-libraries.md", _apple_web_production_libraries_reference()),
-        ("references/review-playbook.md", _apple_review_playbook_reference()),
+        ("references/platform-foundations.md", _APPLE_PLATFORM_FOUNDATIONS_REFERENCE),
+        ("references/materials-and-accessibility.md", _APPLE_MATERIALS_AND_ACCESSIBILITY_REFERENCE),
+        ("references/product-visual-production.md", _APPLE_PRODUCT_VISUAL_PRODUCTION_REFERENCE),
+        ("references/web-production-libraries.md", _APPLE_WEB_PRODUCTION_LIBRARIES_REFERENCE),
+        ("references/review-playbook.md", _APPLE_REVIEW_PLAYBOOK_REFERENCE),
     )
 
 
-def _apple_platform_foundations_reference() -> str:
-    return """# Apple Platform Foundations
+_APPLE_PLATFORM_FOUNDATIONS_REFERENCE = """# Apple Platform Foundations
 
 ## Source record
 
@@ -14351,8 +14201,7 @@ PASS, visual PASS, or Apple certification.
 """
 
 
-def _apple_materials_and_accessibility_reference() -> str:
-    return """# Materials and Accessibility
+_APPLE_MATERIALS_AND_ACCESSIBILITY_REFERENCE = """# Materials and Accessibility
 
 ## Source record
 
@@ -14399,8 +14248,7 @@ screens, assistive-tech behavior, and rendered states remain not_observed.
 """
 
 
-def _apple_product_visual_production_reference() -> str:
-    return """# Apple Product Visual Production
+_APPLE_PRODUCT_VISUAL_PRODUCTION_REFERENCE = """# Apple Product Visual Production
 
 ## Reference record
 
@@ -14494,8 +14342,7 @@ image generation, rendering, animation, visual QA, or implementation evidence.
 """
 
 
-def _apple_web_production_libraries_reference() -> str:
-    return """# Web Production Library Decisions
+_APPLE_WEB_PRODUCTION_LIBRARIES_REFERENCE = """# Web Production Library Decisions
 
 ## Source record
 
@@ -14573,8 +14420,7 @@ coding owner before making those claims.
 """
 
 
-def _apple_review_playbook_reference() -> str:
-    return """# Apple Design Review Playbook
+_APPLE_REVIEW_PLAYBOOK_REFERENCE = """# Apple Design Review Playbook
 
 ## Source record
 
@@ -14956,11 +14802,7 @@ read as references; the wording here is OMH's own.
 
 @_cached_reference_templates
 def award_judging_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("visual-qa", ("references/award-judging-model.md", _award_judging_model_reference()))
-
-
-def _award_judging_model_reference() -> str:
-    return """# Award Judging Model
+    content = """# Award Judging Model
 
 The instrument behind "make it award-winning". The rules are CSS Design Awards'
 published ones; the score and stack tables are measured from public entry pages
@@ -15082,6 +14924,7 @@ on the same date. No page text, markup, or asset is reproduced here. OMH is
 not affiliated with, endorsed by, or sponsored by CSS Design Awards, any award
 body, or any site named above.
 """
+    return _reference_templates("visual-qa", ("references/award-judging-model.md", content))
 
 
 def _taste_foundations_reference() -> str:
@@ -15888,14 +15731,7 @@ indices or timestamps are prepared claims, not observed evidence.
 
 @_cached_reference_templates
 def requirement_coverage_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "verification-gate",
-        ("references/requirement-coverage-map.md", _requirement_coverage_map_reference()),
-    )
-
-
-def _requirement_coverage_map_reference() -> str:
-    return """# Requirement Coverage Map
+    content = """# Requirement Coverage Map
 
 `verification-gate` names which commands count as evidence. This names what the
 evidence has to cover. Load it when a change answers to a written spec, plan, or
@@ -16015,15 +15851,15 @@ map is clean, say so with the metrics block attached; a zero-finding report with
 its counts shown is a result, and a zero-finding report without them is a
 missing measurement.
 """
+    return _reference_templates(
+        "verification-gate",
+        ("references/requirement-coverage-map.md", content),
+    )
 
 
 @_cached_reference_templates
 def deep_interview_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("deep-interview", ("references/ambiguity-taxonomy.md", _ambiguity_taxonomy_reference()))
-
-
-def _ambiguity_taxonomy_reference() -> str:
-    return """# Ambiguity Taxonomy
+    content = """# Ambiguity Taxonomy
 
 `deep-interview` asks one question at a time and stops on clarity. This says how
 to decide which questions are worth a round, and where the answers go so the
@@ -16132,15 +15968,12 @@ A caller that cannot answer (a subagent, a scheduled run) or a question that tim
 interview the same way: emit the clarified brief with each unresolved dimension recorded as an
 assumption marked `unconfirmed`, and stop.
 """
+    return _reference_templates("deep-interview", ("references/ambiguity-taxonomy.md", content))
 
 
 @_cached_reference_templates
 def file_ownership_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("ultrawork", ("references/file-ownership-manifest.md", _file_ownership_manifest_reference()))
-
-
-def _file_ownership_manifest_reference() -> str:
-    return """# File-Ownership Manifest
+    content = """# File-Ownership Manifest
 
 `references/dependency-topology.md` requires that no two concurrently runnable
 lanes share a write scope. This is the artifact that makes the requirement
@@ -16250,15 +16083,12 @@ numbers say what the split can and cannot buy. Do not report a wall-clock
 saving that was not measured - an estimate presented beside real observations
 reads as one of them.
 """
+    return _reference_templates("ultrawork", ("references/file-ownership-manifest.md", content))
 
 
 @_cached_reference_templates
 def review_lens_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("code-review", ("references/review-lenses.md", _review_lenses_reference()))
-
-
-def _review_lenses_reference() -> str:
-    return """# Review Lenses
+    content = """# Review Lenses
 
 `code-review` runs one bug-first pass. This splits the reading into five named
 lenses run as separate passes over the same diff. Load it when a change is large
@@ -16356,18 +16186,12 @@ does not prove one. Gaps do not automatically block; apply repository policy.
 Drop any finding that cannot be grounded in something read. A lens that returns
 nothing returns nothing, and reports it.
 """
+    return _reference_templates("code-review", ("references/review-lenses.md", content))
 
 
 @_cached_reference_templates
 def requirements_quality_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates(
-        "todo-checklist",
-        ("references/requirements-quality-checklist.md", _requirements_quality_checklist_reference()),
-    )
-
-
-def _requirements_quality_checklist_reference() -> str:
-    return """# Requirements-Quality Checklist
+    content = """# Requirements-Quality Checklist
 
 A plan checklist tracks work. This is a different artifact that happens to share
 the shape: a checklist whose items interrogate the **requirements**, not the
@@ -16458,15 +16282,15 @@ Unchecked items are the output. Report them grouped by quality: several
 entries mean the builder is being asked to design. A fully ticked checklist says
 the requirements are fit to build from. It says nothing at all about the build.
 """
+    return _reference_templates(
+        "todo-checklist",
+        ("references/requirements-quality-checklist.md", content),
+    )
 
 
 @_cached_reference_templates
 def prose_lexicon_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("ai-slop-cleaner", ("references/prose-lexicon.md", _prose_lexicon_reference()))
-
-
-def _prose_lexicon_reference() -> str:
-    return """# Prose Lexicon
+    content = """# Prose Lexicon
 
 `ai-slop-cleaner` is deletion-first and written for code. Prose in a repository
 needs the same pass and a different instrument: README text, docstrings, commit
@@ -16548,15 +16372,12 @@ in a tier, and do not remove a hedge that is accurate; "may" in a sentence about
 undefined behavior is doing work. Losing a true qualifier to a style rule turns
 a correct document into a confident wrong one.
 """
+    return _reference_templates("ai-slop-cleaner", ("references/prose-lexicon.md", content))
 
 
 @_cached_reference_templates
 def plan_constitution_reference_templates() -> list[SkillReferenceTemplate]:
-    return _reference_templates("plan", ("references/project-constitution.md", _project_constitution_reference()))
-
-
-def _project_constitution_reference() -> str:
-    return """# Project Constitution
+    content = """# Project Constitution
 
 A plan is checked against the request and against the codebase. This adds the
 third thing it must be checked against: the project's own non-negotiable rules,
@@ -16630,6 +16451,7 @@ Record the result as part of the plan, not as a separate note. The check is
 cheap, it is the only reason the document has force, and a plan that does not
 show it was performed has not been.
 """
+    return _reference_templates("plan", ("references/project-constitution.md", content))
 
 
 # Hermes-only references for skills whose Hermes body points at a bundled
@@ -16638,12 +16460,11 @@ show it was performed has not been.
 
 
 def plan_mode_reference_templates() -> list[SkillReferenceTemplate]:
-    return [SkillReferenceTemplate("plan", "references/hermes-plan-mode.md", _hermes_plan_mode_reference())]
+    return [SkillReferenceTemplate("plan", "references/hermes-plan-mode.md", _HERMES_PLAN_MODE_REFERENCE)]
 
 
-def _hermes_plan_mode_reference() -> str:
-    """Where Hermes' built-in `/plan` turn ends and the `plan` skill begins."""
-    return """# Hermes `/plan` and `plan`
+# Where Hermes' built-in `/plan` turn ends and the `plan` skill begins.
+_HERMES_PLAN_MODE_REFERENCE = """# Hermes `/plan` and `plan`
 
 Hermes ships a built-in planning command, `/plan`. This page says where its turn ends and this skill begins, so one request does not end up with two plans or two acceptance rules.
 
@@ -16670,12 +16491,11 @@ The file stays where `/plan` wrote it. A reviewed plan that `ulw-plan` records g
 
 
 def ask_reference_templates() -> list[SkillReferenceTemplate]:
-    return [SkillReferenceTemplate("ask", "references/cli-advisors.md", _cli_advisors_reference())]
+    return [SkillReferenceTemplate("ask", "references/cli-advisors.md", _CLI_ADVISORS_REFERENCE)]
 
 
-def _cli_advisors_reference() -> str:
-    """Which bundled Hermes skill runs each coding-CLI advisor, and what stays with `ask`."""
-    return """# CLI Advisors on Hermes
+# Which bundled Hermes skill runs each coding-CLI advisor, and what stays with `ask`.
+_CLI_ADVISORS_REFERENCE = """# CLI Advisors on Hermes
 
 `ask` consults an outside model. When the advisor the user named is a coding CLI installed on this machine, Hermes bundles a skill for running that CLI from the terminal:
 
@@ -16700,14 +16520,13 @@ What stays with `ask`:
 def decision_prototype_reference_templates() -> list[SkillReferenceTemplate]:
     return _reference_templates(
         "decision-prototype",
-        ("references/spike-composition.md", _spike_composition_reference()),
-        ("references/artifact-shapes.md", _decision_prototype_artifact_shapes_reference()),
+        ("references/spike-composition.md", _SPIKE_COMPOSITION_REFERENCE),
+        ("references/artifact-shapes.md", _DECISION_PROTOTYPE_ARTIFACT_SHAPES_REFERENCE),
     )
 
 
-def _decision_prototype_artifact_shapes_reference() -> str:
-    """What a good artifact looks like for a logic question, a layout question, and kept prototype code."""
-    return """# Artifact shapes
+# What a good artifact looks like for a logic question, a layout question, and kept prototype code.
+_DECISION_PROTOTYPE_ARTIFACT_SHAPES_REFERENCE = """# Artifact shapes
 
 Load this when the decision question is about logic or state, about an interaction or layout, or when the receipt may let later work reference the prototype code. The question picks the shape, and the wrong shape spends the budget on an artifact that cannot answer it. A question that fits neither shape keeps the artifact kinds `prototype_smallest_artifact_check` lists.
 
@@ -16745,9 +16564,8 @@ The three shapes adapt ideas from Matt Pocock's `prototype` skill (`SKILL.md`, `
 """
 
 
-def _spike_composition_reference() -> str:
-    """How a `decision-prototype` run keeps its records when Hermes' `spike` builds the experiment."""
-    return """# Composing with Hermes' `spike`
+# How a `decision-prototype` run keeps its records when Hermes' `spike` builds the experiment.
+_SPIKE_COMPOSITION_REFERENCE = """# Composing with Hermes' `spike`
 
 Hermes bundles `spike` (MIT, adapted from the GSD project), a method for throwaway feasibility experiments. It and `decision-prototype` can load for the same request. `spike` owns how an experiment is built; this skill owns what the result may settle and how it is recorded. When both are loaded, build the way `spike` says and keep every record below.
 
