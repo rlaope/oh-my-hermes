@@ -11,11 +11,12 @@
   flex: 1 1 180px;
 }
 .vl-row .svc-name span {
-  white-space: normal;
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 .vl .vl-warn {
   display: block;
+  white-space: pre-line;
   color: var(--warn-text);
   font-weight: 400;
 }
@@ -113,6 +114,7 @@
 }
 .vl-said {
   flex: 1 1 100%;
+  white-space: pre-line;
   margin: 0;
   color: var(--ok-text);
   font-size: 12px;
@@ -126,10 +128,14 @@
 }
 .vl .vl-kept {
   display: block;
+  white-space: pre-line;
   color: var(--ink);
 }
 .vl .st-grp > .svc-none {
   margin: 0;
+}
+.vl > .svc-none + .st-grp {
+  margin-top: 10px;
 }
 .vl-said:focus {
   outline: 0;

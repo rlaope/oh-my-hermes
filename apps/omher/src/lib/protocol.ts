@@ -588,6 +588,33 @@ export interface LoginUse {
   login?: string;
 }
 
+/** A model provider whose key Hermes keeps in the bot's own files (rule 126). Never the key, nor a part of it. */
+export interface KeyProvider {
+  id: string;
+  name: string;
+  /** A key is in the bot's `.env`. It may be wrong or used up: nobody tried it here. */
+  saved: boolean;
+  /** A key or sign-in for it is in Hermes' own sign-in store (`hermes auth add`). */
+  store: boolean;
+  /** Variables of the provider's further keys, which a save leaves and Hermes may use instead of the new key. Remove
+   *  clears them. */
+  others: string[];
+  /** The same for a variable that the bot's settings name. Remove leaves it. */
+  pointed: string[];
+  /** Whoever manages this computer set it, so it cannot be changed here. */
+  locked: boolean;
+  /** Other providers that use the same key. */
+  shared: string[];
+  /** Where Hermes sends the key. `default`: the provider's own address; `other`: `sites` are named in the bot's settings;
+   *  `unknown`: it cannot be told, and `sites` is what is known of it. */
+  address: "default" | "other" | "unknown";
+  sites: { origin: string; host: string; reads_as?: string }[];
+  /** Every further address a saved key can reach: other settings of the bot use the key too, or other providers do. */
+  also: KeyProvider["sites"];
+  /** The setting or variable that uses the key and whose address cannot be read, else "". No key is saved then. */
+  unclear: string;
+}
+
 /** One MCP app of a bot: a catalog entry, or a server only its config has (`apps.list`, BOUNDARY rule 41). `state` comes from the bot's
  *  `mcp_servers` and whether Hermes keeps a sign-in for it; `unknown` when the bot's config could not be read. */
 export type ConnectionSource = "messengers" | "apps" | "models" | "plugins" | "managers";
@@ -1462,6 +1489,13 @@ export interface OpMap {
   "managers.set": { params: { bot: string; name: string; enabled: boolean }; result: Record<string, never> };
   "managers.unlock": { params: { bot: string; name: string; password: string }; result: Record<string, never> };
   "managers.lock": { params: { bot: string; name: string }; result: Record<string, never> };
+  /** Rule 126: the model providers that take a key. It needs no running bot; the two changes do. */
+  "keys.models": { params: { bot: string }; result: { bot: string; rows: KeyProvider[] } };
+  /** `seen`: the row's `address` and the origins of its `sites`, as the page showed them. Hermes writes the key and then
+   *  asks the provider for its models with it; omher does not learn what the provider said. */
+  "keys.model_set": { params: { bot: string; provider: string; key: string; seen: string[] }; result: Record<string, never> };
+  /** Every key of the provider and its account sign-in. */
+  "keys.model_remove": { params: { bot: string; provider: string }; result: Record<string, never> };
   /** Keep one picked answer of an open ask before Submit (null: taken back). It never submits the ask. `rev` is the
    *  revision of the pick the page has; not `saved`: another page changed it since, and `answer` is that newer pick. */
   "clarify.save": {

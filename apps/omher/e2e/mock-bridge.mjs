@@ -1946,16 +1946,22 @@ const vaultOf = (bot) =>
       { id: "onepassword", name: "1Password", installed: true, enabled: true, unlocked: false, word: "made-up-master", count: 12 },
       { id: "bitwarden", name: "Bitwarden", installed: false, enabled: false, unlocked: false },
     ],
+    keys: [
+      { id: "deepseek", name: "DeepSeek", saved: true, locked: false, shared: [], address: "default", sites: [{ origin: "https://api.deepseek.com", host: "api.deepseek.com" }] },
+      { id: "alibaba", name: "Alibaba Cloud", saved: false, locked: false, shared: ["Alibaba Coding Plan"], address: "default", sites: [{ origin: "https://dashscope.example", host: "dashscope.example" }] },
+      { id: "zai", name: "Z.AI", saved: false, locked: false, shared: [], address: "unknown", sites: [{ origin: "https://api.z.ai", host: "api.z.ai" }] },
+    ],
   });
 const vault = (p, op) => {
   const v = vaultOf(needBotAny(p).name);
+  for (const r of v.keys) Object.assign(r, { store: false, others: [], pointed: [], also: [], unclear: "", ...r });
   if (v.off) throw new OpError("bot_offline", "the bot is off");
   if (v.fail?.[op]) throw new OpError(v.fail[op], "It failed.");
   return v;
 };
 /** `after: {op: code}`: the change is made, then its answer is this failure. */
 const vaultLater = () => {
-  for (const op of ["logins.add", "logins.update", "logins.remove", "managers.set", "managers.unlock", "managers.lock"]) {
+  for (const op of ["logins.add", "logins.update", "logins.remove", "managers.set", "managers.unlock", "managers.lock", "keys.model_set", "keys.model_remove"]) {
     const run = OPS[op];
     OPS[op] = async (p) => {
       const v = vaults[p.bot];
@@ -2704,6 +2710,23 @@ const OPS = {
     const m = vault(p, "managers.lock").managers.find((x) => x.id === p.name);
     m.unlocked = !!m.token;
     m.locks = (m.locks ?? 0) + 1;
+    return {};
+  },
+  "keys.models": (p) => ({ bot: p.bot, rows: structuredClone(vault(p, "keys.models").keys) }),
+  "keys.model_set": (p) => {
+    const r = vault(p, "keys.model_set").keys.find((x) => x.id === p.provider);
+    if (!r) throw new OpError("not_found", "Hermes has no such provider.");
+    if (r.locked) throw new OpError("locked", "It is set by whoever manages this computer.");
+    if (JSON.stringify(p.seen) !== JSON.stringify([r.address, ...[...r.sites, ...r.also].map((x) => x.origin)])) throw new OpError("changed", "The address of this provider changed.");
+    if (r.unclear) throw new OpError("unclear", "It cannot be told where this key would be sent.");
+    r.saved = true;
+    return {};
+  },
+  "keys.model_remove": (p) => {
+    const r = vault(p, "keys.model_remove").keys.find((x) => x.id === p.provider);
+    if (!r) throw new OpError("not_found", "Hermes has no such provider.");
+    if (!r.saved && !r.store) throw new OpError("nothing", "There was nothing to remove.");
+    Object.assign(r, { saved: false, store: false, others: [] });
     return {};
   },
   "connections.status": (p) => {
