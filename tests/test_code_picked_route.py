@@ -48,6 +48,9 @@ _BARE = {**_OWN, "providers": {**_OWN["providers"], "custom": {"models": {"gpt-6
 _TWINS = {"providers": {name: {"base_url": url, "api_key": key} for name, url, key in (
     ("paid", f"{_AT}:8002/v1", "shared-key-1"), ("twin", f"{_AT}:8005/v1", "shared-key-1"), ("home-twin", "https://api.openai.com/v1", "shared-key-1"),
     ("home", f"{_AT}:8006/v1", "home-key-1"))}}
+_HOST = {"providers": {"one": {"base_url": "https://a.vendor.example/v1", "api_key": "one-key-1"}, "two": {"base_url": "https://b.vendor.example/v1", "api_key": "two-key-1"},
+                       "bare": {"base_url": "https://c.vendor.example/v1"}, "bare-too": {"base_url": "https://d.vendor.example/v1"}, "unset": {"base_url": "https://e.vendor.example/v1", "key_env": "UNSET"}}}
+_ENV = {"VENDOR_API_KEY": "vendor-key-1", "OPENROUTER_API_KEY": "router-key-1"}
 ACCOUNTS = (
     ({}, _KEYS, "openai", ("openai", "openai-api"), ("anthropic", "openai-codex", "openrouter")),
     ({}, _KEYS, "openai-api", ("openai", "custom:openai"), ("anthropic", "openai-codex")),
@@ -70,7 +73,22 @@ ACCOUNTS = (
     (_BARE, {"CUSTOM_BASE_URL": f"{_AT}:8002/v1"}, "paid", ("custom", "openrouter"), ("lab",)),
     ({**_OWN, "model": {"provider": "anthropic", "base_url": f"{_AT}:8002/v1"}}, {}, "paid", ("anthropic",), ("openai-api",)),
     ({**_TWINS, "model": {"provider": "openai-api", "base_url": f"{_AT}:8005/v1"}}, {}, "paid", ("openai-api", "twin"), ("anthropic", "home")),
-    (_TWINS, {"CUSTOM_BASE_URL": f"{_AT}:8005/v1"}, "paid", ("openrouter", "twin"), ("openai-api", "home")),
+    # A key counts only where Hermes sends it: one of the host's name goes to nobody who has, or declared, a key of his own.
+    (_HOST, _ENV, "one", ("one",), ("two", "bare", "unset")), (_HOST, _ENV, "bare", ("bare-too",), ("one", "two", "unset")),
+    *(({**_HOST, "model": {"provider": "custom", "base_url": "https://f.vendor.example/v1", **key}}, _ENV, "bare", out, free)
+      for key, out, free in (({}, ("custom",), ("two",)), ({"api_key": "model-key-1"}, (), ("custom", "two")))),
+    ({**_HOST, "model": {"provider": "custom", "base_url": "https://b.vendor.example/v1"}}, _ENV, "bare", (), ("custom", "two")),
+    ({**_TWINS, "model": {"provider": "custom", "base_url": f"{_AT}:8007/v1", "api_key": "shared-key-1"}}, {}, "paid", ("custom",), ("home",)),
+    ({**_TWINS, "model": {"provider": "custom", "base_url": f"{_AT}:8007/v1", "api_key": "shared-key-1"}}, {"CUSTOM_BASE_URL": f"{_AT}:8009/v1"}, "paid", ("twin",), ("custom",)),
+    ({"providers": {**_TWINS["providers"], "beside": {"base_url": f"{_AT}:8005/v1", "api_key": "beside-key-1"}}}, {}, "paid", ("twin",), ("beside", "home")),  # one address, its own key
+    ({**_HOST, "model": {"provider": "alibaba", "base_url": "https://a.vendor.example/v1"}}, _KEYS, "alibaba-coding-plan", (), ("alibaba",)),  # the entry's key goes there
+    ({"providers": {"paid": {"base_url": f"{_AT}:8002/v1", "key_env": "ANTHROPIC_API_KEY"}}, "model": {"provider": "anthropic", "base_url": "https://mine.openai.azure.com/anthropic", "api_key": "model-key-1"}},
+     {"ANTHROPIC_API_KEY": "claude-key-1"}, "paid", (), ("anthropic",)),
+    # An entry's key goes to an OpenRouter mirror, not where CUSTOM_BASE_URL sends it; with its own key it stays at home.
+    ({**_TWINS, "model": {"provider": "openrouter", "base_url": f"{_AT}:8005/v1"}}, _ENV, "paid", ("openrouter", f"openrouter at {_AT}:8005/v1"), ("openai-api", "home")),
+    (_TWINS, {"CUSTOM_BASE_URL": f"{_AT}:8005/v1"}, "paid", ("twin",), ("openrouter", "openai-api", "home")),
+    (_TWINS, {**_ENV, "CUSTOM_BASE_URL": f"{_AT}:8002/v1"}, "paid", ("custom",), ("openrouter", "home")),
+    ({"providers": {"paid": {"base_url": f"{_AT}:8002/v1", "key_env": "OPENROUTER_API_KEY"}}}, {**_ENV, "CUSTOM_BASE_URL": f"{_AT}:8009/v1"}, "paid", ("openrouter",), ("openai-api",)),
     *(({**_TWINS, "model": {"provider": "anthropic", "base_url": "https://mine.openai.azure.com/anthropic", **key}}, environ, "paid", ("anthropic", "twin"), ("home",))
       for key, environ in (({"api_key": "shared-key-1"}, {}), ({"key_env": "MINE"}, {"MINE": "shared-key-1"}), ({}, {"AZURE_ANTHROPIC_KEY": "shared-key-1"}))),
     ({**_TWINS, "model": {"provider": "anthropic", "base_url": f"{_AT}:8007", "api_key": "shared-key-1"}}, {}, "paid", ("twin",), ("anthropic",)),  # not sent there
@@ -97,7 +115,7 @@ def _hermes(config: dict, environ: dict | None = None) -> dict:
     values = (environ or {}).get
     aliases = {"google": "gemini", "claude": "anthropic", "claude-code": "anthropic", "chatgpt": "openai-codex", "ollama": "custom", "vllm": "custom", "llamacpp": "custom"}
     rows = {name: NS(id=name, auth_type=kind, inference_base_url=url, api_key_env_vars=keys, base_url_env_var="") for name, kind, url, keys in (
-        ("openai-api", "api_key", "https://api.openai.com/v1", ("OPENAI_API_KEY",)), ("anthropic", "api_key", "https://api.anthropic.com", ()),
+        ("openai-api", "api_key", "https://api.openai.com/v1", ("OPENAI_API_KEY",)), ("anthropic", "api_key", "https://api.anthropic.com", ("ANTHROPIC_API_KEY",)),
         ("openai-codex", "oauth_external", "https://chatgpt.com/backend-api/codex", ()), ("gemini", "api_key", "https://gemini.example", ("GEMINI_API_KEY",)),
         ("alibaba", "api_key", "https://dash.example/v1", ("DASHSCOPE_API_KEY",)), ("alibaba-coding-plan", "api_key", "https://dash.example/plan", ("DASHSCOPE_API_KEY",)),
         ("minimax", "api_key", "https://api.minimax.io", ()), ("minimax-oauth", "oauth_minimax", "https://api.minimax.io", ()),
@@ -124,7 +142,8 @@ def _hermes(config: dict, environ: dict | None = None) -> dict:
 
     return {
         "agent": NS(), "agent.custom_entry_pool": NS(bare_custom_owner=lambda url, _: next(
-            ((entry["name"], entry) for _, entry in entries if plain(entry["base_url"]) == plain(url)), None)),
+            ((entry["name"], entry) for _, entry in entries if plain(entry["base_url"]) == plain(url)), None),
+            entry_declares_credential=lambda entry: bool(entry.get("api_key") or entry.get("key_env"))),
         "hermes_cli": NS(__name__="hermes_cli"), "hermes_cli.auth": NS(_plugin_aliases=lambda: aliases, _registry_lookup=rows.get, has_usable_secret=lambda key: len(key or "") > 3),
         "hermes_cli.config": NS(get_env_value_prefer_dotenv=values, get_compatible_custom_providers=lambda: [{**entry, "provider_key": entry["key"]} for _, entry in entries]),
         "hermes_cli.providers": NS(custom_provider_slug=slug), "hermes_cli.route_identity": NS(normalize_route_base_url=plain),
@@ -134,8 +153,10 @@ def _hermes(config: dict, environ: dict | None = None) -> dict:
             base_url_host_matches=lambda url, host: url.partition("://")[2].partition("/")[0].endswith(host),
             _azure_anthropic_env_key=lambda model: values(model.get("key_env", "")) or model.get("api_key") or values("AZURE_ANTHROPIC_KEY") or "",
             _config_base_url_for_provider=lambda model, provider: model.get("base_url", "") if model.get("provider") == provider else "",
-            _host_gated_env_key_candidates=lambda url, ollama: [values("OPENAI_API_KEY") if "//api.openai.com" in url.lower() else ""]),
-        "hermes_cli.runtime_provider_backends": NS(_openrouter_endpoint=lambda *_: (values("CUSTOM_BASE_URL") or "https://openrouter.ai/api/v1",),
+            OPENROUTER_BASE_URL="https://openrouter.ai/api/v1", _openrouter_should_use_pool=lambda _, model, *__: model.get("provider") != "openrouter",
+            _host_gated_env_key_candidates=lambda url, ollama: [values(name) if host in url.lower() else "" for host, name in (("//api.openai.com", "OPENAI_API_KEY"), (".vendor.example", "VENDOR_API_KEY"))]),
+        "hermes_cli.runtime_provider_backends": NS(_openrouter_endpoint=lambda _, model, __: (url, False, False, False) if (url := values("CUSTOM_BASE_URL")) else (
+            (model["base_url"], True, False, True) if model.get("provider") == "openrouter" else ("https://openrouter.ai/api/v1", False, True, True)),
                                                    _openrouter_env_key=lambda url: values("OPENROUTER_API_KEY")),
         "hermes_cli.runtime_provider_custom": NS(
             _select_named_custom_provider=select, _LLAMACPP_ALIASES=("llamacpp",),
