@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import MappingProxyType as _MappingProxyType
 from typing import Mapping
 
 from ..plugin_bundle.omh.run_records import (
@@ -370,13 +371,16 @@ def _progress_error_summary(exc: Exception) -> str:
     return "executor progress recording failed"
 
 
+_RESULT_EVENTS = _MappingProxyType({
+    "completed": "executor_completed",
+    "blocked": "executor_blocked",
+    "failed": "executor_failed",
+    "cancelled": "executor_cancelled",
+})
+
+
 def _progress_event_for_result(result: str) -> str:
-    return {
-        "completed": "executor_completed",
-        "blocked": "executor_blocked",
-        "failed": "executor_failed",
-        "cancelled": "executor_cancelled",
-    }.get(result, "progress_observed")
+    return _RESULT_EVENTS.get(result, "progress_observed")
 
 
 def _existing_run_dir(paths: OmhPaths, run_id: str) -> Path:

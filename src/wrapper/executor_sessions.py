@@ -44,6 +44,7 @@ from ..runtime.artifacts import (
 from ..runtime.records import build_event_record
 from .lifecycle import (
     CodingLifecycleError,
+    _progress_event_for_result,
     record_codex_dispatch,
     record_codex_result,
     report_codex_delegation_lifecycle,
@@ -1238,15 +1239,6 @@ def _nested_string(record: dict[str, Any], *keys: str) -> str:
             return ""
         value = value.get(key)
     return str(value or "")
-
-
-def _progress_event_for_result(result: str) -> str:
-    return {
-        "completed": "executor_completed",
-        "blocked": "executor_blocked",
-        "failed": "executor_failed",
-        "cancelled": "executor_cancelled",
-    }.get(result, "progress_observed")
 
 
 def _linked_status_result(paths: OmhPaths, session: dict[str, Any]) -> tuple[dict[str, Any], str | None]:

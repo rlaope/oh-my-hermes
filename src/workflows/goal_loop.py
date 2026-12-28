@@ -24,6 +24,7 @@ from ..coding.executors import canonical_executor_profile
 from ..local_store import ensure_dir, read_runtime_record, utc_now
 from ..system.record_revision import DuplicateMutationReplay, guarded_record_update, revision_field_errors
 from ..loopability import LOOPABILITY_ASSESSMENT_SCHEMA, assess_loopability, validate_loopability_assessment
+from .loopability import _safe_summary
 from ..paths import OmhPaths
 from ..system.security_posture import resolve_security_posture, strict_override
 from .goal_ledger import STORAGE_ID_RE, _mutation_digest, _new_item_id, _stamp, _storage_id
@@ -2721,13 +2722,6 @@ def _loop_dir(paths: OmhPaths, loop_id: str) -> Path:
 def _slugify(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
     return (slug or "loop")[:48].strip("-") or "loop"
-
-
-def _safe_summary(value: str, *, limit: int = 240) -> str:
-    summary = re.sub(r"\s+", " ", str(value)).strip()
-    if len(summary) <= limit:
-        return summary
-    return summary[: limit - 1].rstrip() + "..."
 
 
 def _safe_list(values: Iterable[str], *, limit: int = 240) -> list[str]:

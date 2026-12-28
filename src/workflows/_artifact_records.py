@@ -74,3 +74,14 @@ def preview(value: str, *, limit: int) -> str:
     if len(clean) <= limit:
         return clean
     return clean[: max(0, limit - 3)].rstrip() + "..."
+
+
+def _clone_jsonish(value: Any) -> Any:
+    value_type = type(value)
+    if value_type is dict:
+        return {key: _clone_jsonish(item) for key, item in value.items()}
+    if value_type is list:
+        return [_clone_jsonish(item) for item in value]
+    if value_type is tuple:
+        return tuple(_clone_jsonish(item) for item in value)
+    return value

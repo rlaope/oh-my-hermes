@@ -15,6 +15,7 @@ from ..workflows.loop_command import explicit_loop_invocation_signal
 from ..ingress import CHAT_SOURCES, MESSAGING_CHAT_SOURCES, extract_message_text
 from ..system.tracker_content import normalize_tracker_content
 from ..loopability import assess_loopability
+from . import _int_value
 from .catalog_questions import (
     is_catalog_without_shell_question,
     is_file_or_text_lookup_question,
@@ -31,6 +32,7 @@ from .capability_off import (
 )
 from ..plugin_bundle.omh.capability_off import CAPABILITY_OFF_REASON_CODE
 from .candidate_handoff import SHORTLIST_LEXICAL, WEAK_DISPATCH_EVIDENCE, build_candidate_handoff, shortlist_clarification
+from ..workflows._artifact_records import _clone_jsonish
 from .dispatch_evidence import EVIDENCE_WEAK, GUARD_TRUSTED, dispatch_evidence
 from .decision_contract import build_route_decision_contract
 from .route_question import (
@@ -2917,17 +2919,6 @@ def _public_chat_route_payload_cached(
         _enriched_route(message, source, limit, min_confidence, skill_policy=None),
         include_message=include_message,
     )
-
-
-def _clone_jsonish(value: Any) -> Any:
-    value_type = type(value)
-    if value_type is dict:
-        return {key: _clone_jsonish(item) for key, item in value.items()}
-    if value_type is list:
-        return [_clone_jsonish(item) for item in value]
-    if value_type is tuple:
-        return tuple(_clone_jsonish(item) for item in value)
-    return value
 
 
 def _copy_public_route_payload(payload: dict[str, object]) -> dict[str, object]:
@@ -8491,21 +8482,6 @@ def _not_evidence_from_boundary(boundary: str) -> list[str]:
     if "no execution" in text:
         return ["execution"]
     return ["completion claim without observed evidence"]
-
-
-def _int_value(value: object, default: int = 0) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError:
-            return default
-    return default
 
 
 def _resolved_reasoning_demand(item: dict[str, object]) -> str:
