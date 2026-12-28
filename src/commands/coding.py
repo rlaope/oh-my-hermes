@@ -3295,49 +3295,18 @@ def cmd_coding_fanout_dispatch(
         )
     except ValueError as exc:
         raise OmhError(str(exc)) from exc
-    if preflight["invalid_selected"]:
-        summary = dispatch_fanout(
-            paths,
-            contract,
-            executor_entries=registry.entries,
-            goal_text=goal_text,
-            repo_root=repo_root,
-            base_sha="",
-            concurrency=concurrency["applied"],
-            adaptive_concurrency=bool(args.adaptive_concurrency),
-            per_owner_lanes=parallelism["per_owner"],
-            concurrency_policy=concurrency,
-            max_depth=parallelism["max_depth"],
-            spawn_ceiling=parallelism["run_spawn_ceiling"],
-            max_retries=parallelism["max_retries"],
-            timeout=args.timeout,
-            only_units=args.unit,
-            dry_run=bool(args.dry_run),
-            run_verification=bool(args.run_verification),
-            allow_unconfined=bool(args.allow_unconfined),
-            integrated_worktree=integrated_worktree,
-            integrated_revision=args.integration_revision or None,
-            resume_journal=resume_journal,
-            goal_attempt_id=args.goal_attempt_id,
-            goal_attempt_progressed=bool(args.goal_attempt_progressed),
-            review_dispatch_budget=args.review_dispatch_budget,
-            diagnostic_engine=selected_diagnostic_engine,
-            final_review_engine=selected_final_review_engine,
-            emit_health_events=bool(args.health_events),
-            environment_policy=environment_policy,
-            **recovery_kwargs,
+    base_sha = ""  # a refused selection looks up no commit
+    if not preflight["invalid_selected"]:
+        resolved = _subprocess.run(
+            ["git", "rev-parse", args.base_ref],
+            cwd=str(repo_root),
+            text=True,
+            capture_output=True,
+            timeout=30,
         )
-        _print_json(summary)
-        return _fanout_dispatch_exit_code(summary)
-    resolved = _subprocess.run(
-        ["git", "rev-parse", args.base_ref],
-        cwd=str(repo_root),
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    if resolved.returncode != 0:
-        raise OmhError(f"could not resolve --base-ref {args.base_ref!r} in {repo_root}: {resolved.stderr.strip()}")
+        if resolved.returncode != 0:
+            raise OmhError(f"could not resolve --base-ref {args.base_ref!r} in {repo_root}: {resolved.stderr.strip()}")
+        base_sha = resolved.stdout.strip()
     try:
         summary = dispatch_fanout(
             paths,
@@ -3345,7 +3314,7 @@ def cmd_coding_fanout_dispatch(
             executor_entries=registry.entries,
             goal_text=goal_text,
             repo_root=repo_root,
-            base_sha=resolved.stdout.strip(),
+            base_sha=base_sha,
             # The ref is carried alongside the SHA it resolved to so each
             # worktree add can re-check that the base has not moved between
             # this single resolve and the unit's own creation.

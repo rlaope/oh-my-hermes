@@ -2676,6 +2676,16 @@ def _own_name(record: Mapping[str, Any], node: Mapping[str, Any], attempt: dict[
         attempt["report"] = attempt["n"]
 
 
+def publish_report(record: Mapping[str, Any], node: Mapping[str, Any], omh_home: Path) -> None:
+    """An accepted retry's report also under ``<node>.md``, the one name an OMH before `report_name` reads."""
+    if node["attempts"][-1]["outcome"] == "accepted" and not is_verification(node):
+        own, path = (Path(node_handoff(record, omh_home, node["id"], attempt)) for attempt in (None, {"n": 1}))
+        with suppress(OSError):
+            if own != path and own.is_file():
+                path.unlink(missing_ok=True)
+                os.link(own, path)
+
+
 def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool = False, token: bool = False,
              omh_home: Path | None = None, record: dict[str, Any] | None = None,
              read_workspace: dag_workspace.Reader | None = None) -> dict[str, Any]:

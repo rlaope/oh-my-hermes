@@ -179,6 +179,7 @@ from .fanout_journal import (
     never_started,
     plan_fanout_resume,
     resume_counts,
+    stored_base,
     stored_rows,
     write_fanout_run_journal,
 )
@@ -2680,6 +2681,8 @@ def dispatch_fanout(
     if remote_pr_refusal is not None:
         return remote_pr_refusal
     selected_capability_invalid = bool(invalid_units)
+    if selected_capability_invalid:  # nothing is built, so the stored verdicts stay, on the commit they were stored for
+        base_sha = stored_base(paths, contract) or base_sha
     capability_valid_units = [
         unit
         for unit_id, unit in units.items()
@@ -6530,6 +6533,11 @@ def _dispatch_unit(
                 on_failure=verification_failed, known_secrets=known_secrets,
                 on_check_failure=check_failed if repair_enabled else None,
             )
+            if not verification:  # no test reaches the change: said, or the attempt would wait for its checks (`_already_completed`)
+                append_journal_observation(paths, {
+                    "target_type": "run", "target_id": run_ref, "run_id": run_ref, "event": "unit_verification_observed",
+                    "status": "not_observed", "summary": f"no check to run for unit {unit_id}", "worker_ref": unit_id,
+                    "worktree_ref": str(worktree), "runtime_profile": owner})
             if task_linked is not None:
                 verification["task_linked_postcondition"] = task_linked
         if observed_check_failures:

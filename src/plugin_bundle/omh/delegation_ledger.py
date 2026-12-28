@@ -601,16 +601,12 @@ def parse_ledger(raw: object) -> dict[str, Any] | None:
         record[key] = [item for item in map(validate, items if isinstance(items, list) else [])
                        if item is not None][-limit:]
     for child in record["children"]:
-        # An older OMH kept what the call before said of a child that was continued: that tells nothing of its present run.
-        # Of a call too old to be listed nobody knows which run it was, so only what speaks against the child stays (`unsure`).
+        # An older OMH kept what the call before said of a child that was continued, and nothing tells which run a call was of:
+        # only what speaks against the child stays (`unsure`).
         if "resumed_at" in child and "place" not in child:
-            since = [call["observed_at"] >= child["resumed_at"] for call in record["calls"] if call["call_id"] == child.get("call_id")
-                     and child.get("delegation_id", "") in ("", *call["delegation_ids"])]
-            if not since:
-                child["unsure"] = True
-            if not any(since) and (since or not cut_short({"exit": child.get("exit")})):
-                for key in ("delegation_id", "task_index", "exit") if since else ("exit",):
-                    child.pop(key, None)
+            child["unsure"] = True
+            if not cut_short({"exit": child.get("exit")}):
+                child.pop("exit", None)
     stops = raw.get("unjoined_stops")
     unjoined: list[dict[str, Any]] = []
     for item in (stops if isinstance(stops, list) else []):

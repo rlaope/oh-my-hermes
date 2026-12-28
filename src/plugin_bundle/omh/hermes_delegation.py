@@ -3643,10 +3643,12 @@ def _ledger_children(omh_home: str | Path | None, state_db: Path, parents: set[s
     OMH home, or an unreadable ledger, reports none.
     """
     home = Path(omh_home).expanduser() if omh_home is not None else None
-    ledgers = [_delegation_ledger.read_ledger(home, parent) or {} for parent in parents] if home else []
-    listed = [child for ledger in ledgers for child in ledger.get("children", [])]
-    children = {child["child_session_id"]: child for child in _delegation_ledger.current_children(state_db, listed)}
-    stops = [stop for ledger in ledgers for stop in ledger.get("unjoined_stops", [])]
+    ledgers = [ledger for parent in parents if (ledger := _delegation_ledger.read_ledger(home, parent))] if home else []
+    # A batch is "completed" as soon as one of its children is: that word is a child's own only where the call had no other.
+    alone = {unit for ledger in ledgers for call in ledger["calls"] if call["task_count"] == 1 for unit in call["delegation_ids"]}
+    children = {child["child_session_id"]: child if child.get("delegation_id") in (None, *alone) else {**child, "unsure": True}
+                for child in _delegation_ledger.current_children(state_db, [child for ledger in ledgers for child in ledger["children"]])}
+    stops = [stop for ledger in ledgers for stop in ledger["unjoined_stops"]]
     return lambda session: _delegation_ledger.with_unjoined_stop(
         children.get(session, {"child_session_id": session}), stops
     )
@@ -3778,10 +3780,8 @@ def read_hermes_native_subagents(
             delegation_state = stop["status"]
         elif ledger_entry.get("exit"):  # the call that waited for it returned
             delegation_state = "completed"
-        elif "unsure" not in ledger_entry or delegated in _delegation_ledger.CHILD_FAILURE_STOPS:
-            delegation_state = delegated
-        else:  # nobody knows whether that delegation is its present run
-            delegation_state = ""
+        else:  # of an `unsure` child only a failure tells: Hermes says that of a batch when no child of it succeeded
+            delegation_state = delegated if "unsure" not in ledger_entry or delegated in _delegation_ledger.CHILD_FAILURE_STOPS else ""
         last_activity = max(
             child["started_at"],
             usage.get("last_seen") or 0.0,
@@ -3794,7 +3794,7 @@ def read_hermes_native_subagents(
         failure_hint = _delegation_ledger.cut_short(ledger_entry)
         if failure_hint or delegation_state in _delegation_ledger.CHILD_FAILURE_STOPS:
             row_state = "failed"
-        elif ended_at is not None or delegation_state in ("completed", "cancelled"):
+        elif child.get("ended_at") or delegation_state in ("completed", "cancelled") or _delegation_ledger.has_own_stop(ledger_entry):
             # Hermes ends a child with `agent_close` whether it succeeded or
             # not, so the end reason says nothing about failure; the no-usage
             # rule below still does.

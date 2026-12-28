@@ -3584,6 +3584,25 @@ class ExportTests(unittest.TestCase):
             accepted = call(action="settle", run="feat", node="api", outcome="accepted")
         self.assertEqual(accepted["status"], "ok", accepted)
 
+    def test_an_accepted_retry_is_found_under_the_name_an_older_omh_reads(self) -> None:
+        """Mutations: publish in one of the two ways to settle only; publish a verify step, whose old report must not count."""
+        for batch, outcome in itertools.product((False, True), ("accepted", "failed")):
+            with self.subTest(batch=batch, outcome=outcome), homes() as home:
+                slots_table(home)
+                call(action="define", run="feat", nodes=[node("api", scope=("src/api.py",)), node("check", role="verify", depends_on=("api",))])
+                for name, end in (("api", outcome), ("check", "accepted")):
+                    first = handoff(home, "feat", name)
+                    call(action="settle", run="feat", node=name, outcome="escalated", reason="which store?")
+                    own = handoff(home, "feat", name)
+                    own.write_text("the retry", encoding="utf-8")
+                    self.assertEqual((first.name, own.name, first.exists()), (f"{name}.md", f"{name}.2.md", False))
+                    item = {"node": name, "outcome": end}
+                    settled = call(action="settle", run="feat", **({"settles": [item]} if batch else item))
+                    self.assertEqual(settled["status"], "ok", settled)
+                    self.assertEqual(first.exists(), (name, end) == ("api", "accepted"))
+                    if end == "failed":
+                        break
+
     def test_an_exported_node_is_never_handed_to_delegate_task(self) -> None:
         with homes() as home:
             choose(home, "codex")

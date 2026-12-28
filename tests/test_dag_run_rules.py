@@ -1154,13 +1154,16 @@ class ContinuedHelperTests(unittest.TestCase):
     def test_a_call_the_release_before_bound_since_the_continuation_still_tells_how_it_ended(self) -> None:
         """Up to 7.0.0 a helper whose first call could not be paired got its first call when it was continued. Mutations: drop that one too; or a binding whose call is no longer listed."""
         moment = time.time()
-        for ended, listed, reason in (("max_iterations", True, "child_budget_exhausted"), ("completed", True, None),
-                                      ("max_iterations", False, "child_budget_exhausted"), ("completed", False, None)):
-            with self.subTest(ended=ended, listed=listed), homes() as home, patch_modules(hermes_process(1000)):
+        for ended, listed, reason, back in (("max_iterations", True, "child_budget_exhausted", 0), ("completed", True, None, 0),
+                                            ("max_iterations", True, "child_budget_exhausted", 60), ("completed", True, None, 60),
+                                            ("max_iterations", False, "child_budget_exhausted", 0), ("completed", False, None, 0)):
+            with self.subTest(ended=ended, listed=listed, back=back), homes() as home, patch_modules(hermes_process(1000)):
                 parent = self._continued(home, "background", moment)
                 path = ledger_path(home.omh, PARENT)
                 record = json.loads(path.read_text(encoding="utf-8"))
                 record["calls"] = record["calls"][1:] if listed else []  # newer calls take its place
+                for bound in record["calls"]:  # the clock went back between the continuation and its call
+                    bound["observed_at"] -= back
                 record["children"][0].pop("place")
                 record["children"][0]["stop"] = {"status": "completed", "observed_at": moment + 130, "duration_ms": 30_000}
                 path.write_text(json.dumps(record), encoding="utf-8")

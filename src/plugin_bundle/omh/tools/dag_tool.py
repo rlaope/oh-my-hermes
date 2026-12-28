@@ -527,6 +527,7 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                 )
                 record["updated_at"] = now
                 dag_run.write_run(path, record)
+                dag_run.publish_report(record, next(item for item in record["nodes"] if item["id"] == node), omh_home)
                 derived = derive_for_dispatch(record, children, now, omh_home)
                 say = ("The child hit a provider error: its node is offered once more on the route's fallback."
                        if happened == "retry" else "")
@@ -1609,6 +1610,9 @@ def _batch_settle(args: Mapping[str, object], record: dict[str, Any], path: Path
         verify_observed_criteria=check_observed)
     record["updated_at"] = now
     dag_run.write_run(path, record)
+    for node in record["nodes"]:
+        if any(node["id"] == item["node"] for item in settled):
+            dag_run.publish_report(record, node, omh_home)
     derived = derive_for_dispatch(record, children, now, omh_home)
     try:
         return _ready("settle", record, path, derived, children, omh_home, hermes_home, now, shown, task=task,
