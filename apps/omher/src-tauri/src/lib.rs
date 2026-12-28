@@ -34,6 +34,7 @@ mod peers;
 mod ports;
 mod power;
 mod preview;
+mod process_output;
 mod process_tree;
 mod program_resume;
 #[cfg(all(test, unix))]
@@ -463,6 +464,17 @@ async fn custom_agent_remove(id: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+fn terminal_output(on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> impl Fn(Output) {
+    move |ev| match ev {
+        Output::Data(b) => {
+            let _ = on_data.send(InvokeResponseBody::Raw(b));
+        }
+        Output::Exit(code) => {
+            let _ = on_exit.send(code);
+        }
+    }
+}
+
 /// Start allow-listed agent `agent` in folder `cwd` in a new pseudo-terminal (its own terminal UI). Only an
 /// agent id crosses from the UI: no program path, command line or argument; `session_id` is a new Claude Code
 /// conversation id the page made, `resume` a Claude Code or Codex conversation id to continue, each checked to be a
@@ -496,14 +508,7 @@ async fn session_start(
         // again after a restart, the one it ran with): its home variable, or nothing ("This computer").
         // chat_start passes the same.
         let account_env = user_home().map(|h| accounts::session_env_for(&h, &agent, account.as_deref())).unwrap_or_default();
-        sessions.start_agent(&agent, std::path::Path::new(&cwd), session_id.as_deref(), resume.as_deref(), link.as_deref(), &account_env, hooks == Some(true), cols, rows, move |ev| match ev {
-            Output::Data(b) => {
-                let _ = on_data.send(InvokeResponseBody::Raw(b));
-            }
-            Output::Exit(code) => {
-                let _ = on_exit.send(code);
-            }
-        })
+        sessions.start_agent(&agent, std::path::Path::new(&cwd), session_id.as_deref(), resume.as_deref(), link.as_deref(), &account_env, hooks == Some(true), cols, rows, terminal_output(on_data, on_exit))
         .inspect(|id| watch_foreground(&sessions, &app, *id))
     })
     .await
@@ -540,14 +545,7 @@ async fn shell_start(
             (Some(take), Some(key)) if program_resume::supported() => Some(sessions::ShellResume { key: key.to_string(), store: resume_store(&home), take }),
             _ => None,
         };
-        let started = sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, integrate == Some(true), &home, cols, rows, move |ev| match ev {
-            Output::Data(b) => {
-                let _ = on_data.send(InvokeResponseBody::Raw(b));
-            }
-            Output::Exit(code) => {
-                let _ = on_exit.send(code);
-            }
-        })?;
+        let started = sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, integrate == Some(true), &home, cols, rows, terminal_output(on_data, on_exit))?;
         let id = started.id;
         watch_foreground(&sessions, &app, id);
         Ok(ShellStarted { id, cwd: started.cwd.to_string_lossy().into_owned(), missing: started.missing, resume_line: started.resume_line, resume_program: started.resume_label })
@@ -586,14 +584,7 @@ async fn rterm_start(
             None => rterm::prepare_with(&ssh, &home, remote_active, &on, &link, agent.as_deref(), cwd.as_deref(), rterm::LOOK_WAIT)?,
         };
         let argv: Vec<std::ffi::OsString> = std::iter::once(ssh).chain(args.into_iter().map(Into::into)).collect();
-        sessions.spawn(argv, &home, None, &[], cols, rows, move |ev| match ev {
-            Output::Data(b) => {
-                let _ = on_data.send(InvokeResponseBody::Raw(b));
-            }
-            Output::Exit(code) => {
-                let _ = on_exit.send(code);
-            }
-        })
+        sessions.spawn(argv, &home, None, &[], cols, rows, terminal_output(on_data, on_exit))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -780,14 +771,7 @@ async fn kept_attach(app: AppHandle, shell: State<'_, Shell>, link: String, remo
         let sessions = shell.sessions.clone();
         tauri::async_runtime::spawn_blocking(move || {
             sessions
-                .adopt(taken, store, move |ev| match ev {
-                    Output::Data(b) => {
-                        let _ = on_data.send(InvokeResponseBody::Raw(b));
-                    }
-                    Output::Exit(code) => {
-                        let _ = on_exit.send(code);
-                    }
-                })
+                .adopt(taken, store, terminal_output(on_data, on_exit))
                 .inspect(|id| {
                     if remote != Some(true) {
                         watch_foreground(&sessions, &app, *id)
@@ -1040,14 +1024,7 @@ async fn gh_login_start(
         let home = user_home()?;
         let args = gh_me::login_argv(host.as_deref())?;
         let gh = tasks::find("gh").ok_or("gh is not installed")?;
-        let id = sessions.start_gh_login(&gh, args, &home, cols, rows, move |ev| match ev {
-            Output::Data(b) => {
-                let _ = on_data.send(InvokeResponseBody::Raw(b));
-            }
-            Output::Exit(code) => {
-                let _ = on_exit.send(code);
-            }
-        })?;
+        let id = sessions.start_gh_login(&gh, args, &home, cols, rows, terminal_output(on_data, on_exit))?;
         Ok(ShellStarted { id, cwd: home.to_string_lossy().into_owned(), missing: None, resume_line: None, resume_program: None })
     })
     .await
