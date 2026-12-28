@@ -4,6 +4,7 @@ import json
 import unittest
 
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
+from _routing_assertions import assert_effort_change
 import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
@@ -47,6 +48,20 @@ _ASTRA_VARIANTS = {
     "gpt-6-astra-pro-flex": ("pro", "flex", "declared_inheritance"),
 }
 _MONITORING_WORDS = ("monitor", "watching you", "chain of thought", "chain-of-thought", "reasoning trace")
+
+
+def _assert_exact_gpt_contract(case: unittest.TestCase, form: str, expected_id: str, base) -> None:
+    case.assertEqual(model_family(form), "gpt")
+    case.assertEqual(contract_model_id(form), expected_id)
+    case.assertIs(model_contract(form), base)
+    projection = model_contract_projection(form)
+    assert projection is not None
+    case.assertEqual(projection["provenance"], "exact")
+
+
+def _assert_effort_floor(case: unittest.TestCase, route: dict, effort: str) -> None:
+    case.assertEqual(route["selected_reasoning_effort"], effort)
+    case.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
 
 
 class AstraRecognitionTests(unittest.TestCase):
@@ -109,8 +124,7 @@ class Gpt63AstraTests(unittest.TestCase):
                     route = resolve_model_route("hermes", requested_model=model, requested_effort=effort)
                     self.assertEqual(route["model_family"], "gpt")
                     self.assertEqual(route["selected_model"], model)
-                    self.assertEqual(route["selected_reasoning_effort"], selected)
-                    self.assertEqual(route["effort_change"]["kind"], kind)
+                    assert_effort_change(self, route, selected, kind)
                     self.assertEqual(route["model_contract"]["contract_model_id"], "gpt-6.3-astra")
                     self.assertEqual(route["model_contract"]["provenance"], provenance)
 
@@ -273,8 +287,7 @@ class EffortFloorTests(unittest.TestCase):
             route = resolve_model_route("hermes", requested_model=requested, requested_effort="none")
             with self.subTest(model_id=model_id):
                 self.assertEqual(route["selected_model"], requested)
-                self.assertEqual(route["selected_reasoning_effort"], "low")
-                self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+                _assert_effort_floor(self, route, "low")
                 receipt = route["model_contract"]
                 self.assertEqual(receipt["requested_model"], requested)
                 self.assertEqual(receipt["canonical_model_id"], model_id)
@@ -287,8 +300,7 @@ class EffortFloorTests(unittest.TestCase):
     def test_supported_requests_pass_unchanged_and_provider_prefix_is_kept(self) -> None:
         for requested in ("low", "medium", "high", "xhigh", "max"):
             route = resolve_model_route("codex", requested_model="gpt-6-astra", requested_effort=requested)
-            self.assertEqual(route["selected_reasoning_effort"], requested)
-            self.assertEqual(route["effort_change"]["kind"], "unchanged")
+            assert_effort_change(self, route, requested, "unchanged")
         route = resolve_model_route("hermes", requested_model="openai/gpt-6-astra", requested_effort="off")
         assert_fields(self, route, selected_model="openai/gpt-6-astra", selected_reasoning_effort="low")
         self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
@@ -324,8 +336,7 @@ class EffortFloorTests(unittest.TestCase):
         # union is advisory, so an unknown model's in-vocabulary request is
         # still a no-authority passthrough, never "supported as requested".
         route = resolve_model_route("codex", requested_model="gpt-6-terra", requested_effort="xhigh")
-        self.assertEqual(route["selected_reasoning_effort"], "xhigh")
-        self.assertEqual(route["effort_change"]["kind"], "catalog_no_authority_passthrough")
+        assert_effort_change(self, route, "xhigh", "catalog_no_authority_passthrough")
 
 
 class VersionAwareCalibrationTests(unittest.TestCase):
@@ -800,12 +811,7 @@ class Gpt6LunaContractTests(unittest.TestCase):
         assert base is not None
         for form in _LUNA_FORMS:
             with self.subTest(form=form):
-                self.assertEqual(model_family(form), "gpt")
-                self.assertEqual(contract_model_id(form), "gpt-6-luna")
-                self.assertIs(model_contract(form), base)
-                projection = model_contract_projection(form)
-                assert projection is not None
-                self.assertEqual(projection["provenance"], "exact")
+                _assert_exact_gpt_contract(self, form, "gpt-6-luna", base)
 
     def test_bare_word_and_undocumented_variants_carry_no_contract(self) -> None:
         # `luna` stays unknown by the pinned decision; the vendor ships Fast,
@@ -916,13 +922,11 @@ class Gpt6LunaContractTests(unittest.TestCase):
 
     def test_astra_none_is_still_raised_and_uncontracted_ids_still_normalize(self) -> None:
         route = resolve_model_route("hermes", requested_model="gpt-6-astra", requested_effort="none")
-        self.assertEqual(route["selected_reasoning_effort"], "low")
-        self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+        _assert_effort_floor(self, route, "low")
         for model in ("gpt-5.6-luna", "luna", "gpt-6-terra-2026-09-22"):
             route = resolve_model_route("hermes", requested_model=model, requested_effort="none")
             with self.subTest(model=model):
-                self.assertEqual(route["selected_reasoning_effort"], "off")
-                self.assertEqual(route["effort_change"]["kind"], "legacy_alias_normalized")
+                assert_effort_change(self, route, "off", "legacy_alias_normalized")
 
     def test_hermes_recommendation_lane_keeps_none_for_the_named_model(self) -> None:
         route = resolve_model_route(
@@ -935,15 +939,13 @@ class Gpt6LunaContractTests(unittest.TestCase):
         route = resolve_model_route(
             "hermes", requested_model="gpt-6-luna", requested_effort="off", active_models=("gpt-6-luna",)
         )
-        self.assertEqual(route["selected_reasoning_effort"], "none")
-        self.assertEqual(route["effort_change"]["kind"], "vendor_spelling")
+        assert_effort_change(self, route, "none", "vendor_spelling")
         # The named-model branch applies the contract as the chain-head
         # branch does: `minimal` is not a Luna rung.
         route = resolve_model_route(
             "hermes", requested_model="gpt-6-luna", requested_effort="minimal", active_models=("gpt-6-luna",)
         )
-        self.assertEqual(route["selected_reasoning_effort"], "low")
-        self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+        _assert_effort_floor(self, route, "low")
 
     def test_hermes_recommendation_chain_head_keeps_none(self) -> None:
         # No named model: Luna is reached as the chain head of the
@@ -968,8 +970,7 @@ class Gpt6LunaContractTests(unittest.TestCase):
         # to the lowest documented rung above it, never lowered to the floor.
         self.assertEqual(contract_effort_floor("gpt-6-luna", "minimal")[0], "low")
         route = resolve_model_route("codex", requested_model="gpt-6-luna", requested_effort="minimal")
-        self.assertEqual(route["selected_reasoning_effort"], "low")
-        self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+        _assert_effort_floor(self, route, "low")
         for effort in ("none", "low", "medium", "high", "xhigh", "max"):
             self.assertIsNone(contract_effort_floor("gpt-6-luna", effort), effort)
 
@@ -1006,12 +1007,7 @@ class Gpt6SolContractTests(unittest.TestCase):
         assert base is not None
         for form in _SOL_FORMS:
             with self.subTest(form=form):
-                self.assertEqual(model_family(form), "gpt")
-                self.assertEqual(contract_model_id(form), "gpt-6-sol")
-                self.assertIs(model_contract(form), base)
-                projection = model_contract_projection(form)
-                assert projection is not None
-                self.assertEqual(projection["provenance"], "exact")
+                _assert_exact_gpt_contract(self, form, "gpt-6-sol", base)
 
     def test_bare_word_and_undocumented_variants_carry_no_contract(self) -> None:
         # `sol` stays unknown by the pinned decision; Fast, Batch, and Flex
@@ -1138,8 +1134,7 @@ class Gpt6SolContractTests(unittest.TestCase):
         for profile in ("codex", "hermes"):
             route = resolve_model_route(profile, requested_model="gpt-6-sol", requested_effort="minimal")
             with self.subTest(profile=profile):
-                self.assertEqual(route["selected_reasoning_effort"], "low")
-                self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+                _assert_effort_floor(self, route, "low")
         for effort in ("none", "low", "medium", "high", "xhigh", "max"):
             self.assertIsNone(contract_effort_floor("gpt-6-sol", effort), effort)
 
@@ -1218,12 +1213,7 @@ class Gpt61SolContractTests(unittest.TestCase):
         assert base is not None
         for form in _SOL_61_FORMS:
             with self.subTest(form=form):
-                self.assertEqual(model_family(form), "gpt")
-                self.assertEqual(contract_model_id(form), "gpt-6.1-sol")
-                self.assertIs(model_contract(form), base)
-                projection = model_contract_projection(form)
-                assert projection is not None
-                self.assertEqual(projection["provenance"], "exact")
+                _assert_exact_gpt_contract(self, form, "gpt-6.1-sol", base)
 
     def test_pro_is_a_declared_projection_and_no_tier_variant_inherits(self) -> None:
         for form in ("gpt-6.1-sol-pro", "openai/gpt-6.1-sol-pro"):
@@ -1564,12 +1554,7 @@ class Gpt61TerraContractTests(unittest.TestCase):
         assert base is not None
         for form in _TERRA_61_FORMS:
             with self.subTest(form=form):
-                self.assertEqual(model_family(form), "gpt")
-                self.assertEqual(contract_model_id(form), "gpt-6.1-terra")
-                self.assertIs(model_contract(form), base)
-                projection = model_contract_projection(form)
-                assert projection is not None
-                self.assertEqual(projection["provenance"], "exact")
+                _assert_exact_gpt_contract(self, form, "gpt-6.1-terra", base)
         # GPT-5.6 Terra is a different generation and stays uncontracted, and
         # the tier OpenAI never published stays unknown.
         for model_id in ("gpt-5.6-terra", "gpt-6-terra", "gpt-6.1-terra-fast", "gpt-6.1-terra-900k", "gpt-6.1-terran"):
@@ -1636,8 +1621,7 @@ class Gpt61TerraContractTests(unittest.TestCase):
                     route = resolve_model_route(profile, requested_model=model, requested_effort="none")
                     self.assertEqual(route["selected_reasoning_effort"], "none")
                     route = resolve_model_route(profile, requested_model=model, requested_effort="minimal")
-                    self.assertEqual(route["selected_reasoning_effort"], "low")
-                    self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+                    _assert_effort_floor(self, route, "low")
         for effort in ("none", "low", "medium", "high", "xhigh", "max"):
             self.assertIsNone(contract_effort_floor("gpt-6.1-terra", effort), effort)
 
@@ -1676,12 +1660,7 @@ class Gpt6CyberContractTests(unittest.TestCase):
         assert base is not None
         for form in _CYBER_FORMS:
             with self.subTest(form=form):
-                self.assertEqual(model_family(form), "gpt")
-                self.assertEqual(contract_model_id(form), "gpt-6-cyber")
-                self.assertIs(model_contract(form), base)
-                projection = model_contract_projection(form)
-                assert projection is not None
-                self.assertEqual(projection["provenance"], "exact")
+                _assert_exact_gpt_contract(self, form, "gpt-6-cyber", base)
         projection = model_contract_projection("gpt-6-cyber-2026-11-05")
         assert projection is not None
         self.assertEqual((projection["contract_model_id"], projection["provenance"]), ("gpt-6-cyber", "dated_snapshot"))
@@ -1751,8 +1730,7 @@ class Gpt6CyberContractTests(unittest.TestCase):
             for effort in ("off", "none", "minimal"):
                 with self.subTest(profile=profile, effort=effort):
                     route = resolve_model_route(profile, requested_model="openai/gpt-6-cyber", requested_effort=effort)
-                    self.assertEqual(route["selected_reasoning_effort"], "low")
-                    self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+                    _assert_effort_floor(self, route, "low")
                     self.assertEqual(route["selected_model"], "openai/gpt-6-cyber")
         for effort in ("low", "medium", "high", "xhigh", "max"):
             self.assertIsNone(contract_effort_floor("gpt-6-cyber", effort), effort)
@@ -1907,8 +1885,7 @@ class Claude56ContractTests(unittest.TestCase):
                     self.assertEqual(route["model_family"], "claude")
                     self.assertEqual(route["model_contract"]["contract_model_id"], base)
                     self.assertEqual(route["model_contract"]["provenance"], provenance)
-                    self.assertEqual(route["selected_reasoning_effort"], "low")
-                    self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+                    _assert_effort_floor(self, route, "low")
                     self.assertAlmostEqual(_approximate_cost_usd(model, 1e6, 1e6, 1e6), expected_cost)
             for model in (f"{base}-fast", f"us.anthropic.{base}"):
                 with self.subTest(unlisted=model):
@@ -2003,8 +1980,7 @@ class ClaudeOpus55ContractTests(unittest.TestCase):
                 self.assertEqual(projection["provenance"], "declared_inheritance")
                 self.assertEqual((projection["reasoning_mode"], projection["service_tier"]), ("thinking", "standard"))
                 route = resolve_model_route("hermes", requested_model=form, requested_effort="off")
-                self.assertEqual(route["selected_reasoning_effort"], "low")
-                self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+                _assert_effort_floor(self, route, "low")
 
     def test_hermes_named_model_lane_raises_no_thinking_on_record(self) -> None:
         # The confirmed-active named-model branch used to pass `off` through;
@@ -2085,8 +2061,7 @@ class ClaudeSonnet55ContractTests(unittest.TestCase):
             with self.subTest(form=form):
                 self.assertIs(model_contract(form), contract)
                 route = resolve_model_route("hermes", requested_model=form, requested_effort="off")
-                self.assertEqual(route["selected_reasoning_effort"], "low")
-                self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+                _assert_effort_floor(self, route, "low")
         for model_id in ("claude-sonnet-5", "sonnet", "us.anthropic.claude-sonnet-5-5"):
             with self.subTest(model_id=model_id):
                 self.assertIsNone(model_contract(model_id))
@@ -2171,8 +2146,7 @@ class ClaudeHaiku55ContractTests(unittest.TestCase):
                 self.assertEqual(off["selected_reasoning_effort"], "off")
                 self.assertNotEqual(off["effort_change"]["kind"], EFFORT_FLOOR_KIND)
                 minimal = resolve_model_route("hermes", requested_model=form, requested_effort="minimal")
-                self.assertEqual(minimal["selected_reasoning_effort"], "low")
-                self.assertEqual(minimal["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+                _assert_effort_floor(self, minimal, "low")
         # The superseded generation and the bare alias stay uncontracted.
         for model_id in ("claude-haiku-4-5", "haiku", "us.anthropic.claude-haiku-5-5"):
             with self.subTest(model_id=model_id):
@@ -2257,8 +2231,7 @@ class KimiK31ProContractTests(unittest.TestCase):
             for requested, selected in expected.items():
                 route = resolve_model_route("hermes", requested_model=model, requested_effort=requested)
                 with self.subTest(model=model, requested=requested):
-                    self.assertEqual(route["selected_reasoning_effort"], selected)
-                    self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+                    _assert_effort_floor(self, route, selected)
             for requested in ("low", "high", "max"):
                 route = resolve_model_route("hermes", requested_model=model, requested_effort=requested)
                 with self.subTest(model=model, requested=requested):
@@ -2267,8 +2240,7 @@ class KimiK31ProContractTests(unittest.TestCase):
         # K3 itself is still uncontracted (retired from the chains, routable
         # by name): its route is unchanged.
         route = resolve_model_route("hermes", requested_model="kimi-k3", requested_effort="medium")
-        self.assertEqual(route["selected_reasoning_effort"], "medium")
-        self.assertEqual(route["effort_change"]["kind"], "catalog_no_authority_passthrough")
+        assert_effort_change(self, route, "medium", "catalog_no_authority_passthrough")
 
     def test_contract_records_the_ladder_limits_and_both_rate_cards(self) -> None:
         from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
@@ -2338,8 +2310,7 @@ class GeminiArgonContractTests(unittest.TestCase):
             for requested in ("off", "none", "minimal"):
                 route = resolve_model_route("hermes", requested_model=model, requested_effort=requested)
                 with self.subTest(model=model, requested=requested):
-                    self.assertEqual(route["selected_reasoning_effort"], "low")
-                    self.assertEqual(route["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+                    _assert_effort_floor(self, route, "low")
             # `xhigh` and `max` have no documented rung above them, so a raise
             # would land on the floor; the route keeps them, never lowers them.
             for requested in ("low", "medium", "high", "xhigh", "max"):
@@ -2798,8 +2769,7 @@ class Qwen4ThirtyFiveBContractTests(unittest.TestCase):
                 off = resolve_model_route("hermes", requested_model=model, requested_effort="off")
                 self.assertEqual(off["selected_reasoning_effort"], "none")
                 medium = resolve_model_route("hermes", requested_model=model, requested_effort="medium")
-                self.assertEqual(medium["selected_reasoning_effort"], "high")
-                self.assertEqual(medium["effort_change"]["kind"], EFFORT_FLOOR_KIND)
+                _assert_effort_floor(self, medium, "high")
 
     def test_no_shipped_chain_names_it(self) -> None:
         from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS

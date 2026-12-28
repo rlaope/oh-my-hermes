@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _assertions import assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
+from _routing_assertions import assert_primary_hint
 import _load_local_omh  # noqa: F401
 
 from omh.capabilities.hooks import hook_manifest
@@ -42,6 +43,11 @@ merge_observed=false
 
 
 class HookManifestTests(unittest.TestCase):
+    def _assert_no_learning_hint(self, message: str) -> None:
+        payload = awareness_route_hint(message)
+        self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
+        self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+
     def test_hook_manifest_projects_plugin_yaml_and_wrapper_events(self) -> None:
         manifest = hook_manifest()
 
@@ -505,9 +511,7 @@ class HookManifestTests(unittest.TestCase):
 
         payload = awareness_route_hint(message)
 
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "failure-signal-audit")
-        self.assertEqual(payload["primary_next_action"], "prepare_failure_signal_audit")
+        assert_primary_hint(self, payload, "failure-signal-audit", "prepare_failure_signal_audit")
         self.assertEqual(payload["hints"][0]["id"], "direct_workflow_invocation")
         self.assertIn("remediation", payload["hints"][0]["not_evidence_yet"])
         self.assertNotEqual(payload["primary_workflow"], "frontend")
@@ -517,9 +521,7 @@ class HookManifestTests(unittest.TestCase):
 
         payload = awareness_route_hint(message)
 
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "accessibility-audit")
-        self.assertEqual(payload["primary_next_action"], "prepare_accessibility_audit")
+        assert_primary_hint(self, payload, "accessibility-audit", "prepare_accessibility_audit")
         self.assertEqual(payload["hints"][0]["id"], "direct_workflow_invocation")
         self.assertIn("WCAG PASS", payload["hints"][0]["not_evidence_yet"])
         self.assertNotEqual(payload["primary_workflow"], "frontend")
@@ -529,9 +531,7 @@ class HookManifestTests(unittest.TestCase):
 
         payload = awareness_route_hint(message)
 
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "build-failure-triage")
-        self.assertEqual(payload["primary_next_action"], "prepare_build_failure_triage")
+        assert_primary_hint(self, payload, "build-failure-triage", "prepare_build_failure_triage")
         self.assertEqual(payload["hints"][0]["id"], "direct_workflow_invocation")
         self.assertIn("CI pass", payload["hints"][0]["not_evidence_yet"])
         self.assertNotEqual(payload["primary_workflow"], "verification-gate")
@@ -541,9 +541,7 @@ class HookManifestTests(unittest.TestCase):
 
         payload = awareness_route_hint(message)
 
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "build-failure-triage")
-        self.assertEqual(payload["primary_next_action"], "prepare_build_failure_triage")
+        assert_primary_hint(self, payload, "build-failure-triage", "prepare_build_failure_triage")
         self.assertEqual(payload["hints"][0]["id"], "build_failure_triage")
         self.assertIn("CI pass", payload["hints"][0]["not_evidence_yet"])
         self.assertNotEqual(payload["primary_workflow"], "workflow-learning")
@@ -553,9 +551,7 @@ class HookManifestTests(unittest.TestCase):
 
         payload = awareness_route_hint(message)
 
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "verification-gate")
-        self.assertEqual(payload["primary_next_action"], "prepare_verification_gate")
+        assert_primary_hint(self, payload, "verification-gate", "prepare_verification_gate")
         self.assertEqual(payload["hints"][0]["id"], "verification_gate")
         self.assertNotEqual(payload["primary_workflow"], "build-failure-triage")
 
@@ -572,9 +568,7 @@ class HookManifestTests(unittest.TestCase):
             with self.subTest(message=message):
                 payload = awareness_route_hint(message)
 
-                self.assertEqual(payload["status"], "hinted")
-                self.assertEqual(payload["primary_workflow"], "verification-gate")
-                self.assertEqual(payload["primary_next_action"], "prepare_verification_gate")
+                assert_primary_hint(self, payload, "verification-gate", "prepare_verification_gate")
                 self.assertEqual(payload["hints"][0]["id"], "verification_gate")
                 self.assertNotEqual(payload["primary_workflow"], "build-failure-triage")
 
@@ -587,9 +581,7 @@ class HookManifestTests(unittest.TestCase):
         serialized = str(payload)
 
         self.assertEqual(payload["schema_version"], "omh_route_hint/v1")
-        self.assertEqual(payload["status"], "hinted")
-        self.assertEqual(payload["primary_workflow"], "workflow-learning")
-        self.assertEqual(payload["primary_next_action"], "record_missed_route")
+        assert_primary_hint(self, payload, "workflow-learning", "record_missed_route")
         self.assertEqual(payload["hints"][0]["next_action"], "record_missed_route")
         self.assertNotIn("selected=", context)  # F7: the hint is computed, not injected
         self.assertNotIn(message, serialized)
@@ -665,10 +657,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in cases:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_korean_coding_request_gets_no_meta_hint_but_korean_meta_keeps_it(self) -> None:
         # #2440 review: 로그 matched inside 로그인, 블로그, 프로그램 and 카탈로그, and a
@@ -763,10 +752,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in tasks:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_report_shapes_the_classifier_missed_reach_workflow_learning(self) -> None:
         # #2455 follow-up: an adverb between OMH and its verb, a why-question
@@ -799,10 +785,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in not_reports:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
         # Right after the bare product name, 라우팅 names OMH's own routing and
         # stays a meta cue under the edit request, as on origin/main.
         self.assertEqual(awareness_route_hint("OMH 라우팅이 이상해, 고쳐줘")["intent_class"], "meta_discussion")
@@ -829,10 +812,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in tasks:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_a_catalog_skill_with_an_artifact_word_in_its_name_stays_a_complaint(self) -> None:
         # #2485 second review: any artifact word in the chosen object made it a
@@ -869,10 +849,7 @@ class HookManifestTests(unittest.TestCase):
             "OMH picked the report template config; find out which keys it sets",
         ):
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_a_particle_product_name_gives_no_routing_context(self) -> None:
         # #2485: a grant of routing context to "OMH가" / "OMH는" was tried for
@@ -911,10 +888,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in coding:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_find_out_about_omhs_own_choice_refers_back_whatever_the_object(self) -> None:
         # #2485 third review: "find out what made it pick that" asks about the
@@ -939,10 +913,7 @@ class HookManifestTests(unittest.TestCase):
             "OMH picked the cron runner. Find out which host it selected last week",
         ):
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_chosen_object_is_judged_by_its_head_and_the_catalog_veto_turns_off_without_a_sidecar(self) -> None:
         from unittest import mock
@@ -979,10 +950,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in cases:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_ignored_and_quoted_asks_follow_what_omh_did_with_the_users_message(self) -> None:
         # #2485 final review: "ignored" is a routing report only when OMH
@@ -1002,10 +970,7 @@ class HookManifestTests(unittest.TestCase):
             "OMH ignored the max_retries setting in app.toml",
         ):
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_coding_request_on_omh_vocabulary_words_gets_no_workflow_learning_hint(self) -> None:
         # #2455 follow-up: under a code-edit lead ("OMH: migrate", "using OMH,
@@ -1046,10 +1011,7 @@ class HookManifestTests(unittest.TestCase):
         )
         for message in not_reports:
             with self.subTest(message=message):
-                payload = awareness_route_hint(message)
-
-                self.assertNotEqual(payload.get("selected_workflow"), "workflow-learning")
-                self.assertNotIn(payload.get("intent_class"), {"meta_discussion", "feedback_signal"})
+                self._assert_no_learning_hint(message)
 
     def test_awareness_route_hint_marks_workflow_vocabulary_as_mentioned_not_selected(self) -> None:
         message = "왜 ultraprocess 로그가 떠? Codex handoff 테스트 용어일 뿐이야."

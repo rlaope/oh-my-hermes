@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
+from _routing_assertions import assert_dispatch_target, assert_route_action
 from _cli_harness import (
     assert_cli_clean, assert_cli_clean_json, assert_cli_error, assert_cli_json,
     assert_cli_ok, cli_homes, run_cli, turn_omh_on,
@@ -825,8 +826,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertNotIn("ultraprocess", [recommendation["skill"] for recommendation in recommendations[:2]])
 
         payload = self._cli_json(_discord_chat("interact", "--json", message), output_json=False)
-        self.assertEqual(payload["route"]["selected_skill"], "workflow-learning")
-        self.assertEqual(payload["next_action"], "audit_learning_readiness")
+        assert_route_action(self, payload, "workflow-learning", "audit_learning_readiness")
 
     def test_router_contract_cli_missed_route_overrides_domain_feedback(self) -> None:
         message = "wrong route: payment failure feedback should have gone to OMH workflow learning"
@@ -835,8 +835,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(json.loads(stdout)["recommendations"][0]["skill"], "workflow-learning")
 
         payload = self._cli_json(_discord_chat("interact", "--json", message), output_json=False)
-        self.assertEqual(payload["route"]["selected_skill"], "workflow-learning")
-        self.assertEqual(payload["next_action"], "record_missed_route")
+        assert_route_action(self, payload, "workflow-learning", "record_missed_route")
 
     def test_context_brief_keeps_customer_bug_reports_on_feedback_triage(self) -> None:
         cases = (
@@ -858,8 +857,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             output_json=False,
         )
         assert_fields(self, payload, schema_version="chat_interaction/v1", mode="route")
-        self.assertEqual(payload["route"]["selected_skill"], "workflow-learning")
-        self.assertEqual(payload["next_action"], "audit_learning_readiness")
+        assert_route_action(self, payload, "workflow-learning", "audit_learning_readiness")
         self.assertEqual(payload["chat_response"]["kind"], "workflow_learning")
         self.assertEqual(payload["chat_response"]["state"]["learning_audit_card_schema"], "learning_audit_card/v1")
         action_ids = {action["id"] for action in payload["chat_response"]["actions"]}
@@ -883,8 +881,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "이미지 생성 요청에서 OMH 안 썼어. workflow-learning으로 기록해줘",
         ):
             payload = self._cli_json(_discord_chat("interact", "--json", message), output_json=False)
-            self.assertEqual(payload["route"]["selected_skill"], "workflow-learning")
-            self.assertEqual(payload["next_action"], "record_missed_route")
+            assert_route_action(self, payload, "workflow-learning", "record_missed_route")
             self.assertEqual(payload["chat_response"]["state"]["learning_intent"], "missed_route")
             self.assertEqual(payload["chat_response"]["state"]["primary_learning_action"], "record_missed_route")
             actions = {action["id"]: action for action in payload["chat_response"]["actions"]}
@@ -5902,9 +5899,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         for message in cases:
             with self.subTest(message=message):
                 route = self._cli_json(_discord_chat("route", message))["route"]
-                self.assertEqual(route["action"], "dispatch")
-                self.assertEqual(route["selected_skill"], "img-summary")
-                self.assertEqual(route["selected_harness"], "img-summary")
+                assert_dispatch_target(self, route, "img-summary", "img-summary")
                 self.assertEqual(route["recommendations"][0]["skill"], "img-summary")
                 self.assertEqual(route["recommendations"][0]["next_action"], "prepare_visual_prompt_card")
                 self.assertIn("guard:img_summary", route["recommendations"][0]["matched"])

@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
+from _routing_assertions import assert_effort_change
 import _load_local_omh  # noqa: F401
 
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli  # noqa: E402
@@ -681,8 +682,7 @@ class LocalCatalogRouteTests(unittest.TestCase):
         route = resolve_model_route(
             "pi-family-runtime", role="brain", requested_effort="max", local_catalog=_LOCAL_CATALOG
         )
-        self.assertEqual(route["selected_reasoning_effort"], "max")
-        self.assertEqual(route["effort_change"]["kind"], "catalog_no_authority_passthrough")
+        assert_effort_change(self, route, "max", "catalog_no_authority_passthrough")
 
     def test_requested_model_still_wins_over_local_chain(self) -> None:
         route = resolve_model_route(
@@ -965,8 +965,7 @@ class EffortLadderTests(unittest.TestCase):
 
     def test_auto_passes_through_when_catalog_has_no_contract_for_it(self) -> None:
         route = resolve_model_route("codex", requested_model="gpt-5.6-sol", requested_effort="auto")
-        self.assertEqual(route["selected_reasoning_effort"], "auto")
-        self.assertEqual(route["effort_change"]["kind"], "automatic_passthrough")
+        assert_effort_change(self, route, "auto", "automatic_passthrough")
 
     def test_legacy_none_normalizes_on_catalogless_hermes_projection(self) -> None:
         route = resolve_model_route(
@@ -994,21 +993,18 @@ class EffortLadderTests(unittest.TestCase):
         # downgraded. If this test needs editing to make another pass, the
         # ladder has widened its claim — change the ladder instead.
         route = resolve_model_route("codex", requested_model="gpt-6-terra", requested_effort="max")
-        self.assertEqual(route["selected_reasoning_effort"], "max")
-        self.assertEqual(route["effort_change"]["kind"], "catalog_no_authority_passthrough")
+        assert_effort_change(self, route, "max", "catalog_no_authority_passthrough")
 
     def test_quadrant_off_vocab_exact_model_passes_through(self) -> None:
         # Never-edit guard (a): effort-shaped off-vocabulary values pass
         # through byte-identically so a newer CLI vocabulary is never blocked
         # by a stale catalog. Same never-edit rule as guard (b).
         route = resolve_model_route("codex", requested_model="gpt-6.1-sol", requested_effort="turbo-9")
-        self.assertEqual(route["selected_reasoning_effort"], "turbo-9")
-        self.assertEqual(route["effort_change"]["kind"], "unknown_vocabulary_passthrough")
+        assert_effort_change(self, route, "turbo-9", "unknown_vocabulary_passthrough")
 
     def test_quadrant_off_vocab_unknown_model_passes_through(self) -> None:
         route = resolve_model_route("codex", requested_model="gpt-6-terra", requested_effort="turbo-9")
-        self.assertEqual(route["selected_reasoning_effort"], "turbo-9")
-        self.assertEqual(route["effort_change"]["kind"], "unknown_vocabulary_passthrough")
+        assert_effort_change(self, route, "turbo-9", "unknown_vocabulary_passthrough")
 
     def test_absent_model_keeps_requested_ladder_effort(self) -> None:
         route = resolve_model_route("codex", requested_effort="max")
@@ -1017,8 +1013,7 @@ class EffortLadderTests(unittest.TestCase):
 
     def test_max_on_claude_catalog_model_is_unchanged(self) -> None:
         route = resolve_model_route("claude-code", requested_model="opus", requested_effort="max")
-        self.assertEqual(route["selected_reasoning_effort"], "max")
-        self.assertEqual(route["effort_change"]["kind"], "unchanged")
+        assert_effort_change(self, route, "max", "unchanged")
 
     def test_noncontiguous_supported_set_steps_to_next_lower_supported_rung(self) -> None:
         """Ladder order is the authority, not adjacency in the supported list.
@@ -1085,13 +1080,11 @@ class EffortLadderTests(unittest.TestCase):
         }
         with mock.patch.dict(EXECUTOR_MODEL_OPTIONS, synthetic, clear=True):
             route = resolve_model_route("codex", requested_model="synthetic-model", requested_effort="max")
-            self.assertEqual(route["selected_reasoning_effort"], "")
-            self.assertEqual(route["effort_change"]["kind"], "ladder_downgrade")
+            assert_effort_change(self, route, "", "ladder_downgrade")
 
     def test_unsafe_effort_shape_falls_back_to_cli_default(self) -> None:
         route = resolve_model_route("codex", requested_model="gpt-5", requested_effort='high\nsandbox_mode = "danger"')
-        self.assertEqual(route["selected_reasoning_effort"], "")
-        self.assertEqual(route["effort_change"]["kind"], "rejected_unsafe_shape")
+        assert_effort_change(self, route, "", "rejected_unsafe_shape")
 
     def test_effort_survives_profiles_without_catalog(self) -> None:
         route = resolve_model_route("gemini-runtime", requested_effort="high")

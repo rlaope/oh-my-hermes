@@ -41,6 +41,12 @@ def _synthetic_item(
 
 
 class AwesomeHermesAgentCatalogTests(unittest.TestCase):
+    def _assert_partial_coverage(self, candidate, rule_id: str, *surfaces: str) -> None:
+        self.assertEqual(candidate.status, "partial")
+        self.assertEqual(candidate.matched_rule_id, rule_id)
+        for surface in surfaces:
+            self.assertIn(surface, candidate.omh_surfaces)
+
     def test_catalog_locks_current_upstream_readme_inventory(self) -> None:
         summary = awesome_hermes_summary()
 
@@ -85,9 +91,7 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
         self.assertIn("visual-qa", live_discord.omh_surfaces)
 
         dynamic = awesome_hermes_item("hermes-dynamic-workflows")
-        self.assertEqual(dynamic.status, "partial")
-        self.assertEqual(dynamic.matched_rule_id, "dynamic_orchestration")
-        self.assertIn("ultrawork", dynamic.omh_surfaces)
+        self._assert_partial_coverage(dynamic, "dynamic_orchestration", "ultrawork")
 
         dangerous_patterns = awesome_hermes_item("custom-dangerous-patterns")
         self.assertEqual(dangerous_patterns.status, "partial")
@@ -154,19 +158,16 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
         for item_id in ("hermes-weather-plugin", "hermes-wxtrain-plugin"):
             weather = awesome_hermes_item(item_id)
 
-            self.assertEqual(weather.status, "partial")
-            self.assertEqual(weather.matched_rule_id, "domain_connectors")
-            self.assertIn("external-connector-readiness", weather.omh_surfaces)
-            self.assertIn("connector-operator", weather.omh_surfaces)
-            self.assertIn("live-info-operator", weather.omh_surfaces)
+            self._assert_partial_coverage(
+                weather, "domain_connectors",
+                "external-connector-readiness", "connector-operator", "live-info-operator",
+            )
             self.assertNotIn("research", weather.omh_surfaces)
             self.assertNotIn("source-finder", weather.omh_surfaces)
 
         analytics = awesome_hermes_item("agent-analytics-hermes-plugin")
 
-        self.assertEqual(analytics.status, "partial")
-        self.assertEqual(analytics.matched_rule_id, "cost_analytics")
-        self.assertIn("ops-observability-card", analytics.omh_surfaces)
+        self._assert_partial_coverage(analytics, "cost_analytics", "ops-observability-card")
         self.assertNotIn("voice-operator", analytics.omh_surfaces)
 
     def test_external_connector_candidates_have_readiness_surface(self) -> None:
@@ -185,16 +186,14 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
 
     def test_new_utility_and_gateway_candidates_have_specific_review_boundaries(self) -> None:
         plugin_guard = awesome_hermes_item("hermes-plugin-guard")
-        self.assertEqual(plugin_guard.status, "partial")
-        self.assertEqual(plugin_guard.matched_rule_id, "plugin_static_analysis")
-        self.assertIn("security-safety-review", plugin_guard.omh_surfaces)
-        self.assertIn("verification-gate", plugin_guard.omh_surfaces)
+        self._assert_partial_coverage(
+            plugin_guard, "plugin_static_analysis", "security-safety-review", "verification-gate",
+        )
 
         gateway = awesome_hermes_item("agent37-gateway")
-        self.assertEqual(gateway.status, "partial")
-        self.assertEqual(gateway.matched_rule_id, "gateway_api_bridge")
-        self.assertIn("external-connector-readiness", gateway.omh_surfaces)
-        self.assertIn("security-safety-review", gateway.omh_surfaces)
+        self._assert_partial_coverage(
+            gateway, "gateway_api_bridge", "external-connector-readiness", "security-safety-review",
+        )
 
     def test_ecosystem_bridge_candidates_have_connector_readiness_surface(self) -> None:
         for item_id in (
@@ -209,11 +208,10 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
             with self.subTest(item_id=item_id):
                 candidate = awesome_hermes_item(item_id)
 
-                self.assertEqual(candidate.status, "partial")
-                self.assertEqual(candidate.matched_rule_id, "ecosystem_identity_connector")
-                self.assertIn("external-connector-readiness", candidate.omh_surfaces)
-                self.assertIn("connector-operator", candidate.omh_surfaces)
-                self.assertIn("security-safety-review", candidate.omh_surfaces)
+                self._assert_partial_coverage(
+                    candidate, "ecosystem_identity_connector",
+                    "external-connector-readiness", "connector-operator", "security-safety-review",
+                )
                 self.assertNotEqual(candidate.matched_rule_id, "default_external_candidate")
 
     def test_ecosystem_bridge_rule_does_not_steal_chainlink_connector_coverage(self) -> None:
@@ -232,11 +230,10 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
     def test_slash_prompt_plugin_has_prompt_import_readiness_surface(self) -> None:
         slash_prompts = awesome_hermes_item("hermes-plugin-slash-prompts")
 
-        self.assertEqual(slash_prompts.status, "partial")
-        self.assertEqual(slash_prompts.matched_rule_id, "prompt_import_readiness")
-        self.assertIn("prompt-import-readiness", slash_prompts.omh_surfaces)
-        self.assertIn("skill-scout", slash_prompts.omh_surfaces)
-        self.assertIn("security-safety-review", slash_prompts.omh_surfaces)
+        self._assert_partial_coverage(
+            slash_prompts, "prompt_import_readiness",
+            "prompt-import-readiness", "skill-scout", "security-safety-review",
+        )
         self.assertNotEqual(slash_prompts.matched_rule_id, "default_skills_plugins")
 
     def test_physical_device_candidates_have_device_safety_readiness_surface(self) -> None:
@@ -263,10 +260,7 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
             with self.subTest(item_id=item_id):
                 candidate = awesome_hermes_item(item_id)
 
-                self.assertEqual(candidate.status, "partial")
-                self.assertEqual(candidate.matched_rule_id, rule_id)
-                self.assertIn(primary_surface, candidate.omh_surfaces)
-                self.assertIn(secondary_surface, candidate.omh_surfaces)
+                self._assert_partial_coverage(candidate, rule_id, primary_surface, secondary_surface)
 
     def test_domain_research_and_safety_candidates_map_to_review_surfaces(self) -> None:
         expectations = {
@@ -280,17 +274,12 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
             with self.subTest(item_id=item_id):
                 candidate = awesome_hermes_item(item_id)
 
-                self.assertEqual(candidate.status, "partial")
-                self.assertEqual(candidate.matched_rule_id, rule_id)
-                self.assertIn(primary_surface, candidate.omh_surfaces)
-                self.assertIn(secondary_surface, candidate.omh_surfaces)
+                self._assert_partial_coverage(candidate, rule_id, primary_surface, secondary_surface)
 
     def test_terminal_visual_candidate_maps_to_visual_review_surfaces(self) -> None:
         candidate = awesome_hermes_item("hermes-neurovision")
 
-        self.assertEqual(candidate.status, "partial")
-        self.assertEqual(candidate.matched_rule_id, "terminal_visual_overlay")
-        self.assertIn("visual-qa", candidate.omh_surfaces)
+        self._assert_partial_coverage(candidate, "terminal_visual_overlay", "visual-qa")
 
     def test_popular_agent_skill_candidates_have_specific_readiness_surfaces(self) -> None:
         expectations = {
@@ -310,10 +299,7 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
             with self.subTest(item_id=item_id):
                 candidate = awesome_hermes_item(item_id)
 
-                self.assertEqual(candidate.status, "partial")
-                self.assertEqual(candidate.matched_rule_id, rule_id)
-                self.assertIn(primary_surface, candidate.omh_surfaces)
-                self.assertIn(secondary_surface, candidate.omh_surfaces)
+                self._assert_partial_coverage(candidate, rule_id, primary_surface, secondary_surface)
                 self.assertNotEqual(candidate.matched_rule_id, "default_skills_plugins")
 
     def test_remaining_popular_skill_candidates_gain_domain_surfaces(self) -> None:
@@ -339,10 +325,7 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
             with self.subTest(item_id=item_id):
                 candidate = awesome_hermes_item(item_id)
 
-                self.assertEqual(candidate.status, "partial")
-                self.assertEqual(candidate.matched_rule_id, rule_id)
-                self.assertIn(primary_surface, candidate.omh_surfaces)
-                self.assertIn(secondary_surface, candidate.omh_surfaces)
+                self._assert_partial_coverage(candidate, rule_id, primary_surface, secondary_surface)
                 self.assertNotEqual(candidate.matched_rule_id, "default_skills_plugins")
 
     def test_self_hosted_domain_application_candidates_route_to_review_surfaces(self) -> None:
@@ -382,10 +365,7 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
             with self.subTest(rule_id=rule_id):
                 candidate = coverage_for_item(_synthetic_item(item_id=f"synthetic-{rule_id}", summary=summary))
 
-                self.assertEqual(candidate.status, "partial")
-                self.assertEqual(candidate.matched_rule_id, rule_id)
-                self.assertIn(primary_surface, candidate.omh_surfaces)
-                self.assertIn(secondary_surface, candidate.omh_surfaces)
+                self._assert_partial_coverage(candidate, rule_id, primary_surface, secondary_surface)
 
     def test_public_plugin_repo_items_have_specific_readiness_surfaces(self) -> None:
         expectations = {
@@ -414,10 +394,7 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
             with self.subTest(item_id=item_id):
                 candidate = awesome_hermes_item(item_id)
 
-                self.assertEqual(candidate.status, "partial")
-                self.assertEqual(candidate.matched_rule_id, rule_id)
-                self.assertIn(primary_surface, candidate.omh_surfaces)
-                self.assertIn(secondary_surface, candidate.omh_surfaces)
+                self._assert_partial_coverage(candidate, rule_id, primary_surface, secondary_surface)
                 self.assertNotIn("voice-operator", candidate.omh_surfaces)
 
     def test_public_plugin_repo_synthetic_candidates_route_to_review_surfaces(self) -> None:
@@ -494,10 +471,7 @@ class AwesomeHermesAgentCatalogTests(unittest.TestCase):
                     )
                 )
 
-                self.assertEqual(candidate.status, "partial")
-                self.assertEqual(candidate.matched_rule_id, rule_id)
-                self.assertIn(primary_surface, candidate.omh_surfaces)
-                self.assertIn(secondary_surface, candidate.omh_surfaces)
+                self._assert_partial_coverage(candidate, rule_id, primary_surface, secondary_surface)
                 self.assertNotEqual(candidate.matched_rule_id, "default_skills_plugins")
 
     def test_official_plugin_examples_rule_does_not_steal_generic_reference_docs(self) -> None:

@@ -10,6 +10,7 @@ from unittest import mock
 
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
+from _routing_assertions import assert_route_action
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_profile_paths
 from _local_package import load_local_package
 from _cli_harness import cli_homes, run_cli
@@ -1412,8 +1413,7 @@ class WrapperContractTests(unittest.TestCase):
             )
 
         self.assertEqual(payload["mode"], "route")
-        self.assertEqual(payload["route"]["selected_skill"], "ultrawork")
-        self.assertEqual(payload["next_action"], "show_runtime_handoff")
+        assert_route_action(self, payload, "ultrawork", "show_runtime_handoff")
         self.assertEqual(payload["executor_resolution"]["source"], "setup_profile")
         self.assertEqual(payload["delegation"]["selected_executor_profile"], "omx-runtime")
         self.assertEqual(payload["delegation"]["runtime_handoff"]["status"], "prepared_not_observed")
@@ -1458,8 +1458,7 @@ class WrapperContractTests(unittest.TestCase):
 
         actions = {action["id"]: action for action in payload["chat_response"]["actions"]}
         self.assertEqual(payload["mode"], "route")
-        self.assertEqual(payload["route"]["selected_skill"], "ultrawork")
-        self.assertEqual(payload["next_action"], "choose_executor")
+        assert_route_action(self, payload, "ultrawork", "choose_executor")
         self.assertTrue(payload["delegation"]["executor_selection"]["choice_required"])
         self.assertTrue(payload["chat_response"]["state"]["executor_choice_required"])
         self.assertIn("choose_executor", actions)
@@ -1911,8 +1910,7 @@ class WrapperContractTests(unittest.TestCase):
 
                 serialized = json.dumps(payload)
                 self.assertEqual(payload["mode"], "route")
-                self.assertEqual(payload["route"]["selected_skill"], "workflow-learning")
-                self.assertEqual(payload["next_action"], "audit_learning_readiness")
+                assert_route_action(self, payload, "workflow-learning", "audit_learning_readiness")
                 response = payload["chat_response"]
                 self.assertEqual(response["kind"], "workflow_learning")
                 self.assertEqual(response["state"]["learning_audit_card_schema"], "learning_audit_card/v1")
@@ -1971,8 +1969,7 @@ class WrapperContractTests(unittest.TestCase):
                 response = payload["chat_response"]
                 actions = {action["id"]: action for action in response["actions"]}
                 self.assertEqual(payload["mode"], "route")
-                self.assertEqual(payload["route"]["selected_skill"], "workflow-learning")
-                self.assertEqual(payload["next_action"], "record_missed_route")
+                assert_route_action(self, payload, "workflow-learning", "record_missed_route")
                 self.assertEqual(response["kind"], "workflow_learning")
                 self.assertEqual(response["state"]["learning_intent"], "missed_route")
                 self.assertEqual(response["state"]["primary_learning_action"], "record_missed_route")
@@ -2498,8 +2495,7 @@ class WrapperContractTests(unittest.TestCase):
         actions = {action["id"]: action for action in response["actions"]}
 
         self.assertEqual(payload["mode"], "route")
-        self.assertEqual(payload["route"]["selected_skill"], "feedback-triage")
-        self.assertEqual(payload["next_action"], "triage_feedback")
+        assert_route_action(self, payload, "feedback-triage", "triage_feedback")
         self.assertEqual(response["kind"], "feedback_triage")
         assert_fields(self, trace, visible_prefix="[omh] feedback-triage", evidence_state="prepared_not_observed")
         self.assertEqual(response["plain_headline"], "I can triage this signal before anyone codes.")
@@ -3403,8 +3399,7 @@ class WrapperContractTests(unittest.TestCase):
                 payload = build_chat_interaction_payload(message, source="discord")
 
                 self.assertEqual(payload["mode"], "route")
-                self.assertEqual(payload["route"]["selected_skill"], "loop")
-                self.assertEqual(payload["next_action"], "choose_permission_profile")
+                assert_route_action(self, payload, "loop", "choose_permission_profile")
                 self.assertEqual(payload["chat_response"]["kind"], "loop")
                 self.assertNotIn("delegation", payload)
                 self.assertEqual(payload["chat_response"]["state"]["loopability_assessment"]["loopability"], "loopable")
@@ -3470,8 +3465,7 @@ class WrapperContractTests(unittest.TestCase):
 
         actions = {action["id"]: action for action in payload["chat_response"]["actions"]}
         state = payload["chat_response"]["state"]
-        self.assertEqual(payload["route"]["selected_skill"], "ultrawork")
-        self.assertEqual(payload["next_action"], "show_coding_handoff_status")
+        assert_route_action(self, payload, "ultrawork", "show_coding_handoff_status")
         self.assertEqual(payload["executor_resolution"]["source"], "message_mention")
         self.assertEqual(payload["executor_resolution"]["resolved_executor_target"], "codex")
         self.assertEqual(state["selected_executor_profile"], "codex")
@@ -3489,8 +3483,7 @@ class WrapperContractTests(unittest.TestCase):
 
         actions = {action["id"]: action for action in payload["chat_response"]["actions"]}
         state = payload["chat_response"]["state"]
-        self.assertEqual(payload["route"]["selected_skill"], "ultrawork")
-        self.assertEqual(payload["next_action"], "show_coding_handoff_status")
+        assert_route_action(self, payload, "ultrawork", "show_coding_handoff_status")
         self.assertEqual(payload["executor_resolution"]["source"], "message_mention")
         self.assertEqual(payload["executor_resolution"]["resolved_executor_target"], "claude-code")
         self.assertEqual(state["selected_executor_profile"], "claude-code")
@@ -3584,8 +3577,7 @@ class WrapperContractTests(unittest.TestCase):
         state = response["state"]
         actions = {action["id"]: action for action in response["actions"]}
 
-        self.assertEqual(payload["route"]["selected_skill"], "visual-qa")
-        self.assertEqual(payload["next_action"], "prepare_visual_qa")
+        assert_route_action(self, payload, "visual-qa", "prepare_visual_qa")
         self.assertEqual(response["kind"], "visual_qa")
         self.assertEqual(state["artifact_schema"], "web_visual_qa_prepared_preview/v1")
         self.assertEqual(state["package_schema"], "web_visual_qa_package/v2")
@@ -3756,8 +3748,7 @@ class WrapperContractTests(unittest.TestCase):
                 payload = build_chat_interaction_payload(message, source="discord")
 
                 self.assertEqual(payload["mode"], "route")
-                self.assertEqual(payload["route"]["selected_skill"], selected_workflow)
-                self.assertEqual(payload["next_action"], next_action)
+                assert_route_action(self, payload, selected_workflow, next_action)
                 self.assertNotEqual(payload["chat_response"]["kind"], "skill_picker")
                 actions = payload["chat_response"]["actions"]
                 action_ids = [str(action["id"]) for action in actions]
@@ -3844,8 +3835,7 @@ class WrapperContractTests(unittest.TestCase):
                 payload = build_chat_interaction_payload(message, source="discord")
 
                 self.assertEqual(payload["mode"], "route")
-                self.assertEqual(payload["route"]["selected_skill"], selected_workflow)
-                self.assertEqual(payload["next_action"], next_action)
+                assert_route_action(self, payload, selected_workflow, next_action)
                 self.assertEqual(payload["chat_response"]["kind"], response_kind)
                 # The headline shows a title. The route and workflow metadata
                 # keep the catalog key and the installed name respectively.
@@ -3999,8 +3989,7 @@ class WrapperContractTests(unittest.TestCase):
                 payload = build_chat_interaction_payload(message, source="discord")
 
                 self.assertEqual(payload["mode"], "route")
-                self.assertEqual(payload["route"]["selected_skill"], selected_workflow)
-                self.assertEqual(payload["next_action"], next_action)
+                assert_route_action(self, payload, selected_workflow, next_action)
                 self.assertEqual(payload["chat_response"]["kind"], response_kind)
                 self.assertIn(body_marker, payload["chat_response"]["body"])
                 action_ids = [str(action["id"]) for action in payload["chat_response"]["actions"]]
@@ -4016,8 +4005,7 @@ class WrapperContractTests(unittest.TestCase):
 
         payload = build_chat_interaction_payload("use ulw-context to align the terms this project uses", source="discord")
 
-        self.assertEqual(payload["route"]["selected_skill"], "context")
-        self.assertEqual(payload["next_action"], "prepare_project_terms_context")
+        assert_route_action(self, payload, "context", "prepare_project_terms_context")
         self.assertEqual(payload["chat_response"]["kind"], "project_terms_context")
         self.assertEqual(payload["chat_response"]["actions"][0]["id"], "prepare_project_terms_context")
         self.assertIn("prepare_project_terms_context", contract.VISIBLE_ACTIONS)

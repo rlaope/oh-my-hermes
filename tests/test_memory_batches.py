@@ -95,6 +95,11 @@ def _move_project_scope() -> dict:
 
 
 class MemoryBatchTests(TestCase):
+    def _assert_invalid_review(self, paths, result: dict) -> None:
+        self.assertFalse(result["applied"])
+        self.assertEqual(result["reason_code"], "review_linkage_invalid")
+        self.assertFalse((paths.memory_dir / "scopes").exists())
+
     def _stage_and_remember(self, paths, batch: dict[str, object]) -> dict[str, object]:
         staged = stage_memory_update_batch(paths, batch)
         decisions = {item["item_id"]: "remember" for item in staged["items"]}
@@ -346,9 +351,7 @@ class MemoryBatchTests(TestCase):
 
             result = apply_approved_memory_update_batch(paths, staged["batch_id"])
 
-            self.assertFalse(result["applied"])
-            self.assertEqual(result["reason_code"], "review_linkage_invalid")
-            self.assertFalse((paths.memory_dir / "scopes").exists())
+            self._assert_invalid_review(paths, result)
 
     def test_apply_binds_reviewed_target_before_any_write(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -360,9 +363,7 @@ class MemoryBatchTests(TestCase):
 
             result = apply_approved_memory_update_batch(paths, staged["batch_id"])
 
-            self.assertFalse(result["applied"])
-            self.assertEqual(result["reason_code"], "review_linkage_invalid")
-            self.assertFalse((paths.memory_dir / "scopes").exists())
+            self._assert_invalid_review(paths, result)
 
     def test_apply_binds_reviewed_source_scope_before_any_write(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -382,9 +383,7 @@ class MemoryBatchTests(TestCase):
 
             result = apply_approved_memory_update_batch(paths, staged["batch_id"])
 
-            self.assertFalse(result["applied"])
-            self.assertEqual(result["reason_code"], "review_linkage_invalid")
-            self.assertFalse((paths.memory_dir / "scopes").exists())
+            self._assert_invalid_review(paths, result)
 
     def test_apply_binds_reviewed_retention_before_any_write(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -396,9 +395,7 @@ class MemoryBatchTests(TestCase):
 
             result = apply_approved_memory_update_batch(paths, staged["batch_id"])
 
-            self.assertFalse(result["applied"])
-            self.assertEqual(result["reason_code"], "review_linkage_invalid")
-            self.assertFalse((paths.memory_dir / "scopes").exists())
+            self._assert_invalid_review(paths, result)
 
     def test_apply_rejects_a_stored_review_whose_decision_was_changed(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -417,9 +414,7 @@ class MemoryBatchTests(TestCase):
 
             result = apply_approved_memory_update_batch(paths, staged["batch_id"])
 
-            self.assertFalse(result["applied"])
-            self.assertEqual(result["reason_code"], "review_linkage_invalid")
-            self.assertFalse((paths.memory_dir / "scopes").exists())
+            self._assert_invalid_review(paths, result)
 
     def test_apply_rejects_changed_stored_review_metadata(self) -> None:
         mutations = {
@@ -445,9 +440,7 @@ class MemoryBatchTests(TestCase):
 
                 result = apply_approved_memory_update_batch(paths, staged["batch_id"])
 
-                self.assertFalse(result["applied"])
-                self.assertEqual(result["reason_code"], "review_linkage_invalid")
-                self.assertFalse((paths.memory_dir / "scopes").exists())
+                self._assert_invalid_review(paths, result)
 
     def test_apply_binds_candidate_control_metadata_before_any_write(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -459,9 +452,7 @@ class MemoryBatchTests(TestCase):
 
             result = apply_approved_memory_update_batch(paths, staged["batch_id"])
 
-            self.assertFalse(result["applied"])
-            self.assertEqual(result["reason_code"], "review_linkage_invalid")
-            self.assertFalse((paths.memory_dir / "scopes").exists())
+            self._assert_invalid_review(paths, result)
             self.assertFalse((paths.memory_dir / "operations" / "op_apply_forged.json").exists())
 
     def test_apply_rejects_operation_id_owned_by_another_reviewed_batch(self) -> None:
@@ -562,9 +553,7 @@ class MemoryBatchTests(TestCase):
                     )
 
                 result = apply_approved_memory_update_batch(paths, staged["batch_id"])
-                self.assertFalse(result["applied"])
-                self.assertEqual(result["reason_code"], "review_linkage_invalid")
-                self.assertFalse((paths.memory_dir / "scopes").exists())
+                self._assert_invalid_review(paths, result)
 
     def test_apply_rejects_scope_drift_since_staging_before_overwrite(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -1246,9 +1235,7 @@ class MemoryBatchTests(TestCase):
 
                 result = apply_approved_memory_update_batch(paths, staged["batch_id"])
 
-                self.assertFalse(result["applied"])
-                self.assertEqual(result["reason_code"], "review_linkage_invalid")
-                self.assertFalse((paths.memory_dir / "scopes").exists())
+                self._assert_invalid_review(paths, result)
 
     def test_apply_binds_full_candidate_item_membership_before_any_write(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -1280,9 +1267,7 @@ class MemoryBatchTests(TestCase):
 
             result = apply_approved_memory_update_batch(paths, staged["batch_id"])
 
-            self.assertFalse(result["applied"])
-            self.assertEqual(result["reason_code"], "review_linkage_invalid")
-            self.assertFalse((paths.memory_dir / "scopes").exists())
+            self._assert_invalid_review(paths, result)
 
     def test_refused_or_deferred_items_never_write(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
