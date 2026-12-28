@@ -755,7 +755,7 @@ mod tests {
         let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("real");
         let script = tmp.join("dsh");
         // logs its argv and stdin, then replays the first or the second recorded run
-        std::fs::write(
+        crate::test_program::write(
             &script,
             format!(
                 "#!/bin/sh\necho \"$@\" >> '{log}'\ncat >> '{log}'\necho >> '{log}'\ncase \"$*\" in *--session-id*) cat '{b}';; *) cat '{a}';; esac\nsleep 0.3\n",
@@ -763,10 +763,7 @@ mod tests {
                 a = fx.join("dsh-1-first.jsonl").display(),
                 b = fx.join("dsh-2-second.jsonl").display()
             ),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let out = Arc::new(Mutex::new(Vec::<Event>::new()));
         let o = out.clone();
         let chat = DshChat(Arc::new(Inner {
@@ -958,7 +955,7 @@ mod tests {
         let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("real");
         std::fs::write(tmp.join("stale.jsonl"), format!("{STALE}\n")).unwrap();
         let script = tmp.join("dsh");
-        std::fs::write(
+        crate::test_program::write(
             &script,
             format!(
                 "#!/bin/sh\necho \"$@\" >> '{log}'\ncat >> '{log}'\necho >> '{log}'\ncase \"$*\" in *--session-id*) cat '{st}'; exit 1;; *) cat '{a}';; esac\n",
@@ -966,10 +963,7 @@ mod tests {
                 st = tmp.join("stale.jsonl").display(),
                 a = fx.join("dsh-1-first.jsonl").display()
             ),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let out = Arc::new(Mutex::new(Vec::<Event>::new()));
         let o = out.clone();
         let old = "session-0badbeef-0000-4000-8000-000000000003";

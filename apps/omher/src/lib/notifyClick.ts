@@ -36,7 +36,7 @@ const clicks = new Map<string, { run: () => void; bot: string; session?: string;
 let clickSeq = 0;
 const pageId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
 type OpenBot = (bot: string, session?: string) => void;
-export type PhoneNotice = "fileProbeFailed" | "downloadFailed" | "unknown" | "gone" | "conversationOffline" | "renew";
+export type PhoneNotice = "unknown" | "gone" | "conversationOffline" | "renew";
 let showNotice: ((notice: PhoneNotice) => void) | null = null;
 const pendingNotices = new Set<PhoneNotice>();
 

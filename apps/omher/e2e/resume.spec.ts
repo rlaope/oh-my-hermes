@@ -226,6 +226,68 @@ test("after a restart: the bot, its draft and the open panel come back", async (
   await expect(page.getByTestId("composer")).toHaveValue("kami note");
 });
 
+/** Hold the bridge's bot lists until `release`: the page is up, the last chat is not back yet. `opened` lists the
+ *  chats the page asked for, which it does right after it put the last bot back. */
+async function holdBotList(page: Page): Promise<{ release: () => void; opened: string[] }> {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const opened: string[] = [];
+  await page.routeWebSocket((url) => url.port === String(MOCK), (ws) => {
+    const server = ws.connectToServer();
+    const lists = new Set<string>();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.op === "bots.list") lists.add(msg.id);
+      if (msg.op === "chat.open") opened.push(msg.bot ?? msg.params?.bot);
+      server.send(raw);
+    });
+    server.onMessage((raw) => {
+      if (lists.has(JSON.parse(String(raw)).id)) void gate.then(() => ws.send(raw));
+      else ws.send(raw);
+    });
+  });
+  return { release, opened };
+}
+
+for (const [name, nav, view] of [
+  ["Settings", "nav-settings", "settings-view"],
+  ["Automations", "nav-automations", "automations"],
+] as const) {
+  test(`${name} opened while the app starts stays open when the last chat comes back`, async ({ page }) => {
+    await setup(page);
+    await page.getByTestId("bot-friren").click();
+    await expect.poll(async () => (await saved(page))?.bot).toBe("friren");
+
+    const { release, opened } = await holdBotList(page);
+    await page.reload();
+    await page.getByTestId(nav).click();
+    await expect(page.getByTestId(view)).toBeVisible();
+    await expect(page.getByTestId("bot-friren")).toHaveCount(0); // the bots are not known yet
+    release();
+    // the last bot is put back behind the view
+    await expect.poll(() => opened).toContain("friren");
+    await expect(page.getByTestId(view)).toBeVisible();
+    await expect(page.getByTestId("composer")).toHaveCount(0);
+    if (view === "settings-view") {
+      await page.getByTestId("nav-settings").click();
+      await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+      await expect(page.getByTestId("composer")).toBeVisible();
+    }
+  });
+}
+
+test("a start nobody interrupts still opens the last chat, however late the bots are known", async ({ page }) => {
+  await setup(page);
+  await page.getByTestId("bot-friren").click();
+  await expect.poll(async () => (await saved(page))?.bot).toBe("friren");
+  const { release } = await holdBotList(page);
+  await page.reload();
+  await expect(page.getByTestId("nav-settings")).toBeVisible();
+  release();
+  await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+  await expect(page.getByTestId("composer")).toBeVisible();
+});
+
 test("a saved bot that is gone, or a bad snapshot, opens the app as a fresh start", async ({ page }) => {
   await page.addInitScript(() => {
     if (sessionStorage.getItem("__step") === "2") localStorage.setItem("omher.resume", "{not json");

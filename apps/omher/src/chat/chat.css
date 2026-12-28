@@ -1231,7 +1231,13 @@
 .composer.has .send:not(.stop):not(:disabled) {
   box-shadow: 0 0 14px -2px color-mix(in srgb, var(--a2) 55%, transparent);
 }
-.composer:not(.has) .send:not(.stop) {
+.composer-away {
+  margin: 6px 4px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.composer:not(.has) .send:not(.stop),
+.composer .send:disabled {
   background: var(--raise2);
   color: var(--quiet);
 }

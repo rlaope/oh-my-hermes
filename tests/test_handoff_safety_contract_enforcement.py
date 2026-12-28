@@ -2569,6 +2569,12 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "may be shared; read-only, names no remote, and never runs against anything but the "
         "dispatching repo or the unit worktree it just created"
     ),
+    ("src/plugin_bundle/omh/handover_repository.py", ("core.fsmonitor=false", "rev-parse")): (
+        "Local read-only --show-toplevel verifies a registered folder is the repository root. No remote or locks."
+    ),
+    ("src/plugin_bundle/omh/handover_repository.py", ("core.fsmonitor=false", "ls-files")): (
+        "Local read-only --literal-pathspecs ls-files --error-unmatch checks the chat's evidence in the index. No remote or writes."
+    ),
     ("src/plugin_bundle/omh/kanban_lifecycle.py", ("ls-tree",)): (
         "Local, read-only git ls-tree -l verifies the mode, size and blob id of one literal deliverable "
         "path at the recorded commit. No replacement objects, working tree writes or remote operation."

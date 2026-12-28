@@ -1690,6 +1690,27 @@ class NeedsYou(BridgeCase):
                 await asyncio.sleep(0.7)
             self.assertEqual([(e["reason"], e.get("answers")) for e in s.events if e["event"] == "prompt.expired"], [("timeout", None)])
 
+    async def test_a_timer_that_wakes_before_its_time_still_ends_the_wait(self):
+        """asyncio may wake a timer up to one clock step early (16 ms on Windows). Here the clock stands still, so it
+        never says that the time is up."""
+        for expired in (True, False):
+            with self.subTest(expired=expired):
+                async with Env() as env:
+                    env.bridge.clock = lambda: 1000.0
+                    with mock.patch.object(ob, "INTERVIEW_LEAD", 0.6):
+                        s, c = await self.interview(env, "clarify:\n  timeout: 1\n", questions=self.QUESTIONS[2:])
+                        if expired:  # the pick was there, and Hermes takes it no longer
+                            c.answers["clarify.lock"] = {"status": "expired"}
+                            await self.save(s, request_id="srq-abc123", question_id="q3", answer="the beta")
+                            self.assertEqual(self.locks(c), [])
+                        await asyncio.sleep(0.7)
+                        if not expired:  # a pick made after the hand-over: no timer is left to take it along
+                            self.assertEqual(self.locks(c), [])
+                            await self.save(s, request_id="srq-abc123", question_id="q3", answer="the beta")
+                    self.assertEqual(self.locks(c), [("q3", "the beta")])
+                    self.assertEqual([(e["reason"], e.get("answers")) for e in s.events if e["event"] == "prompt.expired"],
+                                     [("timeout", None)] if expired else [("resolved", {"q3": "the beta"})])
+
     def replay(self, c, answers, questions=None):
         """The next read of the main chat hands the ask over again, as Hermes does."""
         c.answers["session.resume"] = lambda p: {"session_id": MAIN_RUNTIME, "messages": [], "open_requests": [
@@ -2412,7 +2433,12 @@ class ReadOnlyRule(BridgeCase):
             self.assertIsNone(re.search(rf"\b{re.escape(needle)}\b", src), needle)
         # `openai` (voice notice, rule 54) and `anthropic` (Hermes `session_model_usage.billing_provider` slug)
         # appear as provider ids only: neither client library is ever imported or called.
-        self.assertIsNone(re.search(r"\b(?:import openai|from openai|openai\.)", src))
+        # One exception, the quoted host name `.openai.azure.com`: rule 126 compares an address from the settings with it, as
+        # Hermes gives such a host the OpenAI key. It is text only, nothing connects to it from here.
+        client = r"\b(?:import openai|from openai|openai\.(?!azure\.com\"))"
+        self.assertIsNone(re.search(client, src))
+        for use in ("import openai", "from openai import OpenAI", "openai.chat.completions", "openai.AzureOpenAI(", "openai.azure.chat"):
+            self.assertIsNotNone(re.search(client, use), use)
         self.assertIsNone(re.search(r"\b(?:import anthropic|from anthropic|anthropic\.)", src))
         # HTTP stays in the audited voice, emoji, cloud, ACP and rule 102 component metadata readers.
         # tests/test_omher_boundary.py pins each function and connection type.
@@ -6616,6 +6642,40 @@ class Accounts(unittest.TestCase):
         self.assertEqual((two["email"], two["state"], two["label"]), ("two@example.com", "limited", "Two"))
         self.assertIsNotNone(two["resets_at"])
 
+    def test_two_pages_that_auto_switch_at_once_switch_once(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp, "USERPROFILE": tmp}):
+            root = ob.omher_accounts_root()
+            for one in ("a", "b", "c"):
+                (root / "claude" / one).mkdir(parents=True)
+            clock, sent = [100.0], []
+            bridge = ob.Bridge(token=TOKEN, hermes_home=Path(tmp) / "hermes")
+            bridge.clock = lambda: clock[0]
+
+            async def emit(event, bot, **fields):
+                sent.append((event, fields))
+            bridge.emit = emit
+
+            async def switch(account, **p):
+                try:
+                    reply = await bridge.op_accounts_set_active({"cli": "claude", "account": account, **p})
+                except ob.BridgeError as e:
+                    return e.code
+                await reply.after()
+                return ob._read_active(root)["claude"]
+
+            async def go():
+                self.assertEqual(await switch("a"), "a")
+                self.assertEqual(await asyncio.gather(switch("b", auto=True), switch("c", auto=True)), ["b", "switched"])
+                clock[0] += ob.AUTO_SWITCH_GAP - 1
+                self.assertEqual(await switch("c", auto=True), "switched")
+                self.assertEqual(await switch("a"), "a")  # the person is never held
+                clock[0] += 1
+                self.assertEqual(await switch("a", auto=True), "switched")  # a page that read before it was changed
+                self.assertEqual(await switch("nope", auto=True), "not_found")
+                self.assertEqual(await switch("c", auto=True), "c")  # a refused one holds nothing
+            asyncio.run(go())
+            self.assertEqual(sent, [("accounts.update", f) for f in ({}, {"auto": True}, {}, {"auto": True})])
+
     def test_ops_are_registered_and_accounts_code_runs_no_program_or_http(self):
         bridge = ob.Bridge(token=TOKEN, hermes_home=Path(tempfile.gettempdir()))
         for op in ("accounts.list", "accounts.add", "accounts.remove", "accounts.set_active", "accounts.label",
@@ -7025,8 +7085,11 @@ class Peers(BridgeCase):
                 r = await s.req("peers.attach", **bad)
                 self.assertEqual(r["error"]["code"], "bad_request", bad)
             await self._attach(s, url)
+            self.assertFalse([e for e in s.events if e["event"] == "bots.update" and "removed" in e])
             r = await s.req("peers.detach", peer="mac")
             self.assertTrue(r["ok"])
+            # pages keep the open chat of a computer that is only not attached, and close a removed one's
+            await s.until(lambda ev: any(e["event"] == "bots.update" and e.get("removed") == "mac" for e in ev))
             names = [b["name"] for b in (await s.req("bots.list"))["result"]["bots"]]
             self.assertEqual([n for n in names if ":" in n], [])
             self.assertIn("kami", names)

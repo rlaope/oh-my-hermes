@@ -54,7 +54,9 @@ const FORBIDDEN = [
   /\/src\/sessions\/(?:sessions|SessionView|SessionPlans|SessionsSection|NewTerminal|TermMediaViewer|TermShareCard|termShare)\.tsx?$/i,
   /\/src\/sessions\/term\/(?:engine|engine-input|TermView|TermMenu)\.tsx?$/i,
   /\/src\/terminal\/(?:Panel|terms|host)\.tsx?$/i,
-  /\/src\/settings\/(?:agents|providers)\//i,
+  /\/src\/settings\/(?:(?:agents|providers)\/|Settings\.slot\.tsx$)/i,
+  /\/src\/connections\/ConnectionsPage\.tsx$/i, // Settings › Connections is the computer's (rule 122)
+  /\/src\/sessions\/theme-host\.ts$/i, // theme files are the computer's (rule 120)
   /\/src\/peers\/(?:AttachCard|ForwardAsk|RemoteMachines|UserDeviceSection|links)\.tsx?$/i,
 ];
 

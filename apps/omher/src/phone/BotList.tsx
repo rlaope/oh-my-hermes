@@ -24,6 +24,7 @@ export function BotList() {
   return (
     <>
       <ConnectionLine />
+      {s.computerGone && <p className="ph-empty" role="status" data-testid="phone-computer-gone">{t("home.computerGone", { name: s.computerGone })}</p>}
       {botsRead && !bots.length && <p className="ph-empty" data-testid="phone-no-bots">{t("phone.noBots")}</p>}
       <ul className="ph-list" data-testid="phone-bots">
         {bots.map((b) => {

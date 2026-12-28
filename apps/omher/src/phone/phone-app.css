@@ -124,9 +124,45 @@
   min-width: 44px;
   min-height: 44px;
 }
+/* a closed card's line: no pointer to read a cut one with, so it takes up to three lines */
+.window.phone div.card-line {
+  height: auto;
+  min-height: 24px;
+  align-items: baseline;
+}
+.window.phone div.card-line .line-t {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* a message's hover buttons stand past its edge: the chat never moves sideways */
 .window.phone .thread {
   overflow-x: hidden;
+}
+/* copy and read aloud hang 22px under their answer: room for them, or the next bubble covers them and the last pair
+   lies on the message box's coloured line. From the first word on: the text does not move when they come */
+.window.phone .msg.a:not(.bm-in) .b.md {
+  margin-bottom: 14px;
+}
+/* a thread: the bot's whole face over its answer, as in the main chat */
+.window.phone.narrow .msg.a.face > span.msg-face {
+  width: 28px;
+  height: 28px;
+}
+/* and one line at the top: the bot's name and the thread's title are each as wide as they are, and only where both do
+   not fit the longer one ends in "…" */
+.window.phone.narrow .main .th-head {
+  flex-wrap: nowrap;
+}
+.window.phone.narrow .main .th-head .who-btn {
+  flex: 1 1 40%;
+  max-width: max-content;
+}
+.window.phone.narrow .main .th-head-title {
+  flex: 1 1 40%;
+  max-width: max-content;
 }
 
 /* ---- a tab: title, list, tabs ---- */
@@ -585,6 +621,33 @@
 }
 .ph-sheet::backdrop {
   background: rgb(0 0 0 / 0.5);
+}
+/* a login or a code: the card without its own frame, its fields as large as a finger needs */
+.ph-ask:focus {
+  outline: 0;
+}
+.ph-ask .card-secure {
+  max-width: none;
+  margin: 0;
+  padding: 4px 16px 8px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.ph-ask .secure-field .card-in {
+  height: 44px;
+  /* 16px: Safari on iOS zooms into a smaller field */
+  font-size: 16px;
+}
+.ph-ask .secure-eye {
+  min-width: 44px;
+}
+.ph-ask .card-acts {
+  gap: 8px;
+}
+.ph-ask .card-acts > .card-btn {
+  flex: 1;
+  min-height: 44px;
 }
 .ph-sheet-b {
   padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));

@@ -18,7 +18,7 @@ export function PhoneNotice() {
     const show = (key: Key) => setShown((prev) => (prev.includes(key) ? prev : [...prev, key]));
     const offs = [
       onStorageFailure(() => show("storage.unavailable")),
-      onPhoneNotice((n) => show(n === "downloadFailed" ? "tmenu.downloadFailed" : n === "fileProbeFailed" ? "term.fileProbeFailed" : `push.${n}`)),
+      onPhoneNotice((n) => show(`push.${n}`)),
     ];
     // remote/phone.js reloads by itself unless the page says it has something to say first
     const update = (e: Event) => {

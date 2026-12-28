@@ -12,7 +12,6 @@ import { usePendingRequests } from "../sessions/termShare";
 import { useTermAsks } from "../sessions/termAsks";
 import { getSessions } from "../sessions/sessions";
 import { useBlockedAsks } from "../items/blocked";
-import { phonePage } from "./remote";
 import { getPushBridge } from "../settings/PushSettings";
 
 /** The number shown: every open ask, at most 99 (the Dock cuts longer labels). */
@@ -31,12 +30,6 @@ export function useAsksBadge(): void {
     if (typeof document !== "undefined") {
       const baseTitle = "omher";
       document.title = n > 0 ? `(${n}) ${baseTitle}` : baseTitle;
-    }
-    // an installed phone app shows the count on its own icon (the server's Dock is not the phone's)
-    if (phonePage()) {
-      const nav = navigator as Navigator & { setAppBadge?: (count?: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
-      void (n > 0 ? nav.setAppBadge?.(n) : nav.clearAppBadge?.())?.catch(() => undefined);
-      return;
     }
     void getHost()
       .badge(n)

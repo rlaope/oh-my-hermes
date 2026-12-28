@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "deep-tide",
+  "name": "Deep Tide",
+  "author": "omher",
+  "license": "MIT",
+  "kind": "dark",
+  "colors": {
+    "foreground": "#d7e6ea",
+    "background": "#0b1722",
+    "cursor": "#ffc27a",
+    "cursorAccent": "#0b1722",
+    "selectionBackground": "#1f4a5a",
+    "selectionForeground": "#f0f8fa",
+    "black": "#182936",
+    "red": "#f2918b",
+    "green": "#88cfa6",
+    "yellow": "#e2c57f",
+    "blue": "#82b7ec",
+    "magenta": "#c2a5e6",
+    "cyan": "#6fcfd3",
+    "white": "#c2d3d9",
+    "brightBlack": "#7f98a4",
+    "brightRed": "#ffb2ac",
+    "brightGreen": "#ade4c2",
+    "brightYellow": "#f3dca4",
+    "brightBlue": "#abd0f8",
+    "brightMagenta": "#d9c4f3",
+    "brightCyan": "#9fe6e8",
+    "brightWhite": "#eef7f9"
+  },
+  "background": {
+    "type": "gradient",
+    "from": "#0b1a2e",
+    "to": "#12525c",
+    "angle": 175,
+    "veil": 0.35
+  }
+}

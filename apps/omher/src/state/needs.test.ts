@@ -185,6 +185,11 @@ describe("SESSIONS chats in the one ask model", () => {
     });
     expect(askFrom(s, "agent:s1")).toBe("web-app · Claude Code");
     expect(askFrom(s, "agent:gone")).toBe("agent:gone");
+    // a chat no list named yet: its bot's name as the person set it, never the key
+    const named: AppState = { ...s, bots: [{ ...bot("kami"), display_name: "Weekend planner" }, { ...bot("mac-mini:mini"), display_name: "Mini" }] };
+    expect(askFrom(named, fold)).toBe("Weekend planner");
+    expect(askFrom(named, folderKey("mac-mini:mini", "f1"))).toBe("Mini");
+    expect(askFrom(named, folderKey("removed", "f1"))).toBe("removed");
     setChatRoute("agent:s1", null);
     // expiry of a folder chat's ask (prompt.expired tagged with `session`) closes it like a bot's
     s = run(s, [{ event: "prompt.expired", bot: "kami", session: "f1", request_id: "iv", reason: "timeout" }]);

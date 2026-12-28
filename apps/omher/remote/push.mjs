@@ -43,12 +43,18 @@ const DEFAULT_DONE_MIN_TURN_MS = 15_000;
 const DEFAULT_DONE_DELAY_MS = 1200;
 
 export const ALERT_KINDS = Object.freeze(["permission", "question", "done", "error"]);
+/** Notices for the two prompts a phone may answer (rule 121). They follow the "Questions" switch. */
+const SECURE_NOTES = ["login", "code"];
+const SECURE_KINDS = { "vault.save_login": "login", "vault.code": "code" };
+const FOCUS_RECHECK_MS = 1000;
 const VALID_LANGS = new Set(["en", "ko", "ja", "zh"]);
 
 const COPY = {
   en: {
     permissionTitle: (who) => `${who} needs your approval`,
     questionTitle: (who) => `${who} has a question`,
+    loginTitle: (who) => `${who} is waiting for a login`,
+    codeTitle: (who) => `${who} is waiting for a code`,
     doneTitle: (who) => `${who} finished`,
     errorTitle: (who) => `${who} stopped with an error`,
     allow: "Allow once",
@@ -64,6 +70,8 @@ const COPY = {
   ko: {
     permissionTitle: (who) => `${who} 승인이 필요해요`,
     questionTitle: (who) => `${who} 질문이 있어요`,
+    loginTitle: (who) => `${who} 로그인 대기 중`,
+    codeTitle: (who) => `${who} 인증 코드 대기 중`,
     doneTitle: (who) => `${who} 작업이 끝났어요`,
     errorTitle: (who) => `${who} 오류로 멈췄어요`,
     allow: "이번만 허용",
@@ -79,6 +87,8 @@ const COPY = {
   ja: {
     permissionTitle: (who) => `${who} が承認を待っています`,
     questionTitle: (who) => `${who} から質問があります`,
+    loginTitle: (who) => `${who} がログインを待っています`,
+    codeTitle: (who) => `${who} がコードを待っています`,
     doneTitle: (who) => `${who} の作業が完了しました`,
     errorTitle: (who) => `${who} がエラーで停止しました`,
     allow: "1回だけ許可",
@@ -94,6 +104,8 @@ const COPY = {
   zh: {
     permissionTitle: (who) => `${who} 需要你的批准`,
     questionTitle: (who) => `${who} 有一个问题`,
+    loginTitle: (who) => `${who} 正在等待登录`,
+    codeTitle: (who) => `${who} 正在等待验证码`,
     doneTitle: (who) => `${who} 已完成任务`,
     errorTitle: (who) => `${who} 因出错而停止`,
     allow: "仅本次允许",
@@ -583,6 +595,9 @@ export function createPushService({
   doneMinTurnMs = DEFAULT_DONE_MIN_TURN_MS,
   unansweredFallbackMs = DEFAULT_UNANSWERED_FALLBACK_MS,
   transport = null,
+  // whether any phone page is connected now. A page that was killed says nothing, and its last word on what it shows
+  // counts for 90 s; but the bridge starts to count a waiting login down when that page's connection ends.
+  phoneHere = () => true,
   log = () => {},
 } = {}) {
   let vapid = null;
@@ -1100,12 +1115,15 @@ export function createPushService({
     const who = note.who || note.bot || "omher";
     if (note.kind === "permission") return { ...note, title: c.permissionTitle(who), body: note.body || c.waiting };
     if (note.kind === "question") return { ...note, title: c.questionTitle(who), body: note.body || c.waiting };
+    // rule 121: that a bot waits and for which of the two, never the site
+    if (note.kind === "login") return { ...note, title: c.loginTitle(who), body: c.waiting };
+    if (note.kind === "code") return { ...note, title: c.codeTitle(who), body: c.waiting };
     if (note.kind === "error") return { ...note, title: c.errorTitle(who), body: note.body || c.failed };
     return { ...note, title: c.doneTitle(who), body: note.body || c.finished };
   }
 
   function enabledFor(note) {
-    return !stopped && !stateError && vapid && config.enabled && config.kinds[note.kind] !== false
+    return !stopped && !stateError && vapid && config.enabled && config.kinds[SECURE_NOTES.includes(note.kind) ? "question" : note.kind] !== false
       && !isTargetMuted(note.bot, note.session);
   }
 
@@ -1117,7 +1135,10 @@ export function createPushService({
     const fire = async () => {
       pendingTimers.delete(tag);
       if (!enabledFor(note) || (note.promptKey && livePrompts.get(note.promptKey)?.tag !== note.tag)) return;
-      if (isTargetFocused(note.bot, note.session)) {
+      const secure = SECURE_NOTES.includes(note.kind);
+      if (isTargetFocused(note.bot, note.session) && (!secure || phoneHere())) {
+        // the person has the chat open and may leave it to look up the code: from then on only a notice keeps the bot waiting
+        if (secure) return scheduleNotification(note, FOCUS_RECHECK_MS);
         if ((note.kind === "permission" || note.kind === "question") && note.promptKey && unansweredFallbackMs > 0) {
           const prevSent = sentNotifications.get(tag);
           if (prevSent?.fallbackTimer) clearTimeout(prevSent.fallbackTimer);
@@ -1130,7 +1151,8 @@ export function createPushService({
         }
         return;
       }
-      await dispatchNotification(note);
+      const sent = await dispatchNotification(note);
+      note.told?.(sent.webpush.some((x) => x.ok));
     };
     if (delayMs <= 0) {
       void fire();
@@ -1245,6 +1267,40 @@ export function createPushService({
     }, askDelayMs);
   }
 
+  /** A bot waits for a login or a code. A notice says so, with no site; and the bridge is told whether a push service
+   *  took it, since it keeps the bot waiting only for a phone that was really told (`secure.hold`, rule 121). */
+  function announceSecure(ev, bot, session) {
+    const promptKey = occurrence("secure", bot, session, ev.request_id);
+    if (settledPrompts.has(promptKey)) return;
+    const hold = (accepted) => {
+      void bridgeCall?.("secure.hold", { bot, ...(session ? { session } : {}), request_id: ev.request_id, kind: ev.kind, accepted })
+        .catch(() => log("push secure hold refused"));
+    };
+    const deadline = Number.isFinite(ev.left_s) ? Date.now() + Math.min(ev.left_s * 1000, 0x7fffffff) : Infinity;
+    const prior = livePrompts.get(promptKey);
+    if (prior) {
+      shortenExpiry(promptKey, prior, deadline);
+      if (prior.accepted) hold(true); // raised again by a bridge that may have forgotten it
+      return;
+    }
+    if (deadline <= Date.now()) return rememberClosed(promptKey);
+    const kind = SECURE_KINDS[ev.kind];
+    if (livePrompts.size >= MAX_TRACKED_MAPS || !enabledFor({ kind, bot, session })) return hold(false);
+    const tag = "ask:" + crypto.randomBytes(16).toString("hex");
+    const prompt = { type: "secure", bot, session, requestId: ev.request_id, tag, choices: [], deadline: Infinity };
+    livePrompts.set(promptKey, prompt);
+    shortenExpiry(promptKey, prompt, deadline);
+    scheduleNotification({
+      kind, bot, session, tag, promptKey,
+      url: chatUrl(bot, session),
+      told: (accepted) => {
+        if (livePrompts.get(promptKey) !== prompt) return;
+        prompt.accepted = accepted;
+        hold(accepted);
+      },
+    }, askDelayMs);
+  }
+
   function handleBridgeEvent(ev) {
     if (stopped || !ev || typeof ev !== "object" || typeof ev.event !== "string") return;
     const bot = typeof ev.bot === "string" ? ev.bot : "";
@@ -1270,11 +1326,15 @@ export function createPushService({
       announcePrompt(ev, bot, session);
       return;
     }
+    if (ev.event === "secure.waiting" && bot && Object.hasOwn(SECURE_KINDS, ev.kind) && typeof ev.request_id === "string" && ev.request_id) {
+      announceSecure(ev, bot, session);
+      return;
+    }
     if (ev.event === "approval.resolved" || ev.event === "clarify.resolved" || ev.event === "prompt.expired") {
       const kind = ev.event.startsWith("approval") ? "approval" : ev.event.startsWith("clarify") ? "clarify" : "";
       const rid = typeof ev.request_id === "string" ? ev.request_id : "";
       if (bot && rid) {
-        for (const type of kind ? [kind] : ["approval", "clarify"]) rememberClosed(occurrence(type, bot, session, rid));
+        for (const type of kind ? [kind] : ["approval", "clarify", "secure"]) rememberClosed(occurrence(type, bot, session, rid));
       }
       endPrompts(p => p.bot === bot && p.session === session && (!rid || p.requestId === rid)
         && (!kind || p.type === kind), true);
@@ -1587,7 +1647,7 @@ export function startPushWatcher(options) {
   };
 }
 
-function watchBridge({ push, findBridge, log = () => {} }) {
+function watchBridge({ push, findBridge, log = () => {}, way = "unknown" }) {
   let stopped = false;
   let ws = null;
   let connecting = false;
@@ -1634,7 +1694,7 @@ function watchBridge({ push, findBridge, log = () => {} }) {
       return;
     }
     try {
-      const sock = new WebSocket(url, { headers: { "X-Omher-Client": "phone" } });
+      const sock = new WebSocket(url, { headers: { "X-Omher-Client": "phone", "X-Omher-Push": "1", "X-Omher-Way": way } });
       ws = sock;
       sock.onopen = () => {
         if (ws !== sock || stopped) return;

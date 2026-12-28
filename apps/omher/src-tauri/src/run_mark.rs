@@ -224,8 +224,15 @@ pub fn held(home: &Path) -> Option<bool> {
 
 /// [`take_lock`] at a start: tried again for a moment, as [`held`] may be asking just then.
 fn take_lock_at_start(home: &Path) -> Option<std::fs::File> {
+    take_lock_in_five(home, || std::thread::sleep(std::time::Duration::from_millis(10)))
+}
+
+/// Five tries at [`take_lock`], with `pause` between them (a test lets the asker go in it).
+fn take_lock_in_five(home: &Path, mut pause: impl FnMut()) -> Option<std::fs::File> {
     (0..5).find_map(|i| {
-        std::thread::sleep(std::time::Duration::from_millis(if i == 0 { 0 } else { 10 }));
+        if i > 0 {
+            pause();
+        }
         take_lock(home)
     })
 }
@@ -348,6 +355,16 @@ mod tests {
         home
     }
 
+    /// Wait until `free`, within a generous bound. A lock is not always free the moment its file is dropped here: a
+    /// process another test starts just then holds a copy of the descriptor until its own program runs.
+    fn until(free: impl Fn() -> bool) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !free() {
+            assert!(std::time::Instant::now() < end, "the lock was never let go");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     const MIN: u64 = 60 * 1000;
 
     /// Review K5: a start that finds a keeper's terminals waiting waits for the run lock the old omher still holds,
@@ -377,7 +394,7 @@ mod tests {
         assert!(wait_free(&home, Duration::from_secs(30)), "let go within the bound: free");
         assert!(released.load(Ordering::SeqCst), "free only once it was let go");
         release.join().unwrap();
-        assert!(take_lock(&home).is_some(), "and the start can take it");
+        until(|| take_lock(&home).is_some()); // and the start can take it
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -459,7 +476,8 @@ mod tests {
         let app = take_lock(&home).unwrap();
         assert_eq!((held(&home), held(&other)), (Some(true), Some(false)), "an omher in another home is not this one");
         drop(app);
-        assert_eq!(held(&home), Some(false), "the file stays, the lock does not");
+        until(|| held(&home) == Some(false)); // the file stays, the lock does not
+        assert!(lock_path(&home).exists());
         // one that asks at the very moment omher starts: the start gets its lock, and two that ask see no omher
         let asking = std::fs::File::open(lock_path(&home)).unwrap();
         #[cfg(unix)]
@@ -470,12 +488,19 @@ mod tests {
             assert_eq!(held(&home), Some(false));
             assert!(take_lock(&home).is_none());
         }
-        let done = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(15));
-            drop(asking);
+        // the asker goes only after the start's first try, so that try always meets it
+        let (mut asking, mut pauses) = (Some(asking), 0);
+        let lock = take_lock_in_five(&home, || {
+            pauses += 1;
+            drop(asking.take());
+            until(|| take_lock(&home).is_some());
         });
-        assert!(take_lock_at_start(&home).is_some());
-        done.join().unwrap();
+        assert!(lock.is_some(), "the start gets its lock once the asker lets go");
+        assert!(pauses > 0, "its first try met the asker");
+        assert_eq!(held(&home), Some(true), "and it holds it");
+        let began = std::time::Instant::now();
+        assert!(take_lock_at_start(&home).is_none());
+        assert!(began.elapsed() >= std::time::Duration::from_millis(40), "a start waits between its tries");
     }
 
     #[cfg(unix)]

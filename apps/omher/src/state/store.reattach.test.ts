@@ -2,8 +2,8 @@
 // restart from a terminal) comes back as `bot.restarted`, which the bridge now sends for that too. The open chat
 // then reads its history again and drops the error it showed while the gateway was away: the 2026-11-21 run showed
 // only the message sent after the update and kept "Kami is not reachable (… Gateway draining: update_paused)".
-import { expect, it } from "vitest";
-import { createStore, selectSidebarBots, selectTimeline, type BridgeLike } from "./store";
+import { expect, it, vi } from "vitest";
+import { CHAT_READ_MS, createStore, selectSidebarBots, selectTimeline, type BridgeLike } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 
@@ -16,6 +16,7 @@ function fixture() {
   let event!: (e: BridgeEvent) => void;
   let draining = false;
   let messages = HISTORY;
+  let opening: (() => Promise<void>) | null = null;
   const calls: string[] = [];
   const bridge: BridgeLike = {
     connect: async () => {},
@@ -31,6 +32,7 @@ function fixture() {
         return { bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
       if (op === "chat.open") {
         if (draining) throw { code: "bot_offline", message: "kami is offline: Gateway draining: update_paused" };
+        await opening?.();
         return { session_id: "s-kami", messages, running: false, model: "m", provider: "p", reasoning: "high" };
       }
       if (op === "elsewhere.list") return { sessions: [] };
@@ -52,6 +54,10 @@ function fixture() {
     messages: (m: typeof HISTORY) => {
       messages = m;
     },
+    /** what every chat.open does before it answers */
+    opening: (fn: () => Promise<void>) => {
+      opening = fn;
+    },
   };
 }
 const settle = () => new Promise((r) => setTimeout(r, 30));
@@ -71,6 +77,76 @@ it("a chat first opened while the gateway drained loads its history and drops th
   await settle();
   expect(f.store.getState().chats.kami.openError).toBeNull();
   expect(texts(f)).toEqual(["earlier question", "earlier answer"]);
+});
+
+it("the old error goes when the bot is back, not only when the slow first read has answered", async () => {
+  const f = fixture();
+  f.draining(true);
+  await f.store.actions.init();
+  await settle();
+  expect(f.store.getState().chats.kami.openError).toContain("update_paused");
+  f.draining(false);
+  let answer!: () => void;
+  f.opening(() => new Promise((r) => (answer = r)));
+  f.event({ event: "bot.status", bot: "kami", status: "online", running: false } as BridgeEvent);
+  f.event({ event: "bot.restarted", bot: "kami", ok: true } as BridgeEvent);
+  await settle();
+  // never read: the chat loads, it does not greet as an empty one would
+  expect(f.store.getState().chats.kami).toMatchObject({ openError: null, loaded: false });
+  answer();
+  await settle();
+  expect(f.store.getState().chats.kami).toMatchObject({ openError: null, loaded: true });
+  expect(texts(f)).toEqual(["earlier question", "earlier answer"]);
+});
+
+it("the first read after a start that times out runs once more, and no more than once", async () => {
+  for (const failures of [1, 9]) {
+    const f = fixture();
+    f.draining(true);
+    await f.store.actions.init();
+    await settle();
+    f.draining(false);
+    let left = failures;
+    f.opening(async () => {
+      if (left-- > 0) throw { code: "timeout", message: "the gateway did not answer in time" };
+    });
+    const before = f.calls.filter((c) => c === "chat.open:kami").length;
+    f.event({ event: "bot.restarted", bot: "kami", ok: true } as BridgeEvent);
+    await settle();
+    expect(f.calls.filter((c) => c === "chat.open:kami").length - before).toBe(2);
+    expect(f.store.getState().chats.kami.openError).toBe(failures === 1 ? null : "the gateway did not answer in time");
+    expect(texts(f)).toEqual(failures === 1 ? ["earlier question", "earlier answer"] : []);
+  }
+});
+
+it("a read that never answers puts an error back on a chat it took one from, so a click reads it again", async () => {
+  vi.useFakeTimers();
+  try {
+    const wait = (ms = 30) => vi.advanceTimersByTimeAsync(ms);
+    const f = fixture();
+    void f.store.actions.init();
+    await wait();
+    expect(texts(f)).toEqual(["earlier question", "earlier answer"]);
+    f.draining(true);
+    f.event({ event: "bot.restarted", bot: "kami", ok: true } as BridgeEvent);
+    await wait();
+    expect(f.store.getState().chats.kami.openError).toContain("update_paused");
+    f.draining(false);
+    f.opening(() => new Promise(() => {}));
+    f.event({ event: "bot.restarted", bot: "kami", ok: true } as BridgeEvent);
+    await wait();
+    // its messages stay while the read runs
+    expect(f.store.getState().chats.kami).toMatchObject({ openError: null, loaded: true });
+    await wait(2 * CHAT_READ_MS + 200); // the read and its one retry are both given up
+    expect(f.store.getState().chats.kami.openError).toBe("no answer from Hermes");
+    expect(texts(f)).toEqual(["earlier question", "earlier answer"]);
+    f.opening(async () => {});
+    void f.store.actions.selectBot("kami");
+    await wait();
+    expect(f.store.getState().chats.kami.openError).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("an open chat re-reads after its gateway came back, with no row twice", async () => {

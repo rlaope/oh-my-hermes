@@ -744,7 +744,8 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # Rebased on main: restoring heretic's body reproduces main's bb9a0a50...6a21.
         # repeated bytes stay at main's 86490.
         # terminal-theme's body joins the legacy set; dropping only that body reproduces ea859a68...8354.
-        self.assertEqual(_digest(legacy_hashes), '15b4be32a43706bdec80a25f1f3051559c10d1ac797e9eb6661d907a40828792')
+        # Only terminal-theme names the themes that come with omher. Restoring its body reproduces 15b4be32...8792.
+        self.assertEqual(_digest(legacy_hashes), '0a2136081c42e089bb1eacd6a90448c7082a308ddf22c3bdf0c47f97d50b5a52')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

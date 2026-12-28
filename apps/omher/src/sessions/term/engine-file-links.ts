@@ -10,8 +10,7 @@
 // turns it off.
 import type { IDisposable, ILink, Terminal } from "@xterm/xterm";
 import { t } from "../../i18n";
-import { downloadFileLink, openFileLink, probeFileLink, type FileLinkAct } from "../../lib/fileLinks";
-import { phonePage } from "../../app/remote";
+import { openFileLink, probeFileLink, type FileLinkAct } from "../../lib/fileLinks";
 import { hideTermMediaHover, mediaAllowedForAct, openTermMediaViewer, showTermMediaHover } from "../../lib/termMedia";
 import type { CellRow } from "./engine-cell-links";
 import { cellRows, isMacPlatform, linkModifier, tipTop } from "./engine-links";
@@ -23,13 +22,6 @@ export const FILE_PATH_MAX = 1024;
 export const FILE_PROBE_WAIT_MS = 2000;
 /** How long an answer about one path in one terminal's folder stands. */
 export const FILE_PROBE_KEEP_MS = 2000;
-const MAX_PENDING_PROBES = 2;
-type ProbeResult = FileLinkAct | null | undefined;
-interface ProbeState {
-  active: { key: string; result: Promise<ProbeResult> } | null;
-  pending: number;
-}
-const probes = new WeakMap<HTMLElement, ProbeState>();
 /** Keep the usual 33 rows, allowing for a quoted path of wide characters on narrow terminals. */
 const FILE_WRAP_MIN_ROWS = 33;
 const FILE_WRAP_MAX_ROWS = 128;
@@ -196,43 +188,6 @@ export function getTermPlace(host: HTMLElement): TermPlace | null {
   return placeOf.get(host)?.() ?? null;
 }
 
-/** Hover and touch share the same deadline. A null answer means no link, undefined means no answer. */
-export async function probeTermFile(host: HTMLElement, place: TermPlace, path: string): Promise<ProbeResult> {
-  const state = probes.get(host) ?? { active: null, pending: 0 };
-  const key = keyOf(place, path);
-  if (state.active) return state.active.key === key ? state.active.result : undefined;
-  if (state.pending >= MAX_PENDING_PROBES) return undefined;
-  probes.set(host, state);
-  state.pending++;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), FILE_PROBE_WAIT_MS)));
-  const answer = probeFileLink(place.pty, path, place.cwd).finally(() => { state.pending--; });
-  const result = Promise.race([answer, late]).catch(() => undefined);
-  state.active = { key, result };
-  try {
-    return await result;
-  } finally {
-    clearTimeout(timer);
-    state.active = null;
-  }
-}
-
-export function filePathAt(term: Terminal, host: HTMLElement, x: number, y: number): { place: TermPlace; path: string } | null {
-  if (!readTermSettings().fileLinks) return null;
-  const place = placeOf.get(host)?.() ?? null;
-  if (!place) return null;
-  const screen = term.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
-  if (!screen || !(screen.width > 0) || !(screen.height > 0)) return null;
-  const col = Math.floor(((x - screen.left) / screen.width) * term.cols);
-  const row = term.buffer.active.viewportY + Math.floor(((y - screen.top) / screen.height) * term.rows);
-  if (col < 0 || col >= term.cols || row < 0) return null;
-  const rows = cellRows(term);
-  const hit = fileLinksAt(rows, row).find(
-    (l) => (row > l.start.y || (row === l.start.y && col >= l.start.x)) && (row < l.end.y || (row === l.end.y && col <= l.end.x)),
-  );
-  return hit ? { place, path: hit.found.path } : null;
-}
-
 /** The shell's answers, by terminal, folder and path, each for FILE_PROBE_KEEP_MS. */
 const answers = new Map<string, { act: FileLinkAct | null; at: number }>();
 const ANSWERS_MAX = 64;
@@ -258,10 +213,6 @@ export function activateFileLink(event: MouseEvent, confirmed: boolean, place: T
   if (open === openFileLink && mediaAllowedForAct(path, act) && readTermSettings().images) {
     hideTermMediaHover();
     openTermMediaViewer(place, path);
-    return true;
-  }
-  if (open === openFileLink && phonePage()) {
-    if (act === "open") void downloadFileLink(place.pty, path, place.cwd);
     return true;
   }
   void open(place.pty, path, place.cwd).catch(() => undefined);

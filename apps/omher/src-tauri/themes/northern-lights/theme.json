@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "northern-lights",
+  "name": "Northern Lights",
+  "author": "omher",
+  "license": "MIT",
+  "kind": "dark",
+  "colors": {
+    "foreground": "#d8e8e4",
+    "background": "#0a161c",
+    "cursor": "#7fe6b8",
+    "cursorAccent": "#0a161c",
+    "selectionBackground": "#1f4a4c",
+    "selectionForeground": "#f0faf6",
+    "black": "#1a2b32",
+    "red": "#f0908c",
+    "green": "#84d6a4",
+    "yellow": "#dccb86",
+    "blue": "#82b8e6",
+    "magenta": "#c3a3e6",
+    "cyan": "#74d0cc",
+    "white": "#c3d6d2",
+    "brightBlack": "#7f9a9a",
+    "brightRed": "#ffb1ac",
+    "brightGreen": "#abe9c1",
+    "brightYellow": "#eee0a9",
+    "brightBlue": "#abd1f5",
+    "brightMagenta": "#dac2f4",
+    "brightCyan": "#a0e6e1",
+    "brightWhite": "#eefaf6"
+  },
+  "background": {
+    "type": "image",
+    "file": "scene.jpg",
+    "fit": "cover",
+    "soften": "none",
+    "veil": 0.5
+  }
+}

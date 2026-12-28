@@ -69,6 +69,8 @@ export interface ShellHost {
   startGhLogin(host: string | null, cols: number, rows: number, onData: (d: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<ShellStarted>;
   /** The shells this computer offers for a Shell terminal, the default first. */
   shells(): Promise<ShellInfo[]>;
+  /** Whether `folder` is missing because its drive is not mounted (drive.ts). The mock has no drives. */
+  driveMissing?(folder: string): Promise<boolean>;
   write(id: number, data: string): Promise<void>;
   /** Whether shell `id` is itself in its terminal's foreground now, nothing it started in front and no program `exec`
    *  put in its place: a fresh look by the shell (`session_shell_in_front`), not the last `session-fg`. Null: it cannot
@@ -113,6 +115,10 @@ class TauriShellHost implements ShellHost {
   async shells() {
     const { invoke } = await this.core();
     return invoke<ShellInfo[]>("shells_available");
+  }
+  async driveMissing(folder: string) {
+    const { invoke } = await this.core();
+    return invoke<boolean>("drive_missing", { folder });
   }
   async write(id: number, data: string) {
     const { invoke } = await this.core();

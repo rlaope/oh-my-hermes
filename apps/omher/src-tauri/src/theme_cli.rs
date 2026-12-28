@@ -32,7 +32,9 @@ usage: omher theme list [--json] | omher theme check <id> [--json]
        omher theme preview <id> [--json]
        omher theme apply <id> [--allow-findings] [--json]
        omher theme undo [--json]
-A theme is the folder ~/.omher/term-themes/<id>/ with its theme.json.
+A theme is the folder ~/.omher/term-themes/<id>/ with its theme.json. The ones
+that come with omher are listed too; they have no folder and are not changed,
+and a folder with the same id is used instead of one.
 check measures text as omher draws it with Settings > Terminal > Minimum
 contrast at High, the default: moved to 4.5:1 on its cell. The cursor is not.
 apply changes the look omher is in, dark or light, whatever the theme's kind,
@@ -106,8 +108,9 @@ fn list(home: &Path) -> Answer {
             let (name, kind) = e.theme.as_ref().map_or((None, None), |t| (Some(&t.name), Some(&t.kind)));
             let state = if e.theme.is_some() { "valid" } else { "not valid" };
             let in_use = if used.is_empty() { String::new() } else { format!("in use ({})", used.join(", ")) };
-            text += &format!("{}\t{state}\t{}\t{}\t{in_use}\n", one_line(&e.id, 80), kind.map_or("", |k| k), one_line(name.map_or("", |n| n), 80));
-            json!({"id": e.id, "valid": e.theme.is_some(), "name": name, "kind": kind, "in_use": used})
+            let ours = if e.bundled { "comes with omher" } else { "" };
+            text += &format!("{}\t{state}\t{}\t{}\t{in_use}\t{ours}\n", one_line(&e.id, 80), kind.map_or("", |k| k), one_line(name.map_or("", |n| n), 80));
+            json!({"id": e.id, "valid": e.theme.is_some(), "name": name, "kind": kind, "in_use": used, "bundled": e.bundled})
         })
         .collect();
     (OK, Value::Array(items), text)
@@ -216,7 +219,8 @@ fn preview(home: &Path, id: &str) -> Answer {
         Err(Unread::Broken(why)) => return broken(id, why),
         Err(Unread::NotMeasured(why)) => return (NOT_MEASURED, json!({"ok": false, "id": id, "measured": false, "not_measured": why}), format!("{id}: nothing was drawn: {why}\n")),
     };
-    let path = term_themes::root(home).join(id).join(PREVIEW);
+    // one that comes with omher has no folder
+    let path = if e.bundled { layout::config_dir(home).join(format!(".theme-preview-{id}.png")) } else { term_themes::root(home).join(id).join(PREVIEW) };
     if let Err(why) = theme_preview::draw(theme, under.as_ref()).and_then(|png| layout::atomic_write_owner_only(home, &path, &png)) {
         return failed(&why);
     }
@@ -351,7 +355,7 @@ mod tests {
     fn a_theme_is_listed_checked_applied_and_undone() {
         let h = home("whole");
         put(&h, "night", &night("night"));
-        assert_eq!(json_of(&h, &["list"]).1, json!([{"id": "night", "valid": true, "name": "Night", "kind": "dark", "in_use": []}]));
+        assert_eq!(json_of(&h, &["list"]).1[0], json!({"id": "night", "valid": true, "name": "Night", "kind": "dark", "in_use": [], "bundled": false}));
         let (code, v) = json_of(&h, &["check", "night"]);
         assert_eq!((code, &v["ok"], &v["valid"]), (OK, &json!(true), &json!(true)), "{v}");
         assert!(v["text"]["contrast"].as_f64().unwrap() >= 4.5 && v["ansi"]["red"]["need"] == 3.0 && v["visible"]["shown"] == 40);
@@ -367,6 +371,27 @@ mod tests {
         // the person's files are as they were
         assert_eq!(fs::read(term_themes::root(&h).join("night/theme.json")).unwrap(), theme);
         assert_eq!(fs::read_dir(term_themes::root(&h).join("night")).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn a_theme_that_comes_with_omher_passes_and_is_applied_with_no_folder() {
+        let h = home("bundled");
+        for b in &crate::bundled_themes::ALL {
+            let (code, v) = json_of(&h, &["check", b.id]);
+            assert_eq!((code, &v["ok"], &v["measured"], &v["findings"]), (OK, &json!(true), &json!(true), &json!([])), "{v}");
+            // as much of it as every colour still reads on, and no more
+            assert!(v["visible"]["shown"].as_u64() == v["visible"]["asked"].as_u64() && v["visible"]["shown"].as_u64() <= v["visible"]["every_colour"].as_u64(), "{v}");
+        }
+        let (code, v) = json_of(&h, &["preview", "harbour-lights"]);
+        assert_eq!(code, OK, "{v}");
+        assert!(Path::new(v["path"].as_str().unwrap()).starts_with(&h) && Path::new(v["path"].as_str().unwrap()).is_file());
+        assert_eq!(json_of(&h, &["apply", "ember"]).0, OK);
+        let all = json_of(&h, &["list"]).1;
+        let ember = all.as_array().unwrap().iter().find(|t| t["id"] == "ember").unwrap();
+        assert_eq!((&ember["bundled"], &ember["in_use"]), (&json!(true), &json!(["the look omher is in"])));
+        assert!(call(&h, &["list"]).1.contains("ember\tvalid\tdark\tEmber\tin use (the look omher is in)\tcomes with omher\n"));
+        assert!(!term_themes::root(&h).exists());
         let _ = fs::remove_dir_all(&h);
     }
 

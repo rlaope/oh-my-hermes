@@ -95,6 +95,7 @@ export function Composer({
   reply,
   onClearReply,
   offlineText,
+  mayType = false,
   skills: skillsOn = false,
   skillsOf,
   plugins: pluginsOn = false,
@@ -136,6 +137,8 @@ export function Composer({
   onStop: () => void;
   reply?: ReplyChip | null;
   onClearReply?: () => void;
+  /** While `offline`: the box takes text all the same, and only the sending waits (a thread still being created). */
+  mayType?: boolean;
   /** Placeholder while `offline` (default: "<bot> is offline"). */
   offlineText?: string;
   /** Offer the bot's skills on `$` and Hermes' commands on `/` (a bot's main chat or one of its threads). */
@@ -311,7 +314,7 @@ export function Composer({
   };
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState<number | null>(null);
-  const placeCaret = useRef<number | null>(null);
+  const placeCaret = useRef<number | null>(phonePage() ? null : text.length || null); // a kept draft goes on at its end
   const skillBot = skillsOf ?? bot.name;
   const wantSkills = skillsOn && (/(^|\s)\$/.test(text) || /^\/[\w-]*$/.test(text));
   const loadSkills = store.skills;
@@ -476,6 +479,7 @@ export function Composer({
     // The bot list can arrive after the person has already started a sidebar search.
     if (document.activeElement?.matches('[data-testid="bot-search"]')) return;
     if (phonePage() && !reply) return; // opening a chat to read it does not raise a phone's keyboard
+    if (store.uninvited && !reply) return; // the rest of what was typed for another chat, and its Enter, go nowhere
     ref.current?.focus();
   }, [bot.name, reply?.session_id]);
 
@@ -607,6 +611,18 @@ export function Composer({
     });
   }, []);
   useEffect(() => () => { if (sparkTimer.current) clearTimeout(sparkTimer.current); }, []);
+
+  // a link that is back within a second moves nothing on the page
+  const [awayLong, setAwayLong] = useState(false);
+  useEffect(() => {
+    if (!offline) return;
+    const timer = setTimeout(() => setAwayLong(true), 1000);
+    return () => {
+      clearTimeout(timer);
+      setAwayLong(false);
+    };
+  }, [offline]);
+  const notSending = offlineText ?? t("cmp.offline", { bot: bot.display_name });
 
   // the suggestion shows only in an empty box the person can type in, between turns, with nothing else of theirs on it
   // (never one this box would run as a command: `./thread`, `$skill`)
@@ -883,15 +899,15 @@ export function Composer({
               rows={1}
               value={text}
               // not `disabled`: that drops the focus, and what is typed after the link is back would go nowhere
-              readOnly={offline}
-              aria-disabled={offline || undefined}
+              readOnly={offline && !mayType}
+              aria-disabled={(offline && !mayType) || undefined}
               autoCapitalize="off"
               autoCorrect="off"
               placeholder={
                 ghost
                   ? "" // the mirror draws the suggestion in the placeholder's place
                   : offline
-                    ? (offlineText ?? t("cmp.offline", { bot: bot.display_name }))
+                    ? notSending
                     : reply
                       ? t("cmp.replyThere", { bot: bot.display_name })
                       : asking
@@ -929,8 +945,12 @@ export function Composer({
                 }
               }}
               onKeyDown={(e) => {
-                if (offline) return;
                 const composing = imeComposing(e);
+                if (offline) {
+                  // nothing to send to yet: Enter does nothing, not even a line break
+                  if (mayType && e.key === "Enter" && !e.shiftKey && !composing && !phone) e.preventDefault();
+                  return;
+                }
                 if (mentionQuery && mentionHits.length > 0 && !composing) {
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                     e.preventDefault();
@@ -1113,6 +1133,11 @@ export function Composer({
         </div>
       </div>
       </div>
+      {offline && awayLong && text && !heldNote && (
+        <div className="composer-away" role="status" data-testid="composer-away">
+          {notSending /* the words typed meanwhile stand where the placeholder said it */}
+        </div>
+      )}
       {heldNote && has && (
         <div className="cmp-held" role="note" data-testid="composer-held">
           {heldNote}

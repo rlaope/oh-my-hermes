@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "id": "ember",
+  "name": "Ember",
+  "author": "omher",
+  "license": "MIT",
+  "kind": "dark",
+  "colors": {
+    "foreground": "#ecdfd8",
+    "background": "#171114",
+    "cursor": "#ff9a62",
+    "cursorAccent": "#171114",
+    "selectionBackground": "#503029",
+    "selectionForeground": "#fbf2ec",
+    "black": "#2a2024",
+    "red": "#f58f7c",
+    "green": "#a9c48a",
+    "yellow": "#ebbd70",
+    "blue": "#93b3dc",
+    "magenta": "#d59dc0",
+    "cyan": "#86c3bb",
+    "white": "#d8cac2",
+    "brightBlack": "#9b8a86",
+    "brightRed": "#ffb09f",
+    "brightGreen": "#c5dca8",
+    "brightYellow": "#f9d699",
+    "brightBlue": "#b6cef0",
+    "brightMagenta": "#eabbd8",
+    "brightCyan": "#abded6",
+    "brightWhite": "#fbf2ec"
+  },
+  "background": {
+    "type": "gradient",
+    "from": "#1a1216",
+    "to": "#6a2f22",
+    "angle": 170,
+    "veil": 0.35
+  }
+}

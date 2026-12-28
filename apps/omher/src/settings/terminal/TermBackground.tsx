@@ -1,7 +1,7 @@
 // Settings > Terminal > Background: nothing, a gradient or a picture behind the terminals, how much of it
 // shows (never more than the text can be read on, backdrop.ts) and, for a picture, its fit and blur.
-// It is part of a theme kept as a file (theme-files.ts), so this writes that file; under a theme that is not one yet, the
-// first choice makes the person's own copy of it and picks that. Every change shows at once in the preview above and in
+// It is part of a theme kept as a file (theme-files.ts), so this writes that file; under a theme that is not one yet, or
+// that comes with omher, the first change makes the person's own copy of it and picks that (own-theme.ts). Every change shows at once in the preview above and in
 // the open terminals. Where there are no theme folders (a phone's page, a plain browser) there is no Background.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Seg } from "../../chat/model/Seg";
@@ -9,10 +9,11 @@ import { t, type Key } from "../../i18n";
 import { themeHost } from "../../sessions/theme-host";
 import { backdropFor, backdropVersion, onBackdrop, pictureFailed } from "../../sessions/term/backdrop";
 import { MAX_SIDE, redraw } from "../../sessions/term/picture";
-import { addThemeFile, editThemeFile, TERM_FITS, TERM_SOFTENS, TERM_VEIL, themeFile, type FileBackground, type FileProblem, type TermFit, type TermSoften, type ThemeFile, type ThemePatch } from "../../sessions/term/theme-files";
-import { writeTermSettings, type TermSettings } from "../../sessions/term/settings";
+import { editThemeFile, TERM_FITS, TERM_SOFTENS, TERM_VEIL, themeFile, type FileBackground, type FileProblem, type TermFit, type TermSoften, type ThemeFile, type ThemePatch } from "../../sessions/term/theme-files";
+import type { TermSettings } from "../../sessions/term/settings";
 import { keepTheme, onThemeChoice, themeChoice, undoTheme } from "../../sessions/term/theme-choice";
-import { CUSTOM_THEME_ID, FILE_PREFIX, fileThemeId, pickedFile, termLook, themeForFile, type TermTheme } from "../../sessions/term/themes";
+import { FILE_PREFIX, pickedFile, termLook, type TermTheme } from "../../sessions/term/themes";
+import { editOwnTheme, ownThemeFile } from "./own-theme";
 import { Row, Stepper } from "./rows";
 
 type Mode = "dark" | "light";
@@ -31,9 +32,6 @@ const IMAGE: Omit<Image, "file"> = { type: "image", fit: "cover", soften: "none"
 function Colour({ label, value, onPick, testId }: { label: string; value: string; onPick: (hex: string) => void; testId: string }) {
   return <input type="color" className="tc-pick" aria-label={label} title={label} value={value} onChange={(e) => onPick(e.target.value.toLowerCase())} data-testid={testId} />;
 }
-
-/** A name term_themes.rs takes: at most 80 characters (a number may follow), none of them invisible. */
-const fileName = (name: string) => [...t("term.fileName", { name: name.replace(/\p{C}/gu, "") })].slice(0, 70).join("").trim();
 
 /** A theme folder whose file is not valid now: what is wrong, and whether its last valid version is still drawn. */
 export function ThemeFileProblems({ file }: { file: ThemeFile }) {
@@ -72,6 +70,8 @@ export function TermBackgroundRows({ mode, picked, settings }: { mode: Mode; pic
   useSyncExternalStore(onBackdrop, backdropVersion, backdropVersion);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  // the copy of a theme that comes with omher could not be made: there is no file of it to say so
+  const [uncopied, setUncopied] = useState(false);
   // Picture chosen, and no picture in the folder yet: a file cannot say that
   const [wanted, setWanted] = useState(false);
   // what each kind was before the person went to another one
@@ -79,6 +79,7 @@ export function TermBackgroundRows({ mode, picked, settings }: { mode: Mode; pic
   useEffect(() => {
     setWanted(false);
     setFailed(false);
+    setUncopied(false);
     before.current = {};
   }, [picked.id]);
 
@@ -102,16 +103,11 @@ export function TermBackgroundRows({ mode, picked, settings }: { mode: Mode; pic
     setFailed(!ok);
     setBusy(false);
   };
-  /** The picked theme's folder; made now, from the theme as it is, when it has none. */
-  const own = async (): Promise<string> => {
-    if (file) return file.id;
-    const made = themeForFile(mode, picked, settings);
-    const from = picked.base?.id ?? picked.id;
-    const id = await addThemeFile(from === CUSTOM_THEME_ID ? "my-theme" : `my-${from}`, { ...made, name: fileName(made.name), background: { type: "none" } });
-    writeTermSettings(mode === "light" ? { themeLight: fileThemeId(id) } : { themeDark: fileThemeId(id) });
-    return id;
+  const set = async (background: ThemePatch["background"], drop?: string) => {
+    const ok = await editOwnTheme(mode, picked, settings, { background }, drop);
+    setUncopied(!ok && !!file?.bundled);
+    return ok;
   };
-  const set = async (background: ThemePatch["background"], drop?: string) => editThemeFile(await own(), { background }, drop);
   const change = (patch: Partial<Gradient> | Partial<Image>) => void set({ ...patch, type: b.type } as ThemePatch["background"]);
 
   const pickKind = (to: Kind) => {
@@ -134,7 +130,7 @@ export function TermBackgroundRows({ mode, picked, settings }: { mode: Mode; pic
       const bytes = await host.pickPicture(t("term.bgChoose"));
       if (!bytes) return true;
       const copy = await redraw(bytes, MAX_SIDE, "none", picked.theme.background ?? "#000000");
-      const id = await own();
+      const id = await ownThemeFile(mode, picked, settings);
       const name = await host.putPicture(id, copy);
       // the file as it is by now: the dialog may have been open for long
       const was = themeFile(id)?.theme?.background;
@@ -146,8 +142,8 @@ export function TermBackgroundRows({ mode, picked, settings }: { mode: Mode; pic
   if (file?.problems.length) return <ThemeFileProblems file={file} />;
   return (
     <div className="st-grp">
-      <Row title={t("term.bg")} hints={[t("term.bgHint"), file ? t("term.fileAt", { id: file.id }) : t("term.bgMakes")]} testId="term-bg-row">
-        {file?.unsaved && (
+      <Row title={t("term.bg")} hints={[t("term.bgHint"), file?.bundled ? t("term.bgCopies") : file ? t("term.fileAt", { id: file.id }) : t("term.bgMakes")]} testId="term-bg-row">
+        {(file?.unsaved || uncopied) && (
           <span className="tm-bg-bad" role="alert" data-testid="term-file-unsaved">
             {t("term.fileUnsaved")}
           </span>

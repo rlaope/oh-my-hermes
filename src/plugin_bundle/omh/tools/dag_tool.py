@@ -388,9 +388,17 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
             return _define(args, omh_home, hermes_home, durable, segments, now, shown, task, limits=limits,
                            ignored=ignored, chosen=turn_owners(session), live=live)
         found = _find(omh_home, segments, args.get("run"))
-        if found is None and not args.get("run"):
-            return _refused(action, "run_not_found", NO_RUN_YET_SAY)
         if found is None:
+            requested = args.get("run")
+            if not requested:
+                return _refused(action, "run_not_found", NO_RUN_YET_SAY)
+            try:
+                named = dag_run.valid_id(requested, "invalid_run_id", "")
+            except dag_run.DagRefusal:
+                named = ""
+            if named:
+                for segment in segments:
+                    _definition_record(dag_run.record_path(omh_home, segment, named), segment)
             return _refused(action, "run_not_found", "No dag run by that id in this conversation; define it first.")
         record, path = found
         session_id = _validated_run_session(record)
@@ -850,7 +858,8 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
     path = dag_run.record_path(omh_home, durable, run)
     with dag_run.admission_lock(path.parent) as admission, dag_run.locked(path):
         _require_unused_destination(path, durable)
-        retiring = dag_run.make_room(omh_home, durable, _children(omh_home, segments, hermes_home), now, admission)
+        retiring, history = dag_run.make_room(
+            omh_home, durable, _children(omh_home, segments, hermes_home), now, admission, base)
         _require_unused_destination(path, durable)
         backend = terminal_backend()
         if backend:
@@ -881,9 +890,11 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
         _require_local_checks(record)
         carry = None
         if base is not None:
+            if history is None:
+                history = dag_run.carry_history(omh_home, admission, base)
             carry = dag_run.carry_forward(
                 record, base,
-                [prior for prior, source in dag_run.every_run(omh_home) if source not in retiring and
+                [prior for prior, source in history.earlier if source not in retiring and
                  (prior.get("run") != run or prior.get("session_id") != durable)],
                 handoff_of=lambda prior, node: _prior_handoff(omh_home, prior, node), now=now, remote=bool(backend))
         _require_unused_destination(path, durable)

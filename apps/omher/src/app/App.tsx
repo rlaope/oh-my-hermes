@@ -39,7 +39,7 @@ import { GotoPicker } from "./GotoPicker";
 import { startPeers } from "../peers/links";
 import { ForwardAsk } from "../peers/ForwardAsk";
 import { DeviceAuthorizeHost } from "../chat/cards/DeviceAuthorizeCard";
-import { phonePage, useServerMode } from "./remote";
+import { useServerMode } from "./remote";
 import { AppNotices } from "./PhoneNotices";
 import { drawerCloses, useNarrow } from "./narrow";
 import { chatCovered, phoneLayers, usePhoneBack } from "./phoneBack";
@@ -48,6 +48,7 @@ import { useViewportPin } from "./keyboard";
 import { startPower } from "../lib/power";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
 import { RestorePicker } from "./RestorePicker";
+import { LateNotice } from "../connections/vault/LateNotice";
 import { WhatsNewDialog } from "../sidebar/WhatsNewDialog";
 import { useNeedsAutoOpen } from "../needs/NeedsTab";
 import { t } from "../i18n";
@@ -108,7 +109,7 @@ export function App() {
   const term = useTermPanel();
   const preview = usePreview();
   const termSettings = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings);
-  const previewOpen = !!preview && (termSettings.preview || narrow || phonePage());
+  const previewOpen = !!preview && (termSettings.preview || narrow);
   const focusTerminals = layout.config.view === "focus-terminals";
   useLayoutEffect(() => {
     getStore().actions.setKanbanBoard(layout.config.view === "kanban");
@@ -163,7 +164,7 @@ export function App() {
   // a bot's chat shows its Details and Plans; a SESSIONS chat shows Plans for that session alone
   // on a server (rule 47) a session of this computer has no Plans panel: its agent's records are here, not there
   const onSession = s.ui.view === "session" && !!s.ui.session;
-  const panelOpen = !focusTerminals && s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || (onSession && (!remote || phonePage())));
+  const panelOpen = !focusTerminals && s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || (onSession && !remote));
   // maximised in place: the panel takes the chat column's room; the chat stays mounted (draft, scroll, stream)
   const panelMax = panelOpen && !onSession && s.ui.panelMax;
   // the session panel stays mounted while the panel narrows shut, so its content leaves with it (useLinger)
@@ -412,6 +413,7 @@ export function App() {
         <DeviceAuthorizeHost />
         {/* after an unclean end: which saved terminals come back (restoreAsk.ts) */}
         <RestorePicker />
+        <LateNotice />
         {/* once after an update into a new version, or on demand from Settings › General (whatsNew.ts) */}
         <WhatsNewDialog />
         </Region>

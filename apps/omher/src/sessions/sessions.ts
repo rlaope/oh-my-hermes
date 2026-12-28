@@ -44,6 +44,7 @@ import { savedPanelKeys } from "../terminal/state";
 import { onThemeFiles } from "./term/theme-files";
 import { termLook, termTheme } from "./term/themes";
 import { pagePalette } from "../theme/pagePalette";
+import { whenDriveBack } from "../terminal/drive";
 import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { fgHasId, fgLine, isFgCli, isUuid, restoreLine } from "./fgResume";
@@ -203,7 +204,6 @@ interface Term {
   keyHold?: KeyHold;
   inputTarget?: { pty: number; run: number; runKey: object; revision: number };
   receipt?: (sent: boolean) => void;
-  localChannel?: number;
 }
 
 /** The PTY calls a terminal makes once its program runs. */
@@ -395,6 +395,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** TERMINALS sessions put back after a restart whose kept history goes into their terminal before their program's
    *  first output (once). */
   const histBack = new Set<string>();
+  /** Rows resumed just now because their drive came back (resumeWithDrive), not by the person. */
+  const byDrive = new Set<string>();
   /** TERMINALS rows whose program kept running across Restart to update (rule 69, kept.ts): their next start attaches
    *  that program instead of starting one (once). */
   const keptBack = new Set<string>();
@@ -2226,6 +2228,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           error: tr("term.driveNotMounted", { folder: r.cwd }),
           ...(progName ? { resumeProgram: progName } : {}),
         });
+        resumeWithDrive(id, r.cwd);
         return;
       }
       fgBack.delete(id);
@@ -2526,7 +2529,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (fresh) void ready().then(() => startTerm(id, tt));
     const ro = new ResizeObserver(refit);
     ro.observe(container);
-    if (!quiet) tt.term.focus();
+    // one that started by itself (resumeWithDrive) leaves the keyboard where the person types, once
+    const typingElsewhere = !quiet && byDrive.delete(id) && !!document.activeElement && document.activeElement !== document.body;
+    if (!quiet && !typingElsewhere) tt.term.focus();
     return () => {
       ro.disconnect();
       tt.el.removeEventListener(CELLS_EVENT, refit);
@@ -3312,6 +3317,28 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       );
   };
 
+  /** Session `id` was paused because the drive of `folder` is not mounted: one that comes a moment later (at login,
+   *  after omher) resumes it, as the person's Resume does, on the page or off it. Not once the person resumed it, or it
+   *  was paused again since (`termRuns`). */
+  const resumeWithDrive = (id: string, folder: string) => {
+    const turn = termRuns.get(id);
+    void whenDriveBack(getShellHost(), folder, () => !!rec(id)?.paused && termRuns.get(id) === turn, () => {
+      byDrive.add(id);
+      setTimeout(() => byDrive.delete(id), 1_000);
+      void resume(id);
+      // its own view, when it is open, makes the terminal first
+      setTimeout(() => {
+        if (rec(id)?.status === "starting" && typeof document !== "undefined")
+          void loadXterm().then((m) => {
+            if (rec(id)?.status === "starting") {
+              startOffPage(m, id);
+              byDrive.delete(id);
+            }
+          });
+      });
+    });
+  };
+
   /** Make session `id`'s terminal and start its program without showing it: measured in a box off the page, then
    *  taken off it, as a terminal whose view the person left. Nothing happens when its view already made it. */
   const startOffPage = (m: Xterm, id: string) => {
@@ -3451,6 +3478,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     histOf.get(id)?.stop();
     histOf.delete(id);
     histBack.delete(id);
+    byDrive.delete(id);
     termAgain.delete(id);
     fgBack.delete(id);
     progBack.delete(id);
@@ -3719,12 +3747,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     canType: (id: string): boolean => {
       const t = terms.get(id);
       return !!t && t.hostId !== null && !t.closed && !t.held;
-    },
-    sessionForChannel: (pty: number, channel: number): string | undefined => {
-      for (const [sid, t] of terms) {
-        if (t.hostId === pty && t.localChannel === channel) return sid;
-      }
-      return undefined;
     },
     inputTarget: (id: string) => {
       const t = terms.get(id);

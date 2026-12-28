@@ -58,8 +58,6 @@ let next: Promise<void> | null = null;
 let nextReadsOnly = false;
 /** The read that runs has switched an account by itself. */
 let moved = false;
-/** The `accounts.update` events still to come from the auto-switch's own switches. */
-let echoes = 0;
 let logins: Promise<void> | null = null;
 let loginsNext: Promise<void> | null = null;
 
@@ -220,12 +218,10 @@ async function autoSwitch(groups: AccountGroup[]): Promise<void> {
       continue;
     }
     const text = switchNote(g, move.from, move.to, now, move.soonest, move.at);
-    echoes++;
     try {
-      await getStore().actions.setActiveAccount(g.cli, g.accounts[move.to].id);
+      await getStore().actions.setActiveAccount(g.cli, g.accounts[move.to].id, true);
     } catch {
-      echoes--;
-      continue;
+      continue; // refused: another page switched just now, and its event has this one read
     }
     moved = true;
     setLastSwitch(g.cli, now);
@@ -301,23 +297,15 @@ export function useAccounts(): Snap {
   );
 }
 
-/** The bridge says the accounts changed. What the auto-switch itself changed is read, and switches nothing more. */
-export function accountsChanged(): Promise<void> {
-  const own = echoes > 0;
-  if (own) echoes--;
-  return reloadAccounts(own);
-}
-
 /** Mounted once in the sidebar: keeps the copy fresh and runs the auto-switch. Renders nothing. */
 export function AccountsWatcher() {
   const conn = useStore().conn;
   useEffect(() => {
     if (conn !== "open") return;
-    echoes = 0; // an event the last link lost does not come any more
     void reloadAccounts();
     const h = setInterval(() => void reloadAccounts(), REFRESH_MS);
     const off = getStore().actions.onBridgeEvent((ev) => {
-      if (ev.event === "accounts.update") void accountsChanged();
+      if (ev.event === "accounts.update") void reloadAccounts(ev.auto === true); // an auto-switch, here or in another page: only read
     });
     return () => {
       clearInterval(h);

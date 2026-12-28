@@ -73,7 +73,7 @@ try:
 except ImportError:
     msvcrt = None
 
-VERSION = "1.3.10"
+VERSION = "1.4.0"
 # How this bridge names itself on each gateway connection (`client.capabilities`); Hermes stamps its turns with it.
 OMHER_CLIENT = {"name": "omher", "version": VERSION}
 BOT_CHAT_TITLE = "Bot Chat"
@@ -7688,10 +7688,10 @@ def run_hermes_profile_delete(hermes: str, name: str, home: Path, timeout: float
 
 def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int | None, str]:
     """Run one pinned Hermes argv and return (exit code, its output); the code is None for a run stopped at *timeout*
-    (`_stop_run`), whose output so far is still returned. Only run_hermes_mcp, run_hermes_profile_create,
+    (`_stop_run`), whose output so far is still returned. Only run_hermes_mcp, run_hermes_pool_list, run_hermes_profile_create,
     run_hermes_profile_delete, run_hermes_computer, run_hermes_machines, run_hermes_fallback, run_hermes_clarify_limit,
-    run_hermes_routes_get and run_hermes_routes_set call it, each with its own checked argv (mcp_argv, profile_create_argv, profile_delete_argv,
-    computer_argv, machines_argv, fallback_argv, clarify_limit_argv, routes_get_argv, routes_set_argv). No shell, nothing on stdin (so Hermes asks nothing:
+    run_hermes_routes_get, run_hermes_routes_set, run_keys_probe and run_apps_probe call it, each with its own checked argv (mcp_argv, pool_list_argv, profile_create_argv, profile_delete_argv,
+    computer_argv, machines_argv, fallback_argv, clarify_limit_argv, routes_get_argv, routes_set_argv, keys_probe_argv, and the one in run_apps_probe). No shell, nothing on stdin (so Hermes asks nothing:
     a value it needs is refused in its own words), the Hermes root as HERMES_HOME, none of the gateway's own markers
     and no TUI gateway address (so Hermes acts here, not through a gateway the address names), and UTF-8 output on
     every system. The output goes to a temporary file, not a pipe, so a helper Hermes left running (a browser it
@@ -15795,8 +15795,12 @@ def _write_json(root: Path, name: str, data: dict) -> None:
         raise
 
 
-def set_active_account(cli, account_id, user_home: Path | None = None) -> None:
-    """The account new sessions of `cli` start with. Running sessions are never touched."""
+AUTO_SWITCH_GAP = 10.0  # seconds after one automatic switch of a CLI in which another is refused
+
+
+def set_active_account(cli, account_id, user_home: Path | None = None, *, auto: bool = False) -> None:
+    """The account new sessions of `cli` start with. Running sessions are never touched. ``auto``: an automatic switch to
+    the account in use already is refused, as another page made it and said so."""
     with _ACCOUNTS_LOCK:
         if account_id != "default":
             if not _account_folder(cli, account_id, user_home).is_dir():
@@ -15805,6 +15809,8 @@ def set_active_account(cli, account_id, user_home: Path | None = None) -> None:
             raise BridgeError("bad_request", "unknown cli")
         root = omher_accounts_root(user_home)
         active = _read_active(root)
+        if auto and active.get(cli) == account_id:
+            raise BridgeError("switched", "another page switched to it already")
         active[cli] = account_id
         _write_json(root, "active.json", active)
 
@@ -17534,6 +17540,31 @@ def _typed_ask(row: dict) -> str | None:
 WITHHELD_PROMPT = "[Message withheld: a pre_llm_call policy hook blocked it.]"
 
 
+def split_skill_text(text: str) -> str:
+    """A skill called by name (`/skill words`) is stored as the skill's whole text with the words inside it. Hermes' own
+    reader of such a row tells the command and the words; the words keep their lines here. Any other text, or a Hermes
+    without that reader, comes back as it was: where the words start is never guessed. The person's own message may
+    quote the start of such a row, and the reader names a command for that too, so only a whole first line counts."""
+    first = text.partition("\n")[0]
+    if not first.startswith("[IMPORTANT: The ") or not (
+            first.endswith((" The full skill content is loaded below.]", " Follow its instructions for this session.]"))
+            or " skill bundle," in first):
+        return text
+    try:
+        from session_rules.turns import describe_skill_invocation, extract_user_instruction_from_skill_message
+    except ImportError:
+        return text
+    shown = describe_skill_invocation(text, separator=" ")  # the command and the words, on one line
+    if not shown:
+        return text
+    words = extract_user_instruction_from_skill_message(text)
+    if words == text:  # not a skill row to Hermes: the person's own words
+        return text
+    if not words:
+        return shown
+    return f"{shown.removesuffix(' '.join(words.split())).strip()} {words}".strip()
+
+
 def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozenset[str] = frozenset(),
                    typed: str | None = None) -> tuple[str, dict | None, bool, str | None, list[dict]]:
     """A user row as the page shows it, for a transcript row (``chat_messages``) and a row still in Hermes' queue
@@ -17541,14 +17572,15 @@ def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozens
     ``watch_names``) that delivered it, and such a row is not shown; ``text`` "" with no ``files`` is nothing to show.
     What the bridge added to the person's words (the threads note, the peer hint, terminal links, a Reply there
     block) comes off; the reply target comes back as ``reply_to``. The pictures sent with it are ``files``
-    (``split_user_images``; ``typed``: Hermes' `typed_ask`), and Hermes' picture lines and injected context come off."""
+    (``split_user_images``; ``typed``: Hermes' `typed_ask`), and Hermes' picture lines and injected context come off.
+    A skill called by name shows as the command and the words sent with it (``split_skill_text``)."""
     if display_kind == "internal_notification" and text.strip() == WITHHELD_PROMPT:
         return "", None, False, None, []
     name = watch_of(text) if display_kind in (None, "internal_notification") else None
     if name in watch_names:
         return "", None, False, name, []
     text, files = split_user_images(text, typed)
-    text, steered = unwrap_steer(text)
+    text, steered = unwrap_steer(split_skill_text(text))
     steered = steered or display_kind == "steer"
     if not text:
         return "", None, steered, None, files
@@ -17879,8 +17911,9 @@ def _machine_input(row: dict) -> bool:
 
 def _started_unsaved(snap: dict, row: dict, text: str, files: list[dict] | None = None) -> bool:
     """Whether a ``started`` admission's words are missing from the snapshot's transcript: no user row after the
-    transcript's last answer reads the same (whitespace aside) with the same pictures. A turn whose row is already
-    flushed is shown by ``chat_messages`` and is not added twice."""
+    transcript's last answer carries this admission's id (Hermes writes it as the row's message id) or reads the same
+    (whitespace aside) with the same pictures. A turn whose row is already flushed is shown by ``chat_messages`` and is
+    not added twice."""
     if row.get("steering"):  # a queued row in transfer to the running turn: it shows as that turn's steer
         return False
     said = " ".join(text.split())
@@ -17889,6 +17922,8 @@ def _started_unsaved(snap: dict, row: dict, text: str, files: list[dict] | None 
             break
         if m.get("role") != "user":
             continue
+        if row.get("admission_id") and row["admission_id"] == (m.get("message_id") or m.get("platform_message_id")):
+            return False
         shown = user_row_shown(_row_text(m), m.get("display_kind"), typed=_typed_ask(m))
         # a row that names no picture says nothing about them, so the words alone decide
         same = not files or not shown[4] or [f["name"] for f in files] == [f["name"] for f in shown[4]]
@@ -18058,6 +18093,23 @@ PEER_REFUSED = {
     "bots.routes_set": "Where a bot replies is set on the computer it runs on; {label}'s bots run on another one.",
     # rule 121: a login, code, key or password is taken only by the omher on the computer the bot runs on
     "secure.respond": "A login, code, key or password for {label}'s bots is entered in omher on {label} itself.",
+    "secure.hold": "A login, code, key or password for {label}'s bots is entered in omher on {label} itself.",
+    # rule 124: saved logins and password managers are changed only on the computer the bot runs on
+    "logins.list": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "logins.add": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "logins.update": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "logins.remove": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "logins.used": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "managers.set": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "managers.unlock": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    "managers.lock": "Saved logins and password managers of {label}'s bots are set in omher on {label} itself.",
+    # rule 126: a key is taken only by the omher on the computer the bot runs on
+    "keys.models": "The keys of {label}'s bots are set in omher on {label} itself.",
+    "keys.model_set": "The keys of {label}'s bots are set in omher on {label} itself.",
+    "keys.model_remove": "The keys of {label}'s bots are set in omher on {label} itself.",
+    "apps.keys": "The keys of {label}'s bots are set in omher on {label} itself.",
+    "apps.add": "The apps of {label}'s bots are added in omher on {label} itself.",
+    "apps.key_set": "The keys of {label}'s bots are set in omher on {label} itself.",
 }
 
 
@@ -19692,6 +19744,11 @@ def _clean_bg_waiting(row: dict) -> dict:
 SECURE_TIMEOUTS = {"vault.save_login": 180.0, "vault.code": 180.0, "vault.unlock_prompt": 120.0,
                    "secret": 120.0, "sudo": 120.0}
 SECURE_PHONE_KINDS = frozenset({"vault.save_login", "vault.code"})  # the others are taken on the computer only
+# The ways into the remote web server (`wayIn` in remote/server.mjs) on which a phone page may take a login or a code.
+# Everything on any other way is refused, and this set is the one place that decides it. Only a way that ends the
+# encryption on this computer may be here: `local`, a browser on it, and `tailscale`, which stays out until typing on a
+# real phone has been tried.
+SECURE_WAYS = frozenset({"local"})
 SECURE_VALUE_MAX = 4096
 SECURE_COMMAND_MAX = 64 * 1024  # a longer sudo command is declined, never shown cut
 SECURE_GRACE = 10.0    # how long an open card waits for a page that can answer it (a reload) before it is declined
@@ -19803,12 +19860,569 @@ def secure_value(kind: str, p: dict) -> str | None:
     return fields[0]
 
 
+# ---------------------------------------------------------------- saved logins and password managers (rule 124)
+# Settings › Connections adds, changes and removes the site logins in a bot's own Hermes vault, and unlocks the password
+# managers Hermes reads. A value goes from the page's op into the one RPC that needs it and nowhere else: never an event,
+# a log line, an error text (every failure is a fixed code), a file, or a second try.
+
+LOGIN_MANAGERS = ("onepassword", "bitwarden")
+LOGIN_ID = re.compile(r"vault_[A-Za-z0-9]{1,64}")
+LOGIN_LABEL_MAX = 80
+LOGIN_USE_ROWS = 20           # lines of recent use, which the page says
+LOGINS_TIMEOUT = 90.0         # `vault.list` may run `op` and `bw` (30 s each) and start Chrome (30 s)
+LOGIN_WRITE_TIMEOUT = 20.0
+MANAGER_UNLOCK_TIMEOUT = 45.0  # past the 30 s Hermes gives the manager's own program, so none is left running
+_LOGIN_LOCAL = re.compile(r"localhost|127(?:\.\d{1,3}){3}|\[::1\]")
+_LOGIN_OTP = re.compile(r"(?i:otpauth://totp/\S+)|(?:[A-Za-z2-7][\s-]*){16,}=*")  # 16 letters: a six-digit code is not a key
+_LOGIN_PHONE = re.compile(r"(?:\(\s*)?\+?[\d\s().-]+")
+
+
+def login_site(text) -> dict | None:
+    """`secure_site` of an address a person typed or pasted: its origin only, https unless it is this computer."""
+    if not isinstance(text, str) or len(text) > 2048 or _SECURE_CONTROL.search(text):
+        return None
+    text = text.strip()
+    try:
+        parts = urlsplit(text if "://" in text else f"https://{text}")
+    except ValueError:
+        return None
+    if "\\" in text or any(c.isspace() for c in parts.netloc):
+        return None
+    site = secure_site(f"{parts.scheme}://{parts.netloc}")
+    if site is None or parts.scheme == "https":
+        return site
+    return site if _LOGIN_LOCAL.fullmatch(site["host"].rsplit(":", 1)[0] if not site["host"].endswith("]") else site["host"]) else None
+
+
+def login_text(value) -> str | None:
+    """A username, password or key as typed, or None when it is not one a site could take."""
+    if not isinstance(value, str) or not value.strip() or len(value) > SECURE_VALUE_MAX or _SECURE_CONTROL.search(value):
+        return None
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return value
+
+
+def login_who(identifier: str) -> dict:
+    """Hermes' own two fields of a username, typed as its `browser_vault` types one."""
+    who = identifier.strip()
+    phone = _LOGIN_PHONE.fullmatch(who) and sum(c.isdigit() for c in who) >= 7
+    return {"identifier_type": "email" if "@" in who else "phone" if phone else "username", "identifier": who}
+
+
+def login_row(item: dict) -> dict:
+    """What the page may show of one saved login. A 2FA key, a note or any other field is never read, only `has_otp`."""
+    site = secure_site(item.get("origin")) or {}
+    revision = item.get("revision")
+    return {"id": item["id"], "origin": site.get("origin", ""), "host": site.get("host", ""),
+            **({"reads_as": site["reads_as"]} if "reads_as" in site else {}),
+            "label": secure_words(item.get("label"), LOGIN_LABEL_MAX), "identifier": secure_words(item.get("identifier"), 254),
+            "has_otp": item.get("has_otp") is True, "revision": revision if type(revision) is int else 0}
+
+
+def _vault_call(call) -> dict | None:
+    """The arguments of one stored `browser_vault` call: made by its own name, or as the one entry of Hermes' `tool_call`,
+    which it is behind by default. None for any other tool."""
+    fn = call.get("function") if isinstance(call, dict) else None
+    if not isinstance(fn, dict):
+        return None
+    name, args = fn.get("name"), _json_obj(fn.get("arguments")) or {}
+    if name == "tool_call":
+        inner = args.get("calls")
+        if not isinstance(inner, list) or len(inner) != 1 or not isinstance(inner[0], dict):
+            return None
+        name, args = inner[0].get("name"), inner[0].get("arguments")
+        args = args if isinstance(args, dict) else _json_obj(args) or {}
+    return args if name == "browser_vault" else None
+
+
+def _vault_result(content) -> dict:
+    """The JSON Hermes answered a `browser_vault` call with. Its stored form has a notice before it and maybe a warning
+    after it (agent/tool_dispatch_helpers.py); a row that compression shortened has none, and counts as nothing."""
+    text = content if isinstance(content, str) else ""
+    if text.startswith("<untrusted_tool_result"):
+        text = text.partition("\n\n")[2]
+    try:
+        out = json.JSONDecoder().raw_decode(text)[0]
+    except ValueError:
+        return {}
+    return out if isinstance(out, dict) else {}
+
+
+def read_login_use(profile_dir: Path) -> list[dict]:
+    """When this bot's Hermes last filled in or saved a site login, newest first, from the bot's own state.db (read-only):
+    the action and the login from the call, matched to its result by id; that it worked, where, and by which manager from
+    the result. One row for each login, site and action, which also joins the copies compression makes. Only the newest
+    messages are read. Raises when the file cannot be read; a bot without one has had no chat."""
+    import sqlite3
+    db = profile_dir / "state.db"
+    if not db.exists():
+        return []
+    with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
+        lo = max(0, (con.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0) - PANEL_WINDOW)
+        results = con.execute(
+            "SELECT id, session_id, tool_call_id, content, timestamp FROM messages WHERE id > ? AND role = 'tool'"
+            " AND tool_name = 'browser_vault' ORDER BY id DESC", (lo,)).fetchall()
+        asked = con.execute(
+            "SELECT id, session_id, tool_calls FROM messages WHERE id > ? AND role = 'assistant'"
+            " AND tool_calls LIKE '%browser_vault%' ORDER BY id DESC", (lo,)).fetchall()
+    calls: dict[tuple[str, str], list[tuple[int, dict]]] = {}
+    for row_id, session, raw in asked:
+        try:
+            items = json.loads(raw)
+        except ValueError:
+            continue
+        for call in items if isinstance(items, list) else []:
+            args = _vault_call(call)
+            for key in {call.get("id"), call.get("call_id")} if args is not None else ():
+                calls.setdefault((session, str(key)), []).append((row_id, args))
+    uses: dict[tuple, dict] = {}
+    for row_id, session, call_id, content, at in results:
+        # tool ids can repeat in a resumed chat: the nearest call before the result is its own
+        args = next((a for n, a in calls.get((session, str(call_id)), ()) if n < row_id), {})
+        action, out = args.get("action"), _vault_result(content)
+        if action not in ("fill", "save_login") or out.get("success") is not True or not (isinstance(at, (int, float)) and 0 < at < 1e11):
+            continue
+        backend, item = ("local", out.get("handle")) if action == "save_login" else (out.get("backend"), args.get("handle"))
+        site = secure_site(out.get("origin"))
+        if site is None or backend not in ("local", "browser", *LOGIN_MANAGERS) or (action == "fill" and out.get("kind") != "login"):
+            continue  # a card or an address is no login
+        use = {"at": int(at), "action": action, "backend": backend, **site}
+        if backend == "local" and isinstance(item, str) and LOGIN_ID.fullmatch(item):
+            use["login"] = item  # no other backend's: theirs can hold a name
+        key = (action, backend, use["origin"], use.get("login"))
+        if key not in uses or uses[key]["at"] < use["at"]:
+            uses[key] = use
+    return sorted(uses.values(), key=lambda u: -u["at"])[:LOGIN_USE_ROWS]
+
+
+# printable ASCII with no space: Hermes strips anything else without a word, and reads ${NAME} as a variable on its next start
+MODEL_KEY = re.compile(r"(?!.*\$\{)[!-~]{1,4096}")
+KEY_PROVIDER = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
+KEYS_READ_TIMEOUT = 30.0
+KEYS_WRITE_TIMEOUT = 60.0      # Hermes asks the provider for its models before it answers a save
+
+# The one search for a key's variable in the bot's settings, run by Hermes' Python at the head of KEYS_PROBE (rule 126: which
+# addresses get this key) and of rule 127's probe (is this variable free). It reads the bot's config.yaml and the one an
+# administrator puts over it. A setting uses a variable when it is its name (key_env and the like, a list of what a program
+# may see), refers to it (${NAME}, $NAME), or is an address whose host Hermes derives the name from (api.deepseek.example:
+# DEEPSEEK_API_KEY; a host of Azure OpenAI: OPENAI_API_KEY). So does an address in a speech, voice, image or video section with a provider's name (Hermes
+# picks the key of tts.openai by that name) and one in a variable of `.env` with it (XAI_STT_BASE_URL). An OpenRouter
+# address of another host can get OPENAI_API_KEY. A variable of `.env` that refers to another one counts as that one, and a
+# row of the sign-in store can name a variable for another provider (`readers`).
+KEY_USES = r"""
+import json, os, re, sys
+from urllib.parse import urlsplit
+sys.path.insert(0, sys.argv[1])
+from hermes_cli.auth import PROVIDER_REGISTRY, read_credential_pool
+from hermes_cli import managed_scope
+from hermes_cli.config import env_write_refusal, load_env
+from hermes_cli.models import normalize_provider
+import yaml
+env, configs, nodes, leaves, broken = load_env(), [], [], [], False
+keyed = {pid: c for pid, c in PROVIDER_REGISTRY.items() if c.api_key_env_vars}
+def known(name):
+    return normalize_provider(name.strip().removeprefix("custom:")) if isinstance(name, str) and name.strip() else ""
+def addresses(node, keys=("base_url", "url", "endpoint")):
+    pairs = node.items() if isinstance(node, dict) else [("", x) for x in node]
+    return [v.strip() for k, v in pairs if isinstance(v, str) and v.strip() and (k in keys or re.match(r"(https?|wss?)://", v.strip()))]
+def walk(node, above, at, owner):
+    # `at`: which file, then the way to the setting; `above`: what is around it, each with its provider and its addresses
+    if isinstance(node, str):
+        leaves.append((node.strip(), above, at, False))
+    elif isinstance(node, list):
+        for x in node:
+            walk(x, [*above, (node, "", addresses(node))], at, "")
+    elif isinstance(node, dict):
+        who = known(node.get("provider")) or known(owner) or known(node.get("name"))
+        found = addresses(node, ("base_url", "url", "endpoint", *(["api"] if owner else [])))
+        nodes.append((node, who, found, at))
+        for k, v in node.items():
+            leaves.append((str(k), above, (*at, str(k)), True))
+            walk(v, [*above, (node, who, found)], (*at, str(k)), str(k) if at[1:] == ("providers",) else "")
+for n, folder in enumerate((os.environ["HERMES_HOME"], managed_scope.get_managed_dir())):
+    configs.append({})
+    if not folder:
+        continue
+    try:
+        with open(os.path.join(folder, "config.yaml"), encoding="utf-8") as f:
+            said = yaml.safe_load(f)
+        configs[n] = said if isinstance(said, dict) else {}
+        walk(said, [], (n,), "")
+    except FileNotFoundError:
+        pass
+    except Exception:
+        broken = True
+def place(at):
+    return ".".join(at[1:])
+def refers(text, name):
+    return re.search(r"\$\{[^}]*(?<!\w)" + name + r"(?!\w)|\$" + name + r"(?!\w)", text) is not None
+def program(above):
+    return any(isinstance(n, dict) and n.get("command") for n, _, _ in above)
+def whole(url):
+    return url if "://" in url else "https://" + url
+def derived(url):
+    try:
+        host = urlsplit(whole(re.sub(r"\$\{([^}]+)\}", lambda m: env.get(m[1]) or os.environ.get(m[1], ""), url))).hostname or ""
+    except ValueError:
+        return ""
+    if ("." + host).endswith(".openai.azure.com"):
+        return "OPENAI_API_KEY"
+    labels = [x for x in host.split(".") if x]
+    while labels and labels[0] in ("api", "www"):
+        labels.pop(0)
+    name = re.sub(r"\W", "_", labels[-2]).upper() if len(labels) > 1 else ""
+    return "" if name in ("", "OPENAI", "OPENROUTER", "OLLAMA") else name + "_API_KEY"
+def section(name):
+    # the variables of the provider that a section is named after
+    return {"OPENAI_API_KEY"} if name == "gpt_live" else {re.sub(r"\W", "_", name).upper() + "_API_KEY"}.union(*(c.api_key_env_vars for p, c in keyed.items() if normalize_provider(p) == known(name)))
+def search(var, value="", skip=None, keys=False):
+    # the names that stand for the variable, and each use: (which of them, what is around it, its way, its address when
+    # that is the use). `value`: copies of it count too. `skip`: the way of one entry to leave out. `keys`: so do names of
+    # settings, as in a program's own env.
+    names, size = {var}, 0
+    while size != len(names):
+        size = len(names)
+        names |= {n for n, v in env.items() if any(refers(v, x) for x in names)}
+    out = []
+    for text, above, at, key in leaves:
+        if key and not keys or skip and at[:len(skip)] == skip:
+            continue
+        hit = {n for n in names if text == n or refers(text, n) or ((program(above) or at[-1] in ("key_cmd", "docker_extra_args")) and re.search(r"(?<!\w)" + n + r"(?!\w)", text))}
+        if hit or (value and text == value):
+            out.append((hit, above, at, None))
+    for _, who, found, at in nodes:
+        if at[1:2] != ("mcp_servers",):
+            by_name = section(at[-1]) & names if len(at) > 2 and at[1] in ("tts", "stt", "image_gen", "video_gen", "voice") else set()
+            if by_name and who and not found:  # `provider` in the openai section of image_gen: the address of that entry
+                found = [x for _, w, more, _ in nodes if w == who for x in more]
+            for x in found:
+                hit = by_name | {derived(x), *(["OPENAI_API_KEY"] if who == "openrouter" and "openrouter.ai" not in x else [])} & names
+                if hit:
+                    out.append((hit, None, at, whole(x)))
+    for n, x in env.items():
+        if (n.endswith("BASE_URL") or n == "HF_ENDPOINT") and x and n not in {c.base_url_env_var for c in keyed.values()}:
+            # a custom endpoint can be named here only (CUSTOM_BASE_URL); a provider's own variable is its address, read there
+            also = {derived(x), {"OPENROUTER_BASE_URL": "OPENAI_API_KEY", "HF_ENDPOINT": "HF_TOKEN"}.get(n)}
+            hit = {v for v in names if v in also or "_" + v.removesuffix("API_KEY") in "_" + n}
+            if hit:
+                out.append((hit, None, (0, n), whole(x)))
+    return names, out
+def readers(names):
+    rows = {pid: {str(x.get("source") or "").removeprefix("env:") for x in read_credential_pool(pid) if isinstance(x, dict)} for pid in keyed}
+    return [pid for pid, c in keyed.items() if names & {*c.api_key_env_vars, *rows[pid]}]
+"""
+
+# Rule 126: what Hermes' own tables and the bot's settings say about the providers that take a key, read by Hermes' Python in
+# the bot's own home, as no call of its gateway tells an address. It prints facts: ids, names, the names of variables and of
+# places in config.yaml, whether a key is there, and addresses without their path; one with a name, a password or a variable
+# in it is printed as null. It never prints a key. It writes nothing itself; Hermes' own code can put its usual backup of
+# config.yaml aside, as at each start.
+#
+# `also` is each other address found, never a full list: each use KEY_USES finds, a copy of the old key, which Hermes rewrites
+# on a save, and each provider that reads the same variable. The address of a use is the nearest one around it, else its
+# provider's. `unclear` names the places with none to read: a program that gets the key, or a variable in the address.
+KEYS_PROBE = KEY_USES + r"""
+from hermes_cli.auth import _credential_profile
+from hermes_cli.config import get_env_value_prefer_dotenv
+from hermes_cli.models import CANONICAL_PROVIDERS
+from providers import bundled_profile
+from providers.base import ProviderProfile
+urls, pointers = {}, []
+def cut(url):
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return None
+    return None if set(url) & set("${}") or "@" in u.netloc or not u.netloc else u.scheme + "://" + u.netloc
+for node, who, found, at in nodes:
+    urls.setdefault(who, []).extend((cut(x), place(at)) for x in found)
+    if at[1:] == ("model",):
+        pointers.extend((who, node[k].strip()) for k in ("key_env", "api_key_env") if isinstance(node.get(k), str))
+def own(pid):
+    c = keyed[pid]
+    said = (c.base_url_env_var and get_env_value_prefer_dotenv(c.base_url_env_var) or "").strip()
+    return [*([(cut(said), c.base_url_env_var)] if said else []), *urls.get(normalize_provider(pid), [])]
+def home(pid):
+    return own(pid) or [(cut(keyed[pid].inference_base_url or ""), pid)]
+def reach(above, at):
+    if program(above):
+        return [(None, place(at))]
+    for node, who, found in reversed(above):
+        if found:
+            return [(cut(x), place(at)) for x in found]
+        if who:
+            same = [p for p in keyed if normalize_provider(p) == who]
+            return urls.get(who) or (home(same[0]) if same else [(None, place(at))])
+    return [(None, place(at))]
+def uses(var):
+    names, found = search(var, env.get(var, ""))
+    out, met = [], {var}
+    for hit, above, at, url in found:
+        met |= hit
+        out += [(cut(url), place(at))] if url else reach(above, at)
+    for text, above, at, key in leaves:
+        if at[-1:] == ("key_cmd",) and text and not key:  # Hermes gives this command every key, and sends what it prints to that entry's address
+            way = reach(above, at)
+            if any(found for _, _, found in above) or any(u for u, _ in way):
+                out += way
+    for pid in readers(names):
+        met |= names & set(keyed[pid].api_key_env_vars)
+        out += home(pid)
+    return out + [(None, n) for n in sorted(names - met)]
+def by_key(pid):
+    return any(p is not None and type(p).runtime_base_url is not ProviderProfile.runtime_base_url
+               for p in (_credential_profile(pid), bundled_profile(pid)))
+def store(pid):
+    return any(not str(x.get("source") or "").startswith("env:") for x in read_credential_pool(pid) if isinstance(x, dict))
+order = {e.slug: i for i, e in enumerate(CANONICAL_PROVIDERS)}
+rows, seen = [], set()
+for pid, c in sorted(keyed.items(), key=lambda kv: order.get(kv[0], len(order))):
+    same = (tuple(c.api_key_env_vars), c.inference_base_url)
+    if c.auth_type != "api_key" or same in seen:
+        continue
+    seen.add(same)
+    first, at, every = c.api_key_env_vars[0], own(pid), uses(c.api_key_env_vars[0])
+    rows.append({"id": pid, "name": c.name, "env": list(c.api_key_env_vars), "saved": any(env.get(v) for v in c.api_key_env_vars),
+                 "locked": env_write_refusal(first, "set") is not None, "default": c.inference_base_url,
+                 "urls": [u for u, _ in at], "by_key": by_key(pid), "also": [u for u, _ in every if u],
+                 "unclear": [*(["config.yaml"] if broken else []), *(p for u, p in [*at, *every] if not u and p not in keyed)],
+                 "others": [v for v in c.api_key_env_vars[1:] if env.get(v)], "store": store(pid),
+                 "pointed": [*(n for who, n in pointers if who == normalize_provider(pid) and n not in c.api_key_env_vars and env.get(n)),
+                             *(n for n in sorted(env) if env[n] and re.fullmatch("(" + "|".join(c.api_key_env_vars) + r")_\d+", n))]})
+print("\nOMHER-KEYS " + json.dumps(rows))
+"""
+
+
+def keys_probe_argv() -> list[str]:
+    """Hermes' Python with KEYS_PROBE, as a fixed argv: the one argument is the folder this bridge has Hermes from."""
+    import hermes_cli
+    return [sys.executable, "-c", KEYS_PROBE, str(Path(hermes_cli.__file__).resolve().parent.parent)]
+
+
+def run_keys_probe(profile_dir: Path, timeout: float) -> list[dict] | None:
+    """The rows of KEYS_PROBE, or None when it said none. Its other output is Hermes' own and is dropped."""
+    code, output = _run_hermes_argv(keys_probe_argv(), profile_dir, timeout)
+    line = next((x for x in reversed(output.splitlines()) if x.startswith("OMHER-KEYS ")), "")
+    try:
+        rows = json.loads(line.partition(" ")[2]) if code == 0 else None
+    except ValueError:
+        return None
+    return rows if isinstance(rows, list) else None
+
+
+# ---------------------------------------------------------------- app keys (BOUNDARY rule 127)
+APP_KEY_OPS = frozenset({"apps.keys", "apps.add", "apps.key_set"})  # by name: the other apps.* ops get no page
+APP_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+
+# The apps of the bot in HERMES_HOME as its config.yaml has them, for `app_rows`. Hermes' own list fills ${NAME} in, so
+# an address there can hold a stored key: this reads the file, and prints of an address its scheme, host and port and a
+# hash. The third argument is the name of an app to be added, or "". Settings that cannot be read end it without a row.
+APPS_PROBE = KEY_USES + r"""
+import hashlib
+from hermes_cli.mcp_config import _env_key_for_server as env_key, _get_mcp_servers
+from tui_gateway.mcp_rpc_helpers import server_configs_with_sources
+if broken:
+    sys.exit(1)
+salt, new = sys.argv[2], sys.argv[3]
+def refs(text):
+    return {w for x in re.findall(r"[$][{]([^}]*)[}]", text) for w in re.findall(r"[A-Za-z0-9_]+", x)} if isinstance(text, str) else set()
+def servers(config):
+    said = config.get("mcp_servers")
+    return {str(k): v for k, v in said.items()} if isinstance(said, dict) else {}
+mine, theirs = map(servers, configs)
+plugins = {str(k) for k, plugin in server_configs_with_sources(_get_mcp_servers())[1].items() if plugin}
+def var(name):
+    # free: no other app's own variable, no provider's, in no variable of `.env` and in no setting but this app's
+    key = env_key(name)
+    others = {env_key(x) for x in (set(mine) | set(theirs) | plugins) - {name}}
+    names, found = search(key, skip=(0, "mcp_servers", name), keys=True)
+    taken = key in others or len(names) > 1 or found or readers(names)
+    return {"taken": bool(taken), "locked": env_write_refusal(key, "set") is not None}
+rows = []
+for name, x in mine.items():
+    x = x if isinstance(x, dict) else {}
+    url, heads = x.get("url"), x.get("headers")
+    row = {"name": name, "url": None, "odd": False, "hash": "", "program": not url and bool(x.get("command"))}
+    if isinstance(url, str) and url:
+        try:
+            u = urlsplit(url)
+            row["url"] = None if "@" in u.netloc or set(u.netloc) & set("${}") else u.scheme + "://" + u.netloc
+        except ValueError:
+            pass
+        row["odd"] = bool(set(url) & set("${}")) or re.search(r"[^!-~]|[\\]", url) is not None
+        row["hash"] = hashlib.sha256((salt + name + chr(0) + url).encode()).hexdigest()[:32]
+    heads = {str(k).lower(): v for k, v in heads.items()} if isinstance(heads, dict) else {} if not heads else {"?": ""}
+    bearer = heads.pop("authorization", None)
+    row["headers"] = bool(heads) or bearer is not None and not (isinstance(bearer, str) and bearer.lower().startswith("bearer "))
+    row["oauth"] = str(x.get("auth") or "").lower() == "oauth" or bool(x.get("oauth"))
+    at = refs(bearer)
+    row["old"] = sorted(k for k in at if k != env_key(name) and env.get(k))
+    row["saved"] = bearer is not None and all(env.get(k) or os.environ.get(k) for k in at)
+    row["managed"] = name in theirs or name in plugins
+    rows.append({**row, **var(name)})
+print("\nOMHER-APPS " + json.dumps({"rows": rows, "new": {**var(new), "there": new in set(mine) | set(theirs) | plugins} if new else None}))
+"""
+
+
+def run_apps_probe(profile_dir: Path, salt: str, new: str, timeout: float) -> dict | None:
+    """What APPS_PROBE says, or None when it said nothing. Its other output is Hermes' own and is dropped."""
+    import hermes_cli
+    argv = [sys.executable, "-c", APPS_PROBE, str(Path(hermes_cli.__file__).resolve().parent.parent), salt, new]
+    code, output = _run_hermes_argv(argv, profile_dir, timeout)
+    line = next((x for x in reversed(output.splitlines()) if x.startswith("OMHER-APPS ")), "")
+    try:
+        said = json.loads(line.partition(" ")[2]) if code == 0 else None
+    except ValueError:
+        return None
+    return said if isinstance(said, dict) and isinstance(said.get("rows"), list) else None
+
+
+APP_LOOKUP_TIMEOUT = 5.0
+# where a cloud machine reads its own settings and sign-ins, besides the link-local 169.254.169.254: AWS and Google over
+# IPv6, Alibaba, Azure, OpenStack over IPv6
+APP_REFUSED_IPS = frozenset({"fd00:ec2::254", "fd20:ce::254", "100.100.100.200", "168.63.129.16", "fe80::a9fe:a9fe"})
+APP_REFUSED_HOSTS = frozenset({"metadata.google.internal", "metadata.goog"})
+
+
+def app_ip_refused(text: str, looked_up: bool = False) -> bool:
+    """Whether an IP address is one no app is reached at. It is compared as a number, so its spelling does not matter, and
+    so is the IPv4 address that an IPv6 one can hold (mapped, compatible, 6to4, Teredo, NAT64). `looked_up`: a name of the
+    person's own network (nas.local) often stands for a link-local IPv6 address too, so that alone refuses no name."""
+    import ipaddress
+    try:
+        at = ipaddress.ip_address(text.partition("%")[0])  # fe80::1%en0: the part after % names a network card
+    except ValueError:
+        return False
+    every = [at]
+    if at.version == 6:
+        low = ipaddress.ip_address(int(at) & 0xFFFFFFFF)
+        nat = any(at in ipaddress.ip_network(n) for n in ("64:ff9b::/96", "64:ff9b:1::/48"))
+        every += [at.ipv4_mapped, at.sixtofour, (at.teredo or (None, None))[1], low if nat or int(at) >> 32 == 0 and int(at) > 1 else None]
+    return any(x.is_link_local and not (looked_up and x.version == 6) or x.is_unspecified or x.is_multicast or x == ipaddress.ip_address("255.255.255.255")
+               or x in map(ipaddress.ip_address, APP_REFUSED_IPS) for x in every if x is not None)
+
+
+def host_addresses(host: str) -> list[str]:
+    """The addresses a host name has right now; none when it cannot be looked up."""
+    import socket
+    try:
+        return [str(x[4][0]) for x in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
+    except (OSError, UnicodeError):
+        return []
+
+
+def app_address(text) -> dict | None:
+    """The address of an app as Hermes may have it: ``{url, origin, host, reads_as?}``, or None. Never one with `$`, `{`
+    or `}`: Hermes fills ${NAME} in when it connects, so it could send a stored key to whoever wrote the address. https,
+    or http on this computer; no sign-in in it; and none `app_ip_refused` names, in any of the number forms a resolver takes.
+    What a host name stands for is looked up only when it is sent (`_app_host`)."""
+    import socket
+    if not isinstance(text, str) or set(text) & set("${}\\"):
+        return None
+    text = text.strip()
+    site = login_site(text)
+    if site is None:
+        return None
+    parts = urlsplit(text if "://" in text else f"https://{text}")
+    rest = (parts.path or "") + (f"?{parts.query}" if parts.query else "")
+    if re.search(r"[^!-~]", rest):
+        return None
+    host = (urlsplit(site["origin"]).hostname or "").rstrip(".")
+    try:
+        number = socket.inet_ntoa(socket.inet_aton(host))
+    except OSError:
+        number = host
+    if host in APP_REFUSED_HOSTS or app_ip_refused(number):
+        return None
+    return {**site, "url": site["origin"] + rest}
+
+
+def app_rows(said: list) -> list[dict]:
+    """The page's rows. ``why`` is empty when a key can be set here; else the reason, a fixed word."""
+    out = []
+    for r in said:
+        if not isinstance(r, dict) or not isinstance(r.get("name"), str) or not MCP_NAME.fullmatch(r["name"]):
+            continue
+        site = None if r.get("url") is None else app_address(r["url"])
+        why = ("program" if r.get("program") else "locked" if r.get("managed") or r.get("locked") else "address" if site is None or r.get("odd")
+               else "oauth" if r.get("oauth") else "headers" if r.get("headers") else "taken" if r.get("taken") else "")
+        old = [x for x in r.get("old") or [] if isinstance(x, str) and re.fullmatch(r"\w{1,128}", x, re.ASCII)][:8]
+        out.append({"name": r["name"], "saved": r.get("saved") is True, "old": old, "why": why, "seen": str(r.get("hash") or ""),
+                    "site": site and {k: site[k] for k in ("origin", "host", "reads_as") if k in site}})
+    return sorted(out, key=lambda x: x["name"].lower())
+
+
+def key_site(url) -> dict | None:
+    """Where an address leads, without its path."""
+    try:
+        parts = urlsplit(url) if isinstance(url, str) else None
+    except ValueError:
+        return None
+    return secure_site(f"{parts.scheme}://{parts.netloc}") if parts else None
+
+
+def key_rows(said: list[dict]) -> list[dict]:
+    """The page's rows. `address`: `default`, the provider's own; `other`, one the bot's settings name, which `sites`
+    lists; `unknown`, when Hermes picks it by the key or there is none. `also`: each further address found that a saved key can
+    reach. `unclear`: a place that uses the key and whose address cannot be read, so no key is saved. `others`, `pointed`
+    and `store`: keys for the provider that a save leaves (variables, one the settings name, Hermes' sign-in store)."""
+    said = [r for r in said if isinstance(r, dict) and isinstance(r.get("id"), str) and KEY_PROVIDER.fullmatch(r["id"])
+            and isinstance(r.get("env"), list)]
+
+    def words(items, size: int) -> list[str]:
+        return [x for x in dict.fromkeys(secure_words(i, size) for i in items or []) if x][:8]
+    out = []
+    for r in said:
+        home = key_site(r.get("default"))
+        named, more = ([key_site(u) for u in r.get(k) or []] for k in ("urls", "also"))
+        other = list({x["origin"]: x for x in named if x and (home is None or x["origin"] != home["origin"])}.values())
+        sites = other or ([home] if home else [])
+        shown = {x["origin"] for x in sites}
+        sure = r.get("by_key") is not True and None not in named and sites
+        unclear = words(r.get("unclear"), 80) or (["config.yaml"] if None in more or None in named else [])
+        out.append({"id": r["id"], "name": secure_words(r.get("name"), 60) or r["id"], "saved": r.get("saved") is True,
+                    "locked": r.get("locked") is True,
+                    "shared": words((o.get("name") for o in said if o is not r and set(o["env"]) & set(r["env"])), 60),
+                    "address": "unknown" if not sure else "other" if other else "default", "sites": sites,
+                    "also": list({x["origin"]: x for x in more if x and x["origin"] not in shown}.values()),
+                    "unclear": unclear[0] if unclear else "", "others": words(r.get("others"), 80),
+                    "pointed": words(r.get("pointed"), 80), "store": r.get("store") is True})
+    return out
+
+
+def may_start_browser(profile_dir: Path) -> bool:
+    """Whether Hermes' `vault.list` also reads the person's real browser profile, which can start Chrome: said in the
+    bot's config, or in the one an administrator puts over it (HERMES_MANAGED_DIR, else /etc/hermes). Any of them saying
+    yes counts, as the gateway's environment may not be this one's."""
+    managed = os.environ.get("HERMES_MANAGED_DIR", "").strip()
+    return any(_real_browser(d) for d in (profile_dir, Path("/etc/hermes"), *([Path(managed)] if managed else [])))
+
+
+def _real_browser(folder: Path) -> bool:
+    """`browser.use_real_profile` in one folder's config.yaml. A file that cannot be read counts as yes: the person is asked."""
+    path = folder / "config.yaml"
+    cfg = _load_yaml(path)
+    if not cfg:
+        try:
+            return path.stat().st_size > 0
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+    browser = cfg.get("browser")
+    return bool(browser.get("use_real_profile")) if isinstance(browser, dict) else False
+
+
 class SecureAsk:
     """One open secure prompt of a connection: what it is, whose chat it was raised in and when. Never a value."""
 
     def __init__(self, kind: str, session: str | None, asked_at: float | None):
         self.kind, self.session, self.asked_at = kind, session, asked_at
         self.sending = False
+        self.held = False  # a push service took the notice of it, so somebody may still open the phone (`secure.hold`)
         self.settled: asyncio.Future = asyncio.get_running_loop().create_future()
 
     def end(self, reason: str) -> None:
@@ -19891,6 +20505,7 @@ class Interview:
 
     def __init__(self, qids: list[str], until: float | None, secret: frozenset[str] = frozenset()):
         self.qids, self.until = qids, until  # until: this bridge's clock when Hermes stops waiting, if known
+        self.over = False  # the hand-over before that end has begun; its timer can wake before the clock says so
         self.secret = secret  # questions that seem to ask for a secret: nothing is kept for them
         self.handing: dict[str, str | None] = {}  # the pick on its way to Hermes that is not a Submit of the person
         self.locked: dict[str, str | None] = {}
@@ -20488,6 +21103,13 @@ class Bridge:
             "approval.respond": self.op_approval_respond, "clarify.respond": self.op_clarify_respond,
             "clarify.save": self.op_clarify_save,
             "secure.ready": self.op_secure_ready, "secure.respond": self.op_secure_respond,
+            "secure.hold": self.op_secure_hold,
+            "keys.models": self.op_keys_models, "keys.model_set": self.op_keys_model_set,
+            "keys.model_remove": self.op_keys_model_remove,
+            "apps.keys": self.op_apps_keys, "apps.add": self.op_apps_add, "apps.key_set": self.op_apps_key_set,
+            "logins.list": self.op_logins_list, "logins.add": self.op_logins_add, "logins.update": self.op_logins_update,
+            "logins.remove": self.op_logins_remove, "logins.used": self.op_logins_used, "managers.set": self.op_managers_set,
+            "managers.unlock": self.op_managers_unlock, "managers.lock": self.op_managers_lock,
             "device.declare": self.op_device_declare, "device.respond": self.op_device_respond,
             "elsewhere.list": self.op_elsewhere_list,
             "routines.list": self.op_routines_list, "models.options": self.op_models_options,
@@ -20592,7 +21214,7 @@ class Bridge:
         self._phone_refs: set[str] = set()  # helper sessions an answer to a phone named (rule 113)
         self.announce_media = False  # amain: tell the app (stdout) which files it may open
         self._restarting: set[str] = set()      # bots whose restart command runs now
-        self._apps_busy: set[str] = set()       # bots whose `hermes mcp` run (rule 41) runs now
+        self._apps_busy: set[str] = set()       # bots whose `hermes mcp` run (rule 41) or key change (rule 126) runs now
         self._computer_busy = False             # a computer-use command (rule 52) runs now
         self._machines_busy = False             # a `hermes machines` change (rule 105) runs now
         self._machines_ok = False               # `hermes machines --help` worked once (Hermes 1.0.5+)
@@ -20601,6 +21223,14 @@ class Bridge:
         self._connections_busy: dict[tuple[str, str], asyncio.Task] = {}
         self._connections_next: dict[tuple[str, str], asyncio.Task] = {}  # the read a `fresh` ask waits for meanwhile
         self._connections_slots = asyncio.Semaphore(CONNECTIONS_SLOTS)
+        self._login_ids: dict[str, dict[str, str]] = {}  # bot -> the logins it listed, the only ids an edit may name -> site
+        self._logins_busy: dict[tuple[str, str], asyncio.Task] = {}  # one list per bot, one unlock per bot and manager
+        self.keys_probe = run_keys_probe
+        self.apps_probe = run_apps_probe
+        self.app_lookup = host_addresses
+        self._apps_salt = uuid.uuid4().hex  # a page compares an app's address by its hash with this, never by its text
+        self._logins_locking: list[tuple[str, str]] = []  # the Locks on their way, so an unlock knows one overtook it
+        self._auto_switched: dict[str, float] = {}  # CLI -> when a page last switched its account by itself
         self._limit_busy: dict[str, asyncio.Future] = {}  # bots whose `hermes config set agent.clarify_timeout` (rule 123) runs now
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[tuple[str, int, str], str] = {}  # models.options: (bot, config_mtime_ns, slug) -> fallback_provider_id, clipped
@@ -20686,6 +21316,7 @@ class Bridge:
         "hello", "bots.list", "bots.avatar", "bots.ready",
         "chat.open", "chat.send", "chat.attach", "chat.interrupt", "chat.steer", "chat.command", "chat.persistent", "chat.discard", "chat.set_model", "models.options", "media.read",
         "approval.respond", "clarify.respond", "clarify.save",
+        "secure.ready", "secure.respond",
         "thread.create", "thread.list", "thread.open", "thread.prs", "projects.list",
         "voice.info", "voice.lease", "voice.set_mode", "voice.live_status", "voice.live_session", "voice.transcribe", "voice.speak", "voice.stt.start", "voice.stt.chunk", "voice.stt.stop", "voice.stt.cancel", "voice.tts.start", "voice.tts.feed", "voice.tts.finish", "voice.tts.stop",
         "rooms.list", "rooms.state", "rooms.log", "rooms.send",
@@ -20701,7 +21332,9 @@ class Bridge:
             raise BridgeError("forbidden", f"{op} is not available from a phone")
         # `_target` then takes the main chat and threads only. An approval or a question is answered wherever it was
         # asked: the page's Needs you list and the push show a folder chat's too.
-        p["phone"] = op not in ("approval.respond", "clarify.respond", "clarify.save")
+        p["phone"] = op not in ("approval.respond", "clarify.respond", "clarify.save", "secure.respond")
+        if op == "secure.respond" and p.get("kind") not in SECURE_PHONE_KINDS:  # rule 121
+            raise BridgeError("forbidden", "Enter this on your computer.")
         if op == "clarify.save" and isinstance(p.get("answer"), str) and len(p["answer"]) > PHONE_PICK_MAX:
             raise BridgeError("too_big", "This answer is too long to be kept before Submit.")
         if op == "approval.respond" and p.get("choice") == "always":
@@ -20810,6 +21443,24 @@ class Bridge:
             return True
         return any(isinstance(v, str) and v.strip().lower() == "phone" for v in values)
 
+    def _is_push_ws(self, ws) -> bool:
+        """The web server's own push watcher (`remote/push.mjs`), and nothing else: a phone's connection comes through
+        that server, which passes no such header on, and a browser page or another computer's omher sends none."""
+        headers = getattr(getattr(ws, "request", None), "headers", None)
+        try:
+            return self._is_phone_ws(ws) and list(headers.get_all("x-omher-push")) == ["1"]
+        except Exception:
+            return False
+
+    def _phone_way(self, ws) -> str:
+        """How this phone reached the web server, as that server says it; ``unknown`` when it does not, or not once.
+        Of the push watcher it is the best way a phone can have at that server's address."""
+        try:
+            ways = list(ws.request.headers.get_all("x-omher-way"))
+        except Exception:
+            return "unknown"
+        return ways[0] if len(ways) == 1 and ways[0] in (*SECURE_WAYS, "cloudflare") else "unknown"
+
     def _process_request(self, connection, request):
         token = parse_qs(urlsplit(request.path).query).get("token", [""])[0]
         if not hmac.compare_digest(token.encode(), self.token.encode()):
@@ -20859,9 +21510,37 @@ class Bridge:
             async with self._send_locks.get(ws) or contextlib.nullcontext():
                 await ws.send(obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False))
 
+    def _secure_frames(self, event: str, bot: str, fields: dict) -> list[tuple[object, dict]]:
+        """Who is told what of a secure prompt (rules 113 and 121). A computer's page gets the card. A phone page that
+        can take the value (`secure.ready`) gets it for a login or a code; every other phone, and the push watcher, only
+        hears that a bot waits and for which kind: no site, command, name or word of the prompt. The watcher hears
+        nothing where no phone could answer, so it sends no notice."""
+        kind, rid = fields.get("kind"), fields.get("request_id")
+        card = {"event": event, "bot": bot, **fields}
+        out = []
+        for ws in self.clients:
+            if not self._is_phone_ws(ws):
+                out.append((ws, card))
+            elif event != "secure.request" or kind not in SECURE_TIMEOUTS or not isinstance(rid, str):
+                continue
+            elif self._is_push_ws(ws) and self._phone_way(ws) not in SECURE_WAYS:
+                continue
+            elif kind in SECURE_PHONE_KINDS and self.secure_pages.get(ws) is True and not self._is_push_ws(ws):
+                out.append((ws, card))
+            else:
+                out.append((ws, {"event": "secure.waiting", "bot": bot, "request_id": rid, "kind": kind,
+                                 **{k: fields[k] for k in ("session", "left_s") if k in fields}}))
+        return out
+
     async def emit(self, event: str, bot: str, **fields) -> None:
-        # rule 113: a login, code, key or sudo card (a sudo command's text too) is never told to a phone
-        clients = {ws for ws in self.clients if not self._is_phone_ws(ws)} if event.startswith("secure.") else self.clients
+        if event.startswith("secure."):
+            self._broadcasts += 1
+            try:
+                await asyncio.gather(*(self._send(ws, f) for ws, f in self._secure_frames(event, bot, fields)))
+            finally:
+                self._broadcasts -= 1
+            return
+        clients = self.clients
         if not clients:
             return
         frame = {"event": event, "bot": bot, **fields}
@@ -20899,8 +21578,14 @@ class Bridge:
             if not isinstance(frame, dict) or rid is None or not isinstance(frame.get("op"), str):
                 raise BridgeError("bad_request", "need string id and op")
             phone = self._is_phone_ws(ws)
-            if phone:
+            hold = frame["op"] == "secure.hold"  # the push watcher's, and of the secure ops its only one
+            if frame["op"].startswith("secure.") and hold != self._is_push_ws(ws):
+                raise BridgeError("forbidden", f"{frame['op']} is not available {'from a phone' if phone else 'here'}")
+            if phone and not hold:
                 await self._phone_frame(frame)
+                if frame["op"].startswith("secure.") and (way := self._phone_way(ws)) not in SECURE_WAYS:
+                    raise BridgeError(f"way_{way}", "Typing logins and codes on a phone is coming soon. For now, answer on "
+                                                    "the computer.")
             fn = self.ops.get(frame["op"])
             if fn is None:
                 raise BridgeError("unknown_op", f"no such op: {frame['op']}")
@@ -20912,7 +21597,7 @@ class Bridge:
                 out = await self.op_chat_persistent(frame, ws)
             elif frame["op"] == "runs.node_session_sub":
                 out = await self.op_runs_node_session_sub(frame, ws)
-            elif frame["op"] in ("secure.ready", "secure.respond") and fn != self._peer_op:
+            elif (frame["op"].startswith(("secure.", "logins.", "managers.", "keys.")) or frame["op"] in APP_KEY_OPS) and fn != self._peer_op:
                 out = await fn(frame, ws)
             else:
                 out = await fn(frame)
@@ -22466,6 +23151,7 @@ class Bridge:
     async def _interview_last(self, key: tuple[str, str], iv: Interview, session: str | None) -> None:
         """Just before Hermes stops waiting: hand over the pick this bridge still holds, as the card said it would."""
         await asyncio.sleep(max(0.0, iv.until - INTERVIEW_LEAD - self.clock()))
+        iv.over = True
         name, rid = key
         conn = self.conns.get(name)
         chat = conn.folders.get(session) if conn is not None and session else None
@@ -22501,9 +23187,8 @@ class Bridge:
         if t.batches.pop(rid, None) is not None:  # else its request.cancel closed the card meanwhile
             t.prompt_replay.pop(("batch", rid), None)
             if status == "expired":
-                late = iv.until is not None and self.clock() >= iv.until - INTERVIEW_LEAD
-                await self._emit_expired(conn, rid, "timeout" if late else "cancelled", chat,
-                                         **({"got": {q: a for q, a in went.items() if a is not None}} if late else {}))
+                await self._emit_expired(conn, rid, "timeout" if iv.over else "cancelled", chat,
+                                         **({"got": {q: a for q, a in went.items() if a is not None}} if iv.over else {}))
             elif not submit:
                 await self._emit_expired(conn, rid, "resolved", chat, answers=went)
         t.asked.pop(rid, None)
@@ -24133,7 +24818,7 @@ class Bridge:
             last = all(q in iv.locked for q in iv.qids if q != qid)
             if qid not in iv.locked and answer is None:
                 iv.held.pop(qid, None)
-            elif qid not in iv.locked and (iv.until is None or (last and self.clock() < iv.until - INTERVIEW_LEAD)):
+            elif qid not in iv.locked and (iv.until is None or (last and not iv.over)):
                 iv.held[qid] = answer
             else:
                 await self._lock_answer(conn, chat, rid, iv, qid, answer)
@@ -24146,8 +24831,8 @@ class Bridge:
 
     async def op_secure_ready(self, p, ws) -> dict:
         """A page says it can take a value: it is a secure context and draws the cards. Until one has, every secure
-        prompt is declined at once, so a bot never waits on a card nobody sees (an older page, the push watcher and
-        another computer's omher never say it)."""
+        prompt is declined at once, so a bot never waits on a card nobody sees (an older page and another computer's
+        omher never say it, and the push watcher may not)."""
         if ws in self.clients:
             self.secure_pages[ws] = self._is_phone_ws(ws)
         return {}
@@ -24159,6 +24844,31 @@ class Bridge:
         if recent:
             phones |= {phone for phone, at in self._secure_gone.items() if self.clock() - at < SECURE_GRACE}
         return not self.read_only and any(not phone or kind in SECURE_PHONE_KINDS for phone in phones)
+
+    def _secure_push(self, kind: str) -> bool:
+        """Whether a phone can still be told of this kind: the web server that sends the notices is connected, and a
+        phone may answer at its address."""
+        return not self.read_only and kind in SECURE_PHONE_KINDS and any(
+            self._is_push_ws(ws) and self._phone_way(ws) in SECURE_WAYS for ws in self.clients)
+
+    async def op_secure_hold(self, p, ws=None) -> dict:
+        """The push watcher says what became of the notice of one login or code prompt. ``accepted``: a push service took
+        it for a subscribed phone, so the prompt stays open for the rest of Hermes' own time, for as long as that web
+        server is here to open. Otherwise nobody was told, and a prompt no page can take is declined at once."""
+        rid, bot = p.get("request_id"), p.get("bot")
+        conn = self.conns.get(bot) if isinstance(bot, str) else None
+        ask = conn.secure.get(rid) if conn is not None and isinstance(rid, str) else None
+        if ask is None or ask.session != p.get("session") or ask.kind != p.get("kind"):
+            raise BridgeError("not_open", "This request is no longer open in this chat.")
+        if ask.kind not in SECURE_PHONE_KINDS:
+            raise BridgeError("forbidden", "This is entered on the computer.")
+        if not isinstance(p.get("accepted"), bool):
+            raise BridgeError("bad_request", "accepted must be true or false")
+        ask.held = p["accepted"]
+        if not ask.held and not ask.sending and not self._secure_page(ask.kind, recent=True):
+            await self._secure_decline(conn, rid)
+            await self._secure_end(conn, rid, "")
+        return {"held": ask.held}
 
     async def _secure_decline(self, conn: Conn, rid: str) -> None:
         # Hermes counts -32601 as this viewer declining, so another viewer can still answer.
@@ -24180,7 +24890,8 @@ class Bridge:
         here = [a.session for a in conn.secure.values() if chat is None or a.session is not None]
         full = here.count(chat.id if chat else None) >= SECURE_MAX or (chat is not None and len(here) >= SECURE_BOT_MAX)
         why = ("unreadable" if card is None else "too many are open" if full and rid not in conn.secure
-               else "no page can take it" if not replay and not self._secure_page(kind, recent=True) else "")
+               else "no page can take it" if not replay and not self._secure_page(kind, recent=True)
+               and not self._secure_push(kind) else "")
         if why:
             log.info("secure prompt %s declined: %s", kind, why)
             return await self._secure_decline(conn, rid)
@@ -24202,7 +24913,8 @@ class Bridge:
                               **({} if kind in SECURE_PHONE_KINDS else {"computer_only": True}))
 
     async def _secure_guard(self, conn: Conn, rid: str, ask: SecureAsk) -> None:
-        """Ends an open card nobody can answer any more: no page that could for SECURE_GRACE, or past its deadline."""
+        """Ends an open card nobody can answer any more: past its deadline, or for SECURE_GRACE no page that could and no
+        phone that was told of it (`op_secure_hold`)."""
         unseen = None
         while conn.secure.get(rid) is ask:
             await asyncio.sleep(SECURE_POLL)
@@ -24210,7 +24922,7 @@ class Bridge:
                 continue
             if ask.asked_at is not None and self.clock() - ask.asked_at >= SECURE_TIMEOUTS[ask.kind]:
                 return await self._secure_end(conn, rid, "timeout")
-            if self._secure_page(ask.kind):
+            if self._secure_page(ask.kind) or (ask.held and self._secure_push(ask.kind)):
                 unseen = None
                 continue
             unseen = self.clock() if unseen is None else unseen
@@ -24269,6 +24981,413 @@ class Bridge:
         if reason in ("timeout", "cancelled"):
             raise BridgeError("expired", "The request ended before the answer arrived.")
         return {"status": "unconfirmed" if reason == "lost" else "declined" if declined else "taken"}
+
+    # ------------------------------------------------------------ saved logins and password managers (rule 124)
+
+    def _login_conn(self, p, ws, *, secret: bool) -> Conn:
+        """The running gateway of the page's bot, for a page on this computer; ``secret``: one that may take a value."""
+        if self._is_phone_ws(ws):
+            raise BridgeError("forbidden", "This is done on your computer.")
+        if secret and self.secure_pages.get(ws) is not False:
+            raise BridgeError("forbidden", "This page may not take a password.")
+        return self._attached(self._profile_bot(p))
+
+    async def _login_rpc(self, conn: Conn, method: str, timeout: float, *, client=None, scope: dict | None = None, **params) -> dict:
+        """One vault RPC, tried once. Every failure is a fixed code with none of Hermes' words, as they could repeat a
+        value. A slow answer does not drop the bot, unlike `_call`."""
+        code = "unknown"
+        try:
+            res = await (client or conn.client).rpc(method, _timeout=timeout, **({"profile": conn.name} if scope is None else scope), **params)
+            return res if isinstance(res, dict) else {}
+        except Exception as e:
+            if _named(e, "GatewayRPCError"):
+                number = getattr(e, "code", None)
+                code = ("changed" if number == 5195 else "unsupported" if number == -32601
+                        else "nothing" if number == 4005 and method == "model.disconnect" else "refused")
+            elif isinstance(e, TimeoutError):
+                code = "timeout"
+        raise BridgeError(code, {
+            "changed": "This login changed meanwhile.", "unsupported": "This Hermes version cannot do this.",
+            "refused": "Hermes did not accept it.", "nothing": "There was nothing to remove.", "timeout": "Hermes did not answer in time.",
+            "unknown": "The link to Hermes dropped, so it is not known whether it was done."}[code])
+
+    def _login_once(self, key: tuple[str, str], work) -> asyncio.Task:
+        """`work` in a task of its own, so it ends by itself when the page that asked is gone."""
+        task = self._logins_busy[key] = self._spawn(work)
+        task.add_done_callback(lambda t: self._logins_busy.pop(key, None) if self._logins_busy.get(key) is t else None)
+        return task
+
+    async def op_logins_list(self, p, ws) -> dict:
+        """The site logins of the bot's own vault, and of everything else only how many there are. ``browser_ok``: the
+        person agreed that this read may start Chrome; without it such a bot is not read (`needs_browser`)."""
+        conn = self._login_conn(p, ws, secret=False)
+        if p.get("browser_ok") is not True and await asyncio.to_thread(may_start_browser, Path(conn.bot["path"])):
+            return {**await self._logins_read(conn, items=False), "needs_browser": True}
+        task = self._logins_busy.get((conn.name, "list")) or self._login_once((conn.name, "list"), self._logins_read(conn))
+        return await asyncio.shield(task)
+
+    async def _logins_read(self, conn: Conn, *, items: bool = True) -> dict:
+        res = await self._login_rpc(conn, "vault.list", LOGINS_TIMEOUT) if items else {}
+        read = items
+        items = [i for i in res.get("items") or [] if isinstance(i, dict)]
+        rows = [login_row(i) for i in items if i.get("backend") == "local" and i.get("kind") == "login"
+                and isinstance(i.get("id"), str) and LOGIN_ID.fullmatch(i["id"])]
+        if read:
+            self._login_ids[conn.name] = {r["id"]: r["origin"] for r in rows}
+        count: dict[str, int] = {}
+        for i in items:
+            count[str(i.get("backend"))] = count.get(str(i.get("backend")), 0) + 1
+        # read after the list: a manager that refused its session was left out of it, and is locked now
+        said = await self._login_rpc(conn, "vault.sources", LOGIN_WRITE_TIMEOUT)
+        managers = [{"id": r["name"], "name": secure_words(r.get("display_name"), 60) or r["name"],
+                     **{k: r.get(k) is True for k in ("installed", "enabled", "unlocked")},
+                     "items": count.get(r["name"], 0) if read and r.get("enabled") is True and r.get("unlocked") is True else None}
+                    for r in said.get("sources") or [] if isinstance(r, dict) and r.get("name") in LOGIN_MANAGERS]
+        return {"bot": conn.name, "needs_browser": False, "rows": rows, "others": count.get("local", 0) - len(rows),
+                "managers": managers}
+
+    def _login_known(self, conn: Conn, p) -> str:
+        """An edit names a login this bridge listed for this bot: never a card, an address or another bot's item."""
+        item = p.get("login")  # not `id`: that is the request's own
+        if not isinstance(item, str) or item not in self._login_ids.get(conn.name, ()):
+            raise BridgeError("not_found", "Read the list again.")
+        return item
+
+    @staticmethod
+    def _login_fields(p, *, new: bool) -> dict:
+        """The RPC fields of an add or an edit. A changed address or username is a login for somewhere else: it needs its
+        password typed again, and drops the saved 2FA key unless a new one is typed, so that a saved secret is never
+        filled in at an address it was not saved for."""
+        out, secret = {}, {}
+        moved = new or p.get("address") is not None or p.get("identifier") is not None
+        if new or p.get("address") is not None:
+            site = login_site(p.get("address"))
+            if site is None:
+                raise BridgeError("bad_address", "That is not an address a login can be saved for.")
+            out["origin"] = site["origin"]
+        if new or p.get("identifier") is not None:
+            who = login_text(p.get("identifier"))
+            if who is None:
+                raise BridgeError("bad_username", "That is not a username.")
+            secret.update(login_who(who))
+        if p.get("password") is not None or moved:
+            word = login_text(p.get("password"))
+            if word is None:
+                raise BridgeError("needs_password", "Type the password.")
+            secret["password"] = word
+        if p.get("otp") is not None and p.get("otp") != "":
+            otp = login_text(p.get("otp"))
+            if otp is None or not _LOGIN_OTP.fullmatch(otp.strip()):
+                raise BridgeError("bad_otp", "That is not a 2FA key.")
+            secret["otp_secret"] = otp
+        elif (moved and not new) or p.get("otp") == "":
+            secret["otp_secret"] = ""  # Hermes removes it
+        if "origin" in out or p.get("label") is not None:  # a name for the old address would be wrong for the new one
+            label = secure_words(p.get("label"), LOGIN_LABEL_MAX) or (secure_site(out.get("origin")) or {}).get("host", "")
+            if label:
+                out["label"] = label
+        return {**out, **({"secret": secret} if secret else {})}
+
+    async def op_logins_used(self, p, ws) -> dict:
+        """When the bot filled in or saved a login, from its own chat history: the page asks only when the person opens that
+        part. Needs no gateway. Whatever fails is one fixed word, so nothing of the history reaches an error or a log."""
+        if self._is_phone_ws(ws):
+            raise BridgeError("forbidden", "This is done on your computer.")
+        bot = self._profile_bot(p)
+        try:
+            return {"rows": await asyncio.to_thread(read_login_use, Path(bot["path"]))}
+        except Exception:
+            raise BridgeError("unreadable", "The chat history could not be read.") from None
+
+    async def op_logins_add(self, p, ws) -> dict:
+        conn = self._login_conn(p, ws, secret=True)
+        res = await self._login_rpc(conn, "vault.add", LOGIN_WRITE_TIMEOUT, kind="login", **self._login_fields(p, new=True))
+        if isinstance(res.get("id"), str):
+            self._login_ids.setdefault(conn.name, {})[res["id"]] = ""  # no list has shown it yet
+        return {}
+
+    async def op_logins_update(self, p, ws) -> dict:
+        conn = self._login_conn(p, ws, secret=True)
+        item, revision = self._login_known(conn, p), p.get("revision")
+        if type(revision) is not int:
+            raise BridgeError("bad_request", "revision is missing")
+        # `site`: where the login was for when the person typed. A password for one site never lands on a login that is for
+        # another by now; `expected_revision` says the same of a change no list has shown yet.
+        if p.get("site") != self._login_ids[conn.name][item]:
+            raise BridgeError("changed", "This login changed meanwhile.")
+        fields = self._login_fields(p, new=False)
+        if fields:
+            await self._login_rpc(conn, "vault.update", LOGIN_WRITE_TIMEOUT, id=item, expected_revision=revision, **fields)
+        return {}
+
+    async def op_logins_remove(self, p, ws) -> dict:
+        conn = self._login_conn(p, ws, secret=False)
+        res = await self._login_rpc(conn, "vault.remove", LOGIN_WRITE_TIMEOUT, id=self._login_known(conn, p))
+        return {"removed": res.get("removed") is True}
+
+    async def _manager(self, conn: Conn, p) -> dict:
+        """Hermes' own row of the manager the page names, or why it cannot be used. omher installs nothing."""
+        name = p.get("name")
+        if name not in LOGIN_MANAGERS:
+            raise BridgeError("bad_request", "unknown password manager")
+        said = await self._login_rpc(conn, "vault.sources", LOGIN_WRITE_TIMEOUT)
+        row = next((r for r in said.get("sources") or [] if isinstance(r, dict) and r.get("name") == name), None)
+        if row is None or row.get("installed") is not True:
+            raise BridgeError("not_installed", "Its command line program is not on this computer.")
+        return row
+
+    async def op_managers_set(self, p, ws) -> dict:
+        conn = self._login_conn(p, ws, secret=False)
+        if type(p.get("enabled")) is not bool:
+            raise BridgeError("bad_request", "enabled is missing")
+        row = await self._manager(conn, p)
+        await self._login_rpc(conn, "vault.source.set", LOGIN_WRITE_TIMEOUT, name=row["name"], enabled=p["enabled"])
+        return {}
+
+    async def op_managers_unlock(self, p, ws) -> dict:
+        """One unlock per bot and manager at a time; it lasts until Lock or until the bot's gateway stops, as Hermes
+        takes no time limit."""
+        conn = self._login_conn(p, ws, secret=True)
+        word = login_text(p.get("password"))
+        if word is None:
+            raise BridgeError("needs_password", "Type the master password.")
+        key = (conn.name, str(p.get("name")))
+        if key in self._logins_busy:
+            raise BridgeError("busy", "It is being unlocked already.")
+
+        async def unlock() -> None:
+            row = await self._manager(conn, p)
+            if row.get("enabled") is not True:
+                raise BridgeError("off", "It is turned off for this bot.")
+            async with AsyncExitStack() as stack:
+                client = await self._own_client(stack, conn)
+                refusal = None
+                try:
+                    await self._login_rpc(conn, "vault.unlock", MANAGER_UNLOCK_TIMEOUT, client=client, name=row["name"], password=word)
+                except BridgeError as e:
+                    if e.code != "refused":
+                        raise
+                    refusal = e
+                # Hermes turns down an unlock that a Lock overtook with the words of a wrong password, and one that still
+                # got through is locked again by that Lock: neither says anything about the password
+                if key in self._logins_locking:
+                    raise BridgeError("locked", "Lock was pressed meanwhile.")
+                if refusal:
+                    raise refusal
+        await asyncio.shield(self._login_once(key, unlock()))
+        return {}
+
+    async def _own_client(self, stack: AsyncExitStack, conn: Conn):
+        """A socket of its own to the bot's gateway. Hermes answers what comes over one socket in turn, and these calls may
+        take 30 s: on the bot's own socket Stop and every answer would wait behind them. `endpoint`: a gateway that
+        runs, so this never starts one."""
+        try:
+            endpoint = await self.gateway_probe(conn.bot["path"])
+            client = endpoint and await asyncio.wait_for(
+                self.gateway_factory(stack, conn.bot["path"], endpoint=endpoint), self.connect_timeout)
+        except Exception:
+            client = None
+        if not client:
+            raise BridgeError("bot_offline", "the bot is off")
+        return client
+
+    async def op_managers_lock(self, p, ws) -> dict:
+        conn = self._login_conn(p, ws, secret=False)
+        if p.get("name") not in LOGIN_MANAGERS:  # never without a name: Hermes would lock them all
+            raise BridgeError("bad_request", "unknown password manager")
+        key = (conn.name, p["name"])
+        self._logins_locking.append(key)
+        done = False
+        try:
+            with contextlib.suppress(BridgeError):
+                await self._login_rpc(conn, "vault.lock", LOGIN_WRITE_TIMEOUT, name=p["name"])
+                done = True
+            # an unlock on its way may not have reached Hermes yet, and would open what was just locked: lock after it too.
+            # Also when the first call failed, as an unlock may have ended while it waited; the last one says what came of it
+            if pending := self._logins_busy.get(key):
+                await asyncio.wait([pending])
+                done = False
+            if not done:
+                await self._login_rpc(conn, "vault.lock", LOGIN_WRITE_TIMEOUT, name=p["name"])
+        finally:
+            self._logins_locking.remove(key)
+        return {}
+
+    # ------------------------------------------------------------ model keys (rule 126)
+
+    async def _keys_read(self, bot: dict) -> list[dict]:
+        said = await asyncio.to_thread(self.keys_probe, Path(bot["path"]), KEYS_READ_TIMEOUT)
+        if said is None:
+            raise BridgeError("unread", "Hermes did not say which providers take a key.")
+        return key_rows(said)
+
+    async def op_keys_models(self, p, ws) -> dict:
+        """The providers whose key Hermes keeps for this bot: whether one is saved, who else uses it and where it is sent.
+        Never a key, nor a part of one. It needs no running bot."""
+        if self._is_phone_ws(ws):
+            raise BridgeError("forbidden", "This is done on your computer.")
+        bot = self._profile_bot(p)
+        return {"bot": bot["name"], "rows": await self._keys_read(bot)}
+
+    async def op_keys_model_set(self, p, ws) -> dict:
+        """Hermes' `model.save_key`, once. It writes the key to the bot's own files and then asks the provider for its
+        models with it. omher keeps no copy."""
+        conn = self._login_conn(p, ws, secret=True)
+        key = p.get("key")
+        if not isinstance(key, str) or not MODEL_KEY.fullmatch(key):
+            raise BridgeError("bad_key", "A key has no spaces and only plain letters, digits and signs.")
+        return await self._key_change(conn, p, "model.save_key", api_key=key)
+
+    async def op_keys_model_remove(self, p, ws) -> dict:
+        """Hermes' `model.disconnect`, once: the provider's keys and its account sign-in leave the bot's own files."""
+        return await self._key_change(self._login_conn(p, ws, secret=False), p, "model.disconnect")
+
+    @staticmethod
+    async def _key_files(conn: Conn, *names: str) -> list:
+        """The time, inode and size of the bot's files, never what they say."""
+        def look() -> list:
+            out = []
+            for name in names:
+                try:
+                    st = (Path(conn.bot["path"]) / name).stat()
+                    out.append((st.st_mtime_ns, st.st_ino, st.st_size))
+                except OSError:
+                    out.append(None)
+            return out
+        return await asyncio.to_thread(look)
+
+    async def _key_change(self, conn: Conn, p, method: str, **secret) -> dict:
+        """One change at a time for a bot. The provider and the addresses must be the ones the page showed. Whether
+        something was written is read off the bot's files, as an error of Hermes can come before or after its write."""
+        if (conn.name, "keys") in self._logins_busy:
+            raise BridgeError("busy", "Another key of this bot is being changed.")
+
+        async def change() -> None:
+            row = next((r for r in await self._keys_read(conn.bot) if r["id"] == p.get("provider")), None)
+            if row is None:
+                raise BridgeError("not_found", "Read the list again.")
+            if secret and row["unclear"]:
+                raise BridgeError("unclear", "It cannot be told where this key would be sent.")
+            if secret and p.get("seen") != [row["address"], *(x["origin"] for x in (*row["sites"], *row["also"]))]:
+                raise BridgeError("changed", "The address of this provider changed.")
+            if row["locked"]:
+                raise BridgeError("locked", "This key is set by whoever manages this computer.")
+            every = (".env", "auth.json", "config.yaml")
+            before = await self._key_files(conn, *every)
+            async with AsyncExitStack() as stack:
+                client = await self._own_client(stack, conn)
+                try:
+                    await self._login_rpc(conn, method, KEYS_WRITE_TIMEOUT, client=client, scope={}, slug=row["id"], **secret)
+                except BridgeError as e:
+                    if e.code == "refused" and await self._key_files(conn, *every) != before:
+                        raise BridgeError("unknown", "It is not known whether it was done.") from None
+                    raise
+            there = (".env",) if secret else (".env", "auth.json")
+            if await self._key_files(conn, *there) == before[:len(there)]:
+                raise BridgeError("refused", "Hermes wrote nothing.")  # it can answer yes to a write it left out
+        await self._change_once(conn, change)
+        return {}
+
+    async def _change_once(self, conn: Conn, work) -> None:
+        """One change of a bot's keys and apps at a time, rule 41's runs included, as each writes the bot's `.env` or
+        config.yaml. It ends by itself when the page that asked is gone."""
+        if (conn.name, "keys") in self._logins_busy or conn.name in self._apps_busy:
+            raise BridgeError("busy", "Another key or app of this bot is being changed.")
+        self._apps_busy.add(conn.name)
+        task = self._login_once((conn.name, "keys"), work())
+        task.add_done_callback(lambda _: self._apps_busy.discard(conn.name))
+        await asyncio.shield(task)
+
+    # ------------------------------------------------------------ app keys (rule 127)
+
+    async def _apps_read(self, bot: dict, new: str = "") -> dict:
+        said = await asyncio.to_thread(self.apps_probe, Path(bot["path"]), self._apps_salt, new, KEYS_READ_TIMEOUT)
+        if said is None:
+            raise BridgeError("unread", "The bot's settings could not be read.")
+        return {"rows": app_rows(said["rows"]), "new": said.get("new") or {}}
+
+    async def op_apps_keys(self, p, ws) -> dict:
+        """The apps in the bot's own settings: where each leads, whether it has a key and why one cannot be set here. Never
+        a key, nor the path of an address, which can hold one. It needs no running bot."""
+        if self._is_phone_ws(ws):
+            raise BridgeError("forbidden", "This is done on your computer.")
+        bot = self._profile_bot(p)
+        return {"bot": bot["name"], "rows": (await self._apps_read(bot))["rows"]}
+
+    async def op_apps_add(self, p, ws) -> dict:
+        """Hermes' `mcp.servers.add`, once, with a name, an address and maybe a key: no preset, header, program or variable."""
+        conn = self._login_conn(p, ws, secret=True)
+        name, key, site = p.get("name"), p.get("key"), app_address(p.get("address"))
+        if not isinstance(name, str) or not APP_NAME.fullmatch(name):
+            raise BridgeError("bad_name", "A name has small letters, digits, - and _.")
+        if site is None:
+            raise BridgeError("bad_address", "This address cannot be used.")
+        if key is not None:
+            self._app_key(key)
+
+        async def check() -> None:
+            new = (await self._apps_read(conn.bot, name))["new"]
+            if new.get("there") is not False:
+                raise BridgeError("exists", "The bot has an app with this name.")
+            if new.get("taken") is not False:
+                raise BridgeError("name_taken", "Another setting uses the variable of this name.")
+            if key is not None and new.get("locked") is not False:
+                raise BridgeError("locked", "This key is set by whoever manages this computer.")
+            await self._app_host(site)
+        return await self._app_change(conn, check, "mcp.servers.add", key is not None, name=name, config={"url": site["url"]},
+                                      **({} if key is None else {"bearer_token": key}))
+
+    async def op_apps_key_set(self, p, ws) -> dict:
+        """Hermes' `mcp.servers.set_api_key`, once, for an app whose settings are still the ones the page showed."""
+        conn = self._login_conn(p, ws, secret=True)
+        name, key = p.get("name"), p.get("key")
+        self._app_key(key)
+
+        async def check() -> None:
+            row = next((r for r in (await self._apps_read(conn.bot))["rows"] if r["name"] == name), None)
+            if row is None:
+                raise BridgeError("not_found", "Read the list again.")
+            if row["why"] or not row["seen"] or p.get("seen") != row["seen"]:
+                raise BridgeError("changed", "The settings of this app changed.")
+            await self._app_host(row["site"])
+        return await self._app_change(conn, check, "mcp.servers.set_api_key", True, name=name, value=key)
+
+    async def _app_host(self, site: dict) -> None:
+        """Looks the host name up once, right before the change. What it stands for can change afterwards, and Hermes looks
+        it up itself; a name that is not found now is let through, as it may be known only in another network."""
+        try:
+            found = await asyncio.wait_for(asyncio.to_thread(self.app_lookup, urlsplit(site["origin"]).hostname or ""), APP_LOOKUP_TIMEOUT)
+        except TimeoutError:
+            return
+        if any(app_ip_refused(x, looked_up=True) for x in found):
+            raise BridgeError("leads_inside", "This name leads to an address no app is reached at.")
+
+    @staticmethod
+    def _app_key(key) -> None:
+        if not isinstance(key, str) or not MODEL_KEY.fullmatch(key) or key.lower() == "bearer":
+            raise BridgeError("bad_key", "A key has no spaces and only plain letters, digits and signs.")
+
+    async def _app_change(self, conn: Conn, check, method: str, keyed: bool, **fields) -> dict:
+        """What was written is read off the bot's files: Hermes writes the key first and the app second, and answers yes
+        also when it left the key out. Its answer is dropped, as it repeats the address with every ${NAME} filled in."""
+        async def change() -> None:
+            await check()
+            before = await self._key_files(conn, ".env", "config.yaml")
+            async with AsyncExitStack() as stack:
+                client = await self._own_client(stack, conn)
+                try:
+                    await self._login_rpc(conn, method, KEYS_WRITE_TIMEOUT, client=client, **fields)
+                except BridgeError as e:
+                    now = await self._key_files(conn, ".env", "config.yaml")
+                    if e.code != "refused" or now == before:
+                        raise
+                    if method == "mcp.servers.add" and now[1] == before[1]:
+                        raise BridgeError("key_only", "The app was not added, but the key may have been written.") from None
+                    raise BridgeError("unknown", "It is not known whether it was done.") from None
+            if keyed and await self._key_files(conn, ".env") == before[:1]:
+                raise BridgeError("no_key", "Hermes did not write the key.")
+        await self._change_once(conn, change)
+        return {}
 
     # ------------------------------------------------------------ reverse user_device bridge (rule 92)
 
@@ -26555,8 +27674,22 @@ class Bridge:
         return Reply({}, lambda: self.emit("accounts.update", ""))
 
     async def op_accounts_set_active(self, p) -> Reply:
-        await asyncio.to_thread(set_active_account, p.get("cli"), p.get("account"))
-        return Reply({}, lambda: self.emit("accounts.update", ""))
+        """``auto``: a page's auto-switch. Every open page runs its own, so one that comes within AUTO_SWITCH_GAP of
+        another's is refused, and the event says ``auto`` so that they all only read."""
+        cli, auto = p.get("cli"), p.get("auto") is True
+        if not auto or cli not in ACCOUNT_CLIS:
+            await asyncio.to_thread(set_active_account, cli, p.get("account"))
+            return Reply({}, lambda: self.emit("accounts.update", ""))
+        last = self._auto_switched.get(cli)
+        if last is not None and self.clock() - last < AUTO_SWITCH_GAP:
+            raise BridgeError("switched", "another page switched just now")
+        self._auto_switched[cli] = self.clock()  # before the wait: two pages may ask at the same moment
+        try:
+            await asyncio.to_thread(set_active_account, cli, p.get("account"), auto=True)
+        except BaseException:
+            self._auto_switched.pop(cli, None)
+            raise
+        return Reply({}, lambda: self.emit("accounts.update", "", auto=True))
 
     async def op_accounts_label(self, p) -> Reply:
         await asyncio.to_thread(label_account, p.get("cli"), p.get("account"), p.get("label"))
@@ -28607,7 +29740,7 @@ class Bridge:
         if verb == "login" and _device_signin(servers, app):
             raise BridgeError("bad_request", f"{app} signs in with a device code here: run `hermes -p {name} mcp login {app}` in a terminal")
         if name in self._apps_busy:
-            raise BridgeError("busy", f"{bot['display_name']} is still changing an app")
+            raise BridgeError("busy", f"{bot['display_name']} is still changing an app or a key")
         hermes = hermes_path()
         if not hermes:
             return {"outcome": "failed", "line": "Hermes is not on this computer.", "state": app_state(entry, servers, False)}
@@ -29884,7 +31017,8 @@ class Bridge:
             return Reply({})
         await link.close()
         await self._peer_turns_end(link, f"{link.label} was disconnected")
-        return Reply({}, lambda: self.emit("bots.update", ""))
+        # `removed`: a page tells a computer that is gone from one this bridge does not know yet (after a restart)
+        return Reply({}, lambda: self.emit("bots.update", "", removed=peer))
 
     async def _peer_bots(self, link: PeerLink) -> list[dict]:
         """The peer's rows for bots.list, read fresh when the link is up (else the last ones, offline)."""

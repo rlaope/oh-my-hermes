@@ -1,9 +1,7 @@
 import "./home.css";
 import { useEffect, useRef, useState } from "react";
 import type { AccountCli, UsageProvider } from "../lib/protocol";
-import { useStore, chatRoute, ROSTER_KEY } from "../state/store";
-import { readStored, saveStored } from "../lib/storage";
-import { LAUNCH_BOT_PARAM, LAUNCH_SESSION_PARAM } from "../lib/notifyClick";
+import { useStore, chatRoute } from "../state/store";
 import { prettyModelName } from "../sessions/termSlash";
 import { getSessions, useSessions } from "../sessions/sessions";
 import { isTerminalRec } from "../sessions/agents";
@@ -33,28 +31,14 @@ import { CLI_NAME, accountName, isCpa } from "../settings/accounts/rules";
 import { openNewSessionMenu } from "../sessions/newMenu";
 import { t } from "../i18n";
 import { useNarrow } from "../app/narrow";
-import { phonePage, useServerMode } from "../app/remote";
+import { useServerMode } from "../app/remote";
 import { sortRuns } from "../lib/runs";
 import { botFacts, chatFacts, routineFacts, termFacts, termOverviewFacts, useHomePlans, visibleBots } from "./homeFacts";
-import { PhoneStart } from "./PhoneStart";
 import { buildHome, type HomeBotRow, type HomeBreakdown, type HomeMark, type HomeOpen, type HomeRow, type HomeTermRow } from "./homeRows";
 
 type Group = "waiting" | "failed" | "running";
 const GROUPS: Group[] = ["waiting", "failed", "running"];
 const TERMS_SHOWN = 6;
-const WELCOME_SESSION_KEY = "omher.phone.welcome.v1";
-
-function readWelcomeSession(): boolean {
-  try { return typeof sessionStorage !== "undefined" && sessionStorage.getItem(WELCOME_SESSION_KEY) === "1"; } catch { return false; }
-}
-
-function setWelcomeSession(active: boolean): void {
-  try {
-    if (typeof sessionStorage === "undefined") return;
-    if (active) sessionStorage.setItem(WELCOME_SESSION_KEY, "1");
-    else sessionStorage.removeItem(WELCOME_SESSION_KEY);
-  } catch { /* ignore storage errors */ }
-}
 /** Each list row's divider is a 0.5px background image (home.css), which the frontend contrast check reads as the
  *  fill under the row's text; the waiver and the measured pairs are in DESIGN.md, "Checker waivers". */
 const LIST = { className: "hm-list", "data-detect-ignore": "low-contrast" } as const;
@@ -350,22 +334,10 @@ function UsageRow({ p, now, onOpen }: { p: UsageProvider; now: number; onOpen: (
   );
 }
 
-function firstPhoneVisit() {
-  if (!phonePage() || readStored("omher.onboarded") !== null) return false;
-  if (readStored(ROSTER_KEY) !== null && !readWelcomeSession()) return false;
-  const query = new URLSearchParams(location.search);
-  return ![LAUNCH_BOT_PARAM, LAUNCH_SESSION_PARAM, "omherPage", "omherAnswer"].some(key => query.has(key));
-}
-
 export function HomePage({ onBoard }: { onBoard: () => void }) {
   const s = useStore();
   const ss = useSessions();
   const narrow = useNarrow();
-  const [welcome, setWelcome] = useState(() => {
-    const show = narrow && firstPhoneVisit();
-    if (show) setWelcomeSession(true);
-    return show;
-  });
   const splits = useSplit();
   const remote = useServerMode().mode === "remote";
   useAgentStatesVersion();
@@ -496,7 +468,7 @@ export function HomePage({ onBoard }: { onBoard: () => void }) {
 
   // Only a known account and a single eligible TermChat give the phone an unambiguous destination.
   const phoneResume = (cli: AccountCli, account: string) => {
-    if (remote && !phonePage()) return;
+    if (remote) return;
     const chats = ss.list.filter(r =>
       r.status === "running" && r.account === account && (r.fgAgent ?? r.agent) === cli &&
       isTerminalRec(ss.agents, r) && !groupOf(splits.groups, r.id) && convChatRef(r)?.agent === cli,
@@ -571,15 +543,13 @@ export function HomePage({ onBoard }: { onBoard: () => void }) {
         )}
       </header>
       <div ref={scrollRef} className="hm-scroll">
-        {welcome && narrow ? (
-          <PhoneStart conn={s.conn} botsRead={s.botsRead} bots={bots} onEnter={() => {
-            saveStored("omher.onboarded", "1");
-            setWelcomeSession(false);
-            setWelcome(false);
-            scrollRef.current?.scrollTo(0, 0);
-          }} />
-        ) : <div className="hm-grid">
+        <div className="hm-grid">
           <div className="hm-col">
+            {s.computerGone && (
+              <p className="hm-line" role="status" data-testid="home-computer-gone">
+                {t("home.computerGone", { name: s.computerGone })}
+              </p>
+            )}
             {s.conn === "closed" && (
               <p className="hm-conn" role="status" data-testid="home-offline">
                 {t("home.offline")}
@@ -773,7 +743,7 @@ export function HomePage({ onBoard }: { onBoard: () => void }) {
               </section>
             )}
           </aside>
-        </div>}
+        </div>
       </div>
     </div>
   );

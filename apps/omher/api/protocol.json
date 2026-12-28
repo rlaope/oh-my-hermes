@@ -3,6 +3,10 @@
   "events": {
     "accounts.update": {
       "fields": {
+        "auto": {
+          "optional": true,
+          "type": "boolean"
+        },
         "bot": {
           "optional": false,
           "type": "string"
@@ -244,6 +248,10 @@
           "type": "string"
         },
         "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "removed": {
           "optional": true,
           "type": "string"
         },
@@ -1345,6 +1353,34 @@
         }
       }
     },
+    "secure.waiting": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "kind": {
+          "optional": false,
+          "type": "SecureKind"
+        },
+        "left_s": {
+          "optional": true,
+          "type": "number"
+        },
+        "peer_host": {
+          "optional": true,
+          "type": "string"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      }
+    },
     "session.title": {
       "fields": {
         "bot": {
@@ -2027,6 +2063,10 @@
           "optional": false,
           "type": "string"
         },
+        "auto": {
+          "optional": true,
+          "type": "boolean"
+        },
         "cli": {
           "optional": false,
           "type": "AccountCli"
@@ -2086,6 +2126,27 @@
       },
       "result": "Record<string, never>"
     },
+    "apps.add": {
+      "params": {
+        "address": {
+          "optional": false,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": true,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
     "apps.install": {
       "params": {
         "bot": {
@@ -2098,6 +2159,36 @@
         }
       },
       "result": "AppRun"
+    },
+    "apps.key_set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": false,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        },
+        "seen": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "apps.keys": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ bot: string; rows: AppKey[] }"
     },
     "apps.list": {
       "params": {
@@ -3126,6 +3217,49 @@
       },
       "result": "{ ok: boolean }"
     },
+    "keys.model_remove": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "keys.model_set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "key": {
+          "optional": false,
+          "type": "string"
+        },
+        "provider": {
+          "optional": false,
+          "type": "string"
+        },
+        "seen": {
+          "optional": false,
+          "type": "string[]"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "keys.models": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ bot: string; rows: KeyProvider[] }"
+    },
     "links.places": {
       "params": {
         "bot": {
@@ -3134,6 +3268,111 @@
         }
       },
       "result": "{ places: LinkPlaces }"
+    },
+    "logins.add": {
+      "params": {
+        "address": {
+          "optional": false,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "identifier": {
+          "optional": false,
+          "type": "string"
+        },
+        "label": {
+          "optional": true,
+          "type": "string"
+        },
+        "otp": {
+          "optional": true,
+          "type": "string"
+        },
+        "password": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "logins.list": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "browser_ok": {
+          "optional": true,
+          "type": "boolean"
+        }
+      },
+      "result": "LoginsAnswer"
+    },
+    "logins.remove": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "login": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ removed: boolean }"
+    },
+    "logins.update": {
+      "params": {
+        "address": {
+          "optional": true,
+          "type": "string"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "identifier": {
+          "optional": true,
+          "type": "string"
+        },
+        "label": {
+          "optional": true,
+          "type": "string"
+        },
+        "login": {
+          "optional": false,
+          "type": "string"
+        },
+        "otp": {
+          "optional": true,
+          "type": "string"
+        },
+        "password": {
+          "optional": true,
+          "type": "string"
+        },
+        "revision": {
+          "optional": false,
+          "type": "number"
+        },
+        "site": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "logins.used": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "{ rows: LoginUse[] }"
     },
     "machines.list": {
       "params": {},
@@ -3163,6 +3402,53 @@
         }
       },
       "result": "HermesMachineSet"
+    },
+    "managers.lock": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "managers.set": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "enabled": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
+    },
+    "managers.unlock": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "name": {
+          "optional": false,
+          "type": "string"
+        },
+        "password": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "Record<string, never>"
     },
     "mcp.reload": {
       "params": {
@@ -4220,6 +4506,31 @@
         }
       },
       "result": "{ runs: AgentRunSummary[] }"
+    },
+    "secure.hold": {
+      "params": {
+        "accepted": {
+          "optional": false,
+          "type": "boolean"
+        },
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "kind": {
+          "optional": false,
+          "type": "SecureKind"
+        },
+        "request_id": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ held: boolean }"
     },
     "secure.ready": {
       "params": {},

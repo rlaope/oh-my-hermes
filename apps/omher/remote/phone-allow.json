@@ -16,6 +16,6 @@
     { "why": "rooms: read and reply; making and changing one stays on the computer", "names": ["rooms.list", "rooms.state", "rooms.log", "rooms.send"] },
     { "why": "names in the composer's menus and in a message's links", "names": ["skills.list", "commands.list", "plugins.list", "links.places"] },
     { "why": "lines and cards inside a chat: messages from messengers, routines, automations a bot made, a helper's log", "names": ["elsewhere.list", "routines.list", "automations.list", "automations.pause", "automations.remove", "runs.node_session"] },
-    { "slot": "login_and_code", "why": "the one place for a site login and a one-time code typed on a phone: secure.ready and secure.respond go here with the phone's login sheets, and until then both are refused (rule 121 keeps a vault password, a key and sudo on the computer)", "names": [] }
+    { "slot": "login_and_code", "why": "a site login and a one-time code typed on a phone, and nothing else of that kind: the page says that it can take one, and gives the answer; the bridge refuses both on every way that is not in its SECURE_WAYS, today all but a browser on the computer itself (rule 121 also keeps a master password, a key and sudo on the computer)", "names": ["secure.ready", "secure.respond"] }
   ]
 }

@@ -24,8 +24,6 @@ export type SearchCtx = {
   remote: boolean;
   shells: boolean;
   themes: boolean;
-  /** A phone's browser on a server: it has no Connections page. */
-  phone?: boolean;
   bots: readonly { name: string; display_name: string }[];
 };
 
@@ -241,7 +239,6 @@ export function settingsEntries(c: SearchCtx): SearchEntry[] {
     rows(page, b.display_name, SETTING_ROWS.bot);
   }
   for (const p of APP_PAGES) {
-    if (p.id === "connections" && c.phone) continue;
     const title = t(p.title);
     out.push({ id: p.id, page: p.id, title, where: t("set.app"), alias: t(p.alias) });
     rows(p.id, title, SETTING_ROWS[p.id]);

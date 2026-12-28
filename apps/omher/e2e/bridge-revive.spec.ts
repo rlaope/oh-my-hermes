@@ -74,26 +74,26 @@ test("an open chat works again after the bridge comes back on a new port", async
   // the bridge dies: the old port takes no connection, the chat says it is reconnecting
   const { port } = await mock("mock.move", { on: true });
   live = port;
-  await expect(composer).toBeDisabled();
+  await expect(page.getByTestId("send")).toBeDisabled();
   await expect(composer).toHaveAttribute("placeholder", "Connecting to Hermes…");
   await expect(composer).toBeFocused();
-  await page.keyboard.type("lost");
+  await page.keyboard.type(", and kept");
   await page.keyboard.press("Enter");
   await page.keyboard.press("ArrowUp"); // brings no earlier prompt in the draft's place, only the caret to the start
-  await expect(composer).toHaveValue("still there"); // takes nothing and sends nothing meanwhile
+  await expect(composer).toHaveValue("still there, and kept"); // takes the words and sends nothing meanwhile
 
   // the shell started it again elsewhere: the next dial asks for the URL and finds it
   await page.evaluate((next) => {
     (window as unknown as Record<string, unknown>).__omherBridgeUrl = next;
   }, url(port));
-  await expect(composer).toBeEnabled({ timeout: 10_000 });
+  await expect(page.getByTestId("send")).toBeEnabled({ timeout: 10_000 });
   await expect(composer).toBeFocused();
   await page.keyboard.type("after the bridge came back, ");
   await page.keyboard.press("Enter");
   await expect
     .poll(async () => (await mock("mock.submits")).submits.map((s: { text: string }) => s.text))
-    .toContain("after the bridge came back, still there");
-  await expect(page.getByTestId("timeline").getByTestId("bubble-user").last()).toContainText("after the bridge came back, still there");
+    .toContain("after the bridge came back, still there, and kept");
+  await expect(page.getByTestId("timeline").getByTestId("bubble-user").last()).toContainText("after the bridge came back, still there, and kept");
 });
 
 test("a crash loop shows a bar with Retry; the app, a TERMINALS session included, stays visible and takes typing", async ({ page }) => {

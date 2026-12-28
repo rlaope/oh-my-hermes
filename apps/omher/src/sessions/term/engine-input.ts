@@ -37,9 +37,6 @@
 // the Edit menu's Paste never ran.
 import type { Terminal } from "@xterm/xterm";
 import { isMacPlatform, linkAt } from "./engine-links";
-import { filePathAt, getTermPlace, probeTermFile } from "./engine-file-links";
-import { phoneNotice } from "../../lib/notifyClick";
-import { phonePage } from "../../app/remote";
 import { isTouchPhone } from "../../app/narrow";
 import { readTermSettings, TERM_DEFAULTS } from "./settings";
 import { termLookNow, writeTermLook } from "./themes";
@@ -404,57 +401,14 @@ export function attachInput(term: Terminal, host: HTMLElement, onFind: () => voi
     const detail: TermMenuRequest = { term, host, x: e.clientX, y: e.clientY, find: onFind };
     host.dispatchEvent(new CustomEvent<TermMenuRequest>(TERM_MENU_EVENT, { bubbles: true, detail }));
   };
-  let longPress = 0;
-  let pendingPress: AbortController | null = null;
-  const cancelPress = () => {
-    pendingPress?.abort();
-    pendingPress = null;
-  };
   const unwatchLong = watchLongPress(
     host,
     (p) => {
-      cancelPress();
       if (term.modes.mouseTrackingMode !== "none") return;
       const link = linkAt(term, p.x, p.y);
-      const request = ++longPress;
-      const send = (file?: TermMenuRequest["file"]) => {
-        if (request !== longPress || termOf.get(host) !== term || !host.isConnected) return;
-        const detail: TermMenuRequest = { term, host, x: p.x, y: p.y, find: onFind, ...(link ? { link } : {}), ...(file ? { file } : {}) };
-        host.dispatchEvent(new CustomEvent<TermMenuRequest>(TERM_MENU_EVENT, { bubbles: true, detail }));
-      };
-      if (!link && phonePage()) {
-        const cand = filePathAt(term, host, p.x, p.y);
-        if (cand) {
-          pendingPress = new AbortController();
-          const { signal } = pendingPress;
-          for (const event of ["pointerdown", "keydown", "focusin", "blur", "wheel", "visibilitychange", "resize", "omher-relay-down", TERM_MENU_EVENT]) {
-            window.addEventListener(event, cancelPress, { capture: true, passive: true, signal });
-          }
-          const current = () => {
-            const place = getTermPlace(host);
-            return (
-              request === longPress &&
-              host.isConnected &&
-              !document.hidden &&
-              termOf.get(host) === term &&
-              term.modes.mouseTrackingMode === "none" &&
-              readTermSettings().fileLinks &&
-              place?.pty === cand.place.pty &&
-              place.cwd === cand.place.cwd
-            );
-          };
-          void probeTermFile(host, cand.place, cand.path).then((act) => {
-            if (signal.aborted) return;
-            cancelPress();
-            if (!current() || !host.contains(document.elementFromPoint(p.x, p.y))) return;
-            if (filePathAt(term, host, p.x, p.y)?.path !== cand.path) return;
-            if (act === undefined) phoneNotice("fileProbeFailed");
-            send(act === "open" ? { ...cand, current } : undefined);
-          });
-          return;
-        }
-      }
-      send();
+      if (termOf.get(host) !== term || !host.isConnected) return;
+      const detail: TermMenuRequest = { term, host, x: p.x, y: p.y, find: onFind, ...(link ? { link } : {}) };
+      host.dispatchEvent(new CustomEvent<TermMenuRequest>(TERM_MENU_EVENT, { bubbles: true, detail }));
     },
     (t) => !!t.closest(".tpaste, .xterm-media-item :is(button, video)"),
   );
@@ -490,7 +444,6 @@ export function attachInput(term: Terminal, host: HTMLElement, onFind: () => voi
   const undoPaste = attachPasteGuard(term, host);
 
   return () => {
-    cancelPress();
     unwatchLong();
     if (termOf.get(host) === term) termOf.delete(host);
     if (findOf.get(host) === onFind) findOf.delete(host);

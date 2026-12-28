@@ -177,7 +177,7 @@ test("Spaces lists Hermes project threads alongside terminals, starts new thread
   await expect(page.getByTestId("space-page-title")).toHaveText("Fitness App");
 
   await page.getByTestId("space-page-new-thread").click();
-  await expect(page.getByTestId("thread-chat")).toBeVisible();
+  await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", /^(?!pending-)/);
   const createdThread = await page.getByTestId("thread-chat").getAttribute("data-thread");
   expect(createdThread).toBeTruthy();
 

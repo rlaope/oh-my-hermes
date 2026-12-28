@@ -59,7 +59,7 @@ import { getSplit, groupOf } from "./splitState";
 import { mergePartner, mergeTargetAt, pressToSplit } from "./splitDrag";
 import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
 import { TermShareCards } from "./TermShareCard";
-import { phonePage, useServerMode } from "../app/remote";
+import { useServerMode } from "../app/remote";
 
 const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.running", exited: "ss.ended", failed: "ss.couldNotStart" };
 
@@ -598,20 +598,18 @@ function Ended({ rec }: { rec: SessionRec }) {
   // an agent that is not signed in: its line says what to run (the command as inline code), and the person's own
   // terminal opens in the folder
   const signin = useSessions().live[rec.id]?.signin;
-  const phone = phonePage();
-  const phoneSignIn = phone && !!signin;
   return (
     <div className="ss-ended" role="status" data-testid="session-ended">
-      <span className={phoneSignIn ? "ss-start-unknown" : "ss-ended-t"} title={why || undefined}>
+      <span className="ss-ended-t" title={why || undefined}>
         {signin ? tx("ss.signedOut", { agent: agentDef(rec.agent).label, cmd: <code>{signin}</code> }) : rec.status === "failed" ? tr("ss.couldNotStart") : tr("ss.ended")}
         {!signin && why ? ` · ${why}` : ""}
       </span>
-      {signin && rec.cwd && !phone && (
+      {signin && rec.cwd && (
         <button type="button" className="ss-restart" onClick={() => void getSessions().openTerminal(rec.id)} data-testid="session-signin-terminal">
           {tr("ss.menu.terminal")}
         </button>
       )}
-      <button type="button" className={phoneSignIn ? "ss-restart btn" : "ss-restart"} onClick={() => void getSessions().restart(rec.id)} title={againTip(rec)} data-testid="session-restart">
+      <button type="button" className="ss-restart" onClick={() => void getSessions().restart(rec.id)} title={againTip(rec)} data-testid="session-restart">
         {tr("ss.restart")}
       </button>
       {/* its CLI could not continue the conversation: a way out when the conversation itself is gone */}
@@ -970,7 +968,7 @@ const SessionViewBody = memo(function SessionViewBody({ ui, ss, chatKey, chat: c
     rec && rec.status !== "draft" ? rec : null,
     0,
     "",
-    !!rec && rec.status !== "draft" && sessionModeVal === "terminal" && (!remote || phonePage()),
+    !!rec && rec.status !== "draft" && sessionModeVal === "terminal" && !remote,
   );
   // looking at a session sees what its row carried for the person (it rang, it finished): at once when it is opened,
   // and when the window comes back to it
@@ -1086,11 +1084,11 @@ const SessionViewBody = memo(function SessionViewBody({ ui, ss, chatKey, chat: c
   };
   const closeTip = inSplit ? tr("split.closePane", { name }) : tr("ss.closeNamed", { name });
   // A supported TERMINALS row whose conversation is known can show it as a chat (TermChat):
-  // active locally and in remote web mode (`phonePage()`), never in desktop remote-only mode or inside a split.
-  const chatRef = termHead && !inSplit && (!remote || phonePage()) ? convChatRef(rec, isShell(rec.agent) ? termActs.get(rec.id).cwd || rec.cwd : rec.cwd) : null;
+  // active locally, never in remote-only mode or inside a split.
+  const chatRef = termHead && !inSplit && !remote ? convChatRef(rec, isShell(rec.agent) ? termActs.get(rec.id).cwd || rec.cwd : rec.cwd) : null;
   const termChatOn = !!chatRef && !!rec.termChat;
   // A phone can start a draft before the CLI names its first file. Never strand an open chat on resize.
-  const showChatToggle = chatRef && (!chatRef.pending || termChatOn || narrow || phonePage() || !learns(rec.agent));
+  const showChatToggle = chatRef && (!chatRef.pending || termChatOn || narrow || !learns(rec.agent));
   const idle = rec.paused || ((rec.status === "exited" || rec.status === "failed") && !getSessions().hasTerm(rec.id));
   return (
     <>
@@ -1171,7 +1169,7 @@ const SessionViewBody = memo(function SessionViewBody({ ui, ss, chatKey, chat: c
               </button>
             )}
             {showChat && <SessionModel rec={rec} options={ss.models[rec.id]} note={ss.notes[rec.id]} />}
-            {showChat && (!remote || phonePage()) && <PanelToggle working={workingSubagents(c)} />}
+            {showChat && !remote && <PanelToggle working={workingSubagents(c)} />}
           </div>
         )}
         {termHead && (
@@ -1190,7 +1188,7 @@ const SessionViewBody = memo(function SessionViewBody({ ui, ss, chatKey, chat: c
               </button>
             )}
             {/* the right panel follows the focused pane: what runs in it (its harness, model, subagents) */}
-            {(!remote || phonePage()) && <PanelToggle working={sessionRuns.working} />}
+            {!remote && <PanelToggle working={sessionRuns.working} />}
             <button
               type="button"
               className="ss-toggle"

@@ -6,11 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeFakeBundle, runInstaller, installArgs } from "./installerFixture.mjs";
 import { PHONE_OPS } from "./relay.mjs";
-import { NOT_YET_OPS, REFUSED_OPS } from "./refused.fixture.mjs";
-import { startServer } from "./server.mjs";
+import { REFUSED_OPS } from "./refused.fixture.mjs";
+import { startServer, wayIn } from "./server.mjs";
 
 const PHONE = "p".repeat(32);
 const HOST = "h".repeat(32);
@@ -48,7 +48,7 @@ async function fakeBridge() {
   const seen = [];
   const server = http.createServer();
   server.on("upgrade", (req, sock) => {
-    seen.push({ url: req.url, origin: req.headers.origin, cookie: req.headers.cookie, client: req.headers["x-omher-client"],
+    seen.push({ url: req.url, origin: req.headers.origin, cookie: req.headers.cookie, client: req.headers["x-omher-client"], push: req.headers["x-omher-push"], way: req.headers["x-omher-way"],
       ext: req.headers["sec-websocket-extensions"], authorization: req.headers.authorization,
       proxy: req.headers["proxy-authorization"], custom: req.headers["x-test-private"] });
     if (new URL(req.url, "http://b").searchParams.get("token") !== BRIDGE_TOKEN) { sock.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
@@ -158,7 +158,7 @@ describe("/relay and /bridge", () => {
     expect(b).not.toBeNull();
     b.send(HI);
     expect(await until(() => b.inbox.includes("echo:" + HI))).toBe(true);
-    expect(bridge.seen).toEqual([{ url: `/?token=${BRIDGE_TOKEN}`, origin: undefined, cookie: undefined, client: "phone", ext: undefined }]);
+    expect(bridge.seen).toEqual([{ url: `/?token=${BRIDGE_TOKEN}`, origin: undefined, cookie: undefined, client: "phone", way: "unknown", ext: undefined }]);
   });
 
   it("asks the server's app for bridge_url through the relay by default", async () => {
@@ -294,6 +294,26 @@ describe("the installed server (SWN-4, SWN-11)", () => {
     expect(await until(() => out.includes(`listening on 127.0.0.1:${port}`) || exited !== null, 10000), out).toBe(true);
     expect(exited, out).toBeNull();
     expect((await get(`http://127.0.0.1:${port}/`)).body).toContain("<title>omher</title>");
+    expect(out).toContain("Cloudflare Access check is OFF (OMHER_ACCESS=off): everyone who can open this address can use the bots");
+  }, 20000);
+
+  it("says nothing of an open address when Access is checked, and lets nobody in without it", async () => {
+    const remote = copyRemote(scratch("omher-access-"));
+    const port = await freePort();
+    const env = {
+      PATH: process.env.PATH, OMHER_ACCESS_TEAM: "team.cloudflareaccess.com", OMHER_ACCESS_AUD: "a".repeat(64), OMHER_WEB_PORT: String(port), OMHER_DIST: distDir(),
+      OMHER_STATE_DIR: scratch("omher-state-"), OMHER_WEB_ORIGIN: ORIGIN, OMHER_PHONE_TOKEN: PHONE, OMHER_HOST_TOKEN: HOST,
+    };
+    const child = spawn(process.execPath, [path.join(remote, "server.mjs")], { env, stdio: ["ignore", "pipe", "pipe"] });
+    cleanup.push(() => { child.kill(); });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    expect(await until(() => out.includes(`listening on 127.0.0.1:${port}`), 10000), out).toBe(true);
+    expect(out).not.toMatch(/everyone who can open|check is OFF/);
+    const page = await get(`http://127.0.0.1:${port}/`);
+    expect(page.status).toBe(403);
+    expect(page.body).not.toContain(PHONE);
   }, 20000);
 
   it("will not start with an origin a browser's Origin header can never equal", async () => {
@@ -391,12 +411,93 @@ describe("server hardening regressions", () => {
     const bridge = await fakeBridge();
     const s = await serve({ bridgeOf: async () => bridge.url });
     const privateHeaders = { Authorization: "synthetic", "Proxy-Authorization": "synthetic", "X-Test-Private": "synthetic", "Sec-WebSocket-Extensions": "permessage-deflate" };
-    const b = await ws(`${s.ws}/bridge?token=${PHONE}`, { Origin: ORIGIN, "X-Omher-Client": "desktop", ...privateHeaders });
+    const b = await ws(`${s.ws}/bridge?token=${PHONE}`, { Origin: ORIGIN, "X-Omher-Client": "desktop", "X-Omher-Push": "1", "X-Omher-Way": "tailscale", ...privateHeaders });
     expect(b).not.toBeNull();
     b.send(HI);
     expect(await until(() => b.inbox.includes("echo:" + HI))).toBe(true);
-    expect(bridge.seen).toEqual([{ url: `/?token=${BRIDGE_TOKEN}`, origin: undefined, cookie: undefined, client: "phone", ext: undefined }]);
+    expect(bridge.seen).toEqual([{ url: `/?token=${BRIDGE_TOKEN}`, origin: undefined, cookie: undefined, client: "phone", push: undefined, way: "unknown", ext: undefined }]);
     expect(bridge.seen[0]).toMatchObject({ authorization: undefined, proxy: undefined, custom: undefined });
+  });
+
+  it("says which way a phone came in, and trusts only those that end on this computer", () => {
+    const req = (headers = {}, remoteAddress = "127.0.0.1") => ({ headers: { host: "127.0.0.1:8797", ...headers }, socket: { remoteAddress } });
+    const TS = "https://mac.tail1234.ts.net";
+    const cases = [
+      ["tailscale", req({ host: "mac.tail1234.ts.net", "x-forwarded-for": "100.64.0.2" }), TS],
+      ["tailscale", req(), "https://mac.tail1234.ts.net:8443"],
+      ["local", req(), "http://127.0.0.1:8797"],
+      ["local", req({ host: "localhost:8797" }), "http://localhost:8797"],
+      ["cloudflare", req({ "cf-ray": "1" }), TS], // any mark of Cloudflare wins over the address
+      ["cloudflare", req({ "cdn-loop": "cloudflare" }), "http://127.0.0.1:8797"],
+      ["cloudflare", req({ "cf-connecting-ip": "203.0.113.9" }), ORIGIN],
+      ["cloudflare", req(), TS, {}], // Access is set up, so the tunnel is Cloudflare's
+      ["unknown", req(), ORIGIN],
+      ["unknown", req({ "tailscale-user-login": "a@b.example" }), ORIGIN], // a phone can write that itself
+      ["unknown", req(), "http://mac.tail1234.ts.net"],
+      ["unknown", req(), "https://mac.ts.net.evil.example"],
+      ["unknown", req(), "https://evil-ts.net"],
+      ["unknown", req({ "x-forwarded-for": "203.0.113.9" }), "http://127.0.0.1:8797"], // through some proxy
+      ["unknown", req({ host: "omher.example" }), "http://127.0.0.1:8797"],
+      ["unknown", req({}, "192.168.0.9"), "http://localhost:8797"],
+    ];
+    for (const [way, r, origin, access = null] of cases) expect(wayIn(r, origin, access), `${origin} ${JSON.stringify(r.headers)}`).toBe(way);
+  });
+
+  it("tells the bridge the best way a phone can have at its address, and decides nothing by it", async () => {
+    const ecdh = crypto.createECDH("prime256v1");
+    const p256dh = ecdh.generateKeys().toString("base64url"), auth = crypto.randomBytes(16).toString("base64url");
+    const access = { verify: async () => ({ email: "a@b.example" }) };
+    for (const [way, opts] of [
+      ["tailscale", { origin: "https://mac.tail1234.ts.net" }], ["local", { origin: "http://127.0.0.1:8797" }],
+      ["unknown", { origin: ORIGIN }], ["cloudflare", { origin: "https://mac.tail1234.ts.net", access }],
+    ]) {
+      const bridge = await fakeBridge();
+      const { push } = await serve({ ...opts, watchPush: true, bridgeOf: async () => bridge.url });
+      expect(push.subscribe({ endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh, auth } }).ok).toBe(true);
+      await vi.waitFor(() => expect(bridge.seen, opts.origin).toHaveLength(1));
+      expect(bridge.seen[0]).toMatchObject({ client: "phone", push: "1", way });
+    }
+  });
+
+  it("sends the notice when the phone's page is gone, although its last word was that the chat is open", async () => {
+    const ecdh = crypto.createECDH("prime256v1");
+    const p256dh = ecdh.generateKeys().toString("base64url"), auth = crypto.randomBytes(16).toString("base64url");
+    const bridge = await fakeBridge();
+    const s = await serve({ origin: "https://mac.tail1234.ts.net", bridgeOf: async () => bridge.url, pushOpts: { askDelayMs: 0, transport: async () => ({ status: 201 }) } });
+    const page = net.connect(s.port, "127.0.0.1"); // a plain socket: a killed page says no goodbye
+    page.write(`GET /bridge?token=${PHONE} HTTP/1.1\r\nHost: x\r\nOrigin: https://mac.tail1234.ts.net\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${crypto.randomBytes(16).toString("base64")}\r\n\r\n`);
+    await vi.waitFor(() => expect(bridge.seen).toHaveLength(1));
+    const calls = [];
+    s.push.subscribe({ endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh, auth } });
+    s.push.setBridgeCaller(async (op, params) => calls.push([op, params.accepted]));
+    s.push.updateFocus({ focused: true, bot: "kami", session: "" });
+    s.push.handleBridgeEvent({ event: "secure.waiting", bot: "kami", request_id: "r", kind: "vault.code", left_s: 60 });
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(calls).toEqual([]);
+    page.destroy();
+    await vi.waitFor(() => expect(calls).toEqual([["secure.hold", true]]), 3000);
+  });
+
+  it("passes a killed page's end on to the bridge, after what the page sent last", async () => {
+    let got = Buffer.alloc(0), ended = false;
+    const upstream = net.createServer((c) => {
+      c.on("error", () => {});
+      c.once("data", (head) => {
+        const key = /sec-websocket-key: (\S+)/i.exec(String(head))[1];
+        c.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${crypto.createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64")}\r\n\r\n`);
+        c.on("data", (d) => { got = Buffer.concat([got, d]); });
+        c.on("end", () => { ended = true; });
+      });
+    });
+    await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
+    cleanup.push(() => upstream.close());
+    const s = await serve({ bridgeOf: async () => `ws://127.0.0.1:${upstream.address().port}/?token=${BRIDGE_TOKEN}` });
+    const page = net.connect(s.port, "127.0.0.1");
+    page.write(`GET /bridge?token=${PHONE} HTTP/1.1\r\nHost: x\r\nOrigin: ${ORIGIN}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${crypto.randomBytes(16).toString("base64")}\r\n\r\n`);
+    await new Promise((r) => page.once("data", r));
+    page.end(Buffer.concat([Buffer.from([0x81, 0x80 | HI.length, 0, 0, 0, 0]), Buffer.from(HI)])); // a mask of zeros leaves the text as it is
+    await vi.waitFor(() => expect(ended).toBe(true));
+    expect(String(got)).toContain(HI);
   });
 
   it("tells the bridge it is a phone once, whatever mark a changed page sends or leaves out", async () => {
@@ -409,6 +510,8 @@ describe("server hardening regressions", () => {
     const tries = [
       "", "X-Omher-Client: desktop\r\n", "x-omher-client: \r\nX-OMHER-CLIENT: desktop\r\n", "X-Omher-Client : desktop\r\n",
       "X-Omher-Client: desktop\r\n folded\r\n", "Connection: X-Omher-Client\r\n", "Sec-WebSocket-Protocol: omher, X-Omher-Client\r\n",
+      "X-Omher-Push: 1\r\n", "x-omher-push:1\r\nX-Omher-Client: phone\r\n", "Upgrade: websocket\r\n X-Omher-Push: 1\r\n",
+      "X-Omher-Way: tailscale\r\n", "Connection: X-Omher-Way\r\nx-omher-way:local\r\n",
     ];
     for (const extra of tries) for (const query of ["", "&X-Omher-Client=desktop", "&scope=1%0d%0aX-Omher-Client:%20desktop"]) {
       const c = net.connect(new URL(s.ws).port, "127.0.0.1");
@@ -421,13 +524,16 @@ describe("server hardening regressions", () => {
     // Node itself refuses the malformed ones; every one that got through carries the server's own mark and no other
     expect(heads.length).toBeGreaterThanOrEqual(tries.length);
     for (const h of heads) expect(h.split("\r\n").filter((l) => /^\s*x-omher-client/i.test(l)), h).toEqual(["X-Omher-Client: phone"]);
+    for (const h of heads) expect(h.split("\r\n").filter((l) => /^\s*x-omher-way/i.test(l)), h).toEqual(["X-Omher-Way: unknown"]);
+    // and none passes for the server's own push watcher, which may keep a login prompt open (rule 121)
+    for (const h of heads) expect(h).not.toMatch(/x-omher-push/i);
   });
 
   it("passes only the ops phone-allow.json names, whatever a changed page sends", async () => {
     const bridge = await fakeBridge();
     const s = await serve({ bridgeOf: async () => bridge.url });
     const b = await ws(`${s.ws}/bridge?token=${PHONE}`, { Origin: ORIGIN });
-    const refused = [...REFUSED_OPS, ...NOT_YET_OPS, "an.op_added_tomorrow", "constructor", ""];
+    const refused = [...REFUSED_OPS, "an.op_added_tomorrow", "constructor", ""];
     for (const [i, op] of refused.entries()) b.send(JSON.stringify({ id: `no-${i}`, op }));
     for (const [i, op] of PHONE_OPS.entries()) b.send(JSON.stringify({ id: `yes-${i}`, op }));
     // what Python would read as an op and JavaScript would not, and bytes that are not text
