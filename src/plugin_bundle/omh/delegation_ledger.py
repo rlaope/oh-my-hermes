@@ -977,8 +977,8 @@ def with_background_exits(hermes_home: Path | None, children: list[dict[str, Any
 
     A synchronous call's result names it at once (`observe_delegate_call`); a background one's
     arrives later, kept per unit in `state.db` ``async_delegations.result_json`` with each task's ``exit_reason``,
-    ``truncated`` and ``schema_valid``. The unit of a child's present run is the one Hermes' own record of the child names (``resumable_subagents``:
-    a resume by Hermes itself has no call), else the one its call named. Read-only, and every unit is read: one left out would count as unfinished.
+    ``truncated`` and ``schema_valid``. The unit of a child's present run and its place there are the ones Hermes' own record of the child names
+    (``resumable_subagents``: a resume by Hermes itself has no call), else those of its call; a place nobody names is not known. Read-only, and every unit is read: one left out would count as unfinished.
     A Hermes without the column, a store this cannot read, or no ``hermes_home`` adds nothing, which leaves settle reading the stop status alone (#3309).
     """
     wanted = [child for child in children if ("dag" in child or child.get("review")) and isinstance(child.get("stop"), dict) and "exit" not in child]
@@ -987,16 +987,16 @@ def with_background_exits(hermes_home: Path | None, children: list[dict[str, Any
     state_db = Path(hermes_home) / "state.db"
     if not state_db.is_file():
         return children
-    unit_of = {child["subagent_id"]: child.get("delegation_id") for child in wanted}
+    place_of = {child["subagent_id"]: (child.get("delegation_id"), child.get("task_index")) for child in wanted}
     try:
         connection = connect_readonly(state_db, timeout=0.25)
         try:
             if connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'resumable_subagents'").fetchone():
-                unit_of.update(connection.execute(
-                    "SELECT subagent_id, json_extract(record_json, '$.unit_id') AS unit FROM resumable_subagents WHERE json_valid(record_json) "
-                    "AND unit IS NOT NULL AND subagent_id IN (SELECT value FROM json_each(?))", (json.dumps(list(unit_of)),)))
+                place_of.update({sid: place for sid, *place in connection.execute(
+                    "SELECT subagent_id, json_extract(record_json, '$.unit_id') AS unit, json_extract(record_json, '$.task_index') FROM resumable_subagents "
+                    "WHERE json_valid(record_json) AND unit IS NOT NULL AND subagent_id IN (SELECT value FROM json_each(?))", (json.dumps(list(place_of)),))})
             rows = connection.execute("SELECT delegation_id, result_json FROM async_delegations WHERE delegation_id IN (SELECT value FROM json_each(?))",
-                                      (json.dumps(list(unit_of.values())),)).fetchall()
+                                      (json.dumps([unit for unit, _ in place_of.values()]),)).fetchall()
         finally:
             connection.close()
     except sqlite3.Error:
@@ -1015,9 +1015,8 @@ def with_background_exits(hermes_home: Path | None, children: list[dict[str, Any
         for index, entry in reported:
             if ended := exit_of(entry):
                 exits[delegation_id, _text(entry.get("subagent_id")) if named else index] = ended
-    # A continue has one task.
-    return [{**child, "exit": ended} if child in wanted and (ended := exits.get((unit := unit_of[child["subagent_id"]], child["subagent_id"]))
-                                                             or exits.get((unit, child.get("task_index", 0)))) else child for child in children]
+    return [{**child, "exit": ended} if child in wanted and (ended := exits.get((place_of[child["subagent_id"]][0], child["subagent_id"]))
+                                                             or exits.get(tuple(place_of[child["subagent_id"]]))) else child for child in children]
 
 
 def posted_fingerprint(omh_home: Path, session_id: str) -> str:

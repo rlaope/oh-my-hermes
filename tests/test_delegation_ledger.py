@@ -178,6 +178,21 @@ class ResumeTests(unittest.TestCase):
             ended = delegation_ledger.with_background_exits(home.hermes, children)
         self.assertEqual([child["exit"]["exit_reason"] for child in ended], ["max_iterations", "completed"])
 
+    def test_a_helper_whose_place_in_its_batch_nobody_names_takes_no_sisters_end(self) -> None:
+        """Hermes names the helpers in a stored result only later. Mutations: take the first place; leave out the one in Hermes' record."""
+        for place, ended in ((1, "max_iterations"), (0, "completed"), (None, None)):
+            with self.subTest(place=place), homes() as home:
+                home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+                home.execute("CREATE TABLE resumable_subagents (subagent_id TEXT PRIMARY KEY, state TEXT, record_json TEXT)")
+                start(home, "child-b", "sa-1-b", "Edit [dag:run1/b]", now=NOW)  # OMH missed the answer of the call
+                stop(home, "child-b", now=NOW + 2)
+                home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, dispatched_at, result_json) VALUES ('deleg-1', ?, 'running', 0, ?)", (
+                    PARENT, json.dumps({"partial": True, "results": [{"task_index": index, "status": "completed", "exit_reason": end}
+                                                                    for index, end in enumerate(("completed", "max_iterations"))]})))
+                home.execute("INSERT INTO resumable_subagents VALUES ('sa-1-b', 'completed', ?)", (json.dumps({"unit_id": "deleg-1", "task_index": place}),))
+                (child,) = delegation_ledger.with_background_exits(home.hermes, read_ledger(home.omh, PARENT)["children"])
+                self.assertEqual(child.get("exit", {}).get("exit_reason"), ended)
+
     def test_a_repeated_start_under_another_session_is_still_refused(self) -> None:
         """Mutation: take any repeated subagent id as a resume."""
         with homes() as home:

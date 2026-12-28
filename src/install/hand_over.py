@@ -222,7 +222,7 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
             raise CannotHandOver(f"your administrator's config sets `{path}`, and that goes before what OMH would write here or you chose")
     if worker == profile:
         leaves["delegation.oneshot_max_children"] = "3"
-        if not any(_given(own, path) or _holds(managed, path) not in _NOTHING for path in (f"delegation.{key}" for key in ROUTE_KEYS)):
+        if not any(_given(own, path) or _holds(managed, path) not in _NOTHING for path in (f"delegation.{key}" for key in (*ROUTE_KEYS, "backend"))):
             leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who set anything of the helpers' route keeps it
     leaves |= {f"{_LISTS}.{chat}": f"[hermes-cli, {', '.join(_TOOLS)}]" for chat in _CHATS if chat not in lists}
     leaves |= {f"display.platforms.{chat}.{key}": "false" for key, chats in _POSTED.items() for chat in chats

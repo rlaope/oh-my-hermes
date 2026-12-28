@@ -298,7 +298,8 @@ class SwitchTests(HandOverCase):
     def test_what_an_administrator_set_goes_before_what_omh_would_write(self) -> None:
         """Hermes lays that config over the person's. Mutations: read the person's alone; write on where Hermes gives no answer."""
         ours = {"default_assignee": "default", "auto_decompose": False}
-        for managed, backend in (({}, "omh"), ({"delegation": {"model": "haiku"}}, None), ({"delegation": {"max_iterations": 9}}, "omh"), ({"kanban": ours}, "omh")):
+        for managed, backend in (({}, "omh"), ({"delegation": {"model": "haiku"}}, None), ({"delegation": {"backend": "default"}}, None),
+                                 ({"delegation": {"max_iterations": 9}}, "omh"), ({"kanban": ours}, "omh")):
             with self.subTest(managed=managed):
                 self.managed = managed
                 self.write(FRESH)
