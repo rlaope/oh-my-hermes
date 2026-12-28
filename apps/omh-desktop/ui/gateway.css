@@ -87,9 +87,69 @@
   padding: 4px 7px;
   transition: background .14s;
 }
-.gw-bot { padding: 10px; gap: 11px; align-items: center; }
+/* The directory uses a single selection line. Status and channel icons keep
+   their own column even when two names differ only at the very end. */
+.gw-status-filter, .gw-bot-title, .gw-model, .gw-channels {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+.gw-status-filter { flex-wrap: wrap; gap: 3px; }
+.gw-status-filter button {
+  padding: 4px 7px;
+  gap: 5px;
+  color: var(--dim);
+  border-radius: 5px;
+  font-weight: 500;
+  font-size: 12px;
+}
+.gw-status-filter button[aria-pressed=true] { background: var(--raise); color: var(--ink); }
+.gw-status-filter span { color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.gw-status-filter button[aria-pressed=true] span { color: var(--pink); }
+.gw-bot {
+  position: relative;
+  padding: 8px 10px;
+  gap: 10px;
+  align-items: center;
+  border-radius: 4px;
+  margin-bottom: 1px;
+  line-height: 1.4;
+}
+.gw-bot[aria-pressed=true] { background: var(--accent-fill); }
+.gw-bot[aria-pressed=true]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 2px;
+  background: var(--pink);
+  border-radius: 2px;
+}
+.gw-bot-title { gap: 8px; }
+.gw-bot-title .gw-alias {
+  font-size: 11px;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gw-bot .gw-main b { font-weight: 550; }
+.gw-model { margin-top: 2px; gap: 5px; }
+.gw-model .modelmark, .gw-model svg { width: 13px; height: 13px; }
+.gw-presence { display: flex; flex: none; align-items: end; flex-direction: column; gap: 3px; }
+.gw-presence .gw-state { font-size: 11px; color: var(--dim); }
+.gw-channels { gap: 4px; color: var(--dim); font-size: 11px; }
+.gw-channels svg { display: block; width: 13px; height: 13px; }
+.gw-bot .gw-state i { width: 5px; height: 5px; }
+.gw-shared { color: var(--violet); }
+.gw-online { color: var(--green); }
+.gw-state.gw-offline i { background: none; border: 1px solid var(--faint); }
+.gw-unknown i { background: var(--amber); }
+.gw-identity .gw-state { flex: none; }
 .gw-thread:hover, .gw-heading button:hover { background: var(--hover-fill); }
-.gw-thread[data-selected=true], .gw-bot[aria-pressed=true] { background: var(--accent-fill); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pink) 15%, transparent); }
+.gw-thread[data-selected=true] { background: var(--accent-fill); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pink) 15%, transparent); }
 .gw-thread [data-gw=thread] { padding: 5px 4px 5px 1px; min-width: 0; flex: 1; background: none; }
 .gw-thread .gw-link { margin-top: 1px; padding: 6px; }
 .gw-thread .gw-link:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
@@ -107,21 +167,25 @@
 .gw-main small { color: var(--dim); font-size: 12px; }
 .gw-main .gw-context { font-size: 11px; margin-top: 3px; color: var(--faint); }
 .gw-main b { font-size: 13px; font-weight: 550; }
-.gw-avatar {
-  display: grid;
-  place-items: center;
-  background: color-mix(in srgb, var(--violet) 7%, transparent);
-  color: var(--violet);
-  border: 1px solid color-mix(in srgb, var(--violet) 11%, transparent);
-  font-size: 15px;
-  font-weight: 600;
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-}
+.gw .gw-avatar { width: 30px; height: 30px; flex: none; }
+.gw-mark-pink { color: var(--pink); }
+.gw-mark-green { color: var(--green); }
+.gw-mark-violet { color: var(--violet); }
+.gw-mark-cyan { color: var(--cyan); }
+.gw-mark-amber { color: var(--amber); }
+.gw-mark-red { color: var(--red); }
+.gw-identity .gw-avatar { width: 42px; height: 42px; }
+.gw-identity { gap: 12px; }
+.gw-identity .gw-action { flex: none; font-size: 12px; color: var(--body); background: transparent; }
+.gw-identity .gw-action svg { width: 14px; height: 14px; color: var(--dim); }
 .gw-right { position: relative; }
 .gw-heading:not(:empty) { border-bottom: 1px solid var(--line); padding: 20px clamp(18px, 3vw, 46px); }
 .gw-heading h2, .gw-confirm h2 { font-weight: 600; font-size: 18px; color: var(--ink); letter-spacing: -.025em; }
+.gw-identity .gw-bot-title h2 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
 .gw-heading .gw-line { margin-top: 4px; }
 .gw-heading .gw-line button { color: var(--violet); padding: 2px 3px; font-size: 12px; white-space: nowrap; }
 .gw-reading { min-height: 0; flex: 1; overflow: auto; user-select: text; }
@@ -145,6 +209,24 @@
 .gw-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 20px 0 14px; }
 .gw-facts > div { min-width: 0; }
 .gw-facts img { width: 16px; height: 16px; }
+.gw-facts .gw-line { color: var(--dim); gap: 7px; }
+.gw-facts .gw-line b { font-weight: 500; color: var(--body); }
+.gw-library { padding: 20px clamp(18px, 3vw, 46px); }
+.gw-library h3 { font-size: 13px; font-weight: 550; color: var(--dim); margin-bottom: 7px; }
+.gw-library button {
+  display: grid;
+  grid-template-columns: 18px 105px 1fr 17px;
+  gap: 10px;
+  width: 100%;
+  padding: 13px 8px;
+  border-radius: 4px;
+  color: var(--dim);
+}
+.gw-library button + button { border-top: 1px solid var(--hover-fill); }
+.gw-library button b { font-weight: 500; }
+.gw-library button svg:first-child { color: var(--violet); }
+.gw-library button:hover svg:last-child { color: var(--pink); }
+.gw-preview hr { border: 0; border-top: 1px solid var(--line); margin: 17px 0; }
 .gw-platforms, .gw-docs, .gw-roster { flex-wrap: wrap; }
 .gw-platforms button, .gw-docs button { font-size: 12px; padding: 4px 9px; gap: 6px; }
 .gw-platforms [data-gw=usage] { color: var(--violet); }
@@ -164,6 +246,14 @@
   .gw-top nav button svg { display: none; }
   .gw-action { font-size: 12px; white-space: nowrap; }
   .gw-heading:not(:empty) { padding: 15px 16px; }
+  .gw-docs button { padding: 4px 6px; gap: 3px; }
+  .gw-library { padding: 16px; }
+  .gw-bot { gap: 7px; padding-inline: 7px; }
+  .gw-bot .gw-avatar { width: 26px; height: 26px; }
+  .gw-bot .gw-main b { font-size: 12px; }
+  .gw-identity .gw-bot-title h2 { font-size: 15px; }
+  .gw-identity .gw-avatar { width: 32px; height: 32px; }
+  .gw-identity { gap: 9px; }
   .gw-facts { grid-template-columns: 42% minmax(0, 1fr); gap: 9px; }
 }
 @media (prefers-reduced-motion:no-preference) {

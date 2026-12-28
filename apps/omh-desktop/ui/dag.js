@@ -1,4 +1,5 @@
 import { btn, esc, icon } from "./art.js"
+import { categoryMark } from "./dag-visuals.js"
 import { dagBusy, mark } from "./render.js"
 
 const back = () => btn("dagPick:back", icon("left") + "Back to DAG", "soft")
@@ -7,10 +8,12 @@ function commands(node, rows) {
   const details = [...rows].reverse().map(row => {
     const code = Number.isInteger(row.exit) ? "Exit " + row.exit : "Exit unknown"
     const failed = row.receipt === "failed" || row.passed === false || (Number.isInteger(row.exit) && row.exit !== 0)
+    const passed = !failed && (row.receipt === "passed" || row.passed === true)
     const result = row.receipt ? "Receipt · " + row.receipt + " · " + code :
       row.passed === false ? "Check failed · " + code : row.passed ? "Passed · " + code : code
     return '<details class="dagCommand"' + (failed ? " open" : "") + '><summary><span class="' +
-      (failed ? "unmet" : "dim") + '">' + esc(result) + '</span><code>' + esc(row.command) +
+      (failed ? "dagError" : passed ? "green" : "dim") + '">' +
+      icon(failed ? "x" : passed ? "verified" : "term") + esc(result) + '</span><code>' + esc(row.command) +
       '</code></summary><small class="dim">' + esc(row.tool) + '</small><pre>' +
       esc(row.output || "No output recorded.") + '</pre></details>'
   }).join("")
@@ -21,8 +24,9 @@ function commands(node, rows) {
 function routeLabel(choice) {
   const name = choice.model ? mark(choice.model, choice.provider) : icon("route")
   const label = choice.model || "Keep the original route"
-  const meta = [choice.provider, choice.category, choice.effort, choice.option].filter(Boolean).join(" · ")
-  return name + '<span>' + esc(label) + '<small class="dim">' + esc(meta) + '</small></span>'
+  const meta = [choice.provider, choice.effort, choice.option].filter(Boolean).join(" · ")
+  return name + '<span>' + esc(label) + '<small class="dim">' + esc(meta) + '</small></span>' +
+    categoryMark(choice.category, true)
 }
 
 function routes(picker) {

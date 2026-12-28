@@ -19,6 +19,29 @@ from omh.commands.fast_dispatch import registrar_for
 from omh.commands.main import build_parser
 
 
+class DesktopInstallLockTests(unittest.TestCase):
+    def test_install_lock_is_mac_only_exclusive_and_rejects_linked_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(desktop.platform, "system", return_value="Windows"), patch.object(desktop, "_lock") as lock:
+                with self.assertRaisesRegex(desktop.DesktopInstallError, "Macs"):
+                    desktop.install(root / "Oh-My-Hermes.app", home=root)
+            lock.assert_not_called()
+            self.assertFalse((root / "Applications").exists())
+            if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+                return
+            with desktop._lock(root):
+                with self.assertRaisesRegex(desktop.DesktopInstallError, "Another Desktop install"):
+                    with desktop._lock(root):
+                        self.fail("A second install entered the same directory")
+            lock = root / ".omh-desktop-install.lock"
+            lock.rename(root / "existing")
+            lock.symlink_to(root / "existing")
+            with self.assertRaises(OSError):
+                with desktop._lock(root):
+                    self.fail("A symbolic link was used as the install lock")
+
+
 class DesktopInstallTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -216,8 +216,12 @@ def _attempts(omh: Path, graph: dict, view: dict) -> dict | None:
     rows = {node["id"]: node for node in view["nodes"]}
     for entry in record.get("nodes") or []:
         node = rows.get(entry.get("id"))
+        if not node:
+            continue
+        # The plan owns the category. A model and its outcome need an actual worker.
+        node["category"] = entry["category"]
         attempts = entry.get("attempts")
-        if not node or not attempts or not isinstance(attempts, list):
+        if not attempts or not isinstance(attempts, list):
             continue
         latest = payload(attempts[-1])
         if type(latest.get("n")) is int and latest["n"] > 0:
@@ -228,7 +232,6 @@ def _attempts(omh: Path, graph: dict, view: dict) -> dict | None:
                 node["handoff_checked"] = latest["handoff_checked"]
             if text(latest.get("reason")):
                 node["reason"] = redact_metadata_text(latest["reason"], limit=300)
-            node["category"] = entry["category"]
             if dag_run.is_verification(entry) and record.get("criteria"):
                 node["checks"] = _checks(record, latest)
                 if dag_run.attempt_token(entry) and any(c["check"] for c in node["checks"]):

@@ -46,7 +46,8 @@ test("Shared gateways collapse quiet bots and only draw the five newest thread b
   assert.match(map, /data-gw="bot" data-key="bot22"/)
   assert.doesNotMatch(map, /data-gw="bot" data-key="bot21"/)
   assert.equal(map.match(/data-gw="thread"/g).length, 5)
-  assert.match(gatewayGraph({ ...g, cluster: "home" }), /data-gw="bot" data-key="bot21"/)
+  const expanded = gatewayGraph({ ...g, cluster: "home" })
+  assert.match(expanded, /Show fewer[\s\S]*home · More bots[\s\S]*data-gw="bot" data-key="bot21"/)
 })
 
 test("Usage groups the same model and provider, preserves actual and estimated cost, and drills into profiles", () => {
@@ -86,4 +87,17 @@ test("Missing and zero usage are distinguishable from pending data", () => {
   const html = gatewayUsage({ ...g, usage: { rows: [row] } })
   assert.match(html, /Recorded cost<\/small><b>\$0\.00/)
   assert.doesNotMatch(html, /NaN|Infinity|<model>/)
+})
+
+test("The graph disambiguates duplicate display names and keeps profiles without chat history accessible", () => {
+  const g = local()
+  g.bots[0].display = g.bots[1].display = "Research & QA"
+  g.bots[0].files = ["MEMORY.md", "USER.md"]
+  g.bots[1].platforms = [{name:"discord", state:"connected"}]
+  const html = gatewayGraph(g)
+  assert.match(html, /Research &amp; QA · home<\/option>/)
+  assert.match(html, /Research &amp; QA · work<\/option>/)
+  assert.match(html, /data-gw="bot" data-key="home" title="No channel history · Open home"[^]*?2 profile files/)
+  assert.match(html, /gw-connected[^>]*><i><\/i>connected/)
+  assert.doesNotMatch(html, /data-gw="filter" data-key="discord"/)
 })

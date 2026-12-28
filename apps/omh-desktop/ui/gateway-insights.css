@@ -106,6 +106,21 @@
   padding: 3px 8px;
   font-size: 12px;
 }
+.gwi-roster { margin-left: 32%; }
+.gwi-roster .gwi-bot { position: relative; }
+.gwi-roster .gwi-bot::before, .gwi-roster .gwi-bot:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: -14px;
+  height: 50%;
+  border-left: 1px solid var(--line);
+}
+.gwi-roster .gwi-bot::before {
+  top: 0;
+  width: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.gwi-roster .gwi-bot:not(:last-child)::after { top: 50%; }
 .gwi-more[aria-expanded="true"] svg, .gwi-row[aria-expanded="true"] > svg { transform: rotate(180deg); }
 .gwi-recent { margin-top: 24px; }
 .gwi-recent h3 { font-size: 14px; margin-bottom: 8px; }
@@ -187,3 +202,37 @@
 @media (prefers-reduced-motion: reduce) {
   .gwi-links, .gwi-node { transition: none; }
 }
+
+.gwi-head > span, .gwi-local, .gwi-offline, .gwi-summary .gwi-stats small, .gwi-recent h3, .gwi-account {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.gwi-head > span .i, .gwi-local .i, .gwi-offline .i, .gwi-stats small .i, .gwi-recent h3 .i {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.gwi-head { margin-bottom: 4px; }
+.gwi-account .gw-avatar { width: 20px; height: 20px; }
+.gwi-local {
+  justify-self: start;
+  font-size: 12px;
+  padding: 6px 9px;
+  color: var(--dim);
+}
+.gwi-local:is(:hover,:focus-visible) { background: var(--tile); color: var(--pink); }
+.gwi-local .i:last-child { color: var(--faint); }
+.gwi-node small .gw-state { display: inline-flex; font-size: inherit; }
+.gwi-node small .modelmark {
+  width: 12px;
+  height: 12px;
+  vertical-align: -1px;
+  margin-right: 5px;
+}
+.gwi-bot > .gwi-node > .gw-avatar { width: 28px; height: 28px; flex: none; }
+.gwi-bot:is(:hover,:focus-within) > .gwi-node { border-color: var(--violet); }
+.gwi-summary .gwi-stats small { line-height: 1.4; margin-bottom: 4px; }
+.gwi-summary .gwi-stats > :nth-child(2) .i { color: var(--violet); transform: rotate(180deg); }
+.gwi-summary .gwi-stats > :nth-child(3) .i { color: var(--cyan); }

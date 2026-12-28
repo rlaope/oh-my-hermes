@@ -1,9 +1,10 @@
 import { esc, icon, spin } from "./art.js"
 import { mark } from "./render.js"
 import { webAddress } from "./links.js"
+import { botMark } from "./gateway-mark.js"
 import { platformIcon } from "./gateway-icons.js"
 
-export const tabs = { conversations: "chat", bots: "agents", graph: "dag", usage: "usage" }
+export const tabs = { bots: "agents", conversations: "chat", graph: "dag", usage: "usage" }
 const cap = value => value.charAt(0).toUpperCase() + value.slice(1)
 const stamp = at => at ? new Date(at * 1000).toLocaleString("en", { month: "short", day: "numeric",
   year: "numeric", hour: "numeric", minute: "2-digit" }) : "Unknown time"
@@ -53,7 +54,16 @@ export function columns(g) {
 }
 
 export function filters(g) {
-  if (g.tab === "bots") return ""
+  if (g.tab === "bots") {
+    const states = ["", "online", "shared", "offline", "unknown"]
+    const options = states.map(key => {
+      const count = key ? g.bots.filter(b => b.state === key).length : g.bots.length
+      if (key && !count && key !== g.botState) return ""
+      return `<button data-gw="state" data-key="${key}" aria-pressed="${key === (g.botState || "")}">
+        ${key ? cap(key) : "All"}<span>${count}</span></button>`
+    })
+    return `<div class="gw-status-filter" role="group" aria-label="Filter bots by gateway status">${options.join("")}</div>`
+  }
   const platforms = [...new Set(g.threads.map(t => t.platform))].sort()
   return select("platform", "All platforms", platforms.map(k => [k, cap(k)]), g.platform) +
     select("profile", "All bots", g.bots.filter(b => g.threads.some(t => t.profile === b.name))
@@ -63,10 +73,10 @@ export function filters(g) {
 export function matching(g) {
   const term = g.query.trim().toLowerCase()
   const hit = (...parts) => !term || parts.join(" ").toLowerCase().includes(term)
-  if (g.tab === "bots") return g.bots.filter(b => hit(b.name, b.display, b.model, b.provider, b.host,
-    ...b.files, ...b.platforms.map(p => p.name))).sort((a, b) => {
+  if (g.tab === "bots") return g.bots.filter(b => (!g.botState || b.state === g.botState) &&
+    hit(b.name, b.display, b.model, b.provider, b.host, b.state, ...(b.files || []), ...b.platforms.map(p => p.name))).sort((a, b) => {
     const ranks = {online: 0, shared: 1, offline: 2, unknown: 3}
-    return ranks[a.state] - ranks[b.state] || label(a).localeCompare(label(b))
+    return ranks[a.state] - ranks[b.state] || label(a).localeCompare(label(b)) || a.name.localeCompare(b.name)
   })
   const names = new Map(g.bots.map(b => [b.name, label(b)]))
   return g.threads.filter(t => (!g.platform || t.platform === g.platform) && (!g.profile || t.profile === g.profile) &&
@@ -74,18 +84,32 @@ export function matching(g) {
 }
 
 const title = t => t.title || t.channel || cap(t.platform) + " conversation"
+function botRow(g, b) {
+  const alias = b.display && b.display !== b.name ? `<span class="gw-alias">@${esc(b.name)}</span>` : ""
+  const model = b.model || "No default model"
+  const platforms = b.platforms.slice(0, 3).map(p => {
+    const status = `${cap(p.name)} · ${p.state}`
+    return `<span role="img" aria-label="${esc(status)}" title="${esc(status)}">${platformIcon(p.name)}</span>`
+  }).join("")
+  return `<button class="gw-bot" data-gw="bot" data-key="${esc(b.name)}" aria-pressed="${b.name === g.bot}">
+    ${botMark(b.name)}
+    <span class="gw-main">
+      <span class="gw-bot-title" title="${esc(label(b))}"><b>${esc(label(b))}</b>${alias}</span>
+      <span class="gw-model" title="${esc(model)}">${mark(b.model, b.provider)}<small>${esc(model)}</small></span>
+    </span>
+    <span class="gw-presence">${pill(cap(b.state), b.state)}
+      ${platforms ? `<span class="gw-channels">${platforms}${b.platforms.length > 3 ? "+" + (b.platforms.length - 3) : ""}</span>` : ""}
+    </span></button>`
+}
+
 export function rail(g, rows) {
   const bots = g.tab === "bots"
-  const filtered = g.query || (!bots && (g.platform || g.profile))
-  const meta = `<div class="gw-caption">${bots ? "Profiles" : "Most recent"}<span>${rows.length}</span>
+  const filtered = g.query || (bots ? g.botState : g.platform || g.profile)
+  const meta = bots && !filtered ? "" : `<div class="gw-caption">${bots ? "Results" : "Most recent"}<span>${rows.length}</span>
     ${filtered ? '<button data-gw="clear">Clear</button>' : ""}</div>`
   if (!rows.length) return meta + `<p class="gw-empty">${filtered ? "No matches" : bots ? "No Hermes profiles found" :
     "No messenger history on this Mac"}</p>`
-  return meta + rows.slice(0, g.limit).map(r => bots ?
-    `<button class="gw-bot" data-gw="bot" data-key="${esc(r.name)}" aria-pressed="${r.name === g.bot}">
-      <span class="gw-avatar">${esc(label(r).slice(0, 1).toUpperCase())}</span>
-      <span class="gw-main"><b>${esc(label(r))}</b><small>${esc(r.model || r.name)}</small></span>
-      ${pill(cap(r.state), r.state)}</button>` :
+  return meta + rows.slice(0, g.limit).map(r => bots ? botRow(g, r) :
     `<div class="gw-thread" data-selected="${r.id === g.thread}">${sourceButton(r)}
       <button data-gw="thread" data-key="${esc(r.id)}" aria-pressed="${r.id === g.thread}">
       <span class="gw-main"><span class="gw-pair"><b>${esc(title(r))}</b><time title="${stamp(r.updated)}">${when(r.updated)}</time></span>
@@ -112,21 +136,37 @@ export function transcript(g) {
       <div dir="auto">${esc(m.text)}</div></div>`).join("")}</div>`
 }
 
+const documents = {
+  "USER.md": ["agents", "User profile and preferences"],
+  "SOUL.md": ["spark", "Bot personality and voice"],
+  "MEMORY.md": ["memory", "Long-term notes and context"],
+  "AGENTS.md": ["todo", "Instructions for agents"],
+}
+
+function documentTabs(g, b) {
+  if (!g.file) return ""
+  return `<div class="gw-docs">
+    <button data-gw="files">${icon("left")}Files</button>
+    ${b.files.map(n => `<button data-gw="file" data-key="${esc(n)}" aria-pressed="${g.file === n}">${esc(n)}</button>`).join("")}
+    <button data-gw="raw" aria-pressed="${!!g.raw}" title="Show Markdown source">Raw</button></div>`
+}
+
 export function botHeader(g, b) {
-  const host = g.bots.find(x => x.name === b.host)
+  const host = g.bots.find(x => x.name === b.host && x.state === "online")
   const count = g.threads.filter(t => t.profile === b.name).length
   const report = host?.pid ? `${b.host} · PID ${host.pid} · ${host.agents} active` : "No verified process"
-  return `<div class="gw-pair"><div class="gw-main"><h2>${esc(label(b))}</h2>
-    <div class="gw-line">${pill(cap(b.state), b.state)}<small>${esc([b.name, b.omh ? "OMH" : "", b.version && "Hermes " + b.version].filter(Boolean).join(" · "))}</small></div></div>
+  const meta = [b.name !== label(b) && "@" + b.name, b.omh && "OMH", b.version && "Hermes " + b.version].filter(Boolean)
+  return `<div class="gw-pair gw-identity">${botMark(b.name)}<div class="gw-main">
+    <div class="gw-bot-title"><h2 title="${esc(label(b))}">${esc(label(b))}</h2>${pill(cap(b.state), b.state)}</div>
+    ${meta.length ? `<small>${esc(meta.join(" · "))}</small>` : ""}</div>
     <button class="gw-action" data-gw="restart" data-key="${esc(b.name)}" ${host?.pid && !g.busy ? "" : "disabled"}>${icon("refresh")} Restart gateway…</button></div>
-    <div class="gw-facts"><div><small>Model</small><div class="gw-line">${mark(b.model,b.provider)}<b title="${esc(b.model)}">${esc(b.model || "Not set")}</b></div></div>
-    <div><small>Gateway</small><div class="gw-line" title="${esc(report)}"><b>${esc(report)}</b></div></div></div>
+    <div class="gw-facts"><div><small>Default model</small><div class="gw-line">${mark(b.model,b.provider)}<b title="${esc(b.model || "")}">${esc(b.model || "Not set")}</b></div></div>
+    <div><small>${b.state === "shared" ? "Shared gateway" : "Gateway"}</small><div class="gw-line" title="${esc(report)}">${icon("gateway")}<b>${esc(report)}</b></div></div></div>
     <div class="gw-platforms">${b.platforms.map(p =>
       `<button data-gw="filter" data-key="${esc(p.name)}" data-profile="${esc(b.name)}" title="Browse local conversations">${platformIcon(p.name)}${esc(cap(p.name))} ${pill(p.state, p.state)}</button>`).join("")}
-      <button data-gw="filter" data-profile="${esc(b.name)}" ${count ? "" : "disabled"}>${icon("chat")}${count} chats</button>
+      <button data-gw="filter" data-profile="${esc(b.name)}" ${count ? "" : "disabled"}>${icon("chat")}${count} chat${count === 1 ? "" : "s"}</button>
       <button data-gw="usage" aria-label="View usage for this bot" data-key="${esc(b.name)}">${icon("usage")}Usage${icon("right")}</button></div>
-    <div class="gw-docs">${b.files.map(n => `<button data-gw="file" data-key="${esc(n)}" aria-pressed="${g.file === n}">${icon("file")}${esc(n)}</button>`).join("")}
-      ${g.file ? `<button data-gw="raw" aria-pressed="${!!g.raw}" title="Show Markdown source">Raw</button>` : ""}</div>`
+    ${documentTabs(g, b)}`
 }
 
 export function blank(text) {
@@ -142,6 +182,7 @@ function readingText(text) {
   return text.split(/^\x60\x60\x60.*$/gm).map((block, index) => {
     if (index % 2) return '<pre>' + esc(block.trim()) + '</pre>'
     return block.split("\n").map(line => {
+      if (line.trim() === "§") return "<hr>"
       const escaped = esc(line)
       if (/^#{1,6} /.test(line)) return "<h3>" + escaped.replace(/^#+ /,"") + "</h3>"
       const inline = escaped.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>")
@@ -152,7 +193,14 @@ function readingText(text) {
 }
 
 export function documentText(g, bot) {
-  if (!g.file) return blank(bot.files.length ? "Select a document to read it here." : "No profile documents found.")
+  if (!g.file) {
+    if (!bot.files.length) return blank("No profile documents found.")
+    return `<section class="gw-library"><h3>Profile files</h3>${bot.files.map(name => {
+      const [glyph, hint] = documents[name] || ["file", "Profile document"]
+      return `<button data-gw="file" data-key="${esc(name)}">${icon(glyph)}<b>${esc(name)}</b>
+        <small>${hint}</small>${icon("right")}</button>`
+    }).join("")}</section>`
+  }
   if (!g.doc) return waiting("Reading " + g.file)
   const text = g.doc.text || "This file is empty."
   return (g.raw ? `<pre class="gw-text" dir="auto">${esc(text)}</pre>` :

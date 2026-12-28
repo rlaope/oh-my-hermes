@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { restartAndVerify, restartTarget, restartReview } from "../ui/gateway-restart.js"
-import { sourceAddress, matching, rail, transcript, documentText } from "../ui/gateway-view.js"
-import { mergePage } from "../ui/gateway.js"
+import { botMark } from "../ui/gateway-mark.js"
+import { sourceAddress, matching, rail, transcript, documentText, botHeader, filters } from "../ui/gateway-view.js"
+import { setImmediate as settle } from "node:timers/promises"
+import { mergePage, openGateway } from "../ui/gateway.js"
 import { shortcutFor, shortcutAllowed } from "../ui/shortcuts.js"
 
 const bots = (pid = 10, state = "connected") => [
@@ -92,4 +94,93 @@ test("paging and live append do not duplicate overlaps or lose older messages", 
 test("the standalone view is reachable in connected and offline history", () => {
   assert.equal(shortcutFor({key:"G",metaKey:true,shiftKey:true},true),"gateway")
   assert.ok(shortcutAllowed({connected:true,offline:true},"gateway"))
+})
+
+test("the directory identifies same-named bots and filters by status, host, model, file and platform", () => {
+  const [main, atlas] = bots()
+  const roster = [
+    {...atlas, name:"atlas-west", display:"Atlas", files:["SOUL.md"], model:"gemini-3.8-flash"},
+    {...atlas, name:"atlas-east", display:"Atlas", files:["USER.md"], model:"claude-sonnet-5-6"},
+    {...main, agents:3, files:[]},
+    {...main, name:"down", host:"", pid:null, state:"offline", files:[]},
+  ]
+  const g = {bots:roster, tab:"bots", query:"", limit:60, bot:"atlas-east", threads:[]}
+  assert.deepEqual(matching(g).map(b => b.name), ["main", "atlas-east", "atlas-west", "down"])
+  const html = rail(g, matching(g))
+  assert.match(html, /@atlas-east/)
+  assert.match(html, /@atlas-west/)
+  assert.match(html, /claude-color.svg/)
+  assert.match(html, /Slack · connected/)
+  assert.ok(html.includes(botMark("atlas-east")))
+  assert.notEqual(botMark("atlas-east"), botMark("atlas-west"))
+  assert.doesNotMatch(botMark('<img src="x">'), /<img/)
+  const shared = {...g, botState:"shared"}
+  assert.match(filters(shared), /Shared<span>2<\/span>/)
+  for (const query of ["MAIN", "slack", "atlas"]) assert.equal(matching({...shared, query}).length, 2)
+  assert.equal(matching({...shared, query:"User.md"})[0].name, "atlas-east")
+  assert.equal(matching({...shared, query:"gemini"})[0].name, "atlas-west")
+  assert.equal(matching({...shared, query:"down"}).length, 0)
+  assert.match(rail(shared, []), /No matches/)
+  const details = botHeader(shared, roster[1])
+  assert.match(details, /Shared gateway/)
+  assert.match(details, /main · PID 10 · 3 active/)
+  assert.match(details, /View usage for this bot/)
+  assert.match(details, /data-profile="atlas-east"/)
+  assert.match(botHeader(g, roster[3]), /No verified process/)
+})
+
+test("the profile library lists only available files and preserves Hermes separators in raw mode", () => {
+  const doc = {text:"First note\n§\nSecond § note\n```\n§\n```"}
+  const library = documentText({file:"", doc}, {files:["USER.md", "MEMORY.md"]})
+  assert.match(library, /USER.md/)
+  assert.match(library, /MEMORY.md/)
+  assert.doesNotMatch(library, /First note|SOUL.md/)
+  const preview = documentText({file:"MEMORY.md", doc})
+  assert.match(preview, /First note<\/div><hr><div>Second § note/)
+  assert.match(preview, /<pre>§<\/pre>/)
+  assert.ok(documentText({file:"MEMORY.md", doc, raw:true}).includes(doc.text))
+})
+
+test("Gateway starts on Bots and discards a document that finishes loading after Files is clicked", async t => {
+  const previous = {document:globalThis.document, window:globalThis.window}
+  const nodes = new Map()
+  const panel = key => {
+    if (!nodes.has(key)) nodes.set(key, {scrollTop:0, contains:() => false, scrollIntoView(){}, focus(){}})
+    return nodes.get(key)
+  }
+  const root = {querySelector:panel, querySelectorAll:() => [], setAttribute(){}, showModal(){this.open = true},
+    close(){this.open = false; this.onclose()}, remove(){}}
+  globalThis.document = Object.assign(new EventTarget(), {
+    createElement:() => root, body:{append(){}}, hasFocus:() => true,
+  })
+  globalThis.window = new EventTarget()
+  t.after(() => { root.close(); Object.assign(globalThis, previous) })
+  const calls = []
+  let resolveFile
+  openGateway({}, {done(){}, async rpc(key, args) {
+    calls.push([key, args])
+    if (key === "gateway.document") return new Promise(resolve => { resolveFile = resolve })
+    return {revision:"1", bots:bots().map(b => ({...b, files:["USER.md"]})),
+      threads:[{id:"private", profile:"main", platform:"slack", title:"Private conversation"}]}
+  }})
+  const click = (gw, key) => root.onclick({target:{closest:() => ({dataset:{gw, key}, closest:() => null})}})
+  await settle()
+  assert.deepEqual(calls.map(([key]) => key), ["gateway.snapshot"])
+  assert.match(panel(".gw-reading").innerHTML, /USER.md/)
+  assert.doesNotMatch(panel(".gw-list").innerHTML, /Private conversation/)
+  await click("state", "shared")
+  assert.match(panel(".gw-heading").innerHTML, /Shared gateway/)
+  const selected = panel('.gw-list [aria-pressed="true"]')
+  selected.scrollIntoView = () => { panel(".gw-list").scrollTop = 320 }
+  await click("state", "")
+  assert.equal(panel(".gw-list").scrollTop, 320)
+  assert.match(panel(".gw-heading").innerHTML, /Shared gateway/)
+  const pending = click("file", "USER.md")
+  assert.deepEqual(calls.at(-1), ["gateway.document", {profile:"atlas", name:"USER.md"}])
+  await click("files")
+  resolveFile({text:"Private user preference"})
+  await pending
+  assert.doesNotMatch(panel(".gw-reading").innerHTML, /Private user preference/)
+  await click("tab", "conversations")
+  assert.equal(calls.at(-1)[0], "gateway.history")
 })

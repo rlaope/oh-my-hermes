@@ -1,6 +1,7 @@
 import { esc, icon, spin } from "./art.js"
 import { mark } from "./render.js"
 import { platformIcon } from "./gateway-icons.js"
+import { botMark } from "./gateway-mark.js"
 
 const integer = new Intl.NumberFormat("en-US")
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
@@ -10,7 +11,10 @@ const cash = n => n == null ? "—" : n > 0 && n < .01 ? "&lt;$0.01" : dollars.f
 const nameOf = bot => bot.display || bot.name
 
 function heading(g, title, detail) {
-  const options = g.bots.map(bot => `<option value="${esc(bot.name)}"${g.scope === bot.name ? " selected" : ""}>${esc(nameOf(bot))}</option>`)
+  const options = g.bots.map(bot => {
+    const label = bot.display && bot.display !== bot.name ? `${bot.display} · ${bot.name}` : bot.name
+    return `<option value="${esc(bot.name)}"${g.scope === bot.name ? " selected" : ""}>${esc(label)}</option>`
+  })
   return `<div class="gwi-title"><div><h2>${title}</h2><small>${detail}</small></div>
     <select data-gw="scope" aria-label="Filter by bot"><option value="">All bots</option>${options.join("")}</select></div>`
 }
@@ -28,9 +32,9 @@ function branches(sizes) {
   return `<span class="gwi-links" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none">${paths.join("")}</svg></span>`
 }
 
-function botNode(bot, label, detail, glyph) {
+function botNode(bot, label, detail, glyph, detailIcon = "") {
   return `<button class="gwi-node" data-gw="bot" data-key="${esc(bot.name)}" title="${esc(bot.name + " · " + detail)}">
-    ${glyph}<span><b class="clip">${esc(label)}</b><small class="clip">${esc(detail)}</small></span></button>`
+    ${glyph}<span><b class="clip">${esc(label)}</b><small class="clip">${detailIcon}${esc(detail)}</small></span></button>`
 }
 
 function channelNode(profile, channel) {
@@ -38,7 +42,7 @@ function channelNode(profile, channel) {
   const label = name.slice(0, 1).toUpperCase() + name.slice(1)
   const detail = state || "History only"
   const content = `${platformIcon(name)}<span><b class="clip">${esc(label)}</b>
-    <small class="clip">${esc(detail)}</small></span>`
+    <small class="clip"><span class="gw-state gw-${esc(state || "history")}"><i></i>${esc(detail)}</span></small></span>`
   if (!total) return `<div class="gwi-node">${content}</div>`
   return `<button class="gwi-node" data-gw="filter" data-key="${esc(name)}" data-profile="${esc(profile)}"
     title="${esc(profile + " · " + label)} · ${count(total, "conversation")}">${content}
@@ -47,8 +51,13 @@ function channelNode(profile, channel) {
 
 function botBranch({ bot, channels }) {
   const model = bot.model || "No default model"
-  const node = botNode(bot, nameOf(bot), model, mark(bot.model, bot.provider))
-  if (!channels.length) return `<div class="gwi-bot">${node}<i></i><small>No channel history</small></div>`
+  const node = botNode(bot, nameOf(bot), model, botMark(bot.name), bot.model ? mark(bot.model, bot.provider) : "")
+  if (!channels.length) {
+    const files = bot.files?.length || 0
+    return `<div class="gwi-bot">${node}<i></i>
+      <button class="gwi-local" data-gw="bot" data-key="${esc(bot.name)}" title="No channel history · Open ${esc(bot.name)}">
+        ${icon(files ? "file" : "agents")} ${files ? count(files, "profile file") : "View profile"}${icon("right")}</button></div>`
+  }
   return `<div class="gwi-bot">${node}${branches(channels.map(() => 1))}
     <div class="gwi-channels">${channels.map(c => channelNode(bot.name, c)).join("")}</div></div>`
 }
@@ -56,15 +65,20 @@ function botBranch({ bot, channels }) {
 function gatewayLane(host, members, expanded) {
   members.sort((a, b) => b.total - a.total || b.channels.length - a.channels.length)
   const limit = 3
-  const shown = expanded ? members : members.slice(0, limit)
+  // Keep the disclosure and its three visible routes in place. A large
+  // roster must not push the host and the focused control off screen.
+  const shown = members.slice(0, limit)
+  const rest = expanded && members.length > limit
+    ? `<div class="gwi-roster" role="group" aria-label="${esc(host?.name || "Unverified")} · More bots">
+        ${members.slice(limit).map(botBranch).join("")}</div>` : ""
   const detail = host ? `PID ${host.pid} · ${count(members.length, "bot")}` : ""
-  const gateway = host ? botNode(host, host.name, detail, icon("stack")) :
-    `<span class="gwi-offline">No verified gateway</span>`
+  const gateway = host ? botNode(host, host.name, detail, icon("gateway")) :
+    `<span class="gwi-offline">${icon("pause")}No verified gateway</span>`
   const toggle = members.length <= limit ? "" : `<button class="gwi-more" data-gw="cluster" data-key="${esc(host?.name || "@unverified")}"
     aria-expanded="${expanded}">${icon("down")}${expanded ? "Show fewer" : "Show " + count(members.length - limit, "more bot")}</button>`
   return `<div class="gwi-group"><div class="gwi-lane">${gateway}
     ${host ? branches(shown.map(m => m.channels.length || 1)) : "<i></i>"}
-    <div>${shown.map(botBranch).join("")}</div></div>${toggle}</div>`
+    <div>${shown.map(botBranch).join("")}</div></div>${toggle}${rest}</div>`
 }
 
 // History survives a gateway shutdown. Only draw the gateway edge when the
@@ -98,10 +112,10 @@ export function gatewayGraph(g) {
     <small class="clip">${esc(t.profile)}</small>${icon("right")}</button>`)
   return `<section class="gwi">${heading(g, "This machine", summary)}
     ${lanes.length ? `<div class="gwi-map">
-      <div class="gwi-head"><span>Gateway</span><span>Bot &amp; model</span><span>Platforms</span></div>
+      <div class="gwi-head"><span>${icon("gateway")}Gateway</span><span>${icon("agents")}Bot &amp; model</span><span>${icon("chat")}Platforms &amp; files</span></div>
       ${lanes.map(([host, members]) => gatewayLane(host, members, g.cluster === (host?.name || "@unverified"))).join("")}</div>` :
     '<p class="dim">No local bots found.</p>'}
-    ${recent.length ? `<div class="gwi-recent"><h3>Recent conversations</h3>${recent.join("")}</div>` : ""}
+    ${recent.length ? `<div class="gwi-recent"><h3>${icon("clock")} Recent conversations</h3>${recent.join("")}</div>` : ""}
     </section>`
 }
 
@@ -123,7 +137,7 @@ function breakdown(rows, sum) {
   return `<div class="gwi-detail">
     <div class="gwi-stats">${details.map(([label, value]) => `<div><small>${label}</small><b>${value}</b></div>`).join("")}</div>
     ${rows.sort((a, b) => b.calls - a.calls).map(row => `<button class="gwi-row" data-gw="bot" data-key="${esc(row.profile)}">
-      <span class="clip">${esc(row.profile)}</span><span>${number(row.calls)}</span>
+      <span class="gwi-account">${botMark(row.profile)}<span class="clip">${esc(row.profile)}</span></span><span>${number(row.calls)}</span>
       <span>${number(row.input)}</span><span>${number(row.output)}</span>${icon("right")}</button>`).join("")}</div>`
 }
 
@@ -158,13 +172,13 @@ export function gatewayUsage(g) {
   const peak = models.length ? volume(models[0]) : 0
   const sum = totals(rows)
   const summary = [
-    ["Calls", number(sum.calls)], ["Input tokens", number(sum.input)], ["Output tokens", number(sum.output)],
-    ["Recorded cost", cash(sum.actual)], ["Estimated cost", cash(sum.estimated)],
+    ["Calls", number(sum.calls), "usage"], ["Input tokens", number(sum.input), "arrow"], ["Output tokens", number(sum.output), "arrow"],
+    ["Recorded cost", cash(sum.actual), "review"], ["Estimated cost", cash(sum.estimated), "clock"],
   ]
   const warning = g.usage.issues ? `<p class="gwi-warning" role="status">Usage unavailable for ${count(g.usage.issues, "source")}.</p>` : ""
   return `<section class="gwi">${title}${warning}${!models.length ? '<p class="dim">No model usage recorded.</p>' :
     `<div class="gwi-summary"><div class="gwi-stats">
-      ${summary.map(([label, value]) => `<div><small>${label}</small><b>${value}</b></div>`).join("")}</div>
+      ${summary.map(([label, value, glyph]) => `<div><small>${icon(glyph)}${label}</small><b>${value}</b></div>`).join("")}</div>
       <small>Costs cover known amounts only. Estimates can overlap recorded costs.</small></div>
     <label class="gw-model-search">${icon("search")}<input id="gw-model-find" data-gw="find-model" type="search" aria-label="Find model or provider" placeholder="Find model or provider" autocomplete="off"></label>
     <div class="gwi-list"><div class="gwi-row"><span>Model &amp; provider (${number(models.length)})</span>

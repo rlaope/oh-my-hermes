@@ -42,7 +42,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
   root.innerHTML = gatewayFrame()
   const $ = sel => root.querySelector(sel)
   const panel = $(".gw-panel")
-  const g = { bots:[], threads:[], tab:"conversations", query:"", platform:"", profile:"", scope:"", model:"",
+  const g = { bots:[], threads:[], tab:"bots", botState:"", query:"", platform:"", profile:"", scope:"", model:"",
     cluster:"", bot:"", thread:"", file:"", limit:60, busy:false, revision:"", usage:null }
   let timer, fetching = false, again = false, failures = 0, detailId = 0, viewKey = "", detailKey = ""
   let lastList = 0
@@ -65,7 +65,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
   }
   root.oncancel = e => {
     if (g.tab === "usage" && g.modelQuery) { e.preventDefault(); g.modelQuery = ""; filterModels() }
-    else if (g.query) { e.preventDefault(); clearSearch() }
+    else if (g.query || (g.tab === "bots" && g.botState)) { e.preventDefault(); clearSearch() }
   }
   root.onclose = () => {
     active = null
@@ -111,6 +111,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       detailId++
       g.history = g.doc = null
       g.file = ""
+      g.raw = false
       pending = false
     }
     if (g.tab === "graph") return replace(panel, gatewayGraph(g))
@@ -134,6 +135,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     if (moved) {
       detailKey = key
       g.file = ""
+      g.raw = false
       g.history = g.doc = null
       detailId++
       pending = false
@@ -141,7 +143,9 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       replace($(".gw-jump"), "")
     }
     lastList = Date.now()
+    if (bot && current) g.limit = Math.max(g.limit, rows.indexOf(current) + 1)
     replace($(".gw-list"), rail(g, rows))
+    if (bot && (changed || moved)) $('.gw-list [aria-pressed="true"]')?.scrollIntoView({block:"nearest"})
     if (!current) {
       replace($(".gw-heading"), "")
       return replace($(".gw-reading"), blank(bot ? "No matching profile" : "No conversations to show"))
@@ -283,7 +287,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
   function switchTab(tab) {
     if (!Object.hasOwn(tabs, tab)) return
     if (g.tab !== tab) {
-      g.query = ""
+      g.query = g.botState = ""
       g.limit = 60
       g.tab = tab
     }
@@ -291,10 +295,15 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     if (tab === "usage") wake()
   }
   function clearSearch() {
-    g.query = g.profile = g.platform = ""
+    g.query = g.botState = g.profile = g.platform = ""
     if ($("#gw-find")) $("#gw-find").value = ""
+    refreshResults()
+  }
+  function refreshResults() {
     g.limit = 60
     draw()
+    $(".gw-list").scrollTop = 0
+    $('.gw-list [aria-pressed="true"]')?.scrollIntoView({block:"nearest"})
   }
 
   function reviewRestart(profile) {
@@ -371,9 +380,7 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     }
     if (e.target.id !== "gw-find") return
     g.query = e.target.value
-    g.limit = 60
-    draw()
-    $(".gw-list").scrollTop = 0
+    refreshResults()
   }
   root.onchange = e => {
     const key = e.target.dataset.gw
@@ -393,6 +400,9 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       case "refresh": if (!g.busy) note = ""; return poll(true)
       case "tab": return switchTab(key)
       case "clear": return clearSearch()
+      case "state":
+        g.botState = key
+        return refreshResults()
       case "bot": case "thread": {
         const tab = gw === "bot" ? "bots" : "conversations"
         if (tab !== g.tab) {
@@ -416,7 +426,21 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
       case "jump": return jump()
       case "more": g.limit += 60; return draw()
       case "raw": g.raw = !g.raw; return draw()
-      case "file": return readFile(key)
+      case "files":
+        detailId++
+        g.file = ""
+        g.raw = false
+        g.doc = null
+        draw()
+        $(".gw-reading").scrollTop = 0
+        $('.gw-library button')?.focus({preventScroll:true})
+        return
+      case "file": {
+        const fromLibrary = !!element.closest(".gw-library")
+        const reading = readFile(key)
+        if (fromLibrary) $('.gw-docs [data-gw="file"][aria-pressed="true"]')?.focus({preventScroll:true})
+        return reading
+      }
       case "restart": return reviewRestart(key)
       case "source": {
         const url = sourceAddress(g.threads.find(t => t.id === key))

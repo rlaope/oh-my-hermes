@@ -68,16 +68,19 @@ Hermes** for live work. No prompts are queued offline or replayed after an ambig
 
 ## Gateway on this Mac
 
-Open **Gateway** in the top bar or press **⌘⇧G**. Escape returns to the
-previous view. Chat drafts and the selected Hermes profile stay in place.
+Open **Gateway** in the top bar or press **⌘⇧G**. It opens on **Bots**.
+Escape clears a bot filter or search first, then returns to the previous
+view. Chat drafts and the selected Hermes profile stay in place.
 
 - **Conversations** groups locally saved messenger sessions by Hermes route,
   newest first. Search titles, channels and previews, or filter by platform
   and bot. Select a row to read it. The platform icon opens the recorded
   Slack, Discord or Telegram destination when there is enough information
   to build it. Reading here never sends a message or marks a thread read.
-- **Bots** lists local profiles and their verified gateway host, model and
-  platform status. Select a document to read SOUL.md, USER.md, MEMORY.md
+- **Bots** gives each profile a consistent mark across the list, graph and
+  usage breakdown. **Online** profiles run their own gateway. **Shared**
+  profiles use the host named in their details. Filter by state or search
+  for a model, profile, host, platform or file. Choose SOUL.md, USER.md, MEMORY.md
   or AGENTS.md when present. **Restart gateway** previews the affected
   profiles and checks for active work. Recovery requires a replacement
   process, its profiles and previously connected platforms to return.
@@ -197,11 +200,12 @@ that exact directory on that profile. OMH saves overrides under
 is loaded. Configured backend policies and explicit owner routes retain precedence.
 Other sessions in the same folder share the selection.
 
-In the DAG, colored lines
-follow the worker models reported for this run. Select a node for the observed model,
-duration, outcome and dependencies. **Expand DAG** opens a larger graph with a model
-legend. Select a node to follow its result alongside the live graph. A missing model
-stays unattributed. Open **Commands** to inspect available command records, receipt
+In the DAG, a corner icon identifies the planned category, such as a pen for
+writing. Colored lines follow the worker models reported for this run.
+**Expand DAG** opens a model legend and a live inspector. Select a node to see
+execution time, output tokens, attempts, tools and dependencies. **Completed**
+describes the worker, **Accepted** describes its result and **Verified** applies
+to the goal. A missing model stays unattributed. Open **Commands** to inspect available command records, receipt
 results and exit codes. Missing evidence stays unobserved. A failed node can show
 **Retry node** when OMH permits another repair. Choose the original route or an
 available alternative and confirm. Hermes receives the request in this conversation

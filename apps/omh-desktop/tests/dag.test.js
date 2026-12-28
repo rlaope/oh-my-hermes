@@ -70,3 +70,42 @@ test("The expanded DAG follows node identity, has a model key and bounds live du
   }
   assert.match(dagInspector(null, "read"), /No nodes/)
 })
+
+test("An eight-node inspector fits three layers with aligned card and port coordinates", () => {
+  const nodes = [
+    node("a", "google/gemini"), node("b", "google/gemini"),
+    node("c", "deepseek/flash"), node("d", "deepseek/flash"),
+    node("e", "claude", ["a", "b"]), node("f", "claude", ["b", "c"]),
+    node("g", "openai/gpt", ["d"]), node("h", "openai/gpt", ["e", "f", "g"]),
+  ]
+  const html = dagInspector({ nodes, status: "completed" }, "h")
+  const [, canvas, height] = html.match(/viewBox="0 0 (\d+) (\d+)" preserveAspectRatio="none"/)
+  assert.ok(Number(height) > 4 * 68)
+  const [, span, minimum, card] = html.match(/width:min\(100%, (\d+)px\);min-width:(\d+)px;.*?--node-width:([.\d]+)%/)
+  assert.equal(span, canvas)
+  assert.ok(+minimum <= 640, "the smallest split view leaves 640px for the graph")
+  const starts = [...html.matchAll(/left:([.\d]+)%;top:/g)].map(match => Number(match[1]))
+  assert.equal(starts.length, 8)
+  assert.equal(new Set(starts).size, 3)
+  assert.ok(starts.every(x => x > 0 && x + Number(card) < 100))
+  const ports = [...html.matchAll(/<circle cx="([.\d]+)"/g)].map(match => Number(match[1]))
+  assert.equal(ports.length, 8)
+  assert.ok(ports.every(port => starts.some(x => Math.abs(x * span / 100 - port - 3) < 0.001)))
+})
+
+test("Category marks, execution, acceptance and goal verification remain independent", () => {
+  const writing = { ...node("Write", "anthropic/claude"), category: "writing", outcome: "accepted" }
+  const review = { ...node("Review", "openai/gpt", ["Write"], "failed"), category: "review-deep", outcome: "blocked" }
+  const dag = { status: "blocked", verdict: "unverified", nodes: [writing, review] }
+  const html = dagInspector(dag, "Write")
+  assert.match(html, /Write · writing · anthropic\/claude · completed/)
+  assert.match(html, /Planned category · writing/)
+  assert.match(html, /Planned category · review-deep/)
+  assert.match(html, /Goal <\/span>unverified/)
+  assert.match(html, /Outcome <\/span>accepted/)
+  assert.match(dagInspector(dag, "Review"), /Outcome <\/span>blocked/)
+  assert.doesNotMatch(dagInspector(dag, "Review"), /Outcome <\/span>accepted/)
+  const custom = dagInspector({ nodes: [{ ...review, category: '"><img src=x>', outcome: '<script>' }] })
+  assert.match(custom, /&lt;img src=x&gt;/)
+  assert.doesNotMatch(custom, /<img src=x>|<script>|undefined|NaN/)
+})

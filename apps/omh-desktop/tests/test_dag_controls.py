@@ -67,6 +67,14 @@ class DagControls(unittest.TestCase):
     def action(self, op, **fields):
         return self.tasks.handle("tasks.dag." + op, {"session_id": "live", "handle": self.node["handle"], **fields})
 
+    def test_pending_has_a_planned_category_but_no_worker_or_outcome(self):
+        self.entry.update(attempts=[], category="writing")
+        node = self.save()
+        self.assertEqual(node["category"], "writing")
+        self.assertEqual(node["status"], "pending")
+        for field in ("attempt", "model", "outcome", "worker", "handle"):
+            self.assertNotIn(field, node)
+
     def returned(self):
         self.entry["attempts"] = [{"n": 1, "handed_out_at": self.now - 4}]
         path = delegation_ledger.ledger_path(self.omh, "stored")

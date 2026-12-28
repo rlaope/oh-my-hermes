@@ -1,3 +1,4 @@
+import { categoryMark, dagSignal } from "./dag-visuals.js"
 import { chatLink } from "./links.js"
 import { highlight, builtins } from "./invocations.js"
 import { icon, btn, ic, esc, spin } from "./art.js"
@@ -251,6 +252,11 @@ function graph(dag, focus = null) {
   const width = focus ? 246 : groups.length > 2 ? 198 : 236
   const gap = groups.length > 2 ? 58 : 86
   const height = Math.max(...groups.map(group => group.length)) * 80 + 12
+  // Cards and SVG ports share a horizontal coordinate system. Narrow the
+  // gutters and cards together, then allow scrolling before labels disappear.
+  const span = groups.length * (width + gap) - gap + 32
+  const percent = value => (value * 100 / span) + "%"
+  const minimum = groups.length * 172 + (groups.length - 1) * 38 + 24
   const points = new Map()
   groups.forEach((group, column) => group.forEach((n, row) => {
     points.set(n.id, {
@@ -291,21 +297,21 @@ function graph(dag, focus = null) {
   const cards = nodes.map((node, i) => {
     const { x, y, color, active } = points.get(node.id)
     const title = node.title || node.id
-    const description = node.model || node.worker || node.status || ""
+    const description = node.model?.replace(/^(google|openai|deepseek|anthropic)\//, "") || node.worker || node.status || ""
     const duration = seconds(node.elapsed_seconds)
-    const body = '<span class="dagName">' + glyph(node.status) + "<b>" + esc(title) + "</b></span>" +
+    const body = '<span class="dagName">' + glyph(node.status) + "<b>" + esc(title) + "</b>" + categoryMark(node.category) + "</span>" +
       '<span class="dagRoute">' + (node.model ? mark(node.model) : "") +
       '<span class="clip">' + esc(description) + "</span>" +
       (duration ? "<small>" + esc(duration) + "</small>" : "") + "</span>"
-    const label = [title, node.model || node.worker, node.status, duration].filter(Boolean).join(" · ")
-    return `<div style="left:${x}px;top:${y - 34}px;${color}">` +
+    const label = [title, node.category, node.model || node.worker, node.status, duration].filter(Boolean).join(" · ")
+    return `<div style="left:${percent(x)};top:${y - 34}px;${color}">` +
       btn("node:" + i, body, "dagCard" + (color ? " assigned" : "") + (active ? " active" : "") +
         (node === focus ? " inspected" : ""), label, false, focus ? node === focus : null) + "</div>"
   })
-  const span = groups.length * (width + gap) - gap + 32
   return '<div class="graphScroll scroll"><div class="diagram network dagNetwork" ' +
-    `style="width:${span}px;height:${height}px;--node-width:${width}px">` +
-    '<svg aria-hidden="true" class="edges">' + edges.join("") + "</svg>" + cards.join("") + "</div></div>"
+    `style="width:min(100%, ${span}px);min-width:${minimum}px;height:${height}px;--node-width:${percent(width)}">` +
+    `<svg aria-hidden="true" class="edges" viewBox="0 0 ${span} ${height}" preserveAspectRatio="none">` +
+    edges.join("") + "</svg>" + cards.join("") + "</div></div>"
 }
 
 // The inspector follows live task updates. Use the node ID so a reordered graph
@@ -316,11 +322,12 @@ export function dagInspector(dag, selectedId) {
   const focus = nodes.find(n => n.id === selectedId) ||
     nodes.find(n => ["running", "active", "in_progress", "failed", "blocked"].includes(n.status)) || nodes.at(-1)
   const legend = [...traceColors(nodes)].map(([model, color]) =>
-    '<span style="' + color + '"><i></i>' + esc(model) + '</span>').join("")
-  return '<div class="dagSummary"><strong>' + esc(dag.status || "Unknown") + '</strong>' +
-    (dag.verdict ? '<span>' + esc(dag.verdict) + '</span>' : "") +
+    '<span class="dagKey" style="' + color + '"><i></i>' + esc(model) + '</span>').join("")
+  return '<div class="dagSummary">' + dagSignal(dag.status || "Unknown") +
+    (dag.verdict ? dagSignal(dag.verdict, "Goal") : "") +
     (dag.criteria ? '<span>' + esc(dag.criteria) + '</span>' : "") +
-    nodes.length + (nodes.length === 1 ? " node" : " nodes") + legend + '</div>' +
+    '<span class="dagCount">' + icon("dag") + nodes.length + (nodes.length === 1 ? " node" : " nodes") +
+    '</span>' + legend + '</div>' +
     '<div class="dagSplit">' + graph(dag, focus) + '<section class="dagInfo scroll">' +
     '<h3>' + esc(focus.title || focus.id) + '</h3>' + nodeDetails(focus) + '</section></div>'
 }
@@ -341,12 +348,12 @@ function layerList(nodes) {
     const state = String(node.status || "Unknown").replaceAll("_", " ")
     const route = node.model || node.worker || ""
     const color = colors.get(node.model)
-    const body = '<span class="dagName">' + glyph(node.status) + '<span class="clip">' + esc(title) + '</span></span>' +
+    const body = '<span class="dagName">' + glyph(node.status) + '<span class="clip">' + esc(title) + '</span>' + categoryMark(node.category) + '</span>' +
       '<span class="dagRoute"' + (color ? ' style="' + color + '"' : "") + '>' +
       (node.model ? mark(node.model) : "") +
       (route ? '<span class="clip">' + esc(route) + '</span>' : "") + '</span>' +
       '<span class="layerState clip">' + esc(state) + '</span>'
-    const label = [title, route, state, seconds(node.elapsed_seconds)].filter(Boolean).join(" · ")
+    const label = [title, node.category, route, state, seconds(node.elapsed_seconds)].filter(Boolean).join(" · ")
     return btn("node:" + indices.get(node), body, "layerNode" + (color ? " assigned" : ""), label)
   }
   const groups = layers(nodes).map((group, index) => {
@@ -456,12 +463,16 @@ export function details(data) {
     .join("")
 }
 
-// These snapshots have distinct owners. A successful turn is not a verified goal.
-function taskSnapshot(status, heading, facts) {
+function dagFacts(facts) {
   const rows = facts.filter(([, value]) => value != null && value !== "")
-    .map(([label, value]) => "<dt>" + label + "</dt><dd>" + esc(String(value)) + "</dd>").join("")
-  return '<section class="taskSnapshot"><div class="row snapshotHeader">' + glyph(status) +
-    esc(status || "Unknown") + heading + '</div><dl>' + rows + "</dl></section>"
+    .map(([label, value, symbol]) => "<dt>" + icon(symbol) + label + "</dt><dd>" +
+      esc(typeof value === "boolean" ? (value ? "Yes" : "No") : value) + "</dd>").join("")
+  return rows ? '<dl class="dagFacts">' + rows + '</dl>' : ""
+}
+
+function dagMetric(label, value, symbol) {
+  return value == null || value === "" ? "" : '<div><dt>' + icon(symbol) + label +
+    '</dt><dd>' + esc(value) + '</dd></div>'
 }
 
 function seconds(value) {
@@ -469,7 +480,7 @@ function seconds(value) {
 }
 
 export function nodeDetails(node) {
-  const model = node.model ? '<span class="row end">' + mark(node.model) + esc(node.model) + "</span>" : ""
+  const model = node.model ? '<div class="dagActual">' + mark(node.model) + esc(node.model) + '</div>' : ""
   const handle = esc(node.handle)
   const actions = ((node.worker || node.runner_checks) && node.handle
     ? btn("dagCommands:" + handle, icon("term") + "Commands", "soft") : "") +
@@ -480,28 +491,39 @@ export function nodeDetails(node) {
     const description = observed ? "Passed · receipt" : item.status === "met" ? "Reported met" :
       item.status === "unmet" ? "Unmet" : "Unobserved"
     return '<li><div class="row"><b>' + esc(item.id) + '</b><span class="end ' +
-      (observed ? "receipt" : item.status === "unmet" ? "unmet" : "dim") + '">' + description + '</span></div>' +
+      (observed ? "receipt" : item.status === "unmet" ? "unmet" : "dim") + '">' +
+      icon(observed ? "verified" : item.status === "unmet" ? "x" : item.status === "met" ? "chat" : "clock") +
+      description + '</span></div>' +
       esc(item.text) + (item.check ? '<code>' + esc(item.check) + '</code>' : "") + '</li>'
   }).join("")
-  return (actions ? '<div class="row dagActions">' + actions + '</div>' : "") + taskSnapshot(node.status, model, [
-    ["Outcome", node.outcome],
-    ["Reason", node.reason !== node.outcome && node.reason !== node.status ? node.reason : ""],
-    ["Worker exit", node.exit],
-    ["Provider error", node.provider_error], ["Truncated", node.truncated],
-    ["Check tool ran", node.verify_ran],
-    ["Tools", Object.entries(node.tools || {}).map(([name, count]) => name + " × " + count).join(", ")],
-    ["Repairs", node.repair_from], ["Planned category", node.category], ["Reasoning", node.effort],
-    ["Worker route", [node.route_backend, node.route_label, node.route_origin].filter(Boolean).join(" · ")],
-    ["Route warning", node.route_mismatch ? "Worker differs from requested route" : ""],
-    ["Depends on", node.depends_on?.join(", ")],
-    ["Elapsed", seconds(node.elapsed_seconds)],
-    ["Output tokens", node.output_tokens?.toLocaleString("en-US")],
-    ["Handoff checked", node.handoff_checked],
-    ["Attempt", node.attempt], ["Cycle", node.cycle],
-    ["Node", node.id], ["Role", node.role], ["Worker", node.worker],
-    ["Ledger pruned", node.ledger_pruned],
-  ]) +
-    (checks ? '<section class="dagChecks"><h4>Verification</h4><ul>' + checks + '</ul></section>' : "")
+  const metrics = dagMetric("Elapsed", seconds(node.elapsed_seconds), "clock") +
+    dagMetric("Output tokens", node.output_tokens?.toLocaleString("en-US"), "stack") +
+    dagMetric("Attempt", node.attempt, "refresh")
+  const tools = Object.entries(node.tools || {}).map(([name, count]) =>
+    '<span>' + esc(name + " × " + count) + '</span>').join("")
+  const details = dagFacts([
+    ["Worker exit", node.exit, "term"], ["Check tool ran", node.verify_ran, "todo"],
+    ["Handoff checked", node.handoff_checked, "review"], ["Cycle", node.cycle, "loop"],
+    ["Node", node.id, "dag"], ["Role", node.role, "agents"], ["Worker", node.worker, "box"],
+    ["Ledger pruned", node.ledger_pruned, "file"],
+  ])
+  return '<div class="dagNode">' +
+    '<div class="dagNodeState">' + dagSignal(node.status || "Unknown") +
+    (node.outcome && node.outcome !== node.status ? dagSignal(node.outcome, "Outcome") : "") +
+    categoryMark(node.category, true) + '</div>' +
+    model + (metrics ? '<dl class="dagMetrics">' + metrics + '</dl>' : "") +
+    dagFacts([
+      ["Reason", node.reason !== node.outcome && node.reason !== node.status ? node.reason : "", "chat"],
+      ["Provider error", node.provider_error, "shield"], ["Truncated", node.truncated, "shield"],
+      ["Repairs", node.repair_from, "refresh"], ["Reasoning", node.effort, "spark"],
+      ["Worker route", [node.route_backend, node.route_label, node.route_origin].filter(Boolean).join(" · "), "route"],
+      ["Route warning", node.route_mismatch ? "Worker differs from requested route" : "", "shield"],
+      ["Depends on", node.depends_on?.join(", "), "branch"],
+    ]) +
+    (tools ? '<div class="dagTools" role="group" aria-label="Tools">' + tools + '</div>' : "") +
+    (actions ? '<div class="row dagActions">' + actions + '</div>' : "") +
+    (checks ? '<section class="dagChecks"><h4>Verification</h4><ul>' + checks + '</ul></section>' : "") +
+    details + '</div>'
 }
 
 export { persistentDetails } from "./timeline.js"
