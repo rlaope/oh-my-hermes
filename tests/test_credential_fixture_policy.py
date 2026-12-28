@@ -71,17 +71,17 @@ IGNORED_DIRECTORY_NAMES = frozenset(
 
 def _scanned_files() -> list[Path]:
     # An ignored component excludes its entire subtree. Keep file links, but never descend through directory links.
-    pending = [REPO_ROOT]
+    pending = [REPO_ROOT.glob("*")]
     files = []
     while pending:
-        for path in pending.pop().glob("*"):
+        for path in pending.pop():
             if path.name in IGNORED_DIRECTORY_NAMES or path.name.endswith(".egg-info"):
                 continue
             if path.is_file():
                 if path.suffix in SCANNED_SUFFIXES:
                     files.append(path)
             elif path.is_dir() and not path.is_symlink():
-                pending.append(path)
+                pending.append(path.glob("*"))
     return sorted(files)
 
 
