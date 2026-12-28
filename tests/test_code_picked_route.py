@@ -163,6 +163,21 @@ class PickedRouteTest(_Routes):
         (route,) = self.routes({"goal": "Node a [dag:feat/a]"})
         self.assertEqual(route, {"label": "omh:quick (caller's model: none of its own is left)"})
 
+    def test_a_multi_vendor_relay_reaches_the_chain_without_explicit_routes(self) -> None:
+        Path(self.home.hermes, "config.yaml").write_text(
+            "model:\n  provider: openrouter\n  default: claude-opus-5-6\n"
+            "delegation:\n  backend: omh\n", encoding="utf-8")
+        Path(self.home.omh, "routing", "model-providers.json").unlink()
+        Path(self.home.omh, "routing", "providers.json").write_text(json.dumps({
+            "schema_version": "provider_entitlements/v1",
+            "providers": {"openrouter": "openrouter"},
+            "subscription_clis": [],
+        }), encoding="utf-8")
+        self.define(dag_tests.node("a", category="capable", scope=("a.py",)))
+        (route,) = self.routes({"goal": "Node a [dag:feat/a]"})
+        self.assertEqual((route.get("provider"), route.get("model"), route.get("label")),
+                         ("openrouter", "claude-opus-5-6", "omh:capable"))
+
     def test_work_without_a_record_runs_on_the_callers_model(self) -> None:
         self.assertEqual(self.routes({"goal": "Count the lines"}, {"goal": "Node a [dag:feat/a]"}), [{}, {}])
 
