@@ -36,7 +36,7 @@ jobs:
             bundles: app
             platform: macos
             arch: arm64
-          - os: macos-latest
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             bundles: app
             platform: macos
@@ -51,7 +51,9 @@ jobs:
             bundles: appimage,deb
             platform: linux
             arch: x86_64
-    runs-on: ${{ matrix.os }}
+    # If hosted ARM capacity is exhausted, a rerun can cross-compile on Intel.
+    # The requested Rust target and lipo check stay the same on either host.
+    runs-on: ${{ matrix.os == 'macos-latest' && github.run_attempt > 1 && 'macos-15-intel' || matrix.os }}
     timeout-minutes: 55
     defaults:
       run:

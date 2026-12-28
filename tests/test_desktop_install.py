@@ -82,7 +82,14 @@ class DesktopInstallTests(unittest.TestCase):
         archive = self.root / "desktop.zip"
         with zipfile.ZipFile(archive, "w") as z:
             for file in self.source.rglob("*"):
-                z.write(file, file.relative_to(self.source.parent))
+                if file.is_dir():
+                    continue
+                # The fixture represents a macOS release even on a Windows runner.
+                entry = zipfile.ZipInfo(file.relative_to(self.source.parent).as_posix())
+                entry.create_system = 3  # Unix
+                mode = 0o755 if file.name == "omh-desktop" else 0o644
+                entry.external_attr = (stat.S_IFREG | mode) << 16
+                z.writestr(entry, file.read_bytes())
         checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
         archive.with_name(archive.name + ".sha256").write_text(checksum + "  " + archive.name + "\n")
         return archive, checksum
@@ -132,8 +139,21 @@ class DesktopInstallTests(unittest.TestCase):
 
     def test_archive_checksum_and_permissions(self):
         archive, _ = self.archive()
-        result = desktop.install(archive, home=self.home)
-        self.assertTrue((Path(result["path"]) / "Contents/MacOS/omh-desktop").stat().st_mode & stat.S_IXUSR)
+        digest, name = archive.with_suffix(".zip.sha256").read_text(encoding="ascii").split()
+        self.assertEqual((digest, name), (hashlib.sha256(archive.read_bytes()).hexdigest(), archive.name))
+        # NTFS cannot report Unix execute bits. Observe the requested modes while
+        # still performing the real chmod and extracting the checksummed archive.
+        with patch.object(Path, "chmod", autospec=True, side_effect=Path.chmod) as chmod:
+            result = desktop.install(archive, home=self.home)
+        modes = {call.args[0].name: call.args[1] for call in chmod.call_args_list}
+        self.assertEqual(modes["omh-desktop"], 0o755)
+        self.assertEqual(modes["Info.plist"], 0o644)
+        contents = Path(result["path"]) / "Contents"
+        binary = contents / "MacOS/omh-desktop"
+        self.assertEqual(binary.read_bytes(), b"desktop fixture")
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(binary.stat().st_mode), 0o755)
+            self.assertEqual(stat.S_IMODE((contents / "Info.plist").stat().st_mode), 0o644)
 
     def test_appledouble_metadata_is_not_installed_as_a_resource(self):
         archive, _ = self.archive()
