@@ -359,28 +359,26 @@ class AnswererLadderTests(unittest.TestCase):
         self.assertEqual(ladder[0]["tools"], ["jev_decide"])
         self.assertEqual(ladder[0]["plugins"], ["hermes-jev"])
 
-    def test_an_enabled_name_reads_as_enabled(self) -> None:
+    def _assert_jev_status(self, config: str, expected: str) -> None:
         with TemporaryDirectory() as tmp:
             hermes, omh = self._homes(Path(tmp).resolve())
             self._install_jev_plugin(hermes)
-            (hermes / "config.yaml").write_text(
-                "plugins:\n  enabled:\n    - omh\n    - hermes-jev\n", encoding="utf-8"
-            )
+            (hermes / "config.yaml").write_text(config, encoding="utf-8")
             ladder = answerer_ladder(hermes, omh)
 
-        self.assertEqual(ladder[0]["status"], "enabled")
+        self.assertEqual(ladder[0]["status"], expected)
+
+    def test_an_enabled_name_reads_as_enabled(self) -> None:
+        self._assert_jev_status(
+            "plugins:\n  enabled:\n    - omh\n    - hermes-jev\n",
+            expected="enabled",
+        )
 
     def test_a_disabled_name_stays_installed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            hermes, omh = self._homes(Path(tmp).resolve())
-            self._install_jev_plugin(hermes)
-            (hermes / "config.yaml").write_text(
-                "plugins:\n  enabled:\n    - hermes-jev\n  disabled:\n    - hermes-jev\n",
-                encoding="utf-8",
-            )
-            ladder = answerer_ladder(hermes, omh)
-
-        self.assertEqual(ladder[0]["status"], "installed")
+        self._assert_jev_status(
+            "plugins:\n  enabled:\n    - hermes-jev\n  disabled:\n    - hermes-jev\n",
+            expected="installed",
+        )
 
     def test_an_inline_plugins_mapping_reads_as_installed_rather_than_enabled(self) -> None:
         """The documented under-read, measured rather than asserted in prose.
@@ -395,15 +393,10 @@ class AnswererLadderTests(unittest.TestCase):
         considered, instead of leaving them unable to distinguish that from
         its being missed.
         """
-        with TemporaryDirectory() as tmp:
-            hermes, omh = self._homes(Path(tmp).resolve())
-            self._install_jev_plugin(hermes)
-            (hermes / "config.yaml").write_text(
-                "plugins: {enabled: [hermes-jev]}\n", encoding="utf-8"
-            )
-            ladder = answerer_ladder(hermes, omh)
-
-        self.assertEqual(ladder[0]["status"], "installed")
+        self._assert_jev_status(
+            "plugins: {enabled: [hermes-jev]}\n",
+            expected="installed",
+        )
 
     def test_a_config_that_is_not_utf8_costs_the_tier_and_not_the_payload(self) -> None:
         """`UnicodeDecodeError` is a ValueError, not an OSError, so a single
@@ -427,16 +420,10 @@ class AnswererLadderTests(unittest.TestCase):
 
     def test_an_enabled_key_under_another_block_does_not_enable_a_plugin(self) -> None:
         """`enabled:` is a common key. Only the one inside `plugins:` counts."""
-        with TemporaryDirectory() as tmp:
-            hermes, omh = self._homes(Path(tmp).resolve())
-            self._install_jev_plugin(hermes)
-            (hermes / "config.yaml").write_text(
-                "buzz:\n  enabled:\n    - hermes-jev\nplugins:\n  enabled:\n    - omh\n",
-                encoding="utf-8",
-            )
-            ladder = answerer_ladder(hermes, omh)
-
-        self.assertEqual(ladder[0]["status"], "installed")
+        self._assert_jev_status(
+            "buzz:\n  enabled:\n    - hermes-jev\nplugins:\n  enabled:\n    - omh\n",
+            expected="installed",
+        )
 
     def test_one_observed_jev_call_reads_as_observed(self) -> None:
         with temporary_root(resolve=True) as root:

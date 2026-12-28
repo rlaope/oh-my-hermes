@@ -5931,15 +5931,18 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("(`triage_feedback`)", stdout)
             assert_contains(self, stdout, "Runtime record:", "run_id: ", "status: recorded metadata only")
 
-    def test_chat_route_rejects_conflicting_output_modes(self) -> None:
+    def _assert_chat_output_conflict(self, command: str, message: str) -> None:
         status, stdout, stderr = run_cli(
-            ["chat", "route", "--source", "discord", "--summary", "--json", "risky refactor"],
+            ["chat", command, "--source", "discord", "--summary", "--json", message],
             output_json=False,
         )
 
         self.assertNotEqual(status, 0)
         self.assertEqual(stdout, "")
         self.assertIn("--summary and --json cannot be used together", stderr)
+
+    def test_chat_route_rejects_conflicting_output_modes(self) -> None:
+        self._assert_chat_output_conflict("route", "risky refactor")
 
     def test_chat_route_dispatches_image_capability_questions_to_img_summary(self) -> None:
         cases = (
@@ -6152,14 +6155,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("Prompt context: included", stdout)
 
     def test_chat_route_hint_rejects_conflicting_output_modes(self) -> None:
-        status, stdout, stderr = run_cli(
-            ["chat", "route-hint", "--source", "discord", "--summary", "--json", "make an image"],
-            output_json=False,
-        )
-
-        self.assertNotEqual(status, 0)
-        self.assertEqual(stdout, "")
-        self.assertIn("--summary and --json cannot be used together", stderr)
+        self._assert_chat_output_conflict("route-hint", "make an image")
 
     def test_chat_route_file_lookup_does_not_emit_workflow_clarification(self) -> None:
         route = self._cli_json(_discord_chat("route", "README", "파일", "찾아줘"))["route"]
@@ -6311,14 +6307,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertIn("Use --json for the full machine-readable payload.", stdout)
 
     def test_chat_interact_rejects_conflicting_output_modes(self) -> None:
-        status, stdout, stderr = run_cli(
-            ["chat", "interact", "--source", "discord", "--summary", "--json", "risky refactor"],
-            output_json=False,
-        )
-
-        self.assertNotEqual(status, 0)
-        self.assertEqual(stdout, "")
-        self.assertIn("--summary and --json cannot be used together", stderr)
+        self._assert_chat_output_conflict("interact", "risky refactor")
 
     def test_chat_interact_routes_grounded_operator_examples(self) -> None:
         cases = (

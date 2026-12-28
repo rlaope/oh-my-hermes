@@ -121,57 +121,45 @@ class ModelRoutingNegativeControlTests(unittest.TestCase):
             _write_config(paths, body)
             return model_routing_disagreements(hermes_model_routing_preflight(paths))
 
+    def _assert_no_disagreements(self, body: str) -> None:
+        self.assertEqual(self._clauses(body), [])
+
     def test_base_url_on_the_same_family_is_consistent(self) -> None:
-        self.assertEqual(
-            self._clauses(
-                "model:\n"
-                "  default: anthropic/claude-opus-4.6\n"
-                "  provider: auto\n"
-                "  base_url: https://api.anthropic.com/v1\n"
-            ),
-            [],
+        self._assert_no_disagreements(
+            "model:\n"
+            "  default: anthropic/claude-opus-4.6\n"
+            "  provider: auto\n"
+            "  base_url: https://api.anthropic.com/v1\n"
         )
 
     def test_pinned_gateway_provider_makes_the_prefix_a_namespace(self) -> None:
         # `provider: openrouter` with an `anthropic/` model is the shape Hermes'
         # own config comments document; flagging it would be a false positive.
-        self.assertEqual(
-            self._clauses(
-                "model:\n"
-                "  default: anthropic/claude-sonnet-4\n"
-                "  provider: openrouter\n"
-                "  base_url: https://openrouter.ai/api/v1\n"
-            ),
-            [],
+        self._assert_no_disagreements(
+            "model:\n"
+            "  default: anthropic/claude-sonnet-4\n"
+            "  provider: openrouter\n"
+            "  base_url: https://openrouter.ai/api/v1\n"
         )
 
     def test_custom_provider_pin_with_any_endpoint_is_not_a_finding(self) -> None:
-        self.assertEqual(
-            self._clauses(
-                "model:\n"
-                "  default: anthropic/claude-opus-4.6\n"
-                "  provider: custom\n"
-                "  base_url: https://gateway.internal.example/v1\n"
-            ),
-            [],
+        self._assert_no_disagreements(
+            "model:\n"
+            "  default: anthropic/claude-opus-4.6\n"
+            "  provider: custom\n"
+            "  base_url: https://gateway.internal.example/v1\n"
         )
 
     def test_no_base_url_is_not_a_finding(self) -> None:
-        self.assertEqual(
-            self._clauses("model:\n  default: anthropic/claude-opus-4.6\n  provider: auto\n"),
-            [],
-        )
+        self._assert_no_disagreements("model:\n  default: anthropic/claude-opus-4.6\n  provider: auto\n")
 
     def test_model_default_without_a_family_prefix_is_not_a_finding(self) -> None:
-        self.assertEqual(
-            self._clauses(
-                "model:\n  default: gpt-5.5\n  provider: auto\n  base_url: https://openrouter.ai/api/v1\n"
-            ),
-            [],
+        self._assert_no_disagreements(
+            "model:\n  default: gpt-5.5\n  provider: auto\n  base_url: https://openrouter.ai/api/v1\n"
         )
 
     def test_missing_model_block_is_not_a_finding(self) -> None:
-        self.assertEqual(self._clauses("display:\n  interface: tui\n"), [])
+        self._assert_no_disagreements("display:\n  interface: tui\n")
 
     def test_two_letter_tld_never_matches_a_family_by_accident(self) -> None:
         # `.ai` is a substring of "anthropic"; dropping the suffix label is what
@@ -180,18 +168,14 @@ class ModelRoutingNegativeControlTests(unittest.TestCase):
         self.assertEqual(len(clauses), 1)
 
     def test_duplicate_model_blocks_report_nothing(self) -> None:
-        self.assertEqual(
-            self._clauses(
-                "model:\n  default: anthropic/claude-opus-4.6\n"
-                "model:\n  provider: auto\n  base_url: https://openrouter.ai/api/v1\n"
-            ),
-            [],
+        self._assert_no_disagreements(
+            "model:\n  default: anthropic/claude-opus-4.6\n"
+            "model:\n  provider: auto\n  base_url: https://openrouter.ai/api/v1\n"
         )
 
     def test_tab_indented_config_reports_nothing(self) -> None:
-        self.assertEqual(
-            self._clauses("model:\n\tdefault: anthropic/claude-opus-4.6\n\tbase_url: https://openrouter.ai/v1\n"),
-            [],
+        self._assert_no_disagreements(
+            "model:\n\tdefault: anthropic/claude-opus-4.6\n\tbase_url: https://openrouter.ai/v1\n"
         )
 
     def test_missing_config_reports_nothing(self) -> None:

@@ -516,26 +516,26 @@ class ExecutorPromptingTests(unittest.TestCase):
                 # And the rendered prompt carries the same guidance on every lane.
                 self.assertIn(discipline["guidance"], handoff["prompt_template"])
 
-    def test_contract_rejects_missing_or_weakened_session_summary_policy(self) -> None:
-        payload = build_coding_delegation_payload(
-            "Implement the exporter flag in src/example.py.",
-            executor_target="codex",
-        )
+    def _assert_required_policy(self, task: str, field: str, *, weakened_policy: str, expected_error: str) -> None:
+        payload = build_coding_delegation_payload(task, executor_target="codex")
         contract = dict(payload["executor_handoff"]["executor_prompting_contract"])
 
         missing = dict(contract)
-        del missing["session_summary_policy"]
+        del missing[field]
         errors = validate_executor_prompting_contract(missing, "prompting", expected_profile="codex")
-        self.assertTrue(any("missing keys" in error and "session_summary_policy" in error for error in errors))
+        self.assertTrue(any("missing keys" in error and field in error for error in errors))
 
         weakened = dict(contract)
-        weakened["session_summary_policy"] = "Summarize the session before handing off."
+        weakened[field] = weakened_policy
         errors = validate_executor_prompting_contract(weakened, "prompting", expected_profile="codex")
-        self.assertTrue(
-            any(
-                "session_summary_policy must name the structured summary sections" in error
-                for error in errors
-            )
+        self.assertTrue(any(expected_error in error for error in errors))
+
+    def test_contract_rejects_missing_or_weakened_session_summary_policy(self) -> None:
+        self._assert_required_policy(
+            "Implement the exporter flag in src/example.py.",
+            "session_summary_policy",
+            weakened_policy="Summarize the session before handing off.",
+            expected_error="session_summary_policy must name the structured summary sections",
         )
 
     def test_history_foveation_policy_rides_every_handoff_path(self) -> None:
@@ -569,29 +569,14 @@ class ExecutorPromptingTests(unittest.TestCase):
                 self.assertIn(policy, handoff["prompt_template"])
 
     def test_contract_rejects_missing_or_weakened_history_foveation_policy(self) -> None:
-        payload = build_coding_delegation_payload(
+        self._assert_required_policy(
             "Implement the exporter flag in src/example.py.",
-            executor_target="codex",
-        )
-        contract = dict(payload["executor_handoff"]["executor_prompting_contract"])
-
-        missing = dict(contract)
-        del missing["history_foveation_policy"]
-        errors = validate_executor_prompting_contract(missing, "prompting", expected_profile="codex")
-        self.assertTrue(
-            any("missing keys" in error and "history_foveation_policy" in error for error in errors)
-        )
-
-        # A policy that keeps the edges but drops the anti-stacking rule is the
-        # regression this gate exists for: summarizing a summary is where long
-        # sessions actually lose their early constraints.
-        weakened = dict(contract)
-        weakened["history_foveation_policy"] = (
-            "Keep the oldest and newest turns and compress the middle; state what was dropped."
-        )
-        errors = validate_executor_prompting_contract(weakened, "prompting", expected_profile="codex")
-        self.assertTrue(
-            any("history_foveation_policy must keep both temporal edges" in error for error in errors)
+            "history_foveation_policy",
+            # A policy that keeps the edges but drops the anti-stacking rule is the
+            # regression this gate exists for: summarizing a summary is where long
+            # sessions actually lose their early constraints.
+            weakened_policy="Keep the oldest and newest turns and compress the middle; state what was dropped.",
+            expected_error="history_foveation_policy must keep both temporal edges",
         )
 
     def test_contract_rejects_missing_or_uncapped_structural_search_discipline(self) -> None:
@@ -627,22 +612,11 @@ class ExecutorPromptingTests(unittest.TestCase):
         self.assertTrue(any("structural_search_discipline schema_version is invalid" in error for error in errors))
 
     def test_contract_rejects_missing_or_advisory_docs_consulted_policy(self) -> None:
-        payload = build_coding_delegation_payload(
+        self._assert_required_policy(
             "Implement the payments SDK integration in src/example.py.",
-            executor_target="codex",
-        )
-        contract = dict(payload["executor_handoff"]["executor_prompting_contract"])
-
-        missing = dict(contract)
-        del missing["docs_consulted_policy"]
-        errors = validate_executor_prompting_contract(missing, "prompting", expected_profile="codex")
-        self.assertTrue(any("missing keys" in error and "docs_consulted_policy" in error for error in errors))
-
-        advisory = dict(contract)
-        advisory["docs_consulted_policy"] = "Consult official docs before using an SDK."
-        errors = validate_executor_prompting_contract(advisory, "prompting", expected_profile="codex")
-        self.assertTrue(
-            any("docs_consulted_policy must require the named Docs consulted report block" in error for error in errors)
+            "docs_consulted_policy",
+            weakened_policy="Consult official docs before using an SDK.",
+            expected_error="docs_consulted_policy must require the named Docs consulted report block",
         )
 
     def test_contract_rejects_missing_steering_field_and_persists_no_raw_task(self) -> None:

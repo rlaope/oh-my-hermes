@@ -189,16 +189,17 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
             self.assertEqual(payload["result"]["execution"]["status"], "available_not_observed")
             self.assertFalse((home / ".omh" / "runtime" / "decision-prototypes" / "cache-backend.json").exists())
 
-    def test_reject_decision_prototype_when_input_is_not_an_object(self) -> None:
-        # Given: an array instead of a bounded JSON operation object.
+    def _assert_array_rejected(self, command: str) -> None:
         with temporary_root() as home:
-
-            # When: an operator submits it to the decision-prototype command.
-            status, _stdout, stderr = self._run(home, "decision-prototype", "prepare", [])
-
-            # Then: the boundary refuses it before a producer receives it.
+            status, _stdout, stderr = self._run(home, command, "prepare", [])
             self.assertEqual(status, 2)
             self.assertIn("workflow artifact input must be a JSON object", stderr)
+
+    def test_reject_decision_prototype_when_input_is_not_an_object(self) -> None:
+        # Given: an array instead of a bounded JSON operation object.
+        # When: an operator submits it to the decision-prototype command.
+        # Then: the boundary refuses it before a producer receives it.
+        self._assert_array_rejected("decision-prototype")
 
     def test_hold_lifecycle_growth_when_unknown_consent_artifact_is_structurally_valid(self) -> None:
         # Given: otherwise valid launch artifacts whose consent state is explicitly unknown.
@@ -217,14 +218,9 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
     def test_reject_lifecycle_growth_when_input_is_malformed(self) -> None:
         # Given: malformed lifecycle input.
-        with temporary_root() as home:
-
-            # When: it reaches the bounded runtime boundary.
-            status, _stdout, stderr = self._run(home, "lifecycle-growth", "prepare", [])
-
-            # Then: it is refused without a readiness result.
-            self.assertEqual(status, 2)
-            self.assertIn("workflow artifact input must be a JSON object", stderr)
+        # When: it reaches the bounded runtime boundary.
+        # Then: it is refused without a readiness result.
+        self._assert_array_rejected("lifecycle-growth")
 
     def test_prepare_product_discovery_when_external_evidence_is_reentered_returns_a_package(self) -> None:
         # Given: a complete product-discovery package with reentered external evidence.
@@ -372,14 +368,9 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
     def test_reject_product_discovery_when_input_is_malformed(self) -> None:
         # Given: malformed product-discovery input.
-        with temporary_root() as home:
-
-            # When: it is submitted through the runtime command.
-            status, _stdout, stderr = self._run(home, "product-discovery-validation", "prepare", [])
-
-            # Then: the shared boundary rejects it before package preparation.
-            self.assertEqual(status, 2)
-            self.assertIn("workflow artifact input must be a JSON object", stderr)
+        # When: it is submitted through the runtime command.
+        # Then: the shared boundary rejects it before package preparation.
+        self._assert_array_rejected("product-discovery-validation")
 
     def test_prepare_sales_pipeline_review_when_snapshot_is_bounded_returns_scope(self) -> None:
         # Given: a bounded typed sales snapshot represented as JSON.
@@ -395,14 +386,9 @@ class WorkflowArtifactCommandTests(unittest.TestCase):
 
     def test_reject_sales_pipeline_review_when_input_is_malformed(self) -> None:
         # Given: malformed sales review input.
-        with temporary_root() as home:
-
-            # When: it reaches the typed sales adapter.
-            status, _stdout, stderr = self._run(home, "sales-pipeline-review", "prepare", [])
-
-            # Then: no sales calculation is attempted.
-            self.assertEqual(status, 2)
-            self.assertIn("workflow artifact input must be a JSON object", stderr)
+        # When: it reaches the typed sales adapter.
+        # Then: no sales calculation is attempted.
+        self._assert_array_rejected("sales-pipeline-review")
 
     def test_refuse_decision_prototype_when_stdin_is_not_utf8_bytes(self) -> None:
         # Given: invalid UTF-8 bytes at the real process stdin boundary.

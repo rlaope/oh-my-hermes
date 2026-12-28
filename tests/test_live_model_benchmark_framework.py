@@ -101,7 +101,10 @@ def _load_upstream() -> ModuleType:
 class _UpstreamDelegationBase(unittest.TestCase):
     """Shared delegation engine; declares no test methods itself."""
 
-    def _delegate(self, class_name: str, method_name: str) -> None:
+    _upstream_class: str
+
+    def _delegate(self, method_name: str) -> None:
+        class_name = self._upstream_class
         module = _load_upstream()
         attribute = getattr(module, class_name)
         if not isinstance(attribute, type) or not issubclass(attribute, unittest.TestCase):
@@ -115,156 +118,99 @@ class _UpstreamDelegationBase(unittest.TestCase):
 
 
 class OmhBenchmarkFrameworkDelegationTests(_UpstreamDelegationBase):
+    _upstream_class = UPSTREAM_CLASS_BY_WRAPPER["OmhBenchmarkFrameworkDelegationTests"]
+
     def test_jsonl_keeps_unicode_separators_and_rejects_blank_records(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_jsonl_keeps_unicode_separators_and_rejects_blank_records",
-        )
+        self._delegate("test_jsonl_keeps_unicode_separators_and_rejects_blank_records")
 
     def test_unit_search_kinds_compares_only_explicit_search_templates(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_unit_search_kinds_compares_only_explicit_search_templates",
-        )
+        self._delegate("test_unit_search_kinds_compares_only_explicit_search_templates")
 
     def test_doctor_reports_omh_hermes_child_contract(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_doctor_reports_omh_hermes_child_contract",
-        )
+        self._delegate("test_doctor_reports_omh_hermes_child_contract")
 
     def test_fake_smoke_is_offline_and_passes(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_fake_smoke_is_offline_and_passes",
-        )
+        self._delegate("test_fake_smoke_is_offline_and_passes")
 
     def test_artifact_gate_rejects_prompt_secret_and_absolute_path(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_artifact_gate_rejects_prompt_secret_and_absolute_path",
-        )
+        self._delegate("test_artifact_gate_rejects_prompt_secret_and_absolute_path")
 
     def test_output_symlink_and_workspace_symlinks_are_rejected(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_output_symlink_and_workspace_symlinks_are_rejected",
-        )
+        self._delegate("test_output_symlink_and_workspace_symlinks_are_rejected")
 
     def test_live_harness_is_blocked_without_explicit_flag(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_live_harness_is_blocked_without_explicit_flag",
-        )
+        self._delegate("test_live_harness_is_blocked_without_explicit_flag")
 
     def test_live_harness_requires_explicit_call_budget(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_live_harness_requires_explicit_call_budget",
-        )
+        self._delegate("test_live_harness_requires_explicit_call_budget")
 
     def test_offline_receipt_counts_zero_paid_calls(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_offline_receipt_counts_zero_paid_calls",
-        )
+        self._delegate("test_offline_receipt_counts_zero_paid_calls")
 
     def test_help_names_omh_and_no_other_runtime(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_help_names_omh_and_no_other_runtime",
-        )
+        self._delegate("test_help_names_omh_and_no_other_runtime")
 
     def test_run_record_schema_matches_observation_summary(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_run_record_schema_matches_observation_summary",
-        )
+        self._delegate("test_run_record_schema_matches_observation_summary")
 
     def test_analysis_compares_equal_task_digests(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_analysis_compares_equal_task_digests",
-        )
+        self._delegate("test_analysis_compares_equal_task_digests")
 
     def test_analysis_pairs_the_family_arm_against_the_override(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_analysis_pairs_the_family_arm_against_the_override",
-        )
+        self._delegate("test_analysis_pairs_the_family_arm_against_the_override")
 
     def test_bench_cli_schedules_the_family_condition_offline(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_bench_cli_schedules_the_family_condition_offline",
-        )
+        self._delegate("test_bench_cli_schedules_the_family_condition_offline")
 
     def test_every_condition_enumeration_matches_the_declared_arms(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_every_condition_enumeration_matches_the_declared_arms",
-        )
+        self._delegate("test_every_condition_enumeration_matches_the_declared_arms")
 
     def test_bench_cli_runs_the_unit_arms_offline_and_records_their_prompts(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_bench_cli_runs_the_unit_arms_offline_and_records_their_prompts",
-        )
+        self._delegate("test_bench_cli_runs_the_unit_arms_offline_and_records_their_prompts")
 
     def test_analysis_rejects_unscheduled_model_claim_matrix(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_analysis_rejects_unscheduled_model_claim_matrix",
-        )
+        self._delegate("test_analysis_rejects_unscheduled_model_claim_matrix")
 
     def test_analysis_rejects_optimized_development_split(self) -> None:
-        self._delegate(
-            "OmhBenchmarkFrameworkTests",
-            "test_analysis_rejects_optimized_development_split",
-        )
+        self._delegate("test_analysis_rejects_optimized_development_split")
 
 
 class OmhTargetedManifestAnalysisDelegationTests(_UpstreamDelegationBase):
+    _upstream_class = UPSTREAM_CLASS_BY_WRAPPER["OmhTargetedManifestAnalysisDelegationTests"]
+
     def test_targeted_manifest_cli_analyze_end_to_end(self) -> None:
-        self._delegate(
-            "OmhTargetedManifestAnalysisTests",
-            "test_targeted_manifest_cli_analyze_end_to_end",
-        )
+        self._delegate("test_targeted_manifest_cli_analyze_end_to_end")
 
     def test_targeted_manifest_cli_rejects_mismatched_manifest(self) -> None:
-        self._delegate(
-            "OmhTargetedManifestAnalysisTests",
-            "test_targeted_manifest_cli_rejects_mismatched_manifest",
-        )
+        self._delegate("test_targeted_manifest_cli_rejects_mismatched_manifest")
 
     def test_cli_analyze_defaults_to_canonical_manifest(self) -> None:
-        self._delegate(
-            "OmhTargetedManifestAnalysisTests",
-            "test_cli_analyze_defaults_to_canonical_manifest",
-        )
+        self._delegate("test_cli_analyze_defaults_to_canonical_manifest")
 
 
 class SearchDiagnosticsDelegationTests(_UpstreamDelegationBase):
+    _upstream_class = UPSTREAM_CLASS_BY_WRAPPER["SearchDiagnosticsDelegationTests"]
+
     def test_kind_only_mismatch_still_fails_exact_scoring(self) -> None:
-        self._delegate("SearchDiagnosticsTests", "test_kind_only_mismatch_still_fails_exact_scoring")
+        self._delegate("test_kind_only_mismatch_still_fails_exact_scoring")
 
     def test_distinct_coordinates_and_kind_sets(self) -> None:
-        self._delegate("SearchDiagnosticsTests", "test_distinct_coordinates_and_kind_sets")
+        self._delegate("test_distinct_coordinates_and_kind_sets")
 
     def test_malformed_entries_do_not_change_existing_set_scoring(self) -> None:
-        self._delegate("SearchDiagnosticsTests", "test_malformed_entries_do_not_change_existing_set_scoring")
+        self._delegate("test_malformed_entries_do_not_change_existing_set_scoring")
 
     def test_malformed_kind_preserves_path_and_line_only(self) -> None:
-        self._delegate("SearchDiagnosticsTests", "test_malformed_kind_preserves_path_and_line_only")
+        self._delegate("test_malformed_kind_preserves_path_and_line_only")
 
     def test_wrong_container_is_distinct_from_empty_search_results(self) -> None:
-        self._delegate("SearchDiagnosticsTests", "test_wrong_container_is_distinct_from_empty_search_results")
+        self._delegate("test_wrong_container_is_distinct_from_empty_search_results")
 
     def test_analysis_counts_only_observed_search_diagnostics(self) -> None:
-        self._delegate("SearchDiagnosticsTests", "test_analysis_counts_only_observed_search_diagnostics")
+        self._delegate("test_analysis_counts_only_observed_search_diagnostics")
 
     def test_lsp_grades_keep_their_existing_contract(self) -> None:
-        self._delegate("SearchDiagnosticsTests", "test_lsp_grades_keep_their_existing_contract")
+        self._delegate("test_lsp_grades_keep_their_existing_contract")
 
 
 class UpstreamDelegationParityTests(unittest.TestCase):

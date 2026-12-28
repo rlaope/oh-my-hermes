@@ -919,39 +919,28 @@ class WrapperSessionTests(unittest.TestCase):
             unknown = {**on_disk, "route": {**on_disk["route"], "direction_iteration": {}}}
             self.assertIn("unsupported keys", validate_wrapper_session_record(unknown)[0])
 
-    def test_write_wrapper_session_preserves_legacy_prompt_handoff_without_local_capability_strategy(self) -> None:
+    def _assert_legacy_handoff(self, executor: str, handoff: str, field: str) -> None:
         with temporary_memory_paths() as paths:
             message = "risky refactor"
             started = create_or_resume_wrapper_session(paths, message, source="discord")
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "claude-code")
+            select_wrapper_session_executor(paths, session_id, executor)
             prepared = prepare_wrapper_session_handoff(paths, session_id, message)
             legacy_session = deepcopy(prepared["session"])
-            del legacy_session["prompt_handoff"]["executor_local_capability_strategy"]
+            del legacy_session[handoff][field]
 
             rewritten = write_wrapper_session(paths, legacy_session)
 
-            self.assertNotIn("executor_local_capability_strategy", rewritten["prompt_handoff"])
+            self.assertNotIn(field, rewritten[handoff])
             self.assertEqual(validate_wrapper_session_record(rewritten), [])
             self.assertTrue(validate_runtime(paths)["ok"])
+
+    def test_write_wrapper_session_preserves_legacy_prompt_handoff_without_local_capability_strategy(self) -> None:
+        self._assert_legacy_handoff("claude-code", "prompt_handoff", "executor_local_capability_strategy")
 
     def test_write_wrapper_session_preserves_legacy_prompt_handoff_without_local_capability_report_contract(self) -> None:
-        with temporary_memory_paths() as paths:
-            message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "claude-code")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
-            legacy_session = deepcopy(prepared["session"])
-            del legacy_session["prompt_handoff"]["local_capability_report_contract"]
-
-            rewritten = write_wrapper_session(paths, legacy_session)
-
-            self.assertNotIn("local_capability_report_contract", rewritten["prompt_handoff"])
-            self.assertEqual(validate_wrapper_session_record(rewritten), [])
-            self.assertTrue(validate_runtime(paths)["ok"])
+        self._assert_legacy_handoff("claude-code", "prompt_handoff", "local_capability_report_contract")
 
     def test_hermes_selection_prepares_runtime_handoff_without_executor_run(self) -> None:
         with temporary_memory_paths() as paths:
@@ -1005,38 +994,10 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(validate_runtime(paths)["runs"], [])
 
     def test_write_wrapper_session_preserves_legacy_runtime_handoff_without_local_capability_strategy(self) -> None:
-        with temporary_memory_paths() as paths:
-            message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "hermes")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
-            legacy_session = deepcopy(prepared["session"])
-            del legacy_session["runtime_handoff"]["executor_local_capability_strategy"]
-
-            rewritten = write_wrapper_session(paths, legacy_session)
-
-            self.assertNotIn("executor_local_capability_strategy", rewritten["runtime_handoff"])
-            self.assertEqual(validate_wrapper_session_record(rewritten), [])
-            self.assertTrue(validate_runtime(paths)["ok"])
+        self._assert_legacy_handoff("hermes", "runtime_handoff", "executor_local_capability_strategy")
 
     def test_write_wrapper_session_preserves_legacy_runtime_handoff_without_local_capability_report_contract(self) -> None:
-        with temporary_memory_paths() as paths:
-            message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "hermes")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
-            legacy_session = deepcopy(prepared["session"])
-            del legacy_session["runtime_handoff"]["local_capability_report_contract"]
-
-            rewritten = write_wrapper_session(paths, legacy_session)
-
-            self.assertNotIn("local_capability_report_contract", rewritten["runtime_handoff"])
-            self.assertEqual(validate_wrapper_session_record(rewritten), [])
-            self.assertTrue(validate_runtime(paths)["ok"])
+        self._assert_legacy_handoff("hermes", "runtime_handoff", "local_capability_report_contract")
 
     def test_hermes_coding_team_path_status_uses_runtime_observations(self) -> None:
         with temporary_memory_paths() as paths:
