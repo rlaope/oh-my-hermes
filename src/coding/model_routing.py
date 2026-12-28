@@ -354,6 +354,8 @@ _ULW_CATEGORY_RE: Final[re.Pattern[str]] = re.compile(
 def canonical_model_category(value: object) -> str:
     """Normalize one explicit ULW model category or return an empty sentinel."""
     normalized = str(value or "").strip().casefold().replace("_", "-")
+    if not normalized:
+        return ""
     if normalized.startswith("/ulw-"):
         normalized = normalized[5:]
     elif normalized.startswith("ulw-"):
@@ -544,7 +546,7 @@ def merged_category_chain(
         if not isinstance(entries, (list, tuple)):
             continue
         for entry in entries:
-            if not isinstance(entry, Mapping):
+            if type(entry) is not dict and not isinstance(entry, Mapping):
                 continue
             model_id = str(entry.get("model_id", ""))
             if not model_id or model_id in seen:
@@ -751,15 +753,17 @@ def model_family(model_id: str) -> str:
     # (`anthropic.claude-opus-5-5`), optionally behind a regional
     # inference-profile prefix (`us.anthropic.claude-sonnet-5-5`). The vendor
     # segment names where the model comes from, like a provider path above.
-    head, vendor, tail = normalized.partition("anthropic.")
-    if vendor and tail and (not head or (head.endswith(".") and head[:-1].isalpha())):
-        normalized = tail
+    if "anthropic." in normalized:
+        head, _, tail = normalized.partition("anthropic.")
+        if tail and (not head or (head.endswith(".") and head[:-1].isalpha())):
+            normalized = tail
     # Amazon's own models take the same shape on Bedrock (`amazon.ergo-1.0`,
     # `us.amazon.ergo-1.0`, `global.amazon.ergo-1.0`; the Ergo-1.0 model
     # card, read 2026-12-02), so the vendor segment strips the same way.
-    head, vendor, tail = normalized.partition("amazon.")
-    if vendor and tail and (not head or (head.endswith(".") and head[:-1].isalpha())):
-        normalized = tail
+    if "amazon." in normalized:
+        head, _, tail = normalized.partition("amazon.")
+        if tail and (not head or (head.endswith(".") and head[:-1].isalpha())):
+            normalized = tail
     if normalized in _CLAUDE_TIER_ALIASES:
         return "claude"
     if normalized in _BARE_MODEL_ALIASES:
@@ -792,6 +796,11 @@ def model_class(model_id: str) -> str:
         if model_family(model_id) in NON_GENERATIVE_MODEL_FAMILIES
         else GENERATIVE_MODEL_CLASS
     )
+
+
+def _record_attempt(attempted: list[dict[str, str]], stage: str, outcome: str, reason: str) -> None:
+    """Append one independent row to the ordered model-route explanation."""
+    attempted.append({"stage": stage, "outcome": outcome, "reason": reason})
 
 
 def resolve_model_route(
@@ -1064,7 +1073,7 @@ def resolve_model_route(
         if operator_categories is not None
         else BUILTIN_CATEGORY_MODELS.get(profile, {})
     )
-    candidates = [dict(option) for option in options]
+    candidates = [option.copy() if type(option) is dict else dict(option) for option in options]
     attempted: list[dict[str, str]] = []
     if identity_chain:
         # The resolved identity IS the routing basis: the chain is not merged
@@ -1073,12 +1082,9 @@ def resolve_model_route(
         catalog_kind = "user_identity_config"
         catalog_fingerprint = identity_fingerprint
         role_chain = identity_chain
-        attempted.append(
-            {
-                "stage": "requested_identity",
-                "outcome": "applied",
-                "reason": f"identity `{identity_id}` supplies its ordered model chain",
-            }
+        _record_attempt(
+            attempted, "requested_identity", "applied",
+            f"identity `{identity_id}` supplies its ordered model chain",
         )
     elif catalog_kind == "local_inventory":
         role_chain = tuple(local_chains.get(normalized_role, ())) if normalized_role else ()
@@ -1092,26 +1098,16 @@ def resolve_model_route(
         chain_table = ROLE_MODEL_CHAINS if chains is None else chains
         role_chain = tuple(chain_table.get(profile, {}).get(normalized_role, ())) if normalized_role else ()
     if operator_categories is not None:
-        attempted.append(
-            {
-                "stage": "category_config",
-                "outcome": "applied",
-                "reason": (
-                    "operator category-maestro config overrides categories "
-                    f"({', '.join(sorted(str(name) for name in operator_categories))}) for `{profile}`"
-                ),
-            }
+        _record_attempt(
+            attempted, "category_config", "applied",
+            "operator category-maestro config overrides categories "
+            f"({', '.join(sorted(str(name) for name in operator_categories))}) for `{profile}`",
         )
     if identity_id and not identity_chain:
-        attempted.append(
-            {
-                "stage": "requested_identity",
-                "outcome": "unknown",
-                "reason": (
-                    f"identity `{identity_id}` is not in the validated identity config; "
-                    "the existing chain sources apply"
-                ),
-            }
+        _record_attempt(
+            attempted, "requested_identity", "unknown",
+            f"identity `{identity_id}` is not in the validated identity config; "
+            "the existing chain sources apply",
         )
     if category and not identity_chain:
         if catalog_kind == "local_inventory":
@@ -1120,12 +1116,9 @@ def resolve_model_route(
         else:
             category_chain = effective_categories.get(category, ())
         role_chain = tuple(entry for entry in category_chain if isinstance(entry, Mapping))
-        attempted.append(
-            {
-                "stage": "category_chain",
-                "outcome": "applied" if role_chain else "unavailable",
-                "reason": f"explicit category `{category}` selects its chain independently of role `{normalized_role or 'none'}`",
-            }
+        _record_attempt(
+            attempted, "category_chain", "applied" if role_chain else "unavailable",
+            f"explicit category `{category}` selects its chain independently of role `{normalized_role or 'none'}`",
         )
     operator_table = effective_categories if operator_categories is not None else None
     if depth and not category and not identity_chain:
@@ -1163,22 +1156,16 @@ def resolve_model_route(
     selected = model
     chain_effort = ""
     if not model:
-        attempted.append({"stage": "requested_model", "outcome": "skipped", "reason": "no model requested"})
+        _record_attempt(attempted, "requested_model", "skipped", "no model requested")
 
     if model:
-        attempted.append(
-            {"stage": "requested_model", "outcome": "selected", "reason": f"request names `{model}`"}
-        )
+        _record_attempt(attempted, "requested_model", "selected", f"request names `{model}`")
         status = "routed"
         provenance = "request_named_model"
         reason = f"The request names `{model}` directly, so the catalog is advisory only."
     elif not options and not identity_chain:
-        attempted.append(
-            {"stage": "role_chain", "outcome": "skipped", "reason": "profile has no model catalog"}
-        )
-        attempted.append(
-            {"stage": "executor_default", "outcome": "selected", "reason": "no catalog; executor CLI default applies"}
-        )
+        _record_attempt(attempted, "role_chain", "skipped", "profile has no model catalog")
+        _record_attempt(attempted, "executor_default", "selected", "no catalog; executor CLI default applies")
         status = "no_model_catalog"
         provenance = "no_catalog"
         reason = f"No built-in model catalog exists for `{profile or 'unknown'}`; the executor CLI default applies."
@@ -1208,13 +1195,11 @@ def resolve_model_route(
             provenance = "role_chain_head"
             selection = f"chain head `{selected}` for role `{normalized_role}`"
             reason = f"Role `{normalized_role}` routes to its ordered chain head for `{profile}`."
-        attempted.append({"stage": stage, "outcome": "selected", "reason": selection})
+        _record_attempt(attempted, stage, "selected", selection)
         chain_effort = str(head.get("reasoning_effort", "") or "")
     elif normalized_role or category or identity_chain:
         # Kept as a structural net for an injected or incomplete catalog.
-        attempted.append(
-            {"stage": "role_chain", "outcome": "unavailable", "reason": f"no chain declared for role `{normalized_role}`"}
-        )
+        _record_attempt(attempted, "role_chain", "unavailable", f"no chain declared for role `{normalized_role}`")
         status = "choice_required"
         provenance = "role_unchained"
         reason = (
@@ -1222,9 +1207,10 @@ def resolve_model_route(
             f"pick one of the {len(candidates)} catalog options or name a model."
         )
     else:
-        attempted.append({"stage": "role_chain", "outcome": "skipped", "reason": "no role declared"})
-        attempted.append(
-            {"stage": "executor_default", "outcome": "selected", "reason": "no model or role; executor CLI default applies"}
+        _record_attempt(attempted, "role_chain", "skipped", "no role declared")
+        _record_attempt(
+            attempted, "executor_default", "selected",
+            "no model or role; executor CLI default applies",
         )
         status = "model_unrouted"
         provenance = "executor_default"
@@ -1336,7 +1322,6 @@ def _resolve_hermes_recommendation_route(
     attempted: list[dict[str, str]] = []
     active = tuple(active_models)
     category = requested_category or _recommendation_category(role, requested_depth, requested_scale)
-    selector = {"category": category}
 
     if requested_model:
         explicit = resolve_model_recommendation(
@@ -1344,18 +1329,13 @@ def _resolve_hermes_recommendation_route(
             active_models=active,
             explicit_model=requested_model,
             gemini_route=gemini_route,
-            **selector,
+            category=category,
         )
         if explicit["status"] != "resolved":
-            attempted.append(
-                {
-                    "stage": "requested_model",
-                    "outcome": "unavailable",
-                    "reason": (
-                        f"explicit model `{requested_model}` is not confirmed active for Hermes; "
-                        "recommendation fallthrough is frozen"
-                    ),
-                }
+            _record_attempt(
+                attempted, "requested_model", "unavailable",
+                f"explicit model `{requested_model}` is not confirmed active for Hermes; "
+                "recommendation fallthrough is frozen",
             )
             payload = _route_payload(
                 "hermes",
@@ -1381,12 +1361,9 @@ def _resolve_hermes_recommendation_route(
             return payload
         selected = _recommendation_binding(explicit)
         selected_effort, effort_change = _hermes_requested_effort(raw_effort, selected)
-        attempted.append(
-            {
-                "stage": "requested_model",
-                "outcome": "selected",
-                "reason": f"request names confirmed-active Hermes model `{selected}`",
-            }
+        _record_attempt(
+            attempted, "requested_model", "selected",
+            f"request names confirmed-active Hermes model `{selected}`",
         )
         payload = _route_payload(
             "hermes",
@@ -1408,13 +1385,13 @@ def _resolve_hermes_recommendation_route(
         payload["recommendation"] = explicit
         return payload
 
-    attempted.append({"stage": "requested_model", "outcome": "skipped", "reason": "no model requested"})
+    _record_attempt(attempted, "requested_model", "skipped", "no model requested")
     recommendation = resolve_model_recommendation(
         owner="hermes",
         active_models=active,
         overrides=recommendation_overrides,
         gemini_route=gemini_route,
-        **selector,
+        category=category,
     )
     # A derived `ultrabrain` (brain, research depth deep, scale large) with no
     # confirmed-active generative candidate steps down to `deep`, the next
@@ -1430,15 +1407,10 @@ def _resolve_hermes_recommendation_route(
             gemini_route=gemini_route,
         )
         if _has_generative_candidate(deeper, active):
-            attempted.append(
-                {
-                    "stage": "recommendation_category",
-                    "outcome": "no_active_candidate",
-                    "reason": (
-                        "no confirmed-active generative candidate in recommendation category `ultrabrain`; "
-                        "`deep` selected before the shared last resort"
-                    ),
-                }
+            _record_attempt(
+                attempted, "recommendation_category", "no_active_candidate",
+                "no confirmed-active generative candidate in recommendation category `ultrabrain`; "
+                "`deep` selected before the shared last resort",
             )
             recommendation, category = deeper, "deep"
     chain = (
@@ -1469,28 +1441,18 @@ def _resolve_hermes_recommendation_route(
         # confirmed active and was dropped for what it is, and saying "none
         # was confirmed active" would send a reader looking at their active
         # set for a fault that is in their recommendation document.
-        attempted.append(
-            {
-                "stage": "recommendation_chain",
-                "outcome": "owner_default",
-                "reason": (
-                    "every confirmed-active editorial candidate is a "
-                    f"{NON_GENERATIVE_MODEL_CLASS} model"
-                    if had_candidates
-                    else "no editorial candidate is confirmed active for Hermes"
-                ),
-            }
+        _record_attempt(
+            attempted, "recommendation_chain", "owner_default",
+            "every confirmed-active editorial candidate is a "
+            f"{NON_GENERATIVE_MODEL_CLASS} model"
+            if had_candidates
+            else "no editorial candidate is confirmed active for Hermes",
         )
-        attempted.append(
-            {
-                "stage": "executor_default",
-                "outcome": "selected",
-                "reason": (
-                    "no generative recommendation remains; Hermes default model applies"
-                    if had_candidates
-                    else "no confirmed recommendation; Hermes default model applies"
-                ),
-            }
+        _record_attempt(
+            attempted, "executor_default", "selected",
+            "no generative recommendation remains; Hermes default model applies"
+            if had_candidates
+            else "no confirmed recommendation; Hermes default model applies",
         )
         payload = _route_payload(
             "hermes",
@@ -1524,17 +1486,12 @@ def _resolve_hermes_recommendation_route(
     selected_effort, effort_change = _hermes_requested_effort(raw_effort, selected)
     selected_effort = selected_effort or str(chain[0].get("reasoning_effort", ""))
     last_resort = str(recommendation.get("source", "")) == "last_resort_chain"
-    attempted.append(
-        {
-            "stage": "recommendation_chain",
-            "outcome": "last_resort" if last_resort else "selected",
-            "reason": (
-                "no confirmed-active candidate in the selected recommendation chains; "
-                f"shared last-resort head `{selected}` selected"
-                if last_resort
-                else f"confirmed-active recommendation chain head `{selected}` selected"
-            ),
-        }
+    _record_attempt(
+        attempted, "recommendation_chain", "last_resort" if last_resort else "selected",
+        "no confirmed-active candidate in the selected recommendation chains; "
+        f"shared last-resort head `{selected}` selected"
+        if last_resort
+        else f"confirmed-active recommendation chain head `{selected}` selected",
     )
     payload = _route_payload(
         "hermes",
@@ -1721,44 +1678,30 @@ def _stable_domain_recommendation_chain(
         gemini_route=gemini_route,
     )
     if not promoted:
-        attempted.append(
-            {
-                "stage": "domain_affinity",
-                "outcome": "no_affine_candidate",
-                "reason": f"domain `{domain}` has no confirmed-active editorial candidate; role chain kept",
-            }
+        _record_attempt(
+            attempted, "domain_affinity", "no_affine_candidate",
+            f"domain `{domain}` has no confirmed-active editorial candidate; role chain kept",
         )
         return base_chain, base_resolution
 
     if str(domain_resolution.get("source", "")) == "last_resort_chain" and base_chain:
         base_is_last_resort = str(base_resolution.get("source", "")) == "last_resort_chain"
-        attempted.append(
-            {
-                "stage": "domain_affinity",
-                "outcome": (
-                    "shared_last_resort_already_selected"
-                    if base_is_last_resort
-                    else "last_resort_deferred"
-                ),
-                "reason": (
-                    f"domain `{domain}` exhausted its affine chain; the shared last resort "
-                    "cannot outrank an already resolved category or role chain"
-                ),
-            }
+        _record_attempt(
+            attempted, "domain_affinity",
+            "shared_last_resort_already_selected"
+            if base_is_last_resort
+            else "last_resort_deferred",
+            f"domain `{domain}` exhausted its affine chain; the shared last resort "
+            "cannot outrank an already resolved category or role chain",
         )
         return base_chain, base_resolution
 
     seen = {str(entry["model_id"]) for entry in promoted}
     reordered = promoted + [entry for entry in base_chain if str(entry["model_id"]) not in seen]
-    attempted.append(
-        {
-            "stage": "domain_affinity",
-            "outcome": "reordered" if reordered != base_chain else "already_ordered",
-            "reason": (
-                f"domain `{domain}` promoted its confirmed-active editorial chain in stable order; "
-                "no entry removed"
-            ),
-        }
+    _record_attempt(
+        attempted, "domain_affinity", "reordered" if reordered != base_chain else "already_ordered",
+        f"domain `{domain}` promoted its confirmed-active editorial chain in stable order; "
+        "no entry removed",
     )
     return reordered, domain_resolution
 
@@ -1813,41 +1756,29 @@ def _dial_selected_chain(
     attempted: list[dict[str, str]],
 ) -> tuple[Mapping[str, str], ...]:
     if value not in allowed:
-        attempted.append(
-            {
-                "stage": stage,
-                "outcome": unknown_outcome,
-                "reason": f"{dial_name} `{value}` is not in ({', '.join(allowed)}); {kept_chain_label} kept",
-            }
+        _record_attempt(
+            attempted, stage, unknown_outcome,
+            f"{dial_name} `{value}` is not in ({', '.join(allowed)}); {kept_chain_label} kept",
         )
         return role_chain
     if value == "standard":
-        attempted.append({"stage": stage, "outcome": "standard", "reason": "standard is the role chain"})
+        _record_attempt(attempted, stage, "standard", "standard is the role chain")
         return role_chain
     if local_chains is not None:
         local_chain = local_chains.get(local_key)
         if isinstance(local_chain, (list, tuple)) and local_chain:
-            attempted.append(
-                {
-                    "stage": stage,
-                    "outcome": "applied",
-                    "reason": f"declared `{value}` {dial_phrase} uses its locally-derived chain",
-                }
+            _record_attempt(
+                attempted, stage, "applied",
+                f"declared `{value}` {dial_phrase} uses its locally-derived chain",
             )
             return tuple(entry for entry in local_chain if isinstance(entry, Mapping))
-        attempted.append({"stage": stage, "outcome": missing_outcome, "reason": local_missing_reason})
+        _record_attempt(attempted, stage, missing_outcome, local_missing_reason)
         return role_chain
     chain = operator_chain if operator_chain is not None else declared_chain
     if chain:
-        attempted.append(
-            {
-                "stage": stage,
-                "outcome": "applied",
-                "reason": f"declared `{value}` {dial_phrase} uses its declared chain",
-            }
-        )
+        _record_attempt(attempted, stage, "applied", f"declared `{value}` {dial_phrase} uses its declared chain")
         return tuple(chain)
-    attempted.append({"stage": stage, "outcome": missing_outcome, "reason": declared_missing_reason})
+    _record_attempt(attempted, stage, missing_outcome, declared_missing_reason)
     return role_chain
 
 
@@ -1863,15 +1794,10 @@ def _scale_selected_chain(
     operator_table: Mapping[str, object] | None = None,
 ) -> tuple[Mapping[str, str], ...]:
     if normalized_role == "research":
-        attempted.append(
-            {
-                "stage": "task_scale",
-                "outcome": "skipped",
-                "reason": (
-                    f"scale `{scale}` recorded; the research role uses the depth dial"
-                    + (f" (`{depth}` declared)" if depth else "")
-                ),
-            }
+        _record_attempt(
+            attempted, "task_scale", "skipped",
+            f"scale `{scale}` recorded; the research role uses the depth dial"
+            + (f" (`{depth}` declared)" if depth else ""),
         )
         return role_chain
     return _dial_selected_chain(
@@ -1909,12 +1835,9 @@ def _depth_selected_chain(
     operator_table: Mapping[str, object] | None = None,
 ) -> tuple[Mapping[str, str], ...]:
     if normalized_role != "research":
-        attempted.append(
-            {
-                "stage": "research_depth",
-                "outcome": "skipped",
-                "reason": f"depth `{depth}` recorded; the depth dial applies to the research role only",
-            }
+        _record_attempt(
+            attempted, "research_depth", "skipped",
+            f"depth `{depth}` recorded; the depth dial applies to the research role only",
         )
         return role_chain
     return _dial_selected_chain(
@@ -1954,12 +1877,9 @@ def _domain_ordered_chain(
     catalog the domain is explicitly skipped — built-in chains stay curated.
     """
     if local_catalog is None:
-        attempted.append(
-            {
-                "stage": "domain_affinity",
-                "outcome": "skipped",
-                "reason": f"domain `{domain}` recorded; affinity reordering applies to locally-derived chains only",
-            }
+        _record_attempt(
+            attempted, "domain_affinity", "skipped",
+            f"domain `{domain}` recorded; affinity reordering applies to locally-derived chains only",
         )
         return role_chain
     affinities = local_catalog.get("domain_affinities", {})
@@ -1969,46 +1889,32 @@ def _domain_ordered_chain(
         else ()
     )
     if not affine:
-        attempted.append(
-            {
-                "stage": "domain_affinity",
-                "outcome": "unknown_domain",
-                "reason": f"domain `{domain}` is not in the catalog's affinity vocabulary; chain order unchanged",
-            }
+        _record_attempt(
+            attempted, "domain_affinity", "unknown_domain",
+            f"domain `{domain}` is not in the catalog's affinity vocabulary; chain order unchanged",
         )
         return role_chain
     if not role_chain:
-        attempted.append(
-            {"stage": "domain_affinity", "outcome": "skipped", "reason": "no chain to reorder"}
-        )
+        _record_attempt(attempted, "domain_affinity", "skipped", "no chain to reorder")
         return role_chain
     front = tuple(entry for entry in role_chain if model_family(str(entry.get("model_id", ""))) in affine)
     rest = tuple(entry for entry in role_chain if model_family(str(entry.get("model_id", ""))) not in affine)
     if not front:
-        attempted.append(
-            {
-                "stage": "domain_affinity",
-                "outcome": "no_affine_candidate",
-                "reason": f"no chain entry belongs to an affine family ({', '.join(affine)}) for domain `{domain}`",
-            }
+        _record_attempt(
+            attempted, "domain_affinity", "no_affine_candidate",
+            f"no chain entry belongs to an affine family ({', '.join(affine)}) for domain `{domain}`",
         )
         return role_chain
     reordered = front + rest
     if reordered == role_chain:
-        attempted.append(
-            {
-                "stage": "domain_affinity",
-                "outcome": "already_ordered",
-                "reason": f"affine families ({', '.join(affine)}) already lead the chain for domain `{domain}`",
-            }
+        _record_attempt(
+            attempted, "domain_affinity", "already_ordered",
+            f"affine families ({', '.join(affine)}) already lead the chain for domain `{domain}`",
         )
         return role_chain
-    attempted.append(
-        {
-            "stage": "domain_affinity",
-            "outcome": "reordered",
-            "reason": f"affine families ({', '.join(affine)}) moved ahead for domain `{domain}`; no entry removed",
-        }
+    _record_attempt(
+        attempted, "domain_affinity", "reordered",
+        f"affine families ({', '.join(affine)}) moved ahead for domain `{domain}`; no entry removed",
     )
     return reordered
 
@@ -2209,15 +2115,10 @@ def _generative_chain(
     for entry in role_chain:
         alias = str(entry.get("model_id", ""))
         if model_class(alias) == NON_GENERATIVE_MODEL_CLASS:
-            attempted.append(
-                {
-                    "stage": "chain_entry",
-                    "outcome": "skipped",
-                    "reason": (
-                        f"chain entry `{alias}` is a {NON_GENERATIVE_MODEL_CLASS} model "
-                        "and cannot own a coding handoff"
-                    ),
-                }
+            _record_attempt(
+                attempted, "chain_entry", "skipped",
+                f"chain entry `{alias}` is a {NON_GENERATIVE_MODEL_CLASS} model "
+                "and cannot own a coding handoff",
             )
             continue
         kept.append(entry)
