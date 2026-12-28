@@ -158,6 +158,7 @@ from ..quality.safety_preflight import (
 )
 from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
+    _append_record_shape_errors,
     append_sidecar_line,
     append_store_line,
     bounded_error_line,
@@ -952,23 +953,12 @@ def validate_blocked_work_record(record: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     if not isinstance(record, dict):
         return ["blocked_work_record must be an object"]
-    forbidden = sorted(key for key in record if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"blocked_work_record must not carry raw or hidden keys: {forbidden}")
-    extra_keys = sorted(set(record) - set(BLOCKED_WORK_RECORD_KEYS) - set(forbidden))
-    if extra_keys:
-        errors.append(f"blocked_work_record has unsupported keys: {extra_keys}")
-    missing = sorted(set(BLOCKED_WORK_RECORD_KEYS) - set(record))
-    if missing:
-        errors.append(f"blocked_work_record is missing keys: {missing}")
-    if record.get("schema_version") != BLOCKED_WORK_RECORD_SCHEMA_VERSION:
-        errors.append(f"blocked_work_record schema_version must be {BLOCKED_WORK_RECORD_SCHEMA_VERSION}")
-    for key in _RECORD_STRING_FIELDS:
-        if not isinstance(record.get(key), str):
-            errors.append(f"blocked_work_record {key} must be a string")
-    for key, vocabulary in _RECORD_VOCABULARIES:
-        if record.get(key) not in vocabulary:
-            errors.append(f"blocked_work_record {key} is unsupported: {record.get(key)!r}")
+    _append_record_shape_errors(
+        errors, record, BLOCKED_WORK_RECORD_KEYS, BLOCKED_WORK_RECORD_SCHEMA_VERSION,
+        label="blocked_work_record", raw_keys=RAW_OR_HIDDEN_KEYS,
+        string_fields=_RECORD_STRING_FIELDS,
+        vocabularies=_RECORD_VOCABULARIES,
+    )
     for key, vocabulary in _OPTIONAL_RECORD_VOCABULARIES:
         value = record.get(key)
         if value and value not in vocabulary:

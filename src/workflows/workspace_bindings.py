@@ -115,6 +115,7 @@ from typing import Any, Final
 
 from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
+    _append_record_shape_errors,
     append_sidecar_line,
     append_store_line,
     bounded_error_line,
@@ -566,23 +567,13 @@ def validate_workspace_binding(record: dict[str, Any]) -> list[str]:
             "workspace_binding must not carry execution-claim keys: "
             f"{claims_execution}; a reservation is not a dispatch and not an outcome"
         )
-    forbidden = sorted(key for key in record if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"workspace_binding must not carry raw or hidden keys: {forbidden}")
-    extra_keys = sorted(set(record) - set(WORKSPACE_BINDING_KEYS) - set(claims_execution) - set(forbidden))
-    if extra_keys:
-        errors.append(f"workspace_binding has unsupported keys: {extra_keys}")
-    missing = sorted(set(WORKSPACE_BINDING_KEYS) - set(record))
-    if missing:
-        errors.append(f"workspace_binding is missing keys: {missing}")
-    if record.get("schema_version") != WORKSPACE_BINDING_SCHEMA_VERSION:
-        errors.append(f"workspace_binding schema_version must be {WORKSPACE_BINDING_SCHEMA_VERSION}")
-    for key in _BINDING_STRING_FIELDS:
-        if not isinstance(record.get(key), str):
-            errors.append(f"workspace_binding {key} must be a string")
-    for key, vocabulary in _BINDING_VOCABULARIES:
-        if record.get(key) not in vocabulary:
-            errors.append(f"workspace_binding {key} is unsupported: {record.get(key)!r}")
+    _append_record_shape_errors(
+        errors, record, WORKSPACE_BINDING_KEYS, WORKSPACE_BINDING_SCHEMA_VERSION,
+        label="workspace_binding", raw_keys=RAW_OR_HIDDEN_KEYS,
+        reported_claims=claims_execution,
+        string_fields=_BINDING_STRING_FIELDS,
+        vocabularies=_BINDING_VOCABULARIES,
+    )
     for key, vocabulary in _OPTIONAL_BINDING_VOCABULARIES:
         value = record.get(key)
         if value and value not in vocabulary:

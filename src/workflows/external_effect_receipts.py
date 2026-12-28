@@ -55,6 +55,7 @@ from typing import Any
 
 from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
+    _append_record_shape_errors,
     append_sidecar_line,
     append_store_line,
     closed_vocabulary_value,
@@ -299,20 +300,11 @@ def validate_external_effect_receipt(record: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     if not isinstance(record, dict):
         return ["external_effect_receipt must be an object"]
-    forbidden = sorted(key for key in record if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"external_effect_receipt must not carry raw or hidden keys: {forbidden}")
-    extra_keys = sorted(set(record) - set(EXTERNAL_EFFECT_RECEIPT_KEYS) - set(forbidden))
-    if extra_keys:
-        errors.append(f"external_effect_receipt has unsupported keys: {extra_keys}")
-    missing = sorted(set(EXTERNAL_EFFECT_RECEIPT_KEYS) - set(record))
-    if missing:
-        errors.append(f"external_effect_receipt is missing keys: {missing}")
-    if record.get("schema_version") != EXTERNAL_EFFECT_RECEIPT_SCHEMA_VERSION:
-        errors.append(f"external_effect_receipt schema_version must be {EXTERNAL_EFFECT_RECEIPT_SCHEMA_VERSION}")
-    for key in _RECEIPT_STRING_FIELDS:
-        if not isinstance(record.get(key), str):
-            errors.append(f"external_effect_receipt {key} must be a string")
+    _append_record_shape_errors(
+        errors, record, EXTERNAL_EFFECT_RECEIPT_KEYS, EXTERNAL_EFFECT_RECEIPT_SCHEMA_VERSION,
+        label="external_effect_receipt", raw_keys=RAW_OR_HIDDEN_KEYS,
+        string_fields=_RECEIPT_STRING_FIELDS,
+    )
     if record.get("observed_result") == "requested":
         errors.append("external_effect_receipt observed_result must not be requested; a request is not an observation")
     elif record.get("observed_result") not in RECEIPT_RESULTS:

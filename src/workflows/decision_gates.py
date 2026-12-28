@@ -155,6 +155,7 @@ from typing import Any, Final
 
 from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
+    _append_record_shape_errors,
     append_store_line,
     closed_vocabulary_value,
     filter_store_records,
@@ -745,23 +746,13 @@ def validate_decision_gate(record: dict[str, Any]) -> list[str]:
             f"{_LABEL} must not carry execution-claim keys: "
             f"{claims_execution}; an answered question is not an attempt and not an outcome"
         )
-    forbidden = sorted(key for key in record if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"{_LABEL} must not carry raw or hidden keys: {forbidden}")
-    extra_keys = sorted(set(record) - set(DECISION_GATE_KEYS) - set(claims_execution) - set(forbidden))
-    if extra_keys:
-        errors.append(f"{_LABEL} has unsupported keys: {extra_keys}")
-    missing = sorted(set(DECISION_GATE_KEYS) - set(record))
-    if missing:
-        errors.append(f"{_LABEL} is missing keys: {missing}")
-    if record.get("schema_version") != DECISION_GATE_SCHEMA_VERSION:
-        errors.append(f"{_LABEL} schema_version must be {DECISION_GATE_SCHEMA_VERSION}")
-    for key in _GATE_STRING_FIELDS:
-        if not isinstance(record.get(key), str):
-            errors.append(f"{_LABEL} {key} must be a string")
-    for key, vocabulary in _GATE_VOCABULARIES:
-        if record.get(key) not in vocabulary:
-            errors.append(f"{_LABEL} {key} is unsupported: {record.get(key)!r}")
+    _append_record_shape_errors(
+        errors, record, DECISION_GATE_KEYS, DECISION_GATE_SCHEMA_VERSION,
+        label=_LABEL, raw_keys=RAW_OR_HIDDEN_KEYS,
+        reported_claims=claims_execution,
+        string_fields=_GATE_STRING_FIELDS,
+        vocabularies=_GATE_VOCABULARIES,
+    )
     if record.get("privacy") != GATE_PRIVACY:
         errors.append(f"{_LABEL} privacy must be metadata_only")
     if record.get("claim_boundary") != CLAIM_BOUNDARY:
@@ -1279,26 +1270,20 @@ def _lifecycle_verdict(
     """
     head = latest_gate_in(records, str(exact.get("gate_id", "")))
     if str(head.get("record_id", "")) != str(exact.get("record_id", "")):
-        return _resume_payload(
-            released=False, reason_code=REFUSAL_SUPERSEDED, record=exact, digest=digest, now=now
-        )
-    if str(exact.get("state", "")) != GATE_STATE_ANSWERED:
-        return _resume_payload(
-            released=False, reason_code=REFUSAL_PENDING, record=exact, digest=digest, now=now
-        )
-    if not CHOICE_RELEASES.get(str(exact.get("answered_choice", "")), False):
-        return _resume_payload(
-            released=False, reason_code=REFUSAL_DECLINED, record=exact, digest=digest, now=now
-        )
-    if gate_is_expired(exact, now):
-        return _resume_payload(
-            released=False, reason_code=REFUSAL_EXPIRED, record=exact, digest=digest, now=now
-        )
-    if str(exact.get("resume_digest", "")) != digest:
-        return _resume_payload(
-            released=False, reason_code=REFUSAL_TRANSITION, record=exact, digest=digest, now=now
-        )
-    return _resume_payload(released=True, reason_code="", record=exact, digest=digest, now=now)
+        released, reason_code = False, REFUSAL_SUPERSEDED
+    elif str(exact.get("state", "")) != GATE_STATE_ANSWERED:
+        released, reason_code = False, REFUSAL_PENDING
+    elif not CHOICE_RELEASES.get(str(exact.get("answered_choice", "")), False):
+        released, reason_code = False, REFUSAL_DECLINED
+    elif gate_is_expired(exact, now):
+        released, reason_code = False, REFUSAL_EXPIRED
+    elif str(exact.get("resume_digest", "")) != digest:
+        released, reason_code = False, REFUSAL_TRANSITION
+    else:
+        released, reason_code = True, ""
+    return _resume_payload(
+        released=released, reason_code=reason_code, record=exact, digest=digest, now=now
+    )
 
 
 def _nearest_gate(

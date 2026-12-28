@@ -61,6 +61,7 @@ from typing import Any
 
 from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
+    _append_record_shape_errors,
     append_store_line,
     is_unsafe_metadata_line,
     latest_record_in,
@@ -359,20 +360,11 @@ def validate_visual_generation_receipt(record: Any) -> list[str]:
     if not isinstance(record, dict):
         return [f"{_LABEL} must be an object"]
     errors: list[str] = []
-    forbidden = sorted(key for key in record if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"{_LABEL} must not carry raw or hidden keys: {forbidden}")
-    extra_keys = sorted(set(record) - set(RECEIPT_KEYS) - set(forbidden))
-    if extra_keys:
-        errors.append(f"{_LABEL} has unsupported keys: {extra_keys}")
-    missing = sorted(set(RECEIPT_KEYS) - set(record))
-    if missing:
-        errors.append(f"{_LABEL} is missing keys: {missing}")
-    if record.get("schema_version") != VISUAL_GENERATION_RECEIPT_SCHEMA_VERSION:
-        errors.append(f"{_LABEL} schema_version must be {VISUAL_GENERATION_RECEIPT_SCHEMA_VERSION}")
-    for key in _RECEIPT_STRING_FIELDS:
-        if not isinstance(record.get(key), str):
-            errors.append(f"{_LABEL} {key} must be a string")
+    _append_record_shape_errors(
+        errors, record, RECEIPT_KEYS, VISUAL_GENERATION_RECEIPT_SCHEMA_VERSION,
+        label=_LABEL, raw_keys=RAW_OR_HIDDEN_KEYS,
+        string_fields=_RECEIPT_STRING_FIELDS,
+    )
     if record.get("privacy") != RECEIPT_PRIVACY:
         errors.append(f"{_LABEL} privacy must be {RECEIPT_PRIVACY}")
     if record.get("claim_boundary") != CLAIM_BOUNDARY:

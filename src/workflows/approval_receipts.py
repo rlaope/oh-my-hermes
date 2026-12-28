@@ -98,6 +98,7 @@ from typing import Any, Final
 
 from ..system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
+    _append_record_shape_errors,
     append_sidecar_line,
     append_store_line,
     bounded_error_line,
@@ -446,23 +447,13 @@ def validate_approval_receipt(record: dict[str, Any]) -> list[str]:
             "approval_receipt must not carry execution-claim keys: "
             f"{claims_execution}; consent is not an attempt and not an outcome"
         )
-    forbidden = sorted(key for key in record if str(key).lower() in RAW_OR_HIDDEN_KEYS)
-    if forbidden:
-        errors.append(f"approval_receipt must not carry raw or hidden keys: {forbidden}")
-    extra_keys = sorted(set(record) - set(APPROVAL_RECEIPT_KEYS) - set(claims_execution) - set(forbidden))
-    if extra_keys:
-        errors.append(f"approval_receipt has unsupported keys: {extra_keys}")
-    missing = sorted(set(APPROVAL_RECEIPT_KEYS) - set(record))
-    if missing:
-        errors.append(f"approval_receipt is missing keys: {missing}")
-    if record.get("schema_version") != APPROVAL_RECEIPT_SCHEMA_VERSION:
-        errors.append(f"approval_receipt schema_version must be {APPROVAL_RECEIPT_SCHEMA_VERSION}")
-    for key in _APPROVAL_STRING_FIELDS:
-        if not isinstance(record.get(key), str):
-            errors.append(f"approval_receipt {key} must be a string")
-    for key, vocabulary in _APPROVAL_VOCABULARIES:
-        if record.get(key) not in vocabulary:
-            errors.append(f"approval_receipt {key} is unsupported: {record.get(key)!r}")
+    _append_record_shape_errors(
+        errors, record, APPROVAL_RECEIPT_KEYS, APPROVAL_RECEIPT_SCHEMA_VERSION,
+        label="approval_receipt", raw_keys=RAW_OR_HIDDEN_KEYS,
+        reported_claims=claims_execution,
+        string_fields=_APPROVAL_STRING_FIELDS,
+        vocabularies=_APPROVAL_VOCABULARIES,
+    )
     if record.get("privacy") != RECEIPT_PRIVACY:
         errors.append("approval_receipt privacy must be metadata_only")
     if record.get("claim_boundary") != CLAIM_BOUNDARY:
@@ -790,19 +781,10 @@ def approval_satisfies_request_in(
     if exact:
         return _lifecycle_verdict(known, exact[-1], identity, request, now)
     candidate, mismatches = _nearest_live_grant(known, request, now)
-    if candidate is None:
-        return _decision_payload(
-            satisfied=False,
-            reason_code=REFUSAL_ABSENT,
-            receipt={},
-            approval_id_value=identity,
-            request=request,
-            now=now,
-        )
     return _decision_payload(
         satisfied=False,
-        reason_code=mismatches[0],
-        receipt=candidate,
+        reason_code=REFUSAL_ABSENT if candidate is None else mismatches[0],
+        receipt={} if candidate is None else candidate,
         approval_id_value=identity,
         request=request,
         now=now,
@@ -980,45 +962,20 @@ def _lifecycle_verdict(
     """
     head = latest_receipt_in(receipts, str(exact.get("approval_id", "")))
     if str(head.get("receipt_id", "")) != str(exact.get("receipt_id", "")):
-        return _decision_payload(
-            satisfied=False,
-            reason_code=REFUSAL_SUPERSEDED,
-            receipt=exact,
-            approval_id_value=identity,
-            request=request,
-            now=now,
-        )
-    decision = str(exact.get("decision", ""))
-    if decision == "revoked":
-        return _decision_payload(
-            satisfied=False,
-            reason_code=REFUSAL_REVOKED,
-            receipt=exact,
-            approval_id_value=identity,
-            request=request,
-            now=now,
-        )
-    if decision != "granted":
-        return _decision_payload(
-            satisfied=False,
-            reason_code=REFUSAL_DENIED,
-            receipt=exact,
-            approval_id_value=identity,
-            request=request,
-            now=now,
-        )
-    if approval_is_expired(exact, now):
-        return _decision_payload(
-            satisfied=False,
-            reason_code=REFUSAL_EXPIRED,
-            receipt=exact,
-            approval_id_value=identity,
-            request=request,
-            now=now,
-        )
+        satisfied, reason_code = False, REFUSAL_SUPERSEDED
+    else:
+        decision = str(exact.get("decision", ""))
+        if decision == "revoked":
+            satisfied, reason_code = False, REFUSAL_REVOKED
+        elif decision != "granted":
+            satisfied, reason_code = False, REFUSAL_DENIED
+        elif approval_is_expired(exact, now):
+            satisfied, reason_code = False, REFUSAL_EXPIRED
+        else:
+            satisfied, reason_code = True, ""
     return _decision_payload(
-        satisfied=True,
-        reason_code="",
+        satisfied=satisfied,
+        reason_code=reason_code,
         receipt=exact,
         approval_id_value=identity,
         request=request,
