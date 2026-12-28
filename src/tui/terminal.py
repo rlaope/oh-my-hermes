@@ -83,11 +83,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import errno
+import fcntl
 import os
 import re
 import select
 import signal
+import struct
 import sys
+import termios
 import time
 from types import FrameType, TracebackType
 from typing import TYPE_CHECKING, Protocol
@@ -284,12 +287,13 @@ def inline_graphics(environ: Mapping[str, str]) -> str:
     kitty virtual placements (docs.otty.sh, Images: "Unicode placeholders (U+10EEEE virtual placement)") but sets
     `TERM=xterm-256color` and no kitty variable, so it would otherwise get half-blocks, and omher's terminals
     (`TERM_PROGRAM=omher`, which the omher desktop app sets in its terminal sessions), which paint kitty Unicode placeholders
-    too and carry the same xterm TERM, from omher 1.1.4 on (`TERM_PROGRAM_VERSION`; an older omher paints none). The tmux/screen, VS Code and WezTerm guards stay ahead of both."""
+    too and carry the same xterm TERM, from omher 1.1.4 on (`TERM_PROGRAM_VERSION`; an older omher paints none). The tmux/screen, Zellij, VS Code and WezTerm guards stay ahead of both."""
     term = environ.get("TERM", "").lower()
     program = environ.get("TERM_PROGRAM", "").lower()
     if program == "vscode" or environ.get("HERMES_PTY_HOST", "") == "dashboard":
         return INLINE_UNICODE
-    if environ.get("TMUX") or environ.get("STY"):
+    # Zellij paints no placeholders, though the host's kitty or Ghostty variables leak through it.
+    if environ.get("TMUX") or environ.get("STY") or "ZELLIJ" in environ:
         return INLINE_UNICODE
     if program == "wezterm" or environ.get("WEZTERM_PANE"):
         return INLINE_UNICODE
@@ -705,6 +709,14 @@ class Terminal:
         except OSError:
             return FALLBACK_SIZE
         return (size.columns or FALLBACK_SIZE[0], size.lines or FALLBACK_SIZE[1])
+
+    def cell_ratio(self) -> float:
+        """A character cell's height over its width, from the window's pixel size; 2.0 where it reports none."""
+        try:
+            rows, cols, width, height = struct.unpack("HHHH", fcntl.ioctl(self._output, termios.TIOCGWINSZ, bytes(8)))
+            return (height / rows) / (width / cols) or 2.0
+        except (OSError, ZeroDivisionError):
+            return 2.0
 
     def read(self, timeout: float, wake: int | None = None) -> bytes:
         """Whatever input arrives within `timeout` seconds, b"" if none.

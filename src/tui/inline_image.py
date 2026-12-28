@@ -187,18 +187,22 @@ def preview_from(result: Mapping[str, Any]) -> Preview | None:
     return Preview(MODE_KITTY, cols, rows, lines, transmit=transmit, image_id=image_id)
 
 
-def placed(preview: Preview, column: int) -> Preview:
+def placed(preview: Preview, column: int, cell_ratio: float = 2.0) -> Preview:
     """A kitty `preview` as blank rows that draw it once, as they reach scrollback, `column` cells from the left.
 
     The last row carries the picture: back up to the first, send it where the cursor is without moving it (`C=1`),
-    and return. Only the control word of Hermes' validated transmit changes (the virtual placement and its id go)."""
+    and return. Only the control word of Hermes' validated transmit changes (the virtual placement and its id go,
+    and `c` is resized). Hermes sizes the box for cells twice as tall as wide and a direct placement stretches to
+    fill it, so `cell_ratio` (this terminal's cell height over width) keeps the picture's shape."""
+    cols = max(1, round(preview.cols * cell_ratio / 2))
     up = f"\x1b[{preview.rows - 1}A" if preview.rows > 1 else ""
     right = f"\x1b[{column}C" if column else ""
     # No `i=`: sending an id again drops the placements it already has, and one file can be shown twice.
     picture = re.sub(r"a=T,U=1,i=\d+,", "a=T,C=1,", preview.transmit, count=1)
-    blank: Line = (Span("\u2800" * preview.cols),)  # looks blank, yet is no room for the wallpaper (`screen`)
+    picture = re.sub(r"\bc=\d+", f"c={cols}", picture, count=1)
+    blank: Line = (Span("\u2800" * cols),)  # looks blank, yet is no room for the wallpaper (`screen`)
     lines = (*(blank,) * (preview.rows - 1), (*blank, media_mark(f"\x1b7{up}\r{right}{picture}\x1b8")))
-    return Preview(MODE_DIRECT, preview.cols, preview.rows, lines)
+    return Preview(MODE_DIRECT, cols, preview.rows, lines)
 
 
 # ── Omher inline media (images, animated GIFs, videos) ───────────────────────

@@ -15,6 +15,7 @@ from omh.plugin_bundle.omh.console_choices import GRAPHICS_FILE_ENV, VISUALS_LIN
 from omh.tui.inline_image import MODE_DIRECT, MODE_KITTY, Preview, placed
 from omh.tui.keys import KeyDecoder
 from omh.tui.style import media_of
+from omh.tui.terminal import INLINE_KITTY, INLINE_UNICODE, inline_graphics
 from omh.tui.theme import DEFAULT_THEME
 from omh.tui.transcript import ImageBlock, Transcript, UserBlock
 
@@ -32,6 +33,12 @@ class DirectPlacementTests(unittest.TestCase):
         )
 
 
+    def test_taller_cells_get_a_wider_box_so_the_picture_keeps_its_shape(self) -> None:
+        preview = placed(Preview(MODE_KITTY, 4, 3, (), TRANSMIT, 42), 0, 2.5)
+        self.assertEqual(preview.cols, 5)
+        self.assertIn("c=5,r=3", media_of(preview.lines[2]) or "")
+
+
 class DirectRowsTests(unittest.TestCase):
     def test_the_picture_survives_under_a_prompt_and_under_a_tool_call(self) -> None:
         preview = placed(Preview(MODE_KITTY, 4, 3, (), TRANSMIT, 42), 5)
@@ -46,6 +53,13 @@ class GraphicsAnswerTests(unittest.TestCase):
     def test_a_late_answer_types_nothing(self) -> None:
         keys = KeyDecoder().feed(b"\x1b_Gi=31;OK\x1b\\x")
         self.assertEqual("".join(key.char for key in keys), "x")
+
+
+class MultiplexerTests(unittest.TestCase):
+    def test_zellij_over_kitty_does_not_get_placeholders(self) -> None:
+        environ = {"KITTY_WINDOW_ID": "1", "TERM": "xterm-kitty"}
+        self.assertEqual(inline_graphics(environ), INLINE_KITTY)
+        self.assertEqual(inline_graphics({**environ, "ZELLIJ": "0"}), INLINE_UNICODE)
 
 
 class VisualsLineTests(unittest.TestCase):

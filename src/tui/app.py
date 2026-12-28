@@ -12119,7 +12119,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         if preview.mode != MODE_KITTY:
             return preview
         if asked == INLINE_DIRECT:
-            return placed(preview, column)
+            return placed(preview, column, getattr(self.terminal, "cell_ratio", lambda: 2.0)())
         self._send_transmit(preview.image_id, preview.transmit)
         return replace(preview, transmit="")
 
