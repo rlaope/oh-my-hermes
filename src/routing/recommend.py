@@ -72,6 +72,7 @@ from .policy import (
     SKILL_SCOUT_CANDIDATE_BLOCKER_PHRASES,
     SKILL_SCOUT_CANDIDATE_INTENT_PHRASES,
     _UI_BUILD_SURFACES,
+    _normalized_phrase_options,
     _explicit_skill_candidate_is_negated,
     active_routing_guard_rules,
     context_query_is_budget_sense,
@@ -4786,6 +4787,8 @@ def _self_name_is_marked(normalized_query: str, name: str) -> bool:
     composed particle literal never appears in a normalized query and a
     comparison against one silently never matches.
     """
+    if name.isascii() and name.islower() and name not in normalized_query:
+        return False
     if phrase_is_spoken(normalized_query, f"use {name}"):
         return True
     if _name_heads_a_noun_phrase(normalized_query, name):
@@ -4869,6 +4872,30 @@ def _prepare_definition(definition: SkillDefinition) -> _PreparedDefinition:
         one_word_self_name=_one_word_self_name(definition),
         held_back_pack_phrases=_held_back_pack_phrases(definition.name, holdback),
     )
+
+
+# These skill-specific matches all earn the same credit and name the skill
+# in their evidence label. Look up just the predicate for this candidate.
+_DIRECT_MATCHES: dict[str, Callable[[str, set[str]], bool]] = {
+    "release-cut": lambda text, _: _release_cut_explicit_match(text),
+    "internal-audit": lambda text, _: _internal_audit_explicit_match(text),
+    "mobile-release": lambda text, _: _mobile_release_explicit_match(text),
+    "model-finetuning": lambda text, _: _model_finetuning_explicit_match(text),
+    "model-compression": lambda text, tokens: _model_compression_explicit_match(text, tokens),
+    "skill-eval": lambda text, _: _skill_eval_explicit_match(text),
+    "bot-template": lambda text, _: _bot_template_explicit_match(text),
+    "terminal-theme": lambda text, _: _terminal_theme_explicit_match(text),
+    "heretic": lambda text, _: _heretic_explicit_match(text),
+    "data-pipelines": lambda text, _: _data_pipelines_explicit_match(text),
+    "iac-change": lambda text, _: _iac_change_explicit_match(text),
+    "agent-instructions": lambda text, _: _agent_instructions_explicit_match(text),
+    "security-event-response": lambda text, _: _security_event_response_explicit_match(text),
+    "relational-db": lambda text, _: _relational_db_explicit_match(text),
+    "git-workflow": lambda text, _: _git_workflow_explicit_match(text),
+    "commit-pr-authoring": lambda text, _: _commit_pr_authoring_explicit_match(text),
+    "app-debugging": lambda text, _: _app_debugging_explicit_match(text),
+    "inference-serving": lambda text, tokens: _inference_serving_explicit_match(text, tokens),
+}
 
 
 def _score_definition(
@@ -5063,16 +5090,17 @@ def _score_definition(
         and _PRODUCTION_AUDIT_CONTEXT_TOKENS & query_tokens
     ):
         trigger_token_matches.add("production")
-    if not matched and not (trigger_token_matches - _GENERIC_TRIGGER_TOKENS):
-        trigger_token_matches -= _GENERIC_TRIGGER_TOKENS
+    if not matched and trigger_token_matches <= _GENERIC_TRIGGER_TOKENS:
+        trigger_token_matches.clear()
     trigger_token_matches.discard(self_name)
     for token in trigger_token_matches:
         score += 3
         matched.add(f"trigger:{token}")
 
-    for token in (query_tokens & prepared.metadata_tokens) - {self_name}:
-        score += 1
-        matched.add(f"metadata:{token}")
+    for token in query_tokens & prepared.metadata_tokens:
+        if token != self_name:
+            score += 1
+            matched.add(f"metadata:{token}")
 
     if domain_signal is not None and definition.name == domain_signal.skill:
         score += 54
@@ -5123,62 +5151,10 @@ def _score_definition(
     ):
         score += 30
         matched.add("direct:todo_checklist")
-    if definition.name == "release-cut" and _release_cut_explicit_match(normalized_query):
+    direct_match = _DIRECT_MATCHES.get(definition.name)
+    if direct_match is not None and direct_match(normalized_query, query_tokens):
         score += 30
-        matched.add("direct:release_cut")
-    if definition.name == "internal-audit" and _internal_audit_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:internal_audit")
-    if definition.name == "mobile-release" and _mobile_release_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:mobile_release")
-    if definition.name == "model-finetuning" and _model_finetuning_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:model_finetuning")
-    if definition.name == "model-compression" and _model_compression_explicit_match(normalized_query, query_tokens):
-        score += 30
-        matched.add("direct:model_compression")
-    if definition.name == "skill-eval" and _skill_eval_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:skill_eval")
-    if definition.name == "bot-template" and _bot_template_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:bot_template")
-    if definition.name == "terminal-theme" and _terminal_theme_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:terminal_theme")
-    if definition.name == "heretic" and _heretic_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:heretic")
-    if definition.name == "data-pipelines" and _data_pipelines_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:data_pipelines")
-    if definition.name == "iac-change" and _iac_change_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:iac_change")
-    if definition.name == "agent-instructions" and _agent_instructions_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:agent_instructions")
-    if definition.name == "security-event-response" and _security_event_response_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:security_event_response")
-    if definition.name == "relational-db" and _relational_db_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:relational_db")
-    if definition.name == "git-workflow" and _git_workflow_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:git_workflow")
-    if definition.name == "commit-pr-authoring" and _commit_pr_authoring_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:commit_pr_authoring")
-    if definition.name == "app-debugging" and _app_debugging_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:app_debugging")
-    if definition.name == "inference-serving" and _inference_serving_explicit_match(
-        normalized_query, query_tokens
-    ):
-        score += 30
-        matched.add("direct:inference_serving")
+        matched.add(f"direct:{definition.name.replace('-', '_')}")
     if definition.name == "refactor-plan" and _refactor_plan_split_match(normalized_query, query_tokens):
         score += 30
         matched.add("direct:refactor_plan_split")
@@ -5466,6 +5442,14 @@ def _memory_provider_posture_match(normalized_query: str) -> bool:
     )
 
 
+def _matches_policy_phrases(query: str, phrases: tuple[str, ...]) -> bool:
+    # Reuse the guard's folded vocabulary, but retain the scorer's bidirectional match.
+    for phrase in _normalized_phrase_options(phrases):
+        if _phrase_match(query, phrase):
+            return True
+    return False
+
+
 def _realtime_voice_connector_readiness_match(normalized_query: str) -> bool:
     """A realtime voice adoption question, judged as a whole phrase.
 
@@ -5473,27 +5457,15 @@ def _realtime_voice_connector_readiness_match(normalized_query: str) -> bool:
     a bare "voice" or "connector" token never reaches here and a missing-tool
     request still belongs to toolbelt-readiness.
     """
-    return any(
-        _phrase_match(normalized_query, normalized_phrase(phrase))
-        for phrase in REALTIME_VOICE_CONNECTOR_READINESS_PHRASES
-    )
+    return _matches_policy_phrases(normalized_query, REALTIME_VOICE_CONNECTOR_READINESS_PHRASES)
 
 
 def _public_plugin_connector_readiness_match(normalized_query: str) -> bool:
     if _skill_scout_candidate_alias_intent_match(normalized_query):
         return False
-    exact_readiness = any(
-        _phrase_match(normalized_query, normalized_phrase(phrase))
-        for phrase in PUBLIC_PLUGIN_CONNECTOR_READINESS_EXACT_PHRASES
-    )
-    candidate = any(
-        _phrase_match(normalized_query, normalized_phrase(phrase))
-        for phrase in PUBLIC_PLUGIN_CONNECTOR_ALIAS_PHRASES
-    )
-    readiness_context = any(
-        _phrase_match(normalized_query, normalized_phrase(phrase))
-        for phrase in PUBLIC_PLUGIN_CONNECTOR_READINESS_CONTEXT_PHRASES
-    )
+    exact_readiness = _matches_policy_phrases(normalized_query, PUBLIC_PLUGIN_CONNECTOR_READINESS_EXACT_PHRASES)
+    candidate = _matches_policy_phrases(normalized_query, PUBLIC_PLUGIN_CONNECTOR_ALIAS_PHRASES)
+    readiness_context = _matches_policy_phrases(normalized_query, PUBLIC_PLUGIN_CONNECTOR_READINESS_CONTEXT_PHRASES)
     return exact_readiness or (candidate and readiness_context)
 
 
@@ -5526,18 +5498,9 @@ def _ecosystem_identity_connector_explicit_match(normalized_query: str) -> bool:
 
 def _skill_scout_candidate_alias_intent_match(normalized_query: str) -> bool:
     return (
-        any(
-            _phrase_match(normalized_query, normalized_phrase(phrase))
-            for phrase in SKILL_SCOUT_CANDIDATE_ALIAS_PHRASES
-        )
-        and any(
-            _phrase_match(normalized_query, normalized_phrase(phrase))
-            for phrase in SKILL_SCOUT_CANDIDATE_INTENT_PHRASES
-        )
-        and not any(
-            _phrase_match(normalized_query, normalized_phrase(phrase))
-            for phrase in SKILL_SCOUT_CANDIDATE_BLOCKER_PHRASES
-        )
+        _matches_policy_phrases(normalized_query, SKILL_SCOUT_CANDIDATE_ALIAS_PHRASES)
+        and _matches_policy_phrases(normalized_query, SKILL_SCOUT_CANDIDATE_INTENT_PHRASES)
+        and not _matches_policy_phrases(normalized_query, SKILL_SCOUT_CANDIDATE_BLOCKER_PHRASES)
     )
 
 
@@ -5892,7 +5855,7 @@ def _name_phrase_match(query: str, value: str) -> bool:
     whole message is a fragment of the name, which no catalog name has ever
     needed and which cannot be evidence that the person meant that skill.
     """
-    return bool(query and value and phrase_is_spoken(query, value))
+    return bool(query and value and value in query and phrase_is_spoken(query, value))
 
 
 def _trigger_phrase_match(query: str, value: str) -> bool:
@@ -5921,10 +5884,7 @@ def _explicit_phrase_match(query: str, value: str) -> bool:
 
 
 def _adversarial_consensus_explicit_match(normalized_query: str) -> bool:
-    return any(
-        _explicit_phrase_match(normalized_query, phrase)
-        for phrase in _ADVERSARIAL_CONSENSUS_EXPLICIT_PHRASES
-    )
+    return _contains_any_phrase(normalized_query, _ADVERSARIAL_CONSENSUS_EXPLICIT_PHRASES)
 
 
 # `inference-serving` carries "serve this model" and "serve the model", and a
@@ -6021,31 +5981,34 @@ def _refactor_plan_split_match(normalized_query: str, query_tokens: set[str]) ->
 
 
 def _contains_any_phrase(normalized_query: str, phrases: tuple[str, ...]) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in phrases)
+    for phrase in phrases:
+        if normalized_query and phrase and phrase in normalized_query:
+            return True
+    return False
 
 
 def _todo_checklist_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _TODO_CHECKLIST_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _TODO_CHECKLIST_EXPLICIT_PHRASES)
 
 
 def _relational_db_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _RELATIONAL_DB_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _RELATIONAL_DB_EXPLICIT_PHRASES)
 
 
 def _release_cut_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _RELEASE_CUT_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _RELEASE_CUT_EXPLICIT_PHRASES)
 
 
 def _internal_audit_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _INTERNAL_AUDIT_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _INTERNAL_AUDIT_EXPLICIT_PHRASES)
 
 
 def _mobile_release_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _MOBILE_RELEASE_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _MOBILE_RELEASE_EXPLICIT_PHRASES)
 
 
 def _model_finetuning_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _MODEL_FINETUNING_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _MODEL_FINETUNING_EXPLICIT_PHRASES)
 
 
 def _model_compression_explicit_match(normalized_query: str, query_tokens: set[str]) -> bool:
@@ -6085,7 +6048,7 @@ def _heretic_explicit_match(normalized_query: str) -> bool:
 
 
 def _terminal_theme_explicit_match(normalized_query: str) -> bool:
-    if any(_explicit_phrase_match(normalized_query, phrase) for phrase in _TERMINAL_THEME_EXPLICIT_PHRASES):
+    if _contains_any_phrase(normalized_query, _TERMINAL_THEME_EXPLICIT_PHRASES):
         return True
     return terminal_theme_korean_wish(normalized_query)
 
@@ -6101,37 +6064,35 @@ def _bot_template_explicit_match(normalized_query: str) -> bool:
 
 
 def _data_pipelines_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _DATA_PIPELINES_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _DATA_PIPELINES_EXPLICIT_PHRASES)
 
 
 def _iac_change_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _IAC_CHANGE_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _IAC_CHANGE_EXPLICIT_PHRASES)
 
 
 def _agent_instructions_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _AGENT_INSTRUCTIONS_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _AGENT_INSTRUCTIONS_EXPLICIT_PHRASES)
 
 
 def _security_event_response_explicit_match(normalized_query: str) -> bool:
-    return any(
-        _explicit_phrase_match(normalized_query, phrase) for phrase in _SECURITY_EVENT_RESPONSE_EXPLICIT_PHRASES
-    )
+    return _contains_any_phrase(normalized_query, _SECURITY_EVENT_RESPONSE_EXPLICIT_PHRASES)
 
 
 def _git_workflow_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _GIT_WORKFLOW_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _GIT_WORKFLOW_EXPLICIT_PHRASES)
 
 
 def _commit_pr_authoring_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _COMMIT_PR_AUTHORING_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _COMMIT_PR_AUTHORING_EXPLICIT_PHRASES)
 
 
 def _app_debugging_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _APP_DEBUGGING_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _APP_DEBUGGING_EXPLICIT_PHRASES)
 
 
 def _llm_app_dev_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _LLM_APP_DEV_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _LLM_APP_DEV_EXPLICIT_PHRASES)
 
 
 def _llm_app_dev_public_board_match(normalized_query: str) -> bool:
@@ -6145,7 +6106,7 @@ def _llm_app_dev_public_board_match(normalized_query: str) -> bool:
     because `agent` is a routing stopword, so the token set the scorer already
     holds cannot see the most common way this request is phrased.
     """
-    if not any(_explicit_phrase_match(normalized_query, phrase) for phrase in _PUBLIC_BOARD_DESTINATION_PHRASES):
+    if not _contains_any_phrase(normalized_query, _PUBLIC_BOARD_DESTINATION_PHRASES):
         return False
     return bool(routing_terms(normalized_query) & _PUBLIC_BOARD_PRODUCT_TERMS)
 
@@ -6161,7 +6122,7 @@ def _memory_interview_explicit_match(normalized_query: str) -> bool:
 
 
 def _failure_signal_audit_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _FAILURE_SIGNAL_AUDIT_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _FAILURE_SIGNAL_AUDIT_EXPLICIT_PHRASES)
 
 
 
@@ -6194,23 +6155,19 @@ def _apple_design_offers_itself(normalized_query: str, query_tokens: set[str]) -
 
 
 def _accessibility_audit_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _ACCESSIBILITY_AUDIT_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _ACCESSIBILITY_AUDIT_EXPLICIT_PHRASES)
 
 
 def _build_failure_triage_explicit_match(normalized_query: str) -> bool:
-    return any(_explicit_phrase_match(normalized_query, phrase) for phrase in _BUILD_FAILURE_TRIAGE_EXPLICIT_PHRASES)
+    return _contains_any_phrase(normalized_query, _BUILD_FAILURE_TRIAGE_EXPLICIT_PHRASES)
 
 
 def _build_failure_triage_fixed_or_pass_verification_context(normalized_query: str) -> bool:
-    if any(_explicit_phrase_match(normalized_query, phrase) for phrase in _BUILD_FAILURE_TRIAGE_OVERRIDE_PHRASES):
+    if _contains_any_phrase(normalized_query, _BUILD_FAILURE_TRIAGE_OVERRIDE_PHRASES):
         return False
-    has_fixed_or_pass = any(_explicit_phrase_match(normalized_query, phrase) for phrase in _FIXED_OR_PASS_PHRASES)
-    has_verify_or_merge = any(
-        _explicit_phrase_match(normalized_query, phrase) for phrase in _VERIFY_OR_MERGE_READY_PHRASES
-    )
-    has_build_or_check_context = any(
-        _explicit_phrase_match(normalized_query, phrase) for phrase in _BUILD_OR_CHECK_CONTEXT_PHRASES
-    )
+    has_fixed_or_pass = _contains_any_phrase(normalized_query, _FIXED_OR_PASS_PHRASES)
+    has_verify_or_merge = _contains_any_phrase(normalized_query, _VERIFY_OR_MERGE_READY_PHRASES)
+    has_build_or_check_context = _contains_any_phrase(normalized_query, _BUILD_OR_CHECK_CONTEXT_PHRASES)
     return has_fixed_or_pass and (has_verify_or_merge or has_build_or_check_context)
 
 
@@ -6236,7 +6193,10 @@ def _confidence(score: int) -> str:
 def _why(matched: tuple[str, ...]) -> str:
     if not matched:
         return _FALLBACK_WHY
-    sources = sorted({item.split(":", 1)[0] for item in matched})
+    if len(matched) == 1:
+        label = _match_source_label(matched[0].partition(":")[0])
+        return f"Matched {label or 'catalog signals'} for this task."
+    sources = sorted({item.partition(":")[0] for item in matched})
     labels = [_match_source_label(source) for source in sources]
     return f"Matched {_human_join(labels)} for this task."
 
@@ -6277,7 +6237,7 @@ def _match_source_label(source: str) -> str:
 
 
 def _human_join(items: list[str]) -> str:
-    unique_items = list(dict.fromkeys(item for item in items if item))
+    unique_items = list(dict.fromkeys(filter(None, items)))
     if not unique_items:
         return "catalog signals"
     if len(unique_items) == 1:
