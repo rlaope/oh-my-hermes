@@ -418,51 +418,54 @@ def _quality_lanes(focus: str) -> list[dict[str, Any]]:
     return lanes
 
 
+_LANE_DETAILS: dict[str, dict[str, Any]] = {
+    "intake": {
+        "label": "Intake and routing",
+        "quality_gate": "Classify task shape before dispatch.",
+        "missing_evidence": ("accepted workflow", "owner or executor choice"),
+        "next_action": "choose workflow lane and stop condition",
+        "throughput_lever": "Batch similar requests only after they share the same owner and verification gate.",
+    },
+    "research": {
+        "label": "Research quality",
+        "quality_gate": "Sources, freshness, conflicts, and retrieval gaps are named.",
+        "missing_evidence": ("source_retrieval_observed", "source_quality_recorded"),
+        "next_action": "prepare source boundaries or record observed sources",
+        "throughput_lever": "Reuse source boundaries and brief templates across similar research tasks.",
+    },
+    "coding": {
+        "label": "Coding delegation",
+        "quality_gate": "Executor/runtime, acceptance criteria, and verification expectations are explicit.",
+        "missing_evidence": ("executor_dispatch_observed", "executor_result_observed"),
+        "next_action": "choose Codex, Claude Code, Hermes coding, or runtime handoff before dispatch",
+        "throughput_lever": "Cache first-use executor readiness and split work only when file ownership is independent.",
+    },
+    "review": {
+        "label": "Review and verification",
+        "quality_gate": "Fast checks and slower review/CI gates are separated.",
+        "missing_evidence": ("verification_passed", "review_passed", "ci_passed"),
+        "next_action": "run or request the smallest proof that can advance the claim",
+        "throughput_lever": "Use cheap inner checks frequently and reserve expensive review gates for risky changes.",
+    },
+    "status": {
+        "label": "Manager status",
+        "quality_gate": "Prepared, dispatched, executed, verified, reviewed, CI, and merge states stay separate.",
+        "missing_evidence": ("live_runtime_telemetry", "runtime_observation_records"),
+        "next_action": "refresh status from local artifacts or ask the wrapper to record observations",
+        "throughput_lever": "Report blockers and next actions instead of re-running broad scans.",
+    },
+}
+
+
 def _lane(lane_id: str, focus: str) -> dict[str, Any]:
-    data = {
-        "intake": {
-            "label": "Intake and routing",
-            "quality_gate": "Classify task shape before dispatch.",
-            "missing_evidence": ["accepted workflow", "owner or executor choice"],
-            "next_action": "choose workflow lane and stop condition",
-            "throughput_lever": "Batch similar requests only after they share the same owner and verification gate.",
-        },
-        "research": {
-            "label": "Research quality",
-            "quality_gate": "Sources, freshness, conflicts, and retrieval gaps are named.",
-            "missing_evidence": ["source_retrieval_observed", "source_quality_recorded"],
-            "next_action": "prepare source boundaries or record observed sources",
-            "throughput_lever": "Reuse source boundaries and brief templates across similar research tasks.",
-        },
-        "coding": {
-            "label": "Coding delegation",
-            "quality_gate": "Executor/runtime, acceptance criteria, and verification expectations are explicit.",
-            "missing_evidence": ["executor_dispatch_observed", "executor_result_observed"],
-            "next_action": "choose Codex, Claude Code, Hermes coding, or runtime handoff before dispatch",
-            "throughput_lever": "Cache first-use executor readiness and split work only when file ownership is independent.",
-        },
-        "review": {
-            "label": "Review and verification",
-            "quality_gate": "Fast checks and slower review/CI gates are separated.",
-            "missing_evidence": ["verification_passed", "review_passed", "ci_passed"],
-            "next_action": "run or request the smallest proof that can advance the claim",
-            "throughput_lever": "Use cheap inner checks frequently and reserve expensive review gates for risky changes.",
-        },
-        "status": {
-            "label": "Manager status",
-            "quality_gate": "Prepared, dispatched, executed, verified, reviewed, CI, and merge states stay separate.",
-            "missing_evidence": ["live_runtime_telemetry", "runtime_observation_records"],
-            "next_action": "refresh status from local artifacts or ask the wrapper to record observations",
-            "throughput_lever": "Report blockers and next actions instead of re-running broad scans.",
-        },
-    }[lane_id]
+    data = _LANE_DETAILS[lane_id]
     return {
         "lane": lane_id,
         "label": data["label"],
         "state": "prepared",
         "priority": "primary" if focus in {lane_id, "mixed"} or (focus == "coding" and lane_id == "review") else "supporting",
         "quality_gate": data["quality_gate"],
-        "missing_evidence": data["missing_evidence"],
+        "missing_evidence": list(data["missing_evidence"]),
         "next_action": data["next_action"],
         "throughput_lever": data["throughput_lever"],
     }
@@ -587,14 +590,18 @@ def _normalize_focus(value: str) -> str:
     return normalized
 
 
+_FOCUS_COPY = {
+    "research": ("Research quality and source evidence need management.", "prepare_research_lane"),
+    "coding": ("Coding handoff, execution, and review gates need management.", "prepare_coding_lane"),
+    "review": ("Verification, review, and CI evidence need management.", "prepare_review_lane"),
+    "status": ("Progress, blockers, and throughput need a manager view.", "refresh_agent_ops_status"),
+    "mixed": ("Research, coding, review, and status need one manager view.", "show_agent_ops_review"),
+}
+_FOCUS_DEFAULT = ("Agent work needs one manager view.", "show_agent_ops_review")
+
+
 def _headline(focus: str) -> str:
-    return {
-        "research": "Research quality and source evidence need management.",
-        "coding": "Coding handoff, execution, and review gates need management.",
-        "review": "Verification, review, and CI evidence need management.",
-        "status": "Progress, blockers, and throughput need a manager view.",
-        "mixed": "Research, coding, review, and status need one manager view.",
-    }.get(focus, "Agent work needs one manager view.")
+    return _FOCUS_COPY.get(focus, _FOCUS_DEFAULT)[0]
 
 
 def _risk_level(focus: str) -> str:
@@ -602,13 +609,7 @@ def _risk_level(focus: str) -> str:
 
 
 def _next_action(focus: str) -> str:
-    return {
-        "research": "prepare_research_lane",
-        "coding": "prepare_coding_lane",
-        "review": "prepare_review_lane",
-        "status": "refresh_agent_ops_status",
-        "mixed": "show_agent_ops_review",
-    }.get(focus, "show_agent_ops_review")
+    return _FOCUS_COPY.get(focus, _FOCUS_DEFAULT)[1]
 
 
 def _default_title(request: str, focus: str) -> str:

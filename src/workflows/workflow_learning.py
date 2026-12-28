@@ -2556,22 +2556,21 @@ def _improvement_review_status(decision: str) -> str:
     }.get(decision, "review_required")
 
 
+_IMPROVEMENT_REVIEW_COPY = {
+    "review_required": ("review", "Improvement candidate needs human review."),
+    "approved": ("ok", "Improvement candidate is approved for a later explicit change."),
+    "revision_requested": ("warning", "Improvement candidate needs revision."),
+    "rejected": ("blocked", "Improvement candidate was rejected."),
+}
+_IMPROVEMENT_REVIEW_DEFAULT = ("review", "Improvement candidate needs review.")
+
+
 def _improvement_review_severity(status: str) -> str:
-    return {
-        "review_required": "review",
-        "approved": "ok",
-        "revision_requested": "warning",
-        "rejected": "blocked",
-    }.get(status, "review")
+    return _IMPROVEMENT_REVIEW_COPY.get(status, _IMPROVEMENT_REVIEW_DEFAULT)[0]
 
 
 def _improvement_review_headline(status: str) -> str:
-    return {
-        "review_required": "Improvement candidate needs human review.",
-        "approved": "Improvement candidate is approved for a later explicit change.",
-        "revision_requested": "Improvement candidate needs revision.",
-        "rejected": "Improvement candidate was rejected.",
-    }.get(status, "Improvement candidate needs review.")
+    return _IMPROVEMENT_REVIEW_COPY.get(status, _IMPROVEMENT_REVIEW_DEFAULT)[1]
 
 
 def _improvement_review_summary(candidate: dict[str, Any]) -> str:
@@ -3419,22 +3418,21 @@ def _learning_audit_status(
     return "ready"
 
 
+_LEARNING_AUDIT_COPY = {
+    "ready": ("ok", "Workflow learning is ready for review."),
+    "no_records": ("empty", "No workflow learning records yet."),
+    "needs_attention": ("warning", "Workflow learning needs one more step."),
+    "blocked": ("blocking", "Workflow learning is blocked."),
+}
+_LEARNING_AUDIT_DEFAULT = ("warning", "Workflow learning needs review.")
+
+
 def _learning_audit_card_severity(status: str) -> str:
-    return {
-        "ready": "ok",
-        "no_records": "empty",
-        "needs_attention": "warning",
-        "blocked": "blocking",
-    }.get(status, "warning")
+    return _LEARNING_AUDIT_COPY.get(status, _LEARNING_AUDIT_DEFAULT)[0]
 
 
 def _learning_audit_card_headline(status: str) -> str:
-    return {
-        "ready": "Workflow learning is ready for review.",
-        "no_records": "No workflow learning records yet.",
-        "needs_attention": "Workflow learning needs one more step.",
-        "blocked": "Workflow learning is blocked.",
-    }.get(status, "Workflow learning needs review.")
+    return _LEARNING_AUDIT_COPY.get(status, _LEARNING_AUDIT_DEFAULT)[1]
 
 
 def _learning_audit_card_summary(audit: dict[str, Any]) -> str:
@@ -3658,71 +3656,57 @@ def _candidate_review_queue_entry(
     # trace to find out which of the two they are reading.
     completion = _queue_completion(candidate)
     if decision == "pending":
-        return _learning_review_queue_entry(
-            kind="candidate_review",
-            status="needs_candidate_review",
-            severity="review",
-            priority=10,
-            title=title,
-            detail=f"Human review is required before changing {target_ref}.",
-            primary_action="review_improvement",
-            next_command=f"omh learning review-candidate {candidate_id} --decision approve|revise|reject",
-            refs=[
-                _record_ref("candidate", candidate_id),
-                learning_trace_ref(trace_id),
-                _record_ref("eval", eval_id),
-            ],
-            created_at=str(candidate.get("created_at", "")),
-            candidate_id=candidate_id,
-            trace_id=trace_id,
-            eval_id=eval_id,
-            completion=completion,
-        )
-    if decision == "revise":
-        return _learning_review_queue_entry(
-            kind="candidate_revision",
-            status="needs_revision",
-            severity="warning",
-            priority=15,
-            title=title,
-            detail=f"The improvement candidate needs revision before it can target {target_ref}.",
-            primary_action="revise_improvement",
-            next_command=f"omh learning candidate {trace_id} --target-type {candidate.get('target_type', 'workflow_rubric')}",
-            refs=[
-                _record_ref("candidate", candidate_id),
-                learning_trace_ref(trace_id),
-                _record_ref("eval", eval_id),
-            ],
-            created_at=str(candidate.get("created_at", "")),
-            candidate_id=candidate_id,
-            trace_id=trace_id,
-            eval_id=eval_id,
-            completion=completion,
-        )
-    if decision == "approve":
-        if latest_proposal is None:
-            return _learning_review_queue_entry(
-                kind="candidate_patch_gap",
-                status="needs_patch_proposal",
-                severity="warning",
-                priority=20,
-                title=title,
-                detail="The candidate is approved, but no patch proposal snapshot has been prepared yet.",
-                primary_action="prepare_patch_proposal",
-                next_command=f"omh learning proposal {candidate_id}",
-                refs=[
-                    _record_ref("candidate", candidate_id),
-                    learning_trace_ref(trace_id),
-                    _record_ref("eval", eval_id),
-                ],
-                created_at=str(candidate.get("created_at", "")),
-                candidate_id=candidate_id,
-                trace_id=trace_id,
-                eval_id=eval_id,
-                completion=completion,
-            )
-        return _patch_proposal_queue_entry(latest_proposal, candidate_title=title)
-    return None
+        entry = _learning_review_queue_entry
+        kind = "candidate_review"
+        status = "needs_candidate_review"
+        severity = "review"
+        priority = 10
+        detail = f"Human review is required before changing {target_ref}."
+        primary_action = "review_improvement"
+        next_command = f"omh learning review-candidate {candidate_id} --decision approve|revise|reject"
+    elif decision == "revise":
+        entry = _learning_review_queue_entry
+        kind = "candidate_revision"
+        status = "needs_revision"
+        severity = "warning"
+        priority = 15
+        detail = f"The improvement candidate needs revision before it can target {target_ref}."
+        primary_action = "revise_improvement"
+        next_command = f"omh learning candidate {trace_id} --target-type {candidate.get('target_type', 'workflow_rubric')}"
+    elif decision == "approve":
+        if latest_proposal is not None:
+            return _patch_proposal_queue_entry(latest_proposal, candidate_title=title)
+        entry = _learning_review_queue_entry
+        kind = "candidate_patch_gap"
+        status = "needs_patch_proposal"
+        severity = "warning"
+        priority = 20
+        detail = "The candidate is approved, but no patch proposal snapshot has been prepared yet."
+        primary_action = "prepare_patch_proposal"
+        next_command = f"omh learning proposal {candidate_id}"
+    else:
+        return None
+
+    return entry(
+        kind=kind,
+        status=status,
+        severity=severity,
+        priority=priority,
+        title=title,
+        detail=detail,
+        primary_action=primary_action,
+        next_command=next_command,
+        refs=[
+            _record_ref("candidate", candidate_id),
+            learning_trace_ref(trace_id),
+            _record_ref("eval", eval_id),
+        ],
+        created_at=str(candidate.get("created_at", "")),
+        candidate_id=candidate_id,
+        trace_id=trace_id,
+        eval_id=eval_id,
+        completion=completion,
+    )
 
 
 def _patch_proposal_queue_entry(proposal: dict[str, Any], *, candidate_title: str = "") -> dict[str, Any]:
