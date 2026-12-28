@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ko",
-  "source_commit": "b80cc229c1b9d6e3a4157c38456673d0fd61e726",
+  "source_commit": "f07eae53d3eb975e519a8112dc2a53b920f5e45b",
   "common": {
     "home_label": "홈",
     "docs_label": "문서",
@@ -54,8 +54,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "54cf8f5ff0723ca54ad42185edd1fafbca771fe361ccb845e5435ee4244cfa81",
-        "site/i18n.js": "1cb91d771a16288ea0dbe7bc2e797216b5c0cea17dd24e01864106fe223f12cf"
+        "site/index.html": "a7ceb353dee93a3c962c2fd29c403e6cc5f580bfc5b091e20efa8b046d19e9f1",
+        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481"
       },
       "metadata": {
         "title": "omher, OMH Desktop, Oh My Hermes(OMH) · Hermes Agent용 앱과 플러그인",
@@ -77,7 +77,7 @@
       "mode": "existing_i18n",
       "source_files": {
         "site/guide/index.html": "87854b80891f2618285babcfef07b0eafe46c8261e13d0daf16957dafffe8399",
-        "site/i18n.js": "1cb91d771a16288ea0dbe7bc2e797216b5c0cea17dd24e01864106fe223f12cf",
+        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {
