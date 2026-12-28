@@ -16,9 +16,7 @@ from _fanout_health_event_support import (
     ready as _ready,
     runner as _runner,
 )
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_artifacts import fanout_run_journal_path, write_fanout_contract  # noqa: E402

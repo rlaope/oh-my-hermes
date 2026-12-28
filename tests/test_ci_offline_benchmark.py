@@ -7,9 +7,7 @@ import statistics
 import sys
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from tools.test_sharding.plan import (  # noqa: E402
     PlanningInputs,

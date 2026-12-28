@@ -17,9 +17,7 @@ import json
 import unittest
 
 from _test_temp_root import temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.route_answer_store import (  # noqa: E402
     ANSWER_ROW_SCHEMA_VERSION,
     FITS_CLARIFY_THRESHOLD,

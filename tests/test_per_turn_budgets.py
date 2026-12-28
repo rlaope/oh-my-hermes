@@ -23,9 +23,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands.main import build_parser
 from omh.install.installer import RECONCILE_CONTEXT_COST_NOTE, _context_cost_warning

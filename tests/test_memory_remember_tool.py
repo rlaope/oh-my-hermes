@@ -11,9 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_provider import OmhMemoryProvider  # noqa: E402
 from omh.plugin_bundle.omh.tools import memory_tool  # noqa: E402
 from project_identity_fixture import seed_project_identity  # noqa: E402

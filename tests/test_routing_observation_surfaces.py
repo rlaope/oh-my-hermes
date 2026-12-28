@@ -6,9 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _fixture_files import write_json_fixture
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.routing_observation import (  # noqa: E402
     authenticate_child_observation,

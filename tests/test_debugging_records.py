@@ -13,9 +13,7 @@ from __future__ import annotations
 import unittest
 
 from _assertions import assert_contains
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.skills.catalog import builtin_definitions
 from omh.skills.catalog_definitions import FAILURE_ORIGIN_PROOF_RULE, REGRESSION_WITNESS_RULE
 from omh.skills.packaging import builtin_skill_reference_templates, builtin_skill_templates

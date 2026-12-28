@@ -20,9 +20,7 @@ import unittest
 
 from _assertions import assert_excludes, assert_fields
 from _test_temp_root import temporary_omh_paths
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.executors import EXTERNAL_CLI_PROFILES
 from omh.paths import resolve_paths

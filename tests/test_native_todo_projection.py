@@ -34,9 +34,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.awareness import PLAN_TODO_DECLARATION_RULE
 from omh.plugin_bundle.omh.engagement_nudges import PLAN_NUDGE_TEXT

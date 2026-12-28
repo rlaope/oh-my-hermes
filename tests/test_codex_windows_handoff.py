@@ -13,9 +13,7 @@ import unittest
 from unittest import mock
 
 from _test_temp_root import temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.codex_windows_sandbox import codex_windows_sandbox_signal  # noqa: E402
 from omh.coding.fanout_dispatch import (  # noqa: E402

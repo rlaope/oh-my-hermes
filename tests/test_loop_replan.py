@@ -8,9 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _assertions import assert_contains_at, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.goal_ledger import cancel_goal_ledger, create_goal_ledger, record_goal_checkpoint  # noqa: E402
 from omh.goal_loop import (  # noqa: E402

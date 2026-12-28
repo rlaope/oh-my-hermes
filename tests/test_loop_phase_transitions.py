@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.workflows.loop_phase_transitions import (
     LOOP_PHASES,
     LOOP_PHASE_TRANSITION_SCHEMA,

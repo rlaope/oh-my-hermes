@@ -10,9 +10,7 @@ import base64
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import memory_governance as governance
 from omh.workflows.hermes_planning import build_plan_handoff_context_pack
 from _memory_governance_fixtures import NOW, SAFE_SUMMARY, _approved_artifact, _evaluate

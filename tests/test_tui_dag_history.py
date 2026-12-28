@@ -7,9 +7,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_graphs import dag_export_run, owner_mock  # noqa: E402
 from omh.tui.dag_history import (  # noqa: E402

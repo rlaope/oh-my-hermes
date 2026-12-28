@@ -4,9 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.goal_ledger import (
     build_goal_completion_gate,
     complete_goal_ledger,

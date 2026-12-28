@@ -5,9 +5,7 @@ import unittest
 from unittest import mock
 
 from _assertions import assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
 

@@ -22,9 +22,7 @@ from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_omh_paths
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.coding_delegation import build_coding_delegation_payload  # noqa: E402
 from omh.commands.coding import (  # noqa: E402

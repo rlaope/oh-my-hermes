@@ -43,9 +43,7 @@ import unittest
 from unittest.mock import patch
 
 from _credential_fixtures import AWS_ACCESS_KEY_ID, AWS_TEMPORARY_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
 from omh.paths import OmhPaths

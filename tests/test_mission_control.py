@@ -4,9 +4,7 @@ import unittest
 import json
 
 from _test_temp_root import temporary_omh_paths
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding_lifecycle import record_codex_dispatch, record_codex_result, record_codex_verification
 from omh.mission_control import build_mission_control
 from omh.wrapper.mission_control import _journey_state

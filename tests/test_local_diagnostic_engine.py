@@ -11,9 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from _fanout_host_fence import host_cannot_fence_fanout
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.diagnostic_execution import DiagnosticExecutionRequest  # noqa: E402
 from omh.coding.local_diagnostic_process import WorkspaceGitFences  # noqa: E402

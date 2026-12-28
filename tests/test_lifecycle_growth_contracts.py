@@ -3,9 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.workflows.lifecycle_growth_contracts import (
     build_audience_trigger_policy,
     build_growth_experiment_plan,

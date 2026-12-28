@@ -10,9 +10,7 @@ from unittest import mock
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
 from omh.coding.model_inventory import (  # noqa: E402

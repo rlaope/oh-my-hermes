@@ -14,9 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.spawn_preflight import (  # noqa: E402
     CHECK_CREDENTIAL_FILE_PRESENCE,

@@ -31,9 +31,7 @@ from tempfile import TemporaryDirectory
 
 from _policy_ast import policy_nodes
 from _test_temp_root import temporary_project
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.install import config_adapter  # noqa: E402
 from omh.system.local_store import atomic_replace_text  # noqa: E402
 from omh.config_adapter import (  # noqa: E402

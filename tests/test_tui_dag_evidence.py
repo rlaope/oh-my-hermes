@@ -11,9 +11,7 @@ import unittest
 
 from _assertions import assert_contains, assert_excludes
 from _test_temp_root import temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.tui.dag_evidence import CATALOG, HANDOFF_BYTES, evidence, evidence_lines, read_handoff  # noqa: E402

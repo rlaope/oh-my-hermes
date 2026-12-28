@@ -14,9 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 import omh.workflows.web_qa_motion_capture_store as motion_store
 from omh.commands.web_qa_observations import add_web_qa_observation_commands

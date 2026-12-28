@@ -22,9 +22,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _test_temp_root import temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.awareness import (  # noqa: E402
     awareness_route_hint,
     awareness_route_hint_context_from_payload,

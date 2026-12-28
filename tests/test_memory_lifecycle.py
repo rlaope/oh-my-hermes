@@ -9,9 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from _test_temp_root import temporary_project_from_name
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.local_store import atomic_write_json
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh import memory_governance as governance

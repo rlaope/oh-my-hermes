@@ -18,9 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.metadata import PROVIDED_TOOLS, TOOL_FILE_STEMS  # noqa: E402
 from omh.plugin_bundle.omh.tools import BUILTIN_TOOL_NAMES  # noqa: E402
 from omh.plugin_bundle.omh.tools.omher_terminal_tool import (  # noqa: E402

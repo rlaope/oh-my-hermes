@@ -4,9 +4,7 @@ import re
 import unittest
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.tools import BUILTIN_TOOL_NAMES, builtin_tool_schemas  # noqa: E402
 from omh.quality.schema_overlap import (  # noqa: E402

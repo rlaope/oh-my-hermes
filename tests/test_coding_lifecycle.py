@@ -6,9 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _test_temp_root import temporary_omh_paths
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding_lifecycle import (
     CodingLifecycleError,
     record_codex_dispatch,

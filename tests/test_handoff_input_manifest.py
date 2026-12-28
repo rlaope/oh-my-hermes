@@ -19,9 +19,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding import handoff_input_manifest as manifest_module  # noqa: E402
 from omh.coding.handoff_input_manifest import (  # noqa: E402
     HANDOFF_INPUT_MANIFEST_PIN_SCHEMA_VERSION,

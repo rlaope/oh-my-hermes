@@ -19,9 +19,7 @@ import random
 import re
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_graphs import (  # noqa: E402
     dag_export_button_repair_run,

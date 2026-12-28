@@ -3,9 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.skills.catalog import builtin_definitions
 from omh.skills.catalog_types import ExpertQuestion, ProcedureCheck, SkillDefinition
 from omh.skills.procedure_validation import procedure_violation_ids

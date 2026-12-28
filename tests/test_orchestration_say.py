@@ -25,9 +25,7 @@ import time
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.catalogs.model_chain_table import MODEL_DISPLAY_LABELS as CORE_MODEL_LABELS  # noqa: E402
 from omh.plugin_bundle.omh import agent_board_bridge  # noqa: E402

@@ -3,9 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.context_safety import (
     MAX_RUN_HISTORY_EVENTS,
     RUN_CONTEXT_BUDGET_BYTES,

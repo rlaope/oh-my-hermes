@@ -6,9 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _test_temp_root import temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.executor_auth_signals import (  # noqa: E402
     EXECUTOR_AUTH_SIGNALS_SCHEMA_VERSION,

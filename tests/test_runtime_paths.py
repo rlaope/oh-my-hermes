@@ -11,9 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from _test_temp_root import temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import runtime_paths, runtime_reader
 from _module_patch import patch_modules
 

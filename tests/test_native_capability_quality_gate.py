@@ -31,9 +31,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.local_store import atomic_write_text  # noqa: E402
 from omh.maintenance.drift import drift_report, generated_artifacts  # noqa: E402
 from omh.skills.validation import validate_catalog_contract  # noqa: E402

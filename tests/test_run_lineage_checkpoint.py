@@ -32,9 +32,7 @@ from pathlib import Path
 
 from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_project
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding.action_gate import (  # noqa: E402
     START_EVIDENCE_BLOCKER,
     build_task_authority_envelope,

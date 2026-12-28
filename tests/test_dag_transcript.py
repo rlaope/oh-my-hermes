@@ -10,9 +10,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_graphs import graph, lane, root  # noqa: E402
 from _delegation_state import PARENT, homes  # noqa: E402

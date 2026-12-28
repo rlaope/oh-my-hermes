@@ -33,9 +33,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import todo_store
 from omh.plugin_bundle.omh.todo_store import (

@@ -9,9 +9,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import register  # noqa: E402
 from _plugin_context import SearchContext  # noqa: E402

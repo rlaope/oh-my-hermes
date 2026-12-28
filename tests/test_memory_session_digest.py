@@ -32,9 +32,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.paths import OmhPaths  # noqa: E402
 from omh.plugin_bundle.omh import memory_provider  # noqa: E402
 from omh.plugin_bundle.omh.hermes_memory import HERMES_MEMORY_DELIMITER, demotion_origin_ref  # noqa: E402

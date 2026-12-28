@@ -4,9 +4,7 @@ import json
 from datetime import datetime, timezone
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
 from omh.workflows.memory_lifecycle import (
     apply_memory_correction,

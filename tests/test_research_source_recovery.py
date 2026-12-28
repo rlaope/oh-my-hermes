@@ -12,9 +12,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.skills.render import agent_skill_templates, builtin_skill_templates
 from omh.workflows.research_source_recovery import (
     CLAIM_BOUNDARY,

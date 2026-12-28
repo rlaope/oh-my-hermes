@@ -3,9 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.agentic_playbook import AGENTIC_PLAYBOOK_SCHEMA_VERSION, classify_agentic_playbook
 from omh.coding_delegation import build_coding_delegation_payload
 from omh.routing.chat import public_chat_route_payload

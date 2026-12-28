@@ -26,9 +26,7 @@ import sys
 from types import ModuleType
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 UPSTREAM: Path = (
     Path(__file__).resolve().parents[1]

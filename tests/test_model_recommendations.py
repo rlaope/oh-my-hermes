@@ -7,9 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _assertions import assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.model_recommendations import (  # noqa: E402
     MODEL_RECOMMENDATION_CATALOG_SCHEMA_VERSION,

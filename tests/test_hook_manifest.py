@@ -6,9 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _assertions import assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.capabilities.hooks import hook_manifest
 from omh.install.hook_integrity import HOOK_REVIEWS, VALID_HOOK_EVENTS

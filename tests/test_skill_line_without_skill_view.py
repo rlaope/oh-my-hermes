@@ -15,9 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import skill_shortlist  # noqa: E402
 from omh.plugin_bundle.omh.hooks import llm_hooks  # noqa: E402
 

@@ -21,9 +21,7 @@ from unittest.mock import patch
 from _fixture_files import write_json_fixture
 from _assertions import assert_fields
 from _test_temp_root import temporary_omh_workspace
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
 from omh.local_store import atomic_write_text
 from omh.memory import (

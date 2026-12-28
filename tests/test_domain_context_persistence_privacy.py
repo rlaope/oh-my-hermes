@@ -3,9 +3,7 @@ from __future__ import annotations
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding_lifecycle import start_codex_delegation_lifecycle
 from project_identity_fixture import project_identity

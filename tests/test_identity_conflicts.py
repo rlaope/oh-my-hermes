@@ -29,9 +29,7 @@ from tempfile import TemporaryDirectory
 
 from _test_temp_root import temporary_project
 from _assertions import assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.commands import setup as setup_commands
 from omh.config_adapter import ensure_external_dir, read_config, write_config
 from omh.install.identity_conflicts import (

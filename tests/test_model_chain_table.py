@@ -22,9 +22,7 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.catalogs.model_chain_table import (
     CHAIN_SURFACE_PURPOSES,
     MODEL_CHAIN_TABLE_PATH,

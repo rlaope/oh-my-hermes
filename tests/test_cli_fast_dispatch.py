@@ -15,9 +15,7 @@ import subprocess
 import sys
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands.bare_launch import add_top_level_options  # noqa: E402
 from omh.commands.fast_dispatch import SUBCOMMAND_REGISTRARS, build_fast_parser, registrar_for  # noqa: E402

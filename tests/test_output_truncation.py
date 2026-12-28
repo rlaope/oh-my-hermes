@@ -6,9 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding._hermes_child_process import (  # noqa: E402
     BoundedStreamCapture,

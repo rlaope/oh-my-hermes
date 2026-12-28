@@ -22,9 +22,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.maintenance import advisory
 from omh.maintenance.advisory import MEMORY_STALE_AFTER_DAYS, check_hermes_memory_staleness
 from omh.plugin_bundle.omh.hermes_memory import (

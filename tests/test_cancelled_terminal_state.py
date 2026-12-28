@@ -16,9 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _test_temp_root import temporary_project_from_name
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding.executor_progress import (  # noqa: E402
     CLOSING_EVENT_TYPES,
     PROGRESS_EVENT_TYPES,

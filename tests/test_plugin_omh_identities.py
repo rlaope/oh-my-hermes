@@ -15,9 +15,7 @@ import unittest
 from pathlib import Path
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.hooks import nudge_budget
 from omh.plugin_bundle.omh.hooks.llm_hooks import (

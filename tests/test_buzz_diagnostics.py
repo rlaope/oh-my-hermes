@@ -7,9 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh.buzz_diagnostics import probe_buzz

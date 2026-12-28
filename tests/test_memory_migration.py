@@ -8,9 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _test_temp_root import temporary_project_from_name
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.local_store import atomic_write_json, read_json_object
 from omh.paths import OmhPaths
 from omh.plugin_bundle.omh.memory_governance import canonical_payload_digest

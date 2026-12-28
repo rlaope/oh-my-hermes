@@ -7,9 +7,7 @@ from tempfile import TemporaryDirectory
 
 from _test_temp_root import temporary_root
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding.project_governance import (
     discover_project_governance,
     governance_handoff_attachment,

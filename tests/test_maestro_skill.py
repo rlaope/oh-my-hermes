@@ -14,9 +14,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.orchestration_vocabulary import HERMES_HARNESS_DEFAULT_WORDING
 from omh.commands.coding import FANOUT_STATUS_WAIT_DEFAULT_TIMEOUT_SECONDS

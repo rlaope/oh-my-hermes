@@ -12,9 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from _assertions import assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.cli import main  # noqa: E402
 from omh.quality import self_check, self_check_scenarios  # noqa: E402

@@ -3,9 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.catalogs.specialists import recommend_specialist, specialist_definitions, validate_specialist_catalog
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
 from omh.quality.specialist_work import (

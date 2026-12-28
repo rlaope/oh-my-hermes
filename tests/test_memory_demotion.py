@@ -22,9 +22,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _assertions import assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.memory import approve_project_memory_candidate, capture_project_memory_candidate
 from project_identity_fixture import memory_paths as resolve_paths
 from omh.plugin_bundle.omh.hermes_memory import (

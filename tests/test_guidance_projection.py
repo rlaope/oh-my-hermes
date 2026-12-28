@@ -14,9 +14,7 @@ from tempfile import TemporaryDirectory
 
 from _assertions import assert_fields
 from _test_temp_root import temporary_omh_paths
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.install.guidance_projection import (
     DRIFT_STATES,
     GUIDANCE_PROJECTION_STATUS_KEYS,

@@ -19,9 +19,7 @@ from _fixture_files import write_json_fixture
 from _assertions import assert_fields
 from _test_temp_root import temporary_root
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.capabilities.toggles import (  # noqa: E402
     ORG_RULE_SOURCE_POLICY_SCHEMA_VERSION,

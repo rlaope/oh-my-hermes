@@ -9,9 +9,7 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import persistent_gateway as pg  # noqa: E402
 from omh.plugin_bundle.omh.hooks import gateway_hooks  # noqa: E402

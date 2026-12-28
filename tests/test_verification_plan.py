@@ -20,9 +20,7 @@ import unittest
 from unittest.mock import patch
 
 from _test_temp_root import temporary_project_from_name
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.verification_plan import (  # noqa: E402
     VERIFICATION_PLAN_SCHEMA_VERSION,

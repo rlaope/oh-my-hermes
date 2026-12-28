@@ -16,9 +16,7 @@ from __future__ import annotations
 import unittest
 
 from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.system.metadata_safety import is_raw_pii_shaped
 from omh.system.platform_envelope import (

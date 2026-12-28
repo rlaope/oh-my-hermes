@@ -27,9 +27,7 @@ import unittest
 from unittest import mock
 
 from _test_temp_root import temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.fanout_confinement import _git_write_roots  # noqa: E402
 from omh.system.paths import OmhPaths  # noqa: E402

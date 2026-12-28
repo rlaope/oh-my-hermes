@@ -18,9 +18,7 @@ import textwrap
 import time
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.hermes_child_arm_setup import (  # noqa: E402
     ArmSetup,

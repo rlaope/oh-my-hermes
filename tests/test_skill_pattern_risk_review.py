@@ -34,9 +34,7 @@ import tempfile
 import unittest
 from typing import Any
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.local_store import atomic_write_text  # noqa: E402
 from omh.workflows.plugin_risk_audit import (  # noqa: E402
     PLUGIN_RISK_AUDIT_SCHEMA_VERSION,

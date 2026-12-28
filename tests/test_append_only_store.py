@@ -26,9 +26,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.system.append_only_store import (
     RAW_OR_HIDDEN_KEYS,
     URL_SHAPED,

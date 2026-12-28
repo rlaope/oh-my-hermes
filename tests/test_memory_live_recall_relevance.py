@@ -30,9 +30,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from memory_recall_fixture import included_ids, payload, reviewed, selection  # noqa: E402
 from project_identity_fixture import memory_paths as resolve_paths, seed_project_identity  # noqa: E402
 from omh.plugin_bundle.omh import memory_prefetch_receipt as receipts  # noqa: E402

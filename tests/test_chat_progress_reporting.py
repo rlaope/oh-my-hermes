@@ -5,9 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.codex_progress import summarize_codex_jsonl_text
 from omh.paths import resolve_paths
 from omh.wrapper.executor_sessions import open_executor_session, record_executor_session_result

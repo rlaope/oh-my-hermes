@@ -23,9 +23,7 @@ import unittest
 from unittest import mock
 
 from _assertions import assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase  # noqa: E402
 from _verification_python import verification_python  # noqa: E402

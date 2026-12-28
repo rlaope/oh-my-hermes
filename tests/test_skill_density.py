@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.quality.skill_density import (  # noqa: E402
     COMPRESSION_KEEP_ORIGINAL_DELTA_PERCENT,
     DENSITY_FILLER_HIT_CEILING,

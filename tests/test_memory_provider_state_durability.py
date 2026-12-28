@@ -18,9 +18,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from test_memory_prefetch_canonical import approve, provider, serve
 from omh.plugin_bundle.omh import memory_provider as provider_module
 from omh.plugin_bundle.omh import memory_state_files

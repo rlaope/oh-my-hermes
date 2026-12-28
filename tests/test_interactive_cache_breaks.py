@@ -13,9 +13,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from _assertions import assert_contains, assert_excludes
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands.main import main as omh_main  # noqa: E402
 from omh.maintenance import cache_report  # noqa: E402

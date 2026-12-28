@@ -10,9 +10,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.cli import main as cli_main  # noqa: E402
 from omh.install.config_adapter import (  # noqa: E402

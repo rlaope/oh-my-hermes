@@ -8,9 +8,7 @@ from unittest.mock import patch
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _test_temp_root import temporary_project, temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding import status_board  # noqa: E402
 from omh.coding.inflight import write_inflight_marker  # noqa: E402

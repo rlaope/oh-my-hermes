@@ -6,9 +6,7 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 from _assertions import assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.surfaces.hermes_processes import HERMES_PROCESS_SCHEMA_VERSION, observe_hermes_processes
 
 

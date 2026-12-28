@@ -6,9 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.external_effect_receipts import read_external_effect_receipts
 from omh.paths import resolve_paths
 from omh.surfaces.work_artifact_copy import (

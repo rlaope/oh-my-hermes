@@ -11,9 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.quality.cross_harness_benchmark import (  # noqa: E402
     evaluate_submission,

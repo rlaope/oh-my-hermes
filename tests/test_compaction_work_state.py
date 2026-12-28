@@ -13,9 +13,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes  # noqa: E402
 from omh.plugin_bundle.omh import compaction_work_state, dag_run  # noqa: E402

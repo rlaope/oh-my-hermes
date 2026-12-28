@@ -12,9 +12,7 @@ from unittest import mock
 from _test_temp_root import temporary_project_from_name
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _cli_harness import fanout_dispatch_args, run_cli  # noqa: E402
 from _verification_python import verification_python, verification_python_path  # noqa: E402

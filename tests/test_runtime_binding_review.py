@@ -8,9 +8,7 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import runtime_paths as paths
 from omh.plugin_bundle.omh.hooks import llm_hooks, tool_hooks, session_hooks
 from _module_patch import patch_modules

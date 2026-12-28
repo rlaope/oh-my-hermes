@@ -9,9 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from memory_recall_fixture import GLOBAL, reviewed  # noqa: E402
 from omh.plugin_bundle.omh import memory_recall_selector as selector, memory_records as records  # noqa: E402
 from omh.plugin_bundle.omh import memory_recall_support as support  # noqa: E402

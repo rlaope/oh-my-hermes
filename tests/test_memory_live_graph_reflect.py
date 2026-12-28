@@ -14,9 +14,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.catalogs.roles import role_definitions, role_file_markdown  # noqa: E402
 from omh.plugin_bundle.omh.memory_dreaming import (  # noqa: E402

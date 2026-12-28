@@ -4,9 +4,7 @@ from dataclasses import replace
 import unittest
 
 from _assertions import assert_contains
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.skills.catalog import builtin_definitions
 from omh.skills.catalog_types import SkillDefinition
 from omh.skills.procedure_validation import procedure_violation_ids

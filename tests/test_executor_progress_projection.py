@@ -5,9 +5,7 @@ import unittest
 
 from _assertions import assert_excludes, assert_fields
 from _test_temp_root import temporary_omh_paths
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.codex_progress import summarize_codex_jsonl_text
 from omh.coding.executor_progress import _ROUTING_CATEGORIES
 from omh.coding.model_routing import MODEL_CATEGORIES

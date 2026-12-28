@@ -16,9 +16,7 @@ import unittest
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli  # noqa: E402
 from _delegation_state import PARENT, homes, start, stop  # noqa: E402

@@ -23,9 +23,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase  # noqa: E402
 from omh.coding.fanout import build_fanout_contract  # noqa: E402

@@ -20,9 +20,7 @@ from typing import Any, Callable
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh.sqlite_readonly import connect_readonly  # noqa: E402
 

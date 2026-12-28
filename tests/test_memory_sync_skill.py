@@ -6,9 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _assertions import assert_contains, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _cli_harness import run_cli
 from omh.catalogs.roles import roles_reference_markdown

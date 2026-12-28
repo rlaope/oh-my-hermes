@@ -27,9 +27,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.workflows.native_capability_blueprint import (  # noqa: E402
     BLUEPRINT_DIGEST_KEYS,
     BLUEPRINT_PRIVACY,

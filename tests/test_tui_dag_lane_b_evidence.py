@@ -10,9 +10,7 @@ import time
 import unittest
 
 from _assertions import assert_contains, assert_excludes
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_graphs import graph as make_graph, lane, root  # noqa: E402
 from _delegation_state import PARENT, homes  # noqa: E402

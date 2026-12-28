@@ -10,9 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 import test_dag_tool as dag_tests  # noqa: E402
 from _delegation_state import PARENT, homes, start  # noqa: E402

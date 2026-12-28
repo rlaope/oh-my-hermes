@@ -3,9 +3,7 @@ from __future__ import annotations
 import unicodedata
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 import _skill_contracts as contracts
 import _skill_routes as routes

@@ -16,9 +16,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _assertions import assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _verification_python import verification_python  # noqa: E402
 

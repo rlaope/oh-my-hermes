@@ -13,9 +13,7 @@ from unittest.mock import patch
 from _fixture_files import write_json_fixture
 from _assertions import assert_excludes, assert_fields
 from _test_temp_root import temporary_omh_paths
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.maintenance.doctor import _awareness_delivery_check
 from omh.paths import resolve_paths
 from omh.plugin_bundle.omh import awareness_delivery

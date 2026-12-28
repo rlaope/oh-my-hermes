@@ -7,9 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands.main import main  # noqa: E402
 from omh.system.tracker_content import loads_tracker_event_json, normalize_tracker_content  # noqa: E402

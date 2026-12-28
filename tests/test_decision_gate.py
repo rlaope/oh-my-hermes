@@ -37,9 +37,7 @@ from typing import Any
 
 from _assertions import assert_fields
 from _test_temp_root import temporary_project, temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.catalogs.playbooks import inspect_playbook, list_playbooks  # noqa: E402
 from omh.local_store import atomic_write_text  # noqa: E402
 from omh.runtime.artifacts import validate_runtime  # noqa: E402

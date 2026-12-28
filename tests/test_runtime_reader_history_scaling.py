@@ -8,9 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import runtime_reader
 

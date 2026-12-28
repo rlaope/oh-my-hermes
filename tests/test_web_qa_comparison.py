@@ -5,9 +5,7 @@ from datetime import UTC, datetime, timedelta
 import hashlib
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.workflows.web_qa_comparison import compare_web_qa_observations
 from omh.workflows.web_qa_observation_plan import build_web_qa_observation_plan

@@ -28,9 +28,7 @@ import unittest
 from pathlib import Path
 
 from _assertions import assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.project_governance import (  # noqa: E402
     ORG_SAFETY_RULE_SOURCE_REASON_CODES,

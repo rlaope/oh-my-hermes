@@ -12,9 +12,7 @@ from typing import Iterator
 import unittest
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.quality.routing_question_corpus import (  # noqa: E402
     DETERMINISTIC_ARM,

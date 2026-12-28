@@ -16,9 +16,7 @@ import unittest
 
 from _test_temp_root import temporary_project
 from _fanout_fixtures import _git, _make_repo
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.unit_execution_state import (  # noqa: E402
     UNIT_STATE_DATA_MISSING,

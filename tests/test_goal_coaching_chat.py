@@ -5,9 +5,7 @@ import json
 from pathlib import Path
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.wrapper.contract import build_chat_interaction_payload, build_goal_quality_coaching_card
 from omh.workflows import goal_quality_coaching
 from omh.workflows.goal_ledger import goal_message_states_acceptance_criteria

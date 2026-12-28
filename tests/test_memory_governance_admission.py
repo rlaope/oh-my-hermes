@@ -9,9 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import memory_governance as governance
 from omh.plugin_bundle.omh.hermes_memory import classify_record_expiry
 from _memory_governance_fixtures import NOW, _approved_artifact, _evaluate, _iso

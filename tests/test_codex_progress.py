@@ -7,9 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.codex_progress import (
     build_codex_prompt_handling_contract,
     build_codex_review_summary,

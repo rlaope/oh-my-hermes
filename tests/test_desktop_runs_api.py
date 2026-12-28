@@ -15,9 +15,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes, route  # noqa: E402
 from _standalone_bundle import bundle_dir  # noqa: E402

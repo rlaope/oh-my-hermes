@@ -32,9 +32,7 @@ from unittest import mock
 
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID, AWS_TEMPORARY_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding import isolation as isolation_module  # noqa: E402
 from omh.coding.action_gate import (  # noqa: E402

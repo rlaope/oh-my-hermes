@@ -6,9 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.prompting import select_executor_prompting_strategy
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload

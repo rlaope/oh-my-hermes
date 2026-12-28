@@ -30,9 +30,7 @@ from pathlib import Path
 
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_excludes
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import turn_authorship
 from omh.plugin_bundle.omh.awareness_delivery import (

@@ -10,9 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _assertions import assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.paths import OmhPaths
 from omh.surfaces.hermes_sessions import HERMES_SESSION_SCHEMA_VERSION, LIVE_WINDOW_SECONDS, observe_hermes_sessions
 

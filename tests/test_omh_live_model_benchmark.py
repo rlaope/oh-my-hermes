@@ -10,9 +10,7 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_excludes
 from _test_temp_root import temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.unit_prompt_protocol import (  # noqa: E402
     HIGH_EFFORT_CALIBRATIONS,

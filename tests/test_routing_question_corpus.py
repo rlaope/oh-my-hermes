@@ -9,9 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.quality import routing_question_corpus as corpus_reader  # noqa: E402
 from omh.quality.reported_rate import reported_rate_shape_errors  # noqa: E402

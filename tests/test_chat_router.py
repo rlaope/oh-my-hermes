@@ -7,9 +7,7 @@ import unittest
 from unittest import mock
 
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.chat_router import (
     extract_message_text,
     public_route_payload,

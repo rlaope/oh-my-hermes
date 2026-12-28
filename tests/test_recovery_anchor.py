@@ -28,9 +28,7 @@ import unittest
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.workflows.recovery_anchor import (  # noqa: E402
     ANCHOR_STATES,
     ANCHOR_TARGET_TYPES,

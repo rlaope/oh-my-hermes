@@ -12,9 +12,7 @@ from unittest import mock
 
 from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands.main import main as omh_main  # noqa: E402
 from omh.hud import build_hud_payload  # noqa: E402

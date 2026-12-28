@@ -19,9 +19,7 @@ import unittest
 from unittest.mock import patch
 
 from _test_temp_root import temporary_root
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from project_identity_fixture import memory_paths as resolve_paths  # noqa: E402
 from test_memory_prefetch_canonical import approve, provider, rendered_ids  # noqa: E402

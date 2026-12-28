@@ -9,9 +9,7 @@ from unittest.mock import patch
 
 from _test_temp_root import temporary_project_from_name
 from _assertions import assert_fields
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.goal_ledger import (  # noqa: E402
     cancel_goal_ledger,

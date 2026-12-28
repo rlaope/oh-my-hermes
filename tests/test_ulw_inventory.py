@@ -20,9 +20,7 @@ import re
 import unittest
 from dataclasses import asdict
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.catalogs.ulw_surfaces import (
     ULW_README_REGION_BEGIN,
     ULW_README_REGION_END,

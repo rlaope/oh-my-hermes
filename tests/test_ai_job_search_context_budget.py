@@ -14,9 +14,7 @@ import hashlib
 import json
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.capabilities.skills import skill_capabilities
 from omh.maintenance import release
 from omh.plugin_bundle.omh.tools.capability_tool import standalone_skill_capability_items

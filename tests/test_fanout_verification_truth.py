@@ -24,9 +24,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _fanout_host_fence import host_cannot_fence_fanout  # noqa: E402
 from _platform_support import requires_posix  # noqa: E402

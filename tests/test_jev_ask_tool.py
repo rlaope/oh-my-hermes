@@ -19,9 +19,7 @@ from unittest.mock import patch
 
 from _assertions import assert_excludes, assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.coding.model_contracts import (  # noqa: E402
     DECLARED_MODEL_CONTRACT_PROJECTIONS,
     MODEL_CONTRACTS,

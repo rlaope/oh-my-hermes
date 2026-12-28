@@ -19,9 +19,7 @@ from unittest import mock
 
 from _assertions import assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.coding.coding_delegation import (  # noqa: E402
     _safety_preflight_request,

@@ -9,9 +9,7 @@ import subprocess
 import sys
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.quality.reported_rate import reported_rate_shape_errors
 from omh.skills.hermes_parity import CONSOLIDATION_CANDIDATES, hermes_skill_parity_payload

@@ -17,9 +17,7 @@ from pathlib import Path
 from threading import Thread
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from _test_temp_root import make_test_tempdir  # noqa: E402
 from omh.coding.executor_presets import PRESETS, get_preset, preset_ids  # noqa: E402

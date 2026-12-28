@@ -48,9 +48,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 
 from omh.commands import setup as setup_commands
 from omh.commands.language import MESSAGES

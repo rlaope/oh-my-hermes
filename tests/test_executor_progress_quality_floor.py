@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _local_package import load_local_package
-
-load_local_package()
+import _load_local_omh  # noqa: F401
 from omh.context_safety import (
     CODING_PROGRESS_REPORTABLE_EVENTS,
     build_progress_event as build_chat_progress_event,
