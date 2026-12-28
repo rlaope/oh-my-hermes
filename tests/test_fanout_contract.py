@@ -6,6 +6,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
+import os
+import sys
 
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
@@ -1029,9 +1031,6 @@ class FanoutCliTests(unittest.TestCase):
         without spawning a real agent CLI. The readiness probe resolves the
         owner binary live, so the test ships its own `claude` shim on PATH
         instead of assuming the machine has one (the CI runners do not)."""
-        import os
-        import sys
-
         with temporary_root() as root:
             bin_dir = root / "bin"
             bin_dir.mkdir()
@@ -1102,9 +1101,6 @@ class FanoutCliTests(unittest.TestCase):
         flag left, never overrides it -- same claude shim pattern as
         `test_coding_run_builds_and_dispatches_one_unit_through_the_fanout_bridge`,
         the CLI path hits the live readiness probe even under `--dry-run`."""
-        import os
-        import sys
-
         from omh.coding.fanout_dispatch import dispatch_model_preferences_path
         from omh.system.local_store import atomic_write_json
 
@@ -1172,9 +1168,6 @@ class FanoutCliTests(unittest.TestCase):
         before the prompt) -- the run CLI test path hits the live readiness
         probe, so this ships its own `codex` shim on PATH rather than
         assuming the machine has one."""
-        import os
-        import sys
-
         with temporary_root() as root:
             bin_dir = root / "bin"
             bin_dir.mkdir()

@@ -5,6 +5,8 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import subprocess
+import sys
 
 from _assertions import assert_fields
 from _local_package import load_local_package
@@ -12,6 +14,8 @@ from _local_package import load_local_package
 load_local_package()
 
 from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler
+from omh.plugin_bundle.omh import completion_store as store
+from omh.plugin_bundle.omh.todo_store import todo_path
 
 
 class NativeCompletionTest(unittest.TestCase):
@@ -192,7 +196,6 @@ class NativeCompletionTest(unittest.TestCase):
         self.assertEqual(read['checkpoint']['results'][3]['findings'], ['Missing error check'])
 
     def test_expiry_keeps_history_and_never_reclassifies_it_clean(self):
-        from omh.plugin_bundle.omh import completion_store as store
         key = self.capture()
         self.record(key)
         with patch.object(store.time, 'time', return_value=store.time.time() + store.STALE_SECONDS + 1):
@@ -230,7 +233,6 @@ class NativeCompletionTest(unittest.TestCase):
         self.assertNotIn(secret, json.dumps(self.recall(key)))
 
     def test_bounded_capacity_refuses_without_evicting_history(self):
-        from omh.plugin_bundle.omh import completion_store as store
         key = self.capture()
         self.record(key)
         path = self.home / 'runtime/completion/records.json'
@@ -252,8 +254,6 @@ class NativeCompletionTest(unittest.TestCase):
         self.assertEqual(self.recall(key)['status'], 'malformed')
 
     def test_new_process_can_read_prior_session_declarations(self):
-        import subprocess
-        import sys
         key = self.capture()
         self.record(key, kind='review', findings=['Review found a missing guard'])
         args = {'action': 'recall', 'checkpoint_id': key, 'revision': 'rev-a', 'environment': 'offline-fixture'}
@@ -292,7 +292,6 @@ class NativeCompletionTest(unittest.TestCase):
         self.assertEqual(sorted(r['summary'] for r in rows), [f'Result {i}' for i in range(8)])
 
     def test_stale_todo_timestamp_cannot_be_refreshed_by_touching_file(self):
-        from omh.plugin_bundle.omh.todo_store import todo_path
         self.capture()
         path = todo_path(self.home, 'parent')
         data = json.loads(path.read_text())
@@ -325,7 +324,6 @@ class NativeCompletionTest(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), before)
 
     def test_missing_todo_items_is_structured_refusal(self):
-        from omh.plugin_bundle.omh.todo_store import todo_path
         self.capture()
         path = todo_path(self.home, 'parent')
         data = json.loads(path.read_text())
@@ -336,9 +334,6 @@ class NativeCompletionTest(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(os, 'mkfifo'), 'FIFO requires POSIX')
     def test_fifo_todo_is_refused_without_blocking_other_writers(self):
-        import subprocess
-        import sys
-        from omh.plugin_bundle.omh.todo_store import todo_path
         key = self.capture()
         path = todo_path(self.home, 'parent')
         path.unlink()
@@ -363,7 +358,6 @@ class NativeCompletionTest(unittest.TestCase):
 
     def test_unsupported_lock_backend_does_not_write(self):
         from contextlib import contextmanager
-        from omh.plugin_bundle.omh import completion_store as store
         key = self.capture()
         path = self.home / 'runtime/completion/records.json'
         before = path.read_bytes()
@@ -375,7 +369,6 @@ class NativeCompletionTest(unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
 
     def test_checkpoint_respects_pending_acceptance_and_deferral(self):
-        from omh.plugin_bundle.omh.todo_store import todo_path
         self.capture()
         path = todo_path(self.home, 'parent')
         for change in ({'plan_stage': 'awaiting_acceptance'}, {'deferred_reason': 'Person said stop'}):

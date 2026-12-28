@@ -8,11 +8,13 @@ import unittest
 from pathlib import Path
 from threading import Event, current_thread
 from unittest.mock import patch
+import sqlite3
+from contextlib import closing
 
 from omh.tui.gateway import ServerRequest
-from omh.tui.kanban_actions import COMMENT, KanbanClient
+from omh.tui.kanban_actions import COMMENT, KanbanClient, Action, TASK_ID, Ticket, TicketRef
 from omh.tui.kanban_guards import PreconditionPin
-from omh.tui.kanban_query import BoardQuery, LENSES
+from omh.tui.kanban_query import BoardQuery, LENSES, query_board_sqlite
 from omh.tui.kanban_ticket import TicketEvidenceReader
 from omh.tui.kanban_view import ActionOption, KanbanView
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, TAB, Key, Paste
@@ -62,11 +64,6 @@ class KanbanWorkspaceTests(unittest.TestCase):
         return KanbanClient({"HERMES_KANBAN_HOME": str(self.fixture_home)})
 
     def test_fractional_task_times_survive_page_boundaries(self) -> None:
-        from contextlib import closing
-        import sqlite3
-        from omh.tui.kanban_actions import TASK_ID, Ticket, TicketRef
-        from omh.tui.kanban_query import query_board_sqlite
-
         with closing(sqlite3.connect(":memory:")) as db:
             db.execute("CREATE TABLE tasks (id, title, status, assignee, block_kind, claim_lock, worker_pid, "
                        "model_override, provider_override, created_at REAL)")
@@ -175,11 +172,6 @@ class KanbanWorkspaceTests(unittest.TestCase):
         self.assertEqual(before_current, after_current)
 
     def test_bad_ids_never_consume_page_slots(self) -> None:
-        from contextlib import closing
-        import sqlite3
-        from omh.tui.kanban_actions import TASK_ID, Ticket, TicketRef
-        from omh.tui.kanban_query import query_board_sqlite
-
         with closing(sqlite3.connect(":memory:")) as db:
             db.execute("CREATE TABLE tasks (id, title, status, assignee, block_kind, claim_lock, worker_pid, "
                        "model_override, provider_override, created_at REAL)")
@@ -325,9 +317,6 @@ class KanbanWorkspaceTests(unittest.TestCase):
         self.assertFalse(client.writes)
 
     def test_missing_scope_fields_do_not_broaden_board_queries(self) -> None:
-        from contextlib import closing
-        import sqlite3
-        from omh.tui.kanban_actions import TASK_ID, Ticket, TicketRef
         from omh.tui.kanban_query import query_board_sqlite, query_tickets_memory
 
         with closing(sqlite3.connect(":memory:")) as db:
@@ -585,8 +574,6 @@ class KanbanWorkspaceTests(unittest.TestCase):
         self.assertFalse(client.writes)
 
     def test_cancelled_action_load_cannot_change_a_confirmed_actions_pin(self) -> None:
-        from omh.tui.kanban_actions import Action, Ticket, TicketRef
-
         ticket = Ticket(TicketRef("demo", "t_aaaa1111"), "Target", "ready")
         old_pin = PreconditionPin(expected_revision="old")
         shown_pin = PreconditionPin(expected_revision="shown")
@@ -632,8 +619,6 @@ class KanbanWorkspaceTests(unittest.TestCase):
             release.set()
 
     def test_action_options_cached_and_confirm_gate_enforced_with_cancel_default(self) -> None:
-        from omh.tui.kanban_actions import Action, Ticket, TicketRef
-        from omh.tui.kanban_view import ActionOption, KanbanView
         from omh.tui.keys import UP
 
         ref = TicketRef("demo", "t_aaaa1111")

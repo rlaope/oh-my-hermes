@@ -23,6 +23,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 
 from _hermes_session_rows import compacted, row as session_row, write_sessions
 from _tui_clocks import FrameClock as Clock
@@ -48,6 +49,7 @@ from omh.tui.theme import (
     without_colour,
 )
 from omh.tui.width import cell_width, line_width
+from omh.tui.git_status import GitState
 
 # A local session's stored id, as `session.create` names it, and the key Hermes records on a process its turn
 # starts: the route `local_source` (gateway/session_local_recovery.py:41-45) and `build_session_key`
@@ -898,10 +900,6 @@ class RowTests(unittest.TestCase):
         self.assertTrue(self.app.bg_row_shown)
 
     def test_the_branch_stays_between_the_badge_and_the_row(self) -> None:
-        from types import SimpleNamespace
-
-        from omh.tui.git_status import GitState
-
         self.wide()
         self.app.git = SimpleNamespace(state=GitState("main", 0, 0), refresh=lambda: None, stop=lambda: None)
         self.deliver(process(notify=True))
@@ -948,10 +946,6 @@ class RowTests(unittest.TestCase):
         """The narrow-width order: the session's title goes first, then the row shortens (its label, then who will be
         told, then the call) and goes, and only then does the right side shorten; the badge and the branch go after
         that, as before."""
-        from types import SimpleNamespace
-
-        from omh.tui.git_status import GitState
-
         model = "deepseek/deepseek-v4.1-flash"
         seen = set()
         for cols in range(230, 19, -1):

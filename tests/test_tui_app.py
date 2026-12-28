@@ -69,7 +69,7 @@ from omh.tui.launch import (
     BOTS_HOME_ENV, CLOSED_EXIT, FALLBACK_EXIT, FALLBACK_SENTINEL_ENV, RUNTIME_ENV, RUNTIME_OWN_VALUE, SESSION_FILE_ENV,
 )
 from omh.tui.live_sessions import LIVE_SESSIONS_FILE, PENDING_MARKER
-from omh.tui.modes import ACCEPT_LABEL, PLAN_LABEL, info_line
+from omh.tui.modes import ACCEPT_LABEL, PLAN_LABEL, info_line, model_forms
 from omh.tui.screen import CLEAR_SCREEN_AND_SCROLLBACK, ERASE_SCROLLBACK
 from omh.tui.style import Span
 from omh.tui.theme import DEFAULT_THEME, theme_named
@@ -1522,8 +1522,6 @@ class InfoLineRightTests(unittest.TestCase):
         self.assertEqual((app.context_percent, app.context_used, app.context_max), (75, 150_000, 200_000))
 
     def test_a_model_has_up_to_three_names_longest_first(self) -> None:
-        from omh.tui.modes import model_forms
-
         self.assertEqual(model_forms(self.MODEL), (self.MODEL, "deepseek-v4.1-flash-ultrafast", "v4.1-flash-ultrafast"))
         self.assertEqual(model_forms("claude-opus-5-5"), ("claude-opus-5-5", "opus-5-5"))
         self.assertEqual(model_forms("openrouter/gpt5"), ("openrouter/gpt5", "gpt5"))
@@ -1534,8 +1532,6 @@ class InfoLineRightTests(unittest.TestCase):
 
     def test_no_name_of_a_shipped_model_is_a_bare_version(self) -> None:
         from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
-        from omh.tui.modes import model_forms
-
         chains = SHIPPED_MODEL_RECOMMENDATIONS["categories"].values()
         for alias in sorted({entry["model_alias"] for chain in chains for entry in chain}):
             for model in (alias, f"vendor/{alias}"):
@@ -1712,8 +1708,6 @@ class SlotArmingTests(unittest.TestCase):
 
 class ShellLineTests(unittest.TestCase):
     def test_a_line_printed_after_the_terminal_is_restored_carries_no_escape_sequence(self) -> None:
-        import io
-
         from omh.tui.app import _say
 
         stream = io.StringIO()

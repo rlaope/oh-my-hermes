@@ -274,8 +274,6 @@ class WorkingTreeFingerprintTests(unittest.TestCase):
                 _git(self.root, "config", "--file", str(overrides), key, "false")
 
     def test_descriptor_reads_preserve_raw_bytes_without_nofollow_flag(self) -> None:
-        from omh.quality import working_tree_fingerprint_content as content
-
         payload = b"raw\r\nbytes\x1aafter\x00\xff"
         tracked = self.root / "tracked.txt"
         _ = tracked.write_bytes(payload)
@@ -322,8 +320,6 @@ class WorkingTreeFingerprintTests(unittest.TestCase):
         self.assertEqual(tracked.read_bytes(), payload)
 
     def test_without_nofollow_a_replaced_named_path_is_rejected_before_read(self) -> None:
-        from omh.quality import working_tree_fingerprint_content as content
-
         tracked = self.root / "tracked.txt"
         with tracked.open("rb") as source:
             metadata = os.fstat(source.fileno())
@@ -352,8 +348,6 @@ class WorkingTreeFingerprintTests(unittest.TestCase):
         self.assertEqual(working_tree_content_fingerprint(self.root).state, WorkingTreeFingerprintState.DIRTY)
 
     def test_windows_stable_cpython_path_and_descriptor_shapes_remain_readable(self) -> None:
-        from omh.quality import working_tree_fingerprint_content as content
-
         payload = b"raw\r\nbytes\x1aafter\x00\xff"
         tracked = self.root / "stable.exe"
         _ = tracked.write_bytes(payload)

@@ -12,7 +12,7 @@ from test_tui_vim_mode import ESC, FAMILY, CHIP_TEXT, keys, normal, state, vim_a
 from test_tui_modes import type_text
 from test_tui_shortcuts import documented_keys
 from _vim_input import assert_state_after, assert_text_after, type_and_escape
-from omh.tui.composer import Composer, VIM_NORMAL
+from omh.tui.composer import Composer, VIM_NORMAL, _Register, _RepeatChange, _TOKEN_FIRST, _TOKEN_LAST
 from omh.tui.keys import BACKSPACE, CHAR, END, ENTER, HOME, LEFT, RIGHT, Key, Paste
 from omh.tui.shortcuts import SHORTCUTS
 
@@ -281,7 +281,6 @@ class DotRepeatRuntimeLimitsTests(unittest.TestCase):
 
     def test_bell_is_delivered_once_and_muted_failures_are_consumed(self) -> None:
         from omh.tui.app import BELL
-        from omh.tui.composer import _RepeatChange
         for muted in (False, True):
             with self.subTest(muted=muted):
                 app, client, _clock = vim_app(environ={"OMH_TUI_BELL": "0" if muted else "1"})
@@ -319,7 +318,6 @@ class DotRepeatRuntimeLimitsTests(unittest.TestCase):
         self.assertIsNone(c._repeat_change)
 
     def test_retained_record_byte_and_image_limits_are_inclusive(self) -> None:
-        from omh.tui.composer import _Register, _RepeatChange, _TOKEN_FIRST
         cases = (
             (_RepeatChange("i", 1, ((0, 0, ""),) * 9999),
              _RepeatChange("i", 1, ((0, 0, ""),) * 10000)),
@@ -344,7 +342,6 @@ class DotRepeatRuntimeLimitsTests(unittest.TestCase):
     def test_rejected_capture_releases_private_image_references(self) -> None:
         import gc
         import weakref
-        from omh.tui.composer import _Register, _RepeatChange, _TOKEN_FIRST
         class Image:
             pass
         c = normal("abc", 0, command="x")
@@ -361,7 +358,6 @@ class DotRepeatRuntimeLimitsTests(unittest.TestCase):
 
     def test_runtime_rejection_precedes_snapshot_and_token_allocation(self) -> None:
         from unittest.mock import patch
-        from omh.tui.composer import _RepeatChange
         c = normal("abc", 0)
         c._repeat_change = _RepeatChange("i", 1, ((0, 0, "Z" * 257),), 257)
         before = dict(c.__dict__)
@@ -440,7 +436,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
         return visits
 
     def test_preflight_step_limit_is_inclusive_and_counts_opened_lines(self):
-        from omh.tui.composer import _RepeatChange
         from omh.tui.vim_repeat import Limits
         # o/O each add their own newline in addition to the recipe replacement.
         for command in ("i", "o", "O"):
@@ -466,7 +461,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                             "materialized_bytes", 6, before_source=True)
 
     def test_preflight_put_bytes_include_delimiters_and_image_labels(self):
-        from omh.tui.composer import _Register, _RepeatChange
         from omh.tui.vim_repeat import Limits
         cases = [(_RepeatChange("p", 1, register=_Register("界", {}, {}, True)), 8),
                  (self._image_put(), 28)]
@@ -481,7 +475,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                     materialized_bytes=byte_count - 1), "materialized_bytes", byte_count)
 
     def test_preflight_chip_bytes_include_expansion_and_remapped_label(self):
-        from omh.tui.composer import _Register, _RepeatChange
         from omh.tui.vim_repeat import Limits
         label = "[Pasted text #1 · 1 chars]"
         for collision, expected in ((False, 60), (True, 62)):
@@ -522,7 +515,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                             before_source=True)
 
     def test_preflight_token_capacity_uses_union_of_text_and_stale_maps(self):
-        from omh.tui.composer import _TOKEN_FIRST, _TOKEN_LAST
         from omh.tui.vim_repeat import PreflightError
         c = normal("abc", 0)
         # An unmapped token in text also occupies a slot. A mapped duplicate
@@ -543,7 +535,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                         message="image token pool exhausted")
 
     def test_preflight_exhausted_65534_token_pool_rejects_before_allocation(self):
-        from omh.tui.composer import _TOKEN_FIRST, _TOKEN_LAST
         from omh.tui.vim_repeat import PreflightError
         c = normal("abc", 0)
         payload = ("stale", object())
@@ -554,7 +545,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                         message="image token pool exhausted")
 
     def test_preflight_failed_change_target_never_admits_following_recipe(self):
-        from omh.tui.composer import _RepeatChange
         from omh.tui.vim_repeat import PreflightError
         for command, message in (("cf~", "find target unavailable"),
                                  ('ci"', "motion/object unavailable"),
@@ -572,7 +562,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                           plan.final_atoms, plan.final_caret), (2, 1, 1, 0))
 
     def test_preflight_rejects_recipe_bounds_and_terminal_endpoint_atomically(self):
-        from omh.tui.composer import _RepeatChange
         from omh.tui.vim_repeat import PreflightError
         for recipe, terminal, message in (
                 (((-1, 1, ""),), 0, "recipe out of bounds"),
@@ -613,7 +602,6 @@ class DotRepeatPreflightTests(unittest.TestCase):
                 self.assertEqual(rejected, [1, 2, 3, 4, 5, 6])
 
     def test_preflight_arithmetic_limits_win_before_any_source_scanning(self):
-        from omh.tui.composer import _Register, _RepeatChange
         from omh.tui.vim_repeat import Limits
         c = normal("a" * 100, 0)
         cases = [

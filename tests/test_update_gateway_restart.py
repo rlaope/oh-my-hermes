@@ -30,7 +30,7 @@ from unittest.mock import patch
 from _test_temp_root import temporary_root
 from _module_patch import patch_modules
 from test_hermes_gateway_health import INSTALLED_AT, NOW, STARTED, state_record, write_home
-from omh.commands import bare_launch, update_gateway
+from omh.commands import bare_launch, update_gateway, setup
 from omh.commands.bare_launch import bare_launch_args
 from omh.commands.main import build_parser
 from omh.commands.update_gateway import (
@@ -299,16 +299,12 @@ class Terminal(io.StringIO):
 
 class CommandWiringTests(unittest.TestCase):
     def test_off_a_terminal_cmd_update_reaches_no_gateway_file(self) -> None:
-        from omh.commands import setup
-
         args = build_parser().parse_args(["update"])
         with patch.object(update_gateway, "stale_running_gateways", side_effect=AssertionError("read")), \
                 patch.object(setup, "_stdin_is_tty", return_value=False):
             self.assertEqual(setup._offer_gateway_restart(args, 0), 0)
 
     def test_a_terminal_asks_through_the_yes_no_picker_defaulting_to_no(self) -> None:
-        from omh.commands import setup
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "hermes"
             stale(root)
@@ -360,8 +356,6 @@ class CommandWiringTests(unittest.TestCase):
             self.assertIsNone(inspect.signature(call).parameters["popen"].default)
 
     def test_an_import_that_fails_after_the_update_offers_nothing_and_keeps_its_code(self) -> None:
-        from omh.commands import setup
-
         args = build_parser().parse_args(["update"])
         with patch_modules({"omh.commands.update_gateway": None}), \
                 patch.object(setup, "_ask_yes_no", side_effect=AssertionError("asked")):
@@ -369,15 +363,11 @@ class CommandWiringTests(unittest.TestCase):
                 self.assertEqual(setup._offer_gateway_restart(args, code), code)
 
     def test_the_re_entry_argv_needs_no_import_after_the_package_manager_ran(self) -> None:
-        from omh.commands import setup
-
         with patch.object(sys, "argv", ["omh", "update", "--restart-gateway"]), \
                 patch_modules({"omh.commands.update_gateway": None, "omh.install.self_update": None}):
             self.assertEqual(setup._reentry_argv_with_command_package_updated(), ["update", "--command-package-updated"])
 
     def test_ctrl_c_at_the_question_is_a_no_and_keeps_the_updates_code(self) -> None:
-        from omh.commands import setup
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "hermes"
             stale(root)
@@ -393,8 +383,6 @@ class CommandWiringTests(unittest.TestCase):
             self.assertIn(DECLINED_LINE.format(command="hermes gateway restart"), stdout.getvalue())
 
     def test_omh_output_json_on_a_terminal_asks_nothing(self) -> None:
-        from omh.commands import setup
-
         args = build_parser().parse_args(["update"])
         with patch.dict(os.environ, {"OMH_OUTPUT": "json"}), \
                 patch.object(update_gateway, "stale_running_gateways", side_effect=AssertionError("read")), \
@@ -402,8 +390,6 @@ class CommandWiringTests(unittest.TestCase):
             self.assertEqual(setup._offer_gateway_restart(args, 0), 0)
 
     def test_a_restart_runs_in_a_session_of_its_own_with_no_stdin(self) -> None:
-        from omh.commands import setup
-
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "hermes"
             stale(root)

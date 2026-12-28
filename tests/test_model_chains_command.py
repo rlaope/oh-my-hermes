@@ -26,6 +26,8 @@ from omh.commands.main import main
 
 from omh.commands.model_chains import _parsechain_text, _ultrafast_variant
 from omh.plugin_bundle.omh.hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS
+from omh.commands import setup as setup_module
+from omh.paths import OmhPaths
 
 
 def _base(root: Path) -> list[str]:
@@ -237,8 +239,6 @@ class ModelChainsSetupWizardTests(unittest.TestCase):
         return ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
 
     def test_wizard_does_not_prompt_chain_walk_and_seeds_empty_document(self) -> None:
-        from omh.commands import setup as setup_module
-
         with temporary_root() as root:
             with (
                 patch.object(setup_module, "_stdin_is_tty", return_value=True),
@@ -260,9 +260,6 @@ class ModelChainsSetupWizardTests(unittest.TestCase):
         # upfront; an override written via `omh model-chains interview` must
         # still survive `omh setup --interactive` untouched.
         from omh.commands import model_chains as model_chains_module
-        from omh.commands import setup as setup_module
-        from omh.paths import OmhPaths
-
         answers = []
         for name, chain in HERMES_MIXTURE_CATEGORY_CHAINS.items():
             has_ultrafast = _ultrafast_variant(tuple(chain)) is not None
@@ -295,8 +292,6 @@ class ModelChainsSetupWizardTests(unittest.TestCase):
         import argparse
 
         from omh.commands import model_chains as model_chains_module
-        from omh.commands import setup as setup_module
-
         # Every entry `_setup_should_interact` names: the two hard
         # suppressors, the two explicit opt-outs, and the whole
         # flag-was-passed list. `--with-menubar` is left out because it starts
@@ -464,7 +459,6 @@ class PickerPaletteTests(unittest.TestCase):
 
     def test_the_saved_theme_wins_over_the_hermes_skin_and_the_default_is_the_floor(self) -> None:
         from omh.commands.model_chains import _picker_theme
-        from omh.paths import OmhPaths
         from omh.skin_pack import default_theme, theme_for_name, write_theme_choice
 
         with temporary_root() as root:

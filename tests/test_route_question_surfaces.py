@@ -48,6 +48,7 @@ from omh.routing.route_question import (  # noqa: E402
     ROUTE_QUESTION_SCHEMA_VERSION,
 )
 from omh.wrapper.route_hints import build_chat_route_hint_payload  # noqa: E402
+from omh.paths import resolve_paths
 
 # A script no shipped trigger pack covers, which is what makes the route
 # undecidable for `no_trigger_coverage` rather than for a scoring tie. The
@@ -169,8 +170,6 @@ class RouteHintSurfaceTests(unittest.TestCase):
         self.assertEqual(payload["route_question_answerers"], [])
 
     def test_with_homes_the_ladder_names_the_model_and_the_unanswered_option(self) -> None:
-        from omh.paths import resolve_paths
-
         with temporary_root(resolve=True) as root:
             paths = resolve_paths(root / ".omh", root / ".hermes")
             payload = build_chat_route_hint_payload(
@@ -186,8 +185,6 @@ class RouteHintSurfaceTests(unittest.TestCase):
         """The ladder builder is tested below; this pins that the wiring
         carries its first rung all the way onto the payload, which is the
         half a unit test of the builder cannot prove."""
-        from omh.paths import resolve_paths
-
         with temporary_root(resolve=True) as root:
             plugin_dir = root / ".hermes" / "plugins" / "hermes-jev"
             plugin_dir.mkdir(parents=True)
@@ -401,8 +398,6 @@ class AnswererLadderTests(unittest.TestCase):
         stray byte in a host config used to raise out through
         `build_chat_route_hint_payload` and fail `omh chat route-hint`
         outright. The ladder is allowed to cost itself, never its carrier."""
-        from omh.paths import resolve_paths
-
         with temporary_root(resolve=True) as root:
             hermes, omh = self._homes(root)
             self._install_jev_plugin(hermes)

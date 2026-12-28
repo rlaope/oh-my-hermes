@@ -18,6 +18,7 @@ from omh.coding.model_contracts import (  # noqa: E402
     model_contract,
     model_contract_projection,
 )
+from omh.coding.model_contracts import dated_snapshot_base
 from omh.coding.model_routing import (  # noqa: E402
     EFFORT_CHANGE_KINDS,
     EXECUTOR_MODEL_OPTIONS,
@@ -28,6 +29,7 @@ from omh.coding.model_routing import (  # noqa: E402
     model_family,
     resolve_model_route,
 )
+from omh.coding.model_routing import BUILTIN_CATEGORY_MODELS
 from omh.coding.unit_prompt_protocol import (  # noqa: E402
     HIGH_EFFORT_CALIBRATIONS,
     MAIN_AGENT_COMPOSITION_CALIBRATIONS,
@@ -37,6 +39,7 @@ from omh.coding.unit_prompt_protocol import (  # noqa: E402
     composition_calibration_for_model,
 )
 from omh.plugin_bundle.omh.hermes_delegation import APPROX_PRICE_PER_MTOK  # noqa: E402
+from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO, _approximate_cost_usd
 
 _ASTRA_FORMS = ("gpt-6-astra", "openai/gpt-6-astra", "openai-codex/gpt-6-astra", "GPT-6-Astra")
 _ASTRA_VARIANTS = {
@@ -495,8 +498,6 @@ class DeepSeekV41FlashTests(unittest.TestCase):
         self.assertIsNone(dynamic_effort_guidance("deepseek-v4.1-flash", "hermes"))
 
     def test_price_row_mirrors_the_peak_list_rate_and_cache_ratio(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
-
         contract = model_contract("deepseek-v4.1-flash")
         assert contract is not None
         pricing = contract["pricing_usd_per_mtok"]
@@ -569,8 +570,6 @@ class DatedSnapshotTests(unittest.TestCase):
     tables already resolve; nothing else about suffix guessing changes."""
 
     def test_dated_snapshot_of_a_contracted_id_resolves_its_contract(self) -> None:
-        from omh.coding.model_contracts import dated_snapshot_base
-
         base = model_contract("gpt-6-astra")
         for requested, canonical, mode in (
             ("gpt-6-astra-2026-08-01", "gpt-6-astra-2026-08-01", "standard"),
@@ -604,8 +603,6 @@ class DatedSnapshotTests(unittest.TestCase):
         self.assertEqual(calibration_for_route(dated_route), MODEL_HIGH_EFFORT_CALIBRATIONS["gpt-6-astra"])
 
     def test_only_the_exact_trailing_shape_on_a_known_base_projects(self) -> None:
-        from omh.coding.model_contracts import dated_snapshot_base
-
         for model_id in (
             "gpt-6-terra-2026-07-09",  # date on a base the tables never met
             "gpt-6-astra-turbo-2026-08-01",  # date on an undeclared variant
@@ -863,8 +860,6 @@ class Gpt6LunaContractTests(unittest.TestCase):
         self.assertIsNone(dynamic_effort_guidance("gpt-6-luna", "codex"))
 
     def test_price_row_mirrors_the_contract_and_the_retired_row_is_corrected(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
-
         contract = model_contract("gpt-6-luna")
         assert contract is not None
         pricing = contract["pricing_usd_per_mtok"]
@@ -1087,8 +1082,6 @@ class Gpt6SolContractTests(unittest.TestCase):
             self.assertNotEqual(route["effort_change"]["kind"], "catalog_no_authority_passthrough")
 
     def test_price_row_mirrors_the_contract_and_the_retired_rows_stay_priced(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
-
         contract = model_contract("gpt-6-sol")
         assert contract is not None
         pricing = contract["pricing_usd_per_mtok"]
@@ -1261,8 +1254,6 @@ class Gpt61SolContractTests(unittest.TestCase):
         self.assertEqual(contract["claim_boundary"], MODEL_CONTRACT_CLAIM_BOUNDARY)
 
     def test_price_row_mirrors_the_contract_with_its_cache_ratio(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO, _approximate_cost_usd
-
         contract = model_contract("gpt-6.1-sol")
         assert contract is not None
         pricing = contract["pricing_usd_per_mtok"]
@@ -1409,8 +1400,6 @@ class Gpt62ContractTests(unittest.TestCase):
         self.assertIn("500K", model_contract("gpt-6.2-sol")["surface_notes"]["codex"])
 
     def test_price_rows_mirror_the_contracts_with_their_cache_ratio(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO, _approximate_cost_usd
-
         for model in _GPT_62:
             contract = model_contract(model)
             assert contract is not None
@@ -1461,8 +1450,6 @@ class Gpt62ContractTests(unittest.TestCase):
 
     def test_each_takes_every_slot_of_its_predecessor_in_both_lanes(self) -> None:
         from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
-        from omh.coding.model_routing import BUILTIN_CATEGORY_MODELS
-
         hermes = [
             candidate["model_alias"]
             for section in ("categories", "role_suggestions", "domain_affinities", "last_resort")
@@ -1600,8 +1587,6 @@ class Gpt61TerraContractTests(unittest.TestCase):
         self.assertEqual(contract["claim_boundary"], MODEL_CONTRACT_CLAIM_BOUNDARY)
 
     def test_price_row_mirrors_the_contract_with_its_cache_ratio(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO, _approximate_cost_usd
-
         contract = model_contract("gpt-6.1-terra")
         assert contract is not None
         pricing = contract["pricing_usd_per_mtok"]
@@ -1701,8 +1686,6 @@ class Gpt6CyberContractTests(unittest.TestCase):
         self.assertNotIn("entitled", json.dumps(dict(contract)).casefold())
 
     def test_price_rows_mirror_the_published_list_prices(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO, _approximate_cost_usd
-
         contract = model_contract("gpt-6-cyber")
         assert contract is not None
         pricing = contract["pricing_usd_per_mtok"]
@@ -1752,8 +1735,6 @@ class Gpt6CyberContractTests(unittest.TestCase):
 
     def test_no_shipped_chain_or_maestro_table_names_a_gated_model(self) -> None:
         from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
-        from omh.coding.model_routing import BUILTIN_CATEGORY_MODELS
-
         for section in ("categories", "role_suggestions", "domain_affinities", "last_resort"):
             for slot, chain in SHIPPED_MODEL_RECOMMENDATIONS[section].items():
                 aliases = [candidate["model_alias"] for candidate in chain]
@@ -1788,8 +1769,6 @@ class DeepSeekV41Flash1017Tests(unittest.TestCase):
     the relay spelling DeepSeek itself does not accept."""
 
     def test_the_relay_spelling_inherits_the_flash_contract_price_and_calibration(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import _approximate_cost_usd
-
         base = model_contract("deepseek-v4.1-flash")
         for form in ("deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1017"):
             with self.subTest(form=form):
@@ -1819,8 +1798,6 @@ class DeepSeekV41Flash1214Tests(unittest.TestCase):
     the relay spelling DeepSeek itself does not accept."""
 
     def test_the_relay_spelling_inherits_the_flash_contract_price_and_calibration(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import _approximate_cost_usd
-
         base = model_contract("deepseek-v4.1-flash")
         for form in ("deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1214"):
             with self.subTest(form=form):
@@ -1868,8 +1845,6 @@ class Claude56ContractTests(unittest.TestCase):
                     self.assertNotIn("fast_mode", pricing)
 
     def test_56_routes_and_prices_match_across_declared_spellings(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import _approximate_cost_usd
-
         for tier, expected_cost in (("opus", 24.20), ("sonnet", 12.10)):
             base = f"claude-{tier}-5-6"
             for model, provenance in (
@@ -1949,8 +1924,6 @@ class ClaudeOpus55ContractTests(unittest.TestCase):
         self.assertEqual(contract["claim_boundary"], MODEL_CONTRACT_CLAIM_BOUNDARY)
 
     def test_price_row_mirrors_the_contract_and_cache_ratio(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
-
         contract = model_contract("claude-opus-5-5")
         assert contract is not None
         pricing = contract["pricing_usd_per_mtok"]
@@ -2067,8 +2040,6 @@ class ClaudeSonnet55ContractTests(unittest.TestCase):
                 self.assertIsNone(model_contract(model_id))
 
     def test_contract_records_the_ladder_price_and_retirement(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
-
         contract = model_contract("claude-sonnet-5-5")
         assert contract is not None
         self.assertEqual(contract["reasoning_efforts"], ("low", "medium", "high", "xhigh", "max"))
@@ -2153,8 +2124,6 @@ class ClaudeHaiku55ContractTests(unittest.TestCase):
                 self.assertIsNone(model_contract(model_id))
 
     def test_contract_records_the_ladder_both_price_cards_and_retirement(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
-
         contract = model_contract("claude-haiku-5-5")
         assert contract is not None
         self.assertEqual(contract["reasoning_efforts"], ("low", "medium", "high", "xhigh", "max"))
@@ -2243,8 +2212,6 @@ class KimiK31ProContractTests(unittest.TestCase):
         assert_effort_change(self, route, "medium", "catalog_no_authority_passthrough")
 
     def test_contract_records_the_ladder_limits_and_both_rate_cards(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
-
         base = model_contract("kimi-k3.1-pro")
         fast = model_contract("kimi-k3.1-pro-highspeed")
         assert base is not None and fast is not None
@@ -2322,8 +2289,6 @@ class GeminiArgonContractTests(unittest.TestCase):
             self.assertIsNone(contract_effort_floor("gemini-4-argon", effort), effort)
 
     def test_contract_records_the_ladder_limits_price_and_surfaces(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
-
         contract = model_contract("gemini-4-argon")
         assert contract is not None
         self.assertEqual(contract["reasoning_efforts"], ("low", "medium", "high"))
@@ -2404,8 +2369,6 @@ class FableGrokContractTests(unittest.TestCase):
                     self.assertIn(entry["reasoning_effort"], contract["reasoning_efforts"])
 
     def test_price_rows_mirror_the_contracts(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
-
         for model_id in ("claude-fable-5-1", "grok-4.7"):
             with self.subTest(model_id=model_id):
                 contract = model_contract(model_id)
@@ -2439,8 +2402,6 @@ class GrokBuildPriceTests(unittest.TestCase):
     retired Grok Code Fast ids as its aliases, so both spellings price alike."""
 
     def test_both_spellings_carry_the_build_rate_and_its_cache_ratio(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
-
         for model_id in ("grok-build-0.1", "grok-code-fast"):
             with self.subTest(model_id=model_id):
                 self.assertEqual(APPROX_PRICE_PER_MTOK[model_id], (1.0, 2.0))
@@ -2499,8 +2460,6 @@ class FableTwoContractTests(unittest.TestCase):
         self.assertEqual(contract_model_id("claude-fable-5.1"), "claude-fable-5-1")
 
     def test_price_rows_mirror_the_contract_and_mythos_shares_them(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO
-
         contract = model_contract("claude-fable-5-2")
         assert contract is not None
         pricing = contract["pricing_usd_per_mtok"]
@@ -2513,8 +2472,6 @@ class FableTwoContractTests(unittest.TestCase):
 
     def test_mythos_52_has_no_contract_and_no_shipped_chain_but_stays_routable(self) -> None:
         from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS
-        from omh.coding.model_routing import BUILTIN_CATEGORY_MODELS
-
         self.assertIsNone(model_contract("claude-mythos-5-2"))
         hermes = {
             candidate["model_alias"]
@@ -2625,8 +2582,6 @@ class Qwen4MaxContractTests(unittest.TestCase):
         self.assertNotIn("dynamic_effort", contract)
 
     def test_price_row_mirrors_the_singapore_list_and_its_own_cache_rate(self) -> None:
-        from omh.plugin_bundle.omh.hermes_delegation import APPROX_CACHE_READ_RATIO, _approximate_cost_usd
-
         contract = model_contract("qwen4-max")
         assert contract is not None
         pricing = contract["pricing_usd_per_mtok"]

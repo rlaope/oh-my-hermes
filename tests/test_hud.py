@@ -7,6 +7,8 @@ from omh.version import __version__ as omh_version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+import os
+import time
 
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_each_field, assert_excludes, assert_excludes_at, assert_fields
@@ -21,7 +23,6 @@ def _full_hud_args(*options: str) -> list[str]:
 
 class HudCliTests(unittest.TestCase):
     def test_hud_marks_a_run_updated_now_as_recent_and_active(self) -> None:
-        import time
         from datetime import datetime, timezone
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
@@ -40,7 +41,6 @@ class HudCliTests(unittest.TestCase):
         self.assertTrue(payload["active"])
 
     def test_hud_does_not_treat_a_historical_run_as_active(self) -> None:
-        import time
         from datetime import datetime, timezone
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
@@ -62,7 +62,6 @@ class HudCliTests(unittest.TestCase):
         self.assertFalse(payload["active"])
 
     def test_hud_rejects_missing_or_invalid_run_timestamps(self) -> None:
-        import time
         from datetime import datetime, timezone
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
@@ -93,7 +92,6 @@ class HudCliTests(unittest.TestCase):
         self.assertFalse(idle["active"])
 
     def test_hud_runtime_recency_respects_the_window_and_created_at_fallback(self) -> None:
-        import time
         from datetime import datetime, timezone
         from omh.plugin_bundle.omh.runtime_reader import _hud_runtime_summary
 
@@ -1387,8 +1385,6 @@ class TodoHudTests(unittest.TestCase):
             self.assertEqual(payload["todo"]["status"], "absent")
 
     def test_todo_plugin_tool_set_show_clear_round_trip(self) -> None:
-        import os
-
         from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler
 
         with TemporaryDirectory() as tmp:
@@ -1429,8 +1425,6 @@ class TodoHudTests(unittest.TestCase):
             self.assertFalse(target.exists())
 
     def test_todo_plugin_tool_reports_invalid_items_without_writing(self) -> None:
-        import os
-
         from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler
 
         with temporary_path(".omh") as home:
@@ -1459,8 +1453,6 @@ class TodoHudTests(unittest.TestCase):
             )
 
     def test_todo_plugin_tool_reports_invalid_action_and_already_absent(self) -> None:
-        import os
-
         from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler
 
         with TemporaryDirectory() as tmp:
@@ -2167,8 +2159,6 @@ class TodoSessionIsolationTests(_TodoSessionFixture, unittest.TestCase):
         self.assertNotEqual(self._as_widget("9b0c1d2e")["title"], "Alpha")
 
     def test_the_plugin_tool_reads_and_clears_its_own_session_only(self) -> None:
-        import os
-
         from omh.plugin_bundle.omh.todo_store import todo_path
         from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler
 

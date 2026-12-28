@@ -65,13 +65,15 @@ from _vt_screen import VTScreen
 from _tui_lines import rule_edges
 from omh.tui.composer import PROMPT, SUBMIT, Composer
 from omh.tui.frame import MODE_ACCEPT, MODE_NORMAL, MODE_PLAN, build_frame
-from omh.tui.keys import BACKSPACE, CHAR, ENTER, ESCAPE, Key, Paste
+from omh.tui.keys import BACKSPACE, CHAR, ENTER, ESCAPE, Key, Paste, DOWN
 from omh.tui.layout import AGENT_VIEW_ROWS, AIRY_ROWS, agent_view_cap, choice_cap, composer_cap, slot_cap
 from omh.tui.modes import info_line
 from omh.tui.screen import LiveRegion
 from omh.tui.style import Line, Span
 from omh.tui.theme import DEFAULT_THEME
 from omh.tui.width import cell_width
+from omh.tui.app import path_items
+from omh.tui.gateway import Event, ServerRequest
 
 HEIGHTS = (6, 7, 9, 10, 11, 12, 13, 16, 20, 24, 31, 40, 57, 80)
 WIDTHS = (40, 80, 120)
@@ -558,9 +560,6 @@ class AppBottomRowsTests(unittest.TestCase):
         from test_tui_choice_ui import SESSIONS
         from test_tui_modes import drawn, type_text
 
-        from omh.tui.gateway import Event, ServerRequest
-        from omh.tui.keys import DOWN
-
         def picker(app: object) -> None:
             app._open_session_picker(SESSIONS)
             drawn(app)
@@ -607,9 +606,6 @@ class AppBottomRowsTests(unittest.TestCase):
         # the working row and its tip, which stay on the composer; the composer and the rows under it stay put.
         from test_tui_choice_ui import armed
         from test_tui_modes import drawn
-
-        from omh.tui.gateway import Event, ServerRequest
-        from omh.tui.keys import DOWN
 
         app, _ = self.at_the_bottom()
 
@@ -660,7 +656,6 @@ class AppBottomRowsTests(unittest.TestCase):
         from test_tui_modes import drawn, make_app, type_text
         from test_tui_panels import hud_payload
 
-        from omh.tui.gateway import Event
         from omh.tui.panels import HudSnapshot
 
         def blank_under_done(screen: list[str]) -> int:
@@ -717,8 +712,6 @@ class AppBottomRowsTests(unittest.TestCase):
         # Only the frame a turn ends with gives rows up (#2370 review): a running turn's frames keep the region's
         # height whatever closes in them, so the composer never climbs mid-turn.
         from test_tui_modes import drawn, make_app, type_text
-
-        from omh.tui.gateway import Event
 
         app = make_app(rows=24, cols=80)[0]
         app._on_input(Key(CHAR, "l", ctrl=True))
@@ -811,8 +804,6 @@ class AppBottomRowsTests(unittest.TestCase):
         # them back. Claude Code draws its menu under the input; so does the OMH TUI wherever it fits there.
         from test_tui_modes import drawn, make_app, type_text
 
-        from omh.tui.app import path_items
-
         for start in ("/", "@"):
             with self.subTest(menu=start):
                 app = make_app(rows=24, cols=80)[0]
@@ -871,8 +862,6 @@ class AppBottomRowsTests(unittest.TestCase):
     def test_the_fit_is_judged_with_the_menu_at_its_tallest(self) -> None:
         # Two `@` rows would fit under the composer here, eight (the cap at 24 rows) would not; the answer can grow.
         from test_tui_modes import drawn, make_app, type_text
-
-        from omh.tui.app import path_items
 
         app = make_app(rows=24, cols=80)[0]
         app.terminal.screen.feed("".join(f"$ shell {n}\r\n" for n in range(14)))

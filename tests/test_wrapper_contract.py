@@ -50,6 +50,9 @@ from omh.wrapper.native_commands import build_native_command_surface, render_nat
 from omh.wrapper.route_hints import build_chat_route_hint_payload
 from omh.wrapper.orchestration_guidance import build_omh_orchestration_guidance
 from omh.coding.pi_family_interop import RUNTIME_CONFIG_FILES, RUNTIME_HOME
+from omh.routing import recommend
+from omh.routing.action_copy import NEXT_ACTION_LABELS
+from omh.wrapper import contract
 
 
 _discord_delegation = partial(build_chat_interaction_payload, source="discord", mode="delegate")
@@ -137,7 +140,6 @@ class FiveIssueWrapperSurfaceTests(unittest.TestCase):
         self.assertEqual(self.record(response["state"])["artifact_schema"], "lifecycle_growth_card/v1")
 
     def test_k2_k6_board_status_reads_only_and_preserves_each_evidence_state(self) -> None:
-        from omh.wrapper import contract
         from test_agent_board_kanban import AgentBoardFoundation, request
         self.assertTrue(hasattr(contract, "build_agent_board_status_interaction"), "missing native board wrapper status")
         fixture = AgentBoardFoundation()
@@ -188,7 +190,6 @@ class FiveIssueWrapperSurfaceTests(unittest.TestCase):
         _ = check("denied")
 
     def test_k6_installed_bridge_status_is_directly_renderable_after_restart(self) -> None:
-        from omh.wrapper import contract
         from test_agent_board_plugin import HOOKS, bridge_api, host, native_action
         from five_issue_cases.kanban import request, supplied_schemas
         with TemporaryDirectory(prefix="wrapper-board-bridge-") as temporary:
@@ -211,7 +212,6 @@ class FiveIssueWrapperSurfaceTests(unittest.TestCase):
         self.assertFalse(home.exists())
 
     def test_c5_d1_fanout_status_preserves_bound_capacity_diagnostic_and_legacy(self) -> None:
-        from omh.wrapper import contract
         from omh.coding.fanout_capacity import AdmissionBinding, AdmissionReceipt, CapacityTrip, capacity_fields
         from omh.workflows.observation_journal import append_observation_event
         from test_fanout_diagnostic_views import ATTEMPT, FANOUT, RUN, UNIT, diagnostic, event
@@ -247,7 +247,6 @@ class FiveIssueWrapperSurfaceTests(unittest.TestCase):
         self.assertFalse(Path(temporary).exists())
 
     def test_s2_fanout_wrapper_uses_real_selected_resume_projection(self) -> None:
-        from omh.wrapper import contract
         from omh.coding.fanout_status import project_fanout_status
         from five_issue_cases import sessions
         self.assertTrue(hasattr(contract, "build_fanout_status_interaction"), "missing observed fanout wrapper status")
@@ -3811,9 +3810,6 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertNotIn("artifact", payload["chat_response"]["body"].lower())
 
     def test_ulw_context_renders_a_visible_project_terms_card(self) -> None:
-        from omh.routing.action_copy import NEXT_ACTION_LABELS
-        from omh.wrapper import contract
-
         payload = build_chat_interaction_payload("use ulw-context to align the terms this project uses", source="discord")
 
         assert_route_action(self, payload, "context", "prepare_project_terms_context")
@@ -3827,9 +3823,6 @@ class WrapperContractTests(unittest.TestCase):
         )
 
     def test_recommendation_policy_next_actions_are_visible_ack_actions(self) -> None:
-        from omh.routing import recommend
-        from omh.wrapper import contract
-
         policies = {
             **recommend._SKILL_POLICIES,
             **recommend._CATEGORY_POLICIES,
@@ -3897,10 +3890,6 @@ class WrapperContractTests(unittest.TestCase):
         )
 
     def test_new_policy_and_card_next_actions_have_curated_labels(self) -> None:
-        from omh.routing import recommend
-        from omh.routing.action_copy import NEXT_ACTION_LABELS
-        from omh.wrapper import contract
-
         policies = {
             **recommend._SKILL_POLICIES,
             **recommend._CATEGORY_POLICIES,
@@ -3939,8 +3928,6 @@ class WrapperContractTests(unittest.TestCase):
     def test_new_policy_skills_register_a_chat_card_coverage_case(self) -> None:
         from omh.quality.chat_card_coverage import CHAT_CARD_COVERAGE_CASES
         from omh.quality.routing_precision import ROUTING_INTERVENTION_CASES
-        from omh.routing import recommend
-
         covered = {case.expected_skill for case in CHAT_CARD_COVERAGE_CASES}
         covered |= {case.expected_workflow for case in ROUTING_INTERVENTION_CASES}
         missing = self._policy_skills_without_coverage_case(
@@ -4117,10 +4104,6 @@ class WrapperContractTests(unittest.TestCase):
         return problems
 
     def test_every_producer_next_action_is_registered_for_its_reader(self) -> None:
-        from omh.routing import recommend
-        from omh.routing.action_copy import NEXT_ACTION_LABELS
-        from omh.wrapper import contract
-
         producers = self._producer_next_actions()
         policy_actions = {
             policy.next_action
@@ -4190,8 +4173,6 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertIn(table, detected[0])
 
     def test_descriptive_action_ids_are_not_wired_as_chat_actions(self) -> None:
-        from omh.wrapper import contract
-
         visible = set(contract.VISIBLE_ACTIONS)
         ack = set(contract._ACK_PRIMARY_ACTIONS_BY_NEXT_ACTION)
         primary = set(self._producer_next_actions())

@@ -13,6 +13,7 @@ from _platform_support import requires_symlinks
 
 from omh.install.installer import uninstall_skill_pack  # noqa: E402
 from omh.paths import OmhPaths  # noqa: E402
+from omh.install.uninstall_safety import linked_removal_reason
 
 
 class UninstallHomeOwnershipTests(unittest.TestCase):
@@ -402,8 +403,6 @@ class LinkedRemovalReasonTests(unittest.TestCase):
         (self.root / "outside").mkdir(parents=True)
 
     def test_allows_boundary_and_valid_nested_child_paths(self) -> None:
-        from omh.install.uninstall_safety import linked_removal_reason
-
         nested_file = self.boundary / "sub" / "file.txt"
         nested_file.write_text("ok\n", encoding="utf-8")
         self.assertIsNone(linked_removal_reason(self.boundary, self.boundary))
@@ -411,8 +410,6 @@ class LinkedRemovalReasonTests(unittest.TestCase):
         self.assertIsNone(linked_removal_reason(nested_file, self.boundary))
 
     def test_rejects_parent_directory_traversal(self) -> None:
-        from omh.install.uninstall_safety import linked_removal_reason
-
         for candidate in (
             self.boundary / ".." / "outside",
             self.boundary / "sub" / ".." / ".." / "outside",
@@ -423,15 +420,11 @@ class LinkedRemovalReasonTests(unittest.TestCase):
                 self.assertIsNotNone(reason)
 
     def test_rejects_path_outside_boundary(self) -> None:
-        from omh.install.uninstall_safety import linked_removal_reason
-
         reason = linked_removal_reason(self.root / "outside", self.boundary)
         self.assertEqual(reason, "removal target is outside its managed directory")
 
     @requires_symlinks
     def test_rejects_symlink_followed_by_parent_traversal(self) -> None:
-        from omh.install.uninstall_safety import linked_removal_reason
-
         link = self.boundary / "link"
         link.symlink_to(self.root / "outside", target_is_directory=True)
         reason = linked_removal_reason(link / ".." / "inside", self.boundary)

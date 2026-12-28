@@ -47,6 +47,7 @@ from omh.tui.gateway import (
 )
 from omh.tui.keys import CHAR, ENTER, Key
 from omh.tui.transcript import CommandBlock
+from omh.tui.launch import SESSION_FILE_ENV
 
 STORED = "20261016_101010_abcdef"
 ENVIRON = {
@@ -362,8 +363,6 @@ class CapTests(unittest.TestCase):
         self.assertIn(f"hermes --tui --resume {STORED}", app.farewell)
 
     def test_under_omh_the_tui_leaves_past_the_cap_naming_omh_resume(self) -> None:
-        from omh.tui.launch import SESSION_FILE_ENV
-
         app, client, _spawner, now = crashing(environ={**ENVIRON, SESSION_FILE_ENV: "/private/omh-tui-x/session"})
         for _ in range(RESPAWN_LIMIT + 1):
             crash(app, client)
@@ -374,8 +373,6 @@ class CapTests(unittest.TestCase):
         self.assertNotIn("hermes --tui", app.farewell)
 
     def test_under_omh_the_farewell_carries_the_whole_id_and_a_named_profile(self) -> None:
-        from omh.tui.launch import SESSION_FILE_ENV
-
         long_id = "local-" + "b3c800dd" * 8  # Hermes' newer stored ids: 70 characters, never shortened
         for profile, expected in (("", f"omh --resume {long_id}"), ("default", f"omh --resume {long_id}"),
                                   ("work", f"omh -p work --resume {long_id}")):
@@ -386,8 +383,6 @@ class CapTests(unittest.TestCase):
                 self.assertTrue(app.farewell.endswith(f"Resume the session: {expected}"), app.farewell)
 
     def test_under_omh_a_profile_or_id_that_cannot_be_typed_back_names_hermes_instead(self) -> None:
-        from omh.tui.launch import SESSION_FILE_ENV
-
         for stored, profile in ((STORED, "Bad Name"), ("sess alpha", "")):
             with self.subTest(stored=stored, profile=profile):
                 app, client, _spawner, _now = crashing(environ={**ENVIRON, SESSION_FILE_ENV: "/private/omh-tui-x/session"})

@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import unittest
+import re
+from pathlib import Path
 
 import _load_local_omh  # noqa: F401
 
 
 class SearchGuidanceTests(unittest.TestCase):
     def test_native_constraints_and_noncontent_transaction_metadata_are_documented(self):
-        from pathlib import Path
         from omh.skills.search_guidance import METHOD
         from omh.skills.search_payloads import fields_markdown
 
@@ -48,7 +49,6 @@ class SearchGuidanceTests(unittest.TestCase):
         # The `omh_search` plugin tool that also ran these is retired (F7); the shipped examples still
         # promise what the native producers return, so they run against those producers directly.
         import json
-        import re
         from omh.skills.skill_record import project, skill_record
         from omh.workflows.search_amplification import build_search_plan, assess_search_coverage
         from omh.workflows.search_evidence import merge_search_candidates
@@ -80,8 +80,6 @@ class SearchGuidanceTests(unittest.TestCase):
             self.assertNotIn('/Users/', fields + text)
 
     def test_user_document_states_support_privacy_and_unmeasured_targets(self):
-        from pathlib import Path
-
         path = Path(__file__).resolve().parents[1] / 'docs/SEARCH-AMPLIFICATION.md'
         self.assertTrue(path.is_file(), 'English user guide is missing')
         doc = path.read_text(encoding='utf-8')
@@ -94,8 +92,6 @@ class SearchGuidanceTests(unittest.TestCase):
 
     def test_reference_closure_remains_usable_outside_source_tree(self):
         import json
-        from pathlib import Path
-        import re
         import tempfile
         from omh.skills.skill_record import project, skill_record
         from omh.skills.catalog import omh_skill_display_name
@@ -125,7 +121,6 @@ class SearchGuidanceTests(unittest.TestCase):
                     self.assertTrue(json.loads(re.findall(r'```json\n(.*?)\n```', examples, re.S)[0])['synthetic_only'])
 
     def test_specialist_procedure_generated_parity(self):
-        from pathlib import Path
         from omh.skills.catalog import builtin_definitions
         from omh.skills.procedure_rendering import specialist_procedure_reference_markdown
         from omh.skills.render import translate_sibling_mentions

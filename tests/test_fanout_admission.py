@@ -17,6 +17,7 @@ from omh.coding.fanout import build_fanout_contract
 from omh.coding.fanout_artifacts import write_fanout_contract
 from omh.coding.fanout_dispatch import dispatch_fanout
 from omh.system.paths import OmhPaths
+from omh.coding.fanout_admission import AdaptiveFanoutAdmission
 
 _GOAL = "admit a ready frontier through an adaptive window"
 # Upper bound on every wait that expects dispatch to make progress. Each
@@ -129,8 +130,6 @@ class FanoutAdaptiveSchedulerTests(unittest.TestCase):
 
 class AdaptiveAdmissionReceiptTests(unittest.TestCase):
     def test_receipt_redacts_a_secret_shaped_unit_identifier(self) -> None:
-        from omh.coding.fanout_admission import AdaptiveFanoutAdmission
-
         sensitive_unit_id = "sk-reviewersentinel123456"
         admission = AdaptiveFanoutAdmission(ceiling=2)
         admission.observe(
@@ -153,8 +152,6 @@ class AdaptiveAdmissionReceiptTests(unittest.TestCase):
         silently goes back to depending on completion order -- which is what
         issue #1639 was.
         """
-        from omh.coding.fanout_admission import AdaptiveFanoutAdmission
-
         admission = AdaptiveFanoutAdmission(ceiling=4)
         admission.observe(
             "clean",
@@ -174,8 +171,6 @@ class AdaptiveAdmissionReceiptTests(unittest.TestCase):
         self.assertEqual([row["unit_id"] for row in receipt["adjustments"]], ["clean"])
 
     def test_receipt_bounds_provider_pressure_and_recovered_retry_adjustments(self) -> None:
-        from omh.coding.fanout_admission import AdaptiveFanoutAdmission
-
         admission = AdaptiveFanoutAdmission(ceiling=4)
         admission.observe(
             "clean",

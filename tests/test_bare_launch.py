@@ -16,9 +16,16 @@ import sys
 import unittest
 from contextlib import redirect_stderr
 from unittest.mock import patch
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
-from omh.commands.bare_launch import bare_launch_args
+from omh.commands.bare_launch import bare_launch_args, _hermes_passthrough_argv
 from omh.commands.main import build_parser
+from omh.commands import bare_launch
+from omh.paths import resolve_paths
+from omh.skin_pack import write_runtime_choice
 
 TOP_LEVEL_DESTS = ("omh_home", "hermes_home", "scope", "pretty", "tui_resume", "tui_continue", "tui_profile",
                    "tui_new")
@@ -80,8 +87,6 @@ class BareArgvTests(unittest.TestCase):
                                  {dest: getattr(full, dest) for dest in TOP_LEVEL_DESTS})
 
     def test_a_bare_resume_forwards_no_id_and_asks_the_tui_for_its_picker(self) -> None:
-        from omh.commands.bare_launch import _hermes_passthrough_argv
-
         for argv, forwarded in ((["--resume"], ["--tui"]), (["-r"], ["--tui"]),
                                 (["--resume", "sess-1"], ["--tui", "--resume", "sess-1"]),
                                 (["-c", "notes"], ["--tui", "--continue", "notes"])):
@@ -111,12 +116,6 @@ class BareArgvTests(unittest.TestCase):
 @unittest.skipIf(os.name == "nt", "fixture executable uses a POSIX shebang")
 class LaunchHomeTests(unittest.TestCase):
     def test_resolved_home_reaches_both_terminal_paths(self) -> None:
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-        import json
-        from omh.commands import bare_launch
-        from omh.paths import resolve_paths
-
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             record = root / "child-home.json"
@@ -141,12 +140,7 @@ class LaunchHomeTests(unittest.TestCase):
         # `omh update`'s GC keeps a generation only while something holds it;
         # the hold has to be taken before the child starts and kept until it exits.
         from contextlib import contextmanager
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-        from omh.commands import bare_launch
         from omh.install import generation_hold
-        from omh.paths import resolve_paths
-
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             flag, record = root / "held", root / "seen"
@@ -176,12 +170,6 @@ class LaunchHomeTests(unittest.TestCase):
 
 
     def test_only_a_bare_resume_asks_the_omh_tui_for_its_picker(self) -> None:
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-        import json
-        from omh.commands import bare_launch
-        from omh.paths import resolve_paths
-
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             record = root / "child-env.json"
@@ -376,8 +364,6 @@ class AutoResumeLaunchTests(unittest.TestCase):
         self.assertNotIn("reopening", stderr)
 
     def test_new_beside_a_session_flag_is_refused_before_anything_launches(self) -> None:
-        from omh.commands import bare_launch
-
         for argv in (["--new", "--resume"], ["--new", "-r", "s-1"], ["--new", "-c"]):
             with self.subTest(argv=argv):
                 args = bare_launch_args(argv)
@@ -389,7 +375,6 @@ class AutoResumeLaunchTests(unittest.TestCase):
                 self.assertIn("--new opens a new session", stderr.getvalue())
 
     def test_new_is_not_forwarded_to_hermes_and_is_refused_with_a_subcommand(self) -> None:
-        from omh.commands.bare_launch import _hermes_passthrough_argv
         from omh.commands.main import main
 
         self.assertEqual(_hermes_passthrough_argv(bare_launch_args(["--new"]), tui=True), ["--tui"])
@@ -500,8 +485,6 @@ class ClaimedHomeTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", _NO_OWN_HOME_ON_WINDOWS)
     def test_a_session_of_the_tui_home_reopens_there_even_with_shared_chosen(self) -> None:
-        from omh.skin_pack import write_runtime_choice
-
         write_runtime_choice(self.omh, "shared")
         self.write_store([("own-1", self.own)])
         args, paths = self.claim([])
@@ -603,8 +586,6 @@ class ClaimedHomeTests(unittest.TestCase):
         import json
         from datetime import datetime, timezone
 
-        from omh.commands import bare_launch
-        from omh.skin_pack import write_runtime_choice
         from omh.tui import live_sessions, own_runtime
 
         write_runtime_choice(self.omh, "shared")
@@ -629,8 +610,6 @@ class ClaimedHomeTests(unittest.TestCase):
         self.assertNotIn("had been changed", stderr.getvalue())
 
     def test_no_match_with_shared_chosen_checks_and_builds_nothing(self) -> None:
-        from omh.commands import bare_launch
-        from omh.skin_pack import write_runtime_choice
         from omh.tui import own_runtime
 
         write_runtime_choice(self.omh, "shared")
@@ -647,8 +626,6 @@ class ClaimedHomeTests(unittest.TestCase):
         self.assertEqual(config.read_bytes(), sample)
 
     def test_a_shared_home_drop_is_still_claimed_when_the_own_home_is_refused(self) -> None:
-        from omh.commands import bare_launch
-
         self.ineligible_own_home()
         self.write_store([("root-1", self.hermes), ("own-1", self.own)])
         args, paths = self.claim([])
@@ -660,9 +637,6 @@ class ClaimedHomeTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", _NO_OWN_HOME_ON_WINDOWS)
     def test_the_own_home_is_built_once_for_the_claim_and_the_launch(self) -> None:
-        from types import SimpleNamespace
-
-        from omh.commands import bare_launch
         from omh.tui import own_runtime
 
         self.write_store([("own-1", self.own)])
@@ -678,7 +652,6 @@ class ClaimedHomeTests(unittest.TestCase):
         self.assertEqual(stderr.getvalue().count("had been changed"), 1)
 
     def test_nothing_is_built_while_no_own_home_drop_waits(self) -> None:
-        from omh.commands import bare_launch
         from omh.tui import own_runtime
 
         self.write_store([("root-1", self.hermes)])
@@ -693,8 +666,6 @@ class ClaimedHomeTests(unittest.TestCase):
         # goes back to `dropped` and the id goes to no other home.
         from omh.commands import bare_launch
         from omh.tui import own_runtime
-        from types import SimpleNamespace
-
         self.write_store([("own-1", self.own)])
         ok = SimpleNamespace(path=self.own, config_platform_credentials=(), overwritten=())
         with patch.object(own_runtime, "build_tui_home", return_value=ok):
