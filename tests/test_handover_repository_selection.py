@@ -381,6 +381,43 @@ class RepositorySelectionTests(unittest.TestCase):
             self.assertEqual(result["args"]["workspace_path"], str(self.second))
             self.assertEqual(check.call_args.args[1], str(self.second))
 
+    def test_sibling_prefix_roots_comment_before_create_and_optional_nulls(self):
+        app = self.home / "app"
+        app_v2 = self.home / "app-v2"
+        for root in (app, app_v2):
+            _init_repo(root)
+        project = chat.handover_repository.Project("p_shop", "shop", (app, app_v2), "shop")
+        words = f"Fix bug in {app_v2}"
+        body = f'Scope: ["one", "Fix bug in {app_v2}", "unused", "target"]\nRepository: named\n' + CARD
+        # Shared path prefix (/app vs /app-v2) must not cause /app to match /app-v2; explicit None for board/workspace_path is treated as omitted.
+        self.assertEqual(
+            project.select(words, {"project": "shop", "workspace_kind": "worktree", "board": None, "workspace_path": None}, body),
+            app_v2,
+        )
+        # An earlier kanban_comment in the same turn must not block the first kanban_create.
+        turn = chat._Turn(
+            ("local", "", ""),
+            "",
+            frozenset(),
+            "default",
+            self.home,
+            "",
+            None,
+            words=self.words,
+            repositories=self.project,
+            persons=True,
+            narrowed=True,
+            replies={"call-note": "Noted."},
+        )
+        with (patch.dict(chat._turns, {"turn": turn}),
+              patch.object(chat, "_repositories", return_value=self.project),
+              patch.object(chat.chat_card, "already_passes", return_value="")):
+            first = chat.before_tool(dict(turn_id="turn", tool_name="kanban_create", tool_call_id="call-create-1"), self.args)
+            self.assertEqual(first["action"], "modify", first)
+            second = chat.before_tool(dict(turn_id="turn", tool_name="kanban_create", tool_call_id="call-create-2"), self.args)
+            self.assertEqual(second["action"], "block", second)
+            self.assertIn("One task per request", second["message"])
+
     def test_native_explicit_project_outside_cwd(self):
         self.words = "shop 프로젝트에서 청구서 세율 계산을 수정해 주세요."
         self.args["body"] = self.args["body"].replace("tax calculation", "청구서 세율")

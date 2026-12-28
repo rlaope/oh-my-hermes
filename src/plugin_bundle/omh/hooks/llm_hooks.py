@@ -393,6 +393,8 @@ def _awareness_memory_guidance_enabled(
     if not bool(policy.get("capture_enabled", True)):
         return False
     config_path = resolved_hermes / "config.yaml"
+    if config_path.is_symlink():
+        return False
     try:
         config_text = config_path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:

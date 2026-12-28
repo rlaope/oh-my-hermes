@@ -571,11 +571,8 @@ class DefineTests(unittest.TestCase):
                     self.assertEqual((result["status"], result["reason"]), ("refused", "dag_store_unreadable"))
                     self.assertNotIn(str(home.omh), json.dumps(result))
                     self.assertNotIn("define it first", result["say"].lower())
-                    if damage == "invalid_id":
-                        self.assertIn("could not be read", result["say"].lower())
-                    else:
-                        for phrase in ("preserve", "restore"):
-                            self.assertIn(phrase, result["say"].lower())
+                    for phrase in ("preserve", "restore"):
+                        self.assertIn(phrase, result["say"].lower())
 
     def test_status_and_ready_keep_missing_invalid_and_unnamed_behavior(self) -> None:
         with homes() as home:

@@ -20,6 +20,15 @@ def _mentions(words: str, name: str) -> bool:
     return bool(re.search(r"(?<![a-z0-9_./\\-])" + re.escape(name) + r"(?![a-z0-9_-])", words, re.ASCII | re.I))
 
 
+def _mentions_root(words: str, root: Path) -> bool:
+    """Boundary-aware root path check so sibling prefixes like /w/app and /w/app-v2 never collide."""
+    raw = str(root)
+    if _mentions(words, raw):
+        return True
+    posix = root.as_posix()
+    return posix != raw and _mentions(words, posix)
+
+
 @dataclass(frozen=True)
 class Project:
     identity: str
@@ -51,7 +60,7 @@ class Project:
             or (supplied != self.identity and not (self.slug and supplied.lower() == self.slug))
         ):
             return None
-        if self.board and args.get("board", self.board) != self.board:
+        if self.board and args.get("board") not in (None, self.board):
             return None
         # Hermes supplies semantics. Check the complete decision against this
         # turn, independently of the file and native destination it proposes.
@@ -72,11 +81,11 @@ class Project:
         for root, role in zip(self.roots, roles):
             if role not in ("target", "context", "owner", "unused"):
                 return None
-            if (_mentions(words, root.name) or str(root) in words) != (role in ("target", "context")):
+            if (_mentions(words, root.name) or _mentions_root(words, root)) != (role in ("target", "context")):
                 return None
         source = repository.removeprefix("Repository:").strip()
         if source == "named":
-            matches = [root for root in self.roots if _mentions(phrase, root.name) or str(root) in phrase]
+            matches = [root for root in self.roots if _mentions(phrase, root.name) or _mentions_root(phrase, root)]
             if "target" not in roles or matches != [self.roots[roles.index("target")]]:
                 return None
             # A bare identifier is not a citation of the requested change.
@@ -105,7 +114,8 @@ class Project:
             )
             if code != 0:
                 return None
-        if args.get("workspace_path", str(matches[0])) != str(matches[0]):
+        arg_ws = args.get("workspace_path")
+        if arg_ws is not None and arg_ws != str(matches[0]):
             return None
         return matches[0]
 
@@ -148,15 +158,18 @@ def current(home: Path, profile: str, cwd: Path | None, words: str = "", supplie
                 return UNAVAILABLE if supplied is not None else None
         # A tool argument confirms a decision; it cannot introduce a project.
         if supplied is not None:
+            if not isinstance(supplied, str):
+                return UNAVAILABLE
             if supplied != project.id and supplied.lower() != project.slug:
                 return UNAVAILABLE
             confirmed = projects_db.get_project(conn, supplied, profile=profile)
             if not confirmed or confirmed.id != project.id:
                 return UNAVAILABLE
         board = project.board_slug or kanban_board_reader.current_board(home)
-        if kanban_board_reader.kanban_db_path(home, board) is None:
+        db_path = kanban_board_reader.kanban_db_path(home, board)
+        if db_path is None or (db_path.parent / "board.json").is_symlink():
             return UNAVAILABLE
-        metadata = kanban_db.read_board_metadata(board)
+        metadata = _read_board_metadata(home, kanban_db, board)
         if metadata.get("project_id") not in (None, "", project.id) or metadata.get("project_profile") not in (None, "", profile):
             return UNAVAILABLE
         roots = []
@@ -172,3 +185,16 @@ def current(home: Path, profile: str, cwd: Path | None, words: str = "", supplie
             if code == 0 and Path(output.strip()) == root:
                 roots.append(root)
         return Project(project.id, board, tuple(sorted(roots)), project.slug)
+
+
+def _read_board_metadata(home: Path, kanban_db: Any, board: str) -> Mapping[str, Any]:
+    """Bind `read_board_metadata` to `home`'s root rather than ambient `HERMES_HOME`."""
+    try:
+        from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+    except ModuleNotFoundError:
+        return kanban_db.read_board_metadata(board)
+    scope = set_hermes_home_override(kanban_board_reader.hermes_root(home))
+    try:
+        return kanban_db.read_board_metadata(board)
+    finally:
+        reset_hermes_home_override(scope)

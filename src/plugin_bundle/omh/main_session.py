@@ -132,6 +132,7 @@ class _Turn:
     marks: dict[str, int] = field(default_factory=dict)  # what counts as told once that answer is out
     looks: int = 0
     replies: dict[str, str] = field(default_factory=dict)  # tool call that wrote a card -> what the chat wrote above it for the person
+    created: set[str] = field(default_factory=set)  # tool calls in this turn that created a new card (`kanban_create`)
     baselines: dict[str, dict[str, Any]] = field(default_factory=dict)  # tool call -> what the metric of its Outcome gave
     repositories: handover_repository.Project | None = None
     words: str = ""  # what the person just wrote
@@ -346,7 +347,7 @@ def _open(kwargs: dict[str, Any]) -> dict[str, str] | None:
     profile = profile or current_profile_name("default")
     origin = turn_origin()
     persons, order, words, bot = _who(kwargs, chat[0], origin)
-    repositories = _repositories(home, profile, words if persons and not order else "", discover=True)
+    repositories = _repositories(home, profile, words, discover=True) if persons and not order else None
     turn = _Turn(chat, key, person, profile, home, _hand_over(home, repositories), origin, repositories=repositories)
     turn.persons, turn.bot = persons, bot
     if turn.origin != "kanban_wake" and (why := _safe(_nobody, home, failed="")):  # cannot tell: hand over
@@ -657,6 +658,8 @@ def before_tool(kwargs: Mapping[str, Any], args: object) -> dict[str, Any] | Non
         said = _card(turn, name, args, call, *head)
         if not said or said["action"] != "block":
             turn.replies[call] = head[0]
+            if name == _CREATE:
+                turn.created.add(call)
         return said
     turn.looks += name in _LOOKUPS
     if name in _LOOKUPS and turn.looks > _LOOKS:
@@ -673,7 +676,7 @@ def _card(turn: _Turn, name: str, args: Mapping[str, Any], call: str, reply: str
     if not project and ("project" in args or "project_id" in args):
         return _refuse("No card created. Ask which registered project the person wants before filing.")
     if project:
-        if turn.replies:
+        if turn.created:
             return _refuse("One task per request. Check the first card instead of filing another.")
         if project != _repositories(turn.home, turn.profile, turn.words, args.get("project")) or not (root := _safe(project.select, turn.words, args, card)):
             return _refuse("No card created. Confirm one registered repository for the whole job. If unclear or several need changes, "
@@ -814,7 +817,9 @@ def result_note(kwargs: Mapping[str, Any]) -> str | None:
     if not isinstance(payload, dict) or not (
             tool in _READS or (_safe(_saved, payload, kwargs.get("args") or {}) if tool in _MEMORY else payload.get("ok") is True)):
         if not looked:  # Hermes did not take the card
-            turn.replies.pop(str(kwargs.get("tool_call_id")), None)
+            call = str(kwargs.get("tool_call_id"))
+            turn.replies.pop(call, None)
+            turn.created.discard(call)
         return None
     if looked:
         return json.dumps({**payload, "omh_next": _SAVED if tool in _MEMORY else _NEXT}, ensure_ascii=False)

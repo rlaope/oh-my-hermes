@@ -158,3 +158,17 @@ it("a bottom-panel tab starts in its folder without Enter, once", async () => {
   expect(start.mock.calls[2][0]).toBe(FOLDER);
   disposeTerm(1);
 });
+
+it("clicking an off-page row right after drive auto-resume still gives it keyboard focus", async () => {
+  const { ss, row } = await open();
+  drive = true;
+  await pass(1_200);
+  expect(row().status).toBe("running");
+  // Sidebar button holds focus when the person clicks the row within 1s of auto-resume.
+  page.activeElement = el();
+  focus.mockClear();
+  const detach = ss.attach("s1", el() as never, "dark");
+  expect(focus).toHaveBeenCalledTimes(1);
+  detach();
+  ss.close("s1");
+});

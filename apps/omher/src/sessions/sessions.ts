@@ -2529,8 +2529,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (fresh) void ready().then(() => startTerm(id, tt));
     const ro = new ResizeObserver(refit);
     ro.observe(container);
-    // one that started by itself (resumeWithDrive) leaves the keyboard where the person types
-    const typingElsewhere = byDrive.has(id) && !!document.activeElement && document.activeElement !== document.body;
+    // one that started by itself (resumeWithDrive) leaves the keyboard where the person types, once
+    const typingElsewhere = !quiet && byDrive.delete(id) && !!document.activeElement && document.activeElement !== document.body;
     if (!quiet && !typingElsewhere) tt.term.focus();
     return () => {
       ro.disconnect();
@@ -3328,7 +3328,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       void resume(id);
       // its own view, when it is open, makes the terminal first
       setTimeout(() => {
-        if (rec(id)?.status === "starting") void loadXterm().then((m) => startOffPage(m, id));
+        if (rec(id)?.status === "starting" && typeof document !== "undefined")
+          void loadXterm().then((m) => {
+            if (rec(id)?.status === "starting") {
+              startOffPage(m, id);
+              byDrive.delete(id);
+            }
+          });
       });
     });
   };
@@ -3472,6 +3478,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     histOf.get(id)?.stop();
     histOf.delete(id);
     histBack.delete(id);
+    byDrive.delete(id);
     termAgain.delete(id);
     fgBack.delete(id);
     progBack.delete(id);
