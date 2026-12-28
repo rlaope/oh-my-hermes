@@ -385,9 +385,7 @@ def classify_learning_persistence_target(
 
     if has_transient and not has_procedure:
         return "session_only"
-    if str(signal.get("matched", "")) in _SKILL_FORCING_SIGNALS:
-        return "skill_candidate"
-    if has_procedure:
+    if str(signal.get("matched", "")) in _SKILL_FORCING_SIGNALS or has_procedure:
         return "skill_candidate"
     if has_preference:
         return "memory_candidate"

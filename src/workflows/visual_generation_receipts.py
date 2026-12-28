@@ -1023,9 +1023,7 @@ def _route_field_errors(value: Any, *, key: str, field: str) -> list[str]:
                 f"expected one of {', '.join(CREDENTIAL_CLASSES)}"
             ]
         return []
-    if field == "operation":
-        return []
-    if value == UNKNOWN:
+    if field == "operation" or value == UNKNOWN:
         return []
     return reference_errors(value, field=f"{key} {field}", label=_LABEL, required=True)
 

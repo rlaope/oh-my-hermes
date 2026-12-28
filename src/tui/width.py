@@ -140,9 +140,7 @@ def _extends(cluster: str, ch: str) -> bool:
         return True
     if _is_zero_width(ch) or unicodedata.category(ch) == _SPACING_MARK:
         return True
-    if _is_emoji_modifier(ch):
-        return True
-    if _composes(cluster[-1], ch):
+    if _is_emoji_modifier(ch) or _composes(cluster[-1], ch):
         return True
     return len(cluster) == 1 and _is_regional_indicator(cluster) and _is_regional_indicator(ch)
 

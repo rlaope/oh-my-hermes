@@ -3202,9 +3202,7 @@ def _meta_router_fast_path_decision(
     min_confidence: str,
 ) -> ChatRouteDecision | None:
     remainder = _leading_omh_command_remainder(routing_message)
-    if remainder is None:
-        return None
-    if _meta_router_remainder_is_catalog_question(routing_message):
+    if remainder is None or _meta_router_remainder_is_catalog_question(routing_message):
         return None
     selected_skill = "meta-router"
     definition = _skill_definition_by_name(selected_skill)
@@ -5815,17 +5813,13 @@ def _guarded_operator_fast_path_decision(
 ) -> ChatRouteDecision | None:
     if _has_explicit_invocation_prefix(routing_message):
         return None
-    if explicit_skill_invocation(routing_message):
-        return None
-    if is_skill_catalog_question(routing_message):
+    if explicit_skill_invocation(routing_message) or is_skill_catalog_question(routing_message):
         return None
     if _is_fast_plain_direct_answer_question(routing_message):
         return None
     if _guarded_operator_fast_path_blocked(routing_message):
         return None
-    if _ecosystem_identity_connector_fast_path_signal(routing_message):
-        return None
-    if classify_task(message):
+    if _ecosystem_identity_connector_fast_path_signal(routing_message) or classify_task(message):
         return None
     routing_text = prepare_routing_text(routing_message)
     normalized_query = normalized_phrase(routing_text.scoring_text)
@@ -6603,9 +6597,7 @@ def _trivial_message_fast_path_decision(
     and `explicit_skill_invocation` already knows every name and alias.
     """
     text = routing_message.strip()
-    if not text:
-        return None
-    if explicit_skill_invocation(text, query=query) is not None:
+    if not text or explicit_skill_invocation(text, query=query) is not None:
         return None
     # A leading @mention is addressing, not content: on Slack the observed bug
     # message was literally "@mikument-harness?".
@@ -6877,9 +6869,7 @@ def _router_direct_answer_recommendation(query: str) -> dict[str, object]:
 
 def _generic_omh_catalog_question(message: str) -> bool:
     text = message.strip().lower()
-    if is_native_entrypoint_question(message):
-        return True
-    if _is_broad_capability_catalog_question(text):
+    if is_native_entrypoint_question(message) or _is_broad_capability_catalog_question(text):
         return True
     has_omh_context = any(marker in text for marker in ("omh", "oh-my-hermes", "oh my hermes"))
     if not has_omh_context:
@@ -7705,9 +7695,7 @@ def _heavy_lane_vagueness_reason(message: str, skill: str) -> str:
     filler/deictic references are stripped, names nothing else at all.
     """
     trigger_stems = _HEAVY_LANE_TRIGGER_TOKEN_STEMS.get(skill)
-    if trigger_stems is None:
-        return ""
-    if len(message.split()) > _HEAVY_LANE_VAGUENESS_MAX_WORDS:
+    if trigger_stems is None or len(message.split()) > _HEAVY_LANE_VAGUENESS_MAX_WORDS:
         return ""
     if _heavy_lane_has_concrete_anchor(message):
         return ""
@@ -7978,9 +7966,7 @@ def _is_narration_not_request(message: str) -> bool:
     if contains_cue_phrase(normalized, _NARRATION_REQUEST_PHRASES + _MEMORY_RECALL_INCIDENT_CUES):
         return False
     words = normalized.split()
-    if not words:
-        return False
-    if words[0] in _NARRATION_AMBIGUOUS_REQUEST_VERBS:
+    if not words or words[0] in _NARRATION_AMBIGUOUS_REQUEST_VERBS:
         return False
     tokens = routing_tokens(normalized)
     if tokens & _NARRATION_REQUEST_VERBS:

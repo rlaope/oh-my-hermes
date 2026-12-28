@@ -112,9 +112,7 @@ def plan_nudge_allowed(*, session_id: object, attempt: int, stamp: object) -> bo
         if key:
             _remember(key, stamp_text)
         return True
-    if not key:
-        return False
-    if not _advanced(stamp_text, _LAST_NUDGE_STAMPS.get(key)):
+    if not key or not _advanced(stamp_text, _LAST_NUDGE_STAMPS.get(key)):
         return False
     _remember(key, stamp_text)
     return True

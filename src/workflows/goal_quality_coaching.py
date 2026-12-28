@@ -28,9 +28,7 @@ def is_goal_classified_message(message: str) -> bool:
         return False
     loopability = str(assessment.get("loopability", ""))
     goal_kind = str(assessment.get("goal_kind", ""))
-    if loopability == "loopable":
-        return True
-    if loopability == "needs_reframe" and goal_kind == "ambition":
+    if loopability == "loopable" or (loopability == "needs_reframe" and goal_kind == "ambition"):
         return True
     if loopability == "needs_clarification" and goal_kind == "unclear":
         return len(text) >= _GOAL_CLASSIFIED_MIN_UNCLEAR_LENGTH

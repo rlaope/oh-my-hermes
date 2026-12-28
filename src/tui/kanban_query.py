@@ -371,9 +371,7 @@ def query_tickets_memory(
         # In-memory tickets carry neither project_id nor tenant.
         if query.project_filter.strip() or query.tenant_filter.strip():
             continue
-        if not matches_lens(t, lens):
-            continue
-        if status_f and t.status.lower() != status_f:
+        if not matches_lens(t, lens) or (status_f and t.status.lower() != status_f):
             continue
         if owner_f:
             if owner_f == "(unassigned)":

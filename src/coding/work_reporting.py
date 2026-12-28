@@ -950,9 +950,7 @@ def _meaningful_output_lines(output: str) -> list[str]:
     lines: list[str] = []
     for line in output.splitlines():
         cleaned = line.strip()
-        if not cleaned:
-            continue
-        if _is_check_watch_noise(cleaned):
+        if not cleaned or _is_check_watch_noise(cleaned):
             continue
         lines.append(cleaned)
         if len(lines) >= 4:
@@ -1415,9 +1413,7 @@ def _verification_satisfied(verification: dict[str, Any]) -> bool:
 
 
 def _gate_satisfied(stage: dict[str, Any]) -> bool:
-    if not stage:
-        return True
-    if stage.get("satisfied") is True:
+    if not stage or stage.get("satisfied") is True:
         return True
     required = stage.get("required") is True
     status = str(stage.get("status", ""))

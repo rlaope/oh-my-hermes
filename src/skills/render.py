@@ -559,9 +559,7 @@ _FRONTMATTER_UNSAFE_LEADING_CHARS = frozenset("-?~")
 
 
 def _frontmatter_safe_trigger(trigger: str) -> bool:
-    if not trigger or trigger != trigger.strip():
-        return False
-    if _FRONTMATTER_UNSAFE_CHARS & set(trigger):
+    if (not trigger or trigger != trigger.strip()) or _FRONTMATTER_UNSAFE_CHARS & set(trigger):
         return False
     return trigger[0] not in _FRONTMATTER_UNSAFE_LEADING_CHARS
 

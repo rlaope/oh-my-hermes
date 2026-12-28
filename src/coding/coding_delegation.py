@@ -2128,9 +2128,7 @@ def _intent_for(message: str, workflow: str, score: int) -> str:
 
 
 def _coding_status_request_applies(lowered: str, workflow: str) -> bool:
-    if workflow != "ultrawork":
-        return False
-    if not _has_any(lowered, _CODING_STATUS_REQUEST_TERMS):
+    if workflow != "ultrawork" or not _has_any(lowered, _CODING_STATUS_REQUEST_TERMS):
         return False
     if _has_any(lowered, _CODING_STATUS_AGENT_TERMS):
         return True

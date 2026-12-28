@@ -2699,9 +2699,7 @@ def _matches_specific_phrase(label: str, normalized_query: str) -> bool:
     if len(label.strip()) < 4:
         return False
     normalized_label = normalized_phrase(label)
-    if len(normalized_label) < 6:
-        return False
-    if " " not in normalized_label and normalized_label.isascii():
+    if len(normalized_label) < 6 or (" " not in normalized_label and normalized_label.isascii()):
         return False
     return normalized_label in normalized_query
 

@@ -162,9 +162,7 @@ def _parse_doctor_findings(stdout: str) -> tuple[str, ...]:
     lines: list[str] = []
     for raw in clean.splitlines():
         stripped = raw.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("Review the findings above"):
+        if not stripped or stripped.startswith("Review the findings above"):
             continue
         lines.append(stripped)
     return tuple(lines)

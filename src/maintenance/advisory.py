@@ -612,9 +612,7 @@ def _parse_auxiliary_slots(config_text: str) -> list[dict[str, str]] | None:
             current = {"__name__": key}
             slots.append(current)
         elif indent > child_indent:
-            if current is None:
-                return None
-            if ":" not in content:
+            if current is None or ":" not in content:
                 return None
             key, _, value = content.partition(":")
             current[key.strip()] = value.strip().strip("'\"")

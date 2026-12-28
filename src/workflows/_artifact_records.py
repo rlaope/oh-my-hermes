@@ -24,9 +24,7 @@ def list_records(
     records = []
     for path in files:
         record, error = read(path)
-        if error or not record:
-            continue
-        if value and record.get(filter_by) != value:
+        if (error or not record) or (value and record.get(filter_by) != value):
             continue
         records.append(record)
     records.sort(key=lambda item: str(item.get(order_by, "")))

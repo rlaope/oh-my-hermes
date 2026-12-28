@@ -458,9 +458,7 @@ def _provider_conflict(
     # across providers. An explicit provider is not in conflict when at least
     # one recorded route assigns that wire id to it; only reject providers the
     # route document does not list at all.
-    if wanted_provider in serving_providers:
-        return None
-    if not conflicts:
+    if wanted_provider in serving_providers or not conflicts:
         return None
     route_alias, route_provider = conflicts[0]
     return route_alias, route_provider, tuple(serving_providers.values())

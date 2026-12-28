@@ -650,9 +650,7 @@ def is_skill_catalog_question(message: str) -> bool:
         return False
     if is_catalog_without_shell_question(message):
         return True
-    if _is_operator_command_question(search_texts):
-        return False
-    if _is_operator_action_question(search_texts):
+    if _is_operator_command_question(search_texts) or _is_operator_action_question(search_texts):
         return False
     if _is_file_or_text_search_question(search_texts):
         return False

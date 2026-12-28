@@ -1350,9 +1350,7 @@ def _remove_empty_category_directories(skills_dir: Path) -> None:
     if not skills_dir.is_dir():
         return
     for entry in sorted(skills_dir.iterdir(), key=lambda item: item.name):
-        if not entry.is_dir() or entry.is_symlink():
-            continue
-        if any(entry.iterdir()):
+        if (not entry.is_dir() or entry.is_symlink()) or any(entry.iterdir()):
             continue
         entry.rmdir()
 

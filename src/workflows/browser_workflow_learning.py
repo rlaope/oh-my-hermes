@@ -289,9 +289,7 @@ def _resolve(locators: list[JsonObject], nodes: list[JsonObject]) -> str:
         matches = [index for index, node in enumerate(nodes) if _matches(locator, node)]
         if not matches:
             return "zero"
-        if len(matches) > 1:
-            return "ambiguous"
-        if selected is not None and selected != matches[0]:
+        if len(matches) > 1 or (selected is not None and selected != matches[0]):
             return "ambiguous"
         selected = matches[0]
     return "one" if selected is not None else "zero"

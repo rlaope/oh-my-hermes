@@ -450,23 +450,17 @@ def _guard_sidecars_strict(db_path: Path) -> None:
 
 
 def _sidecars_safe_for_read(memory_dir: Path, db_path: Path) -> bool:
-    if not _is_safe_directory(memory_dir):
-        return False
-    if not db_path.is_file():
+    if not _is_safe_directory(memory_dir) or not db_path.is_file():
         return False
     return all(_is_safe_regular_or_absent(sidecar) for sidecar in _sidecar_paths(db_path))
 
 
 def _dir_writable_without_chmod(directory: Path, db_path: Path) -> bool:
     """Check writeability without mutating permissions on intentionally read-only directories."""
-    if not _is_safe_directory(directory):
-        return False
-    if not os.access(directory, os.W_OK | os.X_OK):
+    if not _is_safe_directory(directory) or not os.access(directory, os.W_OK | os.X_OK):
         return False
     if db_path.exists():
-        if not _is_safe_regular_or_absent(db_path):
-            return False
-        if not os.access(db_path, os.W_OK):
+        if not _is_safe_regular_or_absent(db_path) or not os.access(db_path, os.W_OK):
             return False
     return all(_is_safe_regular_or_absent(sidecar) for sidecar in _sidecar_paths(db_path))
 

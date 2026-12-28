@@ -557,9 +557,7 @@ def _preserved_prior(prior: Any, *, outcome_id: str) -> dict[str, Any] | None:
     and preserving it would be the same defect AC3 exists to close, one level
     up.
     """
-    if not isinstance(prior, Mapping):
-        return None
-    if validate_external_action_readiness_answer(prior):
+    if not isinstance(prior, Mapping) or validate_external_action_readiness_answer(prior):
         return None
     if str(prior.get("outcome_id", "")) != outcome_id:
         return None

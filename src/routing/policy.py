@@ -7613,9 +7613,7 @@ def _direct_coding_task_guard_applies(
             "만들어",
         ),
     )
-    if not action:
-        return False
-    if _workspace_file_operator_guard_applies(normalized_query, query_tokens):
+    if not action or _workspace_file_operator_guard_applies(normalized_query, query_tokens):
         return False
 
     # The object must be code-shaped. Everyday nouns that also name a
@@ -11256,9 +11254,7 @@ def app_work_intake_guard_applies(normalized_query: str) -> bool:
             or any(_app_work_words_said(words, phrase) for phrase in _APP_WORK_OPEN_PR_PHRASES)
             or _contains_phrase(normalized_query, _APP_WORK_PR_VERBS_KO)
         )
-        if _app_work_pr_named(words) and pr_verb:
-            return True
-        if read and _APP_WORK_BUILD_VERBS & terms:
+        if (_app_work_pr_named(words) and pr_verb) or (read and _APP_WORK_BUILD_VERBS & terms):
             return True
     mail = bool(_APP_WORK_MAIL_NOUNS & terms) or _contains_phrase(normalized_query, _APP_WORK_MAIL_NOUNS_KO)
     if mail and (

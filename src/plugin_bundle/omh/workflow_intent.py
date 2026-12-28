@@ -819,9 +819,7 @@ def _names_concrete_artifact(span: list[str], *, compound: bool = True) -> bool:
     head_is_artifact = span[-1] in _CONCRETE_ARTIFACT_NOUNS or (
         compound and any(word in _CONCRETE_ARTIFACT_NOUNS for word in span[-3:-1])
     )
-    if not head_is_artifact:
-        return False
-    if _mentioned_workflows(" ".join(span), set(span)):
+    if not head_is_artifact or _mentioned_workflows(" ".join(span), set(span)):
         return False
     return not _spells_catalog_skill(span)
 
@@ -1138,9 +1136,7 @@ def _without_diagnostic_status_lines(normalized: str) -> str:
 
 
 def _diagnostic_block_payload_line(stripped: str, diagnostic_line_markers: tuple[tuple[str, str], ...]) -> bool:
-    if not stripped:
-        return True
-    if stripped.startswith("-"):
+    if not stripped or stripped.startswith("-"):
         return True
     if any(normalized_marker in stripped for _marker, normalized_marker in diagnostic_line_markers):
         return True

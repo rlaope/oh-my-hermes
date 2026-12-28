@@ -100,9 +100,7 @@ def _has_forbidden_flag(args: Sequence[str]) -> str | None:
 
 
 def _claim_matches(expected: str, actual: str) -> bool:
-    if expected == actual:
-        return True
-    if expected == "claimed" and actual.startswith("run:"):
+    if expected == actual or (expected == "claimed" and actual.startswith("run:")):
         return True
     return False
 

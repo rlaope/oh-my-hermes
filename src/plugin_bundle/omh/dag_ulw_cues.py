@@ -2144,9 +2144,7 @@ def _splits_named_work(text: str, folded: str, links: tuple[str, ...]) -> bool:
     tail = _KOREAN_REPORT_TAIL.search(request)
     if tail and re.search(_KOREAN_WORK_VERB, tail.group("work")):
         return not _SPLIT_TEXT.search(request) and not _one_fault(request)  # "… 구현하고 변경 내용 설명해줘"
-    if _NO_WORK_ASKED.search(request) or _SPLIT_TEXT.search(request):
-        return False
-    if _one_fault(request):
+    if (_NO_WORK_ASKED.search(request) or _SPLIT_TEXT.search(request)) or _one_fault(request):
         return False
     if re.search(r"[가-힣]", request):
         return _asks_for(request, _KOREAN_WORK_VERB)

@@ -706,9 +706,7 @@ def checkpoint_implies_evidence_class(checkpoint: Mapping[str, Any], evidence_cl
     the observation behind a class and is never that observation itself;
     `CLAIM_BOUNDARY` is on every record and says so.
     """
-    if evidence_class not in LINEAGE_EVIDENCE_CLASSES:
-        return False
-    if not isinstance(checkpoint, Mapping):
+    if evidence_class not in LINEAGE_EVIDENCE_CLASSES or not isinstance(checkpoint, Mapping):
         return False
     return str(checkpoint.get("evidence_class", "")) == evidence_class
 

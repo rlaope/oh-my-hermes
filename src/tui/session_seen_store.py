@@ -455,9 +455,7 @@ class SessionSeenStore:
         if self._path is None or not isinstance(conversation_id, str) or not conversation_id.strip():
             return False
         parsed = valid_watermark(watermark)
-        if parsed is None:
-            return False
-        if not _is_valid_store_identity(scope.store_dev, scope.store_ino):
+        if parsed is None or not _is_valid_store_identity(scope.store_dev, scope.store_ino):
             return False
         dev_text = _encode_store_id(scope.store_dev)
         ino_text = _encode_store_id(scope.store_ino)

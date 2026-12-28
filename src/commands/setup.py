@@ -2880,9 +2880,7 @@ def _release_source_commit_for_state(paths, release) -> str:
         record_remote_commit_for_install,
     )
 
-    if read_update_check_policy(paths)["mode"] == "off":
-        return ""
-    if not cursor_advance_allowed(paths):
+    if read_update_check_policy(paths)["mode"] == "off" or not cursor_advance_allowed(paths):
         return ""
     return record_remote_commit_for_install(paths)
 
@@ -4855,9 +4853,7 @@ def _setup_should_attempt_menubar(args: argparse.Namespace) -> bool:
         return False
     if _wants_json(args) or getattr(args, "dry_run", False):
         return False
-    if _setup_scope(args) != "user":
-        return False
-    if _setup_paths_were_explicit(args):
+    if _setup_scope(args) != "user" or _setup_paths_were_explicit(args):
         return False
     return sys.platform == "darwin"
 

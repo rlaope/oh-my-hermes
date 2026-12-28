@@ -1554,9 +1554,7 @@ def _vendor_spelling_change(requested_effort: str, model_id: str) -> dict[str, s
 
 
 def _recommendation_category(role: str, depth: str, scale: str) -> str:
-    if role == "research" and depth == "deep":
-        return "ultrabrain"
-    if scale == "large":
+    if (role == "research" and depth == "deep") or scale == "large":
         return "ultrabrain"
     if scale == "small":
         return "unspecified-low"

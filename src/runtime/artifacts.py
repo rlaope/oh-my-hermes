@@ -2411,9 +2411,7 @@ def _add_duplicate_wrapper_run_link_errors(session_results: list[dict[str, Any]]
     owners_by_run_id: dict[str, list[str]] = {}
     for session_dir in session_dirs:
         session, error = read_runtime_record_result(session_dir / "session.json")
-        if error:
-            continue
-        if not session:
+        if error or not session:
             continue
         run_id = str(session.get("current_run_id", ""))
         if run_id:
@@ -2428,9 +2426,7 @@ def _add_duplicate_wrapper_run_link_errors(session_results: list[dict[str, Any]]
     results_by_session_id = {str(result.get("session_id")): result for result in session_results}
     for session_dir in session_dirs:
         session, error = read_runtime_record_result(session_dir / "session.json")
-        if error:
-            continue
-        if not session:
+        if error or not session:
             continue
         run_id = str(session.get("current_run_id", ""))
         if run_id not in duplicate_errors:
@@ -2471,9 +2467,7 @@ def _should_redact_key(key: str) -> bool:
     lowered = key.lower()
     if lowered in EVIDENCE_KEYS_TO_PRESERVE:
         return False
-    if lowered in SENSITIVE_LIST_KEYS:
-        return True
-    if lowered in SENSITIVE_TEXT_KEYS:
+    if lowered in SENSITIVE_LIST_KEYS or lowered in SENSITIVE_TEXT_KEYS:
         return True
     return any(part in lowered for part in SENSITIVE_KEY_PARTS + SENSITIVE_TEXT_KEY_PARTS)
 

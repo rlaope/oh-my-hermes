@@ -5705,9 +5705,7 @@ def _route_requires_coding_owner(route_payload: dict[str, object], route_respons
     policy_next_action = str(_nested(route_response, "state").get("policy_next_action", ""))
     if _route_is_coding_status_request(route_payload) and not _executor_target_from_message(message):
         return False
-    if selected in _CODING_OWNER_WORKFLOWS:
-        return True
-    if policy_next_action in _CODING_OWNER_NEXT_ACTIONS:
+    if selected in _CODING_OWNER_WORKFLOWS or policy_next_action in _CODING_OWNER_NEXT_ACTIONS:
         return True
     if selected in _CODING_OWNER_WHEN_CODE_SHAPED:
         return is_coding_shaped_task(message)
@@ -9000,9 +8998,7 @@ def _message_gate_follow_ups(response: dict[str, object]) -> tuple[str, ...]:
 def _resolve_mode(mode: str, route: dict[str, object], *, message: str = "") -> str:
     if mode != "auto":
         return mode
-    if _is_command_preview_invocation(message):
-        return "route"
-    if _is_skill_catalog_question(message):
+    if _is_command_preview_invocation(message) or _is_skill_catalog_question(message):
         return "route"
     action = str(route.get("action", "fallback"))
     if action != "dispatch":
@@ -9298,9 +9294,7 @@ def _is_skill_picker_invocation(message: str) -> bool:
 @lru_cache(maxsize=4096)
 def _is_command_preview_invocation(message: str) -> bool:
     token = _first_token(message).lower()
-    if not token:
-        return False
-    if len(message.strip().split(maxsplit=1)) > 1:
+    if not token or len(message.strip().split(maxsplit=1)) > 1:
         return False
     for prefix in _COMMAND_PREVIEW_PREFIXES:
         if not token.startswith(prefix):
@@ -10840,9 +10834,7 @@ def _is_markdown_separator_line(line: str) -> bool:
         return False
     for cell in cells:
         marker = cell.replace(":", "").replace("-", "").strip()
-        if marker:
-            return False
-        if cell.count("-") < 3:
+        if marker or cell.count("-") < 3:
             return False
     return True
 
@@ -11144,9 +11136,7 @@ def _numbered_list_text(stripped: str) -> str:
         if character in {".", ")"} and index > 0:
             marker = stripped[: index + 1]
         break
-    if not marker:
-        return ""
-    if len(stripped) <= len(marker) or not stripped[len(marker)].isspace():
+    if not marker or (len(stripped) <= len(marker) or not stripped[len(marker)].isspace()):
         return ""
     rest = stripped[len(marker) :].strip()
     return rest

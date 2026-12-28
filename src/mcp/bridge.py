@@ -641,9 +641,7 @@ def handle_mcp_message(paths: OmhPaths, message: Any) -> dict[str, Any] | None:
         return _error_response(message.get("id"), -32600, "Invalid Request")
     method = message.get("method")
     request_id = message.get("id")
-    if not method:
-        return None
-    if request_id is None and str(method).startswith("notifications/"):
+    if not method or (request_id is None and str(method).startswith("notifications/")):
         return None
     if method == "initialize":
         return _result_response(

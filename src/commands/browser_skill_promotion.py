@@ -57,9 +57,7 @@ def _skill_promotion_exit_code(payload: Any) -> int:
     success either, so this mapper cannot be passed by ignoring them.
     """
     summary, failed = _has_generic_failure_signal(payload)
-    if failed:
-        return 1
-    if str(summary.get("status", "")) in _PROMOTION_NOT_INSTALLED_STATUSES:
+    if failed or str(summary.get("status", "")) in _PROMOTION_NOT_INSTALLED_STATUSES:
         return 1
     return 0
 
