@@ -601,7 +601,7 @@ def reachable_positions(
                 hermes_home, omh_home, alias, wire_model, serving=session, on_endpoint=False,
                 entitlements=entitlements, provider_rows=rows,
             )
-            provider = session if serves else pinnable[0] if len(pinnable) == 1 else ""
+            provider = session if serves is not False else pinnable[0] if len(pinnable) == 1 else ""
         if provider.casefold() in configured and wire_model not in {item[3] for item in found} and not (
                 _always_thinking_claude(alias) and effort.casefold() in _NO_THINKING_EFFORTS):
             found.append((alias, effort, provider, wire_model))
