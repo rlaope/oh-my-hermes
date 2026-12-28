@@ -14,6 +14,30 @@ import { HighlightedCode, hlLang } from "./highlight";
 // One `~` is text, only `~~two~~` strike, as on GitHub: remark-gfm's default `singleTilde: true` struck everything
 // between two ranges in one paragraph ("85~95 % ... 5~15 %", common in Korean and Japanese) and hid both tildes.
 const gfm: [typeof remarkGfm, { singleTilde: boolean }] = [remarkGfm, { singleTilde: false }];
+const GENUI = /^::genui\{id="[a-f0-9]{16}"\}$/;
+
+type GenuiNode = {
+  type: string;
+  value?: string;
+  children?: GenuiNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
+};
+
+// A GenUI marker is a pointer, not the card. omher has no Hermes Desktop plugin host. Leave samples in code,
+// quotes and prose alone, and match the source rather than decoded markdown so escaping still works.
+function remarkGenuiFallback() {
+  return (root: GenuiNode, file: { value: unknown }) => {
+    if (typeof file.value !== "string") return;
+    for (const node of root.children ?? []) {
+      if (node.type !== "paragraph") continue;
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (start === undefined || end === undefined || !GENUI.test(file.value.slice(start, end))) continue;
+      node.children = [{ type: "text", value: "Open this conversation in Hermes Desktop to view the GenUI card." }];
+    }
+  };
+}
+
 const plain = [gfm, remarkTermLinks, remarkObsidianLinks];
 
 // GFM autolinks and our link and mention plugins need a scheme, www or @. A table
@@ -55,11 +79,12 @@ function simpleParagraph(text: string) {
 export const Markdown = memo(function Markdown({ text, allowImages = true }: { text: string; allowImages?: boolean }) {
   const resolve = useMentions()?.resolve;
   const plugins = useMemo(() => (resolve ? [gfm, remarkTermLinks, remarkObsidianLinks, [remarkMentions, { resolve }] as const] : plain), [resolve]);
-  const simple = simpleParagraph(text);
+  const hasGenui = text.includes('::genui{id="');
+  const simple = hasGenui ? null : simpleParagraph(text);
   if (simple) return simple;
   return (
     <ReactMarkdown
-      remarkPlugins={EXTENDED.test(text) ? plugins as typeof plain : undefined}
+      remarkPlugins={hasGenui ? [...plugins, remarkGenuiFallback] as typeof plain : EXTENDED.test(text) ? plugins as typeof plain : undefined}
       disallowedElements={allowImages ? undefined : ["img"]}
       urlTransform={keepTermLinks}
       components={{
