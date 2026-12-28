@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 
@@ -460,8 +460,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(reviewed["destination_review"]["target_workflow"], "memory-new")
             self.assertEqual(reviewed["destination_review"]["next_action"], "prepare_memory_new")
             self.assertEqual(reviewed["review_gate"]["decision"], "change_destination")
-            self.assertIn("review_note_sha256", reviewed["review_gate"])
-            self.assertIn("review_note_length", reviewed["review_gate"])
+            assert_contains_at(self, reviewed, ("review_gate",), "review_note_sha256", "review_note_length")
             self.assertFalse(reviewed["review_gate"]["review_note_stored"])
             self.assertFalse(reviewed["writes_observed"])
             self.assertNotIn("private operator note", serialized_reviewed)
@@ -507,8 +506,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(reviewed["status"], "accepted")
             self.assertEqual(reviewed["human_gate"]["decision"], "approve")
             self.assertEqual(reviewed["review_card"]["status"], "approved")
-            self.assertIn("review_note_sha256", reviewed["human_gate"])
-            self.assertIn("review_note_length", reviewed["human_gate"])
+            assert_contains_at(self, reviewed, ("human_gate",), "review_note_sha256", "review_note_length")
             self.assertNotIn("private operator note", serialized_reviewed)
 
             revision = review_improvement_candidate(
@@ -520,8 +518,7 @@ class WorkflowLearningTests(unittest.TestCase):
 
             self.assertEqual(revision["status"], "proposed")
             self.assertEqual(revision["human_gate"]["decision"], "revise")
-            self.assertNotIn("review_note_sha256", revision["human_gate"])
-            self.assertNotIn("review_note_length", revision["human_gate"])
+            assert_excludes_at(self, revision, ("human_gate",), "review_note_sha256", "review_note_length")
 
             reviewed = review_improvement_candidate(
                 paths,
@@ -860,8 +857,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(ready_steps["eval"]["state"], "ready")
             self.assertEqual(ready_steps["regression"]["state"], "ready")
             self.assertEqual(ready_steps["export"]["state"], "ready")
-            self.assertIn("model training", card["not_evidence_yet"])
-            self.assertIn("automatic skill patch", card["not_evidence_yet"])
+            assert_contains_at(self, card, ("not_evidence_yet",), "model training", "automatic skill patch")
             validate_learning_audit_card(card)
             self.assertNotIn("safely add a feature", json.dumps(ready))
 

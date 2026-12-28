@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
 from _local_package import load_local_package
 
@@ -1165,10 +1165,7 @@ class FanoutCliTests(unittest.TestCase):
             ))
             unit_result = json.loads(stdout)["dispatch"]["units"][0]
             self.assertEqual(unit_result["model"], "opus")
-            self.assertIn("--model", unit_result["planned_argv"])
-            self.assertIn("opus", unit_result["planned_argv"])
-            self.assertIn("--effort", unit_result["planned_argv"])
-            self.assertIn("high", unit_result["planned_argv"])
+            assert_contains_at(self, unit_result, ("planned_argv",), "--model", "opus", "--effort", "high")
             self.assertNotIn("preference-model-should-lose", unit_result["planned_argv"])
 
     def test_coding_run_model_flag_reaches_codex_argv(self) -> None:
@@ -1429,18 +1426,14 @@ class FanoutVerificationChecksContractTests(unittest.TestCase):
             ["python -m unittest", "python -m compileall src"],
         )
         checks = units["core"]["verification_checks"]
-        self.assertEqual(checks[0]["id"], "red")
-        self.assertEqual(checks[0]["safety"], "read_only")
-        self.assertEqual(checks[0]["tier"], "unit")
-        self.assertEqual(checks[0]["resource_class"], "local_cpu")
-        self.assertEqual(checks[0]["claim_scope"], "unit_verification")
-        self.assertEqual(checks[0]["depends_on"], [])
-        self.assertEqual(checks[1]["id"], "check-1")
-        self.assertEqual(checks[1]["tier"], "integration")
-        self.assertEqual(checks[1]["resource_class"], "local_cpu")
-        self.assertEqual(checks[1]["claim_scope"], "integrated_verification")
-        self.assertEqual(checks[1]["safety"], "stateful")
-        self.assertEqual(checks[1]["depends_on"], ["red"])
+        assert_fields(self, checks, 0,
+            id="red", safety="read_only", tier="unit", resource_class="local_cpu",
+            claim_scope="unit_verification", depends_on=[],
+        )
+        assert_fields(self, checks, 1,
+            id="check-1", tier="integration", resource_class="local_cpu",
+            claim_scope="integrated_verification", safety="stateful", depends_on=["red"],
+        )
         self.assertGreater(checks[1]["timeout"], 0)
         self.assertNotIn("verification_checks", units["tests"])
 

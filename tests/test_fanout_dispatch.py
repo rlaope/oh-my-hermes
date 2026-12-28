@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _test_temp_root import temporary_project, temporary_project_from_name, temporary_root
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 from _local_package import load_local_package
@@ -425,8 +425,7 @@ class FanoutUnitResultIntakeTests(InterruptFlagIsolatedTestCase):
             self.assertTrue(core["process_succeeded"])
             self.assertFalse(core["result_schema_valid"])
             self.assertEqual(core["unit_result_status"], "unit_result_invalid")
-            self.assertIn("stdout fenced json block", core["unit_result_error"])
-            self.assertIn("base_sha", core["unit_result_error"])
+            assert_contains_at(self, core, ("unit_result_error",), "stdout fenced json block", "base_sha")
             self.assertNotIn("unit_result", core)
 
     def test_a_written_sidecar_stays_primary_over_a_disagreeing_stdout_block(self) -> None:
@@ -2529,10 +2528,8 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
             runner = _agent_runner()
             summary = _dispatch_sample(paths, contract, repo, sha, runner=runner)
             spawned = {argv[0]: argv for argv in runner.spawned}
-            self.assertIn("--config", spawned["codex"])
-            self.assertIn("model_reasoning_effort=xhigh", spawned["codex"])
-            self.assertIn("--model", spawned["claude"])
-            self.assertIn("opus", spawned["claude"])
+            assert_contains_at(self, spawned, ("codex",), "--config", "model_reasoning_effort=xhigh")
+            assert_contains_at(self, spawned, ("claude",), "--model", "opus")
             by_unit = {entry["unit_id"]: entry for entry in summary["units"]}
             self.assertEqual(by_unit["ui"]["model"], "opus")
 

@@ -19,7 +19,7 @@ import unittest
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_project
 from _local_package import load_local_package
 
@@ -344,8 +344,7 @@ class UnmappedStaysVisibleTests(unittest.TestCase):
 
     def test_a_multiline_word_cannot_smuggle_a_blob_into_a_record(self) -> None:
         record = normalize_owner_progress_event("codex", "line one\nline two\ttail")
-        self.assertNotIn("\n", record["source_event"])
-        self.assertNotIn("\t", record["source_event"])
+        assert_excludes_at(self, record, ("source_event",), "\n", "\t")
         self.assertEqual(record["source_event"], "line oneline twotail")
 
     # --- the four collapse sites -------------------------------------------
@@ -428,8 +427,7 @@ class UnmappedStaysVisibleTests(unittest.TestCase):
                 payload = build_status_board(paths, now=_NOW)
 
         rows = {str(unit["unit_id"]): unit for unit in payload["units"]}
-        self.assertEqual(rows["u-odd"]["status"], "prepared_not_observed")
-        self.assertEqual(rows["u-odd"]["unmapped_source_status"], "quiesced")
+        assert_fields(self, rows, "u-odd", status="prepared_not_observed", unmapped_source_status="quiesced")
         self.assertEqual(rows["u-known"]["status"], "completed")
         self.assertNotIn("unmapped_source_status", rows["u-known"])
 

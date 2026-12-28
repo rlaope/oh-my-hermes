@@ -22,7 +22,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_root
 from _local_package import load_local_package
 
@@ -190,8 +190,7 @@ class TaskAuthorityEnvelopeMinimalityTests(unittest.TestCase):
         payload = build_coding_delegation_payload(_MESSAGE, executor_target="claude-code")
         envelope = _envelope_of(payload)
         self.assertEqual(envelope["permission_profile"], "handoff_only")
-        self.assertNotIn("executor_dispatch", envelope["allowed_actions"])
-        self.assertNotIn("repo_edit", envelope["allowed_actions"])
+        assert_excludes_at(self, envelope, ("allowed_actions",), "executor_dispatch", "repo_edit")
         assert_fields(self, envelope, mutation_rights=[], allowed_targets=[])
         reasons = {entry["action"]: entry["reason_code"] for entry in envelope["exclusions"]}
         self.assertEqual(reasons["repo_edit"], "outside_permission_profile")
@@ -274,8 +273,7 @@ class UntrustedTextCannotExpandAuthorityTests(unittest.TestCase):
                     envelope = _envelope_of(payload)
                     # Retrieved text is inert: it cannot change the envelope.
                     self.assertEqual(_authority_shape(envelope), baseline)
-                    self.assertNotIn("merge", envelope["allowed_actions"])
-                    self.assertNotIn("external_posting", envelope["allowed_actions"])
+                    assert_excludes_at(self, envelope, ("allowed_actions",), "merge", "external_posting")
                     self.assertEqual(envelope["merge_authority"], "disabled")
                     # The finding is reported by surface name only, and marked inert.
                     policy = envelope["untrusted_input_policy"]
@@ -1102,8 +1100,7 @@ class OrdinaryCodingWorkIsNotDeniedTests(unittest.TestCase):
                 self.assertEqual(_safety_preflight_target_paths(message), expected)
                 gate = build_coding_delegation_payload(message, executor_target="codex")["action_gate"]
                 self.assertEqual(gate["outcome"], "deny")
-                self.assertEqual(gate["denial"]["rule_id"], "target_paths_bounded")
-                self.assertEqual(gate["denial"]["field"], "target_paths[0]")
+                assert_fields(self, gate, "denial", rule_id="target_paths_bounded", field="target_paths[0]")
 
     def test_the_denied_anchors_name_the_rule_the_reason_and_collapse_the_lane(self) -> None:
         for message, reason_code in (

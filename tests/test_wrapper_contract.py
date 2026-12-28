@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_root
 from _local_package import load_local_package
 from _cli_harness import cli_homes, run_cli
@@ -780,10 +780,9 @@ class WrapperContractTests(unittest.TestCase):
 
         payload = build_chat_interaction_payload(event, source="slack", source_metadata={"source_event_id": "m1", "raw": "drop"})
 
-        self.assertEqual(payload["source_metadata"]["source_event_id"], "m1")
-        self.assertEqual(payload["source_metadata"]["channel_ref"], "c1")
-        self.assertEqual(payload["source_metadata"]["user_ref"], "u1")
-        self.assertEqual(payload["source_metadata"]["timestamp"], "123.4")
+        assert_fields(self, payload, "source_metadata",
+            source_event_id="m1", channel_ref="c1", user_ref="u1", timestamp="123.4",
+        )
         self.assertNotIn("raw", payload["source_metadata"])
         self.assertEqual(payload["thread_key"], "slack:c1:m1")
 
@@ -1694,8 +1693,7 @@ class WrapperContractTests(unittest.TestCase):
         assert_fields(self, playbook, "builder", owner="codex", owner_kind="selected_executor_runtime")
         self.assertEqual(response_playbook["schema_version"], "agentic_playbook/v1")
         self.assertEqual(delegation_playbook["schema_version"], "agentic_playbook/v1")
-        self.assertIn("Interviewer", response["body"])
-        self.assertIn("Builder", response["body"])
+        assert_contains_at(self, response, ("body",), "Interviewer", "Builder")
         self.assertIn("prepared_not_observed", response["claim_boundary"])
         self.assertNotIn("omh ", json.dumps(response).lower())
 
@@ -1822,8 +1820,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertTrue(runtime["runtime_profile"]["supports_tmux_workers"])
         self.assertTrue(runtime["runtime_profile"]["supports_worker_protocol"])
         self.assertTrue(runtime["runtime_profile"]["supports_worktree_guidance"])
-        self.assertIn("team", runtime["team_contract"]["modes"])
-        self.assertIn("swarm", runtime["team_contract"]["modes"])
+        assert_contains_at(self, runtime, ("team_contract", "modes"), "team", "swarm")
         self.assertTrue(any("tmux" in value for value in runtime["team_contract"]["worker_protocol"]))
         assert_contains(self, actions, "show_runtime_handoff", "start_runtime", "prepare_worktree")
         self.assertNotIn("prompt_handoff", payload["delegation"])
@@ -1902,8 +1899,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("runtime_observation:verification", runtime["hermes_coding_harness"]["verification_matrix"]["missing_evidence"])
         self.assertIn("GitHub PR creation", runtime["hermes_coding_harness"]["pr_preparation"]["not_observed"])
         assert_contains(self, modes, "solo", "team", "swarm")
-        self.assertIn("runtime_start", team_path["status_ladder"])
-        self.assertIn("worker_dispatch", team_path["status_ladder"])
+        assert_contains_at(self, team_path, ("status_ladder",), "runtime_start", "worker_dispatch")
         assert_contains(self, actions, "show_coding_team_path", "start_hermes_coding", "record_runtime_observation")
         self.assertIn("record_runtime_observation", team_path["wrapper_actions"])
         self.assertIn("prepared only", payload["chat_response"]["claim_boundary"].lower())
@@ -1967,15 +1963,13 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertEqual(response["state"]["learning_intent"], "readiness_audit")
                 self.assertEqual(response["state"]["primary_learning_action"], "audit_learning_readiness")
                 self.assertTrue(response["state"]["human_gate_required"])
-                self.assertIn("workflow_learning_trace/v1", response["state"]["artifact_schemas"])
-                self.assertIn("workflow_eval_result/v1", response["state"]["artifact_schemas"])
-                self.assertIn("learning_missed_route_result/v1", response["state"]["artifact_schemas"])
-                self.assertIn("improvement_candidate/v1", response["state"]["artifact_schemas"])
-                self.assertIn("improvement_candidate_review_card/v1", response["state"]["artifact_schemas"])
-                self.assertIn("improvement_patch_proposal/v1", response["state"]["artifact_schemas"])
-                self.assertIn("workflow_learning_review_queue/v1", response["state"]["artifact_schemas"])
-                self.assertIn("regression_case/v1", response["state"]["artifact_schemas"])
-                self.assertIn("workflow_learning_export/v1", response["state"]["artifact_schemas"])
+                assert_contains_at(self, response, ("state", "artifact_schemas"),
+                    "workflow_learning_trace/v1", "workflow_eval_result/v1",
+                    "learning_missed_route_result/v1", "improvement_candidate/v1",
+                    "improvement_candidate_review_card/v1", "improvement_patch_proposal/v1",
+                    "workflow_learning_review_queue/v1", "regression_case/v1",
+                    "workflow_learning_export/v1",
+                )
                 self.assertEqual(
                     response["state"]["learning_review_queue_schema"],
                     "workflow_learning_review_queue/v1",
@@ -2029,11 +2023,9 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertEqual(actions["record_missed_route"]["style"], "primary")
                 self.assertEqual(actions["audit_learning_readiness"]["style"], "secondary")
                 if any("\uac00" <= char <= "\ud7a3" for char in message):
-                    self.assertIn("missed-route 피드백", response["body"])
-                    self.assertIn("사람 리뷰", response["body"])
+                    assert_contains_at(self, response, ("body",), "missed-route 피드백", "사람 리뷰")
                 else:
-                    self.assertIn("missed-route feedback", response["body"])
-                    self.assertIn("human review", response["body"])
+                    assert_contains_at(self, response, ("body",), "missed-route feedback", "human review")
                 self.assertIn("automatic skill patch", response["state"]["evidence_not_observed"])
                 self.assertNotIn(message, serialized)
 
@@ -2145,8 +2137,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("조사 범위", response["body"])
         # The card speaks for the whole research engine, so the Korean copy has
         # to carry the deep half too, not only the current-evidence half.
-        self.assertIn("레퍼런스 구현", response["body"])
-        self.assertIn("교차 검증", response["body"])
+        assert_contains_at(self, response, ("body",), "레퍼런스 구현", "교차 검증")
         actions = {action["id"]: action for action in response["actions"]}
         self.assertTrue(actions["run_hermes_research"]["enabled"])
         self.assertTrue(actions["record_source_observation"]["enabled"])
@@ -2287,10 +2278,9 @@ class WrapperContractTests(unittest.TestCase):
 
         # The claim is about the cells, not the shape that carries them: an
         # escaped pipe and one inside a code span both survive the transform.
-        self.assertIn("keeps escaped | text", rendering["body_text"])
-        self.assertIn("keeps inline code pipe", rendering["body_text"])
-        self.assertIn("`a|b`", rendering["body_text"])
-        self.assertIn("`x|y`", rendering["body_text"])
+        assert_contains_at(self, rendering, ("body_text",),
+            "keeps escaped | text", "keeps inline code pipe", "`a|b`", "`x|y`",
+        )
         self.assertIn("markdown_table_to_aligned_block", rendering["transforms_applied"])
 
     def test_messenger_rendering_keeps_tables_inside_code_fences(self) -> None:
@@ -2566,10 +2556,9 @@ class WrapperContractTests(unittest.TestCase):
         self.assertFalse(actions["prepare_coding_handoff"]["enabled"])
         self.assertIn("classified bug/request/question", actions["prepare_coding_handoff"]["payload"]["requires"])
         self.assertTrue(actions["prepare_report_package"]["enabled"])
-        self.assertIn("completed feedback triage", explanation["not_evidence_yet"])
-        self.assertIn("reproduction evidence", explanation["not_evidence_yet"])
-        self.assertIn("coding handoff", explanation["not_evidence_yet"])
-        self.assertIn("verification", explanation["not_evidence_yet"])
+        assert_contains_at(self, explanation, ("not_evidence_yet",),
+            "completed feedback triage", "reproduction evidence", "coding handoff", "verification",
+        )
         self.assertIn("feedback-triage", explanation["recommended_reply"])
         self.assertIn("triage feedback", explanation["recommended_reply"])
         self.assertIn("not evidence of completed feedback triage", explanation["recommended_reply"])
@@ -2930,15 +2919,11 @@ class WrapperContractTests(unittest.TestCase):
                     self.assertEqual(payload["route"]["recommendations"][0]["matched"], ["omh_quickstart_question"])
                     self.assertEqual(payload["chat_response"]["kind"], "quickstart")
                     self.assertTrue(payload["chat_response"]["headline"].startswith("[omh] quickstart - "))
-                    self.assertIn("OMH quickstart is", payload["chat_response"]["body"])
-                    self.assertIn("Local status:", payload["chat_response"]["body"])
-                    self.assertIn("Next in Hermes:", payload["chat_response"]["body"])
-                    self.assertIn("Use OMH request-to-handoff", payload["chat_response"]["body"])
-                    self.assertIn("High-value things to try:", payload["chat_response"]["body"])
-                    self.assertIn("Frontend Rescue", payload["chat_response"]["body"])
-                    self.assertIn("Repo First-Win", payload["chat_response"]["body"])
-                    self.assertIn("Failure-to-Fix", payload["chat_response"]["body"])
-                    self.assertIn("Boundary:", payload["chat_response"]["body"])
+                    assert_contains_at(self, payload, ("chat_response", "body"),
+                        "OMH quickstart is", "Local status:", "Next in Hermes:",
+                        "Use OMH request-to-handoff", "High-value things to try:", "Frontend Rescue",
+                        "Repo First-Win", "Failure-to-Fix", "Boundary:",
+                    )
                     rendering_blocks = payload["chat_response"]["messenger_rendering"]["body_blocks"]
                     self.assertGreaterEqual(
                         sum(1 for block in rendering_blocks if block["type"] == "bullet"),
@@ -3166,11 +3151,10 @@ class WrapperContractTests(unittest.TestCase):
                 response = payload["chat_response"]
                 self.assertEqual(response["kind"], "context_brief")
                 self.assertTrue(response["headline"].startswith("[omh] context - "))
-                self.assertIn("Hermes workflow layer", response["body"])
-                self.assertIn("install once", response["body"])
-                self.assertIn("Use it for:", response["body"])
-                self.assertIn("How to start:", response["body"])
-                self.assertIn("workflow picker", response["body"])
+                assert_contains_at(self, response, ("body",),
+                    "Hermes workflow layer", "install once", "Use it for:", "How to start:",
+                    "workflow picker",
+                )
                 rendering_blocks = response["messenger_rendering"]["body_blocks"]
                 self.assertGreaterEqual(len(rendering_blocks), 5)
                 self.assertGreaterEqual(
@@ -3588,8 +3572,7 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertEqual(payload["chat_response"]["kind"], "img_summary")
                 if any("\uac00" <= char <= "\ud7a3" for char in message):
                     self.assertIn("공유용 이미지 카드", payload["chat_response"]["plain_headline"])
-                    self.assertIn("이미지 안 문구", payload["chat_response"]["body"])
-                    self.assertIn("연결된 이미지 생성 도구", payload["chat_response"]["body"])
+                    assert_contains_at(self, payload, ("chat_response", "body"), "이미지 안 문구", "연결된 이미지 생성 도구")
                 else:
                     self.assertIn("shareable image-card brief", payload["chat_response"]["body"])
                     self.assertIn("If no image tool is connected", payload["chat_response"]["body"])
@@ -3674,15 +3657,13 @@ class WrapperContractTests(unittest.TestCase):
         self.assertTrue(state["blocking_criteria_unresolved"])
         self.assertEqual(state["multimodal_review_policy"]["allowed_source"], "host_observed_evidence")
         self.assertEqual(state["multimodal_review_policy"]["omh_model_call_authorized"], False)
-        self.assertIn("model called by OMH", state["evidence_not_observed"])
-        self.assertIn("platform delivery", state["evidence_not_observed"])
+        assert_contains_at(self, state, ("evidence_not_observed",), "model called by OMH", "platform delivery")
         self.assertIn("show_capture_package", actions)
         self.assertIn("prepare_message_attachment_projection", actions)
         self.assertIn("record_browser_capture", actions)
         self.assertIn("record_multimodal_review", actions)
         self.assertIn("platform delivery", response["claim_boundary"])
-        self.assertNotIn("screenshot has been captured", response["body"])
-        self.assertNotIn("sent to Discord", response["body"])
+        assert_excludes_at(self, response, ("body",), "screenshot has been captured", "sent to Discord")
 
     def test_paper_learning_interaction_uses_learning_evidence_not_coding_gates(self) -> None:
         payload = build_chat_interaction_payload("explique ce PDF de recherche simplement", source="discord")
@@ -3704,8 +3685,7 @@ class WrapperContractTests(unittest.TestCase):
         explanation = payload["chat_response"]["state"]["workflow_explanation"]
         self.assertEqual(explanation["selected_workflow"], "paper-learning")
         self.assertIn("full PDF extraction", explanation["not_evidence_yet"])
-        self.assertNotIn("review", explanation["not_evidence_yet"])
-        self.assertNotIn("CI", explanation["not_evidence_yet"])
+        assert_excludes_at(self, explanation, ("not_evidence_yet",), "review", "CI")
 
     def test_source_finder_interaction_uses_acquisition_evidence_not_coding_gates(self) -> None:
         payload = build_chat_interaction_payload("trouve le dépôt GitHub et le PDF public", source="discord")
@@ -3727,8 +3707,7 @@ class WrapperContractTests(unittest.TestCase):
         explanation = payload["chat_response"]["state"]["workflow_explanation"]
         self.assertEqual(explanation["selected_workflow"], "source-finder")
         self.assertIn("web search", explanation["not_evidence_yet"])
-        self.assertNotIn("review", explanation["not_evidence_yet"])
-        self.assertNotIn("CI", explanation["not_evidence_yet"])
+        assert_excludes_at(self, explanation, ("not_evidence_yet",), "review", "CI")
 
     def test_korean_operator_cards_use_korean_copy_without_changing_actions(self) -> None:
         cases = (
@@ -4431,10 +4410,8 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(len(detected), 3)
         self.assertTrue(all("declare_plan_checklist" in line for line in detected))
         self.assertTrue(all("todo_checklist" in line for line in detected))
-        self.assertIn("NEXT_ACTION_LABELS", detected[0])
-        self.assertIn("src/routing/action_copy.py", detected[0])
-        self.assertIn("VISIBLE_ACTIONS", detected[1])
-        self.assertIn("src/wrapper/contract.py", detected[1])
+        assert_contains_at(self, detected, (0,), "NEXT_ACTION_LABELS", "src/routing/action_copy.py")
+        assert_contains_at(self, detected, (1,), "VISIBLE_ACTIONS", "src/wrapper/contract.py")
         self.assertIn("_ACK_PRIMARY_ACTIONS_BY_NEXT_ACTION", detected[2])
         self.assertIn("src/wrapper/contract.py", detected[2])
 

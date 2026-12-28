@@ -16,7 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
 from _cli_harness import cli_homes, run_cli, turn_omh_on
 from _fixture_files import write_json_fixture
 from _test_temp_root import temporary_root as _temporary_root
@@ -685,15 +685,12 @@ class CliTests(unittest.TestCase):
         assert_fields(self, payload, schema_version="omh_context_brief/v1", source="discord")
         self.assertEqual(payload["route_hint"]["primary_workflow"], "img-summary")
         self.assertEqual(payload["route_hint"]["primary_next_action"], "prepare_visual_prompt_card")
-        self.assertIn("[OMH Awareness]", payload["prompt_context"])
-        self.assertIn("[OMH Route Hint]", payload["prompt_context"])
-        self.assertIn("selected=img-summary", payload["prompt_context"])
-        self.assertIn("The first skill the per-message skill line names", payload["prompt_context"])
-        self.assertIn("not observed execution", payload["prompt_context"])
-        self.assertIn("the omh-routing skill", payload["prompt_context"])
-        self.assertNotIn("Pattern cards:", payload["prompt_context"])
-        self.assertNotIn("Common cues:", payload["prompt_context"])
-        self.assertNotIn("Tools:", payload["prompt_context"])
+        assert_contains_at(self, payload, ("prompt_context",),
+            "[OMH Awareness]", "[OMH Route Hint]", "selected=img-summary",
+            "The first skill the per-message skill line names", "not observed execution",
+            "the omh-routing skill",
+        )
+        assert_excludes_at(self, payload, ("prompt_context",), "Pattern cards:", "Common cues:", "Tools:")
         self.assertIn("generic tool can render", payload["normal_response_contract"]["when_generic_tool_is_available"])
         self.assertFalse(payload["message"]["raw_prompt_echoed"])
         self.assertFalse(payload["message"]["raw_prompt_stored"])
@@ -926,8 +923,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             payload = self._cli_json(base + _discord_chat("interact", "--json", "show OMH status"), output_json=False)
             assert_fields(self, payload, mode="status", next_action="show_status")
             self.assertEqual(payload["chat_response"]["kind"], "status")
-            self.assertIn("Current status:", payload["chat_response"]["body"])
-            self.assertIn("Next action:", payload["chat_response"]["body"])
+            assert_contains_at(self, payload, ("chat_response", "body"), "Current status:", "Next action:")
             self.assertNotIn("- Next:", payload["chat_response"]["body"])
             self.assertIn("Boundary:", payload["chat_response"]["body"])
             rendering_blocks = payload["chat_response"]["messenger_rendering"]["body_blocks"]
@@ -1050,10 +1046,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(export_preview["dry_run"])
             self.assertEqual(export_preview["export"]["schema_version"], "workflow_learning_export/v1")
             self.assertEqual(export_preview["export"]["status"], "ready")
-            self.assertEqual(export_preview["export"]["summary"]["counts"]["traces"], 1)
-            self.assertEqual(export_preview["export"]["summary"]["counts"]["evals"], 1)
-            self.assertEqual(export_preview["export"]["summary"]["counts"]["patch_proposals"], 2)
-            self.assertEqual(export_preview["export"]["summary"]["counts"]["regression_cases"], 1)
+            assert_fields(self, export_preview, "export", "summary", "counts",
+                traces=1, evals=1, patch_proposals=2, regression_cases=1,
+            )
             self.assertNotIn(message, json.dumps(export_preview["export"]))
             self.assertNotIn("safely add a feature to this repo", json.dumps(export_preview["export"]))
 
@@ -1790,8 +1785,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertFalse(inspected["compatibility_alias"])
         self.assertIn("$ops-observability-card", inspected["direct_skill_invocation"])
         self.assertIn("Use OMH ops-observability-card", inspected["hermes_chat_prompt"])
-        self.assertIn("not billing truth", inspected["evidence_boundary"])
-        self.assertIn("SLO pass", inspected["evidence_boundary"])
+        assert_contains_at(self, inspected, ("evidence_boundary",), "not billing truth", "SLO pass")
 
         validation = self._cli_json(["cases", "validate", "--json"], output_json=False)
         self.assertTrue(validation["ok"])
@@ -2071,13 +2065,11 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(capabilities["mcp_tool_bridge"]["status"], "available")
             self.assertIn("not worker dispatch", capabilities["team_swarm_workers"]["claim_boundary"])
             self.assertIn("workspace-isolation evidence only", capabilities["worktree_isolation"]["claim_boundary"])
-            self.assertEqual(matrix["probe_alignment"]["managed_skills"], "available")
-            self.assertEqual(matrix["probe_alignment"]["omh_plugin_bundle"], "available")
-            self.assertEqual(matrix["probe_alignment"]["mcp_bridge_server"], "available")
-            self.assertEqual(matrix["probe_alignment"]["team_worker_readiness"], "available")
-            self.assertEqual(matrix["probe_alignment"]["team_worker_presentation"], "available")
-            self.assertEqual(matrix["probe_alignment"]["mcp_host_session"], "unverified")
-            self.assertEqual(matrix["probe_alignment"]["worktree_creator"], "available")
+            assert_fields(self, matrix, "probe_alignment",
+                managed_skills="available", omh_plugin_bundle="available", mcp_bridge_server="available",
+                team_worker_readiness="available", team_worker_presentation="available",
+                mcp_host_session="unverified", worktree_creator="available",
+            )
             self.assertIn("does not claim hidden worker launch", matrix["claim_boundary"])
 
             stdout = self._cli_stdout(base + ["probe", "--parity"], output_json=False)
@@ -2146,8 +2138,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             payload = self._cli_json(home_args + ["runtime", "team-readiness"], output_json=False)
             observed = payload["observed_runtime"]
             self.assertEqual(observed["status"], "observed")
-            self.assertIn("runtime_start", observed["observed_events"])
-            self.assertIn("worker_dispatch", observed["observed_events"])
+            assert_contains_at(self, observed, ("observed_events",), "runtime_start", "worker_dispatch")
             self.assertEqual(observed["latest_worker_events"]["worker_dispatch"]["worker_ref"], "worker-1")
             self.assertIn("record_runtime_observation", observed["next_action"])
 
@@ -3658,15 +3649,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(payload["source_identity"]["origin"], "git_checkout")
             self.assertEqual(payload["source_identity"]["identity_status"], "available")
             self.assertIs(payload["source_identity"]["dirty"], False)
-            self.assertEqual(payload["summary"]["product_readiness_status"], "ready")
-            self.assertEqual(payload["summary"]["grounded_score_perfect"], 50)
-            self.assertEqual(payload["summary"]["grounded_score_average"], 10.0)
-            self.assertEqual(payload["summary"]["chat_card_coverage_passing"], 90)
-            self.assertEqual(payload["summary"]["chat_card_generic_ack_count"], 0)
-            self.assertEqual(payload["summary"]["route_hint_alignment_aligned"], 217)
-            self.assertEqual(payload["summary"]["route_hint_mismatch_count"], 0)
-            self.assertEqual(payload["summary"]["context_brief_coverage_passing"], 12)
-            self.assertEqual(payload["summary"]["context_brief_coverage_total"], 12)
+            assert_fields(self, payload, "summary",
+                product_readiness_status="ready", grounded_score_perfect=50, grounded_score_average=10.0,
+                chat_card_coverage_passing=90, chat_card_generic_ack_count=0,
+                route_hint_alignment_aligned=217, route_hint_mismatch_count=0,
+                context_brief_coverage_passing=12, context_brief_coverage_total=12,
+            )
             # Routing totals agree with their producer (`routing` above); the
             # reviewed pins are in tests/test_routing_precision.py and
             # src/maintenance/drift.py.
@@ -4272,9 +4260,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(dry["boundary"]["prepared_is_not_observed"])
             self.assertFalse(dry["boundary"]["runtime_execution_observed"])
             self.assertFalse(dry["boundary"]["gateway_delivery_observed"])
-            self.assertIn("review", dry["boundary"]["not_evidence_until_observed"])
-            self.assertIn("ci", dry["boundary"]["not_evidence_until_observed"])
-            self.assertIn("merge", dry["boundary"]["not_evidence_until_observed"])
+            assert_contains_at(self, dry, ("boundary", "not_evidence_until_observed"), "review", "ci", "merge")
             self.assertEqual(
                 dry["boundary"]["not_evidence_until_observed"],
                 blueprint["not_evidence_until_observed"],
@@ -5722,9 +5708,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
         scheduled = self._cli_json(["playbook", "inspect", "scheduled-ops-blueprint"])["playbook"]
         self.assertEqual(scheduled["pipeline"], [stage["id"] for stage in scheduled["stages"]])
-        self.assertIn("review", scheduled["not_evidence_until_observed"])
-        self.assertIn("ci", scheduled["not_evidence_until_observed"])
-        self.assertIn("merge", scheduled["not_evidence_until_observed"])
+        assert_contains_at(self, scheduled, ("not_evidence_until_observed",), "review", "ci", "merge")
 
         research_department = self._cli_json(["playbook", "inspect", "research-department"])["playbook"]
         self.assertEqual(research_department["pipeline"], [stage["id"] for stage in research_department["stages"]])
@@ -7607,11 +7591,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_demo_route_hint_alignment_keeps_router_and_awareness_hints_in_sync(self) -> None:
         payload = self._cli_json(["demo", "route-hint-alignment"])
         self.assertEqual(payload["schema_version"], "route_hint_alignment/v1")
-        self.assertEqual(payload["summary"]["case_count"], 217)
-        self.assertEqual(payload["summary"]["hinted_count"], 217)
-        self.assertEqual(payload["summary"]["aligned_count"], 217)
-        self.assertEqual(payload["summary"]["missing_hint_count"], 0)
-        self.assertEqual(payload["summary"]["mismatch_count"], 0)
+        assert_fields(self, payload, "summary",
+            case_count=217, hinted_count=217, aligned_count=217, missing_hint_count=0, mismatch_count=0,
+        )
         self.assertTrue(payload["summary"]["all_aligned"])
         self.assertIn("not prove live Hermes chat rendering", payload["claim_boundary"])
         failed = [case["id"] for case in payload["cases"] if not case["aligned"]]
@@ -7910,14 +7892,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertTrue(any("subagents" in source for source in strategy["preferred_sources"]))
         self.assertTrue(any("MCP" in source for source in strategy["preferred_sources"]))
         self.assertTrue(any("repo scripts" in source and "tests" in source for source in strategy["preferred_sources"]))
-        self.assertIn("custom Codex skills", strategy["examples_if_available"]["codex"])
-        self.assertIn("Codex subagents", strategy["examples_if_available"]["codex"])
-        self.assertIn("$ralph", strategy["examples_if_available"]["codex"])
-        self.assertIn("$ralplan", strategy["examples_if_available"]["codex"])
-        self.assertIn("$ultragoal", strategy["examples_if_available"]["codex"])
-        self.assertIn("$ultrawork", strategy["examples_if_available"]["codex"])
-        self.assertIn("$ultraqa", strategy["examples_if_available"]["codex"])
-        self.assertIn("$code-review", strategy["examples_if_available"]["codex"])
+        assert_contains_at(self, strategy, ("examples_if_available", "codex"),
+            "custom Codex skills", "Codex subagents", "$ralph", "$ralplan", "$ultragoal", "$ultrawork",
+            "$ultraqa", "$code-review",
+        )
         self.assertIn("plain Codex", strategy["fallback"])
         self.assertIn("not evidence", strategy["claim_boundary"])
         assert_fields(self, handoff, status="prepared_not_observed", recording_contract="prepared_not_observed")
@@ -7925,17 +7903,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(payload["executor_readiness"]["probe"]["command"], "codex")
         self.assertEqual(handoff["executor_readiness"]["profile"], "codex")
         self.assertEqual(handoff["execution_brief"]["recommended_workflow"], "ai-slop-cleaner")
-        self.assertIn("{message}", handoff["prompt_template"])
-        self.assertIn("Local capability discovery:", handoff["prompt_template"])
-        self.assertIn("Codex-native skills/workflows", handoff["prompt_template"])
-        self.assertIn("installed OMX/oh-my workflow packs", handoff["prompt_template"])
-        self.assertIn("OMX or other oh-my triggers such as $ralplan", handoff["prompt_template"])
-        self.assertIn("$ralph for persistent completion loops", handoff["prompt_template"])
-        self.assertIn("use that executor-native capability", handoff["prompt_template"])
-        self.assertIn("These are examples, not requirements.", handoff["prompt_template"])
-        self.assertIn("proceed as plain Codex", handoff["prompt_template"])
-        self.assertIn("Do not claim OMH observed local capability availability", handoff["prompt_template"])
-        self.assertIn("Goal / Do / Don't / Expected result / Test", handoff["prompt_template"])
+        assert_contains_at(self, handoff, ("prompt_template",),
+            "{message}", "Local capability discovery:", "Codex-native skills/workflows",
+            "installed OMX/oh-my workflow packs", "OMX or other oh-my triggers such as $ralplan",
+            "$ralph for persistent completion loops", "use that executor-native capability",
+            "These are examples, not requirements.", "proceed as plain Codex",
+            "Do not claim OMH observed local capability availability",
+            "Goal / Do / Don't / Expected result / Test",
+        )
         # The task-prompt-shape block once carried literal backslash-n escapes
         # instead of newlines, so every prepared executor prompt rendered that
         # section as one garbled line.
@@ -8111,25 +8086,20 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(strategy["mode"], "discover_then_use_when_helpful")
         self.assertFalse(strategy["installation_observed"])
         self.assertFalse(strategy["execution_observed"])
-        self.assertIn("Claude Code slash commands", strategy["examples_if_available"]["claude-code"])
-        self.assertIn("Everything Claude Code skill packs", strategy["examples_if_available"]["claude-code"])
-        self.assertIn("user-defined Claude Code skills", strategy["examples_if_available"]["claude-code"])
-        self.assertIn("custom Claude Code slash commands", strategy["examples_if_available"]["claude-code"])
-        self.assertIn("Claude Code agents/subagents", strategy["examples_if_available"]["claude-code"])
-        self.assertIn("MCP tools", strategy["examples_if_available"]["claude-code"])
+        assert_contains_at(self, strategy, ("examples_if_available", "claude-code"),
+            "Claude Code slash commands", "Everything Claude Code skill packs",
+            "user-defined Claude Code skills", "custom Claude Code slash commands",
+            "Claude Code agents/subagents", "MCP tools",
+        )
         self.assertIn("plain Claude Code", strategy["fallback"])
-        self.assertIn("Local capability discovery:", handoff["prompt_template"])
-        self.assertIn("AGENTS.md, CLAUDE.md", handoff["prompt_template"])
-        self.assertIn("slash commands, skills, subagents, MCP tools", handoff["prompt_template"])
-        self.assertIn("Everything Claude Code skill packs", handoff["prompt_template"])
-        self.assertIn("user-defined Claude Code skills", handoff["prompt_template"])
-        self.assertIn("custom Claude Code slash commands", handoff["prompt_template"])
-        self.assertIn("Claude Code agents/subagents", handoff["prompt_template"])
-        self.assertIn("use that executor-native capability", handoff["prompt_template"])
-        self.assertIn("These are examples, not requirements.", handoff["prompt_template"])
-        self.assertIn("plain Claude Code task", handoff["prompt_template"])
-        self.assertIn("Do not claim OMH observed capability availability", handoff["prompt_template"])
-        self.assertIn("local_capabilities_used", handoff["prompt_template"])
+        assert_contains_at(self, handoff, ("prompt_template",),
+            "Local capability discovery:", "AGENTS.md, CLAUDE.md",
+            "slash commands, skills, subagents, MCP tools", "Everything Claude Code skill packs",
+            "user-defined Claude Code skills", "custom Claude Code slash commands",
+            "Claude Code agents/subagents", "use that executor-native capability",
+            "These are examples, not requirements.", "plain Claude Code task",
+            "Do not claim OMH observed capability availability", "local_capabilities_used",
+        )
         self.assertIn("Local capability discovery:", payload["prompt_handoff_prompt"])
         capability_report = handoff["local_capability_report_contract"]
         self.assertEqual(capability_report["schema_version"], "executor_local_capability_report_contract/v1")
@@ -8194,16 +8164,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("runtime_template", capability_report["allowed_capability_kinds"])
             self.assertIn("worker_lane", capability_report["allowed_capability_kinds"])
             self.assertIn("local_capability_fallback_reason", capability_report["required_fields"])
-            self.assertIn("show_runtime_handoff", payload["harness_quality"]["wrapper_actions"])
-            self.assertIn("start_team", payload["harness_quality"]["wrapper_actions"])
-            self.assertIn("start_swarm", payload["harness_quality"]["wrapper_actions"])
-            self.assertIn("prepare_worktree", payload["harness_quality"]["wrapper_actions"])
-            self.assertIn("show_runtime_handoff", payload["runtime_handoff"]["harness_quality"]["wrapper_actions"])
-            self.assertIn("start_team", payload["runtime_handoff"]["harness_quality"]["wrapper_actions"])
-            self.assertIn("start_swarm", payload["runtime_handoff"]["harness_quality"]["wrapper_actions"])
-            self.assertIn("prepare_worktree", payload["runtime_handoff"]["harness_quality"]["wrapper_actions"])
-            self.assertIn("team", payload["runtime_handoff"]["team_contract"]["modes"])
-            self.assertIn("swarm", payload["runtime_handoff"]["team_contract"]["modes"])
+            assert_contains_at(self, payload, ("harness_quality", "wrapper_actions"),
+                "show_runtime_handoff", "start_team", "start_swarm", "prepare_worktree",
+            )
+            assert_contains_at(self, payload, ("runtime_handoff", "harness_quality", "wrapper_actions"),
+                "show_runtime_handoff", "start_team", "start_swarm", "prepare_worktree",
+            )
+            assert_contains_at(self, payload, ("runtime_handoff", "team_contract", "modes"), "team", "swarm")
             self.assertTrue(any("tmux" in value for value in payload["runtime_handoff"]["team_contract"]["worker_protocol"]))
             self.assertIn("worktree_creation", payload["runtime_handoff"]["evidence_contract"]["prepared_is_not"])
             self.assertEqual(payload["runtime_handoff"]["observation_contract"]["record_schema"], "runtime_observation/v1")
@@ -9085,12 +9052,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(coding_delegate["stdout_schema_version"], "coding_delegation/v1")
         self.assertEqual(coding_delegate["recording_contract"], "prepared_not_observed")
         self.assertIn("accepted plan artifact", coding_delegate["input_policy"])
-        self.assertIn("--from-plan", coding_delegate["argv_template"])
-        self.assertIn("{plan_artifact}", coding_delegate["argv_template"])
+        assert_contains_at(self, coding_delegate, ("argv_template",), "--from-plan", "{plan_artifact}")
         self.assertNotIn("{message}", coding_delegate["argv_template"])
         # No owner was named, so the template carries the neutral default, never Codex.
-        self.assertIn("--executor", coding_delegate["argv_template"])
-        self.assertIn("generic", coding_delegate["argv_template"])
+        assert_contains_at(self, coding_delegate, ("argv_template",), "--executor", "generic")
         self.assertNotIn("codex", coding_delegate["argv_template"])
         self.assertEqual(coding_delegate["plan_artifact_arg"], "--from-plan")
         self.assertEqual(coding_delegate["recorded_run_field"], "runtime.run.run_id")
@@ -9104,8 +9069,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertTrue(coding_delegate["available"])
         self.assertNotIn("command_template", coding_delegate)
         self.assertEqual(coding_delegate["argv_template"][-1], "{plan_artifact}")
-        self.assertIn("--executor", coding_delegate["argv_template"])
-        self.assertIn("generic", coding_delegate["argv_template"])
+        assert_contains_at(self, coding_delegate, ("argv_template",), "--executor", "generic")
         self.assertNotIn(hostile, json.dumps(coding_delegate))
 
     def test_hermes_plan_wrapper_contract_rejects_substring_coding_matches(self) -> None:
@@ -9471,8 +9435,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             payload = self._cli_json([*_home_args(omh_home, hermes_home), "setup"])
             self.assertTrue(payload["ok"])
-            self.assertIn("install", payload["steps"])
-            self.assertIn("apply", payload["steps"])
+            assert_contains_at(self, payload, ("steps",), "install", "apply")
             self.assertNotIn("doctor", payload["steps"])
             self.assertEqual(payload["hermes_native"]["schema_version"], "hermes_native_setup/v2")
             self.assertEqual(payload["operator_summary"]["schema_version"], "setup_operator_summary/v1")
@@ -9960,8 +9923,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse(payload["delegation"]["dispatchable"])
             self.assertEqual(payload["delegation"]["runtime_handoff"]["schema_version"], "coding_runtime_handoff/v1")
             self.assertIn("team", payload["delegation"]["runtime_handoff"]["team_contract"]["modes"])
-            self.assertNotIn("executor_handoff", payload["delegation"])
-            self.assertNotIn("prompt_handoff", payload["delegation"])
+            assert_excludes_at(self, payload, ("delegation",), "executor_handoff", "prompt_handoff")
 
     def test_chat_interact_can_prepare_hermes_coding_team_path(self) -> None:
         with _temporary_homes() as (root, omh_home, hermes_home):
@@ -10861,10 +10823,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         payload = self._cli_json(["docs", "workflows", "--json"])
         self.assertEqual(payload["schema_version"], "workflow_catalog/v1")
         skills = {skill["name"]: skill for skill in payload["skills"]}
-        self.assertIn("why_this_exists", skills["oh-my-hermes"])
-        self.assertIn("do_not_use_when", skills["oh-my-hermes"])
-        self.assertIn("good_example", skills["oh-my-hermes"])
-        self.assertIn("bad_example", skills["oh-my-hermes"])
+        assert_contains_at(self, skills, ("oh-my-hermes",),
+            "why_this_exists", "do_not_use_when", "good_example", "bad_example",
+        )
         self.assertIn("Use OMH request-to-handoff", skills["oh-my-hermes"]["good_example"]["prompt"])
         self.assertEqual(skills["oh-my-hermes"]["reasoning_demand"], "light")
         self.assertEqual(skills["ralph"]["reasoning_demand"], "heavy")

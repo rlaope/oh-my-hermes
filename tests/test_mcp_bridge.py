@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
@@ -85,8 +85,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertEqual(claude["schema_version"], "omh_mcp_host_config_recipe/v1")
             self.assertEqual(claude["host"], "claude-code")
             self.assertEqual(claude["config_format"], "json")
-            self.assertIn(".mcp.json", claude["target_paths"])
-            self.assertIn("~/.claude.json", claude["target_paths"])
+            assert_contains_at(self, claude, ("target_paths",), ".mcp.json", "~/.claude.json")
             assert_fields(self, claude, "snippet", "mcpServers", "omh", command="/tmp/omh", type="stdio")
             self.assertEqual(claude["snippet"]["mcpServers"]["omh"]["args"][-2:], ["mcp", "serve"])
             self.assertTrue(claude["target_notes"])
@@ -123,8 +122,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertEqual(status, 0)
             cursor = json.loads(stdout)
             assert_fields(self, cursor, "snippet", "mcpServers", "omh", command="omh", type="stdio")
-            self.assertIn(".cursor/mcp.json", cursor["target_paths"])
-            self.assertIn("~/.cursor/mcp.json", cursor["target_paths"])
+            assert_contains_at(self, cursor, ("target_paths",), ".cursor/mcp.json", "~/.cursor/mcp.json")
             self.assertTrue(cursor["target_notes"])
 
     def test_mcp_config_recipe_rejects_unknown_host(self) -> None:

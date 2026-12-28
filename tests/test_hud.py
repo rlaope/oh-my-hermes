@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
 from _platform_support import requires_posix_permissions
@@ -301,8 +301,7 @@ class HudCliTests(unittest.TestCase):
 
         self.assertIn("[OMH] Parallel work ready", lines[0])
         self.assertIn("ready  •  agents 0  •  run 0  •  block 0  •  done 0", lines[0])
-        self.assertNotIn("fanout-unit", lines[0])
-        self.assertNotIn(" runtime ", lines[0])
+        assert_excludes_at(self, lines, (0,), "fanout-unit", " runtime ")
 
     def test_hud_fails_closed_for_unsafe_runtime_state(self) -> None:
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
@@ -665,10 +664,9 @@ class HudCliTests(unittest.TestCase):
         payload = read_omh_hud(status=status)
 
         self.assertEqual(payload["maestro"]["status"], "observed")
-        self.assertEqual(payload["maestro"]["rows"][0]["role"], "codex")
-        self.assertEqual(payload["maestro"]["rows"][0]["model"], "gpt-5.6-sol")
-        self.assertEqual(payload["maestro"]["rows"][0]["cache_hit_percentage"], 0)
-        self.assertEqual(payload["maestro"]["rows"][0]["context_percentage"], 41.5)
+        assert_fields(self, payload, "maestro", "rows", 0,
+            role="codex", model="gpt-5.6-sol", cache_hit_percentage=0, context_percentage=41.5,
+        )
         self.assertEqual(len(payload["subagents"]["rows"]), 1)
 
     def test_hud_labels_a_fanout_dispatch_unit_as_a_maestro_row_in_the_agent_list(self) -> None:
@@ -976,9 +974,7 @@ class HudCliTests(unittest.TestCase):
             self.assertIn("coding-agent:prepared(codex)", payload["display"]["line"])
             self.assertNotIn("plan:prepared", payload["display"]["line"])
             self.assertNotRegex(payload["display"]["line"], r"#[0-9a-f]{6}")
-            self.assertNotIn("skills:", payload["display"]["line"])
-            self.assertNotIn("executor:", payload["display"]["line"])
-            self.assertNotIn("handoff:", payload["display"]["line"])
+            assert_excludes_at(self, payload, ("display", "line"), "skills:", "executor:", "handoff:")
             self.assertIn("evidence:prepared", payload["display"]["line"])
             self.assertNotIn("evidence:prepared_not_observed", payload["display"]["line"])
             self.assertIn("Prepared handoffs are not execution", payload["evidence_boundary"])

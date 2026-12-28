@@ -5,7 +5,7 @@ import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -58,12 +58,10 @@ class HookManifestTests(unittest.TestCase):
         self.assertTrue(tools["omh_status"]["supported_by_wrapper_contract"])
         self.assertTrue(tools["omh_loop"]["supported_by_cli_backend"])
         self.assertIn("pre_llm_call", hooks)
-        self.assertIn("omh_awareness_primer", hooks["pre_llm_call"]["payload_fields"])
-        self.assertIn("omh_context_brief", hooks["pre_llm_call"]["payload_fields"])
-        self.assertIn("omh_active_workflow", hooks["pre_llm_call"]["payload_fields"])
-        self.assertIn("omh_context_budget", hooks["pre_llm_call"]["payload_fields"])
-        self.assertIn("omh_route_hint", hooks["pre_llm_call"]["payload_fields"])
-        self.assertIn("bounded_status_context", hooks["pre_llm_call"]["payload_fields"])
+        assert_contains_at(self, hooks, ("pre_llm_call", "payload_fields"),
+            "omh_awareness_primer", "omh_context_brief", "omh_active_workflow", "omh_context_budget",
+            "omh_route_hint", "bounded_status_context",
+        )
         self.assertNotIn("omh_generic_tool_checkpoint", hooks["pre_tool_call"]["payload_fields"])
         self.assertEqual(hooks["pre_tool_call"]["payload_fields"], ["context", "action", "message"])
         self.assertIn("executor_opened", events)
@@ -178,8 +176,7 @@ class HookManifestTests(unittest.TestCase):
 
             self.assertIsNotNone(result)
             self.assertIn("[OMH Awareness]", result["context"])
-            self.assertNotIn("selected=", result["context"])
-            self.assertNotIn("Native bridge status context", result["context"])
+            assert_excludes_at(self, result, ("context",), "selected=", "Native bridge status context")
             hud_read.assert_not_called()
 
     def test_first_turn_task_routes_do_not_depend_on_mid_session_matcher(self) -> None:
@@ -384,8 +381,7 @@ class HookManifestTests(unittest.TestCase):
             hud_read.assert_not_called()
             self.assertIsNotNone(result)
             assert result is not None
-            self.assertNotIn("Native bridge status context", result["context"])
-            self.assertNotIn("old-run", result["context"])
+            assert_excludes_at(self, result, ("context",), "Native bridge status context", "old-run")
             self.assertIn("[OMH Awareness]", result["context"])
 
     def test_active_executor_triggers_status_context(self) -> None:
@@ -1073,8 +1069,7 @@ class HookManifestTests(unittest.TestCase):
         # engine-agnostic and passes through verbatim.
         self.assertIn("ulw-process", payload["mentioned_workflows"])
         self.assertIn("Codex", payload["mentioned_runtime_terms"])
-        self.assertIn("ulw-process", payload["not_executed"])
-        self.assertIn("Codex", payload["not_executed"])
+        assert_contains_at(self, payload, ("not_executed",), "ulw-process", "Codex")
         self.assertNotIn("selected=", context)  # F7: the hint is computed, not injected
         self.assertNotIn(message, context)
 
@@ -1091,8 +1086,7 @@ class HookManifestTests(unittest.TestCase):
         self.assertIn(payload["intent_class"], {"meta_discussion", "feedback_signal"})
         self.assertIn("ulw-process", payload["mentioned_workflows"])
         self.assertIn("Codex", payload["mentioned_runtime_terms"])
-        self.assertIn("ulw-process", payload["not_executed"])
-        self.assertIn("Codex", payload["not_executed"])
+        assert_contains_at(self, payload, ("not_executed",), "ulw-process", "Codex")
         self.assertEqual(payload["hints"][0]["workflow"], "workflow-learning")
         self.assertNotIn("selected=", context)  # F7: the hint is computed, not injected
         self.assertNotIn(message, context)

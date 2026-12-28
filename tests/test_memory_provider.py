@@ -27,7 +27,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import assert_cli_ok, cli_homes, run_cli
 from _platform_support import requires_posix
@@ -699,8 +699,7 @@ class LossPreventionTests(unittest.TestCase):
 
             briefs = self._briefs(root)
             self.assertEqual(len(briefs), 1)
-            self.assertEqual(briefs[0]["trigger"], "compaction")
-            self.assertEqual(briefs[0]["messages_at_risk"], 40)
+            assert_fields(self, briefs, 0, trigger="compaction", messages_at_risk=40)
             # Raised before the messages go, read after: it names what is left.
             self.assertIn("replaced earlier turns of this conversation with a summary", briefs[0]["requested_of_executor"][0])
 
@@ -1414,8 +1413,7 @@ class DoctorSurfacesTheBriefTests(unittest.TestCase):
             self._fire_a_reclaimable_brief(root)
             check = self._checks(root)["memory_consolidation"]
             self.assertEqual(check["severity"], "warning")
-            self.assertIn("headroom_below_floor", check["message"])
-            self.assertIn("consolidation is due", check["message"])
+            assert_contains_at(self, check, ("message",), "headroom_below_floor", "consolidation is due")
 
     def test_a_full_pack_with_nothing_reclaimable_is_not_called_due(self) -> None:
         # "Due" promises an action. When nothing is redundant there is none
@@ -1438,8 +1436,7 @@ class DoctorSurfacesTheBriefTests(unittest.TestCase):
             check = self._checks(root)["memory_consolidation"]
             self.assertIn("headroom_below_floor:USER.md:", check["message"])
             self.assertEqual(check["severity"], "warning")
-            self.assertNotIn("Hermes memory is full", check["message"])
-            self.assertNotIn("reclaimable_chars", check["message"])
+            assert_excludes_at(self, check, ("message",), "Hermes memory is full", "reclaimable_chars")
 
     def test_a_memory_md_brief_with_demote_rows_is_still_pending_work(self) -> None:
         with temporary_root() as root:

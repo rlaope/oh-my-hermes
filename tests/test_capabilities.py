@@ -5,7 +5,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 
 from omh.capabilities.families import capability_family_projection, family_for_workflow
@@ -144,37 +144,21 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertIn("paper-learning", families["learn_and_gather"]["primary_workflows"])
         self.assertIn("data-analysis", families["learn_and_gather"]["primary_workflows"])
         self.assertIn("wiki", families["retain_knowledge"]["primary_workflows"])
-        self.assertIn("img-summary", families["create_materials_and_visuals"]["primary_workflows"])
-        self.assertIn("content-operator", families["create_materials_and_visuals"]["primary_workflows"])
-        self.assertIn("frontend", families["create_materials_and_visuals"]["primary_workflows"])
-        self.assertIn("accessibility-audit", families["create_materials_and_visuals"]["primary_workflows"])
-        self.assertIn("visual-qa", families["create_materials_and_visuals"]["primary_workflows"])
+        assert_contains_at(self, families, ("create_materials_and_visuals", "primary_workflows"),
+            "img-summary", "content-operator", "frontend", "accessibility-audit", "visual-qa",
+        )
         self.assertNotIn("wiki", families["create_materials_and_visuals"]["primary_workflows"])
-        self.assertIn("ultrawork", families["delegate_coding_and_ship"]["primary_workflows"])
-        self.assertIn("executor-runtime-readiness", families["delegate_coding_and_ship"]["primary_workflows"])
-        self.assertIn("dynamic-workflow", families["delegate_coding_and_ship"]["primary_workflows"])
-        self.assertIn("build-failure-triage", families["delegate_coding_and_ship"]["primary_workflows"])
-        self.assertIn("verification-gate", families["delegate_coding_and_ship"]["primary_workflows"])
-        self.assertIn("doctor", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("github-event-ops", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("github-issue-intake", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("agent-board", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("gateway-intent-card", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("voice-operator", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("browser-operator", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("workspace-file-operator", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("command-operator", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("connector-operator", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("live-info-operator", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("workspace-audit", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("production-audit", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("agent-evaluation", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("rules-distill", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("agent-debug", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("instinct-ledger", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("skill-scout", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("skill-health", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("toolbelt-readiness", families["operate_and_observe"]["primary_workflows"])
+        assert_contains_at(self, families, ("delegate_coding_and_ship", "primary_workflows"),
+            "ultrawork", "executor-runtime-readiness", "dynamic-workflow", "build-failure-triage",
+            "verification-gate",
+        )
+        assert_contains_at(self, families, ("operate_and_observe", "primary_workflows"),
+            "doctor", "github-event-ops", "github-issue-intake", "agent-board", "gateway-intent-card",
+            "voice-operator", "browser-operator", "workspace-file-operator", "command-operator",
+            "connector-operator", "live-info-operator", "workspace-audit", "production-audit",
+            "agent-evaluation", "rules-distill", "agent-debug", "instinct-ledger", "skill-scout",
+            "skill-health", "toolbelt-readiness",
+        )
         self.assertEqual(projection["workflow_to_family"]["img-summary"], "create_materials_and_visuals")
         self.assertEqual(projection["workflow_to_family"]["content-operator"], "create_materials_and_visuals")
         self.assertEqual(projection["workflow_to_family"]["frontend"], "create_materials_and_visuals")
@@ -250,8 +234,7 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertIn("omh_status", sections["hooks"])
         self.assertIn("executor_session_handoff", sections["orchestration_patterns"])
         self.assertIn("hermes_coding_team_path", sections["orchestration_patterns"])
-        self.assertIn("request-to-handoff", sections["playbooks"])
-        self.assertIn("research-department", sections["playbooks"])
+        assert_contains_at(self, sections, ("playbooks",), "request-to-handoff", "research-department")
         self.assertIn("ultrawork", sections["tool_requirements"])
         self.assertEqual(normalize_capability_section("roles"), "agent_roles")
         self.assertEqual(normalize_capability_section("patterns"), "orchestration_patterns")
@@ -276,27 +259,19 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertIn("paper-learning", families["learn_and_gather"]["primary_workflows"])
         self.assertIn("data-analysis", families["learn_and_gather"]["primary_workflows"])
         self.assertIn("wiki", families["retain_knowledge"]["primary_workflows"])
-        self.assertIn("img-summary", families["create_materials_and_visuals"]["primary_workflows"])
-        self.assertIn("frontend", families["create_materials_and_visuals"]["primary_workflows"])
-        self.assertIn("accessibility-audit", families["create_materials_and_visuals"]["primary_workflows"])
-        self.assertIn("visual-qa", families["create_materials_and_visuals"]["primary_workflows"])
+        assert_contains_at(self, families, ("create_materials_and_visuals", "primary_workflows"),
+            "img-summary", "frontend", "accessibility-audit", "visual-qa",
+        )
         self.assertNotIn("wiki", families["create_materials_and_visuals"]["primary_workflows"])
         self.assertIn("Claude Code", families["delegate_coding_and_ship"]["executor_choices"])
         self.assertIn("executor-runtime-readiness", families["delegate_coding_and_ship"]["primary_workflows"])
         self.assertIn("build-failure-triage", families["delegate_coding_and_ship"]["primary_workflows"])
         self.assertIn("verification-gate", families["delegate_coding_and_ship"]["primary_workflows"])
-        self.assertIn("github-event-ops", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("github-issue-intake", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("agent-board", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("voice-operator", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("browser-operator", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("workspace-file-operator", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("command-operator", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("connector-operator", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("live-info-operator", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("workspace-audit", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("instinct-ledger", families["operate_and_observe"]["primary_workflows"])
-        self.assertIn("toolbelt-readiness", families["operate_and_observe"]["primary_workflows"])
+        assert_contains_at(self, families, ("operate_and_observe", "primary_workflows"),
+            "github-event-ops", "github-issue-intake", "agent-board", "voice-operator", "browser-operator",
+            "workspace-file-operator", "command-operator", "connector-operator", "live-info-operator",
+            "workspace-audit", "instinct-ledger", "toolbelt-readiness",
+        )
         self.assertEqual(summary["workflow_to_family"]["code-review"], "delegate_coding_and_ship")
         self.assertEqual(summary["workflow_to_family"]["executor-runtime-readiness"], "delegate_coding_and_ship")
         self.assertEqual(summary["workflow_to_family"]["accessibility-audit"], "create_materials_and_visuals")
@@ -320,19 +295,15 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertEqual(lanes["retained_knowledge"]["owner_role"], "memory-keeper")
         self.assertIn("loop", lanes["intent_to_plan"]["primary_skills"])
         self.assertIn("wiki", lanes["retained_knowledge"]["primary_skills"])
-        self.assertIn("img-summary", lanes["materials_and_visuals"]["primary_skills"])
-        self.assertIn("frontend", lanes["materials_and_visuals"]["primary_skills"])
-        self.assertIn("accessibility-audit", lanes["materials_and_visuals"]["primary_skills"])
-        self.assertIn("visual-qa", lanes["materials_and_visuals"]["primary_skills"])
+        assert_contains_at(self, lanes, ("materials_and_visuals", "primary_skills"),
+            "img-summary", "frontend", "accessibility-audit", "visual-qa",
+        )
         self.assertNotIn("wiki", lanes["materials_and_visuals"]["primary_skills"])
         self.assertIn("research-department", lanes["research_and_ops"]["primary_skills"])
-        self.assertIn("workspace-audit", lanes["automation_and_status"]["primary_skills"])
-        self.assertIn("agent-evaluation", lanes["automation_and_status"]["primary_skills"])
-        self.assertIn("agent-debug", lanes["automation_and_status"]["primary_skills"])
-        self.assertIn("failure-signal-audit", lanes["automation_and_status"]["primary_skills"])
-        self.assertIn("instinct-ledger", lanes["automation_and_status"]["primary_skills"])
-        self.assertIn("skill-scout", lanes["automation_and_status"]["primary_skills"])
-        self.assertIn("skill-health", lanes["automation_and_status"]["primary_skills"])
+        assert_contains_at(self, lanes, ("automation_and_status", "primary_skills"),
+            "workspace-audit", "agent-evaluation", "agent-debug", "failure-signal-audit",
+            "instinct-ledger", "skill-scout", "skill-health",
+        )
         self.assertIn("build-failure-triage", lanes["coding_handoff"]["primary_skills"])
         self.assertIn("verification-gate", lanes["coding_handoff"]["primary_skills"])
         self.assertIn("request-to-handoff", {item["id"] for item in lanes["intent_to_plan"]["representative_playbooks"]})
@@ -344,23 +315,16 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertIn("data-analysis", context_cards["research_and_ops"]["representative_workflows"])
         self.assertIn("wiki", context_cards["retained_knowledge"]["representative_workflows"])
         self.assertIn("write/query proof", context_cards["retained_knowledge"]["first_response_shape"])
-        self.assertIn("img-summary", context_cards["materials_and_visuals"]["representative_workflows"])
-        self.assertIn("frontend", context_cards["materials_and_visuals"]["representative_workflows"])
-        self.assertIn("accessibility-audit", context_cards["materials_and_visuals"]["representative_workflows"])
-        self.assertIn("visual-qa", context_cards["materials_and_visuals"]["representative_workflows"])
-        self.assertIn("content-operator", context_cards["materials_and_visuals"]["representative_workflows"])
+        assert_contains_at(self, context_cards, ("materials_and_visuals", "representative_workflows"),
+            "img-summary", "frontend", "accessibility-audit", "visual-qa", "content-operator",
+        )
         self.assertIn("accessibility", context_cards["materials_and_visuals"]["first_response_shape"])
         self.assertIn("revise/copy/generate/record", context_cards["materials_and_visuals"]["first_response_shape"])
-        self.assertIn("workspace-audit", context_cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("gateway-intent-card", context_cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("voice-operator", context_cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("workspace-file-operator", context_cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("command-operator", context_cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("connector-operator", context_cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("live-info-operator", context_cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("rules-distill", context_cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("agent-debug", context_cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("failure-signal-audit", context_cards["automation_and_status"]["representative_workflows"])
+        assert_contains_at(self, context_cards, ("automation_and_status", "representative_workflows"),
+            "workspace-audit", "gateway-intent-card", "voice-operator", "workspace-file-operator",
+            "command-operator", "connector-operator", "live-info-operator", "rules-distill", "agent-debug",
+            "failure-signal-audit",
+        )
         self.assertIn("audit", context_cards["automation_and_status"]["first_response_shape"])
         self.assertIn("instinct-ledger", context_cards["automation_and_status"]["representative_workflows"])
         self.assertIn("skill-scout", context_cards["automation_and_status"]["representative_workflows"])

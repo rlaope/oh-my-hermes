@@ -23,7 +23,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_fields
 from _local_package import load_local_package  # noqa: E402
 
 load_local_package()
@@ -228,8 +228,7 @@ class PlanTests(unittest.TestCase):
     def test_num_ctx_below_recommended_warns(self) -> None:
         plan = build_local_setup_plan([_record("qwen4:35b-a3b", 35.0, num_ctx=8192)])
         self.assertEqual(len(plan["warnings"]), 1)
-        self.assertIn("num_ctx=8192", plan["warnings"][0])
-        self.assertIn("32768", plan["warnings"][0])
+        assert_contains_at(self, plan, ("warnings", 0), "num_ctx=8192", "32768")
 
     def test_unset_ollama_num_ctx_warns(self) -> None:
         plan = build_local_setup_plan([_record("qwen4:35b-a3b", 35.0, num_ctx=None)])
@@ -430,8 +429,7 @@ class CommandTests(unittest.TestCase):
             plan = json.loads(out)["plan"]
             self.assertEqual(plan["selection"]["matching_engines"], ["ollama", "llamacpp"])
             self.assertEqual(plan["model"]["engine"], "llamacpp")
-            self.assertIn("Ollama", plan["warnings"][0])
-            self.assertIn("llama.cpp", plan["warnings"][0])
+            assert_contains_at(self, plan, ("warnings", 0), "Ollama", "llama.cpp")
             code, out, err = _run(["local-setup", "--model", "same-20b", "--preset", "local-only"],
                                   fake, omh_home, hermes_home)
             self.assertEqual(code, 0, err)

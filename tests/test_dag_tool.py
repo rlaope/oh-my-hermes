@@ -25,7 +25,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
 from _local_package import load_local_package
 from _module_patch import patch_modules
 
@@ -1684,8 +1684,7 @@ class PreflightTests(unittest.TestCase):
             (home.hermes / "config.yaml").write_text("delegation:\n  oneshot_max_children: 1\n", encoding="utf-8")
             result = call(action="define", run="feat", nodes=[node("a"), node("b")])
         self.assertEqual((result["status"], result["reason"]), ("refused", "oneshot_budget_exceeded"), result)
-        self.assertIn("1", result["say"])
-        self.assertIn("2", result["say"])
+        assert_contains_at(self, result, ("say",), "1", "2")
 
     def test_define_allows_interactive_session(self) -> None:
         with homes() as home, patch.object(dag_tool, "_single_query_session", return_value=False):
@@ -1795,8 +1794,7 @@ class PreflightTests(unittest.TestCase):
             written = dag_run.record_path(home.omh, PARENT, "feat").exists()
         self.assertEqual((result["status"], result["reason"]), ("refused", "oneshot_detection_unavailable"), result)
         self.assertIn("one-shot", result["say"])
-        self.assertNotIn("host one-shot state is unreadable", result["say"])
-        self.assertNotIn("RuntimeError", result["say"])
+        assert_excludes_at(self, result, ("say",), "host one-shot state is unreadable", "RuntimeError")
         self.assertFalse(written, "a refused define must not leave a run record behind")
 
     def test_zero_limit_is_unlimited_but_invalid_values_follow_the_host_default(self) -> None:
@@ -1816,8 +1814,7 @@ class PreflightTests(unittest.TestCase):
         with homes():
             result = call(action="define", run="feat", nodes=[node("a", prompt="Do the thing.")])
         self.assertEqual((result["status"], result["reason"]), ("refused", "prompt_markers_missing"), result)
-        self.assertIn("a", result["say"])
-        self.assertIn("TASK", result["say"])
+        assert_contains_at(self, result, ("say",), "a", "TASK")
 
     def test_partial_markers_stay_lint(self) -> None:
         with homes():
@@ -1977,8 +1974,7 @@ class OneShotBudgetTests(unittest.TestCase):
         # Nothing else out and no child left: the parent does the node itself, with its handoff path, and settles it.
         self.assertEqual((left["calls"], left["for_parent"]), ([], ["a"]), left)
         self.assertNotIn("held_for_slots", left)
-        self.assertIn("yourself", left["say"])
-        self.assertIn("delegation.oneshot_max_children is 3", left["say"])
+        assert_contains_at(self, left, ("say",), "yourself", "delegation.oneshot_max_children is 3")
         # The tail only: Windows may spell the temp home in 8.3 short form on one side and long on the other.
         expected = Path(dag_run.node_handoff(record, home.omh, "a"))
         self.assertIn(str(Path(expected.parent.parent.name, expected.parent.name, expected.name)), left["say"])

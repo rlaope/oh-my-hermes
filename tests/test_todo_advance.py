@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -533,8 +533,7 @@ class ContentionRefusalTest(_TodoHomeTest):
             )
 
         self.assertEqual(result["status"], "contended")
-        self.assertIn("was not written", result["error"])
-        self.assertIn("send the same call again", result["error"])
+        assert_contains_at(self, result, ("error",), "was not written", "send the same call again")
         # And the record is exactly what it was: the refusal is not a partial
         # write that happened to report a failure.
         self.assertEqual(
@@ -844,8 +843,7 @@ class ReadersSeeItTest(_TodoHomeTest):
         _ = self.advance(item=2, item_text="open the PR", state="active")
 
         todo = read_omh_todo(str(self.home), session_ref=SESSION)
-        self.assertEqual(todo["counts"]["done"], 1)
-        self.assertEqual(todo["counts"]["active"], 1)
+        assert_fields(self, todo, "counts", done=1, active=1)
         self.assertEqual(todo["status"], "established")
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_fields
+from _assertions import assert_contains_at, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -55,9 +55,7 @@ class LoopReplanTests(unittest.TestCase):
         self.assertEqual(stopped["next_action"], "replan_stuck_loop_once")
         self.assertEqual(runtime["stuck_marker"]["next_action"], "replan_stuck_loop_once")
         self.assertIn("re-plan once", ladder["detail"].lower())
-        self.assertIn("goal ledger", ladder["detail"])
-        self.assertIn("recorded failures", ladder["detail"])
-        self.assertIn("continue", ladder["detail"])
+        assert_contains_at(self, ladder, ("detail",), "goal ledger", "recorded failures", "continue")
         assert_fields(self, runtime, replans=1, no_progress_ticks=0)
         # The ladder and marker retain the evidence that stopped this tick.
         self.assertEqual(ladder["no_progress_ticks"], 2)

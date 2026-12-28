@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_contains_at, assert_excludes, assert_fields
 from _cli_harness import cli_homes, run_cli
 
 from omh.plugin_bundle.omh import toolcall_rule_faults
@@ -190,9 +190,7 @@ class DirectiveTest(_RuleHomeTestCase):
         )
         self.assertIsNotNone(directive)
         self.assertEqual(directive["action"], "block")
-        self.assertIn("[OMH Rule] no-box-leak", directive["message"])
-        self.assertIn("Box::leak", directive["message"])
-        self.assertIn("did not run", directive["message"])
+        assert_contains_at(self, directive, ("message",), "[OMH Rule] no-box-leak", "Box::leak", "did not run")
 
     def test_non_matching_call_proceeds(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
@@ -730,8 +728,7 @@ class DoctorRulesVisibilityTest(_RuleHomeTestCase):
         )
         check = self._checks()["toolcall_rules"]
         self.assertEqual(check["severity"], "warning")
-        self.assertIn("2 rule(s) load, 1 skipped", check["message"])
-        self.assertIn("pattern does not compile", check["message"])
+        assert_contains_at(self, check, ("message",), "2 rule(s) load, 1 skipped", "pattern does not compile")
 
     def test_a_clean_rules_file_is_reported_without_a_warning(self):
         _write_rules(self.omh_home, [BOX_LEAK_RULE])
@@ -774,9 +771,7 @@ class DoctorRulesVisibilityTest(_RuleHomeTestCase):
             )
         check = self._checks()["toolcall_rule_gate"]
         self.assertEqual(check["severity"], "warning")
-        self.assertIn("failed 1 time(s)", check["message"])
-        self.assertIn("write_file", check["message"])
-        self.assertIn("raising RuntimeError", check["message"])
+        assert_contains_at(self, check, ("message",), "failed 1 time(s)", "write_file", "raising RuntimeError")
         # Doctor's own output obeys the ledger's policy: the type, never the
         # message, which here would have carried the sentinel.
         self.assertNotIn("gate exploded", check["message"])
@@ -802,8 +797,7 @@ class DoctorRulesVisibilityTest(_RuleHomeTestCase):
         self.assertEqual(status, 0, stderr)
         check = self._checks()["plugin_hook_errors"]
         self.assertEqual(check["severity"], "warning")
-        self.assertIn("pre_tool_call", check["message"])
-        self.assertIn("blocked", check["message"])
+        assert_contains_at(self, check, ("message",), "pre_tool_call", "blocked")
 
     def test_an_observed_hook_call_is_not_a_finding(self):
         status, _stdout, stderr = run_cli(

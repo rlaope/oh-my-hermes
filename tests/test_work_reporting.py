@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -617,9 +617,7 @@ class WorkReportingTests(CheckRollupCitationHonestyMixin, unittest.TestCase):
 
         self.assertEqual(validate_work_observation_summary(summary), [])
         self.assertEqual(summary["status"], "completed")
-        self.assertNotIn("review", summary["observations"]["not_observed_events"])
-        self.assertNotIn("ci", summary["observations"]["not_observed_events"])
-        self.assertNotIn("merge", summary["observations"]["not_observed_events"])
+        assert_excludes_at(self, summary, ("observations", "not_observed_events"), "review", "ci", "merge")
         self.assertNotIn("Still waiting on observed proof for", rendered)
 
     def test_runtime_observation_only_completion_overrides_legacy_stage_gaps(self) -> None:

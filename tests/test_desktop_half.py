@@ -26,7 +26,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _standalone_bundle import bundle_dir
 from omh.install.plugin_pack import install_plugin_bundle
 from omh.maintenance.doctor import DESKTOP_HALF_FILES, doctor_ok, run_doctor
@@ -2624,8 +2624,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
             self.assertNotIn(english, board)
         assert_contains(self, board, "검토", "1개 실행 중")
         # A settled lane reads from its glyph; the wait keeps its Korean word beside it.
-        self.assertIn("✓", korean["maestro_unnamed"]["byId"]["hud"])
-        self.assertIn("○ 대기", korean["maestro_unnamed"]["byId"]["hud"])
+        assert_contains_at(self, korean, ("maestro_unnamed", "byId", "hud"), "✓", "○ 대기")
         self.assertIn("Pane refresh · ▲ 1", korean["settled_lanes"]["byId"]["hud"])
         self.assertEqual(korean["gateway_closed"]["byId"]["hud"][:2], ["OMH", "게이트웨이 연결 중"])
         tips = " ".join(self._tip_texts(korean["maestro_and_board"]))
@@ -2679,8 +2678,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
     def test_an_outside_lane_draws_under_its_own_block_never_as_a_start_node(self) -> None:
         """A child the drawn run does not own (`outside_dag`): below the layers, labelled, and never in them."""
         render = self._drive()["renders"]["dag_outside_cards"]
-        self.assertIn("Outside DAG", render["byId"]["hud"])
-        self.assertIn("Fix the typo", render["byId"]["hud"])
+        assert_contains_at(self, render, ("byId", "hud"), "Outside DAG", "Fix the typo")
         classes = {name for node in render["structure"] for name in node["className"].split()}
         self.assertIn("omh-pane-dv-outside", classes)
         model = self._drive()["formatters"]["outsideLanes"][0]

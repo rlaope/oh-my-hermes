@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from _test_temp_root import temporary_project_from_name
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 from _local_package import load_local_package
 
@@ -716,8 +716,7 @@ class DispatchRecoveryChoiceTests(unittest.TestCase):
             decision = summary["failure_recovery"]["decisions"][0]
             self.assertEqual(decision["choice"], CHOICE_HERMES)
             self.assertIn("--confirm-dispatch", decision["consent"])
-            self.assertEqual(decision["attempt"]["status"], "completed")
-            self.assertEqual(decision["attempt"]["owner"], "hermes")
+            assert_fields(self, decision, "attempt", status="completed", owner="hermes")
             self.assertEqual(len(calls), 1)
             # The child runs in the unit's own worktree, never the repo root.
             self.assertEqual(Path(calls[0]["cwd"]).name, f"{repo.name}-fanout-core")
@@ -1328,8 +1327,7 @@ class CredentialHiddenByFenceTests(unittest.TestCase):
         self.assertEqual(card["reason_code"], FAILURE_KIND_CREDENTIAL_HIDDEN)
         steps = card["repair_steps"]
         self.assertEqual([step["id"] for step in steps], ["pass_a_non_keyring_credential", "redispatch_or_retarget"])
-        self.assertIn("D-Bus", steps[0]["action"])
-        self.assertIn("do not re-authenticate", steps[0]["action"])
+        assert_contains_at(self, steps, (0, "action"), "D-Bus", "do not re-authenticate")
         self.assertIn("--owner-env agy:", steps[0]["command"])
         self.assertNotIn("reauthenticate_owner", [step["id"] for step in steps])
 

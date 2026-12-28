@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -647,11 +647,10 @@ class ModelContractCliTests(unittest.TestCase):
             payload["projection"],
             model_contract_projection("openai/gpt-6-astra-pro-fast"),
         )
-        self.assertEqual(payload["projection"]["requested_model"], "openai/gpt-6-astra-pro-fast")
-        self.assertEqual(payload["projection"]["contract_model_id"], "gpt-6-astra")
-        self.assertEqual(payload["projection"]["reasoning_mode"], "pro")
-        self.assertEqual(payload["projection"]["service_tier"], "fast")
-        self.assertEqual(payload["projection"]["provenance"], "declared_inheritance")
+        assert_fields(self, payload, "projection",
+            requested_model="openai/gpt-6-astra-pro-fast", contract_model_id="gpt-6-astra",
+            reasoning_mode="pro", service_tier="fast", provenance="declared_inheritance",
+        )
 
     def test_declared_variant_plain_report_names_mode_tier_and_inheritance(self) -> None:
         status, stdout, stderr = run_cli(
@@ -847,8 +846,7 @@ class Gpt6LunaContractTests(unittest.TestCase):
         # folded into the ladder: Codex has no `none` and no `ultra`, and a
         # Hermes build before the named upstream commit clamps `max`.
         notes = contract["surface_notes"]
-        self.assertIn("no `ultra`", notes["codex"])
-        self.assertIn("272K", notes["codex"])
+        assert_contains_at(self, notes, ("codex",), "no `ultra`", "272K")
         self.assertIn("79ec1f2a34", notes["hermes"])
         self.assertEqual(contract["sources_read"], "2026-09-23")
         self.assertIn("https://developers.openai.com/api/docs/models/gpt-6-luna", contract["sources"])
@@ -1056,8 +1054,7 @@ class Gpt6SolContractTests(unittest.TestCase):
             self.assertIn(key, pricing)
         notes = contract["surface_notes"]
         self.assertIn("272K", notes["codex"])
-        self.assertIn("79ec1f2a34", notes["hermes"])
-        self.assertIn("38c289c014", notes["hermes"])
+        assert_contains_at(self, notes, ("hermes",), "79ec1f2a34", "38c289c014")
         self.assertEqual(contract["sources_read"], "2026-09-23")
         self.assertIn("https://developers.openai.com/api/docs/models/gpt-6-sol", contract["sources"])
         # The rollout wording comes from the Codex changelog entry.
@@ -1708,8 +1705,7 @@ class Gpt6CyberContractTests(unittest.TestCase):
             self.assertEqual(contract[key], astra[key], key)
         self.assertEqual(set(contract["unsupported_efforts"]), set(astra["unsupported_efforts"]))
         self.assertIn("inherited from GPT-6 Astra", contract["effort_ladder_source"])
-        self.assertIn("Daybreak Red", contract["access"])
-        self.assertIn("Critical in Cybersecurity", contract["access"])
+        assert_contains_at(self, contract, ("access",), "Daybreak Red", "Critical in Cybersecurity")
         self.assertIn("HTTP 400", contract["rollout"])
         self.assertEqual((contract["generation"], contract["released"]), ("gpt-6", "2026-11-05"))
         self.assertEqual(
@@ -1962,8 +1958,7 @@ class ClaudeOpus55ContractTests(unittest.TestCase):
         self.assertIn("off", contract["unsupported_efforts"])
         self.assertIn("400", contract["unsupported_efforts"]["off"])
         self.assertEqual(contract["tool_calling"]["api"], "messages")
-        self.assertIn("`tool_choice`", contract["tool_calling"]["note"])
-        self.assertIn("400", contract["tool_calling"]["note"])
+        assert_contains_at(self, contract, ("tool_calling", "note"), "`tool_choice`", "400")
         self.assertEqual((contract["context_window_tokens"], contract["max_output_tokens"]), (1_000_000, 128_000))
         self.assertIn("300K", contract["limits_note"])
         pricing = contract["pricing_usd_per_mtok"]
@@ -2640,15 +2635,13 @@ class Qwen4MaxContractTests(unittest.TestCase):
             {rung: mapping[rung] for rung in ("minimal", "medium", "max")},
             {"minimal": "low", "medium": "high", "max": "xhigh"},
         )
-        self.assertIn("`none`", mapping["note"])
-        self.assertIn("4097-131072 to `high`", mapping["note"])
+        assert_contains_at(self, mapping, ("note",), "`none`", "4097-131072 to `high`")
         self.assertEqual((contract["generation"], contract["released"]), ("qwen4", "2026-11-16"))
         self.assertEqual(
             (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
             (1_000_000, 983_616, 131_072),
         )
-        self.assertIn("262,144", contract["limits_note"])
-        self.assertIn("991,808", contract["limits_note"])
+        assert_contains_at(self, contract, ("limits_note",), "262,144", "991,808")
         self.assertEqual(contract["served_ids"], {"first_party": "qwen4-max", "openrouter": "qwen/qwen4-max"})
         self.assertIn("reasoning_content", contract["tool_calling"]["note"])
         self.assertIn("never concatenated into `content`", contract["tool_calling"]["note"])
@@ -2784,8 +2777,7 @@ class Qwen4ThirtyFiveBContractTests(unittest.TestCase):
             (contract["context_window_tokens"], contract["max_input_tokens"], contract["max_output_tokens"]),
             (1_000_000, 983_000, 131_072),
         )
-        self.assertIn("991K", contract["limits_note"])
-        self.assertIn("256K with thinking", contract["limits_note"])
+        assert_contains_at(self, contract, ("limits_note",), "991K", "256K with thinking")
         self.assertEqual(contract["served_ids"]["huggingface"], "Qwen/Qwen4-35B-A3B")
         self.assertIn("never in `content`", contract["tool_calling"]["note"])
         self.assertIn("presence_penalty=1.5", contract["surface_notes"]["huggingface"])

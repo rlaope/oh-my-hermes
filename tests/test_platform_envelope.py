@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import unittest
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -333,9 +333,7 @@ class BuildPlatformEnvelopeTests(unittest.TestCase):
 
     def test_identity_omits_refs_not_provided(self) -> None:
         envelope = _envelope()
-        self.assertNotIn("conversation_ref", envelope["identity"])
-        self.assertNotIn("thread_ref", envelope["identity"])
-        self.assertNotIn("user_ref", envelope["identity"])
+        assert_excludes_at(self, envelope, ("identity",), "conversation_ref", "thread_ref", "user_ref")
 
     def test_session_scope_is_conversation_with_conversation_ref(self) -> None:
         envelope = _envelope(conversation_ref="conv_1")

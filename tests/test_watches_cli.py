@@ -208,13 +208,10 @@ class WatchHealthAndFormattingTests(unittest.TestCase):
             _seed_multi_profile_hermes(root)
             proof = cron_proof_payload(root)
             view = build_watches_view(proof)
-            self.assertEqual(view["counts"]["jobs"], 5)
-            self.assertEqual(view["counts"]["needs_action"], 1)
-            self.assertEqual(view["counts"]["retrying_transient"], 1)
-            self.assertEqual(view["counts"]["healthy_quiet"], 2)
-            self.assertEqual(view["counts"]["paused"], 1)
-            self.assertEqual(view["counts"]["never_ran"], 3)
-            self.assertEqual(view["counts"]["silent_green"], 1)
+            assert_fields(self, view, "counts",
+                jobs=5, needs_action=1, retrying_transient=1, healthy_quiet=2, paused=1, never_ran=3,
+                silent_green=1,
+            )
 
             text = format_watches_text(view, detail=True)
             assert_contains(self, text,

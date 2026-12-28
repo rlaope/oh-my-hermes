@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_excludes, assert_fields
+from _assertions import assert_contains_at, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
 from omh.cli import build_parser
@@ -432,8 +432,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             self.assertEqual(payload["counts"]["unverified_stage_counts"]["ci"], 2)
 
             by_id = {row["run_id"]: row for row in payload["runs"]}
-            self.assertIn("verification", by_id["run-001"]["verified_stages"])
-            self.assertIn("review", by_id["run-001"]["verified_stages"])
+            assert_contains_at(self, by_id, ("run-001", "verified_stages"), "verification", "review")
             self.assertIn("ci", by_id["run-001"]["unverified_stages"])
             self.assertEqual(by_id["run-001"]["evidence_files"], ["pytest.txt"])
             self.assertEqual(by_id["run-002"]["verified_stages"], [])
@@ -844,10 +843,9 @@ class McpInstallCliTests(unittest.TestCase):
                 )
                 parsed = tomllib.loads(after)
                 self.assertEqual(set(parsed["mcp_servers"].keys()), expected_keys)
-                self.assertEqual(parsed["mcp_servers"]["omh"]["command"], "omh")
-                self.assertEqual(parsed["mcp_servers"]["omh"]["args"], ["mcp", "serve"])
-                self.assertEqual(parsed["mcp_servers"]["omh"]["enabled"], True)
-                self.assertEqual(parsed["mcp_servers"]["omh"]["enabled_tools"], ["omh_status"])
+                assert_fields(self, parsed, "mcp_servers", "omh",
+                    command="omh", args=["mcp", "serve"], enabled=True, enabled_tools=["omh_status"],
+                )
                 self.assertEqual(parsed["mcp_servers"]["other"]["command"], "other")
                 if "omh.extra" in expected_keys:
                     self.assertEqual(parsed["mcp_servers"]["omh.extra"]["command"], "extra-omh")

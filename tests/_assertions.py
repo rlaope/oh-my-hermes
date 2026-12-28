@@ -31,3 +31,20 @@ def assert_contains(case: TestCase, collection: Container[Any], *items: object) 
 def assert_excludes(case: TestCase, collection: Container[Any], *items: object) -> None:
     for item in items:
         case.assertNotIn(item, collection)
+
+
+def _lookup(record: Any, path: tuple[str | int, ...]) -> Container[Any]:
+    # Each comparison observes a fresh lookup, even on stateful mappings.
+    for key in path:
+        record = record[key]
+    return record
+
+
+def assert_contains_at(case: TestCase, record: Any, path: tuple[str | int, ...], *items: object) -> None:
+    for item in items:
+        case.assertIn(item, _lookup(record, path))
+
+
+def assert_excludes_at(case: TestCase, record: Any, path: tuple[str | int, ...], *items: object) -> None:
+    for item in items:
+        case.assertNotIn(item, _lookup(record, path))

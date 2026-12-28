@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -824,8 +824,7 @@ class ModelRouteResolverTests(unittest.TestCase):
     def test_requested_effort_outranks_chain_entry_effort(self) -> None:
         route = resolve_model_route("codex", role="brain", requested_effort="medium")
         self.assertEqual(route["selected_reasoning_effort"], "medium")
-        self.assertEqual(route["effort_change"]["requested"], "medium")
-        self.assertEqual(route["effort_change"]["kind"], "unchanged")
+        assert_fields(self, route, "effort_change", requested="medium", kind="unchanged")
 
     def test_no_request_is_an_explicit_executor_default_outcome(self) -> None:
         route = resolve_model_route("codex")
@@ -868,8 +867,7 @@ class ModelRouteResolverTests(unittest.TestCase):
 
     def test_claim_boundary_disclaims_provider_truth_and_retries(self) -> None:
         route = resolve_model_route("codex", requested_model="gpt-5")
-        self.assertIn("provider truth", route["claim_boundary"])
-        self.assertIn("never retries or switches", route["claim_boundary"])
+        assert_contains_at(self, route, ("claim_boundary",), "provider truth", "never retries or switches")
 
     def test_model_roles_vocabulary_is_stable(self) -> None:
         self.assertEqual(
@@ -990,8 +988,7 @@ class EffortLadderTests(unittest.TestCase):
         self.assertEqual(route["selected_reasoning_effort"], "xhigh")
         change = route["effort_change"]
         assert_fields(self, change, kind="ladder_downgrade", requested="max", selected="xhigh")
-        self.assertIn("max", change["reason"])
-        self.assertIn("xhigh", change["reason"])
+        assert_contains_at(self, change, ("reason",), "max", "xhigh")
 
     def test_quadrant_ladder_vocab_unknown_model_passes_through(self) -> None:
         # Never-edit guard (b): the catalog disclaims authority over models it

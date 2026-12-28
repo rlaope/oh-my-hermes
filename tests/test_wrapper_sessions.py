@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_contains, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes_at, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
@@ -483,11 +483,10 @@ class WrapperSessionTests(unittest.TestCase):
             self.assertEqual(briefing["original_context"]["message"]["length"], len(message))
             self.assertFalse(briefing["original_context"]["message"]["raw_text_persisted"])
             self.assertFalse(briefing["original_context"]["deep_interview"]["persisted"])
-            self.assertIn("execution_brief", briefing["work_summary"]["handoff_contract"])
-            self.assertIn("task_prompt_contract", briefing["work_summary"]["handoff_contract"])
-            self.assertIn("session_observation_contract", briefing["work_summary"]["handoff_contract"])
-            self.assertIn("local_capability_report_contract", briefing["work_summary"]["handoff_contract"])
-            self.assertIn("evidence_contract", briefing["work_summary"]["handoff_contract"])
+            assert_contains_at(self, briefing, ("work_summary", "handoff_contract"),
+                "execution_brief", "task_prompt_contract", "session_observation_contract",
+                "local_capability_report_contract", "evidence_contract",
+            )
             task_contract = briefing["work_summary"]["handoff_contract"]["task_prompt_contract"]
             self.assertEqual(task_contract["schema_version"], "executor_task_prompt_contract/v1")
             self.assertEqual(task_contract["required_sections"], ["Goal", "Do", "Don't", "Expected result", "Test"])
@@ -1586,8 +1585,7 @@ class WrapperSessionTests(unittest.TestCase):
             assert_fields(self, states,
                 review="not_required", ci="not_required", merge_ready="not_required", merged="not_required",
             )
-            self.assertNotIn("merge_ready", briefing["pending_gaps"])
-            self.assertNotIn("merged", briefing["pending_gaps"])
+            assert_excludes_at(self, briefing, ("pending_gaps",), "merge_ready", "merged")
 
     def test_coding_briefing_separates_merge_ready_from_merged(self) -> None:
         with temporary_memory_paths() as paths:

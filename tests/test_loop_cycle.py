@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_fields
+from _assertions import assert_contains_at, assert_fields
 from _test_temp_root import temporary_omh_paths
 from _local_package import load_local_package
 from _platform_support import requires_enforced_file_lock
@@ -199,10 +199,9 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(card["loop_invocation"]["authority_interpretation"], "start_or_continue_until_gate")
         self.assertEqual(card["loop_invocation"]["progress_policy"], "do_not_stop_until_gate")
         self.assertIn("permission_blocked", card["loop_invocation"]["stop_conditions"])
-        self.assertIn("deep-interview", card["core_skills"])
-        self.assertIn("ralplan", card["core_skills"])
-        self.assertIn("ultrawork", card["core_skills"])
-        self.assertIn("code-review", card["core_skills"])
+        assert_contains_at(self, card, ("core_skills",),
+            "deep-interview", "ralplan", "ultrawork", "code-review",
+        )
         role_ids = [role["id"] for role in card["role_pipeline"]]
         self.assertEqual(role_ids[:4], ["interviewer", "planner", "researcher", "builder"])
         self.assertEqual(role_ids[-1], "loop_controller")
@@ -455,13 +454,11 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(updated["runtime"]["schema_version"], "loop_runtime/v1")
         self.assertEqual(updated["runtime"]["heartbeat_count"], 1)
         assert_fields(self, updated, next_action="observe_runtime_queue", phase="interview")
-        self.assertEqual(queue[0]["schema_version"], "loop_queue_item/v1")
-        self.assertEqual(queue[0]["planned_action"], "planning")
-        self.assertEqual(queue[0]["target_phase"], "plan")
-        self.assertEqual(queue[0]["phase_gate"], "goal_contract_observed")
-        self.assertEqual(queue[0]["workflow_pattern"], "fan_out_synthesize")
-        self.assertEqual(queue[0]["pipeline_step"], "task_discovery")
-        self.assertEqual(queue[0]["cost_policy_ref"], "loop_engineering.cost_policy")
+        assert_fields(self, queue, 0,
+            schema_version="loop_queue_item/v1", planned_action="planning", target_phase="plan",
+            phase_gate="goal_contract_observed", workflow_pattern="fan_out_synthesize",
+            pipeline_step="task_discovery", cost_policy_ref="loop_engineering.cost_policy",
+        )
         self.assertEqual(queue[0]["loop_engineering"]["schema_version"], "loop_engineering/v1")
         self.assertEqual(queue[0]["loop_engineering"]["cost_policy_ref"], "loop_engineering.cost_policy")
         self.assertEqual(queue[0]["verification_plan"]["schema_version"], "loop_verification_plan/v1")
@@ -850,8 +847,7 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(narration["schema_version"], "loop_cycle_narration/v1")
         self.assertIn("이번 사이클", narration["headline"])
         self.assertIn("Codex", narration["executor_status"])
-        self.assertIn("implementation", narration["not_evidence_yet"])
-        self.assertIn("ci", narration["not_evidence_yet"])
+        assert_contains_at(self, narration, ("not_evidence_yet",), "implementation", "ci")
         self.assertEqual(validate_loop_cycle(observed), {"ok": True, "errors": []})
 
     def test_loop_queue_dispatch_exact_replay_is_a_no_op(self) -> None:
@@ -1469,12 +1465,10 @@ class GoalLoopTests(unittest.TestCase):
         self.assertEqual(handoff["schema_version"], LOOP_GOAL_DRIVER_HANDOFF_SCHEMA)
         self.assertEqual(handoff["schema_version"], "loop_goal_driver_handoff/v1")
         self.assertTrue(handoff["goal_command"].startswith("/goal Continue OMH loop "))
-        self.assertIn("\nverify: ", handoff["goal_command"])
-        self.assertIn("Driver handoff renders a valid /goal command", handoff["goal_command"])
-        self.assertIn("Byte gates and full suite pass", handoff["goal_command"])
-        self.assertIn("\nconstraints: ", handoff["goal_command"])
-        self.assertIn("\nboundaries: ", handoff["goal_command"])
-        self.assertIn("\nstop when: ", handoff["goal_command"])
+        assert_contains_at(self, handoff, ("goal_command",),
+            "\nverify: ", "Driver handoff renders a valid /goal command", "Byte gates and full suite pass",
+            "\nconstraints: ", "\nboundaries: ", "\nstop when: ",
+        )
         self.assertEqual(handoff["completion_ownership"]["owner"], "omh_goal_ledger")
         self.assertFalse(handoff["completion_ownership"]["gate"]["ready"])
         self.assertIsInstance(handoff["completion_ownership"]["gate"]["summary"], str)

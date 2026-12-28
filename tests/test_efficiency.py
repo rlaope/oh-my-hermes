@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _local_package import load_local_package
 
 
@@ -538,19 +538,14 @@ class EfficiencyContractTests(unittest.TestCase):
         self.assertIn("wiki", retained_lane["skills"])
         self.assertNotIn("wiki", materials_lane["skills"])
         self.assertIn("wiki", cards["retained_knowledge"]["representative_workflows"])
-        self.assertIn("img-summary", cards["materials_and_visuals"]["representative_workflows"])
-        self.assertIn("frontend", cards["materials_and_visuals"]["representative_workflows"])
-        self.assertIn("accessibility-audit", cards["materials_and_visuals"]["representative_workflows"])
-        self.assertIn("visual-qa", cards["materials_and_visuals"]["representative_workflows"])
+        assert_contains_at(self, cards, ("materials_and_visuals", "representative_workflows"),
+            "img-summary", "frontend", "accessibility-audit", "visual-qa",
+        )
         self.assertNotIn("wiki", cards["materials_and_visuals"]["representative_workflows"])
-        self.assertIn("workspace-audit", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("production-audit", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("agent-evaluation", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("rules-distill", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("agent-debug", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("instinct-ledger", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("skill-scout", cards["automation_and_status"]["representative_workflows"])
-        self.assertIn("skill-health", cards["automation_and_status"]["representative_workflows"])
+        assert_contains_at(self, cards, ("automation_and_status", "representative_workflows"),
+            "workspace-audit", "production-audit", "agent-evaluation", "rules-distill", "agent-debug",
+            "instinct-ledger", "skill-scout", "skill-health",
+        )
         # The primer's raw context cards are the internal catalog table, not the
         # route-hint projection, so they keep the catalog key here.
         self.assertIn("ultrawork", cards["coding_handoff"]["representative_workflows"])

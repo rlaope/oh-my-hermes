@@ -8,7 +8,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -3055,11 +3055,10 @@ class RouterContentTests(unittest.TestCase):
             with self.subTest(skill=name):
                 guards = [line for line in definitions[name].do_not_use_when if "settings-only" in line]
                 self.assertEqual(len(guards), 1)
-                self.assertIn("one bounded edit", guards[0])
-                self.assertIn("explicitly low-risk", guards[0])
-                self.assertIn("direct owner", guards[0])
-                self.assertIn("verification path", guards[0])
-                self.assertIn("direct answer/diagnosis", guards[0])
+                assert_contains_at(self, guards, (0,),
+                    "one bounded edit", "explicitly low-risk", "direct owner", "verification path",
+                    "direct answer/diagnosis",
+                )
                 self.assertNotIn("codex", guards[0].lower())
 
     def test_reasoning_demand_inherits_by_category_and_surfaces_in_catalog_outputs(self) -> None:
@@ -3667,12 +3666,10 @@ class RouterContentTests(unittest.TestCase):
         self.assertEqual(skills["oh-my-hermes"]["quality_tier"], "routing-gated")
         self.assertIn("Keep users command-agnostic", " ".join(skills["oh-my-hermes"]["quality_bar"]))
         self.assertIn("direct workflow selection", " ".join(skills["oh-my-hermes"]["quality_bar"]))
-        self.assertIn("why_this_exists", skills["oh-my-hermes"])
-        self.assertIn("do_not_use_when", skills["oh-my-hermes"])
-        self.assertIn("good_example", skills["oh-my-hermes"])
-        self.assertIn("bad_example", skills["oh-my-hermes"])
-        self.assertIn("final_checklist", skills["oh-my-hermes"])
-        self.assertIn("recovery_notes", skills["oh-my-hermes"])
+        assert_contains_at(self, skills, ("oh-my-hermes",),
+            "why_this_exists", "do_not_use_when", "good_example", "bad_example", "final_checklist",
+            "recovery_notes",
+        )
         self.assertGreaterEqual(len(skills["oh-my-hermes"]["final_checklist"]), 2)
         self.assertGreaterEqual(len(skills["oh-my-hermes"]["recovery_notes"]), 2)
         self.assertIn("routing conservative", skills["oh-my-hermes"]["why_this_exists"])
@@ -4541,12 +4538,9 @@ class RouterContentTests(unittest.TestCase):
         # Hermes normally" example that no longer matches the English Quick
         # Start flow. These must never silently come back to a locale file.
         assert_excludes(self, readme, "plain request", "Then ask Hermes normally")
-        self.assertNotIn("6개 기능군 중 하나를 선택", localized_readmes["ko"])
-        self.assertNotIn("그런 다음 Hermes에 평소처럼 요청합니다", localized_readmes["ko"])
-        self.assertNotIn("6つの機能ファミリーから選択", localized_readmes["ja"])
-        self.assertNotIn("その後は Hermes にいつも通り依頼します", localized_readmes["ja"])
-        self.assertNotIn("从6个能力族中选择", localized_readmes["zh"])
-        self.assertNotIn("然后像往常一样向 Hermes 提出请求", localized_readmes["zh"])
+        assert_excludes_at(self, localized_readmes, ("ko",), "6개 기능군 중 하나를 선택", "그런 다음 Hermes에 평소처럼 요청합니다")
+        assert_excludes_at(self, localized_readmes, ("ja",), "6つの機能ファミリーから選択", "その後は Hermes にいつも通り依頼します")
+        assert_excludes_at(self, localized_readmes, ("zh",), "从6个能力族中选择", "然后像往常一样向 Hermes 提出请求")
 
     def test_direction_and_agent_contract_lock_product_boundary(self) -> None:
         direction = Path("docs/DIRECTION.md").read_text(encoding="utf-8")

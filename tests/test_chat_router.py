@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
 from _local_package import load_local_package
 
 load_local_package()
@@ -2636,8 +2636,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         explanation = public["route_explanation"]
         self.assertIn("full PDF extraction", explanation["not_evidence_yet"])
         self.assertIn("external citation checking", explanation["not_evidence_yet"])
-        self.assertNotIn("review", explanation["not_evidence_yet"])
-        self.assertNotIn("CI", explanation["not_evidence_yet"])
+        assert_excludes_at(self, explanation, ("not_evidence_yet",), "review", "CI")
 
     def test_specific_capability_alias_questions_use_fast_path_without_full_scoring(self) -> None:
         chat_router_impl._route_chat_message_cached.cache_clear()
@@ -3676,8 +3675,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "Pitfalls", "Verification commands", "When not to use",
         )
         self.assertIn("prepared_not_observed", card["claim_boundary"])
-        self.assertIn("skill creation", card["not_observed"])
-        self.assertIn("memory write", card["not_observed"])
+        assert_contains_at(self, card, ("not_observed",), "skill creation", "memory write")
 
     def test_user_correction_becomes_memory_candidate_not_skill_prompt(self) -> None:
         decision = route_chat_message("다음부터 이렇게 답해줘: 짧게 한국어로 요약해", source="discord")
@@ -3732,10 +3730,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         serialized = json.dumps(card)
 
         self.assertEqual(card["persistence_target"], "skill_candidate")
-        self.assertIn("pull_request_number", card["sanitization"]["transient_identifier_categories"])
-        self.assertIn("commit_sha", card["sanitization"]["transient_identifier_categories"])
-        self.assertIn("run_id", card["sanitization"]["transient_identifier_categories"])
-        self.assertIn("process_id", card["sanitization"]["transient_identifier_categories"])
+        assert_contains_at(self, card, ("sanitization", "transient_identifier_categories"),
+            "pull_request_number", "commit_sha", "run_id", "process_id",
+        )
         self.assertNotIn("#123", serialized)
         assert_excludes(self, serialized, "abcdef123456", "run_abc123def456", "9876")
         self.assertIn("git diff --check", card["learn_prompt"]["copy_text"])
@@ -4611,8 +4608,7 @@ selected_workflow=ultraprocess
         )
         self.assertNotIn("Matched guard/trigger metadata", explanation["why_this_workflow"])
         self.assertTrue(str(explanation["why_this_workflow"]).startswith("Missing tool"))
-        self.assertIn("not MCP server installation", explanation["claim_boundary"])
-        self.assertIn("API access", explanation["claim_boundary"])
+        assert_contains_at(self, explanation, ("claim_boundary",), "not MCP server installation", "API access")
         self.assertIn("connector invocation", explanation["not_evidence_yet"])
         self.assertIn("toolbelt-readiness", explanation["recommended_reply"])
         self.assertEqual(explanation["next_action_label"], "checking toolbelt readiness")
@@ -4620,8 +4616,7 @@ selected_workflow=ultraprocess
         self.assertIn("not evidence of execution", explanation["recommended_reply"])
         self.assertNotIn("not execution evidence", explanation["recommended_reply"])
         self.assertEqual(explanation["primary_action_label"], "Open toolbelt-readiness")
-        self.assertIn("do not claim", explanation["primary_action_hint"])
-        self.assertIn("execution", explanation["primary_action_hint"])
+        assert_contains_at(self, explanation, ("primary_action_hint",), "do not claim", "execution")
         self.assertIn("why / next / not-yet-evidence", explanation["rendering_hint"])
         self.assertNotIn(message, json.dumps(explanation, ensure_ascii=False))
 
