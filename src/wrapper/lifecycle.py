@@ -55,7 +55,7 @@ class CodingLifecycleError(ValueError):
 
 
 @contextmanager
-def _locked_run(paths: OmhPaths, run_id: str, *, proof: tuple[str, str, object] | None = None) -> Iterator[Path]:
+def _locked_run(paths: OmhPaths, run_id: str, *, proof: tuple[str, str, object]) -> Iterator[Path]:
     try:
         with locked_run(paths, run_id, proof=proof) as run_dir:
             yield run_dir
@@ -138,7 +138,7 @@ def start_codex_delegation_lifecycle(
 
 
 def record_codex_dispatch(paths: OmhPaths, run_id: str) -> dict[str, object]:
-    with _locked_run(paths, run_id) as run_dir:
+    with _locked_run(paths, run_id, proof=(WRAPPER_FILE, "completion_status", "started")) as run_dir:
         status = summarize_delegated_coding_status(paths, run_id)
         next_action = str(status.get("next_action", ""))
         if next_action not in {"dispatch_to_executor", "wait_for_executor_evidence"}:

@@ -6,6 +6,7 @@ import errno
 import io
 import json
 import os
+import shutil
 import stat
 import threading
 import unittest
@@ -257,6 +258,191 @@ class RunGateTests(unittest.TestCase):
                 with mock.patch.object(runtime_records, "utc_now", return_value="2099-01-01T00:00:00Z"):  # it waited a while
                     self.assertEqual((check(run_id), read(run_id)), (code, stands), said.getvalue())
                 self.assertEqual(waiting, [])
+
+    def test_every_two_writes_of_a_run_in_both_orders(self) -> None:
+        """One write waits for the run's lock while another one lands, all in the same second. Mutations: compare what the
+        records say; keep the number of a result taken back, of a failed check or of new work; hand one command in
+        without `proof`; judge a late result as a failure that is always saved; let a note raise a number."""
+        waiting, case = self.waiting(), {}
+
+        def runtime(command: str, *args: str):
+            return lambda: self.runtime(command, case["run"], *args)
+
+        def coding(step: str, *args: str):
+            return lambda: main(["--omh-home", str(self.paths.omh_home), "--hermes-home", str(self.home / ".hermes"),
+                                 "coding", "lifecycle", step, "--run", case["run"], *args])
+
+        def steps(*names: str):
+            return lambda: max([writes[name][0]() for name in names])
+
+        def says(record: str, **fields: object):
+            return lambda: fields.items() <= (show_run(self.paths, case["run"])[record] or {}).items()
+
+        def checked(passed: bool):
+            return lambda: summarize_delegated_coding_status(self.paths, case["run"])["verification"]["observed"] is passed
+
+        def gate(name: str, status: str):
+            return (lambda: self.gate(name, case["run"], status)), says(name, status=status)
+
+        writes = {  # each command, and whether its word is the one that is stored
+            "result": (runtime("delegate", "--observed", "--evidence-ref", "log:1"), says("delegation", result="completed", evidence_refs=["log:1"])),
+            "failed result": (runtime("delegate", "--observed", "--result", "failed"), says("delegation", result="failed")),
+            "coding result": (coding("result", "--result", "failed", "--evidence-ref", "log:2"), says("delegation", evidence_refs=["log:2"])),
+            "taken back": (runtime("delegate", "--not-observed"), says("delegation", observed=False)),
+            "dispatch": (coding("dispatch"), says("wrapper", completion_status="started")),
+            "started": (runtime("wrapper", "--completion-status", "started"), says("wrapper", completion_status="started")),
+            "exit 0": (coding("verify", "--postcondition-exit", "tests=0"), checked(True)),
+            "exit 2": (coding("verify", "--postcondition-exit", "tests=2"), checked(False)),
+            "failed": (runtime("wrapper", "--completion-status", "failed"), says("wrapper", completion_status="failed")),
+            "note": (runtime("delegate", "--message", "a note"), says("delegation", message="a note")),
+            "wrapper note": (runtime("wrapper", "--message", "a note", "--prompt-dispatched"), says("wrapper", message="a note")),
+            "review": gate("review", "passed"), "review failed": gate("review", "failed"),
+            "ci": gate("ci", "passed"), "ci failed": gate("ci", "failed"),
+            "merge": gate("merge", "ready"), "merge blocked": gate("merge", "blocked"),
+        }
+        writes["sent again"] = steps("result", "taken back", "dispatch"), lambda: True
+        writes["another result"] = steps("sent again", "coding result"), lambda: True
+        starts = {"prepared": (), "sent": ("dispatch",)}
+        starts["taken back"] = (*starts["sent"], "result", "taken back")
+        starts["exit 1"] = (*starts["sent"], "result", "exit 2")
+        starts["verified"] = (*starts["sent"], "result", "exit 0")
+        starts["reviewed"] = (*starts["verified"], "review")
+        starts["passed"] = (*starts["reviewed"], "ci")
+        table = {  # who waits, on what run: behind whom it is refused, and whose word it takes the place of
+            ("result", "prepared"): ("failed result, dispatch, started, sent again, another result",
+                "taken back, failed"),
+            ("dispatch", "prepared"): ("result, failed result, failed, sent again, another result",
+                ""),
+            ("result", "sent"): ("failed result, coding result, sent again, another result",
+                "taken back, dispatch, started, failed"),
+            ("failed result", "sent"): ("result, sent again, another result",
+                "taken back, dispatch, started, failed"),
+            ("coding result", "sent"): ("result, failed result, coding result, sent again, another result",
+                "taken back, dispatch, started, failed"),
+            ("taken back", "sent"): ("result, failed result, coding result, another result",
+                ""),
+            ("dispatch", "sent"): ("result, failed result, coding result, failed, sent again, another result",
+                ""),
+            ("started", "sent"): ("result, failed result, coding result, failed, sent again, another result",
+                ""),
+            ("result", "taken back"): ("failed result, coding result, dispatch, started, sent again, another result",
+                "taken back, failed"),
+            ("failed result", "taken back"): ("result, dispatch, started, sent again, another result",
+                "taken back, failed"),
+            ("coding result", "taken back"): ("result, failed result, coding result, dispatch, started, sent again, another result",
+                "taken back, failed"),
+            ("dispatch", "taken back"): ("result, failed result, coding result, failed, sent again, another result",
+                ""),
+            ("taken back", "exit 1"): ("another result",
+                "result, started, exit 0, failed"),
+            ("started", "exit 1"): ("taken back, exit 0, exit 2, failed, sent again, another result",
+                ""),
+            ("exit 0", "exit 1"): ("taken back, started, exit 2, failed, sent again, another result",
+                ""),
+            ("exit 2", "exit 1"): ("taken back, sent again, another result",
+                "started, exit 0, failed"),
+            ("note", "exit 1"): ("",
+                ""),
+            ("wrapper note", "exit 1"): ("",
+                ""),
+            ("exit 2", "verified"): ("taken back, sent again, another result",
+                "started, exit 0, failed"),
+            ("failed", "verified"): ("taken back, sent again, another result",
+                "started, exit 0"),
+            ("review", "verified"): ("taken back, started, exit 2, failed, review, review failed, ci, ci failed, merge blocked, sent again, another result",
+                ""),
+            ("review failed", "verified"): ("taken back, sent again, another result",
+                "review"),
+            ("ci", "reviewed"): ("taken back, started, exit 2, failed, review failed, ci, ci failed, sent again, another result",
+                ""),
+            ("ci failed", "reviewed"): ("taken back, sent again, another result",
+                "ci"),
+            ("merge", "passed"): ("taken back, started, exit 2, failed, review failed, ci failed, merge blocked, sent again, another result",
+                ""),
+            ("merge blocked", "passed"): ("taken back, started, exit 2, failed, review failed, ci failed, merge blocked, sent again, another result",
+                "merge"),
+        }
+        seen = {}
+        self.enterContext(mock.patch.object(runtime_records, "utc_now", return_value="2026-01-01T00:00:00Z"))
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as said:
+            for start, before in starts.items():
+                self.paths = resolve_paths(self.home / start / ".omh", self.home / ".hermes")
+                case["run"] = lifecycle.start_codex_delegation_lifecycle(self.paths, "Fix the failing parser test in src/parser.py", handoff_contract={
+                    "postconditions": [{"id": "tests", "command": "python -m unittest"}],
+                    "output_shape": {"format": "json", "required_fields": ["status"]}})["run"]["run_id"]
+                for name in before:
+                    self.assertEqual(writes[name][0](), 0, said.getvalue())
+                made = self.paths.omh_home
+                for name in (name for name, at in table if at == start):
+                    refused, replaced = [], []
+                    for other in writes:
+                        with self.subTest(waits=name, start=start, lands=other):
+                            self.paths = resolve_paths(self.home / "pairs" / start / name / other, self.home / ".hermes")
+                            shutil.copytree(made, self.paths.omh_home)
+                            run_dir, landed = self.paths.runtime_runs_dir / case["run"], {}
+
+                            def lands() -> None:
+                                landed["code"] = writes[other][0]()
+                                self.assertFalse(landed["code"] and other in ("sent again", "another result"), said.getvalue())
+                                landed["files"] = {path: path.read_bytes() for path in run_dir.glob("*.json")}
+
+                            waiting.append(lands)
+                            if writes[name][0]():
+                                refused.append(other)
+                                self.assertEqual({path: path.read_bytes() for path in run_dir.glob("*.json")}, landed["files"])
+                            else:
+                                self.assertTrue(writes[name][1]())
+                                if not landed["code"] and not writes[other][1]():
+                                    replaced.append(other)
+                    seen[name, start] = ", ".join(refused), ", ".join(replaced)
+        self.assertEqual(seen, table)
+
+    def test_a_record_an_older_omh_wrote_has_no_number_and_is_still_told_apart(self) -> None:
+        """Mutations: take a missing number for 0; count from 1 again after an older OMH dropped it; refuse a write because
+        a number is missing."""
+        waiting = self.waiting()
+
+        def older(run_id: str, *names: str) -> None:
+            for path in (self.paths.runtime_runs_dir / run_id / f"{name}.json" for name in names):
+                record = json.loads(path.read_text(encoding="utf-8"))
+                path.write_text(json.dumps({key: record[key] for key in record if key not in ("revision", "dispatch")}), encoding="utf-8")
+
+        def take_back(run_id: str) -> None:
+            self.assertEqual(self.runtime("delegate", run_id, "--not-observed"), 0)
+
+        def another(run_id: str) -> None:
+            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:2"), 0)
+            self.assertEqual(self.verify(run_id, "--postcondition-exit", "tests=1"), 0)
+
+        def by_the_older(run_id: str) -> None:
+            take_back(run_id), another(run_id), older(run_id, "delegation", "wrapper")
+
+        def after_the_older(run_id: str) -> None:
+            take_back(run_id), older(run_id, "delegation", "wrapper"), another(run_id)
+
+        passed = "--postcondition-exit", "tests=0"
+        self.enterContext(mock.patch.object(runtime_records, "utc_now", return_value="2026-01-01T00:00:00Z"))
+        for old_before in (False, True):
+            for meanwhile in (by_the_older, after_the_older):
+                with self.subTest(old_before=old_before, meanwhile=meanwhile.__name__), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as said:
+                    run_id = self.contract_run()
+                    if old_before:
+                        older(run_id, "delegation", "wrapper")
+                    waiting.append(lambda: meanwhile(run_id))
+                    self.assertEqual(self.verify(run_id, *passed), 2)
+                    self.assertIn("changed meanwhile", said.getvalue())
+                    self.assertEqual(self.next_action(run_id), "record_verification_evidence")
+
+                    older(run_id, "delegation", "wrapper")  # and each command goes on from there
+                    self.assertEqual(self.verify(run_id, *passed), 0, said.getvalue())
+                    self.assertEqual((self.gate("review", run_id, "passed"), older(run_id, "review")), (0, None))
+                    self.assertEqual((self.gate("ci", run_id, "passed"), older(run_id, "ci")), (0, None))
+                    self.assertEqual((self.gate("ci", run_id, "failed"), self.gate("review", run_id, "failed")), (0, 0))
+                    take_back(run_id)
+                    lifecycle.record_codex_dispatch(self.paths, run_id)
+                    older(run_id, "delegation", "wrapper")
+                    lifecycle.record_codex_result(self.paths, run_id, result="failed", evidence_refs=["log:3"])
+                    self.assertEqual(show_run(self.paths, run_id)["delegation"]["result"], "failed")
 
     def test_a_pass_given_again_keeps_what_the_first_one_said(self) -> None:
         """Mutation: let review or CI be said again while the next gate is open: the reviewer and the checks are gone."""

@@ -236,19 +236,20 @@ def _revision(stored: dict[str, Any], word: bool) -> int:
 def locked_run(paths: OmhPaths, run_id: str, *, proof: tuple[str, str, object] | None = None) -> Iterator[Path]:
     """The run's folder, held from the check of its records to the write. The writers below do not lock it themselves.
 
-    A ``proof`` names its record, the field that decides there and what it says. It is meant for the numbers it finds
-    before it waits (`_revision`), and refused when the result has another one by then. A newer word in its own record
-    refuses it too, unless that says the same or the proof is a failure. A result is also meant for its dispatch.
-    A record of an older OMH has no number and stands for itself.
+    A ``proof`` names its record, the field that decides there and what it says. A result is meant for the dispatch it
+    finds before it waits, every other word for the result (`_revision`); when that has another number by then, it is
+    refused. A newer word in its own record refuses it too, unless that says the same or the proof is a failure. A
+    record of an older OMH has no number and stands for itself.
     """
     run_dir = paths.runtime_runs_dir / run_id
     (run_dir / RUN_FILE).stat()  # a wrong id leaves no lock file
     file, field, word = proof or (DELEGATION_FILE, "", "")
 
     def seen() -> tuple[object, object, object]:
-        result, own, wrapper = (read_runtime_record(run_dir / name) or {} for name in (DELEGATION_FILE, file, WRAPPER_FILE))
-        sent = word is True and wrapper.get("dispatch", wrapper or 0)
-        return file != DELEGATION_FILE and result.get("revision", result or 0), (own.get("revision", own or 0), sent), own.get(field)
+        own, result, wrapper = (read_runtime_record(run_dir / name) or {} for name in (file, DELEGATION_FILE, WRAPPER_FILE))
+        meant_for = (result.get("revision", result or 0) if file != DELEGATION_FILE else
+                     word is True and wrapper.get("dispatch", wrapper or 0))  # taking a result back is for no dispatch
+        return meant_for, own.get("revision", own or 0), own.get(field)
 
     before = proof and seen()
     with file_lock(run_dir / RUN_FILE, private=True):
