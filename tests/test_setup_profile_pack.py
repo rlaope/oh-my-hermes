@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 from _assertions import assert_contains, assert_contains_at, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_path, temporary_project, temporary_root
 from _cli_harness import cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from omh.capabilities.toggles import (
@@ -105,8 +105,7 @@ class SetupProfilePackExportTests(_PackFixture):
         self.assertIn("omh setup", str(caught.exception))
 
     def test_a_corrupt_profile_names_the_file_instead_of_raising_a_decoder_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._configured_source(Path(tmp))
+        with temporary_project(self._configured_source) as paths:
             paths.setup_profile_path.write_text("{not json", encoding="utf-8")
 
             with self.assertRaises(SetupProfilePackError) as caught:
@@ -115,8 +114,7 @@ class SetupProfilePackExportTests(_PackFixture):
             self.assertIn(str(paths.setup_profile_path), str(caught.exception))
 
     def test_the_pack_carries_every_configured_ingredient(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._configured_source(Path(tmp))
+        with temporary_project(self._configured_source) as paths:
             self._with_hermes_aliases(paths, {"main": "anthropic/claude-opus-5"})
             self._with_mcp_record(paths)
 
@@ -131,8 +129,7 @@ class SetupProfilePackExportTests(_PackFixture):
         self.assertEqual(pack["model_aliases"]["aliases"], {"main": "anthropic/claude-opus-5"})
 
     def test_the_manifest_is_content_addressed_and_names_its_builder(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._configured_source(Path(tmp))
+        with temporary_project(self._configured_source) as paths:
             first = build_setup_profile_pack(paths)
             second = build_setup_profile_pack(paths)
 
@@ -142,8 +139,7 @@ class SetupProfilePackExportTests(_PackFixture):
         self.assertIn("not execution", first["manifest"]["claim_boundary"])
 
     def test_a_secret_is_absent_from_the_artifact_and_named_as_withheld(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self._configured_source(Path(tmp))
+        with temporary_project(self._configured_source) as paths:
             self._inject_profile_keys(
                 paths,
                 {"github_token": _SOURCE_SECRET, "operator_note": _SOURCE_ACCESS_KEY},
@@ -475,16 +471,14 @@ class SetupProfilePackFileTests(_PackFixture):
             self.assertEqual(read_setup_profile_pack(target), written)
 
     def test_a_non_object_pack_is_refused(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "pack.json"
+        with temporary_path("pack.json") as path:
             path.write_text("[1, 2]", encoding="utf-8")
 
             with self.assertRaises(SetupProfilePackError):
                 read_setup_profile_pack(path)
 
     def test_invalid_json_is_refused_with_a_readable_reason(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "pack.json"
+        with temporary_path("pack.json") as path:
             path.write_text("{not json", encoding="utf-8")
 
             with self.assertRaises(SetupProfilePackError) as caught:

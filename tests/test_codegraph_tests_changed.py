@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import codecs
 import json
 import unittest
@@ -126,10 +127,16 @@ def _symlink(link: Path, target: str, test: unittest.TestCase) -> None:
         test.skipTest(f"symlink creation unavailable: {exc}")
 
 
+@contextmanager
+def _sample_checkout():
+    with temporary_root() as root:
+        _sample_repo(root)
+        yield root
+
+
 class TestSelectionTests(unittest.TestCase):
     def test_leaf_change_selects_direct_and_transitive_tests_with_distances(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/leaf.py"])
 
@@ -162,8 +169,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("Static local analysis is not execution/review/CI/merge evidence", payload["claim_boundary"])
 
     def test_module_nothing_imports_is_reported_plainly_not_expanded_to_the_suite(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/orphan.py"])
 
@@ -184,8 +190,7 @@ class TestSelectionTests(unittest.TestCase):
         assert_excludes(self, text, "tests/test_leaf.py", "tests/test_importer.py")
 
     def test_package_init_is_credited_with_the_importers_of_its_modules(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             graph = _graph(root)
 
             # No test imports omh.pkg itself; every test that imports a module
@@ -287,8 +292,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertEqual(empty["claim_boundary"], payload["claim_boundary"])
 
     def test_non_python_directory_missing_and_test_module_paths_are_classified(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             (root / ".venv").mkdir()
             _write(root / ".venv" / "excluded.py", "def excluded():\n    return 0\n")
 
@@ -323,8 +327,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("tests/test_leaf.py (distance 0)", text)
 
     def test_changed_paths_keep_the_callers_spelling_with_the_resolved_path_beside_it(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             graph = _graph(root)
             absolute = str((root / "src" / "pkg" / "leaf.py").resolve())
 
@@ -349,8 +352,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("not the repository root", str(repo_root.exception))
 
     def test_symlink_input_keeps_its_spelling_and_names_the_target(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             _symlink(root / "src" / "pkg" / "link.py", "leaf.py", self)
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/link.py"])
@@ -365,8 +367,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertTrue(any("skipped_symlink: src/pkg/link.py" in warning for warning in payload["scanner_warnings"]))
 
     def test_symlink_loop_is_classified_missing_without_a_traceback(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             _symlink(root / "src" / "pkg" / "loop.py", "loop.py", self)
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/loop.py"])
@@ -387,8 +388,7 @@ class TestSelectionTests(unittest.TestCase):
         # Windows' Path.resolve() returns the on-disk letter case, so a
         # case-variant spelling resolves to a different string without any
         # symlink on the way; the note must say so instead of claiming one.
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             repo = root.resolve()
             canonical = (root / "src" / "pkg" / "leaf.py").resolve()
             original = Path.resolve
@@ -411,8 +411,7 @@ class TestSelectionTests(unittest.TestCase):
             self.assertEqual(entry["notes"], ["resolved through a symlink to src/pkg/leaf.py"])
 
     def test_case_variant_and_backslash_spellings_map_to_the_scanned_path(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             case_insensitive = (root / "SRC" / "pkg" / "leaf.py").is_file()
 
             payload = select_tests_for_changes(_graph(root), ["src\\pkg\\leaf.py", "SRC/pkg/leaf.py"])
@@ -430,8 +429,7 @@ class TestSelectionTests(unittest.TestCase):
             self.assertEqual(payload["selected_tests"][0]["changed_paths"], ["src\\pkg\\leaf.py"])
 
     def test_utf8_bom_preserves_test_selection(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             test = root / "tests" / "test_leaf.py"
             test.write_bytes(codecs.BOM_UTF8 + test.read_bytes())
 
@@ -441,8 +439,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("tests/test_leaf.py", payload["selected_test_paths"])
 
     def test_truncated_utf8_bom_still_warns(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             (root / "tests" / "test_leaf.py").write_bytes(codecs.BOM_UTF8[:2])
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/leaf.py"])
@@ -451,8 +448,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("tests/test_leaf.py: UnicodeDecodeError", payload["scanner_warnings"][0])
 
     def test_unparseable_test_module_surfaces_as_a_scanner_warning(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             _write(root / "tests" / "test_broken.py", "from omh.pkg.leaf import leaf\n\n\ndef test_x(:\n    pass\n")
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/leaf.py"])
@@ -465,8 +461,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("Scanner warnings (1)\n  - parse_error: tests/test_broken.py", text)
 
     def test_two_changed_paths_merge_by_minimum_distance(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/leaf.py", "src/pkg/importer.py"])
 
@@ -477,8 +472,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertEqual(payload["reached_source_files"], ["src/pkg/importer.py", "src/pkg/test_support.py"])
 
     def test_source_module_named_like_a_test_is_reached_but_not_selected(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
 
             payload = select_tests_for_changes(_graph(root), ["src/pkg/leaf.py", "src/pkg/test_support.py"])
 
@@ -492,8 +486,7 @@ class TestSelectionTests(unittest.TestCase):
 
 class TestSelectionCliTests(unittest.TestCase):
     def test_json_payload_and_text_output(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
 
             status, stdout, stderr = run_cli(
                 ["codegraph", "tests", "--repo", str(root), "--changed", "src/pkg/leaf.py", "--json"],
@@ -530,8 +523,7 @@ class TestSelectionCliTests(unittest.TestCase):
         self.assertIn("For machine-readable output, rerun with `--json`.", text)
 
     def test_missing_and_non_python_paths_still_exit_zero(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
 
             status, stdout, stderr = run_cli(
                 ["codegraph", "tests", "--repo", str(root), "--changed", "src/pkg/gone.py", "docs/notes.md", "--json"],

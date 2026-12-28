@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from _assertions import assert_contains, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_path, temporary_root
 import hashlib
 import json
 from pathlib import Path
@@ -582,8 +582,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
 
     def test_install_manifest_detects_local_modification(self):
         from omh.install.agent_skills_projection import install_agent_skills, agent_skills_status, MANIFEST_NAME
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / ".agents/skills"
+        with temporary_path(".agents/skills") as target:
             status = install_agent_skills(target)
             self.assertEqual(status["projection"], "fresh")
             manifest = json.loads((target / MANIFEST_NAME).read_text())
@@ -814,8 +813,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
 
     def test_unowned_collisions_refused_and_unrelated_skills_preserved(self):
         from omh.install.agent_skills_projection import install_agent_skills
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / ".agents/skills"
+        with temporary_path(".agents/skills") as target:
             collision = target / "ulw-work/SKILL.md"
             collision.parent.mkdir(parents=True)
             collision.write_bytes(b"not installed by OMH")
@@ -831,8 +829,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
 
     def test_retired_manifest_files_removed_without_removing_foreign_files(self):
         from omh.install.agent_skills_projection import install_agent_skills, MANIFEST_NAME
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / ".agents/skills"
+        with temporary_path(".agents/skills") as target:
             install_agent_skills(target)
             retired = target / "retired/SKILL.md"
             retired.parent.mkdir()
@@ -849,8 +846,7 @@ class AgentSkillsProjectionTests(unittest.TestCase):
 
     def test_byte_gate_detects_missing_extra_stale_and_crlf(self):
         from _cli_harness import run_cli
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "pack"
+        with temporary_path("pack") as root:
             command = ["docs", "agent-skills", "--output", str(root)]
             self.assertEqual(run_cli(command)[0], 0)
             self.assertEqual(run_cli(command + ["--check"])[0], 0)

@@ -8,6 +8,7 @@ verdict across the origin taxonomy (`git_checkout`, `source_archive`,
 
 from __future__ import annotations
 
+from _test_temp_root import temporary_project_from_name
 from _assertions import assert_fields
 import hashlib
 import json
@@ -103,15 +104,13 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
         self.assertIn("input_manifest_digest_recorded", payload["claims"])
 
     def test_verify_matching_on_unchanged_inputs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             bundle = git_bundle(paths)
             verdict = verify_release_evidence_bundle(bundle, repo_root="/repo", paths=paths, runner=fake_git_runner())
         self.assertEqual(verdict["verification"], "matching")
 
     def test_dirty_tree_blocks_ready_and_verifies_dirty(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             payload = release_evidence_bundle(
                 version="v1.0.1",
                 paths=paths,
@@ -135,8 +134,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
         self.assertIn("uncommitted", " ".join(verdict["reasons"]))
 
     def test_same_version_new_commit_is_mismatched_revision(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             bundle = git_bundle(paths)
             verdict = verify_release_evidence_bundle(
                 bundle,
@@ -174,8 +172,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
             self.assertEqual(verdict["verification"], "stale")
 
     def test_committed_gate_definition_change_changes_tree(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             bundle = git_bundle(paths)
             # Same commit, different tree: a committed gate-definition change is
             # exactly the case the tree comparison exists for.
@@ -189,8 +186,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
         self.assertIn("tree", " ".join(verdict["reasons"]))
 
     def test_generated_file_drift_uncommitted_is_dirty(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             bundle = git_bundle(paths)
             verdict = verify_release_evidence_bundle(
                 bundle,
@@ -204,8 +200,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
         identity = probe_source_identity("/not-a-repo", runner=fake_git_runner(fail=True))
         assert_fields(self, identity, origin="unknown", identity_status="unavailable")
 
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             payload = release_evidence_bundle(
                 version="v1.0.1",
                 paths=paths,
@@ -227,8 +222,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
         self.assertEqual(verdict["verification"], "unverifiable")
 
     def test_source_archive_with_digest_binds_and_verifies(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             bundle = digest_bundle(ARCHIVE_DIGEST, kind="source_archive", paths=paths)
             self.assertEqual(bundle["source_identity"]["origin"], "source_archive")
             self.assertEqual(bundle["source_identity"]["identity_status"], "available")
@@ -243,8 +237,7 @@ class ReleaseEvidenceIdentityTests(unittest.TestCase):
             self.assertEqual(changed["verification"], "stale")
 
     def test_installed_package_without_artifact_digest_is_unverifiable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = make_paths(tmp)
+        with temporary_project_from_name(make_paths) as paths:
             bundle = digest_bundle(ARTIFACT_DIGEST, kind="installed_package", paths=paths)
             self.assertEqual(bundle["source_identity"]["origin"], "installed_package")
 

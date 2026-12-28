@@ -9,6 +9,7 @@ anywhere else.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 import time
@@ -45,6 +46,13 @@ def reply(text: str = "Dispatched three lanes.", *, platform: str = "discord", s
     return result_transforms.transform_llm_output(
         response_text=text, session_id=session, model="claude-opus-5-5", platform=platform, turn_id=turn
     )
+
+
+@contextmanager
+def _three_lane_home():
+    with homes() as home:
+        three_lanes(home)
+        yield home
 
 
 def three_lanes(home, *, now: float | None = None) -> None:
@@ -115,8 +123,7 @@ class MomentTests(unittest.TestCase):
     """The three moments of a run, each pinned as the text a chat user reads."""
 
     def test_a_run_posts_its_start_once_a_count_line_per_change_and_its_end_once(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             self.assertEqual(reply(), START3)
             self.assertIsNone(reply("Still working.", turn="turn-4"), "nothing changed: nothing is posted")
             home.usage("child-0", "claude-opus-5-5", last_seen=time.time())
@@ -138,8 +145,7 @@ class MomentTests(unittest.TestCase):
         # Hermes' rotating compaction (`compression.in_place: false`) moves the conversation to a new session id
         # mid-run, and names that segment as the parent when a child stops: the run neither starts over nor stalls.
         later = "20261020_150000_later"
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             self.assertEqual(reply(), START3)
             home.rotate(PARENT, later)
             home.usage("child-1", "glm-5.3-flash", last_seen=time.time())
@@ -155,8 +161,7 @@ class MomentTests(unittest.TestCase):
             self.assertEqual(hud()["chat"]["moment"], "count")
 
     def test_an_open_pre_upgrade_run_keeps_its_lanes_and_never_repeats_the_start(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             self.assertEqual(reply(), START3)
             path = ledger_path(home.omh, PARENT)
             old = json.loads(path.read_text(encoding="utf-8"))
@@ -176,8 +181,7 @@ class MomentTests(unittest.TestCase):
             self.assertIn("🔵 Agents · 0/3 done · 1 running", reply("One running.", turn="turn-4"))
 
     def test_a_chat_post_never_carries_the_box_drawing(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             posts = [reply()]
             home.usage("child-0", "claude-opus-5-5", last_seen=time.time())
             posts.append(reply("Running.", turn="turn-4"))
@@ -190,8 +194,7 @@ class MomentTests(unittest.TestCase):
             self.assertFalse(BOX_GLYPHS & set(post), post)
 
     def test_a_run_its_first_reply_finds_settled_gets_the_end_alone(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             for child in ("child-0", "child-1", "child-2"):
                 home.usage(child, "claude-opus-5-5", last_seen=time.time())
                 stop(home, child, now=time.time())
@@ -214,8 +217,7 @@ class MomentTests(unittest.TestCase):
                           "settled hours ago, past the graph's linger: the run's end still posts once")
 
     def test_a_new_run_after_an_end_lists_only_its_own_lanes(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             reply()
             for child in ("child-0", "child-1", "child-2"):
                 home.usage(child, "claude-opus-5-5", last_seen=time.time())
@@ -229,8 +231,7 @@ class MomentTests(unittest.TestCase):
             self.assertNotIn("Polish HUD CLI", post)
 
     def test_the_fingerprint_and_the_counts_keep_a_post_from_repeating(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             self.assertIsNotNone(reply())
             self.assertIsNone(reply("Same graph.", turn="turn-4"), "same fingerprint")
             home.session("child-1", "glm-5.3-flash", parent=PARENT, effort="high")  # a label moves, no count does
@@ -305,16 +306,14 @@ class MomentTests(unittest.TestCase):
 
 class CapTests(unittest.TestCase):
     def test_a_block_over_the_cap_falls_back_to_the_count_line_and_the_moment_passes(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             long_reply = "x" * 1_740  # sixty characters left for a short count, too few for a three-task block
             self.assertEqual(reply(long_reply), f"{long_reply}\n\n🔵 Agents · 0/3 done · 0 running")
             self.assertEqual(posted_record(home.omh, PARENT)["moment"], "start")
             self.assertIsNone(reply("Short now.", turn="turn-4"), "the start was posted as its count line")
 
     def test_with_no_room_even_for_the_count_line_nothing_is_appended_until_a_reply_fits(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             self.assertIsNone(reply("x" * 1_790))
             record = read_ledger(home.omh, PARENT)
             self.assertEqual((record["posted"], record["skipped"]["reason"]), ({}, "graph_skipped_cap"))
@@ -325,8 +324,7 @@ class CapTests(unittest.TestCase):
             self.assertIsNotNone(reply("x" * 1_790, platform="slack"), "Slack's cap is 39,000")
 
     def test_an_end_over_the_cap_falls_back_to_the_count_line(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             reply()
             for child in ("child-0", "child-1", "child-2"):
                 home.usage(child, "claude-opus-5-5", last_seen=time.time())
@@ -351,8 +349,7 @@ class CapTests(unittest.TestCase):
             self.assertIsNone(reply("😀" * 1_840, platform="telegram"), "1,840 emoji are 3,680 UTF-16 units")
 
     def test_a_reply_ending_in_an_open_fence_goes_out_alone_and_trailing_space_is_kept(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             self.assertIsNone(reply("Here is the diff:\n```python\nprint(1)\n"))
             self.assertEqual(read_ledger(home.omh, PARENT)["skipped"]["reason"], "graph_skipped_open_fence")
             kept = reply("Closed.\n```\ncode\n```\n  ", turn="turn-4")
@@ -513,8 +510,7 @@ class TextTests(unittest.TestCase):
 
 class HudTests(unittest.TestCase):
     def test_the_hud_carries_the_reading_sessions_graph(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             payload = read_omh_hud(home.omh, home.hermes, session_ref=PARENT, status={"runs": []})
             graph = payload["delegation_graph"]
             self.assertEqual((graph["status"], graph["scope"], graph["source"]), ("active", "session", "native"))
@@ -533,8 +529,7 @@ class HudTests(unittest.TestCase):
                 self.assertEqual(_hud_graph_preference("auto"), "on")
 
     def test_the_hud_says_what_the_chat_last_carried_and_why_one_was_skipped(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
 
             def chat() -> dict:
                 return read_omh_hud(home.omh, home.hermes, session_ref=PARENT, status={"runs": []})[
@@ -577,8 +572,7 @@ class HudTests(unittest.TestCase):
     def test_the_hot_path_reader_leaves_the_graph_unread(self) -> None:
         # The omh_hud and omh_probe tools that also read this way are retired (F7); the
         # `delegation_graph=False` reader the dashboard and status lanes call stays.
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             with patch("omh.plugin_bundle.omh.runtime_reader.build_delegation_graph") as build:
                 lean = read_omh_hud(home.omh, home.hermes, session_ref=PARENT, status={"runs": []},
                                     delegation_graph=False)
@@ -587,8 +581,7 @@ class HudTests(unittest.TestCase):
                              ("inactive", "not_requested"))
 
     def test_omh_hud_graph_prints_the_view(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             status, stdout, stderr = run_cli(
                 ["--omh-home", str(home.omh), "--hermes-home", str(home.hermes), "hud", "--graph"],
                 output_json=False,

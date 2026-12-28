@@ -45,7 +45,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _test_temp_root import temporary_path, temporary_root
+from _test_temp_root import temporary_path, temporary_project_from_name, temporary_root
 from _cli_harness import assert_cli_error, run_cli
 from omh.commands.main import _launch_hermes_tui, build_parser
 from omh.tui.launch import omh_tui_blocker
@@ -849,8 +849,7 @@ class LaunchExitTests(unittest.TestCase):
         return home
 
     def test_a_clean_exit_prints_the_card(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = self._home_with_session(tmp)
+        with temporary_project_from_name(self._home_with_session) as home:
             with launched(home, []) as (_recorded, stdout, status):
                 pass
 
@@ -859,8 +858,7 @@ class LaunchExitTests(unittest.TestCase):
 
     def test_an_interrupted_exit_prints_the_card_too(self) -> None:
         # 130 is the other code Hermes' own epilogue treats as a normal close.
-        with TemporaryDirectory() as tmp:
-            home = self._home_with_session(tmp)
+        with temporary_project_from_name(self._home_with_session) as home:
             with launched(home, [], returncode=130) as (_recorded, stdout, status):
                 pass
 
@@ -876,8 +874,7 @@ class LaunchExitTests(unittest.TestCase):
         self.assertEqual(stdout, "\nomh · Fix the login bug\n\n  omh -p work --resume sess-alpha\n\n")
 
     def test_a_failed_exit_prints_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = self._home_with_session(tmp)
+        with temporary_project_from_name(self._home_with_session) as home:
             with launched(home, [], returncode=2) as (_recorded, stdout, status):
                 pass
 
@@ -885,8 +882,7 @@ class LaunchExitTests(unittest.TestCase):
         self.assertEqual(stdout, "")
 
     def test_an_exit_code_is_returned_unchanged(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = self._home_with_session(tmp)
+        with temporary_project_from_name(self._home_with_session) as home:
             for code in (0, 1, 2, 42, 130):
                 with self.subTest(code=code):
                     with launched(home, [], returncode=code) as (_recorded, _stdout, status):

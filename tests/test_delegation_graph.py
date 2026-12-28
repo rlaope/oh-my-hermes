@@ -3,6 +3,7 @@ only where recorded."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 import time
@@ -39,6 +40,13 @@ def node(graph: dict, title: str) -> dict:
     return next(item for item in graph["nodes"] if item.get("title") == title)
 
 
+@contextmanager
+def _three_lane_home():
+    with homes() as home:
+        three_lanes(home)
+        yield home
+
+
 def three_lanes(home, *, routed: bool = True) -> None:
     """Three lanes routed writing / quick / deep, dispatched in one call, as ulw-work does it."""
     home.session(PARENT, "claude-opus-5-5", effort="high")
@@ -55,8 +63,7 @@ def three_lanes(home, *, routed: bool = True) -> None:
 
 class FieldEvidenceTests(unittest.TestCase):
     def test_the_category_is_the_recorded_route_while_the_observed_model_matches_it(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             graph = built(home)
             self.assertEqual(
                 [(item["title"], item["category"], item["model"], item["effort"]) for item in graph["nodes"][1:]],
@@ -179,8 +186,7 @@ class FieldEvidenceTests(unittest.TestCase):
 
 class StateTests(unittest.TestCase):
     def test_states_from_stops_model_calls_and_session_rows(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             home.usage("child-0", "claude-opus-5-5", last_seen=NOW + 90)  # running
             home.usage("child-1", "glm-5.3-flash", last_seen=NOW + 60)
             stop(home, "child-1", now=NOW + 62)  # completed after a model call
@@ -193,8 +199,7 @@ class StateTests(unittest.TestCase):
             self.assertAlmostEqual(node(graph, "Polish HUD CLI")["elapsed_seconds"], 62.0)
 
     def test_an_unread_usage_table_never_turns_a_completed_child_into_a_failure(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             home.usage("child-1", "glm-5.3-flash", last_seen=NOW + 60)
             stop(home, "child-1", now=NOW + 62)
             stop(home, "child-2", now=NOW + 70)  # completed with no model call
@@ -246,8 +251,7 @@ class StateTests(unittest.TestCase):
 
 class StructureTests(unittest.TestCase):
     def test_waves_are_dispatch_turns_and_only_dispatch_edges_are_drawn(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             start(home, "child-9", "sa-9", "Integration verify", turn="turn-5", now=NOW + 400)
             graph = built(home, now=NOW + 410)
             groups = [item["group"] for item in graph["nodes"][1:]]
@@ -338,8 +342,7 @@ class StructureTests(unittest.TestCase):
                           "with nothing moving, no wave is dropped: the whole graph lingers or goes quiet")
 
     def test_the_fingerprint_ignores_elapsed_time(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             home.usage("child-0", "claude-opus-5-5", last_seen=NOW + 90)
             first, second = built(home, now=NOW + 100), built(home, now=NOW + 130)
             self.assertNotEqual(node(first, "Refresh HUD docs")["elapsed_seconds"],
@@ -495,8 +498,7 @@ class RotatingCompactionTests(unittest.TestCase):
     """
 
     def test_a_rotated_parent_keeps_its_lanes_and_joins_the_stop_filed_under_its_new_segment(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             home.usage("child-0", "claude-opus-5-5", last_seen=NOW + 90)
             home.usage("child-1", "glm-5.3-flash", last_seen=NOW + 60)
             home.rotate(PARENT, LATER, at=NOW + 40)
@@ -573,8 +575,7 @@ class RotatingCompactionTests(unittest.TestCase):
 
     def test_a_fork_of_the_conversation_is_not_one_of_its_segments(self) -> None:
         # A reset beside the continuation is a chat of its own: neither reads the other's lanes or stops.
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             home.rotate(PARENT, LATER, at=NOW + 40)
             home.execute("INSERT INTO sessions (id, source, model, model_config, started_at, parent_session_id) "
                          "VALUES ('reset-1', 'discord', 'claude-opus-5-5', ?, ?, ?)",
@@ -593,8 +594,7 @@ class OutputTokenTests(unittest.TestCase):
     """Each native lane's `output_tokens`: what its child's state.db row has counted, or None without a count."""
 
     def test_a_lane_carries_what_its_childs_row_has_counted(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             home.usage("child-0", "claude-opus-5-5", last_seen=NOW + 90)
             home.tokens("child-0", 1234)
             home.tokens("child-1", 0)  # the column's default before the child's first call
@@ -605,8 +605,7 @@ class OutputTokenTests(unittest.TestCase):
             self.assertEqual(node(built(home), "Refresh HUD docs")["output_tokens"], 2500)
 
     def test_a_finished_lane_keeps_its_childs_final_count(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             home.usage("child-1", "glm-5.3-flash", last_seen=NOW + 60)
             home.tokens("child-1", 4900)
             stop(home, "child-1", now=NOW + 62)
@@ -632,8 +631,7 @@ class OutputTokenTests(unittest.TestCase):
             self.assertIsNone(node(graph, "Polish CLI").get("output_tokens"))
 
     def test_a_state_db_without_the_column_or_unreadable_gives_no_count_and_the_rest_stands(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             home.tokens("child-0", 1234)
             home.execute("ALTER TABLE sessions DROP COLUMN output_tokens")
             graph = built(home)
@@ -644,8 +642,7 @@ class OutputTokenTests(unittest.TestCase):
 
     def test_a_count_that_moves_does_not_move_the_fingerprint(self) -> None:
         # The chat posts are keyed on the fingerprint: a growing count must not make a new one.
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             home.usage("child-0", "claude-opus-5-5", last_seen=NOW + 90)
             home.tokens("child-0", 100)
             first = built(home)
@@ -724,8 +721,7 @@ class UsageTests(unittest.TestCase):
                      (uncached, read, write, actual, estimated, session))
 
     def test_a_lane_carries_its_childs_input_cache_and_cost(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             self.with_columns(home)
             self.count(home, "child-0", 120, 4_000, 300, actual=0.5)
             self.count(home, "child-1", 10, 0, 0, estimated=0.02)
@@ -739,8 +735,7 @@ class UsageTests(unittest.TestCase):
         self.assertNotIn("usage", graph["nodes"][0], "the root is the conversation, not a lane")
 
     def test_tokens_hermes_did_not_price_stay_tokens(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             self.with_columns(home)
             self.count(home, "child-0", 50, 900, 0)
             usage = node(built(home), "Refresh HUD docs")["usage"]
@@ -748,8 +743,7 @@ class UsageTests(unittest.TestCase):
 
     def test_a_provider_reported_zero_is_a_zero_cost_not_the_estimate(self) -> None:
         """Mutation: read `actual_cost_usd` 0 as absent (the estimate takes over), or NULL as a reported 0."""
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             self.with_columns(home)
             self.count(home, "child-0", 50, 900, 0, actual=0.0, estimated=0.04)
             self.count(home, "child-1", 50, 900, 0, estimated=0.04)
@@ -761,8 +755,7 @@ class UsageTests(unittest.TestCase):
 
     def test_a_lane_counts_its_childs_auxiliary_calls(self) -> None:
         """Mutation: read only the `sessions` row, or add the main loop's own usage rows on top of it."""
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             self.with_columns(home)
             self.with_usage_columns(home)
             home.tokens("child-0", 200)
@@ -792,16 +785,14 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(priced, {"input": 140, "cache_read": 4_000, "cache_write": 50, "output": 0, "cost_usd": 0.75})
 
     def test_a_state_db_without_the_columns_gives_no_usage_and_the_rest_stands(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             home.tokens("child-0", 1_234)
             graph = built(home)
         self.assertNotIn("usage", node(graph, "Refresh HUD docs"))
         self.assertEqual(node(graph, "Refresh HUD docs")["output_tokens"], 1_234)
 
     def test_a_count_that_moves_does_not_move_the_fingerprint(self) -> None:
-        with homes() as home:
-            three_lanes(home)
+        with _three_lane_home() as home:
             self.with_columns(home)
             self.count(home, "child-0", 1, 2, 3)
             first = built(home)

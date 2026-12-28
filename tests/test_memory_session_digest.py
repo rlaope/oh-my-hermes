@@ -32,6 +32,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import temporary_path, temporary_root
 import _load_local_omh  # noqa: F401
 from omh.paths import OmhPaths  # noqa: E402
 from omh.plugin_bundle.omh import memory_provider  # noqa: E402
@@ -220,8 +221,7 @@ def counts(record_homes, home, *, since, until, in_lens=None) -> tuple[dict[str,
 
 class DigestCountTests(unittest.TestCase):
     def test_counts_are_exact_over_records_and_both_journals(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as home:
             since, until = NOW - timedelta(hours=6), NOW
             FixtureStore(home, since=since, until=until)
             self.assertEqual(counts([home], home, since=since, until=until), (FixtureStore.EXPECTED, False))
@@ -239,13 +239,11 @@ class DigestCountTests(unittest.TestCase):
             self.assertEqual((found["remembered"], found["retired"]), (2, 1))
 
     def test_an_empty_or_missing_store_counts_zero_everywhere(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as home:
             self.assertEqual(counts([home], home, since=NOW - timedelta(days=7), until=NOW), (dict.fromkeys(DIGEST_COUNT_KEYS, 0), False))
 
     def test_a_lens_counts_only_what_it_admits_and_no_unscoped_kind(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as home:
             since, until = NOW - timedelta(hours=6), NOW
             FixtureStore(home, since=since, until=until)
             admitted = {"rec-b", "rec-e", "rec-c"}
@@ -256,8 +254,7 @@ class DigestCountTests(unittest.TestCase):
             self.assertFalse(at_cap)
 
     def test_a_journal_at_its_cap_says_its_frees_may_be_short(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as home:
             inside = stamp(NOW - timedelta(minutes=5))
             journal = home / "memory" / "write_journal.jsonl"
             write_lines(journal, *[{"action": "add", "observed_at": inside}] * (JOURNAL_LIMIT - 1))
@@ -423,8 +420,7 @@ class ReportParityTests(unittest.TestCase):
         self.assertIsNone(hermes_epoch(HUGE), "a 400-digit integer is not a stamp; it must not raise")
 
     def test_records_frees_and_the_cap_agree_with_quality_evidence_memory_in_both_stores(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             user, project = root / ".omh", root / "repo" / ".omh"
             since, until = NOW - timedelta(hours=6), NOW
             FixtureStore(user, since=since, until=until)

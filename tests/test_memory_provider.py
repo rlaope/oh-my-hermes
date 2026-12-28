@@ -28,7 +28,7 @@ from typing import Any
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
-from _test_temp_root import temporary_path, temporary_root
+from _test_temp_root import temporary_path, temporary_project, temporary_root
 from _cli_harness import assert_cli_ok, cli_homes, run_cli
 from _platform_support import requires_posix
 from omh.install.config_adapter import (
@@ -630,8 +630,7 @@ class ProviderLifecycleTests(unittest.TestCase):
             self.assertFalse(provider.consolidation_due()["due"])
 
     def test_the_brief_never_claims_consolidation_happened(self) -> None:
-        with TemporaryDirectory() as tmp:
-            provider = self._provider(Path(tmp))
+        with temporary_project(self._provider) as provider:
             boundary = str(provider.consolidation_due()["claim_boundary"])
             self.assertIn("not evidence", boundary)
 
@@ -1578,8 +1577,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
     def test_every_chat_source_carries_the_notice_in_its_rendered_body(self) -> None:
         from omh.ingress import CHAT_SOURCES
 
-        with TemporaryDirectory() as tmp:
-            _, paths = self._due_paths(Path(tmp))
+        with temporary_project(self._due_paths) as (_, paths):
             for source in sorted(CHAT_SOURCES):
                 with self.subTest(source=source):
                     payload = self._payload(paths, source)
@@ -1596,8 +1594,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
     def test_the_notice_speaks_the_language_of_the_card(self) -> None:
         # The routed card's copy is localized; an English suffix on a Korean
         # body reads as a glitch. Same brief, two messages, two languages.
-        with TemporaryDirectory() as tmp:
-            _, paths = self._due_paths(Path(tmp))
+        with temporary_project(self._due_paths) as (_, paths):
             korean = str(self._payload(paths, "slack")["chat_response"]["body"])
             english = str(self._payload(paths, "slack", "I want to add a feature safely")["chat_response"]["body"])
             self.assertIn(self.NOTICE_KO, korean)
@@ -1610,8 +1607,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
         # English request. The card is English, and so is the notice: it takes
         # its language from the person's own words, not from the quote.
         reply = '[Replying to: "\uc774 \ub808\ud3ec\uc5d0 \uae30\ub2a5 \ud558\ub098 \ucd94\uac00\ud574\uc918"]\n\n'
-        with TemporaryDirectory() as tmp:
-            _, paths = self._due_paths(Path(tmp))
+        with temporary_project(self._due_paths) as (_, paths):
             body = str(self._payload(paths, "discord", reply + "I want to add a feature safely")["chat_response"]["body"])
             self.assertIn(self.NOTICE_EN, body)
             self.assertNotIn(self.NOTICE_KO, body)
@@ -1635,8 +1631,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
     def test_a_memory_review_card_does_not_ask_for_a_memory_review(self) -> None:
         """The loop this closes: the notice told a user who had just asked for a
         memory review to ask for a memory review."""
-        with TemporaryDirectory() as tmp:
-            _, paths = self._due_paths(Path(tmp))
+        with temporary_project(self._due_paths) as (_, paths):
             payload = self._payload(paths, "generic", self.MEMORY_SYNC_MESSAGE)
             body = str(payload["chat_response"]["body"])
             state = payload["chat_response"]["state"]
@@ -1648,8 +1643,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
     def test_the_status_clause_survives_suppression(self) -> None:
         """Only the imperative is wrong on this card. The status clause says
         headroom is the reason, which changes what the review has to achieve."""
-        with TemporaryDirectory() as tmp:
-            _, paths = self._due_paths(Path(tmp))
+        with temporary_project(self._due_paths) as (_, paths):
             payload = self._payload(paths, "generic", self.MEMORY_SYNC_MESSAGE)
 
             self.assertIn(self.NOTICE_KO, str(payload["chat_response"]["body"]))
@@ -1658,8 +1652,7 @@ class ChatNoticeOnEveryMessengerTests(unittest.TestCase):
 
     def test_a_card_that_does_not_review_memory_still_gets_the_imperative(self) -> None:
         """The negative case: suppression must be scoped to cards that already ask."""
-        with TemporaryDirectory() as tmp:
-            _, paths = self._due_paths(Path(tmp))
+        with temporary_project(self._due_paths) as (_, paths):
             payload = self._payload(paths, "generic", self.KO_MESSAGE)
             body = str(payload["chat_response"]["body"])
 

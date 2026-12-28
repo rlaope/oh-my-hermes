@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _test_temp_root import temporary_project
+from _test_temp_root import temporary_project, temporary_root
 from _assertions import assert_fields
 from _fixture_files import write_json_fixture
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
@@ -67,6 +67,10 @@ class RuntimeLearningRecapTest(unittest.TestCase):
         run = create_run(paths, {"skill": "execute", "harness": "hermes", "status": "prepared"})
         return str(run["run_id"])
 
+    def _paths_with_run(self, root: Path):
+        paths = self._paths(root)
+        return paths, self._run(paths)
+
     def _observe(self, paths, run_id: str, event_type: str, status: str, **extra) -> None:
         """`status` is required on purpose.
 
@@ -82,8 +86,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
 
     def test_operator_outcome_never_upgrades_observed_completion(self) -> None:
         """The issue's sharpest case: a claimed success with nothing observed."""
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             recap = build_runtime_learning_recap(
                 paths,
                 run_id,
@@ -101,16 +104,14 @@ class RuntimeLearningRecapTest(unittest.TestCase):
 
     def test_operator_outcome_vocabulary_matches_the_trace_vocabulary(self) -> None:
         """Two modules, one vocabulary. A drift would silently split the surfaces."""
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             for outcome in OPERATOR_OUTCOMES:
                 build_runtime_run_learning_record(paths, run_id, outcome=outcome)
             with self.assertRaises(WorkflowLearningError):
                 build_runtime_learning_recap(paths, run_id, operator_outcome="success")
 
     def test_wrapper_summary_and_prepared_state_are_not_evidence(self) -> None:
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             run_dir = paths.runtime_runs_dir / run_id
             write_json_fixture(
                 run_dir / "wrapper.json",
@@ -122,8 +123,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
             self.assertNotIn("everything shipped", json.dumps(recap))
 
     def test_cells_are_separate_and_name_their_supporting_observation(self) -> None:
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(paths, run_id, "worker_result", "observed", worker_ref="worker-1", evidence_refs=["commit:abc1234"])
             self._observe(paths, run_id, "ci", "failed", evidence_refs=["ci-run-9"])
             recap = build_runtime_learning_recap(paths, run_id)
@@ -136,8 +136,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
             assert_fields(self, recap, "observed_completion", state="failed", failed_cells=["ci"])
 
     def test_blocked_observation_is_unavailable_not_failed(self) -> None:
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(paths, run_id, "review", "blocked", evidence_refs=["review-1"])
             recap = build_runtime_learning_recap(paths, run_id)
             self.assertEqual(recap["evidence_cells"]["review"]["state"], "unavailable")
@@ -153,8 +152,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
         """
         for order, expected in ((("observed", "failed"), "failed"), (("failed", "observed"), "observed")):
             with self.subTest(order=order):
-                with temporary_project(self._paths) as paths:
-                    run_id = self._run(paths)
+                with temporary_project(self._paths_with_run) as (paths, run_id):
                     for status in order:
                         self._observe(
                             paths,
@@ -183,8 +181,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
         """Append order decides the tie, and append order is stable, so the
         revision stays idempotent rather than trading one bias for a coin flip.
         """
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             for status in ("observed", "failed"):
                 self._observe(
                     paths,
@@ -199,8 +196,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
             self.assertEqual(json.loads(builds.pop())["evidence_cells"]["merge"]["state"], "failed")
 
     def test_merge_observed_completes_and_earlier_stages_stay_unavailable(self) -> None:
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(paths, run_id, "merge", "observed", evidence_refs=["merge_commit:deadbee", "pr:647"])
             recap = build_runtime_learning_recap(paths, run_id)
             self.assertEqual(recap["observed_completion"]["state"], "completed")
@@ -211,8 +207,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
             self.assertEqual(recap["evidence_cells"]["ci"]["state"], "unavailable")
 
     def test_identity_fields_require_their_own_typed_reference(self) -> None:
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(paths, run_id, "worker_result", "observed", worker_ref="worker-1", evidence_refs=["worker-log-1"])
             recap = build_runtime_learning_recap(paths, run_id)
             self.assertEqual(recap["evidence_cells"]["delivery"]["state"], "observed")
@@ -220,8 +215,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
             self.assertEqual(recap["identity"]["changed_paths"]["count"], 0)
 
     def test_changed_paths_stay_repository_relative(self) -> None:
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(
                 paths,
                 run_id,
@@ -239,8 +233,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
             assert_fields(self, changed, paths=["src/workflows/runtime_learning_recap.py"], dropped_count=2)
 
     def test_persisted_recap_carries_no_raw_or_absolute_material(self) -> None:
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(
                 paths,
                 run_id,
@@ -277,8 +270,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
                 self.assertTrue(ref.startswith("ref-"), ref)
 
     def test_revision_is_idempotent_and_a_later_observation_adds_one(self) -> None:
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             first = build_runtime_learning_recap(paths, run_id, operator_outcome="useful")
             again = build_runtime_learning_recap(paths, run_id, operator_outcome="useful")
             self.assertEqual(json.dumps(first, sort_keys=True), json.dumps(again, sort_keys=True))
@@ -302,8 +294,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
             self.assertEqual([item["observed_completion"] for item in revisions], ["unknown", "partial"])
 
     def test_foreign_observations_are_not_evidence(self) -> None:
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             write_runtime_observation(
                 paths.runtime_runs_dir / run_id,
                 _observation("some-other-run", "merge", "observed", evidence_refs=["merge_commit:deadbee"]),
@@ -313,8 +304,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
             assert_fields(self, recap, "revision", observation_count=0, rejected_observation_count=1)
 
     def test_validation_refuses_every_shape_the_contract_forbids(self) -> None:
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(paths, run_id, "worker_result", "observed", worker_ref="worker-1", evidence_refs=["commit:abc1234"])
             recap = build_runtime_learning_recap(paths, run_id)
             self.assertEqual(runtime_learning_recap_errors(recap), [])
@@ -360,8 +350,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
         """The recap id binds the observation history, not the projection over it,
         so the cells have to be checkable from the fields they carry.
         """
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(paths, run_id, "merge", "failed", evidence_refs=["merge-failed"])
             recap = build_runtime_learning_recap(paths, run_id)
             self.assertEqual(recap["observed_completion"]["state"], "failed")
@@ -399,8 +388,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
         the milestone ladder excludes them. Reading only the ladder left a run
         that recorded exactly one terminal failure reading as unfinished.
         """
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(paths, run_id, "worker_result", "observed", worker_ref="worker-1", evidence_refs=["commit:abc1234"])
             self._observe(paths, run_id, "failed", "observed", evidence_refs=["runner-exit"])
             recap = build_runtime_learning_recap(paths, run_id)
@@ -424,8 +412,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
         """
         for status in ("observed", "cancelled"):
             with self.subTest(status=status):
-                with temporary_project(self._paths) as paths:
-                    run_id = self._run(paths)
+                with temporary_project(self._paths_with_run) as (paths, run_id):
                     self._observe(paths, run_id, "merge", "observed", evidence_refs=["merge_commit:deadbee"])
                     self._observe(paths, run_id, "cancelled", status, evidence_refs=["operator-stop"])
                     recap = build_runtime_learning_recap(paths, run_id)
@@ -444,8 +431,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
         """
         for order in ((("failed", "observed"), ("cancelled", "cancelled")), (("cancelled", "cancelled"), ("failed", "observed"))):
             with self.subTest(order=[event for event, _ in order]):
-                with temporary_project(self._paths) as paths:
-                    run_id = self._run(paths)
+                with temporary_project(self._paths_with_run) as (paths, run_id):
                     self._observe(paths, run_id, "worker_result", "observed", worker_ref="worker-1", evidence_refs=["commit:abc1234"])
                     for event_type, status in order:
                         self._observe(paths, run_id, event_type, status, evidence_refs=[f"{event_type}-ref"])
@@ -458,8 +444,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
                     self.assertEqual(termination["cancelled"]["source_observation_type"], "cancelled")
 
     def test_a_terminal_event_recorded_not_observed_terminates_nothing(self) -> None:
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(paths, run_id, "merge", "observed", evidence_refs=["merge_commit:deadbee"])
             self._observe(paths, run_id, "cancelled", "not_observed")
             recap = build_runtime_learning_recap(paths, run_id)
@@ -480,8 +465,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
         retracted failure outrank the live cancellation with every other case
         green.
         """
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(paths, run_id, "worker_result", "observed", worker_ref="worker-1", evidence_refs=["commit:abc1234"])
             self._observe(paths, run_id, "failed", "failed", evidence_refs=["failed-ref"])
             self._observe(paths, run_id, "failed", "not_observed")
@@ -505,8 +489,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
         drop the `not_observed` record instead of letting it win its group and
         the earlier live cancellation comes back.
         """
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(paths, run_id, "merge", "observed", evidence_refs=["merge_commit:deadbee"])
             self._observe(paths, run_id, "cancelled", "cancelled", evidence_refs=["operator-stop"])
             self._observe(paths, run_id, "cancelled", "not_observed")
@@ -518,8 +501,7 @@ class RuntimeLearningRecapTest(unittest.TestCase):
         """A block is recoverable by definition, so it is surfaced without
         moving completion, the same reasoning the runtime projection uses.
         """
-        with temporary_project(self._paths) as paths:
-            run_id = self._run(paths)
+        with temporary_project(self._paths_with_run) as (paths, run_id):
             self._observe(paths, run_id, "worker_result", "observed", worker_ref="worker-1", evidence_refs=["commit:abc1234"])
             self._observe(paths, run_id, "blocked", "observed", evidence_refs=["waiting-on-review"])
             recap = build_runtime_learning_recap(paths, run_id)
@@ -593,8 +575,7 @@ class RuntimeLearningRecapLearningSurfaceTest(unittest.TestCase):
         return paths, run_id
 
     def test_trace_keeps_the_two_authorities_apart(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, run_id = self._prepared(Path(tmp))
+        with temporary_project(self._prepared) as (paths, run_id):
             record = build_runtime_run_learning_record(paths, run_id, outcome="useful")
             trace, recap = record["trace"], record["recap"]
             self.assertEqual(trace["status"]["outcome"], "useful")
@@ -609,8 +590,7 @@ class RuntimeLearningRecapLearningSurfaceTest(unittest.TestCase):
             validate_workflow_learning_trace(trace)
 
     def test_trace_validation_refuses_a_relabelled_authority(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, run_id = self._prepared(Path(tmp))
+        with temporary_project(self._prepared) as (paths, run_id):
             trace = build_runtime_run_learning_record(paths, run_id, outcome="useful")["trace"]
             promoted = json.loads(json.dumps(trace))
             promoted["status"]["outcome_authority"] = "observed_evidence"
@@ -623,8 +603,7 @@ class RuntimeLearningRecapLearningSurfaceTest(unittest.TestCase):
                 validate_workflow_learning_trace(disagreeing)
 
     def test_list_eval_and_candidate_surfaces_carry_both_states(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, run_id = self._prepared(Path(tmp))
+        with temporary_project(self._prepared) as (paths, run_id):
             record = build_runtime_run_learning_record(paths, run_id, outcome="useful")
             trace = write_learning_trace(paths, record["trace"])
             write_runtime_learning_recap(paths, record["recap"])
@@ -650,8 +629,7 @@ class RuntimeLearningRecapLearningSurfaceTest(unittest.TestCase):
 
     def test_completion_authority_check_fits_the_trace_source(self) -> None:
         """A chat trace has no run to observe; a runtime trace without a recap does."""
-        with TemporaryDirectory() as tmp:
-            paths, run_id = self._prepared(Path(tmp))
+        with temporary_project(self._prepared) as (paths, run_id):
             trace = build_runtime_run_learning_record(paths, run_id, outcome="useful")["trace"]
 
             chat_like = json.loads(json.dumps(trace))
@@ -676,8 +654,7 @@ class RuntimeLearningRecapLearningSurfaceTest(unittest.TestCase):
         with no label saying whose it was, and the completion-authority check's
         verdict with no sign of what that check had found.
         """
-        with TemporaryDirectory() as tmp:
-            paths, run_id = self._prepared(Path(tmp))
+        with temporary_project(self._prepared) as (paths, run_id):
             record = build_runtime_run_learning_record(paths, run_id, outcome="useful")
             trace = write_learning_trace(paths, record["trace"])
             write_runtime_learning_recap(paths, record["recap"])
@@ -712,8 +689,7 @@ class RuntimeLearningRecapLearningSurfaceTest(unittest.TestCase):
         """A `prepared_not_observed` string may not be labelled operator-supplied
         merely because it occupies the operator's field.
         """
-        with TemporaryDirectory() as tmp:
-            paths, run_id = self._prepared(Path(tmp))
+        with temporary_project(self._prepared) as (paths, run_id):
             write_json_fixture(paths.runtime_runs_dir / run_id / "wrapper.json", {
                 "schema_version": "runtime_record/v1",
                 "summary": "Prepared handoff: the change is ready and should merge cleanly.",
@@ -735,8 +711,7 @@ class RuntimeLearningRecapLearningSurfaceTest(unittest.TestCase):
             self.assertEqual(absent["trace"]["status"]["feedback_summary_authority"], "absent")
 
     def test_an_unlabelled_trace_is_reported_as_unlabelled_not_assumed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, run_id = self._prepared(Path(tmp))
+        with temporary_project(self._prepared) as (paths, run_id):
             trace = build_runtime_run_learning_record(paths, run_id, outcome="useful")["trace"]
             stripped = json.loads(json.dumps(trace))
             del stripped["status"]["outcome_authority"]
@@ -751,8 +726,7 @@ class RuntimeLearningRecapLearningSurfaceTest(unittest.TestCase):
             self.assertEqual(checks["completion_authority"]["status"], "warning")
 
     def test_an_observed_state_must_name_the_recap_that_holds_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, run_id = self._prepared(Path(tmp))
+        with temporary_project(self._prepared) as (paths, run_id):
             trace = build_runtime_run_learning_record(paths, run_id, outcome="useful")["trace"]
             orphaned = json.loads(json.dumps(trace))
             del orphaned["runtime_completion"]
@@ -769,8 +743,7 @@ class RuntimeLearningRecapCliTest(unittest.TestCase):
         return ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
 
     def test_recap_build_list_show_and_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             paths = resolve_paths(omh_home=root / "omh", hermes_home=root / "hermes")
             run = create_run(paths, {"skill": "execute", "harness": "hermes", "status": "prepared"})

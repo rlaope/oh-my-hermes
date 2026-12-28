@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_project, temporary_root
 from _platform_support import requires_symlinks
 
 from omh.commands import setup as _setup_module
@@ -76,6 +76,13 @@ def _windows_path(realpath=None) -> SimpleNamespace:
 def _managed_paths(root: Path, generation: Path) -> OmhPaths:
     """The primary home as a managed command install resolves it: skills_dir redirected."""
     return OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes", managed_skills_dir=generation)
+
+
+def _managed_install(root: Path) -> tuple[Path, Path, Path, OmhPaths]:
+    generation = root / "gen" / "skills"
+    pointer = root / "current" / "skills"
+    paths = _managed_paths(root, generation)
+    return root, generation, pointer, paths
 
 
 class MigrateManagedRegistrationTests(unittest.TestCase):
@@ -508,10 +515,7 @@ class RegisteredSkillDirTests(unittest.TestCase):
 
 class RegisteredManagedEntriesTests(unittest.TestCase):
     def test_two_managed_directories_are_both_named_in_config_order(self) -> None:
-        with temporary_root() as root:
-            generation = root / "gen" / "skills"
-            pointer = root / "current" / "skills"
-            paths = _managed_paths(root, generation)
+        with temporary_project(_managed_install) as (root, generation, pointer, paths):
             old = paths.omh_home / "skills"
             old.mkdir(parents=True)
             pointer.mkdir(parents=True)
@@ -642,10 +646,7 @@ class DoctorAmbiguityCheckTests(unittest.TestCase):
             return {check.name: check for check in run_doctor(paths) if check.name.startswith("external_dir_")}
 
     def test_a_primary_home_naming_two_managed_directories_is_a_warning_row(self) -> None:
-        with temporary_root() as root:
-            generation = root / "gen" / "skills"
-            pointer = root / "current" / "skills"
-            paths = _managed_paths(root, generation)
+        with temporary_project(_managed_install) as (root, generation, pointer, paths):
             old = paths.omh_home / "skills"
             old.mkdir(parents=True)
             pointer.mkdir(parents=True)
@@ -665,10 +666,7 @@ class DoctorAmbiguityCheckTests(unittest.TestCase):
             self.assertIn("Hermes refuses a bare skill name that resolves to two different files", check.message)
 
     def test_a_primary_home_naming_one_managed_directory_passes(self) -> None:
-        with temporary_root() as root:
-            generation = root / "gen" / "skills"
-            pointer = root / "current" / "skills"
-            paths = _managed_paths(root, generation)
+        with temporary_project(_managed_install) as (root, generation, pointer, paths):
             pointer.mkdir(parents=True)
             paths.hermes_home.mkdir()
             write_config(paths.hermes_config_path, _config_naming(pointer))
@@ -679,10 +677,7 @@ class DoctorAmbiguityCheckTests(unittest.TestCase):
             self.assertIn(pointer.as_posix(), check.message)
 
     def test_each_affected_bot_profile_gets_its_own_row_and_a_clean_one_gets_none(self) -> None:
-        with temporary_root() as root:
-            generation = root / "gen" / "skills"
-            pointer = root / "current" / "skills"
-            paths = _managed_paths(root, generation)
+        with temporary_project(_managed_install) as (root, generation, pointer, paths):
             old = paths.omh_home / "skills"
             old.mkdir(parents=True)
             pointer.mkdir(parents=True)
@@ -759,10 +754,7 @@ class DoctorAmbiguityCheckTests(unittest.TestCase):
             self.assertIn(f"({pointer.as_posix()} and ../../../.omh/skills)", row.message)
 
     def test_the_rows_group_under_hermes_registration(self) -> None:
-        with temporary_root() as root:
-            generation = root / "gen" / "skills"
-            pointer = root / "current" / "skills"
-            paths = _managed_paths(root, generation)
+        with temporary_project(_managed_install) as (root, generation, pointer, paths):
             (paths.omh_home / "skills").mkdir(parents=True)
             pointer.mkdir(parents=True)
             paths.hermes_home.mkdir()
@@ -880,10 +872,7 @@ class DoctorUnregisteredCopyCheckTests(unittest.TestCase):
         return copy
 
     def test_an_unregistered_copy_is_named_with_its_frozen_time_as_safe_to_delete(self) -> None:
-        with temporary_root() as root:
-            generation = root / "gen" / "skills"
-            pointer = root / "current" / "skills"
-            paths = _managed_paths(root, generation)
+        with temporary_project(_managed_install) as (root, generation, pointer, paths):
             paths.hermes_home.mkdir()
             write_config(paths.hermes_config_path, _config_naming(pointer))
             profile = paths.hermes_home / "profiles" / "mbot"
@@ -913,10 +902,7 @@ class DoctorUnregisteredCopyCheckTests(unittest.TestCase):
         # for as long as the generations exist, and only `omh uninstall`
         # collects them. An unregistered copy in that state is reported as
         # retained, with no remove action.
-        with temporary_root() as root:
-            generation = root / "gen" / "skills"
-            pointer = root / "current" / "skills"
-            paths = _managed_paths(root, generation)
+        with temporary_project(_managed_install) as (root, generation, pointer, paths):
             paths.hermes_home.mkdir()
             write_config(paths.hermes_config_path, _config_naming(pointer))
             copy = self._frozen_copy(paths)
@@ -943,10 +929,7 @@ class DoctorUnregisteredCopyCheckTests(unittest.TestCase):
             self.assertNotIn("safe to delete", check.message)
 
     def test_a_copy_a_profile_still_registers_is_the_migration_s_job(self) -> None:
-        with temporary_root() as root:
-            generation = root / "gen" / "skills"
-            pointer = root / "current" / "skills"
-            paths = _managed_paths(root, generation)
+        with temporary_project(_managed_install) as (root, generation, pointer, paths):
             paths.hermes_home.mkdir()
             write_config(paths.hermes_config_path, _config_naming(pointer))
             profile = paths.hermes_home / "profiles" / "mbot"
@@ -984,10 +967,7 @@ class DoctorUnregisteredCopyCheckTests(unittest.TestCase):
     def test_a_copy_a_profile_registers_relative_to_its_own_home_is_still_registered(self) -> None:
         # Read from the primary's home, `../../../.omh/skills` names nothing,
         # and doctor would call a copy the profile still loads safe to delete.
-        with temporary_root() as root:
-            generation = root / "gen" / "skills"
-            pointer = root / "current" / "skills"
-            paths = _managed_paths(root, generation)
+        with temporary_project(_managed_install) as (root, generation, pointer, paths):
             paths.hermes_home.mkdir()
             write_config(paths.hermes_config_path, _config_naming(pointer))
             profile = paths.hermes_home / "profiles" / "mbot"
@@ -1013,10 +993,7 @@ class DoctorUnregisteredCopyCheckTests(unittest.TestCase):
             self.assertEqual(check.message, f"managed skills are served from {copy}")
 
     def test_no_copy_on_disk_is_nothing_to_report(self) -> None:
-        with temporary_root() as root:
-            generation = root / "gen" / "skills"
-            pointer = root / "current" / "skills"
-            paths = _managed_paths(root, generation)
+        with temporary_project(_managed_install) as (root, generation, pointer, paths):
             paths.hermes_home.mkdir()
             write_config(paths.hermes_config_path, _config_naming(pointer))
 

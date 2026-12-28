@@ -503,8 +503,7 @@ class DispatchFailureRecoveryEngineTests(_RecoveryDispatchCase):
             summary = self._dispatch(paths, repo, sha, contract, missing)
             self.assertEqual(summary["units"][0]["failure_kind"], FAILURE_KIND_BINARY_MISSING)
 
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
 
             def slow(argv, **kwargs):
                 if argv[0] == "git":
@@ -1217,8 +1216,7 @@ class FailureRecoveryCliTests(unittest.TestCase):
         return base, repo, goal_file, json.loads(stdout)["fanout_id"]
 
     def test_an_unknown_on_failure_value_is_refused_before_anything_runs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            base, repo, goal_file, fanout_id = self._prepared(tmp)
+        with temporary_project_from_name(self._prepared) as (base, repo, goal_file, fanout_id):
             status, _stdout, stderr = run_cli(
                 base + fanout_dispatch_args(fanout_id, str(goal_file), str(repo), "--on-failure", "switch-owner"),
             )
@@ -1226,8 +1224,7 @@ class FailureRecoveryCliTests(unittest.TestCase):
             self.assertIn("switch-owner", stderr)
 
     def test_an_unknown_retarget_owner_is_refused_by_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            base, repo, goal_file, fanout_id = self._prepared(tmp)
+        with temporary_project_from_name(self._prepared) as (base, repo, goal_file, fanout_id):
             status, _stdout, stderr = run_cli(
                 base + fanout_dispatch_args(
                     fanout_id, str(goal_file), str(repo),
@@ -1238,8 +1235,7 @@ class FailureRecoveryCliTests(unittest.TestCase):
             self.assertIn("not-an-owner", stderr)
 
     def test_a_non_tty_dispatch_never_prompts_and_reports_the_options(self) -> None:
-        with TemporaryDirectory() as tmp:
-            base, repo, goal_file, fanout_id = self._prepared(tmp)
+        with temporary_project_from_name(self._prepared) as (base, repo, goal_file, fanout_id):
             status, stdout, _stderr = run_cli(
                 base + fanout_dispatch_args(fanout_id, str(goal_file), str(repo), "--dry-run"),
             )

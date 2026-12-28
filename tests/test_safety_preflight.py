@@ -17,7 +17,7 @@ from unittest import mock
 
 from _fixture_files import write_json_fixture
 from _assertions import assert_each_field, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_project, temporary_root
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 import _load_local_omh  # noqa: F401
 
@@ -1086,8 +1086,7 @@ class OrgRuleSourceOptInTests(unittest.TestCase):
             self.assertIsInstance(value, (str, bool, int))
 
     def test_an_absent_key_reads_as_off_and_round_trips(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self.paths(Path(tmp))
+        with temporary_project(self.paths) as paths:
             self.assertFalse(org_rule_source_enabled(read_org_rule_source_policy(paths)))
             write_capability_policy(paths, ["retain_knowledge"])
             self.assertFalse(org_rule_source_enabled(read_org_rule_source_policy(paths)))
@@ -1098,8 +1097,7 @@ class OrgRuleSourceOptInTests(unittest.TestCase):
             self.assertEqual(org_rule_source_path(reread), "/org/rules.json")
 
     def test_writing_the_opt_in_preserves_every_other_profile_field(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self.paths(Path(tmp))
+        with temporary_project(self.paths) as paths:
             write_capability_policy(paths, ["retain_knowledge"])
             before = read_capability_policy(paths)
             write_org_rule_source_policy(paths, enabled=True, source_path="/org/rules.json")
@@ -1107,8 +1105,7 @@ class OrgRuleSourceOptInTests(unittest.TestCase):
             self.assertNotEqual(before, build_capability_policy())
 
     def test_a_hand_edited_value_cannot_smuggle_extra_fields(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self.paths(Path(tmp))
+        with temporary_project(self.paths) as paths:
             write_json_fixture(paths.setup_profile_path, {
                 "org_rule_source_policy": {
                     "enabled": "yes",
@@ -1129,14 +1126,12 @@ class OrgRuleSourceOptInTests(unittest.TestCase):
             assert_fields(self, policy, source_path="/org/rules.json", attestation_key_path="")
 
     def test_a_non_object_value_reads_as_off(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self.paths(Path(tmp))
+        with temporary_project(self.paths) as paths:
             write_json_fixture(paths.setup_profile_path, {"org_rule_source_policy": "enabled"})
             self.assertFalse(org_rule_source_enabled(read_org_rule_source_policy(paths)))
 
     def test_the_capability_policy_report_shows_the_opt_in_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = self.paths(Path(tmp))
+        with temporary_project(self.paths) as paths:
             report = _policy_report(paths)
             self.assertFalse(report["org_rule_source_enabled"])
             self.assertEqual(report["org_rule_source_path"], "")

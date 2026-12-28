@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import unittest
 from pathlib import Path
@@ -74,13 +75,19 @@ def test_run():
     )
 
 
+@contextmanager
+def _sample_checkout():
+    with temporary_root() as root:
+        _sample_repo(root)
+        yield root
+
+
 class UmlModelTests(unittest.TestCase):
     def _graph(self, root: Path):
         return build_codegraph(root, generated_at="2026-01-01T00:00:00Z")
 
     def test_package_model_folds_files_and_ranks_interface_by_fan_in(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(self._graph(root))
 
         assert_fields(self, model, schema_version="codebase_uml/v1", source_schema_version="omh_codegraph/v1")
@@ -101,15 +108,13 @@ class UmlModelTests(unittest.TestCase):
         self.assertIn("Static local analysis is not execution/review/CI/merge evidence", model["claim_boundary"])
 
     def test_include_tests_keeps_test_units(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(self._graph(root), include_tests=True)
         self.assertIn("tests", [node["id"] for node in model["nodes"]])
         self.assertEqual(model["omissions"]["test_files_skipped"], 0)
 
     def test_module_level_names_files_and_collapses_init(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(self._graph(root), level="module")
         node_ids = [node["id"] for node in model["nodes"]]
         self.assertIn("app/core/engine", node_ids)
@@ -118,8 +123,7 @@ class UmlModelTests(unittest.TestCase):
         self.assertEqual(model["layout"]["strong_edge_weight"], 2)
 
     def test_focus_keeps_prefix_and_direct_neighbours(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(self._graph(root), focus="app/web")
         node_ids = [node["id"] for node in model["nodes"]]
         self.assertEqual(node_ids, ["app/core", "app/web"])
@@ -127,8 +131,7 @@ class UmlModelTests(unittest.TestCase):
         self.assertEqual(model["view"]["focus"], "app/web")
 
     def test_node_cap_folds_lowest_degree_units_and_drops_their_edges(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(self._graph(root), max_nodes=3)
         node_ids = [node["id"] for node in model["nodes"]]
         self.assertIn(OTHER_UNIT_ID, node_ids)
@@ -144,8 +147,7 @@ class UmlModelTests(unittest.TestCase):
         self.assertGreaterEqual(model["omissions"]["edges_into_folded_units"], 1)
 
     def test_focus_units_survive_the_fold_before_neighbours(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(self._graph(root), level="module", focus="app/core", max_nodes=3)
         node_ids = [node["id"] for node in model["nodes"]]
         # Two in-focus modules plus the fold; the neighbours outside the focus fold first.
@@ -239,8 +241,7 @@ class UmlModelTests(unittest.TestCase):
 
 class PlantUmlRenderTests(unittest.TestCase):
     def test_source_carries_layout_hardening_theme_and_interface(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(build_codegraph(root, generated_at="2026-01-01T00:00:00Z"))
         source = render_plantuml(model)
         self.assertTrue(source.startswith("@startuml\n"))
@@ -268,8 +269,7 @@ class PlantUmlRenderTests(unittest.TestCase):
         self.assertIn("BorderColor #111111", source)
 
     def test_folded_node_renders_last_with_count(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(build_codegraph(root), max_nodes=2)
         source = render_plantuml(model)
         self.assertIn('class "+3 more units" as u_other <<folded>>', source)
@@ -335,8 +335,7 @@ class RenderPlanTests(unittest.TestCase):
 
 class UmlCommandTests(unittest.TestCase):
     def test_stdout_is_plantuml_source_by_default(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             status, stdout, stderr = run_cli(["codegraph", "uml", "--repo", str(root)], output_json=False)
         self.assertEqual(status, 0, stderr)
         self.assertEqual(stderr, "")
@@ -344,8 +343,7 @@ class UmlCommandTests(unittest.TestCase):
         self.assertIn("@enduml", stdout)
 
     def test_output_writes_source_and_prints_summary_with_render_plan(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             target = root / "out" / "arch.puml"
             status, stdout, stderr = run_cli(
                 ["codegraph", "uml", "--repo", str(root), "--output", str(target), "--focus", "app/cli"],
@@ -357,8 +355,7 @@ class UmlCommandTests(unittest.TestCase):
         assert_contains(self, stdout, "OMH codebase UML", "focus app/cli", "Render:", "not render evidence")
 
     def test_json_payload_carries_model_source_and_plan(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             status, stdout, stderr = run_cli(
                 ["codegraph", "uml", "--repo", str(root), "--level", "module", "--max-nodes", "3", "--json"],
                 output_json=False,
@@ -379,8 +376,7 @@ class UmlCommandTests(unittest.TestCase):
         self.assertIn("does not exist", stderr)
 
     def test_text_summary_lists_omissions(self) -> None:
-        with temporary_root() as root:
-            _sample_repo(root)
+        with _sample_checkout() as root:
             model = build_uml_model(build_codegraph(root), max_nodes=2)
         plan = render_plan(source_path="x.puml", environ={}, which=lambda name: None)
         text = render_uml_text({"model": model, "render_plan": plan, "source_path": "x.puml"})

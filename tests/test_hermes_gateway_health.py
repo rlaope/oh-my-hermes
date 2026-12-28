@@ -21,7 +21,7 @@ The record and log shapes are the owner machine's on 2026-11-02 (Hermes
 
 from __future__ import annotations
 
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_project, temporary_root
 from datetime import UTC, datetime
 import json
 import os
@@ -424,8 +424,7 @@ class DrainingTests(unittest.TestCase):
                           installed_at=INSTALLED_AT, errors=[(NOW - 5, REPLACED)])
 
     def test_a_restart_wait_names_the_turns_the_time_left_and_the_knob_and_nothing_else(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = self.draining(Path(tmp))
+        with temporary_project(self.draining) as home:
             drain_log(home, (NOW - 40, wait_line(719)), (NOW - 10, wait_line(689)), (NOW - 5, "unrelated line"))
             notice = only(home)
         self.assertEqual(notice.kind, NOTICE_DRAINING)
@@ -441,8 +440,7 @@ class DrainingTests(unittest.TestCase):
 
     def test_the_newest_wait_line_wins_over_an_earlier_drains(self) -> None:
         # Two drains: the earlier one's line counts down on another deadline, so the oldest line gives other numbers.
-        with TemporaryDirectory() as tmp:
-            home = self.draining(Path(tmp))
+        with temporary_project(self.draining) as home:
             drain_log(home, (NOW - 50, wait_line(1500, units=3)), (NOW - 10, wait_line(200, units=2)))
             drain = gateway_drain(home, now=NOW)
             self.assertEqual((drain.seconds_left, drain.turns), (190, 2))  # type: ignore[union-attr]
@@ -479,8 +477,7 @@ class DrainingTests(unittest.TestCase):
             self.assertIsNone(gateway_drain(garbled, now=NOW).seconds_left)  # type: ignore[union-attr]
 
     def test_a_wait_line_before_the_tail_window_is_not_read(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = self.draining(Path(tmp))
+        with temporary_project(self.draining) as home:
             drain_log(home, (NOW - 10, wait_line(689)))
             with (home / "logs" / "gateway.log").open("a", encoding="utf-8") as handle:
                 handle.write(f"{stamp(NOW - 5)} INFO gateway.run: {'x' * DRAIN_LOG_TAIL_BYTES}\n")
@@ -521,8 +518,7 @@ class DrainingTests(unittest.TestCase):
         self.assertEqual(notice.next_action, "wait for it to stop; OMH does not stop or restart it")
 
     def test_a_restart_requested_wins_over_a_drain_request(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = self.draining(Path(tmp))
+        with temporary_project(self.draining) as home:
             (home / ".drain_request.json").write_text("{}", encoding="utf-8")
             self.assertEqual(gateway_drain(home, now=NOW).reason, DRAIN_RESTART)  # type: ignore[union-attr]
 

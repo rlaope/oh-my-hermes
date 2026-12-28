@@ -22,6 +22,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_project_from_name
 from _fanout_fixtures import _make_repo, _ready
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase
 from omh.coding.fanout import build_fanout_contract
@@ -247,8 +248,7 @@ class InterruptedDispatchTests(InterruptFlagIsolatedTestCase):
         return paths, repo, sha, contract
 
     def test_keyboard_interrupt_marks_unstarted_units_and_returns_the_summary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._fixture(tmp)
+        with temporary_project_from_name(self._fixture) as (paths, repo, sha, contract):
 
             def runner(argv, **kwargs):
                 if argv[0] == "git":
@@ -283,8 +283,7 @@ class InterruptedDispatchTests(InterruptFlagIsolatedTestCase):
             self.assertEqual(rollup["blocked_by_cancelled_dependency"], [])
 
     def test_system_exit_re_raises_after_the_summary_is_written(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract = self._fixture(tmp)
+        with temporary_project_from_name(self._fixture) as (paths, repo, sha, contract):
 
             def runner(argv, **kwargs):
                 if argv[0] == "git":
@@ -425,8 +424,7 @@ def _group_exists(pid: int) -> bool:
 class FanoutReapTests(unittest.TestCase):
     @posix_only
     def test_reaps_only_marker_named_group_leaders(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
             fanout_id = contract["fanout_id"]
             # A genuinely reparented orphan — the intermediary exits after
@@ -473,8 +471,7 @@ class FanoutReapTests(unittest.TestCase):
 
     @posix_only
     def test_refuses_pids_the_markers_do_not_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
             bystander = subprocess.Popen(["sleep", "60"], start_new_session=True)
             try:
@@ -489,8 +486,7 @@ class FanoutReapTests(unittest.TestCase):
 
     @posix_only
     def test_a_recycled_pid_with_a_dead_group_is_already_gone_and_never_signalled(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
             # Our own pid is alive but the GROUP named by it does not exist —
             # the recycled-pid shape after the original unit group fully
@@ -516,8 +512,7 @@ class FanoutReapTests(unittest.TestCase):
         # survives in the group. Leader-only liveness called this
         # `already_gone` and destroyed the marker while the orphan ran on;
         # group-level liveness reaps it.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(tmp)
+        with temporary_project_from_name(_paths) as paths:
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
             fanout_id = contract["fanout_id"]
             probe = subprocess.run(

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_project, temporary_root
 from argparse import Namespace
 import json
 import os
@@ -83,8 +83,7 @@ class HomebrewLayout:
 
 class StableBasePythonTests(unittest.TestCase):
     def test_the_bootstrap_venv_stages_from_the_interpreter_the_installer_ran(self) -> None:
-        with TemporaryDirectory() as temporary:
-            brew = HomebrewLayout(Path(temporary))
+        with temporary_project(HomebrewLayout) as brew:
             runner = FakeRunner()
             chosen = stable_base_python(str(brew.bootstrap_python), runner=runner, platform=POSIX, version=(3, 15), abiflags="")
             self.assertEqual(chosen, str(brew.stable))
@@ -116,8 +115,7 @@ class StableBasePythonTests(unittest.TestCase):
             self.assertEqual(stable_base_python(str(seed), runner=everything_moved, platform=POSIX, version=(3, 15), abiflags=""), str(seed))
 
     def test_a_probe_that_cannot_run_skips_that_candidate(self) -> None:
-        with TemporaryDirectory() as temporary:
-            brew = HomebrewLayout(Path(temporary))
+        with temporary_project(HomebrewLayout) as brew:
             for failure in (PermissionError("not executable"), subprocess.TimeoutExpired("probe", 30.0)):
                 with self.subTest(type(failure).__name__):
                     runner = FakeRunner(raises={str(brew.stable): failure})
@@ -136,8 +134,7 @@ class StableBasePythonTests(unittest.TestCase):
             self.assertEqual(runner.probes(), [], "no evidence, no extra process")
 
     def test_a_base_interpreter_or_a_removed_one_is_left_alone(self) -> None:
-        with TemporaryDirectory() as temporary:
-            brew = HomebrewLayout(Path(temporary))
+        with temporary_project(HomebrewLayout) as brew:
             self.assertEqual(base_python_candidates(str(brew.stable), version=(3, 15), is_windows=False), [])
             brew.stable.unlink()
             self.assertNotIn(str(brew.stable), base_python_candidates(str(brew.bootstrap_python), version=(3, 15), is_windows=False))
@@ -158,8 +155,7 @@ class StableBasePythonTests(unittest.TestCase):
         self.assertIsNone(creator_interpreter({}, Path("venv")))
 
     def test_the_update_hands_the_stable_interpreter_to_venv(self) -> None:
-        with TemporaryDirectory() as temporary:
-            brew = HomebrewLayout(Path(temporary))
+        with temporary_project(HomebrewLayout) as brew:
             root = brew.bootstrap.parent
             (root / "omh" / "skills").mkdir(parents=True)
             runner = FakeRunner(default=f"{sys.version_info.major}.{sys.version_info.minor}{getattr(sys, 'abiflags', '')}")
@@ -198,8 +194,7 @@ class StableBasePythonTests(unittest.TestCase):
             self.assertEqual(chosen, str(brew.stable))
 
     def test_the_update_anchors_on_the_bootstrap_venv(self) -> None:
-        with TemporaryDirectory() as temporary:
-            brew = HomebrewLayout(Path(temporary))
+        with temporary_project(HomebrewLayout) as brew:
             root = brew.bootstrap.parent
             generation_python = _venv(root / "generations" / "g2" / "venv", home=brew.keg_bin, creator=root / "generations" / "g1" / "venv" / "bin" / "python")
             (root / "omh" / "skills").mkdir(parents=True)
@@ -257,8 +252,7 @@ class StableBasePythonTests(unittest.TestCase):
             self.assertEqual(stable_base_python(str(seed), runner=FakeRunner({str(default): "3.14"}), platform=POSIX, version=(3, 14), abiflags=""), str(default))
 
     def test_startup_output_before_the_marker_line_is_ignored(self) -> None:
-        with TemporaryDirectory() as temporary:
-            brew = HomebrewLayout(Path(temporary))
+        with temporary_project(HomebrewLayout) as brew:
             runner = FakeRunner(noise="sitecustomize says hello\n3.99\n")
             self.assertEqual(stable_base_python(str(brew.bootstrap_python), runner=runner, platform=POSIX, version=(3, 15), abiflags=""), str(brew.stable))
 

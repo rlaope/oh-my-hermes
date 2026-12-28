@@ -19,7 +19,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _test_temp_root import temporary_project_from_name
+from _test_temp_root import temporary_path, temporary_project_from_name, temporary_root
 import _load_local_omh  # noqa: F401
 
 from omh.coding.verification_plan import (  # noqa: E402
@@ -207,8 +207,7 @@ class ReceiptKeyTests(unittest.TestCase):
 
     def test_identical_inputs_share_a_key_and_every_component_change_invalidates_it(self) -> None:
         # Given a node and its key components
-        with TemporaryDirectory() as tmp:
-            worktree = Path(tmp)
+        with temporary_root() as worktree:
             node = _compile(_unit([_A])).nodes[0]
             toolchain = toolchain_digest(node, worktree=worktree)
             base = receipt_key(node, repo_identity="repo", revision="rev1", toolchain=toolchain)
@@ -240,8 +239,7 @@ class ReceiptKeyTests(unittest.TestCase):
 
     def test_execution_policy_metadata_invalidates_a_receipt_key(self) -> None:
         # Given one check and the receipt key it currently resolves to
-        with TemporaryDirectory() as tmp:
-            worktree = Path(tmp)
+        with temporary_root() as worktree:
             node = _compile(_unit([_A])).nodes[0]
             toolchain = toolchain_digest(node, worktree=worktree)
             base = receipt_key(node, repo_identity="repo", revision="rev1", toolchain=toolchain)
@@ -263,8 +261,7 @@ class ReceiptKeyTests(unittest.TestCase):
 
     def test_the_toolchain_digest_covers_env_overrides_and_lockfiles(self) -> None:
         # Given two nodes differing only in a leading env override
-        with TemporaryDirectory() as tmp:
-            worktree = Path(tmp)
+        with temporary_root() as worktree:
             plain = _compile(_unit([_A])).nodes[0]
             with_env = _compile(_unit([f"OMH_VERIFY={_SECRET_ENV} {_A}"])).nodes[0]
 
@@ -388,8 +385,7 @@ class ReceiptPathSafetyTests(unittest.TestCase):
 
     def test_receipt_store_refuses_symlinked_directory_and_destination(self) -> None:
         # Given a receipt directory or filename redirected through a symlink
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             key = "b" * 64
             destination = receipts_dir(paths) / f"{key}.json"
@@ -430,8 +426,7 @@ class ReceiptPathSafetyTests(unittest.TestCase):
 class WorktreeRevisionTests(unittest.TestCase):
     def test_an_untracked_worktree_has_no_reusable_revision(self) -> None:
         # Given a real checkout with untracked content
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "repo"
+        with temporary_path("repo") as repo:
             repo.mkdir()
             subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
             (repo / "tracked.txt").write_text("tracked\n", encoding="utf-8")

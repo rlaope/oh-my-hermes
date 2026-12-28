@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _test_temp_root import temporary_project_from_name
 from _assertions import assert_contains, assert_contains_at, assert_fields
 import json
 import unittest
@@ -96,8 +97,7 @@ class OperationsArtifactTests(unittest.TestCase):
                 self.assertFalse(blueprint["schedule_intent"]["requires_confirmation"])
 
     def test_scheduled_ops_blueprint_store_round_trips_and_validates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             blueprint = build_scheduled_ops_blueprint(
                 "매일 아침 경쟁사 뉴스를 조사해서 변화 있으면 슬랙으로 보내줘",
                 created_at="2026-06-16T00:00:00Z",
@@ -209,8 +209,7 @@ class OperationsArtifactTests(unittest.TestCase):
         self.assertEqual(validate_research_department_plan(plan), [])
 
     def test_research_department_plan_store_round_trips_and_validates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             plan = build_research_department_plan(
                 "매일 경쟁사와 논문 소식을 수집하고 충돌이 있으면 표시해서 브리핑해줘",
                 created_at="2026-06-17T00:00:00Z",
@@ -310,8 +309,7 @@ class OperationsArtifactTests(unittest.TestCase):
         self.assertEqual(payload, generated)
 
     def test_prepared_operating_rhythm_artifact_round_trips(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
 
             record = build_operation_artifact(
                 surface="operating-rhythm",
@@ -331,8 +329,7 @@ class OperationsArtifactTests(unittest.TestCase):
             self.assertEqual(json.loads(paths.operations_index_path.read_text(encoding="utf-8"))["authority"], "cache_only")
 
     def test_same_second_generated_artifact_ids_do_not_overwrite(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             created_at = "2026-06-11T00:00:00Z"
             first = build_operation_artifact(
                 surface="operating-rhythm",
@@ -356,8 +353,7 @@ class OperationsArtifactTests(unittest.TestCase):
             self.assertEqual({record["title"] for record in records}, {"Leadership sync A", "Leadership sync B"})
 
     def test_duplicate_operation_artifact_ids_are_rejected(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             first = build_operation_artifact(
                 surface="operating-rhythm",
                 kind="meeting",
@@ -547,8 +543,7 @@ class OperationsArtifactTests(unittest.TestCase):
         )
         legacy["artifact_id"] = "new-legacy-write"
         self.assertEqual(validate_operation_artifact(legacy), [])
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
 
             with self.assertRaisesRegex(ValueError, "new persisted artifacts require omh_operation_artifact/v1"):
                 write_operation_artifact(paths, legacy)
@@ -556,8 +551,7 @@ class OperationsArtifactTests(unittest.TestCase):
             self.assertEqual(list_operation_artifacts(paths), [])
 
     def test_index_is_cache_not_authority(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             record = build_operation_artifact(surface="report-package", kind="weekly-report", title="Weekly report")
             write_operation_artifact(paths, record)
             paths.operations_index_path.unlink()
@@ -569,8 +563,7 @@ class OperationsArtifactTests(unittest.TestCase):
             self.assertEqual(validation["index_authority"], "cache_only")
 
     def test_validate_store_reports_malformed_artifacts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             bad_dir = paths.operations_dir / "operating-rhythm"
             bad_dir.mkdir(parents=True)
             (bad_dir / "bad.json").write_text(json.dumps({"schema_version": "wrong"}), encoding="utf-8")

@@ -25,6 +25,7 @@ path differently.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import threading
 import unittest
@@ -138,13 +139,21 @@ def _record(workspace: Path, **overrides: object) -> dict[str, object]:
     return build_workspace_binding(**kwargs)  # type: ignore[arg-type]
 
 
+@contextmanager
+def _workspace(*, bound: bool = False):
+    with TemporaryDirectory() as tmp:
+        paths = _paths(Path(tmp))
+        workspace = Path(tmp) / "work"
+        if bound:
+            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        yield paths, workspace
+
+
 class TwoActiveHandoffsCannotShareOneWorkspace(unittest.TestCase):
     """AC1, the workspace axis: the collision #820 is named after."""
 
     def test_the_first_handoff_acquires_and_the_second_is_refused(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
+        with _workspace() as (paths, workspace):
 
             first = acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
             second = acquire_workspace_binding(
@@ -163,10 +172,7 @@ class TwoActiveHandoffsCannotShareOneWorkspace(unittest.TestCase):
             self.assertEqual(len(read_workspace_bindings(paths)), 1)
 
     def test_the_refusal_is_readable_and_names_who_owns_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
 
             refusal = acquire_workspace_binding(
                 paths,
@@ -184,9 +190,7 @@ class TwoActiveHandoffsCannotShareOneWorkspace(unittest.TestCase):
 
     def test_the_same_handoff_restating_its_own_claim_is_not_a_conflict(self) -> None:
         """Idempotence. A retry must not be refused as a collision with itself."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
+        with _workspace() as (paths, workspace):
             first = acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
 
             again = acquire_workspace_binding(
@@ -201,10 +205,7 @@ class TwoActiveHandoffsCannotShareOneWorkspace(unittest.TestCase):
 
     def test_a_second_owner_quoting_the_same_handoff_is_still_refused(self) -> None:
         """Ownership is what a binding records; quoting a handoff cannot inherit it."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
 
             refusal = acquire_workspace_binding(
                 paths, workspace_path=workspace, **_claim(owner="claude-code")
@@ -214,10 +215,7 @@ class TwoActiveHandoffsCannotShareOneWorkspace(unittest.TestCase):
             self.assertEqual(refusal["reason_code"], REFUSAL_WORKSPACE_BOUND)
 
     def test_the_same_handoff_on_new_terms_must_release_first(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
 
             moved = acquire_workspace_binding(
                 paths, workspace_path=workspace, **_claim(base_revision="deadbeef")
@@ -278,10 +276,7 @@ class TwoActiveHandoffsCannotShareOneBranch(unittest.TestCase):
 
     def test_the_workspace_axis_is_reported_before_the_branch_axis(self) -> None:
         """The more specific answer first: fixing the branch alone would not help."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
 
             both = acquire_workspace_binding(
                 paths, workspace_path=workspace, **_claim(handoff_ref="handoff-beta")
@@ -492,10 +487,7 @@ class StaleBindingsBlockReuseAndSayHowToRecover(unittest.TestCase):
     """AC3. Both halves: reuse is blocked, and the way out comes back with it."""
 
     def test_a_stale_binding_refuses_reuse_by_another_handoff(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
 
             refusal = acquire_workspace_binding(
                 paths,
@@ -514,10 +506,7 @@ class StaleBindingsBlockReuseAndSayHowToRecover(unittest.TestCase):
             self.assertTrue(refusal["stale"])
 
     def test_the_stale_refusal_returns_recovery_guidance(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
 
             refusal = acquire_workspace_binding(
                 paths,
@@ -534,10 +523,7 @@ class StaleBindingsBlockReuseAndSayHowToRecover(unittest.TestCase):
 
     def test_the_stale_refusal_is_a_different_code_from_a_fresh_one(self) -> None:
         """Different recoveries: one is waited out, the other is released."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
             second = _claim(handoff_ref="handoff-beta", branch_ref="agent/other")
 
             fresh = acquire_workspace_binding(
@@ -570,10 +556,7 @@ class StaleBindingsBlockReuseAndSayHowToRecover(unittest.TestCase):
 
     def test_staleness_never_releases_the_binding_by_itself(self) -> None:
         """No background lease service: #820 puts one out of scope, and it would be wrong."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
 
             acquire_workspace_binding(
                 paths,
@@ -587,10 +570,7 @@ class StaleBindingsBlockReuseAndSayHowToRecover(unittest.TestCase):
 
     def test_the_stale_workspace_can_be_taken_after_an_explicit_release(self) -> None:
         """The recovery the guidance names actually works."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
             stale_now = _later(BINDING_STALE_AFTER_SECONDS + 1)
 
             released = release_workspace_binding(
@@ -654,10 +634,7 @@ class ReleaseFreesTheWorkspace(unittest.TestCase):
     """Release only after an observed terminal state or an explicit safe release."""
 
     def test_a_released_binding_can_be_re_acquired(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
 
             released = release_workspace_binding(
                 paths,
@@ -707,10 +684,7 @@ class ReleaseFreesTheWorkspace(unittest.TestCase):
             self.assertTrue(elsewhere["bound"])
 
     def test_a_terminal_state_release_is_accepted_only_from_the_holder(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
 
             refusal = release_workspace_binding(
                 paths,
@@ -727,9 +701,7 @@ class ReleaseFreesTheWorkspace(unittest.TestCase):
             self.assertEqual(len(active_workspace_bindings(read_workspace_bindings(paths))), 1)
 
     def test_a_binding_taken_under_explicit_release_refuses_a_terminal_release(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
+        with _workspace() as (paths, workspace):
             acquire_workspace_binding(
                 paths,
                 workspace_path=workspace,
@@ -765,10 +737,7 @@ class ReleaseFreesTheWorkspace(unittest.TestCase):
             self.assertTrue(refusal["recovery_guidance"].strip())
 
     def test_releasing_twice_is_idempotent_and_not_a_refusal(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
             release = {
                 "repository_ref": "rlaope/oh-my-hermes",
                 "workspace_path": workspace,
@@ -786,10 +755,7 @@ class ReleaseFreesTheWorkspace(unittest.TestCase):
 
     def test_a_release_never_rewrites_the_terms_it_ends(self) -> None:
         """The branch and revision come off the record, never off the caller."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
             release_workspace_binding(
                 paths,
                 repository_ref="rlaope/oh-my-hermes",
@@ -910,10 +876,7 @@ class TheGuardCanBeAskedWithoutReserving(unittest.TestCase):
             self.assertFalse(paths.runtime_workspace_bindings_path.exists())
 
     def test_inspecting_a_held_workspace_names_the_owner_and_writes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
-            acquire_workspace_binding(paths, workspace_path=workspace, **_claim())
+        with _workspace(bound=True) as (paths, workspace):
 
             verdict = inspect_workspace_binding(
                 paths,
@@ -970,9 +933,7 @@ class TheStoreIsRegisteredBesideItsSiblings(unittest.TestCase):
 
     def test_a_forked_supersede_chain_is_reported(self) -> None:
         """Two records claiming to be the current state of one directory."""
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
-            workspace = Path(tmp) / "work"
+        with _workspace() as (paths, workspace):
             first = _record(workspace)
             fork_a = _record(workspace, recorded_at=_later(1), supersedes_binding_ref=first["record_id"])
             fork_b = _record(workspace, recorded_at=_later(2), supersedes_binding_ref=first["record_id"])

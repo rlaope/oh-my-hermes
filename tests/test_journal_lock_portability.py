@@ -18,6 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _test_temp_root import temporary_path, temporary_root
 from _platform_support import HAS_FCNTL, HAS_SECURE_DIR_IO
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -94,8 +95,7 @@ class SharedAppendHelperTests(unittest.TestCase):
         # exists to prevent.
         from omh.local_store import append_jsonl_locked
 
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "journal.jsonl"
+        with temporary_path("journal.jsonl") as path:
             append_jsonl_locked(path, {"b": 2, "a": 1})
 
             self.assertEqual(path.read_bytes(), b'{"a": 1, "b": 2}\n')
@@ -103,8 +103,7 @@ class SharedAppendHelperTests(unittest.TestCase):
     def test_the_lock_sidecar_is_not_mistaken_for_journal_content(self) -> None:
         from omh.local_store import append_jsonl_locked
 
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "journal.jsonl"
+        with temporary_path("journal.jsonl") as path:
             append_jsonl_locked(path, {"n": 1})
 
             self.assertEqual(path.read_bytes().count(b"\n"), 1)
@@ -154,16 +153,14 @@ class AwarenessDeliveryLockTests(unittest.TestCase):
     def test_the_lock_yields_a_real_mechanism_on_this_host(self) -> None:
         from omh.plugin_bundle.omh.awareness_delivery import _awareness_delivery_lock
 
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "awareness_delivery.json"
+        with temporary_path("awareness_delivery.json") as path:
             with _awareness_delivery_lock(path) as mechanism:
                 self.assertIn(mechanism, {"fcntl", "msvcrt"})
 
     def test_a_host_with_neither_backend_reports_none_rather_than_pretending(self) -> None:
         from omh.plugin_bundle.omh import awareness_delivery
 
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "awareness_delivery.json"
+        with temporary_path("awareness_delivery.json") as path:
             with (
                 patch.object(awareness_delivery, "fcntl", None),
                 patch.object(awareness_delivery, "msvcrt", None),
@@ -179,8 +176,7 @@ class AwarenessDeliveryLockTests(unittest.TestCase):
             record_awareness_delivery,
         )
 
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
             record_awareness_delivery(
                 delivered=True, route_hint=True, context_chars=12, observed_at="2026-01-01T00:00:00Z",
                 omh_home=str(omh_home),
@@ -230,8 +226,7 @@ class DomainIntelligenceCapabilityTests(unittest.TestCase):
         from omh.paths import OmhPaths
         from omh.probe import probe_capabilities
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             payload = probe_capabilities(OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes"))
 
         names = [item["name"] for item in payload["capabilities"]]

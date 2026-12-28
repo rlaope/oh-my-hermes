@@ -11,12 +11,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
 from _assertions import assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_project_from_name, temporary_root
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 from _local_package import load_local_package
 from _platform_support import requires_symlinks
@@ -251,8 +250,7 @@ class FanoutDispatchSharedArtifactsIntegrationTests(unittest.TestCase):
 
     @requires_symlinks
     def test_completed_unit_result_carries_shared_artifacts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract, goal = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract, goal):
 
             summary = dispatch_fanout(
                 paths,
@@ -273,8 +271,7 @@ class FanoutDispatchSharedArtifactsIntegrationTests(unittest.TestCase):
 
     @requires_symlinks
     def test_journal_worker_dispatch_event_notes_shared_artifacts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract, goal = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract, goal):
 
             dispatch_fanout(
                 paths,
@@ -297,8 +294,7 @@ class FanoutDispatchSharedArtifactsIntegrationTests(unittest.TestCase):
             self.assertIn("shared_artifacts: node_modules", dispatch_events[-1]["summary"])
 
     def test_opted_out_dispatch_carries_no_linked_artifacts(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract, goal = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract, goal):
 
             with mock.patch.dict(os.environ, {OPT_OUT_ENV_VAR: "0"}):
                 summary = dispatch_fanout(
@@ -325,8 +321,7 @@ class FanoutDispatchSharedArtifactsIntegrationTests(unittest.TestCase):
         # worktree holds a live symlink into the parent's node_modules. If the
         # symlinked directory leaked into git's diff/status view, this would
         # misreport `recovery_available` for a unit that did nothing.
-        with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract, goal = self._setup(tmp)
+        with temporary_project_from_name(self._setup) as (paths, repo, sha, contract, goal):
 
             summary = dispatch_fanout(
                 paths,
