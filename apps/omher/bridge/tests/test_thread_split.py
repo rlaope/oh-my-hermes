@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
-from test_threads import HermesStore, ThreadEnv, ok  # noqa: E402
+from test_threads import HermesStore, ThreadEnv, ok, open_kami_client  # noqa: E402
 import test_bridge  # noqa: E402
 from test_bridge import BridgeCase  # noqa: E402
 
@@ -1158,8 +1158,7 @@ class ThreadModeOff(BridgeCase):
             "prompts": [],
         }
         async with self.connected(ThreadEnv(HermesStore(), answers={"session.resume": resume})) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             # Deliberately do NOT call thread.list first (simulates resync() where chat.open finishes before thread.list)
             ok(await s.req("chat.send", bot="kami", text="이제 메인에서 답해줘", auto_thread=False))
             submits = [x for x in c.find("prompt.submit") if x["session_id"] == test_bridge.MAIN_RUNTIME]
@@ -1525,8 +1524,7 @@ class SpacesProjectsAndMove(BridgeCase):
 
     async def test_projects_list_and_graceful_fallback_without_projects_rpc(self):
         async with self.connected(ThreadEnv(HermesStore())) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             fit_dir = env.home / "fitness-app"
             fit_dir.mkdir()
             c.answers["projects.tree"] = {
@@ -1562,8 +1560,7 @@ class SpacesProjectsAndMove(BridgeCase):
 
     async def test_split_block_with_project_starts_in_listed_folder_and_ignores_unknown(self):
         async with self.connected(ThreadEnv(HermesStore())) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             fit_dir = env.home / "fitness-app"
             other_dir = env.home / "secret-other"
             fit_dir.mkdir()
@@ -1618,8 +1615,7 @@ class SpacesProjectsAndMove(BridgeCase):
 
     async def test_split_without_projects_rpc_keeps_the_default(self):
         async with self.connected(ThreadEnv()) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             c.lacks.add("projects.tree")
             await said(s, "Test Atlas")
             c.push("message.start")
@@ -1632,8 +1628,7 @@ class SpacesProjectsAndMove(BridgeCase):
     async def test_independent_targets_and_omission_survive_reconnect(self):
         store = HermesStore()
         async with self.connected(ThreadEnv(store)) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             paths = {name: str(env.home / name) for name in ("Atlas", "Vale")}
             for path in paths.values():
                 Path(path).mkdir()
@@ -1659,8 +1654,7 @@ class SpacesProjectsAndMove(BridgeCase):
 
     async def test_thread_move_is_a_workspace_mutation_and_refuses_unknown_sessions(self):
         async with self.connected(ThreadEnv(HermesStore())) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             target_dir = env.home / "shop-site"
             target_dir.mkdir()
             made = ok(await s.req("thread.create", bot="kami", title="Fix cart"))

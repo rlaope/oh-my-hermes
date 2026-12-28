@@ -13,7 +13,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 from test_bridge import BridgeCase, Env, GatewayRPCError, MAIN_RUNTIME, MAIN_STORED  # noqa: E402
-from test_threads import ThreadEnv, ok  # noqa: E402
+from test_threads import ThreadEnv, ok, open_kami_client  # noqa: E402
 
 
 def _approval(pid: str, generation: int = 5) -> dict:
@@ -40,8 +40,7 @@ def _replay_main(c, *, latest_seq: int, messages: list[dict], running: bool = Fa
 class ReplayGapTests(BridgeCase):
     async def test_main_chat_finished_during_gap_emits_answer_ends_turn_and_resumes_live(self):
         async with self.connected(Env()) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             c.push("message.start", {"execution_generation": 4})
             await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
             s.events.clear()
@@ -81,8 +80,7 @@ class ReplayGapTests(BridgeCase):
 
     async def test_main_chat_running_during_gap_reconciles_asks_and_keeps_gap_cut_across_reload(self):
         async with self.connected(Env()) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             c.push("message.start", {"execution_generation": 5})
             c.push("approval.request", _approval("stale", generation=5))
             await s.until(lambda ev: any(e["event"] == "approval.request" and e.get("request_id") == "stale" for e in ev))
@@ -118,8 +116,7 @@ class ReplayGapTests(BridgeCase):
 
     async def test_main_chat_ended_without_answer_emits_lost_and_does_not_repeat_old_answer(self):
         async with self.connected(Env()) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             c.push("message.start", {"execution_generation": 4})
             await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
             s.events.clear()
@@ -153,8 +150,7 @@ class ReplayGapTests(BridgeCase):
             "info": {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"},
         }
         async with self.connected(Env(answers={"session.resume": empty_snap})) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             self.assertEqual(env.bridge.conns["kami"].last_answer_id, "")
             s.events.clear()
 
@@ -217,8 +213,7 @@ class ReplayGapTests(BridgeCase):
                                     and e.get("text") == "folder live again" for e in s.events))
 
         async with self.connected(ThreadEnv()) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             tid = ok(await s.req("thread.create", bot="kami"))["thread"]
             c.push("message.start", {"execution_generation": 1}, sid="rt-" + tid)
             await s.until(lambda ev: any(e["event"] == "turn.start" and e.get("session") == tid for e in ev))
@@ -268,8 +263,7 @@ class ReplayGapTests(BridgeCase):
 
     async def test_reattach_failure_expires_asks_and_ends_running_turn(self):
         async with self.connected(Env()) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             c.push("message.start", {"execution_generation": 5})
             c.push("approval.request", _approval("stale", generation=5))
             await s.until(lambda ev: any(e["event"] == "approval.request" and e.get("request_id") == "stale" for e in ev))
@@ -287,8 +281,7 @@ class ReplayGapTests(BridgeCase):
 
     async def test_streamed_null_text_complete_updates_last_answer_id_before_idle_gap(self):
         async with self.connected(Env()) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             c.push("message.start", {"execution_generation": 4, "admission_id": "a-stream"})
             c.push("message.delta", {"text": "streamed answer"})
             c.push("message.complete", {"text": None, "persisted_turn": {"final_assistant_row_id": 9}})
@@ -308,8 +301,7 @@ class ReplayGapTests(BridgeCase):
 
     async def test_duplicate_message_start_keeps_gap_cut_and_non_null_complete_resyncs(self):
         async with self.connected(Env()) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             c.push("message.start", {"execution_generation": 5, "admission_id": "a-dup"})
             await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
             s.events.clear()
@@ -337,8 +329,7 @@ class ReplayGapTests(BridgeCase):
 
     async def test_replay_gap_turn_end_clears_steered_and_preserves_prior_answer_id_when_user_is_last(self):
         async with self.connected(Env()) as (env, s):
-            ok(await s.req("chat.open", bot="kami"))
-            c = env.clients["kami"]
+            c = await open_kami_client(env, s)
             conn = env.bridge.conns["kami"]
             c.push("message.start", {"execution_generation": 4})
             await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))

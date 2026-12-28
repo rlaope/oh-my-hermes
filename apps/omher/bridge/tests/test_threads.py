@@ -207,6 +207,11 @@ def ok(r: dict) -> dict:
     return r["result"]
 
 
+async def open_kami_client(env: Env, session: test_bridge.Session) -> FakeClient:
+    ok(await session.req("chat.open", bot="kami"))
+    return env.clients["kami"]
+
+
 class Threads(BridgeCase):
     # the main chat's route fake (test_bridge.BotsAndChat), by reference: importing the class would run its tests here
     COMPAT = test_bridge.BotsAndChat.COMPAT
