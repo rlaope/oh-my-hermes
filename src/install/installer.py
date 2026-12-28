@@ -44,7 +44,7 @@ from ..paths import (
     managed_command_venv_scripts_dir,
 )
 from ..profiles.team import TEAM_PROFILE_SCHEMA_VERSION
-from ..skills.catalog import omh_skill_display_name, omh_skill_install_path
+from ..skills.catalog import hermes_skill_category as _hermes_skill_category, omh_skill_display_name, omh_skill_install_path
 from ..skill_pack import (
     CORE_PROFILE_SKILLS,
     SKILL_PACKS,
@@ -119,39 +119,6 @@ def skill_install_relative_dir(canonical: str) -> Path:
     Hermes' own skills dir, which OMH does not own or register.
     """
     return Path(omh_skill_install_path(canonical))
-
-
-def _write_skill(
-    skills_dir: Path,
-    template: SkillTemplate,
-    force: bool = False,
-    managed: bool = False,
-    *,
-    incoming_sha256: str | None = None,
-    digest_cache: dict[Path, str] | None = None,
-) -> None:
-    target_dir = skills_dir / skill_install_relative_dir(template.name)
-    target_file = target_dir / "SKILL.md"
-    if (
-        incoming_sha256 is not None
-        and digest_cache is not None
-        and digest_cache.get(target_file) == incoming_sha256
-        and not target_file.is_symlink()
-    ):
-        return
-    _write_skill_text(target_file, template.content, "skill", force, managed)
-    if incoming_sha256 is not None and digest_cache is not None:
-        digest_cache[target_file] = incoming_sha256
-
-
-def _write_skill_reference(
-    skills_dir: Path,
-    template: SkillReferenceTemplate,
-    force: bool = False,
-    managed: bool = False,
-) -> None:
-    target_file = skills_dir / skill_install_relative_dir(template.skill_name) / template.relative_path
-    _write_skill_text(target_file, template.content, "skill reference", force, managed)
 
 
 def _write_skill_text(target_file: Path, content: str, kind: str, force: bool, managed: bool) -> None:
@@ -358,7 +325,7 @@ def render_record_dir(name: str, rel: str) -> Path | None:
 
 def render_categories(catalog_names: Iterable[str]) -> set[str]:
     """The category directories an install of this catalog renders skills under."""
-    return {skill_install_relative_dir(name).parts[0] for name in catalog_names}
+    return {_hermes_skill_category(name) for name in catalog_names}
 
 
 def omh_layout_dir(rel: str, categories: set[str]) -> Path | None:
@@ -648,7 +615,7 @@ def install_skill_pack(
     except ValueError as exc:
         raise OmhError(str(exc)) from exc
     paths = legacy_support_paths(paths)
-    all_templates = convert_from_dir(source_dir) if source_dir else builtin_skill_templates()
+    all_templates: list[SkillTemplate] = convert_from_dir(source_dir) if source_dir else builtin_skill_templates()
     reference_templates = convert_references_from_dir(source_dir) if source_dir else builtin_skill_reference_templates()
     # Taken before any filtering: which files OMH renders for a skill does not
     # depend on whether this install renders that skill.
@@ -749,7 +716,7 @@ def install_skill_pack(
     # kept skill's directory that `local_modifications` reports are its support
     # files; a kept skill is not rendered again, so they are not replaced.
     kept_directories = {PurePosixPath(rel).parent.as_posix() + "/" for rel in kept}
-    # A SKILL.md already holding the bytes `_write_skill` is about to write
+    # A SKILL.md already holding the bytes the installer is about to write
     # (`atomic_write_text` of the template, UTF-8, newline-stable) is not a
     # local change even when an older release recorded another hash (#2300).
     incoming = {
@@ -826,19 +793,17 @@ def install_skill_pack(
     managed = manifest is not None
     written_hashes: dict[str, str] = {}
     for template in templates:
-        rel_path = f"{skill_install_relative_dir(template.name).as_posix()}/SKILL.md"
+        directory = skill_install_relative_dir(template.name)
+        rel_path = f"{directory.as_posix()}/SKILL.md"
         expected_sha = incoming[rel_path]
-        _write_skill(
-            paths.skills_dir,
-            template,
-            force=force,
-            managed=managed,
-            incoming_sha256=expected_sha,
-            digest_cache=digest_cache,
-        )
+        target_file = paths.skills_dir / directory / "SKILL.md"
+        if digest_cache.get(target_file) != expected_sha or target_file.is_symlink():
+            _write_skill_text(target_file, template.content, "skill", force, managed)
+            digest_cache[target_file] = expected_sha
         written_hashes[rel_path] = expected_sha
     for template in reference_templates:
-        _write_skill_reference(paths.skills_dir, template, force=force, managed=managed)
+        target_file = paths.skills_dir / skill_install_relative_dir(template.skill_name) / template.relative_path
+        _write_skill_text(target_file, template.content, "skill reference", force, managed)
     support_hashes = write_support(
         paths.skills_dir, support_current, manifest, rendered_names=rendered_names, digest_cache=digest_cache
     )
@@ -1254,7 +1219,7 @@ def _prune_flat_layout_skill_directories(
     for name in sorted(catalog_names):
         canonical_by_directory[name] = name
         canonical_by_directory.setdefault(skill_directory_name(name), name)
-    categories = {skill_install_relative_dir(name).parts[0] for name in catalog_names}
+    categories = render_categories(catalog_names)
     removed: list[dict] = []
     retained: list[str] = []
     skipped: list[dict] = []
@@ -1377,19 +1342,7 @@ def _installed_skill_names(skills_dir: Path) -> set[str]:
     an installed skill, and dropping it from the refresh set is what once left a
     host serving a stale pre-relabel SKILL.md forever.
     """
-    if not skills_dir.is_dir():
-        return set()
-    names: set[str] = set()
-    for entry in skills_dir.iterdir():
-        if not entry.is_dir() or entry.is_symlink():
-            continue
-        if (entry / "SKILL.md").is_file():
-            names.add(entry.name)
-        for child in entry.iterdir():
-            if child.is_dir() and not child.is_symlink() and (child / "SKILL.md").is_file():
-                names.add(child.name)
-    return names
-
+    return {directory.name for directory in _skill_directories(skills_dir, ordered=False)}
 
 
 def _prune_orphaned_skills(
@@ -1453,7 +1406,7 @@ def _prune_orphaned_skills(
     categories = render_categories(catalog_names)
     real_skills_dir = os.path.realpath(skills_dir)
     category_dirs = [skills_dir / category for category in sorted(categories)]
-    render_dirs = [skills_dir / skill_install_relative_dir(catalog_name) for catalog_name in sorted(catalog_names)]
+    render_dirs: list[Path] | None = None
     removed: list[dict] = []
     skipped: list[dict] = []
     forced: list[dict] = []
@@ -1486,6 +1439,8 @@ def _prune_orphaned_skills(
         if _holds_other_skills(target_dir, category_dirs):
             skipped.append(_skip_item(name, rel, "category_directory"))
             continue
+        if render_dirs is None:
+            render_dirs = [skills_dir / skill_install_relative_dir(key) for key in sorted(catalog_names)]
         if any(same_directory(target_dir, render_dir) for render_dir in render_dirs):
             skipped.append(_skip_item(name, rel, "same_directory_as_a_rendered_skill"))
             continue
@@ -1565,20 +1520,24 @@ def installed_skill_directories(skills_dir: Path) -> list[Path]:
     category layout has them and is still an install; the migration prunes them
     once the categorized copy exists.
     """
+    return list(_skill_directories(skills_dir, ordered=True))
+
+
+def _skill_directories(skills_dir: Path, *, ordered: bool) -> Iterable[Path]:
+    def entries(parent: Path) -> Iterable[Path]:
+        items = parent.iterdir()
+        return sorted(items, key=lambda item: item.name) if ordered else items
+
     if not skills_dir.is_dir():
-        return []
-    found: list[Path] = []
-    for entry in sorted(skills_dir.iterdir(), key=lambda item: item.name):
+        return
+    for entry in entries(skills_dir):
         if not entry.is_dir() or entry.is_symlink():
             continue
         if (entry / "SKILL.md").is_file():
-            found.append(entry)
-        found.extend(
-            child
-            for child in sorted(entry.iterdir(), key=lambda item: item.name)
-            if child.is_dir() and not child.is_symlink() and (child / "SKILL.md").is_file()
-        )
-    return found
+            yield entry
+        for child in entries(entry):
+            if child.is_dir() and not child.is_symlink() and (child / "SKILL.md").is_file():
+                yield child
 
 
 def _skill_index_line_bytes(skill_file: Path) -> int:
