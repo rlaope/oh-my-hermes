@@ -28,6 +28,7 @@ from ..plugin_bundle.omh.run_records import (
     RUN_FILE,
     WRAPPER_FILE,
     read_together,
+    stamps,
 )
 from ..context_safety import MAX_RUN_HISTORY_EVENTS, build_coding_progress_reporting_policy
 from ..coding.executor_local_workflow import validate_executor_local_workflow
@@ -239,17 +240,20 @@ def locked_run(paths: OmhPaths, run_id: str, *, proof: tuple[str, str, object] |
     A ``proof`` names its record, the field that decides there and what it says. A result is meant for the dispatch it
     finds before it waits, every other word for the result (`_revision`); when that has another number by then, it is
     refused. A newer word in its own record refuses it too, unless that says the same or the proof is a failure. A
-    record of an older OMH has no number and stands for itself.
+    review, CI, a merge and a record of an older OMH have no number: every write of them is a new file, and that counts.
     """
     run_dir = paths.runtime_runs_dir / run_id
     (run_dir / RUN_FILE).stat()  # a wrong id leaves no lock file
     file, field, word = proof or (DELEGATION_FILE, "", "")
 
+    def number(name: str, key: str = "revision") -> object:
+        stamp = stamps(run_dir, [name])[0]  # first: a file replaced before it is read is then another one
+        return (read_runtime_record(run_dir / name) or {}).get(key, stamp or 0)
+
     def seen() -> tuple[object, object, object]:
-        own, result, wrapper = (read_runtime_record(run_dir / name) or {} for name in (file, DELEGATION_FILE, WRAPPER_FILE))
-        meant_for = (result.get("revision", result or 0) if file != DELEGATION_FILE else
-                     word is True and wrapper.get("dispatch", wrapper or 0))  # taking a result back is for no dispatch
-        return meant_for, own.get("revision", own or 0), own.get(field)
+        meant_for = (number(DELEGATION_FILE) if file != DELEGATION_FILE else
+                     word is True and number(WRAPPER_FILE, "dispatch"))  # taking a result back is for no dispatch
+        return meant_for, number(file), (read_runtime_record(run_dir / file) or {}).get(field)
 
     before = proof and seen()
     with file_lock(run_dir / RUN_FILE, private=True):
@@ -516,7 +520,6 @@ def _write_gate_record(
     external_ref_fn: Callable[[dict[str, Any], list[Any]], str],
 ) -> dict[str, Any]:
     record = builder({"run_id": _run_id_for_dir(run_dir), **payload})
-    record["revision"] = _revision(read_runtime_record(run_dir / filename) or {}, True)
     atomic_write_json(run_dir / filename, record, private=True)
     _append_record_event(run_dir, f"{kind}_recorded", f"{kind} {record['status']}", record, *event_fields)
     evidence_refs = record.get("evidence_refs", []) if isinstance(record.get("evidence_refs"), list) else []

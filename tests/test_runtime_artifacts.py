@@ -395,30 +395,44 @@ class RunGateTests(unittest.TestCase):
                                 if not landed["code"] and not writes[other][1]():
                                     replaced.append(other)
                     seen[name, start] = ", ".join(refused), ", ".join(replaced)
+        self.maxDiff = None
         self.assertEqual(seen, table)
 
+    def test_a_gate_that_failed_again_in_the_same_words_is_another_failure(self) -> None:
+        """Mutation: compare what the record of a review or of CI says."""
+        waiting = self.waiting()
+        self.enterContext(mock.patch.object(runtime_records, "utc_now", return_value="2026-01-01T00:00:00Z"))
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            for gate, before in (("review", ()), ("ci", ("review",))):
+                with self.subTest(gate=gate):
+                    run_id = self.verified_run(*before)
+                    self.assertEqual(self.gate(gate, run_id, "failed"), 0)
+                    waiting.append(lambda: self.assertEqual(self.gate(gate, run_id, "failed"), 0))
+                    self.assertEqual(self.gate(gate, run_id, "pending"), 2)
+                    self.assertEqual(show_run(self.paths, run_id)[gate]["status"], "failed")
+
     def test_a_record_an_older_omh_wrote_has_no_number_and_is_still_told_apart(self) -> None:
-        """Mutations: take a missing number for 0; count from 1 again after an older OMH dropped it; refuse a write because
-        a number is missing."""
+        """Mutations: take a missing number for 0; count from 1 again after an older OMH dropped it; put the number into a
+        review or CI, whose keys are closed for an older OMH."""
         waiting = self.waiting()
 
         def older(run_id: str, *names: str) -> None:
             for path in (self.paths.runtime_runs_dir / run_id / f"{name}.json" for name in names):
                 record = json.loads(path.read_text(encoding="utf-8"))
-                path.write_text(json.dumps({key: record[key] for key in record if key not in ("revision", "dispatch")}), encoding="utf-8")
+                artifacts.atomic_write_json(path, {key: record[key] for key in record if key not in ("revision", "dispatch")})
 
         def take_back(run_id: str) -> None:
             self.assertEqual(self.runtime("delegate", run_id, "--not-observed"), 0)
 
-        def another(run_id: str, log: str) -> None:
-            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--participants", "codex", "--evidence-ref", log), 0)
+        def another(run_id: str) -> None:
+            self.assertEqual(self.runtime("delegate", run_id, "--observed", "--participants", "codex", "--evidence-ref", "log:1"), 0)
             self.assertEqual(self.verify(run_id, *passed), 0)
 
-        def by_the_older(run_id: str, log: str) -> None:
-            take_back(run_id), another(run_id, log), older(run_id, "delegation", "wrapper")
+        def by_the_older(run_id: str) -> None:
+            take_back(run_id), another(run_id), older(run_id, "delegation", "wrapper")
 
-        def after_the_older(run_id: str, log: str) -> None:
-            take_back(run_id), older(run_id, "delegation", "wrapper"), another(run_id, log)
+        def after_the_older(run_id: str) -> None:
+            take_back(run_id), older(run_id, "delegation", "wrapper"), another(run_id)
 
         passed = "--postcondition-exit", "tests=0"
         self.enterContext(mock.patch.object(runtime_records, "utc_now", return_value="2026-01-01T00:00:00Z"))
@@ -428,17 +442,17 @@ class RunGateTests(unittest.TestCase):
                     run_id = self.contract_run()
                     if old_before:
                         older(run_id, "delegation", "wrapper")
-                    # Two older records in the same words and the same second are one, as today.
-                    waiting.append(lambda: meanwhile(run_id, "log:2" if old_before and meanwhile is by_the_older else "log:1"))
+                    waiting.append(lambda: meanwhile(run_id))
                     self.assertEqual(self.gate("review", run_id, "passed"), 2)
                     self.assertIn("changed meanwhile", said.getvalue())
                     self.assertIsNone(show_run(self.paths, run_id)["review"])
 
                     older(run_id, "delegation", "wrapper")  # and each command goes on from there
                     self.assertEqual(self.verify(run_id, *passed), 0, said.getvalue())
-                    self.assertEqual((self.gate("review", run_id, "passed"), older(run_id, "review")), (0, None))
-                    self.assertEqual((self.gate("ci", run_id, "passed"), older(run_id, "ci")), (0, None))
+                    self.assertEqual(self.gate("review", run_id, "passed"), 0)
+                    self.assertEqual(self.gate("ci", run_id, "passed"), 0)
                     self.assertEqual((self.gate("ci", run_id, "failed"), self.gate("review", run_id, "failed")), (0, 0))
+                    self.assertTrue(artifacts.validate_runtime(self.paths, run_id)["ok"])
                     take_back(run_id)
                     lifecycle.record_codex_dispatch(self.paths, run_id)
                     older(run_id, "delegation", "wrapper")

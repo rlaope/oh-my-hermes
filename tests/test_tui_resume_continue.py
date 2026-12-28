@@ -18,6 +18,7 @@ import tempfile
 import time
 import unittest
 from contextlib import nullcontext
+from itertools import count
 from pathlib import Path
 from unittest import mock
 
@@ -102,6 +103,8 @@ class Home(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name) / ".omh"
+        ticks = count(100.0)  # one clock for every window; a coarse one can give a stop and the next prompt one time
+        self.wall_clock = lambda: next(ticks)
 
 
 class LaunchResumeTests(Home):
@@ -337,7 +340,7 @@ class TurnEndRecordTests(Home):
 
     def app(self) -> tuple[App, RecordingClient, list[float]]:
         now = [100.0]
-        app, client = make_app(clock=lambda: now[0], environ={"OMH_HOME": str(self.home)})
+        app, client = make_app(clock=lambda: now[0], wall_clock=self.wall_clock, environ={"OMH_HOME": str(self.home)})
         app.stored_id = STORED
         return app, client, now
 
