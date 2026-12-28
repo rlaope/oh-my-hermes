@@ -25,7 +25,7 @@ from omh.coding.fanout_dispatch import build_dispatch_argv, dispatch_fanout, sig
 from omh.coding.fanout_journal import read_fanout_run_journal
 from omh.coding.fanout_status import project_fanout_status
 from omh.system.paths import OmhPaths
-from . import CaseResult, JsonValue
+from . import CaseResult, JsonValue, seed_repository
 from .sessions import decode, record, rows_of, text
 from omh.coding.fanout_output import FanoutOutput
 
@@ -140,18 +140,7 @@ def run_case(case_id: str) -> CaseResult:
     observations: dict[str, JsonValue] = {}
     with TemporaryDirectory(prefix='five-capacity-') as directory, ExitStack() as resources:
         root = Path(directory).resolve()
-        repo = root / 'repo'
-        repo.mkdir()
-        def git(*args: str) -> str:
-            command = ['git', *args]
-            commands.append(command)
-            return subprocess.run(command, cwd=repo, capture_output=True, text=True,
-                                  check=True).stdout.strip()
-        _ = git('init', '-q')
-        _ = (repo / 'seed').write_text('seed\n')
-        _ = git('add', 'seed')
-        _ = git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture')
-        base = git('rev-parse', 'HEAD')
+        repo, base, _ = seed_repository(root, commands)
         paths = OmhPaths(omh_home=root / 'omh', hermes_home=root / 'hermes')
         env = {**fixture_system_environment(), 'PATH': os.environ.get('PATH', ''), 'HOME': str(root / 'home'),
                'CODEX_HOME': str(root / 'codex'), 'CLAUDE_CONFIG_DIR': str(root / 'claude')}
