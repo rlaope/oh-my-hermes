@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -498,14 +498,12 @@ class RunRecordFieldTests(unittest.TestCase):
     def test_runtime_record_persists_the_goal_link_and_typed_outcome(self) -> None:
         with TemporaryDirectory() as tmp:
             _goal(_paths(tmp))
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 self._base(tmp)
                 + ["runtime", "record", "--skill", "ai-slop-cleaner", "--harness", "coding-handling",
                    "--status", "completed", "--goal", "goal-code", "--cleanup-outcome", "skipped",
                    "--outputs-summary", "skipped: the cycle reported no changed_files"]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             run = json.loads(stdout)["run"]
             self.assertEqual((run["goal_id"], run["cleanup_outcome"], run["status"]), ("goal-code", "skipped", "completed"))
             self.assertEqual(RUN_STATUSES, ("started", "prepared", "completed", "blocked", "failed", "cancelled", "unknown"))
@@ -562,10 +560,7 @@ class CompletionRefusalTests(unittest.TestCase):
 
             run_id = _cleaner_run(paths, "goal-code", cleanup_outcome="reverted")
             _cite(paths, "goal-code", f"run:{run_id}")
-            status, stdout, stderr = run_cli(complete)
-
-            self.assertEqual(status, 0, stderr)
-            done = json.loads(stdout)
+            done = assert_cli_json(self, run_cli(complete))
             self.assertTrue(done["completed"])
             self.assertEqual(done["completion_gate"]["slop_cleanup_check"]["cleanup_outcome"], "reverted")
 

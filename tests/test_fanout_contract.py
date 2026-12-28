@@ -14,7 +14,7 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from _cli_harness import cli_homes, run_cli  # noqa: E402
+from _cli_harness import assert_cli_json, assert_cli_ok, cli_homes, run_cli  # noqa: E402
 
 from omh.coding.executor_capability_snapshots import (  # noqa: E402
     build_executor_capability_snapshot,
@@ -77,10 +77,15 @@ def _dispatch_from_file(base, fanout_id, goal, root):
 
 
 def _migrate_recorded_fanout(paths, recorded):
-    return run_cli([
-        *cli_homes(paths.omh_home, paths.hermes_home),
-        "coding", "fanout", "migrate-legacy", str(recorded["fanout_id"]),
-    ])
+    return run_cli([*cli_homes(paths.omh_home, paths.hermes_home), *_migrate_legacy_args(str(recorded["fanout_id"]))])
+
+
+def _migrate_legacy_args(fanout_id: str, *options: str) -> list[str]:
+    return ["coding", "fanout", "migrate-legacy", fanout_id, *options]
+
+
+def _prepare_fanout_args(*options: str) -> list[str]:
+    return ["coding", "fanout", "prepare", "--goal", *options]
 
 
 class FanoutEngineTests(unittest.TestCase):
@@ -427,10 +432,9 @@ class FanoutArtifactTests(unittest.TestCase):
 
 class FanoutCliTests(unittest.TestCase):
     def _prepare_split(self, base, root):
-        return run_cli(base + [
-            "coding", "fanout", "prepare", "--goal", "split", "work",
-            "--units", str(self._units_file(root)), "--record",
-        ])
+        return run_cli(
+            base + _prepare_fanout_args("split", "work", "--units", str(self._units_file(root)), "--record"),
+        )
 
     def test_prepare_freezes_recorded_and_prepared_owner_snapshots(self) -> None:
         with temporary_root() as root:
@@ -471,17 +475,10 @@ class FanoutCliTests(unittest.TestCase):
             ])
 
             code, stdout, stderr = run_cli(
-                [
-                    *cli_homes(omh_home, root / ".hermes"),
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "split",
-                    "work",
-                    "--units",
-                    str(units_path),
-                ]
+                [*cli_homes(omh_home, root / ".hermes"), *_prepare_fanout_args(
+                    "split", "work",
+                    "--units", str(units_path),
+                )],
             )
 
         self.assertEqual(code, 0, stderr)
@@ -508,23 +505,13 @@ class FanoutCliTests(unittest.TestCase):
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "refactor",
-                    "auth",
-                    "safely",
-                    "--units",
-                    str(self._units_file(root)),
+            stdout = assert_cli_ok(self, run_cli(
+                base + _prepare_fanout_args(
+                    "refactor", "auth", "safely",
+                    "--units", str(self._units_file(root)),
                     "--record",
-                ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+                ),
+            ))
             payload = json.loads(stdout)
             assert_fields(self, payload, schema_version="fanout_contract/v2", status="prepared_not_observed")
             for unit in payload["units"]:
@@ -649,25 +636,11 @@ class FanoutCliTests(unittest.TestCase):
             ).unlink()
             base = cli_homes(paths.omh_home, paths.hermes_home)
 
-            status, stdout, stderr = run_cli(
-                base + ["coding", "fanout", "migrate-legacy", fanout_id]
-            )
-            self.assertEqual(status, 0, stderr)
-            preview = json.loads(stdout)
+            preview = assert_cli_json(self, run_cli(base + _migrate_legacy_args(fanout_id)))
             self.assertEqual(preview["status"], "confirmation_required")
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "migrate-legacy",
-                    fanout_id,
-                    "--confirm-contract-sha256",
-                    preview["contract_sha256"],
-                ]
-            )
-            self.assertEqual(status, 0, stderr)
-            migrated = json.loads(stdout)
+            migrated = assert_cli_json(self, run_cli(
+                base + _migrate_legacy_args(fanout_id, "--confirm-contract-sha256", preview["contract_sha256"]),
+            ))
             self.assertEqual(migrated["schema_version"], "fanout_contract/v2")
             for unit in migrated["units"]:
                 if unit["owner"] is not None:
@@ -676,9 +649,7 @@ class FanoutCliTests(unittest.TestCase):
                         "frozen_required",
                     )
 
-            status, stdout, stderr = run_cli(
-                base + ["coding", "fanout", "migrate-legacy", fanout_id]
-            )
+            status, stdout, stderr = run_cli(base + _migrate_legacy_args(fanout_id))
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
             self.assertIn("already uses fanout_contract/v2", stderr)
@@ -724,15 +695,10 @@ class FanoutCliTests(unittest.TestCase):
             status, stdout, stderr = _migrate_recorded_fanout(paths, recorded)
             digest = json.loads(stdout)["contract_sha256"]
             status, stdout, stderr = run_cli(
-                [
-                    *cli_homes(paths.omh_home, paths.hermes_home),
-                    "coding",
-                    "fanout",
-                    "migrate-legacy",
+                [*cli_homes(paths.omh_home, paths.hermes_home), *_migrate_legacy_args(
                     str(recorded["fanout_id"]),
-                    "--confirm-contract-sha256",
-                    digest,
-                ]
+                    "--confirm-contract-sha256", digest,
+                )],
             )
 
         self.assertEqual(status, 2)
@@ -910,8 +876,7 @@ class FanoutCliTests(unittest.TestCase):
             base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli(
-                base
-                + ["coding", "fanout", "prepare", "--goal", "split", "five", "ways", "--units", str(wide), "--record"]
+                base + _prepare_fanout_args("split", "five", "ways", "--units", str(wide), "--record"),
             )
 
             # `prepare` reports contract errors the way every other one is
@@ -928,13 +893,9 @@ class FanoutCliTests(unittest.TestCase):
             write_json_fixture(wide, {"units": _wide_units(), "spawn_plan": _SPAWN_PLAN})
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
-                base
-                + ["coding", "fanout", "prepare", "--goal", "split", "five", "ways", "--units", str(wide), "--record"]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, run_cli(
+                base + _prepare_fanout_args("split", "five", "ways", "--units", str(wide), "--record"),
+            ))
             self.assertEqual(payload["spawn_plan"]["unit_count"], FANOUT_SPAWN_PLAN_THRESHOLD + 1)
             stored = read_fanout_contract(
                 OmhPaths(root / ".omh", root / ".hermes"), payload["fanout_id"]
@@ -953,9 +914,7 @@ class FanoutCliTests(unittest.TestCase):
                 path = root / f"{name}.json"
                 write_json_fixture(path, {"units": units, "spawn_plan": "why_parallel: disjoint subsystems"})
                 with self.subTest(payload=name):
-                    status, _, stderr = run_cli(
-                        base + ["coding", "fanout", "prepare", "--goal", "split", "it", "--units", str(path)]
-                    )
+                    status, _, stderr = run_cli(base + _prepare_fanout_args("split", "it", "--units", str(path)))
                     self.assertEqual(status, 2)
                     self.assertIn("spawn_plan must be an object", stderr)
 
@@ -989,9 +948,7 @@ class FanoutCliTests(unittest.TestCase):
                 path = root / f"{spelling}.json"
                 write_json_fixture(path, {"units": _UNITS, spelling: _SPAWN_PLAN})
                 with self.subTest(spelling=spelling):
-                    status, _, stderr = run_cli(
-                        base + ["coding", "fanout", "prepare", "--goal", "split", "it", "--units", str(path)]
-                    )
+                    status, _, stderr = run_cli(base + _prepare_fanout_args("split", "it", "--units", str(path)))
                     self.assertEqual(status, 2)
                     self.assertIn(spelling, stderr)
                     self.assertIn("did you mean", stderr)
@@ -1019,24 +976,19 @@ class FanoutCliTests(unittest.TestCase):
 
             planned = root / "planned.json"
             write_json_fixture(planned, {"units": _wide_units(), "spawn_plan": _SPAWN_PLAN})
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "validate", "--units", str(planned)])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["coding", "fanout", "validate", "--units", str(planned)]))
             self.assertTrue(json.loads(stdout)["spawn_plan_required"])
 
     def test_fanout_show_projects_not_observed_units(self) -> None:
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, _ = run_cli(
-                base
-                + ["coding", "fanout", "prepare", "--goal", "g", "--units", str(self._units_file(root)), "--record"]
+                base + _prepare_fanout_args("g", "--units", str(self._units_file(root)), "--record"),
             )
             self.assertEqual(status, 0)
             fanout_id = json.loads(stdout)["fanout_id"]
 
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "show", fanout_id])
-
-            self.assertEqual(status, 0, stderr)
-            board = json.loads(stdout)
+            board = assert_cli_json(self, run_cli(base + ["coding", "fanout", "show", fanout_id]))
             assert_fields(self, board, schema_version="fanout_board/v1", merge_order=["core", "docs", "tests"])
             for unit in board["units"].values():
                 self.assertEqual(unit["observed_run_status"], "not_observed")
@@ -1049,18 +1001,15 @@ class FanoutCliTests(unittest.TestCase):
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, _ = run_cli(
-                base
-                + ["coding", "fanout", "prepare", "--goal", "g", "--units", str(self._units_file(root)), "--record"]
+                base + _prepare_fanout_args("g", "--units", str(self._units_file(root)), "--record"),
             )
             self.assertEqual(status, 0)
             fanout_id = json.loads(stdout)["fanout_id"]
 
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "show", fanout_id, "--full"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["coding", "fanout", "show", fanout_id, "--full"]))
             self.assertIsNone(json.loads(stdout)["context_budget"]["history_limit"])
 
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "show", fanout_id, "--limit", "5"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["coding", "fanout", "show", fanout_id, "--limit", "5"]))
             self.assertEqual(json.loads(stdout)["context_budget"]["history_limit"], 5)
 
             status, _, stderr = run_cli(base + ["coding", "fanout", "show", fanout_id, "--limit", "0"])
@@ -1073,12 +1022,7 @@ class FanoutCliTests(unittest.TestCase):
             write_json_fixture(single, [_UNITS[0]])
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
-                base + ["coding", "fanout", "prepare", "--goal", "g", "--units", str(single)]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, run_cli(base + _prepare_fanout_args("g", "--units", str(single))))
             assert_fields(self, payload, schema_version="fanout_redirect/v1", next_command="omh coding run")
 
     def test_coding_run_builds_and_dispatches_one_unit_through_the_fanout_bridge(self) -> None:
@@ -1117,7 +1061,7 @@ class FanoutCliTests(unittest.TestCase):
             )
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 base
                 + [
                     "coding",
@@ -1136,10 +1080,7 @@ class FanoutCliTests(unittest.TestCase):
                     str(repo),
                     "--dry-run",
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["schema_version"], "coding_run/v1")
             self.assertEqual(payload["owner"], "claude-code")
             self.assertEqual(payload["isolation"], "isolated_worktree")
@@ -1153,8 +1094,7 @@ class FanoutCliTests(unittest.TestCase):
             # `omh coding fanout show` proves the contract was recorded, not
             # just held in memory for the one call -- the same observability
             # every multi-unit fanout gets.
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "show", payload["fanout_id"]])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["coding", "fanout", "show", payload["fanout_id"]]))
             self.assertEqual(json.loads(stdout)["fanout_id"], payload["fanout_id"])
 
     def test_coding_run_model_flag_beats_the_dispatch_model_preference(self) -> None:
@@ -1205,7 +1145,7 @@ class FanoutCliTests(unittest.TestCase):
             )
             base = cli_homes(omh_home, root / ".hermes")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "coding",
@@ -1224,9 +1164,7 @@ class FanoutCliTests(unittest.TestCase):
                     "high",
                     "--dry-run",
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             unit_result = json.loads(stdout)["dispatch"]["units"][0]
             self.assertEqual(unit_result["model"], "opus")
             self.assertIn("--model", unit_result["planned_argv"])
@@ -1267,7 +1205,7 @@ class FanoutCliTests(unittest.TestCase):
             )
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "coding",
@@ -1286,9 +1224,7 @@ class FanoutCliTests(unittest.TestCase):
                     "high",
                     "--dry-run",
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             unit_result = json.loads(stdout)["dispatch"]["units"][0]
             self.assertEqual(unit_result["model"], "gpt-codex-max")
             self.assertEqual(
@@ -1323,17 +1259,10 @@ class FanoutCliTests(unittest.TestCase):
             ])
 
             status, stdout, stderr = run_cli(
-                [
-                    *cli_homes(root / ".omh", root / ".hermes"),
-                    "coding",
-                    "fanout",
-                    "prepare",
-                    "--goal",
-                    "split",
-                    "work",
-                    "--units",
-                    str(units),
-                ]
+                [*cli_homes(root / ".omh", root / ".hermes"), *_prepare_fanout_args(
+                    "split", "work",
+                    "--units", str(units),
+                )],
             )
 
         self.assertEqual(status, 2)

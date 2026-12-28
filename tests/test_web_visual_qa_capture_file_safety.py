@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _cli_harness import checkout_capture_args, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -35,19 +35,7 @@ class WebVisualQaCaptureFileSafetyTests(unittest.TestCase):
                 self.skipTest(f"symlink creation unavailable: {exc}")
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "capture-file",
-                    "--package-id",
-                    "checkout-qa",
-                    "--capture-id",
-                    "desktop",
-                    "--source-path",
-                    str(source_path),
-                    "--summary",
-                    "Desktop checkout screenshot.",
-                    "--json",
-                ]
+                base + checkout_capture_args(str(source_path), "--summary", "Desktop checkout screenshot.", "--json"),
             )
 
             self.assertEqual(status, 2)
@@ -63,21 +51,7 @@ class WebVisualQaCaptureFileSafetyTests(unittest.TestCase):
             base = _base(root)
             _create_package(base)
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "capture-file",
-                    "--package-id",
-                    "checkout-qa",
-                    "--capture-id",
-                    "desktop",
-                    "--source-path",
-                    str(source_path),
-                    "--summary",
-                    "   ",
-                    "--json",
-                ]
-            )
+            status, stdout, stderr = run_cli(base + checkout_capture_args(str(source_path), "--summary", "   ", "--json"))
 
             managed_path = root / ".omh" / "web-visual-qa" / "captures" / "checkout-qa" / "desktop.png"
             self.assertEqual(status, 2)
@@ -96,19 +70,7 @@ class WebVisualQaCaptureFileSafetyTests(unittest.TestCase):
             _create_package(base)
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "capture-file",
-                    "--package-id",
-                    "checkout-qa",
-                    "--capture-id",
-                    "desktop",
-                    "--source-path",
-                    str(source_path),
-                    "--summary",
-                    "Desktop checkout screenshot.",
-                    "--json",
-                ]
+                base + checkout_capture_args(str(source_path), "--summary", "Desktop checkout screenshot.", "--json"),
             )
 
             managed_path = root / ".omh" / "web-visual-qa" / "captures" / "checkout-qa" / "desktop.png"

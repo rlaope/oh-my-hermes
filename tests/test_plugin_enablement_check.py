@@ -7,7 +7,7 @@ from unittest import mock
 from tempfile import TemporaryDirectory
 
 from _test_temp_root import temporary_root
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_ok, cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -381,8 +381,7 @@ class PluginsNodeDoctorTests(unittest.TestCase):
         with temporary_root() as root:
             hermes_home = root / ".hermes"
             base = cli_homes(root / ".omh", hermes_home)
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _stdout = assert_cli_ok(self, run_cli(base + ["setup"]))
             config_path = hermes_home / "config.yaml"
             paths = resolve_paths(root / ".omh", hermes_home)
 
@@ -523,8 +522,7 @@ class SetupEnablesThePluginTests(unittest.TestCase):
     def test_setup_does_not_re_enable_a_deliberate_opt_out(self) -> None:
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _stdout = assert_cli_ok(self, run_cli(base + ["setup"]))
 
             config_path = root / ".hermes" / "config.yaml"
             opted_out = config_path.read_text(encoding="utf-8").replace(
@@ -532,8 +530,7 @@ class SetupEnablesThePluginTests(unittest.TestCase):
             )
             config_path.write_text(opted_out, encoding="utf-8")
 
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _stdout = assert_cli_ok(self, run_cli(base + ["setup"]))
             self.assertFalse(
                 plugin_is_enabled(config_path.read_text(encoding="utf-8"), PLUGIN_NAME),
                 "setup must not override an explicit opt-out",
@@ -675,8 +672,7 @@ class SetupWithScalarEnabledTests(unittest.TestCase):
             config_path.write_text("plugins:\n  enabled: '[]'\n", encoding="utf-8")
             base = cli_homes(root / ".omh", hermes_home)
 
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _stdout = assert_cli_ok(self, run_cli(base + ["setup"]))
 
             config_text = config_path.read_text(encoding="utf-8")
             self.assertNotIn("'[]'", config_text)
@@ -717,8 +713,7 @@ class SetupWithScalarEnabledTests(unittest.TestCase):
         with temporary_root() as root:
             hermes_home = root / ".hermes"
             base = cli_homes(root / ".omh", hermes_home)
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _stdout = assert_cli_ok(self, run_cli(base + ["setup"]))
 
             config_path = hermes_home / "config.yaml"
             config_path.write_text(BROKEN_CONFIG, encoding="utf-8")

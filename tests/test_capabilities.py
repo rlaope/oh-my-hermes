@@ -5,7 +5,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -478,23 +478,16 @@ class CapabilityManifestTests(unittest.TestCase):
         payload = json.loads(stdout)
         self.assertEqual(payload["schema_version"], "omh_capability_manifest/v1")
 
-        status, stdout, stderr = run_cli(["capabilities", "list"], output_json=False)
-
-        self.assertEqual(status, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli(["capabilities", "list"], output_json=False))
         self.assertIn("OMH capabilities", stdout)
         self.assertIn("For machine-readable output", stdout)
 
-        status, stdout, stderr = run_cli(["capabilities", "summary"], output_json=False)
-
-        self.assertEqual(status, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli(["capabilities", "summary"], output_json=False))
         self.assertIn("OMH capability summary", stdout)
         self.assertIn("Families are the user-facing front door", stdout)
         self.assertIn("Materials and visual summaries", stdout)
 
-        status, stdout, stderr = run_cli(["capabilities", "summary", "--json"], output_json=False)
-
-        self.assertEqual(status, 0, stderr)
-        summary = json.loads(stdout)
+        summary = assert_cli_json(self, run_cli(["capabilities", "summary", "--json"], output_json=False))
         self.assertEqual(summary["schema_version"], "omh_capability_summary/v1")
         self.assertIn("roles", summary["section_aliases"])
 
@@ -505,13 +498,10 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertEqual(inspected["section"], "orchestration_patterns")
         self.assertEqual(inspected["capability"]["owner_role"], "handoff-guide")
 
-        status, stdout, stderr = run_cli(
+        role = assert_cli_json(self, run_cli(
             ["capabilities", "inspect", "handoff-guide", "--section", "roles", "--json"],
             output_json=False,
-        )
-
-        self.assertEqual(status, 0, stderr)
-        role = json.loads(stdout)
+        ))
         self.assertEqual(role["section"], "agent_roles")
         self.assertEqual(role["resolved_id"], "handoff-guide")
 

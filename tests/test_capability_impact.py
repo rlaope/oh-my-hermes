@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -252,10 +252,7 @@ class PreVerifyHookTests(unittest.TestCase):
 
 class CapabilityImpactReportTests(unittest.TestCase):
     def test_cli_report_separates_evidence_dimensions_without_an_aggregate_score(self) -> None:
-        status, stdout, stderr = run_cli(["capabilities", "impact", "--json"], output_json=False)
-
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        payload = assert_cli_json(self, run_cli(["capabilities", "impact", "--json"], output_json=False))
         dimensions = {item["id"]: item for item in payload["dimensions"]}
         self.assertEqual(payload["schema_version"], "omh_capability_impact_report/v1")
         self.assertEqual(payload["verdict"], "partially_proven")
@@ -292,9 +289,7 @@ class CapabilityImpactReportTests(unittest.TestCase):
         self.assertEqual(dimensions["route_selection"]["status"], "failing_local_contract")
 
     def test_human_report_names_unproven_observation_axes(self) -> None:
-        status, stdout, stderr = run_cli(["capabilities", "impact"], output_json=False)
-
-        self.assertEqual(status, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli(["capabilities", "impact"], output_json=False))
         self.assertIn("Host and provider execution remain unproven", stdout)
         self.assertIn("comparative outcomes require external evaluation", stdout)
 

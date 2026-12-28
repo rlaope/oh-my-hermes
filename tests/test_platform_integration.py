@@ -33,7 +33,7 @@ import unittest
 from pathlib import Path
 
 from _test_temp_root import temporary_omh_paths, temporary_root
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_json, cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -73,6 +73,10 @@ def _whatsapp_key(*, source: str = "generic", thread: bool = True) -> str:
     if thread:
         parts += ":thread-5678-efgh"
     return parts
+
+
+def _platform_chat_args(source: str, context: str, message: str) -> list[str]:
+    return ["chat", "interact", "--source", source, "--platform-context-json", context, "--json", message]
 
 
 class DirectApiPlatformContextTests(unittest.TestCase):
@@ -559,7 +563,7 @@ class CliPlatformContextTests(unittest.TestCase):
     def test_cli_interact_accepts_platform_and_context_json(self) -> None:
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 base
                 + [
                     "chat",
@@ -579,40 +583,24 @@ class CliPlatformContextTests(unittest.TestCase):
                     _MESSAGE,
                 ],
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["platform"]["platform_id"], "whatsapp")
             self.assertEqual(payload["thread_key"], _whatsapp_key())
 
     def test_cli_interact_context_json_may_carry_platform_key(self) -> None:
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "chat",
-                    "interact",
-                    "--source",
-                    "generic",
-                    "--platform-context-json",
-                    json.dumps(_WHATSAPP_CONTEXT),
-                    "--json",
-                    _MESSAGE,
-                ],
+            payload = assert_cli_json(self, run_cli(
+                base + _platform_chat_args("generic", json.dumps(_WHATSAPP_CONTEXT), _MESSAGE),
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["platform"]["platform_id"], "whatsapp")
             self.assertEqual(payload["thread_key"], _whatsapp_key())
 
     def test_cli_session_start_persists_compact_platform(self) -> None:
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 base
                 + [
                     "chat",
@@ -625,10 +613,7 @@ class CliPlatformContextTests(unittest.TestCase):
                     _MESSAGE,
                 ],
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["session"]["thread_key"], _whatsapp_key())
             self.assertEqual(
                 payload["session"]["platform"],
@@ -647,17 +632,7 @@ class CliPlatformContextTests(unittest.TestCase):
             # unsupported source fails closed at parse time with exit code 2.
             with self.assertRaises(SystemExit) as raised:
                 run_cli(
-                    base
-                    + [
-                        "chat",
-                        "interact",
-                        "--source",
-                        "whatsapp",
-                        "--platform-context-json",
-                        json.dumps(_WHATSAPP_CONTEXT),
-                        "--json",
-                        _MESSAGE,
-                    ],
+                    base + _platform_chat_args("whatsapp", json.dumps(_WHATSAPP_CONTEXT), _MESSAGE),
                     output_json=False,
                 )
 
@@ -691,17 +666,7 @@ class CliPlatformContextTests(unittest.TestCase):
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(
-                base
-                + [
-                    "chat",
-                    "interact",
-                    "--source",
-                    "generic",
-                    "--platform-context-json",
-                    '["whatsapp"]',
-                    "--json",
-                    _MESSAGE,
-                ],
+                base + _platform_chat_args("generic", '["whatsapp"]', _MESSAGE),
                 output_json=False,
             )
 
@@ -711,17 +676,9 @@ class CliPlatformContextTests(unittest.TestCase):
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
             status, _, stderr = run_cli(
-                base
-                + [
-                    "chat",
-                    "interact",
-                    "--source",
-                    "generic",
-                    "--platform-context-json",
-                    json.dumps({**_WHATSAPP_CONTEXT, "user_ref": "+1 (555) 010-2030"}),
-                    "--json",
-                    _MESSAGE,
-                ],
+                base + _platform_chat_args(
+                    "generic", json.dumps({**_WHATSAPP_CONTEXT, "user_ref": "+1 (555) 010-2030"}), _MESSAGE,
+                ),
                 output_json=False,
             )
 

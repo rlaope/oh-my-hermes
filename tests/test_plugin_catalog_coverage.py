@@ -19,7 +19,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from _local_package import load_local_package
 
@@ -602,11 +602,9 @@ class ReadOnlyAdapterTests(unittest.TestCase):
             path.write_text(json.dumps(payload), encoding="utf-8")
             before = path.read_bytes()
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 ["ecosystem", "plugin-catalog", "coverage", "--input", str(path), "--now", NOW]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertEqual(path.read_bytes(), before)
             self.assertEqual(sorted(item.name for item in Path(directory).iterdir()), ["snapshot.json"])
             self.assertEqual(json.loads(stdout)["snapshot_state"], "current")
@@ -632,7 +630,7 @@ class CliSurfaceTests(unittest.TestCase):
                 ),
             )
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 [
                     "ecosystem",
                     "plugin-catalog",
@@ -644,10 +642,7 @@ class CliSurfaceTests(unittest.TestCase):
                     "--now",
                     NOW,
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["summary"]["change_class_counts"]["added"], 1)
             self.assertEqual(payload["snapshot"]["catalog_revision"], "catalog-rev-2")
 
@@ -678,18 +673,14 @@ class CliSurfaceTests(unittest.TestCase):
                 snapshot([entry("alpha-provider", removal_status="removed")]),
             )
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 ["ecosystem", "plugin-catalog", "coverage", "--input", path, "--now", NOW],
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             assert_contains(self, stdout, "catalog-rev-1", "alpha-provider: catalog_removal", "snapshot_limited")
 
     def test_the_packaged_outcome_surfaces_still_answer_and_say_what_they_cover(self) -> None:
-        status, stdout, stderr = run_cli(["ecosystem", "awesome-hermes", "outcomes", "--json"])
-
-        self.assertEqual(status, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli(["ecosystem", "awesome-hermes", "outcomes", "--json"]))
         self.assertEqual(json.loads(stdout)["coverage_scope"], PACKAGED_COVERAGE_SCOPE)
 
 

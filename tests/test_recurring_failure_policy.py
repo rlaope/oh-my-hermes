@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -69,6 +69,13 @@ POLICY_KEYWORD_BY_DECISION = {
     "backfill": "backfill_posture",
     "failure_pause": "failure_pause_posture",
 }
+
+
+def _activation_args(intent_id: str) -> list[str]:
+    return [
+        "recurring-intent-activate", intent_id, "--observer", "hermes-runtime", "--approval-ref",
+        "approval-1", "--activation-surface", "hermes-automation",
+    ]
 
 
 class FailurePolicyActivationGateTests(unittest.TestCase):
@@ -657,24 +664,12 @@ class FailurePolicyCliTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             intent_id = json.loads(stdout)["intent"]["intent_id"]
 
-            status, _stdout, stderr = run_cli(
-                base
-                + [
-                    "recurring-intent-activate",
-                    intent_id,
-                    "--observer",
-                    "hermes-runtime",
-                    "--approval-ref",
-                    "approval-1",
-                    "--activation-surface",
-                    "hermes-automation",
-                ]
-            )
+            status, _stdout, stderr = run_cli(base + _activation_args(intent_id))
             self.assertNotEqual(status, 0)
             self.assertIn("activation requires an explicit missed-run posture", stderr)
             self.assertIn("activation requires an explicit failure-pause threshold", stderr)
 
-            status, _stdout, stderr = run_cli(
+            _stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "recurring-intent-revise",
@@ -690,25 +685,11 @@ class FailurePolicyCliTests(unittest.TestCase):
                     "--failure-pause-threshold",
                     "2",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
 
-            status, _stdout, stderr = run_cli(
-                base
-                + [
-                    "recurring-intent-activate",
-                    intent_id,
-                    "--observer",
-                    "hermes-runtime",
-                    "--approval-ref",
-                    "approval-1",
-                    "--activation-surface",
-                    "hermes-automation",
-                ]
-            )
-            self.assertEqual(status, 0, stderr)
+            _stdout = assert_cli_ok(self, run_cli(base + _activation_args(intent_id)))
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "recurring-intent-decide",
@@ -720,14 +701,13 @@ class FailurePolicyCliTests(unittest.TestCase):
                     "--now",
                     "2026-06-17T09:00:00Z",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             decision = json.loads(stdout)["decision"]
             self.assertEqual(decision["decision"], "skip")
             self.assertEqual(decision["record_occurrence_as"], "skipped")
             self.assertEqual(decision["decided_at"], "2026-06-17T09:00:00Z")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "recurring-intent-occurrence",
@@ -743,14 +723,12 @@ class FailurePolicyCliTests(unittest.TestCase):
                     "--overlapped-run-ref",
                     "run-active",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             occurrence = json.loads(stdout)["intent"]["occurrences"][0]
             self.assertEqual(occurrence["outcome"], "skipped")
             self.assertFalse(occurrence["executed"])
 
-            status, stdout, stderr = run_cli(base + ["validate"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["validate"]))
             self.assertTrue(json.loads(stdout)["ok"])
 
     def test_the_cli_reaches_the_deterministic_pause_and_says_so_in_plain_text(self) -> None:
@@ -788,24 +766,20 @@ class FailurePolicyCliTests(unittest.TestCase):
                 )
                 self.assertEqual(status, 0, stderr)
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent-show", intent_id], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-show", intent_id], output_json=False))
             self.assertIn("lifecycle: paused", stdout)
             self.assertIn("failure pause: pause_after_consecutive_failures (threshold 2)", stdout)
             self.assertIn("consecutive failures at this revision: 2", stdout)
             self.assertIn("paused itself", stdout)
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent-list"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-list"], output_json=False))
             self.assertIn("failure_policy=complete", stdout)
             self.assertIn("paused by its failure policy after 2 consecutive failures", stdout)
 
     def test_the_cli_refuses_an_overlap_decision_with_no_active_run(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh"), "ops"]
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "recurring-intent",
@@ -823,8 +797,7 @@ class FailurePolicyCliTests(unittest.TestCase):
                     "--failure-pause-threshold",
                     "3",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             intent_id = json.loads(stdout)["intent"]["intent_id"]
 
             status, _stdout, stderr = run_cli(
@@ -932,26 +905,23 @@ class PolicyPresetTests(unittest.TestCase):
     def test_cli_policy_preset_create_revise_and_reject_invalid(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh"), "ops"]
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["recurring-intent", REQUEST, "--policy-preset", "quiet_swe_watch"]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             created = json.loads(stdout)["intent"]
             self.assertEqual(created["failure_policy"]["policy_preset"], "quiet_swe_watch")
             self.assertEqual(created["overlap_posture"]["posture"], "skip_when_running")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["recurring-intent-revise", created["intent_id"], "--failure-pause-threshold", "4"]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             revised = json.loads(stdout)["intent"]
             self.assertEqual(revised["failure_policy"]["policy_preset"], "")
             self.assertEqual(revised["failure_policy"]["failure_pause"]["consecutive_failure_threshold"], 4)
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["recurring-intent-revise", created["intent_id"], "--policy-preset", "quiet_swe_watch"]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             reapplied = json.loads(stdout)["intent"]
             self.assertEqual(reapplied["failure_policy"]["policy_preset"], "quiet_swe_watch")
 

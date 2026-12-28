@@ -20,32 +20,23 @@ from test_sales_pipeline_review import review_input
 load_local_package()
 
 
+def _workflow_artifact_args(workflow: str, operation: str, source: str, *options: str) -> list[str]:
+    return ["runtime", "workflow-artifact", workflow, operation, "--input", source, *options]
+
+
 class WorkflowArtifactCommandTests(unittest.TestCase):
     def _run(self, home: Path, workflow: str, operation: str, payload) -> tuple[int, str, str]:
         return run_cli(
-            [
-                *cli_homes(home / ".omh", home / ".hermes"),
-                "runtime",
-                "workflow-artifact",
-                workflow,
-                operation,
-                "--input",
-                "-",
-            ],
+            [*cli_homes(home / ".omh", home / ".hermes"), *_workflow_artifact_args(workflow, operation, "-")],
             stdin_text=json.dumps(payload),
         )
 
     def _run_example(self, home: Path, workflow: str, operation: str, example_name: str) -> tuple[int, str, str]:
         return run_cli(
-            [
-                *cli_homes(home / ".omh", home / ".hermes"),
-                "runtime",
-                "workflow-artifact",
-                workflow,
-                operation,
-                "--input",
+            [*cli_homes(home / ".omh", home / ".hermes"), *_workflow_artifact_args(
+                workflow, operation,
                 str(Path(__file__).resolve().parents[1] / "examples" / "workflow-artifacts" / example_name),
-            ]
+            )],
         )
 
     def _semantic_example(self, name: str) -> dict[str, Any]:

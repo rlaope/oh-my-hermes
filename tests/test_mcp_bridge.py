@@ -47,6 +47,13 @@ EXPECTED_MCP_TOOLS = {
 }
 
 
+def _host_event_args(event: str, *options: str) -> list[str]:
+    return [
+        "mcp", "observe-host", "--host", "hermes-agent", "--session", "session-123", "--event", event,
+        *options,
+    ]
+
+
 class McpBridgeTests(unittest.TestCase):
     def test_mcp_manifest_exposes_stdio_server_and_allowlisted_tools(self) -> None:
         with temporary_root() as root:
@@ -227,42 +234,19 @@ class McpBridgeTests(unittest.TestCase):
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "observe-host",
-                    "--host",
-                    "hermes-agent",
-                    "--session",
-                    "session-123",
-                    "--event",
-                    "host_load",
-                ]
-            )
+            status, stdout, stderr = run_cli(base + _host_event_args("host_load"))
 
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
             self.assertIn("require at least one --evidence-ref", stderr)
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "observe-host",
-                    "--host",
-                    "hermes-agent",
-                    "--session",
-                    "session-123",
-                    "--event",
+                base + _host_event_args(
                     "host_load",
-                    "--status",
-                    "observed",
-                    "--evidence-ref",
-                    "host-log:abc123",
-                    "--message",
-                    "Hermes host reported OMH MCP bridge loaded.",
-                ]
+                    "--status", "observed",
+                    "--evidence-ref", "host-log:abc123",
+                    "--message", "Hermes host reported OMH MCP bridge loaded.",
+                ),
             )
 
             self.assertEqual(stderr, "")
@@ -294,21 +278,7 @@ class McpBridgeTests(unittest.TestCase):
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "observe-host",
-                    "--host",
-                    "hermes-agent",
-                    "--session",
-                    "session-123",
-                    "--event",
-                    "tool_call",
-                    "--evidence-ref",
-                    "host-log:tool",
-                ]
-            )
+            status, stdout, stderr = run_cli(base + _host_event_args("tool_call", "--evidence-ref", "host-log:tool"))
 
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")

@@ -13,7 +13,7 @@ from typing import Protocol
 
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, cli_homes, run_cli
 from _local_package import load_local_package
 from _typing_support import override
 
@@ -72,7 +72,7 @@ def _text(value: object) -> str:
 
 
 def _base(root: Path) -> list[str]:
-    return ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+    return cli_homes(root / ".omh", root / ".hermes")
 
 
 def _create(base: list[str], goal_id: str = "goal-cli-guard") -> None:
@@ -91,6 +91,21 @@ def _create(base: list[str], goal_id: str = "goal-cli-guard") -> None:
     )
     if status != 0:  # pragma: no cover - only trips when the fixture itself breaks
         raise AssertionError(f"goal create failed: {stderr}")
+
+
+def _checkpoint_args(summary: str, *options: str) -> list[str]:
+    return ["goal", "checkpoint", "--goal", "goal-cli-guard", "--summary", summary, *options]
+
+
+def _failure_args(summary: str, reason: str, *options: str) -> list[str]:
+    return [
+        "goal", "fail", "--goal", "goal-cli-guard", "--summary", summary, "--reason-code", reason,
+        *options,
+    ]
+
+
+def _blocker_args(summary: str, mutation_id: str) -> list[str]:
+    return ["goal", "blocker", "--goal", "goal-cli-guard", "--summary", summary, "--mutation-id", mutation_id]
 
 
 class GoalCliRevisionGuardTests(unittest.TestCase):
@@ -144,9 +159,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertEqual(_object(payload["goal"])["status"], "cancelled")
             self.assertEqual(_object(payload["completion_gate"])["next_action"], "show_status")
 
-            status, stdout, stderr = run_cli(
-                base + ["goal", "checkpoint", "--goal", "goal-cli-guard", "--summary", "After cancel"]
-            )
+            status, stdout, stderr = run_cli(base + _checkpoint_args("After cancel"))
 
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
@@ -161,16 +174,9 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             base = _base(Path(tmp))
             _create(base)
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "goal", "fail", "--goal", "goal-cli-guard",
-                    "--summary", "The target does not exist in this environment.",
-                    "--reason-code", "target_not_found",
-                ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(
+                base + _failure_args("The target does not exist in this environment.", "target_not_found"),
+            ))
             payload = _json(stdout)
             self.assertTrue(payload["failed"])
             self.assertTrue(payload["applied"])
@@ -179,9 +185,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertEqual(_object(payload["goal"])["failure_reason_code"], "target_not_found")
             self.assertEqual(_object(payload["completion_gate"])["next_action"], "show_status")
 
-            status, stdout, stderr = run_cli(
-                base + ["goal", "checkpoint", "--goal", "goal-cli-guard", "--summary", "After failure"]
-            )
+            status, stdout, stderr = run_cli(base + _checkpoint_args("After failure"))
 
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
@@ -195,13 +199,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             _create(base)
 
             with self.assertRaises(SystemExit):
-                _ = run_cli(
-                    base
-                    + [
-                        "goal", "fail", "--goal", "goal-cli-guard",
-                        "--summary", "s", "--reason-code", "not_a_real_code",
-                    ]
-                )
+                _ = run_cli(base + _failure_args("s", "not_a_real_code"))
 
     def test_stale_expected_revision_exits_non_zero_with_a_readable_message(self) -> None:
         with temporary_root() as root:
@@ -210,22 +208,14 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             paths = resolve_paths(root / ".omh", root / ".hermes")
             stale_revision = _object(read_goal_ledger(paths, "goal-cli-guard"))["record_revision"]
             # Another writer moves the record on while the stale call is in flight.
-            _ = run_cli(base + ["goal", "checkpoint", "--goal", "goal-cli-guard", "--summary", "First", "--status", "in_progress"])
+            _ = run_cli(base + _checkpoint_args("First", "--status", "in_progress"))
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "goal",
-                    "checkpoint",
-                    "--goal",
-                    "goal-cli-guard",
-                    "--summary",
+                base + _checkpoint_args(
                     "Racing",
-                    "--status",
-                    "in_progress",
-                    "--expected-revision",
-                    str(stale_revision),
-                ]
+                    "--status", "in_progress",
+                    "--expected-revision", str(stale_revision),
+                ),
             )
 
             self.assertEqual(status, 2)
@@ -246,9 +236,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
                 WorkingTreeFingerprintState.CLEAN, "f" * 64, "a" * 40, 8
             )
             with patch("omh.commands.goal.working_tree_content_fingerprint", return_value=fingerprint) as collect:
-                status, stdout, stderr = run_cli(
-                    base + ["goal", "checkpoint", "--goal", "goal-cli-guard", "--summary", "Recorded", "--status", "in_progress"]
-                )
+                status, stdout, stderr = run_cli(base + _checkpoint_args("Recorded", "--status", "in_progress"))
 
             self.assertEqual(status, 0, stderr)
             self.assertEqual(collect.call_count, 1)
@@ -268,9 +256,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
                 "omh.commands.goal.working_tree_content_fingerprint",
                 side_effect=lambda: working_tree_content_fingerprint(workspace),
             ) as collect:
-                status, stdout, stderr = run_cli(
-                    base + ["goal", "checkpoint", "--goal", "goal-cli-guard", "--summary", "Unsupported workspace"]
-                )
+                status, stdout, stderr = run_cli(base + _checkpoint_args("Unsupported workspace"))
 
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
@@ -339,36 +325,14 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             # sends both a checkpoint and a blocker under that id; the blocker
             # is different intent and must still apply.
             _ = run_cli(
-                base
-                + [
-                    "goal",
-                    "checkpoint",
-                    "--goal",
-                    "goal-cli-guard",
-                    "--summary",
+                base + _checkpoint_args(
                     "Checkpoint under the shared id",
-                    "--status",
-                    "in_progress",
-                    "--mutation-id",
-                    "shared-turn-1",
-                ]
+                    "--status", "in_progress",
+                    "--mutation-id", "shared-turn-1",
+                ),
             )
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "goal",
-                    "blocker",
-                    "--goal",
-                    "goal-cli-guard",
-                    "--summary",
-                    "Blocker under the shared id",
-                    "--mutation-id",
-                    "shared-turn-1",
-                ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + _blocker_args("Blocker under the shared id", "shared-turn-1")))
             payload = _json(stdout)
             self.assertFalse(payload["replayed"])
             self.assertTrue(payload["applied"])
@@ -413,33 +377,9 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
         with temporary_root() as root:
             base = _base(root)
             _create(base)
-            _ = run_cli(
-                base
-                + [
-                    "goal",
-                    "blocker",
-                    "--goal",
-                    "goal-cli-guard",
-                    "--summary",
-                    "Original blocker",
-                    "--mutation-id",
-                    "blocker-1",
-                ]
-            )
+            _ = run_cli(base + _blocker_args("Original blocker", "blocker-1"))
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "goal",
-                    "blocker",
-                    "--goal",
-                    "goal-cli-guard",
-                    "--summary",
-                    "A completely different blocker",
-                    "--mutation-id",
-                    "blocker-1",
-                ]
-            )
+            status, stdout, stderr = run_cli(base + _blocker_args("A completely different blocker", "blocker-1"))
 
             self.assertEqual(status, 2)
             self.assertEqual(stdout, "")
@@ -505,19 +445,11 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             self.assertEqual(run_cli(retry)[0], 0)
             for index in range(APPLIED_MUTATIONS_LIMIT + 10):
                 status, _stdout, stderr = run_cli(
-                    base
-                    + [
-                        "goal",
-                        "checkpoint",
-                        "--goal",
-                        "goal-cli-guard",
-                        "--summary",
+                    base + _checkpoint_args(
                         f"filler {index}",
-                        "--status",
-                        "in_progress",
-                        "--mutation-id",
-                        f"filler-{index:04d}",
-                    ]
+                        "--status", "in_progress",
+                        "--mutation-id", f"filler-{index:04d}",
+                    ),
                 )
                 self.assertEqual(status, 0, stderr)
             evicted = _json(goal_ledger_path(paths, "goal-cli-guard").read_text(encoding="utf-8"))
@@ -526,9 +458,7 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
                 applied_mutation_key("record_goal_blocker", "turn-EVICT-ME"), _object(evicted["applied_mutations"])
             )
 
-            status, stdout, stderr = run_cli(retry)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(retry))
             payload = _json(stdout)
             self.assertTrue(payload["applied"])
             self.assertTrue(payload["replayed"])
@@ -545,19 +475,11 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             before = path.read_bytes()
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "goal",
-                    "checkpoint",
-                    "--goal",
-                    "goal-cli-guard",
-                    "--summary",
+                base + _checkpoint_args(
                     "Oversized retry token",
-                    "--status",
-                    "in_progress",
-                    "--mutation-id",
-                    "x" * 100_000,
-                ]
+                    "--status", "in_progress",
+                    "--mutation-id", "x" * 100_000,
+                ),
             )
 
             self.assertEqual(status, 2)

@@ -129,6 +129,10 @@ def _seed_multi_profile_hermes(root: Path) -> None:
     conn2.close()
 
 
+def _watches_args(omh: str, hermes: str, *options: str) -> list[str]:
+    return ["--omh-home", omh, "--hermes-home", hermes, "watches", *options]
+
+
 class WatchSourceParityTests(unittest.TestCase):
     def test_ten_source_catalog_parity(self) -> None:
         self.assertEqual(
@@ -276,25 +280,17 @@ class WatchesCliTests(unittest.TestCase):
             hermes_home = Path(tmp) / "hermes"
             _seed_multi_profile_hermes(hermes_home)
 
-            rc, stdout, _ = self._run_cli(
-                ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "watches"]
-            )
+            rc, stdout, _ = self._run_cli(_watches_args(str(omh_home), str(hermes_home)))
             self.assertEqual(rc, 0)
             assert_contains(self, stdout, "Needs your action (1):", "No recorded runs yet", "Invite the bot there")
 
             rc_json, json_out, _ = self._run_cli(
-                [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
-                    "watches",
-                    "--profile",
-                    "research",
-                    "--health",
-                    "retrying_transient",
+                _watches_args(
+                    str(omh_home), str(hermes_home),
+                    "--profile", "research",
+                    "--health", "retrying_transient",
                     "--json",
-                ]
+                ),
             )
             self.assertEqual(rc_json, 0)
             payload = json.loads(json_out)
@@ -303,30 +299,12 @@ class WatchesCliTests(unittest.TestCase):
             self.assertEqual(payload["counts"]["jobs"], 1)
             self.assertEqual(payload["groups"]["retrying_transient"][0]["id"], "pr-watch-core")
 
-            rc_detail, detail_out, _ = self._run_cli(
-                [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
-                    "watches",
-                    "--detail",
-                ]
-            )
+            rc_detail, detail_out, _ = self._run_cli(_watches_args(str(omh_home), str(hermes_home), "--detail"))
             self.assertEqual(rc_detail, 0)
             self.assertIn("Execution: ok | Delivery:", detail_out)
 
             rc_never, never_out, _ = self._run_cli(
-                [
-                    "--omh-home",
-                    str(omh_home),
-                    "--hermes-home",
-                    str(hermes_home),
-                    "watches",
-                    "--health",
-                    "never_ran",
-                    "--json",
-                ]
+                _watches_args(str(omh_home), str(hermes_home), "--health", "never_ran", "--json"),
             )
             self.assertEqual(rc_never, 0)
             never_payload = json.loads(never_out)

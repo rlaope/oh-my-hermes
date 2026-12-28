@@ -59,6 +59,10 @@ def _assert_no_raw_prompt_fields(testcase: unittest.TestCase, value: object) -> 
             _assert_no_raw_prompt_fields(testcase, nested)
 
 
+def _domain_args(action: str, kind: str, reference: str, domain: str, *options: str) -> list[str]:
+    return ["memory", action, "--scope-kind", kind, "--scope-ref", reference, "--domain", domain, *options]
+
+
 class DomainIntelligenceTests(unittest.TestCase):
     @requires_domain_intelligence_store
     def test_capture_review_approve_list_and_retire_lifecycle(self) -> None:
@@ -425,21 +429,11 @@ class DomainIntelligenceTests(unittest.TestCase):
             self.assertFalse((root / ".omh" / "memory" / "domain-intelligence" / "candidates").exists())
 
             status, _stdout, stderr = run_cli(
-                [
-                    *cli_homes(root / ".omh", root / ".hermes"),
-                    "memory",
-                    "domain-capture",
-                    "--scope-kind",
-                    "user",
-                    "--scope-ref",
-                    "user-av3",
-                    "--domain",
-                    "sales",
-                    "--mapping",
-                    "QBR=qbr",
-                    "--confidence",
-                    "nan",
-                ]
+                [*cli_homes(root / ".omh", root / ".hermes"), *_domain_args(
+                    "domain-capture", "user", "user-av3", "sales",
+                    "--mapping", "QBR=qbr",
+                    "--confidence", "nan",
+                )],
             )
             self.assertNotEqual(status, 0)
             self.assertIn("confidence_out_of_range", stderr)
@@ -679,41 +673,21 @@ class DomainIntelligenceTests(unittest.TestCase):
 
             base = cli_homes(root / ".omh-cli", root / ".hermes-cli")
             status, _stdout, stderr = run_cli(
-                base
-                + [
-                    "memory",
-                    "domain-capture",
-                    "--scope-kind",
-                    "organization",
-                    "--scope-ref",
-                    "org-cli-av4",
-                    "--domain",
-                    "sales",
-                    "--mapping",
-                    "QBR=qbr",
-                    "--source-ref",
-                    "raw sentence source",
-                ]
+                base + _domain_args(
+                    "domain-capture", "organization", "org-cli-av4", "sales",
+                    "--mapping", "QBR=qbr",
+                    "--source-ref", "raw sentence source",
+                ),
             )
             self.assertNotEqual(status, 0)
             self.assertIn("unsafe_source_ref", stderr)
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "memory",
-                    "domain-capture",
-                    "--scope-kind",
-                    "organization",
-                    "--scope-ref",
-                    "org-cli-av4",
-                    "--domain",
-                    "sales",
-                    "--mapping",
-                    "QBR=qbr",
-                    "--source-ref",
-                    "source-1",
-                ]
+                base + _domain_args(
+                    "domain-capture", "organization", "org-cli-av4", "sales",
+                    "--mapping", "QBR=qbr",
+                    "--source-ref", "source-1",
+                ),
             )
             self.assertEqual((status, stderr), (0, ""))
             cli_candidate_id = json.loads(stdout)["candidate"]["candidate_id"]
@@ -735,29 +709,15 @@ class DomainIntelligenceTests(unittest.TestCase):
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "memory",
-                    "domain-capture",
-                    "--scope-kind",
-                    "organization",
-                    "--scope-ref",
-                    "org-cli",
-                    "--domain",
-                    "sales",
-                    "--mapping",
-                    "QBR=quarterly_business_review",
-                    "--mapping",
-                    "deal desk=deal_desk",
-                    "--workflow-hint",
-                    "deep-interview",
-                    "--source-ref",
-                    "cli-1",
-                    "--observation-count",
-                    "2",
-                    "--confidence",
-                    "0.8",
-                ]
+                base + _domain_args(
+                    "domain-capture", "organization", "org-cli", "sales",
+                    "--mapping", "QBR=quarterly_business_review",
+                    "--mapping", "deal desk=deal_desk",
+                    "--workflow-hint", "deep-interview",
+                    "--source-ref", "cli-1",
+                    "--observation-count", "2",
+                    "--confidence", "0.8",
+                ),
             )
             self.assertEqual((status, stderr), (0, ""))
             captured = json.loads(stdout)
@@ -771,52 +731,19 @@ class DomainIntelligenceTests(unittest.TestCase):
             self.assertEqual(status, 0)
             self.assertEqual(json.loads(stdout)["decision"], "approved")
 
-            status, stdout, _stderr = run_cli(
-                base
-                + [
-                    "memory",
-                    "domain-list",
-                    "--scope-kind",
-                    "organization",
-                    "--scope-ref",
-                    "org-cli",
-                    "--domain",
-                    "sales",
-                ]
-            )
+            status, stdout, _stderr = run_cli(base + _domain_args("domain-list", "organization", "org-cli", "sales"))
             self.assertEqual(status, 0)
             self.assertEqual(json.loads(stdout)["counts"]["profiles"], 1)
 
-            status, stdout, _stderr = run_cli(
-                base
-                + [
-                    "memory",
-                    "domain-retire",
-                    "--scope-kind",
-                    "organization",
-                    "--scope-ref",
-                    "org-cli",
-                    "--domain",
-                    "sales",
-                ]
-            )
+            status, stdout, _stderr = run_cli(base + _domain_args("domain-retire", "organization", "org-cli", "sales"))
             self.assertEqual(status, 0)
             self.assertEqual(json.loads(stdout)["decision"], "retired")
 
             status, stdout, _stderr = run_cli(
-                base
-                + [
-                    "memory",
-                    "domain-capture",
-                    "--scope-kind",
-                    "user",
-                    "--scope-ref",
-                    "user-cli",
-                    "--domain",
-                    "ads",
-                    "--mapping",
-                    "ROAS=return_on_ad_spend",
-                ]
+                base + _domain_args(
+                    "domain-capture", "user", "user-cli", "ads",
+                    "--mapping", "ROAS=return_on_ad_spend",
+                ),
             )
             self.assertEqual(status, 0)
             reject_id = json.loads(stdout)["candidate"]["candidate_id"]

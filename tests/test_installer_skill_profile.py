@@ -13,7 +13,7 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, run_cli
 from omh.core.errors import OmhError
 from omh.hashutil import sha256_file
 from omh.install.guidance_projection import catalog_revision
@@ -685,9 +685,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
             install_skill_pack(paths, profile="full")
             full_only_names = self._full_only_names()
 
-            status, stdout, stderr = run_cli(base + ["skill-profile", "status", "--json"], output_json=False)
-            self.assertEqual(status, 0, stderr)
-            report = json.loads(stdout)
+            report = assert_cli_json(self, run_cli(base + ["skill-profile", "status", "--json"], output_json=False))
             self.assertEqual(report["profile_state"]["effective_profile"], "full")
             self.assertEqual(set(report["reconcilable_skills"]), full_only_names)
             prompt_cost = report["profile_state"]["prompt_cost"]
@@ -703,23 +701,19 @@ class SkillProfileReconcileTests(unittest.TestCase):
             self.assertIn("hermes prompt-size --json", prompt_cost["observation_command"])
             assert_excludes(self, prompt_cost, "visibility", "progressive_skill_body_bytes")
 
-            status, stdout, stderr = run_cli(
+            preview = assert_cli_json(self, run_cli(
                 base + ["skill-profile", "reconcile", "--to", "core", "--dry-run", "--json"],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
-            preview = json.loads(stdout)
+            ))
             self.assertTrue(preview["dry_run"])
             self.assertEqual(set(preview["would_remove_skills"]), full_only_names)
             for name in full_only_names:
                 self.assertTrue((paths.skills_dir / skill_install_relative_dir(name) / "SKILL.md").exists(), name)
 
-            status, stdout, stderr = run_cli(
+            applied = assert_cli_json(self, run_cli(
                 base + ["skill-profile", "reconcile", "--to", "core", "--json"],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
-            applied = json.loads(stdout)
+            ))
             self.assertEqual(set(applied["removed_skills"]), full_only_names)
             self.assertEqual(applied["profile_state_after"]["effective_profile"], "core")
             for name in full_only_names:

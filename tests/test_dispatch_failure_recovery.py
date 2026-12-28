@@ -15,7 +15,7 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from _cli_harness import run_cli  # noqa: E402
+from _cli_harness import fanout_dispatch_args, run_cli  # noqa: E402
 from _verification_python import verification_python, verification_python_path  # noqa: E402
 
 from omh.coding.dispatch_failure_recovery import (  # noqa: E402
@@ -1270,19 +1270,7 @@ class FailureRecoveryCliTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             base, repo, goal_file, fanout_id = self._prepared(tmp)
             status, _stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "dispatch",
-                    fanout_id,
-                    "--goal-file",
-                    str(goal_file),
-                    "--repo-root",
-                    str(repo),
-                    "--on-failure",
-                    "switch-owner",
-                ]
+                base + fanout_dispatch_args(fanout_id, str(goal_file), str(repo), "--on-failure", "switch-owner"),
             )
             self.assertEqual(status, 2)
             self.assertIn("switch-owner", stderr)
@@ -1291,19 +1279,10 @@ class FailureRecoveryCliTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             base, repo, goal_file, fanout_id = self._prepared(tmp)
             status, _stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "dispatch",
-                    fanout_id,
-                    "--goal-file",
-                    str(goal_file),
-                    "--repo-root",
-                    str(repo),
-                    "--on-failure",
-                    "retarget:not-an-owner",
-                ]
+                base + fanout_dispatch_args(
+                    fanout_id, str(goal_file), str(repo),
+                    "--on-failure", "retarget:not-an-owner",
+                ),
             )
             self.assertEqual(status, 2)
             self.assertIn("not-an-owner", stderr)
@@ -1312,18 +1291,7 @@ class FailureRecoveryCliTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             base, repo, goal_file, fanout_id = self._prepared(tmp)
             status, stdout, _stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "dispatch",
-                    fanout_id,
-                    "--goal-file",
-                    str(goal_file),
-                    "--repo-root",
-                    str(repo),
-                    "--dry-run",
-                ]
+                base + fanout_dispatch_args(fanout_id, str(goal_file), str(repo), "--dry-run"),
             )
             self.assertEqual(status, 0, stdout)
             summary = json.loads(stdout)

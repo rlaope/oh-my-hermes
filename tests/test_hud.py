@@ -15,6 +15,10 @@ from _cli_harness import cli_homes, run_cli
 from _platform_support import requires_posix_permissions
 
 
+def _full_hud_args(*options: str) -> list[str]:
+    return ["hud", "--json", "--preset", "full", *options]
+
+
 class HudCliTests(unittest.TestCase):
     def test_hud_marks_a_run_updated_now_as_recent_and_active(self) -> None:
         import time
@@ -949,17 +953,10 @@ class HudCliTests(unittest.TestCase):
             run_id = json.loads(stdout)["runtime"]["run"]["run_id"]
 
             status, stdout, stderr = run_cli(
-                [
-                    *cli_homes(omh_home, hermes_home),
-                    "hud",
-                    "--json",
-                    "--preset",
-                    "full",
-                    "--tokens-remaining",
-                    "1200",
-                    "--token-budget",
-                    "4000",
-                ]
+                [*cli_homes(omh_home, hermes_home), *_full_hud_args(
+                    "--tokens-remaining", "1200",
+                    "--token-budget", "4000",
+                )],
             )
 
             self.assertEqual(stderr, "")
@@ -1002,16 +999,7 @@ class HudCliTests(unittest.TestCase):
             })
             write_json_fixture(run_dir / "delegation.json", {"observed": True, "result": "completed"})
 
-            status, stdout, stderr = run_cli(
-                [
-                    *cli_homes(omh_home, hermes_home),
-                    "hud",
-                    "--json",
-                    "--preset",
-                    "full",
-                ],
-                output_json=False,
-            )
+            status, stdout, stderr = run_cli([*cli_homes(omh_home, hermes_home), *_full_hud_args()], output_json=False)
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)

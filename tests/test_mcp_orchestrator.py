@@ -88,6 +88,10 @@ def _write_dag_record(
     return target
 
 
+def _mcp_install_args(host: str, *options: str) -> list[str]:
+    return ["mcp", "install", "--host", host, *options]
+
+
 class McpOrchestratorToolsTests(unittest.TestCase):
     def test_tools_list_exposes_all_allowlisted_tools(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -497,16 +501,7 @@ class McpInstallCliTests(unittest.TestCase):
 
             # Dry run previews without writing
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
-                    "cursor",
-                    "--config-path",
-                    str(config_file),
-                    "--dry-run",
-                ]
+                base + _mcp_install_args("cursor", "--config-path", str(config_file), "--dry-run"),
             )
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
@@ -521,19 +516,12 @@ class McpInstallCliTests(unittest.TestCase):
 
             # Actual write
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
+                base + _mcp_install_args(
                     "cursor",
-                    "--command",
-                    "/usr/local/bin/omh",
-                    "--config-path",
-                    str(config_file),
-                    "--scope",
-                    "project",
-                ]
+                    "--command", "/usr/local/bin/omh",
+                    "--config-path", str(config_file),
+                    "--scope", "project",
+                ),
             )
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
@@ -551,19 +539,12 @@ class McpInstallCliTests(unittest.TestCase):
 
             # Second run with matching scope is idempotent
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
+                base + _mcp_install_args(
                     "cursor",
-                    "--command",
-                    "/usr/local/bin/omh",
-                    "--config-path",
-                    str(config_file),
-                    "--scope",
-                    "project",
-                ]
+                    "--command", "/usr/local/bin/omh",
+                    "--config-path", str(config_file),
+                    "--scope", "project",
+                ),
             )
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
@@ -578,7 +559,7 @@ class McpInstallCliTests(unittest.TestCase):
             # claude-code
             claude_path = root / ".mcp.json"
             status, stdout, stderr = run_cli(
-                base + ["mcp", "install", "--host", "claude-code", "--config-path", str(claude_path)]
+                base + _mcp_install_args("claude-code", "--config-path", str(claude_path)),
             )
             self.assertEqual((status, stderr), (0, ""))
             self.assertTrue(json.loads(stdout)["written"])
@@ -586,9 +567,7 @@ class McpInstallCliTests(unittest.TestCase):
 
             # codex (TOML with all allowlisted enabled_tools)
             codex_path = root / "config.toml"
-            status, stdout, stderr = run_cli(
-                base + ["mcp", "install", "--host", "codex", "--config-path", str(codex_path)]
-            )
+            status, stdout, stderr = run_cli(base + _mcp_install_args("codex", "--config-path", str(codex_path)))
             self.assertEqual((status, stderr), (0, ""))
             self.assertTrue(json.loads(stdout)["written"])
             parsed_toml = tomllib.loads(codex_path.read_text(encoding="utf-8"))
@@ -596,9 +575,7 @@ class McpInstallCliTests(unittest.TestCase):
 
             # opencode
             opencode_path = root / "opencode.json"
-            status, stdout, stderr = run_cli(
-                base + ["mcp", "install", "--host", "opencode", "--config-path", str(opencode_path)]
-            )
+            status, stdout, stderr = run_cli(base + _mcp_install_args("opencode", "--config-path", str(opencode_path)))
             self.assertEqual((status, stderr), (0, ""))
             self.assertTrue(json.loads(stdout)["written"])
             opencode_cfg = json.loads(opencode_path.read_text(encoding="utf-8"))
@@ -613,17 +590,7 @@ class McpInstallCliTests(unittest.TestCase):
             for bad_cmd in ("", "   ", "\t\n"):
                 with self.subTest(command=bad_cmd):
                     status, stdout, stderr = run_cli(
-                        base
-                        + [
-                            "mcp",
-                            "install",
-                            "--host",
-                            "cursor",
-                            "--command",
-                            bad_cmd,
-                            "--config-path",
-                            str(config_file),
-                        ]
+                        base + _mcp_install_args("cursor", "--command", bad_cmd, "--config-path", str(config_file)),
                     )
                     self.assertEqual(status, 2)
                     self.assertEqual(stdout, "")
@@ -641,17 +608,7 @@ class McpInstallCliTests(unittest.TestCase):
             # Project scope defaults to portable=True (no absolute home paths embedded)
             claude_project = root / "repo" / ".mcp.json"
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
-                    "claude-code",
-                    "--scope",
-                    "project",
-                    "--config-path",
-                    str(claude_project),
-                ]
+                base + _mcp_install_args("claude-code", "--scope", "project", "--config-path", str(claude_project)),
             )
             self.assertEqual((status, stderr), (0, ""))
             claude_payload = json.loads(stdout)
@@ -664,17 +621,7 @@ class McpInstallCliTests(unittest.TestCase):
 
             codex_project = root / "repo" / ".codex" / "config.toml"
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
-                    "codex",
-                    "--scope",
-                    "project",
-                    "--config-path",
-                    str(codex_project),
-                ]
+                base + _mcp_install_args("codex", "--scope", "project", "--config-path", str(codex_project)),
             )
             self.assertEqual((status, stderr), (0, ""))
             codex_payload = json.loads(stdout)
@@ -688,18 +635,12 @@ class McpInstallCliTests(unittest.TestCase):
             # User scope with explicit --portable omits absolute homes
             user_portable = root / "user-portable.json"
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
+                base + _mcp_install_args(
                     "claude-code",
-                    "--scope",
-                    "user",
+                    "--scope", "user",
                     "--portable",
-                    "--config-path",
-                    str(user_portable),
-                ]
+                    "--config-path", str(user_portable),
+                ),
             )
             self.assertEqual((status, stderr), (0, ""))
             user_portable_payload = json.loads(stdout)
@@ -709,18 +650,12 @@ class McpInstallCliTests(unittest.TestCase):
             # Project scope with explicit --no-portable opts back into absolute homes
             project_non_portable = root / "project-non-portable.json"
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "mcp",
-                    "install",
-                    "--host",
+                base + _mcp_install_args(
                     "claude-code",
-                    "--scope",
-                    "project",
+                    "--scope", "project",
                     "--no-portable",
-                    "--config-path",
-                    str(project_non_portable),
-                ]
+                    "--config-path", str(project_non_portable),
+                ),
             )
             self.assertEqual((status, stderr), (0, ""))
             non_portable_payload = json.loads(stdout)

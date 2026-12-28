@@ -20,7 +20,7 @@ import unittest
 from _assertions import assert_contains, assert_excludes
 from _test_temp_root import temporary_root
 from _installed_home import InstalledHomeTests
-from _cli_harness import run_cli, turn_omh_on
+from _cli_harness import assert_cli_ok, run_cli, turn_omh_on
 from _legacy_display import brand_legacy_home, seed_legacy_widget
 from _platform_support import requires_posix_permissions, requires_symlinks
 from omh.install.config_adapter import external_dirs, memory_provider_selection, plugin_omh_home_setting
@@ -1258,9 +1258,7 @@ class UpgradeFromLastReleaseTests(unittest.TestCase):
             fixture = self._restore_v3_0_2(root)
             base = ["--omh-home", str(root / "omh"), "--hermes-home", str(root / "hermes")]
 
-            status, stdout, stderr = run_cli([*base, "update"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli([*base, "update"], output_json=False))
             primary = (root / self.PRIMARY).read_text(encoding="utf-8")
             bot = (root / self.BOT).read_text(encoding="utf-8")
             shared = (root / self.SHARED).read_text(encoding="utf-8")
@@ -1296,9 +1294,7 @@ class UpgradeFromLastReleaseTests(unittest.TestCase):
                     self.assertFalse({"display.interface", "display.skin", "display.sections"} & set(record["keys"]))
 
             configs = {rel: (root / rel).read_bytes() for rel in (self.PRIMARY, self.BOT, self.SHARED)}
-            status, stdout, stderr = run_cli([*base, "update"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli([*base, "update"], output_json=False))
             self.assertEqual({rel: (root / rel).read_bytes() for rel in configs}, configs)
             # No display block at all, primary or profile, not only no stock-Hermes header.
             self.assertNotIn("Hermes display", stdout)

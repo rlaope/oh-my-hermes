@@ -29,7 +29,7 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_ok, cli_homes, run_cli
 from _local_package import load_local_package
 from _platform_support import requires_posix
 
@@ -1323,8 +1323,7 @@ class SetupTurnsMemoryOnTests(unittest.TestCase):
 
     def test_setup_turns_memory_on_when_the_slot_is_free(self) -> None:
         with temporary_root() as root:
-            status, stdout, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["setup"]))
             self.assertEqual(json.loads(stdout)["steps"]["apply"]["memory_provider"]["selected"], MEMORY_PROVIDER_NAME)
             self.assertIn("provider: omh", (root / ".hermes" / "config.yaml").read_text(encoding="utf-8"))
 
@@ -1334,8 +1333,7 @@ class SetupTurnsMemoryOnTests(unittest.TestCase):
             config.parent.mkdir(parents=True, exist_ok=True)
             config.write_text("memory:\n  provider: honcho\n", encoding="utf-8")
 
-            status, stdout, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["setup"]))
             provider = json.loads(stdout)["steps"]["apply"]["memory_provider"]
             self.assertFalse(provider["changed"])
             self.assertEqual(provider["selected"], "honcho")
@@ -1351,8 +1349,7 @@ class SetupTurnsMemoryOnTests(unittest.TestCase):
 
     def test_a_dry_run_setup_writes_no_provider_selection(self) -> None:
         with temporary_root() as root:
-            status, _, stderr = run_cli(self._base(root) + ["setup", "--dry-run"])
-            self.assertEqual(status, 0, stderr)
+            _ = assert_cli_ok(self, run_cli(self._base(root) + ["setup", "--dry-run"]))
             self.assertFalse((root / ".hermes" / "config.yaml").exists())
 
     def test_the_summary_tells_the_user_memory_is_on(self) -> None:
@@ -1372,8 +1369,7 @@ class SetupTurnsMemoryOnTests(unittest.TestCase):
     def test_an_operator_can_still_hand_the_slot_back(self) -> None:
         with temporary_root() as root:
             run_cli(self._base(root) + ["setup"])
-            status, stdout, stderr = run_cli(self._base(root) + ["memory", "provider", "--disable"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["memory", "provider", "--disable"]))
             self.assertTrue(json.loads(stdout)["changed"])
             self.assertFalse(json.loads(stdout)["is_omh"])
 

@@ -24,7 +24,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _cli_harness import run_cli, turn_omh_on
+from _cli_harness import assert_cli_ok, run_cli, turn_omh_on
 from _local_package import load_local_package
 from _platform_support import requires_symlinks
 
@@ -128,11 +128,10 @@ class SharedStoreUninstallTests(_Fixture):
         private = self.root / "private-omh"
         private.mkdir()
         # An unshared path is not ownership evidence: install the real pack.
-        status, _, stderr = run_cli([
+        _ = assert_cli_ok(self, run_cli([
             "--hermes-home", str(bot), "--omh-home", str(private),
             "setup", "--core", "--yes", "--no-interactive", "--no-menubar", "--json",
-        ])
-        self.assertEqual(status, 0, stderr)
+        ]))
         _write(private / "runtime" / "record.json", "{}\n")
         self._profile_binding(bot, private)
         # The primary uses A, not private/skills: private really is unshared.
@@ -146,10 +145,9 @@ class SharedStoreUninstallTests(_Fixture):
         self.assertNotIn((private / "skills").resolve(),
                          _external_paths(primary_before.decode("utf-8")))
 
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             ["--hermes-home", str(bot), "uninstall", "--all", "--keep-command", "--json"]
-        )
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertFalse(private.exists(), "an unshared profile-local store was not removed")
         self.assertTrue(self.omh.is_dir(), json.loads(stdout))
         self.assertEqual((self.hermes / "config.yaml").read_bytes(), primary_before)
@@ -170,12 +168,10 @@ class SharedStoreUninstallTests(_Fixture):
         _write(skill, "# shared skill\n")
         before = (self.hermes / "config.yaml").read_bytes()
 
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             ["--hermes-home", str(bot), "--omh-home", str(self.omh),
              "uninstall", "--all", "--keep-command", "--json"]
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertTrue(self.omh.is_dir(), "skills-only sharing was ignored")
         self.assertEqual(sentinel.read_bytes(), b'{"shared": true}\n')
         self.assertTrue(skill.is_file())
@@ -253,11 +249,9 @@ class SharedStoreUninstallTests(_Fixture):
         _write(self.omh / "runtime" / "sentinel.json", '{"keep": true}\n')
         before = self._file_snapshot(self.root)
 
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             ["--hermes-home", str(bot), "uninstall", "--dry-run", "--keep-command", "--json"]
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertTrue(json.loads(stdout)["dry_run"])
         self.assertEqual(self._file_snapshot(self.root), before)
 
@@ -267,11 +261,9 @@ class SharedStoreUninstallTests(_Fixture):
         _write(bot / "SOUL.md", "Bot profile identity.\n")
         self._setup_primary()
 
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             ["--hermes-home", str(bot), "uninstall", "--all", "--dry-run", "--keep-command", "--json"]
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertNotIn(self.omh.resolve(),
                          {Path(value).resolve() for value in json.loads(stdout)["would_remove"]},
                          "dry-run advertises destructive shared-store removal")
@@ -346,11 +338,9 @@ class RegistrationOptOutTests(_Fixture):
         sentinel = runtime / "runtime" / "sentinel.json"
         before = sentinel.read_bytes()
 
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             ["--hermes-home", str(bot), "uninstall", "--registration-only", "--json"]
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertIsInstance(json.loads(stdout), dict)
         config = read_config(bot / "config.yaml")
         self.assertEqual(Path(plugin_omh_home_setting(config)).resolve(), runtime.resolve())
@@ -517,7 +507,7 @@ class UpdateJsonTests(_Fixture):
         bot = self.hermes / "profiles" / "bot"
         bot.mkdir(parents=True)
         _write(bot / "SOUL.md", "Bot profile identity.\n")
-        status, _, stderr = run_cli(
+        _ = assert_cli_ok(self, run_cli(
             [
                 "--hermes-home",
                 str(self.hermes),
@@ -530,8 +520,7 @@ class UpdateJsonTests(_Fixture):
                 "--no-menubar",
                 "--json",
             ]
-        )
-        self.assertEqual(status, 0, stderr)
+        ))
         turn_omh_on(["--omh-home", str(self.omh), "--hermes-home", str(self.hermes)])
         protected = bot / "plugins" / "omh" / "local-note.txt"
         _write(protected, "Synthetic personal local addition.\n")

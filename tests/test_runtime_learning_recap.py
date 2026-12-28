@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from _fixture_files import write_json_fixture
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -827,28 +827,22 @@ class RuntimeLearningRecapCliTest(unittest.TestCase):
                 paths.runtime_runs_dir / run_id,
                 _observation(run_id, "merge", "observed", evidence_refs=["merge_commit:deadbee"]),
             )
-            status, stdout, stderr = run_cli(base + ["learning", "recap", "build", run_id, "--dry-run"])
-            self.assertEqual(status, 0, stderr)
-            dry = json.loads(stdout)
+            dry = assert_cli_json(self, run_cli(base + ["learning", "recap", "build", run_id, "--dry-run"]))
             self.assertFalse(dry["recorded"])
             self.assertEqual(dry["runtime_learning_recap"]["observed_completion"]["state"], "completed")
             self.assertEqual(len(list(paths.learning_recaps_dir.glob("*.json"))), 1)
 
-            status, stdout, stderr = run_cli(base + ["learning", "recap", "list", "--run-id", run_id])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["learning", "recap", "list", "--run-id", run_id]))
             listed = json.loads(stdout)["recaps"]
             self.assertEqual(len(listed), 1)
             self.assertEqual(listed[0]["operator_outcome_authority"], "operator_supplied")
 
-            status, stdout, stderr = run_cli(base + ["learning", "recap", "show", recap["recap_id"]])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["learning", "recap", "show", recap["recap_id"]]))
             self.assertEqual(json.loads(stdout)["recap_id"], recap["recap_id"])
 
-            status, stdout, stderr = run_cli(
+            recorded = assert_cli_json(self, run_cli(
                 base + ["learning", "record", "--from-runtime-run", run_id, "--outcome", "useful"]
-            )
-            self.assertEqual(status, 0, stderr)
-            recorded = json.loads(stdout)
+            ))
             self.assertEqual(recorded["runtime_learning_recap"]["observed_completion"]["state"], "completed")
             self.assertEqual(recorded["trace"]["status"]["outcome_authority"], "operator_supplied")
             self.assertTrue(recorded["runtime_learning_recap_ref"].startswith("omh-runtime-learning-recap:"))

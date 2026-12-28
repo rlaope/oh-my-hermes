@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, assert_cli_ok, checkout_capture_args, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -184,17 +184,12 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             self.assertEqual(json.loads(stdout)["package_id"], "checkout-qa")
 
-            status, stdout, stderr = run_cli(base + ["show", "--package-id", "checkout-qa", "--json"])
-
-            self.assertEqual(status, 0, stderr)
-            card = json.loads(stdout)
+            card = assert_cli_json(self, run_cli(base + ["show", "--package-id", "checkout-qa", "--json"]))
             self.assertEqual(card["schema_version"], "web_visual_qa_message_card/v1")
             self.assertEqual(card["route"]["label"], "Operator review required")
             self.assertEqual(card["attachment_summary"]["eligible_count"], 1)
 
-            status, stdout, stderr = run_cli(base + ["show", "--package-id", "checkout-qa"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["show", "--package-id", "checkout-qa"], output_json=False))
             self.assertIn("Web visual QA message card", stdout)
             self.assertIn("Route: Operator review required", stdout)
             self.assertIn("Attachments: 1 eligible, 0 blocked; delivery not observed", stdout)
@@ -228,7 +223,7 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
             capture_path = root / "desktop.png"
             base = ["--omh-home", str(root / ".omh"), "web-qa"]
 
-            status, stdout, stderr = run_cli(
+            package = assert_cli_json(self, run_cli(
                 base
                 + [
                     "package",
@@ -245,10 +240,7 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
                     ),
                     "--json",
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            package = json.loads(stdout)
+            ))
             self.assertEqual(package["captures"][0]["evidence_summary"], "Status: checkout still overlaps:redacted:eligible")
             self.assertEqual(package["captures"][0]["redaction_status"], "unknown")
             self.assertEqual(package["captures"][0]["attachment"], "eligible")
@@ -285,32 +277,17 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             self.assertEqual(json.loads(stdout)["status"], "prepared")
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "capture-file",
-                    "--package-id",
-                    "checkout-qa",
-                    "--capture-id",
-                    "desktop",
-                    "--source-path",
+            package = assert_cli_json(self, run_cli(
+                base + checkout_capture_args(
                     str(source_path),
-                    "--role",
-                    "desktop",
-                    "--viewport",
-                    "desktop-1440",
-                    "--summary",
-                    "Desktop checkout screenshot imported from browser QA.",
-                    "--redaction-status",
-                    "not_needed",
-                    "--attachment",
-                    "eligible",
+                    "--role", "desktop",
+                    "--viewport", "desktop-1440",
+                    "--summary", "Desktop checkout screenshot imported from browser QA.",
+                    "--redaction-status", "not_needed",
+                    "--attachment", "eligible",
                     "--json",
-                ]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            package = json.loads(stdout)
+                ),
+            ))
             capture = package["captures"][0]
             managed_path = Path(capture["path_or_uri"])
             self.assertTrue(managed_path.is_file())
@@ -320,10 +297,7 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
             self.assertEqual(capture["sha256"], hashlib.sha256(screenshot_bytes).hexdigest())
             self.assertEqual(capture["mime_type"], "image/png")
 
-            status, stdout, stderr = run_cli(base + ["show", "--package-id", "checkout-qa", "--json"])
-
-            self.assertEqual(status, 0, stderr)
-            card = json.loads(stdout)
+            card = assert_cli_json(self, run_cli(base + ["show", "--package-id", "checkout-qa", "--json"]))
             attachment = card["attachment_projection"]["items"][0]
             self.assertEqual(attachment["path_or_uri"], str(managed_path))
             self.assertEqual(attachment["capture_origin"], "imported_local_file")
@@ -342,19 +316,7 @@ class WebVisualQaMessageCardTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "capture-file",
-                    "--package-id",
-                    "checkout-qa",
-                    "--capture-id",
-                    "desktop",
-                    "--source-path",
-                    str(source_path),
-                    "--summary",
-                    "Desktop checkout screenshot.",
-                    "--json",
-                ]
+                base + checkout_capture_args(str(source_path), "--summary", "Desktop checkout screenshot.", "--json"),
             )
 
             self.assertEqual(status, 2)

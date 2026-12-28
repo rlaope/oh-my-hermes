@@ -27,7 +27,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -637,9 +637,7 @@ class ApprovalCliTests(unittest.TestCase):
             self.assertIn("granted", text)
             self.assertIn("proves consent was given", text)
 
-            status, stdout, stderr = run_cli(base + ["runtime", "approvals", "--json"])
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, run_cli(base + ["runtime", "approvals", "--json"]))
             self.assertEqual(payload["schema_version"], "runtime_approval_receipts_view/v1")
             self.assertEqual(payload["receipt_count"], 1)
             self.assertTrue(payload["store_ok"])
@@ -653,9 +651,7 @@ class ApprovalCliTests(unittest.TestCase):
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
             mint_approval_receipt(paths, now=T0, **GRANT)
             mint_approval_receipt(paths, now=T0, **{**GRANT, "run_id": "run-2"})
-            status, stdout, stderr = run_cli(base + ["runtime", "approvals", "--run", "run-2", "--json"])
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, run_cli(base + ["runtime", "approvals", "--run", "run-2", "--json"]))
             self.assertEqual([row["run_id"] for row in payload["receipts"]], ["run-2"])
 
     def test_no_cli_path_mints_an_approval(self) -> None:

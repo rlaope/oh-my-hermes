@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_project, temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -505,9 +505,7 @@ class GoalJourneyCliTests(unittest.TestCase):
             self._create(root)
             command = _base(root) + ["goal", "journey", "--goal", "goal-cli-journey"]
 
-            status, stdout, stderr = run_cli(command, output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(command, output_json=False))
             self.assertTrue(stdout.startswith("Goal goal-cli-journey"), stdout)
             self.assertIn(GOAL_JOURNEY_CLAIM_BOUNDARY, stdout)
 
@@ -524,9 +522,7 @@ class GoalJourneyCliTests(unittest.TestCase):
 
             # run_cli sets OMH_OUTPUT=json, which is how wrappers ask for the
             # payload without spelling --json on every call.
-            status, stdout, stderr = run_cli(_base(root) + ["goal", "journey", "--goal", "goal-cli-journey"])
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(_base(root) + ["goal", "journey", "--goal", "goal-cli-journey"]))
             self.assertEqual(json.loads(stdout)["journey"]["goal_id"], "goal-cli-journey")
 
     def test_missing_goal_reports_a_readable_error_not_a_traceback(self) -> None:

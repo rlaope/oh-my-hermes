@@ -21,7 +21,7 @@ import unittest
 from unittest.mock import patch
 
 from _installed_home import InstalledHomeTests
-from _cli_harness import cli_homes, run_cli, turn_omh_on
+from _cli_harness import assert_cli_ok, cli_homes, run_cli, turn_omh_on
 from _module_patch import patch_modules
 from omh.config_adapter import ensure_plugin_omh_home, plugin_omh_home_setting, remove_plugin_omh_home
 from omh.plugin_bundle.omh import runtime_paths
@@ -85,12 +85,10 @@ class SetupBindsPluginHomeTests(_IsolatedHome):
         self.assertTrue(before.changed, before.message)
         self.config_path.write_text(before.text, encoding="utf-8")
 
-        status, _stdout, stderr = run_cli(
+        _stdout = assert_cli_ok(self, run_cli(
             [*cli_homes(default, self.hermes_home), "update", "--json"],
             output_json=False,
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertEqual(plugin_omh_home_setting(self.config()), default.as_posix())
 
     def test_a_setting_already_in_the_config_is_never_replaced(self) -> None:
@@ -114,12 +112,10 @@ class SetupBindsPluginHomeTests(_IsolatedHome):
         self.config_path.write_text(before.text, encoding="utf-8")
         self.assertEqual(self.plugin_binds(), self.root / ".omh")
 
-        status, _stdout, stderr = run_cli(
+        _stdout = assert_cli_ok(self, run_cli(
             [*cli_homes(store, self.hermes_home), "update", "--json"],
             output_json=False,
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertEqual(self.plugin_binds(), store)
 
     def test_uninstall_takes_back_the_setting_it_recorded(self) -> None:
@@ -129,11 +125,9 @@ class SetupBindsPluginHomeTests(_IsolatedHome):
         self.setup_at(store, "--with-plugin", "--yes")
         self.assertEqual(plugin_omh_home_setting(self.config()), store.as_posix())
 
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             [*cli_homes(store, self.hermes_home), "uninstall"],
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         rows = {row["key"]: row["status"] for row in json.loads(stdout)["config_keys"]}
         self.assertEqual(rows["plugins.entries.omh.settings.omh_home"], "reversed")
         self.assertEqual(self.config(), "version: 1\n")
@@ -147,11 +141,9 @@ class SetupBindsPluginHomeTests(_IsolatedHome):
         )
         self.setup_at(store, "--with-plugin", "--yes")
 
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             [*cli_homes(store, self.hermes_home), "uninstall"],
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         rows = {row["key"]: row["status"] for row in json.loads(stdout)["config_keys"]}
         self.assertEqual(rows["plugins.entries.omh.settings.omh_home"], "unrecorded")
         self.assertEqual(plugin_omh_home_setting(self.config()), store.as_posix())
@@ -254,12 +246,10 @@ class ProfileStoreChoiceTests(_IsolatedHome):
         (bare / "config.yaml").write_text(before.text, encoding="utf-8")
         self.assertEqual(runtime_paths.resolve_homes(hermes_home=bare)[0], self.root / ".omh")
 
-        status, _stdout, stderr = run_cli(
+        _stdout = assert_cli_ok(self, run_cli(
             [*cli_homes(store, self.hermes_home), "update", "--json"],
             output_json=False,
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertEqual(runtime_paths.resolve_homes(hermes_home=bare)[0], store)
 
     def test_uninstall_takes_back_only_the_profile_setting_it_wrote(self) -> None:
@@ -273,11 +263,9 @@ class ProfileStoreChoiceTests(_IsolatedHome):
         self.setup_at(store, "--with-plugin", "--yes")
         self.assertEqual(plugin_omh_home_setting(self.profile_config(bare)), store.as_posix())
 
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             [*cli_homes(store, self.hermes_home), "uninstall"],
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         rows = {
             entry["profile"]: {row["key"]: row["status"] for row in entry.get("config_keys", [])}
             for entry in json.loads(stdout)["hermes_profiles"]

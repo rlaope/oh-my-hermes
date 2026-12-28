@@ -24,6 +24,14 @@ from omh.surfaces.menubar_status import _display, _models_card, _sessions_card, 
 from omh.targets import record_target_observation
 
 
+def _menubar_args(omh_home: Path, hermes_home: Path, *options: str) -> list[str]:
+    return [*cli_homes(omh_home, hermes_home), "menubar", "status", *options]
+
+
+def _delegate_args(*options: str) -> list[str]:
+    return ["coding", "delegate", "--record", "--executor", "codex", *options]
+
+
 class MenubarStatusTests(unittest.TestCase):
     def test_menu_bar_title_is_count_only_when_processes_and_sessions_are_observed(self) -> None:
         display = _display(
@@ -92,10 +100,7 @@ class MenubarStatusTests(unittest.TestCase):
             connection.commit()
             connection.close()
 
-            status, stdout, stderr = run_cli(
-                [*cli_homes(omh_home, hermes_home), "menubar", "status"],
-                output_json=False,
-            )
+            status, stdout, stderr = run_cli(_menubar_args(omh_home, hermes_home), output_json=False)
 
             self.assertEqual((status, stderr), (0, ""))
             current_line = next(line for line in stdout.splitlines() if line.startswith("  current"))
@@ -112,7 +117,7 @@ class MenubarStatusTests(unittest.TestCase):
             )
 
             status, stdout, stderr = run_cli(
-                [*cli_homes(omh_home, hermes_home), "menubar", "status", "--json"],
+                _menubar_args(omh_home, hermes_home, "--json"),
                 output_json=False,
             )
 
@@ -237,28 +242,18 @@ class MenubarStatusTests(unittest.TestCase):
             hermes_home = root / ".hermes"
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             status, stdout, stderr = run_cli(
-                [
-                    *cli_homes(omh_home, hermes_home),
-                    "coding",
-                    "delegate",
-                    "--record",
-                    "--executor",
-                    "codex",
-                    "--source",
-                    "discord",
-                    "--channel-ref",
-                    "C123",
+                [*cli_homes(omh_home, hermes_home), *_delegate_args(
+                    "--source", "discord",
+                    "--channel-ref", "C123",
                     "implement safe status feature in src/omh/runtime/status.py without overclaiming",
-                ]
+                )],
             )
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
 
             self._seed_hermes_observers(hermes_home)
 
-            status, stdout, stderr = run_cli(
-                [*cli_homes(omh_home, hermes_home), "menubar", "status"]
-            )
+            status, stdout, stderr = run_cli(_menubar_args(omh_home, hermes_home))
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
@@ -364,9 +359,7 @@ class MenubarStatusTests(unittest.TestCase):
             hermes_home = root / ".hermes"
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
 
-            status, stdout, stderr = run_cli(
-                [*cli_homes(omh_home, hermes_home), "menubar", "status"]
-            )
+            status, stdout, stderr = run_cli(_menubar_args(omh_home, hermes_home))
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
@@ -394,9 +387,7 @@ class MenubarStatusTests(unittest.TestCase):
                 0,
             )
 
-            status, stdout, stderr = run_cli(
-                [*cli_homes(omh_home, hermes_home), "menubar", "status"]
-            )
+            status, stdout, stderr = run_cli(_menubar_args(omh_home, hermes_home))
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
@@ -414,24 +405,15 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             self.assertEqual(
                 run_cli(
-                    [
-                        *cli_homes(omh_home, hermes_home),
-                        "coding",
-                        "delegate",
-                        "--record",
-                        "--executor",
-                        "codex",
+                    [*cli_homes(omh_home, hermes_home), *_delegate_args(
                         "implement safe status feature without overclaiming",
-                    ]
+                    )],
                 )[0],
                 0,
             )
             self._seed_hermes_observers(hermes_home)
 
-            status, stdout, stderr = run_cli(
-                [*cli_homes(omh_home, hermes_home), "menubar", "status"],
-                output_json=False,
-            )
+            status, stdout, stderr = run_cli(_menubar_args(omh_home, hermes_home), output_json=False)
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
@@ -454,7 +436,7 @@ class MenubarStatusTests(unittest.TestCase):
                 json.loads(stdout)
 
             status, stdout, stderr = run_cli(
-                [*cli_homes(omh_home, hermes_home), "menubar", "status", "--json"],
+                _menubar_args(omh_home, hermes_home, "--json"),
                 output_json=False,
             )
 
@@ -471,25 +453,15 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             self.assertEqual(
                 run_cli(
-                    [
-                        *cli_homes(omh_home, hermes_home),
-                        "coding",
-                        "delegate",
-                        "--record",
-                        "--executor",
-                        "codex",
-                        "--source",
-                        "discord",
-                        "--channel-ref",
-                        "C123",
+                    [*cli_homes(omh_home, hermes_home), *_delegate_args(
+                        "--source", "discord",
+                        "--channel-ref", "C123",
                         "implement safe status feature in src/omh/runtime/status.py without overclaiming",
-                    ]
+                    )],
                 )[0],
                 0,
             )
-            base_status, base_stdout, _ = run_cli(
-                [*cli_homes(omh_home, hermes_home), "menubar", "status"]
-            )
+            base_status, base_stdout, _ = run_cli(_menubar_args(omh_home, hermes_home))
             self.assertEqual(base_status, 0)
             base = json.loads(base_stdout)
             run_id = base["external_coding_executors"][0]["evidence"]["run_id"]
@@ -522,15 +494,10 @@ class MenubarStatusTests(unittest.TestCase):
             })
 
             status, stdout, stderr = run_cli(
-                [
-                    *cli_homes(omh_home, hermes_home),
-                    "menubar",
-                    "status",
-                    "--overlay",
-                    str(overlay_path),
-                    "--now",
-                    "2026-06-18T00:00:05Z",
-                ]
+                _menubar_args(omh_home, hermes_home,
+                    "--overlay", str(overlay_path),
+                    "--now", "2026-06-18T00:00:05Z",
+                ),
             )
 
             self.assertEqual(stderr, "")
@@ -551,15 +518,10 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual([card["title"] for card in payload["display"]["menu_cards"]], ["Sessions", "Models", ""])
 
             status, stdout, stderr = run_cli(
-                [
-                    *cli_homes(omh_home, hermes_home),
-                    "menubar",
-                    "status",
-                    "--overlay",
-                    str(overlay_path),
-                    "--now",
-                    "2026-06-18T00:00:30Z",
-                ]
+                _menubar_args(omh_home, hermes_home,
+                    "--overlay", str(overlay_path),
+                    "--now", "2026-06-18T00:00:30Z",
+                ),
             )
 
             self.assertEqual(stderr, "")
@@ -650,19 +612,10 @@ class MenubarStatusTests(unittest.TestCase):
             ):
                 self.assertEqual(
                     run_cli(
-                        [
-                            *cli_homes(omh_home, hermes_home),
-                            "coding",
-                            "delegate",
-                            "--record",
-                            "--executor",
-                            "codex",
-                            "--source",
-                            "discord",
-                            "--channel-ref",
-                            "C123",
-                            message,
-                        ]
+                        [*cli_homes(omh_home, hermes_home), *_delegate_args(
+                            "--source", "discord",
+                            "--channel-ref", "C123", message,
+                        )],
                     )[0],
                     0,
                 )

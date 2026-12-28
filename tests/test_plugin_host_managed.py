@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli, turn_omh_on
+from _cli_harness import assert_cli_ok, run_cli, turn_omh_on
 from _local_package import load_local_package
 
 load_local_package()
@@ -135,8 +135,7 @@ class HostManagedPluginTests(unittest.TestCase):
         host = host_managed_plugin(self.plugin_dir)
         self.assertIsNotNone(host)
         self.assertEqual(host["installer"], "hermes_git")
-        status, _, stderr = run_cli(self.base + ["update"])
-        self.assertEqual(status, 0, stderr)
+        _ = assert_cli_ok(self, run_cli(self.base + ["update"]))
         self._assert_untouched()
 
     def test_an_omh_manifest_wins_over_a_stale_hermes_record(self) -> None:
@@ -158,8 +157,7 @@ class HostManagedPluginTests(unittest.TestCase):
         self.assertEqual(stray.read_bytes(), before)
         self.assertEqual((self.plugin_dir / PLUGIN_MANAGED_MANIFEST).read_bytes(), manifest_before)
         self.assertIn("unmanaged plugin entries", stderr)
-        status, _, stderr = run_cli(self.base + ["update", "--force"])
-        self.assertEqual(status, 0, stderr)
+        _ = assert_cli_ok(self, run_cli(self.base + ["update", "--force"]))
         self.assertFalse(stray.exists())
         self.assertIsNone(host_managed_plugin(self.plugin_dir))
 
@@ -191,14 +189,12 @@ class HostManagedProfilePluginTests(unittest.TestCase):
             profile.mkdir(parents=True)
             # A real named profile has host identity; an empty shell is ignored.
             (profile / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
-            status, _, stderr = run_cli(base + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _ = assert_cli_ok(self, run_cli(base + ["setup"]))
             turn_omh_on(base)
             plugin_dir = profile / "plugins" / "omh"
             become_hermes_install(plugin_dir)
             skew_one_hook(plugin_dir)
-            status, stdout, stderr = run_cli(base + ["setup", "--force"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["setup", "--force"]))
             row = json.loads(stdout)["hermes_profiles"][0]
             self.assertEqual(row["status"], "host_managed", row)
             self.assertEqual(row["plugin_update_command"], "hermes plugins update omh")

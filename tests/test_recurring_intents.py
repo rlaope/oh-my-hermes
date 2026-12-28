@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -715,7 +715,7 @@ class RecurringIntentCliTests(unittest.TestCase):
             self.assertNotEqual(status, 0)
             self.assertIn("a paused recurring intent cannot record an occurrence", stderr)
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "recurring-intent-activate",
@@ -727,15 +727,13 @@ class RecurringIntentCliTests(unittest.TestCase):
                     "--activation-surface",
                     "hermes-automation",
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             activated = json.loads(stdout)["intent"]
             self.assertEqual(activated["lifecycle"]["state"], "activated")
             self.assertEqual(activated["lifecycle"]["transitions"][-1]["observer"], "hermes-runtime")
             self.assertEqual(activated["lifecycle"]["transitions"][-1]["approval_ref"], "approval-1")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "recurring-intent-occurrence",
@@ -747,9 +745,7 @@ class RecurringIntentCliTests(unittest.TestCase):
                     "--observer",
                     "hermes-runtime",
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertEqual(json.loads(stdout)["intent"]["occurrences"][0]["intent_revision_id"], revision_id)
 
             status, stdout, stderr = run_cli(base + ["recurring-intent-revise", intent_id, "--schedule", "every week"])
@@ -759,23 +755,15 @@ class RecurringIntentCliTests(unittest.TestCase):
             self.assertNotEqual(revised["revision"]["revision_id"], revision_id)
             self.assertEqual(revised["lifecycle"]["state"], "paused")
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent-list"])
-
-            self.assertEqual(status, 0, stderr)
-            listing = json.loads(stdout)
+            listing = assert_cli_json(self, run_cli(base + ["recurring-intent-list"]))
             self.assertEqual(listing["schema_version"], "omh_ops_recurring_intent_list/v1")
             self.assertEqual(listing["intents"][0]["occurrence_count"], 1)
             self.assertEqual(listing["intents"][0]["current_revision_occurrence_count"], 0)
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent-show", intent_id])
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-show", intent_id]))
             self.assertEqual(json.loads(stdout)["intent"]["intent_id"], intent_id)
 
-            status, stdout, stderr = run_cli(base + ["validate"])
-
-            self.assertEqual(status, 0, stderr)
-            validation = json.loads(stdout)
+            validation = assert_cli_json(self, run_cli(base + ["validate"]))
             self.assertTrue(validation["ok"])
             self.assertEqual(validation["recurring_intents"]["intent_count"], 1)
 
@@ -784,17 +772,13 @@ class RecurringIntentCliTests(unittest.TestCase):
             omh_home = Path(tmp) / ".omh"
             base = ["--omh-home", str(omh_home), "ops"]
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent", REQUEST, "--dry-run"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent", REQUEST, "--dry-run"], output_json=False))
             self.assertFalse(stdout.lstrip().startswith("{"))
             self.assertIn("lifecycle: paused", stdout)
             self.assertIn("overlap posture: unspecified", stdout)
             self.assertIn("OMH runs no scheduler", stdout)
 
-            status, stdout, stderr = run_cli(base + ["recurring-intent-list"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-list"], output_json=False))
             self.assertEqual(stdout.strip(), "No recurring intents recorded.")
 
     def test_cli_rejects_a_traversal_intent_id(self) -> None:

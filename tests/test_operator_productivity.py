@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -57,7 +57,7 @@ class OperatorProductivityTests(unittest.TestCase):
             root = Path(tmp)
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
 
-            status, stdout, stderr = run_cli(
+            preview = assert_cli_json(self, run_cli(
                 base
                 + [
                     "ops",
@@ -67,16 +67,13 @@ class OperatorProductivityTests(unittest.TestCase):
                     "coding",
                     "show manager quality and throughput for Codex coding review work",
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            preview = json.loads(stdout)
+            ))
             self.assertFalse(preview["store"]["written"])
             self.assertEqual(preview["card"]["manager_view"]["focus"], "coding")
             self.assertEqual(preview["card"]["status_card"]["next_action"], "prepare_coding_lane")
             self.assertFalse((root / ".omh" / "agent-ops").exists())
 
-            status, stdout, stderr = run_cli(
+            created = assert_cli_json(self, run_cli(
                 base
                 + [
                     "ops",
@@ -85,32 +82,23 @@ class OperatorProductivityTests(unittest.TestCase):
                     "review",
                     "review AI agent work quality blockers and CI gaps",
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            created = json.loads(stdout)
+            ))
             card_id = created["card"]["card_id"]
             self.assertTrue(created["store"]["written"])
             self.assertTrue((root / ".omh" / "agent-ops" / "reviews" / f"{card_id}.json").exists())
 
-            status, stdout, stderr = run_cli(base + ["ops", "agent-review-list"])
-            self.assertEqual(status, 0, stderr)
-            listed = json.loads(stdout)
+            listed = assert_cli_json(self, run_cli(base + ["ops", "agent-review-list"]))
             self.assertEqual(listed["count"], 1)
             self.assertEqual(listed["cards"][0]["card_id"], card_id)
 
-            status, stdout, stderr = run_cli(base + ["ops", "agent-review-show", card_id])
-            self.assertEqual(status, 0, stderr)
-            shown = json.loads(stdout)
+            shown = assert_cli_json(self, run_cli(base + ["ops", "agent-review-show", card_id]))
             self.assertEqual(shown["card"]["card_id"], card_id)
 
             status, stdout, stderr = run_cli(base + ["ops", "agent-review-show", "../outside"])
             self.assertNotEqual(status, 0)
             self.assertIn("letters, digits, and hyphens", stderr)
 
-            status, stdout, stderr = run_cli(base + ["ops", "validate"])
-            self.assertEqual(status, 0, stderr)
-            validation = json.loads(stdout)
+            validation = assert_cli_json(self, run_cli(base + ["ops", "validate"]))
             self.assertTrue(validation["ok"])
             self.assertEqual(validation["agent_ops_reviews"]["card_count"], 1)
 

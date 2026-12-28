@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from omh.workflows.agent_board import AgentBoard, AgentBoardRequest, HostIdentity, NativeAction
 
 from _assertions import assert_excludes, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -854,7 +854,7 @@ class AgentBoardFoundation(unittest.TestCase):
         self.assertEqual(section(shipped, "provenance")["native_calls"], 0)
         with TemporaryDirectory(prefix="agent-board-example-") as temporary:
             home = Path(temporary)
-            status, stdout, stderr = run_cli(["--omh-home", str(home / "omh"), "--hermes-home", str(home / "hermes"),
+            status, stdout, stderr = run_cli([*cli_homes(home / "omh", home / "hermes"),
                                               "chat", "interact", "--source", "discord", "--json", NATIVE_ACTIONS_MESSAGE])
         self.assertEqual(status, 0, stderr)
         cli_actions = section(parsed_object(stdout), "chat_response")["actions"]

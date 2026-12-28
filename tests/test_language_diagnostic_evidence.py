@@ -16,7 +16,7 @@ from pathlib import Path
 import unittest
 
 from _assertions import assert_contains, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from omh.quality import language_diagnostic_evidence as module
 from omh.quality.language_diagnostic_evidence import (
     LANGUAGE_DIAGNOSTIC_CHECK_STATES,
@@ -389,13 +389,11 @@ class LanguageDiagnosticCliTests(unittest.TestCase):
     ]
 
     def test_json_output_carries_the_record_and_its_claim_support(self) -> None:
-        status, stdout, stderr = run_cli([
+        stdout = assert_cli_ok(self, run_cli([
             *self._ARGS, "--diagnostics-revision", "rev-end",
             "--changed-paths", '["src/quality/example.py"]',
             "--introduced", '[{"severity":"error","code":"E1","path":"src/quality/example.py","line":4,"character":1,"source":"pyright"}]',
-        ])
-
-        self.assertEqual(status, 0, stderr)
+        ]))
         payload = json.loads(stdout)
         self.assertEqual(payload["record"]["verdict"], "new_diagnostics_observed")
         self.assertEqual(payload["record"]["introduced_count"], 1)
@@ -403,11 +401,9 @@ class LanguageDiagnosticCliTests(unittest.TestCase):
         self.assertIn("verification", payload["claim_support"]["unsupported_claims"])
 
     def test_plain_text_is_the_default_and_states_what_the_check_does_not_support(self) -> None:
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             [*self._ARGS, "--diagnostics-revision", "rev-end"], output_json=False
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertFalse(stdout.lstrip().startswith("{"))
         self.assertIn("Verdict: no_new_diagnostics_observed", stdout)
         self.assertIn("No new diagnostics were observed", stdout)
@@ -415,11 +411,9 @@ class LanguageDiagnosticCliTests(unittest.TestCase):
         self.assertNotIn("Verified", stdout)
 
     def test_a_stale_check_reports_stale_on_the_cli(self) -> None:
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             [*self._ARGS, "--diagnostics-revision", "rev-baseline"], output_json=False
-        )
-
-        self.assertEqual(status, 0, stderr)
+        ))
         assert_contains(self, stdout, "Verdict: stale_diagnostics", "Supports: nothing")
 
     def test_a_refused_observation_exits_non_zero_with_the_reason(self) -> None:

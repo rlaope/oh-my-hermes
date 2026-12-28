@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli, turn_omh_on
+from _cli_harness import assert_cli_ok, run_cli, turn_omh_on
 
 from omh.maintenance.hermes_gateway import gateway_restart_hint, gateway_restart_hints, recorded_gateway_starts
 from omh.paths import OmhPaths
@@ -253,8 +253,7 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
             mbot = hermes_home / "profiles" / "mbot"
             mbot.mkdir(parents=True)
             (mbot / "SOUL.md").write_text("Profile identity\n", encoding="utf-8")
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _ = assert_cli_ok(self, run_cli(self._base(root) + ["setup"]))
             turn_omh_on(self._base(root))
             # Started well before the bundle setup installed above.
             stale_start = datetime.now(UTC).timestamp() - 86400
@@ -262,9 +261,7 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
             fresh_start = (datetime.now(UTC) + timedelta(days=1)).timestamp()
             _write_home(mbot, starts=[fresh_start], pid_record=_record(mbot), installed_at=None)
 
-            status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["update"], output_json=False))
             self.assertIn(f"  Hermes gateway for {hermes_home.resolve()}: last recorded start ", stdout)
             self.assertIn("; OMH skills reload on their own, but the new OMH plugin code loads only after `hermes gateway restart`", stdout)
             self.assertNotIn("hermes --profile mbot gateway restart", stdout)
@@ -280,14 +277,11 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
     def test_update_json_carries_the_same_hints(self) -> None:
         with temporary_root() as root:
             hermes_home = root / ".hermes"
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _ = assert_cli_ok(self, run_cli(self._base(root) + ["setup"]))
             _write_home(hermes_home, starts=[datetime.now(UTC).timestamp() - 86400], pid_record=_record(hermes_home),
                         installed_at=None)
 
-            status, stdout, stderr = run_cli(self._base(root) + ["update"])
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["update"]))
             [hint] = json.loads(stdout)["gateway_restart_hints"]
             self.assertTrue(hint.startswith(f"Hermes gateway for {hermes_home.resolve()}: last recorded start "))
             self.assertTrue(hint.endswith("; OMH skills reload on their own, but the new OMH plugin code loads only after `hermes gateway restart`"))
@@ -296,19 +290,16 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
         # A dry run installs no bundle to compare, so it says "not computed" (null), never "no restart needed" ([]).
         with temporary_root() as root:
             hermes_home = root / ".hermes"
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _ = assert_cli_ok(self, run_cli(self._base(root) + ["setup"]))
             _write_home(hermes_home, starts=[datetime.now(UTC).timestamp() - 86400], pid_record=_record(hermes_home),
                         installed_at=None)
 
-            status, stdout, stderr = run_cli(self._base(root) + ["update", "--dry-run"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["update", "--dry-run"]))
             self.assertIn("gateway_restart_hints", json.loads(stdout))
             self.assertIsNone(json.loads(stdout)["gateway_restart_hints"])
 
             (hermes_home / "gateway.pid").unlink()
-            status, stdout, stderr = run_cli(self._base(root) + ["update"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["update"]))
             self.assertEqual(json.loads(stdout)["gateway_restart_hints"], [])
 
 
@@ -317,8 +308,7 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
         # after the last real bundle change was told to restart anyway.
         with temporary_root() as root:
             hermes_home = root / ".hermes"
-            status, _, stderr = run_cli(self._base(root) + ["setup"])
-            self.assertEqual(status, 0, stderr)
+            _ = assert_cli_ok(self, run_cli(self._base(root) + ["setup"]))
             manifest_path = hermes_home / "plugins" / "omh" / ".omh-plugin-manifest.json"
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             installed = datetime.now(UTC) - timedelta(hours=1)
@@ -329,9 +319,7 @@ class UpdatePrintsRestartHintsTests(unittest.TestCase):
                 hermes_home, starts=[installed.timestamp() + 60], pid_record=_record(hermes_home), installed_at=None
             )
 
-            status, stdout, stderr = run_cli(self._base(root) + ["update"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(root) + ["update"], output_json=False))
             self.assertNotIn("Hermes gateway for", stdout)
             self.assertEqual(json.loads(manifest_path.read_text(encoding="utf-8"))["installed_at"], manifest["installed_at"])
 

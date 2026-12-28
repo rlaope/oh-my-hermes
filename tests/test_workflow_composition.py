@@ -20,7 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -531,22 +531,17 @@ class CompositionSurfaceTests(unittest.TestCase):
         self.assertEqual(validate_workflow_composition(composition), [])
 
     def test_cli_prints_plain_text_by_default(self) -> None:
-        status, stdout, stderr = run_cli(["hermes", "compose", COMPOUND_OUTCOME], output_json=False)
-
-        self.assertEqual(status, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli(["hermes", "compose", COMPOUND_OUTCOME], output_json=False))
         assert_contains(self, stdout, "Ordered workflow:", "Next action:")
         self.assertNotIn('"schema_version"', stdout)
 
     def test_cli_json_prints_a_valid_record(self) -> None:
-        status, stdout, stderr = run_cli(["hermes", "compose", "--json", COMPOUND_OUTCOME], output_json=False)
-
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        payload = assert_cli_json(self, run_cli(["hermes", "compose", "--json", COMPOUND_OUTCOME], output_json=False))
         self.assertEqual(validate_workflow_composition(payload), [])
         self.assertEqual(payload["schema_version"], WORKFLOW_COMPOSITION_SCHEMA_VERSION)
 
     def test_cli_carries_constraints_and_the_selected_coding_owner(self) -> None:
-        status, stdout, stderr = run_cli(
+        payload = assert_cli_json(self, run_cli(
             [
                 "hermes",
                 "compose",
@@ -558,10 +553,7 @@ class CompositionSurfaceTests(unittest.TestCase):
                 COMPOUND_OUTCOME,
             ],
             output_json=False,
-        )
-
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        ))
         self.assertEqual(payload["constraints"], ["no new dependencies"])
         self.assertEqual(payload["coding_owner"], "codex")
         self.assertEqual(payload["next_action"], "present_ordered_workflow")

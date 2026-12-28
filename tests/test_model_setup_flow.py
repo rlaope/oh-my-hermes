@@ -123,6 +123,14 @@ def _inspect_config(config_path):
     return patch.object(setup_commands, "inspect_hermes_model_config", return_value=_inspection(config_path))
 
 
+def _model_setup_args(*options: str) -> list[str]:
+    return ["setup", "--model-setup", *options]
+
+
+def _model_dry_run(*options: str) -> list[str]:
+    return ["setup", "--dry-run", "--skip-apply", "--no-menubar", "--model-setup", *options]
+
+
 class ModelSetupFlowTests(unittest.TestCase):
     def test_setup_parser_exposes_explicit_model_activation_flags(self) -> None:
         args = build_parser().parse_args(
@@ -170,14 +178,7 @@ class ModelSetupFlowTests(unittest.TestCase):
                 return_value=_discovery(observations),
             ), _inspect_config(config_path):
                 status, stdout, stderr = run_cli(
-                    base
-                    + [
-                        "setup",
-                        "--model-setup",
-                        "--model-alias",
-                        "main=openai/gpt-5.6-sol",
-                        "--json",
-                    ],
+                    base + _model_setup_args("--model-alias", "main=openai/gpt-5.6-sol", "--json"),
                     output_json=False,
                 )
 
@@ -205,16 +206,7 @@ class ModelSetupFlowTests(unittest.TestCase):
                 "apply_hermes_model_config",
             ) as apply_config:
                 status, stdout, stderr = run_cli(
-                    [
-                        *cli_homes(root / ".omh", root / ".hermes"),
-                        "setup",
-                        "--dry-run",
-                        "--skip-apply",
-                        "--no-menubar",
-                        "--model-setup",
-                        "--no-interactive",
-                        "--json",
-                    ],
+                    [*cli_homes(root / ".omh", root / ".hermes"), *_model_dry_run("--no-interactive", "--json")],
                     output_json=False,
                 )
 
@@ -270,18 +262,11 @@ class ModelSetupFlowTests(unittest.TestCase):
                 "apply_hermes_model_config",
             ) as apply_config:
                 status, stdout, stderr = run_cli(
-                    [
-                        *cli_homes(root / ".omh", root / ".hermes"),
-                        "setup",
-                        "--dry-run",
-                        "--skip-apply",
-                        "--no-menubar",
-                        "--model-setup",
+                    [*cli_homes(root / ".omh", root / ".hermes"), *_model_dry_run(
                         "--no-interactive",
-                        "--confirm-model",
-                        "qwen-oauth/qwen3-coder",
+                        "--confirm-model", "qwen-oauth/qwen3-coder",
                         "--json",
-                    ],
+                    )],
                     output_json=False,
                 )
 
@@ -321,18 +306,12 @@ class ModelSetupFlowTests(unittest.TestCase):
                 return_value=_discovery(observations),
             ), _inspect_config(config_path), patch.object(setup_commands, "apply_hermes_model_config") as apply_config:
                 status, stdout, stderr = run_cli(
-                    base
-                    + [
-                        "setup",
-                        "--model-setup",
-                        "--confirm-model",
-                        "openrouter/qwen3-coder",
-                        "--confirm-model",
-                        "google/gemini-3.1-pro",
-                        "--model-alias",
-                        "main=openrouter/qwen3-coder",
+                    base + _model_setup_args(
+                        "--confirm-model", "openrouter/qwen3-coder",
+                        "--confirm-model", "google/gemini-3.1-pro",
+                        "--model-alias", "main=openrouter/qwen3-coder",
                         "--json",
-                    ],
+                    ),
                     output_json=False,
                 )
 
@@ -460,13 +439,12 @@ class ModelSetupFlowTests(unittest.TestCase):
                 setup_commands, "inspect_hermes_model_config", return_value=inspection
             ):
                 status, stdout, stderr = run_cli(
-                    [
-                        *cli_homes(home / ".omh", home / ".hermes"),
-                        "setup", "--dry-run", "--skip-apply", "--no-menubar",
-                        "--model-setup", "--import-category-overrides",
+                    [*cli_homes(home / ".omh", home / ".hermes"), *_model_dry_run(
+                        "--import-category-overrides",
                         "--confirm-model", "qwen/qwen3-coder",
-                        "--confirm-model", "google/gemini-3.1-pro", "--json",
-                    ],
+                        "--confirm-model", "google/gemini-3.1-pro",
+                        "--json",
+                    )],
                     output_json=False,
                 )
 
@@ -601,10 +579,7 @@ class ModelSetupFlowTests(unittest.TestCase):
                 "discover_local_models",
                 return_value=_discovery([], truncated=True),
             ), _inspect_config(config_path):
-                status, stdout, stderr = run_cli(
-                    base + ["setup", "--model-setup"],
-                    output_json=False,
-                )
+                status, stdout, stderr = run_cli(base + _model_setup_args(), output_json=False)
 
         self.assertEqual((status, stderr), (0, ""))
         assert_contains(self, stdout, "Scanning local model metadata", "truncated: record_count")
@@ -631,17 +606,12 @@ class ModelSetupFlowTests(unittest.TestCase):
                 side_effect=lambda *args, **kwargs: events.append("preview"),
             ):
                 status, _stdout, stderr = run_cli(
-                    base
-                    + [
-                        "setup",
-                        "--model-setup",
-                        "--confirm-model",
-                        "openai/gpt-5.6-sol",
-                        "--model-alias",
-                        "main=openai/gpt-5.6-sol",
+                    base + _model_setup_args(
+                        "--confirm-model", "openai/gpt-5.6-sol",
+                        "--model-alias", "main=openai/gpt-5.6-sol",
                         "--interactive",
                         "--json",
-                    ],
+                    ),
                     output_json=False,
                 )
 

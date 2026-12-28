@@ -116,6 +116,10 @@ class _WorkingDirectory:
         os.chdir(self.previous)
 
 
+def _domain_capture_args(*options: str) -> list[str]:
+    return ["--scope", "project", "memory", "domain-capture", "--from-file", "PROJECT_TERMS.md", *options]
+
+
 class ProjectTermsCharacterizationTests(unittest.TestCase):
     def test_profile_v1_digest_golden_vector_remains_unchanged(self) -> None:
         # Given
@@ -300,28 +304,8 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             before = _tree_snapshot(root)
 
             with _WorkingDirectory(root):
-                first = run_cli(
-                    [
-                        "--scope",
-                        "project",
-                        "memory",
-                        "domain-capture",
-                        "--from-file",
-                        "PROJECT_TERMS.md",
-                        "--json",
-                    ]
-                )
-                second = run_cli(
-                    [
-                        "--scope",
-                        "project",
-                        "memory",
-                        "domain-capture",
-                        "--from-file",
-                        "PROJECT_TERMS.md",
-                        "--json",
-                    ]
-                )
+                first = run_cli(_domain_capture_args("--json"))
+                second = run_cli(_domain_capture_args("--json"))
 
             self.assertEqual(first, second)
             status, stdout, stderr = first
@@ -343,18 +327,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             root = _repository(Path(temporary) / "stage-repo")
 
             with _WorkingDirectory(root):
-                status, stdout, stderr = run_cli(
-                    [
-                        "--scope",
-                        "project",
-                        "memory",
-                        "domain-capture",
-                        "--from-file",
-                        "PROJECT_TERMS.md",
-                        "--stage",
-                        "--json",
-                    ]
-                )
+                status, stdout, stderr = run_cli(_domain_capture_args("--stage", "--json"))
 
             self.assertEqual((status, stderr), (0, ""))
             payload = json.loads(stdout)
@@ -426,17 +399,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             before = _tree_snapshot(root)
 
             with _WorkingDirectory(root):
-                status, _stdout, stderr = run_cli(
-                    [
-                        "--scope",
-                        "project",
-                        "memory",
-                        "domain-capture",
-                        "--from-file",
-                        "PROJECT_TERMS.md",
-                        "--json",
-                    ]
-                )
+                status, _stdout, stderr = run_cli(_domain_capture_args("--json"))
 
             self.assertNotEqual(status, 0)
             self.assertIn("project_terms_source_must_not_be_symlink", stderr)
@@ -1178,18 +1141,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             before = _tree_snapshot(root)
 
             with _WorkingDirectory(root):
-                status, _stdout, stderr = run_cli(
-                    [
-                        "--scope",
-                        "project",
-                        "memory",
-                        "domain-capture",
-                        "--from-file",
-                        "PROJECT_TERMS.md",
-                        "--stage",
-                        "--json",
-                    ]
-                )
+                status, _stdout, stderr = run_cli(_domain_capture_args("--stage", "--json"))
 
             self.assertNotEqual(status, 0)
             self.assertIn("candidate_capacity_exceeded", stderr)

@@ -6,7 +6,7 @@ import unittest
 
 from _assertions import assert_excludes, assert_fields
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -440,9 +440,7 @@ class SkillDraftCliTests(unittest.TestCase):
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
             paths = resolve_paths(str(root / ".omh"), str(root / ".hermes"))
 
-            status, stdout, stderr = run_cli(base + _new_command(EXPLICIT_TEACH_REQUEST))
-            self.assertEqual(status, 0, stderr)
-            created = json.loads(stdout)
+            created = assert_cli_json(self, run_cli(base + _new_command(EXPLICIT_TEACH_REQUEST)))
             draft_id = created["draft"]["draft_id"]
             self.assertEqual(created["status"], "drafted")
             self.assertTrue(created["recorded"])
@@ -450,23 +448,18 @@ class SkillDraftCliTests(unittest.TestCase):
             self.assertEqual(created["draft"]["lifecycle"]["state"], SKILL_DRAFT_INACTIVE_STATE)
             self.assertEqual(created["skill_draft_ref"], f"omh-skill-draft:{draft_id}")
 
-            status, stdout, stderr = run_cli(base + ["learning", "skill-draft", "show", draft_id])
-            self.assertEqual(status, 0, stderr)
-            shown = json.loads(stdout)
+            shown = assert_cli_json(self, run_cli(base + ["learning", "skill-draft", "show", draft_id]))
             self.assertFalse(shown["active"])
             self.assertEqual(shown["activation_blockers"], [])
 
-            status, stdout, stderr = run_cli(base + ["learning", "skill-draft", "list"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["learning", "skill-draft", "list"]))
             listed = json.loads(stdout)["drafts"]
             self.assertEqual([item["draft_id"] for item in listed], [draft_id])
             self.assertEqual(listed[0]["review_decision"], "pending")
 
-            status, stdout, stderr = run_cli(
+            reviewed = assert_cli_json(self, run_cli(
                 base + ["learning", "skill-draft", "review", draft_id, "--decision", "approve", "--reviewer-ref", "maintainer"]
-            )
-            self.assertEqual(status, 0, stderr)
-            reviewed = json.loads(stdout)
+            ))
             self.assertTrue(reviewed["activated"])
             self.assertEqual(reviewed["draft"]["lifecycle"]["state"], SKILL_DRAFT_ACTIVE_STATE)
             self.assertFalse(reviewed["draft"]["lifecycle"]["installed"])
@@ -479,9 +472,7 @@ class SkillDraftCliTests(unittest.TestCase):
         with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
 
-            status, stdout, stderr = run_cli(base + _new_command(EXPLICIT_TEACH_REQUEST) + ["--dry-run"])
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + _new_command(EXPLICIT_TEACH_REQUEST) + ["--dry-run"]))
             self.assertFalse(json.loads(stdout)["recorded"])
             self.assertEqual(list_skill_drafts(resolve_paths(str(root / ".omh"), str(root / ".hermes"))), [])
 

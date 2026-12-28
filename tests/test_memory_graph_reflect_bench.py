@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, run_cli
 from _local_package import load_local_package
 from _platform_support import requires_posix_permissions, requires_symlinks
 from _standalone_bundle import load_standalone_bundle
@@ -779,9 +779,7 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
             ],
         )
         homes = ["--omh-home", str(self.omh_home), "--hermes-home", str(self.hermes_home)]
-        status, stdout, stderr = run_cli([*homes, "memory", "reflect", "--json"])
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        payload = assert_cli_json(self, run_cli([*homes, "memory", "reflect", "--json"]))
         self.assertEqual(payload["schema_version"], REFLECT_REPORT_SCHEMA_VERSION)
         self.assertTrue(payload["dry_run"])
         self.assertFalse(payload["written"])
@@ -850,9 +848,7 @@ class MultiSessionBenchmarkTests(unittest.TestCase):
         with TemporaryDirectory(prefix="omh-bench-cli-") as tmp:
             root = Path(tmp).resolve()
             out_file = root / "bench.json"
-            status, stdout, stderr = run_cli(["memory", "benchmark", "--json", "--output", str(out_file)])
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, run_cli(["memory", "benchmark", "--json", "--output", str(out_file)]))
             self.assertEqual(payload["schema_version"], BENCHMARK_SCHEMA_VERSION)
             self.assertTrue(payload["passed"])
             self.assertTrue(out_file.is_file())

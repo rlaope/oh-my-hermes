@@ -16,7 +16,7 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from _cli_harness import cli_homes, run_cli  # noqa: E402
+from _cli_harness import assert_cli_json, assert_cli_ok, cli_homes, run_cli  # noqa: E402
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_artifacts import (  # noqa: E402
@@ -397,12 +397,10 @@ class FanoutStatusCliTests(unittest.TestCase):
             _seed_journal(paths, _roster_fixture())
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["coding", "fanout", "status", "--fanout-id", _FANOUT_ID],
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             assert_contains(self, stdout, "core", "unit_verification_observed", "process_succeeded")
 
     def test_cli_json_output_carries_schema_version(self) -> None:
@@ -411,12 +409,9 @@ class FanoutStatusCliTests(unittest.TestCase):
             _seed_journal(paths, _roster_fixture())
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 base + ["coding", "fanout", "status", "--fanout-id", _FANOUT_ID, "--json"]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["schema_version"], FANOUT_STATUS_SCHEMA_VERSION)
             self.assertEqual(len(payload["units"]), 3)
 
@@ -431,12 +426,10 @@ class FanoutStatusCliTests(unittest.TestCase):
             )
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, _stdout, stderr = run_cli(
+            _stdout = assert_cli_ok(self, run_cli(
                 base + ["coding", "fanout", "status", "--fanout-id", _FANOUT_ID],
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             after = sorted(
                 (str(path.relative_to(root)), path.stat().st_mtime_ns)
                 for path in (root / ".omh").rglob("*")
@@ -533,12 +526,9 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
             self._stalled_marker(paths)
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 base + ["coding", "fanout", "status", "--fanout-id", _FANOUT_ID, "--json"]
-            )
-
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             core = {unit["unit_id"]: unit for unit in payload["units"]}["core"]
             self.assertEqual(core["unit_state"], "progress_stalled")
             self.assertIs(core["terminal"], False)
@@ -558,12 +548,10 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
             self._stalled_marker(paths)
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["coding", "fanout", "status", "--fanout-id", _FANOUT_ID],
                 output_json=False,
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             assert_contains(self, stdout,
                 "progress_stalled", "1920s since new output", "not terminal", "Stuck, needs intervention: core",
             )

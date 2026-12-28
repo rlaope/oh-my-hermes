@@ -23,7 +23,7 @@ from unittest.mock import patch
 from _fixture_files import write_json_fixture
 from _assertions import assert_excludes, assert_fields
 from _test_temp_root import temporary_project, temporary_root
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_ok, cli_homes, run_cli
 from _local_package import load_local_package
 
 load_local_package()
@@ -530,15 +530,11 @@ class SetupSummaryProviderTests(unittest.TestCase):
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             (paths.hermes_home / ".env").write_text("ZAI_API_KEY=sk-secret-value\n", encoding="utf-8")
 
-            status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--yes"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(paths) + ["setup", "--yes"], output_json=False))
             self.assertIn("Model providers: og (config), zai (env).", stdout)
             self.assertNotIn("sk-secret-value", stdout)
 
-            status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--json"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(paths) + ["setup", "--json"], output_json=False))
             payload = json.loads(stdout)
             summary = payload["operator_summary"]
             self.assertEqual(summary["schema_version"], "setup_operator_summary/v1")
@@ -557,23 +553,20 @@ class SetupSummaryProviderTests(unittest.TestCase):
     def test_one_provider_reads_in_the_singular(self) -> None:
         with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
-            status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--yes"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(paths) + ["setup", "--yes"], output_json=False))
             self.assertIn("Model provider: og (config).", stdout)
             self.assertNotIn("og (config) count;", stdout)
 
     def test_nothing_linked_is_said_plainly(self) -> None:
         with temporary_project(_paths) as paths:
-            status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--no-interactive"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(paths) + ["setup", "--no-interactive"], output_json=False))
             self.assertIn("Model providers: none linked yet. Use `hermes auth` to connect an account.", stdout)
 
     def test_an_invalid_record_is_named_with_what_still_counts(self) -> None:
         with temporary_project(_paths) as paths:
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             _write_invalid_record(paths)
-            status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--yes"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self._base(paths) + ["setup", "--yes"], output_json=False))
             self.assertIn("is ignored (invalid: unreadable JSON); its recorded kinds are dropped and any providers it excluded count again", stdout)
             self.assertIn("Counting: og (config).", stdout)
             status, stdout, stderr = run_cli(self._base(paths) + ["setup", "--json"], output_json=False)

@@ -7,7 +7,7 @@ import unittest
 
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from omh.coding.coding_delegation import build_coding_delegation_payload
 from omh.coding.model_routing import MODEL_CATEGORIES, REASONING_EFFORT_LADDER
 from omh.coding.request_complexity import (
@@ -352,20 +352,16 @@ class ComplexityCliTests(unittest.TestCase):
         self.omh_home = ["--omh-home", self._home.name]
 
     def test_the_cli_reports_the_tier_its_signals_and_the_recommendation(self) -> None:
-        status, stdout, stderr = run_cli([*self.omh_home, "coding", "complexity", _HEAVY_REQUEST, "--json"])
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        payload = assert_cli_json(self, run_cli([*self.omh_home, "coding", "complexity", _HEAVY_REQUEST, "--json"]))
         self.assertEqual(payload["schema_version"], "coding_complexity_report/v1")
         self.assertEqual(payload["complexity"]["tier"], "deep")
         self.assertEqual(payload["recommendation"]["model_class"], "deep")
         self.assertEqual(payload["recommendation"]["chain_status"], "resolved")
 
     def test_the_cli_marks_an_explicit_model_as_the_winner(self) -> None:
-        status, stdout, stderr = run_cli(
+        payload = assert_cli_json(self, run_cli(
             [*self.omh_home, "coding", "complexity", "fix a typo in README.md", "--model", "operator-choice", "--json"]
-        )
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        ))
         self.assertEqual(payload["recommendation"]["status"], "superseded_by_user_override")
         self.assertEqual(payload["recommendation"]["user_override"]["model"], "operator-choice")
 
@@ -376,16 +372,13 @@ class ComplexityCliTests(unittest.TestCase):
             "schema_version": "mixture_chain_overrides/v1",
             "categories": {"deep": [{"model": "my-own-model", "reasoning_effort": "high"}]},
         })
-        status, stdout, stderr = run_cli([*self.omh_home, "coding", "complexity", _HEAVY_REQUEST, "--json"])
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        payload = assert_cli_json(self, run_cli([*self.omh_home, "coding", "complexity", _HEAVY_REQUEST, "--json"]))
         self.assertEqual(payload["recommendation"]["resolved"]["model"], "my-own-model")
 
     def test_the_plain_text_output_names_every_contributing_signal(self) -> None:
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             [*self.omh_home, "coding", "complexity", _HEAVY_REQUEST], output_json=False
-        )
-        self.assertEqual(status, 0, stderr)
+        ))
         assert_contains(self, stdout, "Complexity: deep", "architecture_keywords", "impact_system_wide")
 
     def test_the_cli_refuses_an_empty_request(self) -> None:

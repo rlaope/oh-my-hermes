@@ -23,7 +23,7 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from _cli_harness import cli_homes, run_cli  # noqa: E402
+from _cli_harness import assert_cli_json, assert_cli_ok, fanout_dispatch_args, cli_homes, run_cli  # noqa: E402
 from _verification_python import verification_python, verification_python_path  # noqa: E402
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase  # noqa: E402
 
@@ -2043,28 +2043,14 @@ class FanoutDispatchCliTests(unittest.TestCase):
             goal_path = root / "goal.txt"
             goal_path.write_text(_GOAL, encoding="utf-8")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["coding", "fanout", "prepare", "--goal", *_GOAL.split(), "--units", str(units_path), "--record"]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             fanout_id = json.loads(stdout)["fanout_id"]
 
-            status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "dispatch",
-                    fanout_id,
-                    "--goal-file",
-                    str(goal_path),
-                    "--repo-root",
-                    str(repo),
-                    "--dry-run",
-                ]
-            )
-            self.assertEqual(status, 0, stderr)
-            summary = json.loads(stdout)
+            summary = assert_cli_json(self, run_cli(
+                base + fanout_dispatch_args(fanout_id, str(goal_path), str(repo), "--dry-run"),
+            ))
             self.assertEqual(summary["schema_version"], "fanout_dispatch_summary/v1")
             self.assertTrue(summary["dry_run"])
             self.assertFalse(summary["auto_merge"])
@@ -2083,9 +2069,7 @@ class FanoutDispatchCliTests(unittest.TestCase):
                 )
                 self.assertNotIn(entry["status"], {"completed", "failed"})
 
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "show", fanout_id])
-            self.assertEqual(status, 0, stderr)
-            board = json.loads(stdout)
+            board = assert_cli_json(self, run_cli(base + ["coding", "fanout", "show", fanout_id]))
             for unit in board["units"].values():
                 self.assertEqual(unit["observed_run_status"], "not_observed")
 
@@ -2104,18 +2088,7 @@ class FanoutDispatchCliTests(unittest.TestCase):
             fanout_id = json.loads(stdout)["fanout_id"]
 
             status, stdout, stderr = run_cli(
-                base
-                + [
-                    "coding",
-                    "fanout",
-                    "dispatch",
-                    fanout_id,
-                    "--goal-file",
-                    str(wrong_goal),
-                    "--repo-root",
-                    str(repo),
-                    "--dry-run",
-                ]
+                base + fanout_dispatch_args(fanout_id, str(wrong_goal), str(repo), "--dry-run"),
             )
             self.assertNotEqual(status, 0)
             self.assertIn("does not match the digest", stderr)
@@ -3346,9 +3319,7 @@ class FanoutBriefCliTests(unittest.TestCase):
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, units))
             _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner(fail_units={"core"}))
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])])
-            self.assertEqual(status, 0, stderr)
-            brief = json.loads(stdout)
+            brief = assert_cli_json(self, run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])]))
             core = {entry["unit_id"]: entry for entry in brief["units"]}["core"]
             assert_fields(self, core, status="failed", decline_reason="")
 
@@ -3363,9 +3334,7 @@ class FanoutBriefCliTests(unittest.TestCase):
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, units))
             _dispatch_sample(paths, contract, repo, sha, runner=_agent_runner())
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])])
-            self.assertEqual(status, 0, stderr)
-            brief = json.loads(stdout)
+            brief = assert_cli_json(self, run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])]))
             self.assertEqual(brief["schema_version"], "fanout_briefing/v1")
             by_unit = {entry["unit_id"]: entry for entry in brief["units"]}
             core = by_unit["core"]
@@ -3394,9 +3363,7 @@ class FanoutBriefCliTests(unittest.TestCase):
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, units))
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])])
-            self.assertEqual(status, 0, stderr)
-            brief = json.loads(stdout)
+            brief = assert_cli_json(self, run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])]))
             by_unit = {entry["unit_id"]: entry for entry in brief["units"]}
             # Behavior change #3 (display consequence of the chain head): the
             # model field is a concrete id, no longer executor_default, and the
@@ -3409,10 +3376,9 @@ class FanoutBriefCliTests(unittest.TestCase):
             # Single-entry chain (docs on codex): no alternative, empty string.
             self.assertEqual(by_unit["docs"]["model_alternative"], "")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["coding", "fanout", "brief", str(contract["fanout_id"])], output_json=False
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             # Owner and model read as ONE field, matching the status board's
             # bullet convention; a standalone "— (model)" field doubled the
             # separator around a parenthetical.
@@ -3443,18 +3409,15 @@ class FanoutBriefCliTests(unittest.TestCase):
             contract_path.write_text(json.dumps(stored), encoding="utf-8")
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])])
-            self.assertEqual(status, 0, stderr)
-            brief = json.loads(stdout)
+            brief = assert_cli_json(self, run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])]))
             core = {entry["unit_id"]: entry for entry in brief["units"]}["core"]
             self.assertEqual(core["model_label"], "gpt-5.6-sol high")
             self.assertEqual(core["model_alternative"], "")
             self.assertEqual(core["route_schema_version"], "coding_model_route/v1")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["coding", "fanout", "brief", str(contract["fanout_id"])], output_json=False
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertIn("codex (gpt-5.6-sol high [schema v1])", stdout)
             self.assertNotIn(" — (", stdout)
             self.assertNotIn("alt:", stdout.split("docs")[0].split("core")[-1])
@@ -3487,16 +3450,13 @@ class FanoutBriefCliTests(unittest.TestCase):
             contract_path.write_text(json.dumps(stored), encoding="utf-8")
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])])
-            self.assertEqual(status, 0, stderr)
-            brief = json.loads(stdout)
+            brief = assert_cli_json(self, run_cli(base + ["coding", "fanout", "brief", str(contract["fanout_id"])]))
             core = {entry["unit_id"]: entry for entry in brief["units"]}["core"]
             assert_fields(self, core, model_label="openrouter/qwen-3.5-coder high", model_alternative="")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["coding", "fanout", "brief", str(contract["fanout_id"])], output_json=False
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertIn("codex (openrouter/qwen-3.5-coder high)", stdout)
             assert_excludes(self, stdout, " — (", "[schema v1]")
 
@@ -3505,9 +3465,7 @@ class FanoutBriefCliTests(unittest.TestCase):
             paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, stdout, stderr = run_cli(base + ["coding", "fanout", "brief"])
-            self.assertEqual(status, 0, stderr)
-            listing = json.loads(stdout)
+            listing = assert_cli_json(self, run_cli(base + ["coding", "fanout", "brief"]))
             self.assertEqual(listing["schema_version"], "fanout_briefing_listing/v1")
             self.assertEqual(listing["fanouts"][0]["fanout_id"], contract["fanout_id"])
             self.assertEqual(listing["fanouts"][0]["unit_count"], 3)

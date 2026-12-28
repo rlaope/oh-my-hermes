@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 
 
 def _plan(base: list[str], *extra: str) -> dict:
@@ -108,7 +108,7 @@ class PaperLearningCliTests(unittest.TestCase):
             base = ["--omh-home", str(root / ".omh"), "paper"]
             paper_id = _plan(base, "--source", "arxiv:1706.03762", "--level", "expert")["record"]["paper_id"]
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 base
                 + [
                     "progress",
@@ -130,9 +130,7 @@ class PaperLearningCliTests(unittest.TestCase):
                     "--evidence-ref",
                     "host-extract-1",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["schema_version"], "omh_paper_learning_progress_result/v1")
             entry = payload["entry"]
             assert_fields(self, entry,
@@ -159,17 +157,14 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(len(ledger_lines), 2)
             self.assertEqual(json.loads(ledger_lines[1])["part_index"], 2)
 
-            status, stdout, stderr = run_cli(base + ["show", paper_id])
-            self.assertEqual(status, 0, stderr)
-            shown = json.loads(stdout)
+            shown = assert_cli_json(self, run_cli(base + ["show", paper_id]))
             self.assertEqual(shown["schema_version"], "omh_paper_learning_show/v1")
             self.assertEqual(len(shown["ledger"]), 2)
             self.assertEqual(shown["ledger_errors"], [])
             self.assertEqual(shown["record"]["reading"]["next"], "Results")
             self.assertEqual(shown["record"]["reading"]["explained_count"], 3)
 
-            status, stdout, stderr = run_cli(base + ["show", paper_id], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["show", paper_id], output_json=False))
             assert_contains(self, stdout,
                 "reading: in_progress (3/10 sections explained, 2 chunk(s) recorded)",
                 "covered: Abstract, Introduction, Related work / prior context", "next: Results",
@@ -185,17 +180,14 @@ class PaperLearningCliTests(unittest.TestCase):
             base = ["--omh-home", str(root / ".omh"), "paper"]
             paper_id = _plan(base, "--section", "Abstract", "--section", "Method")["record"]["paper_id"]
 
-            status, stdout, stderr = run_cli(base + ["progress", paper_id, "--covered", "Abstract"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["progress", paper_id, "--covered", "Abstract"]))
             self.assertEqual(json.loads(stdout)["record"]["reading"]["status"], "in_progress")
 
-            status, stdout, stderr = run_cli(base + ["progress", paper_id, "--covered", "Method"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["progress", paper_id, "--covered", "Method"]))
             reading = json.loads(stdout)["record"]["reading"]
             assert_fields(self, reading, status="complete", next="", explained_count=2)
 
-            status, stdout, stderr = run_cli(base + ["list"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["list"], output_json=False))
             self.assertIn("[complete, 2/2 explained, no next section]", stdout)
 
     def test_progress_waits_when_only_missing_sections_remain(self) -> None:
@@ -216,10 +208,9 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(status, 2)
             self.assertIn("need --evidence-ref", stderr)
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base + ["progress", paper_id, "--covered", "Appendix", "--observed-section", "Appendix", "--source-state", "full_text_observed", "--evidence-ref", "host-extract-2"]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             record = json.loads(stdout)["record"]
             self.assertEqual(record["reading"]["status"], "complete")
             self.assertEqual(record["card"]["source_state"]["state"], "full_text_observed")
@@ -258,24 +249,20 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertIn("(record_not_found): ../escape", stderr)
 
             self.assertFalse(ledger_path.exists())
-            status, stdout, stderr = run_cli(base + ["show", paper_id])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["show", paper_id]))
             self.assertEqual(json.loads(stdout)["record"]["progress_count"], 0)
 
     def test_list_orders_limits_and_honors_json_flag_without_env(self) -> None:
         with temporary_root() as root:
             base = ["--omh-home", str(root / ".omh"), "paper"]
 
-            status, stdout, stderr = run_cli(base + ["list"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["list"], output_json=False))
             assert_contains(self, stdout, "No paper learning records yet", "omh paper plan --title")
 
             first = _plan(base, "--source", "arxiv:1")["record"]["paper_id"]
             second = _plan(base, "--source", "arxiv:2")["record"]["paper_id"]
 
-            status, stdout, stderr = run_cli(base + ["list"])
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, run_cli(base + ["list"]))
             assert_fields(self, payload, schema_version="omh_paper_learning_list/v1", count=2, total_count=2)
             self.assertTrue(payload["summary_only"])
             # Oldest first, newest last, by recorded creation instant: two
@@ -286,29 +273,24 @@ class PaperLearningCliTests(unittest.TestCase):
                 "section_count", "next", "missing_count", "progress_count", "updated_at",
             })
 
-            status, stdout, stderr = run_cli(base + ["list", "--limit", "1", "--json"], output_json=False)
-            self.assertEqual(status, 0, stderr)
-            limited = json.loads(stdout)
+            limited = assert_cli_json(self, run_cli(base + ["list", "--limit", "1", "--json"], output_json=False))
             self.assertEqual(limited["count"], 1)
             self.assertTrue(limited["truncated"])
             self.assertEqual(limited["limit"], 1)
 
-            status, stdout, stderr = run_cli(base + ["list", "--all"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["list", "--all"]))
             self.assertEqual(json.loads(stdout)["limit"], "all")
 
             status, _, stderr = run_cli(base + ["list", "--limit", "0"])
             self.assertEqual(status, 2)
             self.assertIn("--limit must be at least 1", stderr)
 
-            status, stdout, stderr = run_cli(base + ["list", "--limit", "1"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["list", "--limit", "1"], output_json=False))
             self.assertIn("Showing the latest 1 of 2 records; pass --all or --limit N for more.", stdout)
             self.assertIn(f"  {second}  ", stdout)
             self.assertNotIn(f"  {first}  ", stdout)
 
-            status, stdout, stderr = run_cli(base + ["list"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["list"], output_json=False))
             self.assertIn("Paper learning records:", stdout)
             self.assertIn(f"  {first}  Attention Is All You Need  [not_started, 0/10 explained, next Abstract]", stdout)
             self.assertNotIn("Showing the latest", stdout)
@@ -318,17 +300,13 @@ class PaperLearningCliTests(unittest.TestCase):
             base = ["--omh-home", str(root / ".omh"), "paper"]
             store = root / ".omh" / "paper-learning"
 
-            status, stdout, stderr = run_cli(base + ["validate"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["validate"], output_json=False))
             self.assertEqual(stdout.strip(), "paper-learning store ok: 0 record(s), 0 errors")
 
             paper_id = _plan(base)["record"]["paper_id"]
-            status, stdout, stderr = run_cli(base + ["progress", paper_id, "--covered", "Abstract"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["progress", paper_id, "--covered", "Abstract"]))
 
-            status, stdout, stderr = run_cli(base + ["validate"])
-            self.assertEqual(status, 0, stderr)
-            result = json.loads(stdout)
+            result = assert_cli_json(self, run_cli(base + ["validate"]))
             self.assertEqual(result["schema_version"], "omh_paper_learning_validation/v1")
             self.assertTrue(result["ok"])
             assert_fields(self, result, paper_count=1, index_authority="cache_only")
@@ -368,8 +346,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(record["card"]["coverage_ledger"][0], {"paper_section": "Abstract", "status": "prepared", "explanation_status": "explained"})
             self.assertEqual(record["reading"]["covered"], ["Abstract", "Introduction"])
 
-            status, stdout, stderr = run_cli(base + ["show", paper_id], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["show", paper_id], output_json=False))
             assert_contains(self, stdout, "source state: metadata_only", "  - Abstract: prepared / explained")
 
     def test_corrupt_card_is_named_not_hidden_and_never_a_traceback(self) -> None:
@@ -391,9 +368,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertIn("(record_corrupt)", stderr)
             self.assertFalse((broken_card.parent / "ledger.jsonl").exists())
 
-            status, stdout, stderr = run_cli(base + ["list"])
-            self.assertEqual(status, 0, stderr)
-            listed = json.loads(stdout)
+            listed = assert_cli_json(self, run_cli(base + ["list"]))
             assert_fields(self, listed, count=1, total_count=1)
             self.assertEqual([row["paper_id"] for row in listed["papers"]], [good_id])
             self.assertEqual(listed["unreadable_count"], 1)
@@ -401,8 +376,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(listed["unreadable_records"][0]["reason_code"], "record_corrupt")
             self.assertIn("omh paper validate", listed["next_action"])
 
-            status, stdout, stderr = run_cli(base + ["list"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["list"], output_json=False))
             self.assertIn("Unreadable records (1), not shown above:", stdout)
             self.assertIn(f"  {broken_id}: record_corrupt: ", stdout)
             assert_contains(self, stdout, "card must be an object", "Next: omh paper validate")
@@ -418,8 +392,7 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(result["unreadable_count"], 1)
             self.assertTrue(any(f"{broken_id}: record_corrupt: " in error for error in result["errors"]))
 
-            status, stdout, stderr = run_cli(base + ["list"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["list"]))
             self.assertEqual(json.loads(stdout)["unreadable_records"][0]["reason_code"], "record_corrupt")
 
     def test_plan_refuses_bad_level_empty_section_and_unreadable_source(self) -> None:
@@ -461,11 +434,9 @@ class PaperLearningCliTests(unittest.TestCase):
             self.assertEqual(status, 0, stderr)
             source_block = json.loads(stdout)["record"]["source"]
             assert_fields(self, source_block, hash_skipped="over_budget", sha256="", size_bytes=4)
-            status, stdout, stderr = run_cli(base + ["list", "--json"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["list", "--json"], output_json=False))
             paper_id = json.loads(stdout)["papers"][0]["paper_id"]
-            status, stdout, stderr = run_cli(base + ["show", paper_id], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["show", paper_id], output_json=False))
             self.assertIn("source sha256: skipped (over_budget; 4 bytes exceeds the 2 byte hash budget)", stdout)
 
     def test_paper_help_names_every_subcommand(self) -> None:

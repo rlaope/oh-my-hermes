@@ -12,7 +12,7 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from _cli_harness import run_cli  # noqa: E402
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli  # noqa: E402
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_dispatch import build_dispatch_argv  # noqa: E402
@@ -1578,29 +1578,24 @@ class ModelRouteCliTests(unittest.TestCase):
 
     def test_cli_resolves_route_json(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli(
+            route = assert_cli_json(self, run_cli(
                 self._base(tmp) + ["coding", "model-route", "--executor", "codex", "--role", "brain"]
-            )
-            self.assertEqual(status, 0, stderr)
-            route = json.loads(stdout)
+            ))
             self.assertEqual(route["schema_version"], CODING_MODEL_ROUTE_SCHEMA_VERSION)
             assert_fields(self, route, selected_reasoning_effort="xhigh", provenance="role_chain_head")
 
     def test_cli_plain_text_is_default_and_names_provenance(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 self._base(tmp) + ["coding", "model-route", "--executor", "codex", "--role", "brain"],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             assert_contains(self, stdout, "role_chain_head", "chain:")
             self.assertNotIn('{"', stdout)
 
     def test_explain_matrix_covers_every_profile_role_cell(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli(self._base(tmp) + ["coding", "model-route", "--explain"])
-            self.assertEqual(status, 0, stderr)
-            matrix = json.loads(stdout)
+            matrix = assert_cli_json(self, run_cli(self._base(tmp) + ["coding", "model-route", "--explain"]))
             self.assertEqual(matrix["schema_version"], "coding_model_route_matrix/v1")
             cells = matrix["cells"]
             self.assertEqual(len(cells), len(EXECUTOR_MODEL_OPTIONS) * len(MODEL_ROLES))
@@ -1613,11 +1608,10 @@ class ModelRouteCliTests(unittest.TestCase):
 
     def test_explain_narrows_with_executor_and_renders_full_chains_in_text(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 self._base(tmp) + ["coding", "model-route", "--explain", "--executor", "codex"],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             lines = [line for line in stdout.splitlines() if line.startswith("- ")]
             self.assertEqual(len(lines), len(MODEL_ROLES))
             self.assertIn("gpt-6.3-astra xhigh* > gpt-6.2-sol high", stdout)
@@ -1635,8 +1629,7 @@ class ModelRouteCliTests(unittest.TestCase):
                     "prompt": "p", "model_chain": [{"model_id": "gpt-6-sol", "reasoning_effort": "low"}]}},
             }), encoding="utf-8")
             base = self._base(tmp) + ["coding", "model-route", "--executor", "codex", "--identity"]
-            status, stdout, stderr = run_cli(base + ["script-coding"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["script-coding"]))
             self.assertEqual(json.loads(stdout)["provenance"], "identity_chain_head")
             status, stdout, stderr = run_cli(base + ["scirpt-coding"])
             self.assertNotEqual(status, 0, stdout)

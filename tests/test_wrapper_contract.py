@@ -61,6 +61,10 @@ def _canonical_bytes(value: object) -> bytes:
 _decode_wrapper_json: Callable[[str], object] = json.loads
 
 
+def _discord_interaction(*options: str) -> list[str]:
+    return ["chat", "interact", "--source", "discord", *options]
+
+
 class FiveIssueWrapperSurfaceTests(unittest.TestCase):
     """Wrapper integration uses real metadata producers, never native-success fixtures."""
 
@@ -456,17 +460,7 @@ class DomainContextAttachmentTests(unittest.TestCase):
             _approve_profile(root, domain_id="sales", phrase="feels off")
             base = cli_homes(root / ".omh", root / ".hermes")
             with mock.patch("omh.commands.chat.Path.cwd", return_value=nested):
-                status, stdout, stderr = run_cli(
-                    base
-                    + [
-                        "chat",
-                        "interact",
-                        "--source",
-                        "discord",
-                        "--json",
-                        "something feels off",
-                    ]
-                )
+                status, stdout, stderr = run_cli(base + _discord_interaction("--json", "something feels off"))
 
             self.assertEqual(status, 0, stderr)
             payload = json.loads(stdout)
@@ -507,17 +501,7 @@ class DomainContextAttachmentTests(unittest.TestCase):
                     )
                     base = cli_homes(root / ".omh", root / ".hermes")
                     with mock.patch("omh.commands.chat.Path.cwd", return_value=root):
-                        status, stdout, stderr = run_cli(
-                            base
-                            + [
-                                "chat",
-                                "interact",
-                                "--source",
-                                "discord",
-                                "--json",
-                                message,
-                            ]
-                        )
+                        status, stdout, stderr = run_cli(base + _discord_interaction("--json", message))
 
                     self.assertEqual(status, 0, stderr)
                     payload = json.loads(stdout)
@@ -565,19 +549,7 @@ class DomainContextAttachmentTests(unittest.TestCase):
 
             base = cli_homes(root / ".omh", root / ".hermes")
             with mock.patch("omh.commands.chat.Path.cwd", return_value=root):
-                status, stdout, stderr = run_cli(
-                    base
-                    + [
-                        "chat",
-                        "interact",
-                        "--source",
-                        "discord",
-                        "--mode",
-                        "delegate",
-                        "--json",
-                        message,
-                    ]
-                )
+                status, stdout, stderr = run_cli(base + _discord_interaction("--mode", "delegate", "--json", message))
 
             self.assertEqual(status, 0, stderr)
             self.assertNotIn("domain_routing_context", json.loads(stdout))

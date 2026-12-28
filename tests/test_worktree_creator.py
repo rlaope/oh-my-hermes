@@ -44,6 +44,13 @@ def _seed_observed_worktree(home: Path, target: Path, *, branch: str = "omh/seed
     _append_worktree_record(resolve_paths(str(home)), record)
 
 
+def _bind_args(home: str, path: str, executor: str, session: str, *options: str) -> list[str]:
+    return [
+        "--omh-home", home, "worktree", "bind", "--path", path, "--executor", executor, "--session",
+        session, *options,
+    ]
+
+
 class WorktreeParserTests(unittest.TestCase):
     def test_worktree_prepare_subcommand_is_absent(self) -> None:
         parser = build_parser()
@@ -99,20 +106,7 @@ class WorktreeObservationTests(unittest.TestCase):
             _seed_observed_worktree(home, target, branch="omh/codex-binding-test")
 
             status, stdout, stderr = run_cli(
-                [
-                    "--omh-home",
-                    str(home),
-                    "worktree",
-                    "bind",
-                    "--path",
-                    str(target),
-                    "--executor",
-                    "codex",
-                    "--session",
-                    "session-1",
-                    "--prompt-ref",
-                    "handoff:abc",
-                ]
+                _bind_args(str(home), str(target), "codex", "session-1", "--prompt-ref", "handoff:abc"),
             )
 
             self.assertEqual(stderr, "")
@@ -150,20 +144,7 @@ class WorktreeObservationTests(unittest.TestCase):
         with temporary_root() as root:
             target = root / "missing" / "worktree"
 
-            status, stdout, stderr = run_cli(
-                [
-                    "--omh-home",
-                    str(root / ".omh"),
-                    "worktree",
-                    "bind",
-                    "--path",
-                    str(target),
-                    "--executor",
-                    "claude-code",
-                    "--session",
-                    "session-2",
-                ]
-            )
+            status, stdout, stderr = run_cli(_bind_args(str(root / ".omh"), str(target), "claude-code", "session-2"))
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 1)
@@ -181,20 +162,7 @@ class WorktreeObservationTests(unittest.TestCase):
             target = root / "worktrees" / "runtime-bind"
             _seed_observed_worktree(home, target, branch="omh/runtime-binding-test")
 
-            status, stdout, stderr = run_cli(
-                [
-                    "--omh-home",
-                    str(home),
-                    "worktree",
-                    "bind",
-                    "--path",
-                    str(target),
-                    "--executor",
-                    "omx-runtime",
-                    "--session",
-                    "session-3",
-                ]
-            )
+            status, stdout, stderr = run_cli(_bind_args(str(home), str(target), "omx-runtime", "session-3"))
 
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)

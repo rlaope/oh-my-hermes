@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from _test_temp_root import temporary_root
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_ok, cli_homes, run_cli
 
 from omh.maintenance.release import release_evidence_bundle
 from omh.maintenance.release_identity import (
@@ -81,6 +81,14 @@ def snapshot_tree(root: Path) -> dict[str, bytes]:
         for path in sorted(root.rglob("*"))
         if path.is_file()
     }
+
+
+def _versioned_bundle_args(*options: str) -> list[str]:
+    return ["release", "evidence-bundle", "--version", "0.0.0", *options]
+
+
+def _bundle_args(action: str, repository: str, *options: str) -> list[str]:
+    return ["release", "evidence-bundle", action, "--repo-root", repository, *options]
 
 
 class ReleaseRevisionBindingContractTests(unittest.TestCase):
@@ -291,7 +299,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
                 with patch.dict(os.environ, environment, clear=True):
                     # Audit the source checkout; the README-only repo supplies the binding.
                     status, _, stderr = run_cli(
-                        ["release", "evidence-bundle", "--version", "0.0.0", "--write", "--repo-root", str(repo), "--json"],
+                        _versioned_bundle_args("--write", "--repo-root", str(repo), "--json"),
                         output_json=False,
                     )
                     configured = home / ".omh" / "runtime" / "release-evidence" / "0.0.0.json"
@@ -301,15 +309,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
 
                     os.chdir(repo)
                     status, stdout, stderr = run_cli(
-                        [
-                            "release",
-                            "evidence-bundle",
-                            "--version",
-                            "0.0.0",
-                            "--verify",
-                            ".omh/runtime/release-evidence/0.0.0.json",
-                            "--json",
-                        ],
+                        _versioned_bundle_args("--verify", ".omh/runtime/release-evidence/0.0.0.json", "--json"),
                         output_json=False,
                     )
                     self.assertEqual(status, 0, stderr)
@@ -322,22 +322,14 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
                         encoding="utf-8",
                     )
                     status, stdout, _ = run_cli(
-                        [
-                            "release",
-                            "evidence-bundle",
-                            "--version",
-                            "0.0.0",
-                            "--verify",
-                            ".omh/runtime/release-evidence/0.0.0.json",
-                            "--json",
-                        ],
+                        _versioned_bundle_args("--verify", ".omh/runtime/release-evidence/0.0.0.json", "--json"),
                         output_json=False,
                     )
                     self.assertEqual(status, 1)
                     self.assertEqual(json.loads(stdout)["verification"], "legacy_schema")
 
                     status, stdout, _ = run_cli(
-                        ["release", "evidence-bundle", "--version", "0.0.0", "--verify", "runtime/release-evidence/0.0.0.json", "--json"],
+                        _versioned_bundle_args("--verify", "runtime/release-evidence/0.0.0.json", "--json"),
                         output_json=False,
                     )
                     self.assertEqual(status, 1)
@@ -353,7 +345,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
             base = cli_homes(root / "configured-omh-home", root / ".hermes")
 
             status, _, stderr = run_cli(
-                base + ["release", "evidence-bundle", "--version", "0.0.0", "--write", "--repo-root", str(repo), "--json"],
+                base + _versioned_bundle_args("--write", "--repo-root", str(repo), "--json"),
                 output_json=False,
             )
             self.assertEqual(status, 0, stderr)
@@ -362,7 +354,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
             try:
                 os.chdir(repo)
                 status, stdout, _ = run_cli(
-                    base + ["release", "evidence-bundle", "--version", "0.0.0", "--verify", ".omh/runtime/release-evidence/0.0.0.json", "--json"],
+                    base + _versioned_bundle_args("--verify", ".omh/runtime/release-evidence/0.0.0.json", "--json"),
                     output_json=False,
                 )
             finally:
@@ -382,7 +374,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
             try:
                 # Audit the source checkout; the README-only repo supplies the binding.
                 status, _, stderr = run_cli(
-                    base + ["release", "evidence-bundle", "--version", "0.0.0", "--write", "--repo-root", str(repo), "--json"],
+                    base + _versioned_bundle_args("--write", "--repo-root", str(repo), "--json"),
                     output_json=False,
                 )
                 canonical = omh_home / "runtime" / "release-evidence" / "0.0.0.json"
@@ -391,14 +383,14 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
 
                 os.chdir(repo)
                 status, stdout, stderr = run_cli(
-                    base + ["release", "evidence-bundle", "--version", "0.0.0", "--verify", str(canonical), "--json"],
+                    base + _versioned_bundle_args("--verify", str(canonical), "--json"),
                     output_json=False,
                 )
                 self.assertEqual(status, 0, stderr)
                 self.assertEqual(json.loads(stdout)["verification"], "matching")
 
                 status, stdout, stderr = run_cli(
-                    base + ["release", "evidence-bundle", "--version", "0.0.0", "--verify", "--json"],
+                    base + _versioned_bundle_args("--verify", "--json"),
                     output_json=False,
                 )
                 self.assertEqual(status, 0, stderr)
@@ -406,17 +398,14 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
 
                 missing = root / "missing.json"
                 status, stdout, _ = run_cli(
-                    base + ["release", "evidence-bundle", "--version", "0.0.0", "--verify", str(missing), "--json"],
+                    base + _versioned_bundle_args("--verify", str(missing), "--json"),
                     output_json=False,
                 )
                 self.assertEqual(status, 1)
                 self.assertEqual(json.loads(stdout)["verification"], "missing")
 
                 with self.assertRaises(SystemExit):
-                    run_cli(
-                        base + ["release", "evidence-bundle", "--version", "0.0.0", "--write", "--verify"],
-                        output_json=False,
-                    )
+                    run_cli(base + _versioned_bundle_args("--write", "--verify"), output_json=False)
             finally:
                 os.chdir(previous_cwd)
 
@@ -427,45 +416,29 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
             init_git_repo(repo)
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, stderr = run_cli(
-                base + ["release", "evidence-bundle", "--write", "--repo-root", str(repo), "--json"],
-                output_json=False,
-            )
+            status, stdout, stderr = run_cli(base + _bundle_args("--write", str(repo), "--json"), output_json=False)
             self.assertEqual(status, 0, stderr)
             written = json.loads(stdout)
             self.assertEqual(written["schema_version"], "omh_release_evidence_bundle/v2")
             self.assertEqual(written["source_identity"]["origin"], "git_checkout")
             self.assertFalse(written["publication_ready"])
 
-            status, stdout, stderr = run_cli(
-                base + ["release", "evidence-bundle", "--verify", "--repo-root", str(repo), "--json"],
-                output_json=False,
-            )
+            status, stdout, stderr = run_cli(base + _bundle_args("--verify", str(repo), "--json"), output_json=False)
             self.assertEqual(status, 0, stderr)
             verdict = json.loads(stdout)
             self.assertEqual(verdict["verification"], "matching")
 
-            status, stdout, stderr = run_cli(
-                base + ["release", "evidence-bundle", "--verify", "--repo-root", str(repo)],
-                output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + _bundle_args("--verify", str(repo)), output_json=False))
             self.assertIn("Verification: matching", stdout)
 
             (repo / "README.md").write_text("mutated\n", encoding="utf-8")
-            status, stdout, stderr = run_cli(
-                base + ["release", "evidence-bundle", "--verify", "--repo-root", str(repo), "--json"],
-                output_json=False,
-            )
+            status, stdout, stderr = run_cli(base + _bundle_args("--verify", str(repo), "--json"), output_json=False)
             self.assertEqual(status, 1)
             self.assertEqual(json.loads(stdout)["verification"], "dirty")
 
             subprocess.run(["git", "add", "README.md"], cwd=repo, check=True, capture_output=True)
             subprocess.run(["git", "commit", "-m", "second"], cwd=repo, check=True, capture_output=True)
-            status, stdout, stderr = run_cli(
-                base + ["release", "evidence-bundle", "--verify", "--repo-root", str(repo), "--json"],
-                output_json=False,
-            )
+            status, stdout, stderr = run_cli(base + _bundle_args("--verify", str(repo), "--json"), output_json=False)
             self.assertEqual(status, 1)
             self.assertEqual(json.loads(stdout)["verification"], "mismatched_revision")
 
@@ -476,10 +449,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
             init_git_repo(repo)
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, stdout, _ = run_cli(
-                base + ["release", "evidence-bundle", "--verify", "--repo-root", str(repo), "--json"],
-                output_json=False,
-            )
+            status, stdout, _ = run_cli(base + _bundle_args("--verify", str(repo), "--json"), output_json=False)
             self.assertEqual(status, 1)
             self.assertEqual(json.loads(stdout)["verification"], "missing")
 
@@ -492,10 +462,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
                 json.dumps({"schema_version": "omh_release_evidence_bundle/v1", "version": current_version}),
                 encoding="utf-8",
             )
-            status, stdout, _ = run_cli(
-                base + ["release", "evidence-bundle", "--verify", "--repo-root", str(repo), "--json"],
-                output_json=False,
-            )
+            status, stdout, _ = run_cli(base + _bundle_args("--verify", str(repo), "--json"), output_json=False)
             self.assertEqual(status, 1)
             self.assertEqual(json.loads(stdout)["verification"], "legacy_schema")
 
@@ -525,17 +492,11 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
             repo.mkdir()
             init_git_repo(repo)
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, _, stderr = run_cli(
-                base + ["release", "evidence-bundle", "--write", "--repo-root", str(repo), "--json"],
-                output_json=False,
-            )
+            status, _, stderr = run_cli(base + _bundle_args("--write", str(repo), "--json"), output_json=False)
             self.assertEqual(status, 0, stderr)
             before = snapshot_tree(root / ".omh")
 
-            status, _, _ = run_cli(
-                base + ["release", "evidence-bundle", "--verify", "--repo-root", str(repo), "--json"],
-                output_json=False,
-            )
+            status, _, _ = run_cli(base + _bundle_args("--verify", str(repo), "--json"), output_json=False)
 
             self.assertEqual(status, 0)
             self.assertEqual(snapshot_tree(root / ".omh"), before)
