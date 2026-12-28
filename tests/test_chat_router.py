@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import unittest
@@ -329,6 +330,25 @@ _REPINNED_PI_FAMILY_SESSION_INVENTORY_REQUESTS_OPEN_HARNESS_SESSION_IN = frozens
 )
 
 
+def _clear_route_caches() -> None:
+    chat_router_impl._route_chat_message_cached.cache_clear()
+    chat_router_impl._public_chat_route_payload_cached.cache_clear()
+
+
+@contextmanager
+def _require_fast_path(subject: str):
+    with mock.patch.object(
+        chat_router_impl,
+        "recommend_skills",
+        side_effect=AssertionError(f"{subject} should skip full recommendation scoring"),
+    ), mock.patch.object(
+        chat_router_impl,
+        "build_workflow_route_plan",
+        side_effect=AssertionError(f"{subject} should not build workflow route plans"),
+    ):
+        yield
+
+
 class ChatRouterTests(unittest.TestCase):
     def test_bounded_direct_tasks_do_not_auto_escalate_to_heavy_workflows(self) -> None:
         for message in (
@@ -495,230 +515,120 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_chat_route_hints_align_with_operator_status_and_planning_phrases(self) -> None:
         cases = (
             (
-                (
-                    "what is the coding handoff status?",
-                    "코딩 작업 지금 어디까지 됐어?",
-                    "Claude Code session status 알려줘",
-                    "merge할때도 프리렌 author로 머지해",
-                    "프리렌 author로 커밋하고 머지해",
-                ),
-                "ultrawork",
-                "show_coding_handoff_status",
-                None,
+                "ultrawork", "show_coding_handoff_status", None,
+                "what is the coding handoff status?",
+                "코딩 작업 지금 어디까지 됐어?",
+                "Claude Code session status 알려줘",
+                "merge할때도 프리렌 author로 머지해",
+                "프리렌 author로 커밋하고 머지해",
+            ),
+            ("doctor", "run_local_operator_check", None, "setup이 잘 됐는지 확인해줘"),
+            ("workflow-learning", "record_missed_route", None, "이미지 생성 요청에서 OMH 안 썼어. 다음엔 img-summary 쓰게 기록해줘"),
+            ("workflow-learning", "audit_learning_readiness", None, "이 워크플로우 다음엔 더 잘하게 개선해줘"),
+            ("instinct-ledger", "prepare_instinct_ledger", None, "반복된 프로젝트 교훈을 본능 후보로 정리하고 전역 승격 검토해줘"),
+            ("web-research", "run_hermes_research", None, "웹서치해서 최신 자료 정리해줘"),
+            (
+                "browser-operator", "prepare_browser_operator_card", None,
+                "open the staging checkout URL, click login, fill the form, and capture blockers",
+                "웹페이지 열고 로그인 폼 클릭해서 막히는 부분 캡처해줘",
             ),
             (
-                ("setup이 잘 됐는지 확인해줘",),
-                "doctor",
-                "run_local_operator_check",
-                None,
+                "workspace-file-operator", "prepare_workspace_file_operator_card", None,
+                "list files in the reports folder and move old PDFs into archive after confirmation",
+                "다운로드 폴더 파일 정리하고 오래된 zip 삭제 전 확인해줘",
             ),
             (
-                ("이미지 생성 요청에서 OMH 안 썼어. 다음엔 img-summary 쓰게 기록해줘",),
-                "workflow-learning",
-                "record_missed_route",
-                None,
+                "command-operator", "prepare_command_operator_card", None,
+                "run npm test in the project terminal and summarize the output",
+                "터미널 명령으로 uv run python -m unittest tests/test_cli.py 실행 준비해줘",
             ),
             (
-                ("이 워크플로우 다음엔 더 잘하게 개선해줘",),
-                "workflow-learning",
-                "audit_learning_readiness",
-                None,
+                "connector-operator", "prepare_connector_operator_card", None,
+                "send an email to the customer with this release summary after approval",
+                "Linear ticket 만들어서 이 장애 내용을 담당자에게 배정하는 카드 준비해줘",
             ),
             (
-                ("반복된 프로젝트 교훈을 본능 후보로 정리하고 전역 승격 검토해줘",),
-                "instinct-ledger",
-                "prepare_instinct_ledger",
-                None,
+                "live-info-operator", "prepare_live_info_operator_card", None,
+                "what is the weather today in Seoul?",
+                "AAPL stock price and BTC price 지금 기준으로 확인 경계 잡아줘",
             ),
             (
-                ("웹서치해서 최신 자료 정리해줘",),
-                "web-research",
-                "run_hermes_research",
-                None,
+                "data-analysis", "prepare_data_analysis_card", None,
+                "analyze this CSV and summarize anomalies by segment",
+                "첨부한 JSON 로그를 분석해서 오류 패턴과 이상치를 정리해줘",
             ),
             (
-                (
-                    "open the staging checkout URL, click login, fill the form, and capture blockers",
-                    "웹페이지 열고 로그인 폼 클릭해서 막히는 부분 캡처해줘",
-                ),
-                "browser-operator",
-                "prepare_browser_operator_card",
-                None,
+                "content-operator", "prepare_content_operator_card", None,
+                "draft publish-ready release notes for this changelog with audience, tone, and review gates",
+                "고객 공지문 초안을 채널별 톤과 검토 기준까지 잡아서 작성해줘",
             ),
             (
-                (
-                    "list files in the reports folder and move old PDFs into archive after confirmation",
-                    "다운로드 폴더 파일 정리하고 오래된 zip 삭제 전 확인해줘",
-                ),
-                "workspace-file-operator",
-                "prepare_workspace_file_operator_card",
-                None,
+                "media-input-operator", "prepare_media_input_card", None,
+                "transcribe this audio meeting and summarize action items",
+                "summarize this YouTube video with timestamps",
+                "OCR this receipt image into a table with totals and confidence notes",
+                "스크린샷에서 텍스트 추출하고 핵심만 요약해줘",
             ),
             (
-                (
-                    "run npm test in the project terminal and summarize the output",
-                    "터미널 명령으로 uv run python -m unittest tests/test_cli.py 실행 준비해줘",
-                ),
-                "command-operator",
-                "prepare_command_operator_card",
-                None,
+                "ralplan", "present_plan", None,
+                "I want to safely add a feature to this repo",
+                "위험한 리팩터링 같아",
+                "dangerous refactor before release",
+            ),
+            ("github-event-ops", "prepare_github_event_ops_card", None, "이 이슈 PR로 만들 수 있게 정리해줘"),
+            (
+                "source-finder", "prepare_source_finder_plan", None,
+                "find datasets and github repos for agent memory",
+                "논문 pdf 찾아서 쉽게 설명해줘",
+                "paper-learning 말고 논문 pdf 어디서 찾아?",
             ),
             (
-                (
-                    "send an email to the customer with this release summary after approval",
-                    "Linear ticket 만들어서 이 장애 내용을 담당자에게 배정하는 카드 준비해줘",
-                ),
-                "connector-operator",
-                "prepare_connector_operator_card",
-                None,
+                "paper-learning", "prepare_paper_learning", None,
+                "source-finder 말고 이 논문 쉽게 설명해줘",
+                "source-finder는 말고 첨부한 PDF 논문 설명해줘",
+                "첨부한 논문을 초보자 수준으로 풀어줘",
             ),
             (
-                (
-                    "what is the weather today in Seoul?",
-                    "AAPL stock price and BTC price 지금 기준으로 확인 경계 잡아줘",
-                ),
-                "live-info-operator",
-                "prepare_live_info_operator_card",
-                None,
+                "source-finder", "prepare_source_finder_plan", None,
+                "초보자용으로 볼 수 있는 논문 링크를 찾아줘",
+                "데이터셋 찾아서 요약 리포트로 정리해줘",
+                "깃허브 오픈소스 저장소 찾아서 구조 분석해줘",
             ),
             (
-                (
-                    "analyze this CSV and summarize anomalies by segment",
-                    "첨부한 JSON 로그를 분석해서 오류 패턴과 이상치를 정리해줘",
-                ),
-                "data-analysis",
-                "prepare_data_analysis_card",
-                None,
+                "codegraph-refresh", "prepare_codegraph_refresh", None,
+                "refresh the codegraph and prepare a handoff for routing changes",
             ),
             (
-                (
-                    "draft publish-ready release notes for this changelog with audience, tone, and review gates",
-                    "고객 공지문 초안을 채널별 톤과 검토 기준까지 잡아서 작성해줘",
-                ),
-                "content-operator",
-                "prepare_content_operator_card",
-                None,
+                "codebase-onboarding", "prepare_codebase_onboarding", None,
+                "understand this repo first, then refresh the codemap only if a task-scoped handoff is needed",
+            ),
+            ("codegraph-refresh", "prepare_codegraph_refresh", None, "코드맵 갱신하고 다음 구현에 필요한 handoff 만들어줘"),
+            (
+                "source-finder", "prepare_source_finder_plan", None,
+                "공개 발표자료 찾아서 요약해줘",
+                "공개 슬라이드 자료 찾아서 핵심 요약해줘",
             ),
             (
-                (
-                    "transcribe this audio meeting and summarize action items",
-                    "summarize this YouTube video with timestamps",
-                    "OCR this receipt image into a table with totals and confidence notes",
-                    "스크린샷에서 텍스트 추출하고 핵심만 요약해줘",
-                ),
-                "media-input-operator",
-                "prepare_media_input_card",
-                None,
+                "toolbelt-readiness", "prepare_toolbelt_readiness", None,
+                "PR 요약 이미지 만들고 싶어 근데 GPT image 연결 안 됐어",
+                "회의록 이미지 카드 만들고 싶은데 FAL_KEY가 없어",
+                "이미지 만들고 싶은데 도구가 안 붙어있어",
             ),
             (
-                (
-                    "I want to safely add a feature to this repo",
-                    "위험한 리팩터링 같아",
-                    "dangerous refactor before release",
-                ),
-                "ralplan",
-                "present_plan",
-                None,
+                "loop", "choose_permission_profile", None,
+                "100k star OSS 만들기 위해 first-run friction 줄여줘",
+                "설치 후 첫 성공까지 막히는 부분을 계속 개선해줘",
             ),
-            (
-                ("이 이슈 PR로 만들 수 있게 정리해줘",),
-                "github-event-ops",
-                "prepare_github_event_ops_card",
-                None,
-            ),
-            (
-                (
-                    "find datasets and github repos for agent memory",
-                    "논문 pdf 찾아서 쉽게 설명해줘",
-                    "paper-learning 말고 논문 pdf 어디서 찾아?",
-                ),
-                "source-finder",
-                "prepare_source_finder_plan",
-                None,
-            ),
-            (
-                (
-                    "source-finder 말고 이 논문 쉽게 설명해줘",
-                    "source-finder는 말고 첨부한 PDF 논문 설명해줘",
-                    "첨부한 논문을 초보자 수준으로 풀어줘",
-                ),
-                "paper-learning",
-                "prepare_paper_learning",
-                None,
-            ),
-            (
-                (
-                    "초보자용으로 볼 수 있는 논문 링크를 찾아줘",
-                    "데이터셋 찾아서 요약 리포트로 정리해줘",
-                    "깃허브 오픈소스 저장소 찾아서 구조 분석해줘",
-                ),
-                "source-finder",
-                "prepare_source_finder_plan",
-                None,
-            ),
-            (
-                ("refresh the codegraph and prepare a handoff for routing changes",),
-                "codegraph-refresh",
-                "prepare_codegraph_refresh",
-                None,
-            ),
-            (
-                ("understand this repo first, then refresh the codemap only if a task-scoped handoff is needed",),
-                "codebase-onboarding",
-                "prepare_codebase_onboarding",
-                None,
-            ),
-            (
-                ("코드맵 갱신하고 다음 구현에 필요한 handoff 만들어줘",),
-                "codegraph-refresh",
-                "prepare_codegraph_refresh",
-                None,
-            ),
-            (
-                (
-                    "공개 발표자료 찾아서 요약해줘",
-                    "공개 슬라이드 자료 찾아서 핵심 요약해줘",
-                ),
-                "source-finder",
-                "prepare_source_finder_plan",
-                None,
-            ),
-            (
-                (
-                    "PR 요약 이미지 만들고 싶어 근데 GPT image 연결 안 됐어",
-                    "회의록 이미지 카드 만들고 싶은데 FAL_KEY가 없어",
-                    "이미지 만들고 싶은데 도구가 안 붙어있어",
-                ),
-                "toolbelt-readiness",
-                "prepare_toolbelt_readiness",
-                None,
-            ),
-            (
-                (
-                    "100k star OSS 만들기 위해 first-run friction 줄여줘",
-                    "설치 후 첫 성공까지 막히는 부분을 계속 개선해줘",
-                ),
-                "loop",
-                "choose_permission_profile",
-                None,
-            ),
-            (
-                ("./loop star-worthy OSS 만들기",),
-                "loop",
-                "start_loop_cycle",
-                None,
-            ),
+            ("loop", "start_loop_cycle", None, "./loop star-worthy OSS 만들기"),
             # Direct ultraprocess reports the coding-delivery lane action; the coding owner
             # is a separate machine-readable decision instead of an ambiguous picker label.
             (
-                ("Use OMH ultraprocess for: improve README and open PR",),
-                "ultrawork",
-                "prepare_one_cycle_delivery",
-                None,
+                "ultrawork", "prepare_one_cycle_delivery", None,
+                "Use OMH ultraprocess for: improve README and open PR",
             ),
         )
 
-        for messages, selected_skill, hint_action, task_type in cases:
+        for selected_skill, hint_action, task_type, *messages in cases:
             for message in messages:
                 with self.subTest(message=message):
                     decision = route_chat_message(message, source="discord")
@@ -1114,8 +1024,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 )
 
     def test_plain_direct_answer_uses_fast_path_without_full_scoring(self) -> None:
-        chat_router_impl._route_chat_message_cached.cache_clear()
-        chat_router_impl._public_chat_route_payload_cached.cache_clear()
+        _clear_route_caches()
 
         for message in (
             "just explain Python virtualenv",
@@ -1160,15 +1069,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "これを要約して",
             "コマンドが見つかりません: omh",
         ):
-            with self.subTest(message=message), mock.patch.object(
-                chat_router_impl,
-                "recommend_skills",
-                side_effect=AssertionError("plain direct answers should skip full recommendation scoring"),
-            ), mock.patch.object(
-                chat_router_impl,
-                "build_workflow_route_plan",
-                side_effect=AssertionError("plain direct answers should not build workflow route plans"),
-            ):
+            with self.subTest(message=message), _require_fast_path("plain direct answers"):
                 decision = route_chat_message(message, source="discord")
 
             assert_fields(self, decision, action="fallback", selected_skill="oh-my-hermes", confidence="low")
@@ -1179,8 +1080,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("workflow_route_plan", public)
 
     def test_status_question_fast_path_uses_agent_ops_review(self) -> None:
-        chat_router_impl._route_chat_message_cached.cache_clear()
-        chat_router_impl._public_chat_route_payload_cached.cache_clear()
+        _clear_route_caches()
 
         for message in (
             "무슨 일이야?",
@@ -1214,15 +1114,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "现在在做什么？",
             "was ist los",
         ):
-            with self.subTest(message=message), mock.patch.object(
-                chat_router_impl,
-                "recommend_skills",
-                side_effect=AssertionError("status questions should skip full recommendation scoring"),
-            ), mock.patch.object(
-                chat_router_impl,
-                "build_workflow_route_plan",
-                side_effect=AssertionError("status questions should not build workflow route plans"),
-            ):
+            with self.subTest(message=message), _require_fast_path("status questions"):
                 decision = route_chat_message(message, source="discord")
 
             assert_fields(self, decision, action="dispatch", selected_skill="agent-ops-review", confidence="high")
@@ -1232,8 +1124,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("workflow_route_plan", public)
 
     def test_omh_help_questions_use_fast_path_without_full_scoring(self) -> None:
-        chat_router_impl._route_chat_message_cached.cache_clear()
-        chat_router_impl._public_chat_route_payload_cached.cache_clear()
+        _clear_route_caches()
 
         cases = (
             ("how do I use OMH?", "omh_intro_question", "show_context_brief"),
@@ -1249,15 +1140,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         )
 
         for message, matched, next_action in cases:
-            with self.subTest(message=message), mock.patch.object(
-                chat_router_impl,
-                "recommend_skills",
-                side_effect=AssertionError("OMH help questions should skip full recommendation scoring"),
-            ), mock.patch.object(
-                chat_router_impl,
-                "build_workflow_route_plan",
-                side_effect=AssertionError("OMH help questions should not build workflow route plans"),
-            ):
+            with self.subTest(message=message), _require_fast_path("OMH help questions"):
                 decision = route_chat_message(message, source="discord")
 
             assert_fields(self, decision,
@@ -1340,8 +1223,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(decision["confidence"], "high")
 
     def test_explicit_skill_invocations_use_fast_path_without_full_scoring(self) -> None:
-        chat_router_impl._route_chat_message_cached.cache_clear()
-        chat_router_impl._public_chat_route_payload_cached.cache_clear()
+        _clear_route_caches()
 
         cases = (
             ("$ralplan risky refactor", "ralplan"),
@@ -1356,15 +1238,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         )
 
         for message, selected_skill in cases:
-            with self.subTest(message=message), mock.patch.object(
-                chat_router_impl,
-                "recommend_skills",
-                side_effect=AssertionError("explicit skill invocations should skip full recommendation scoring"),
-            ), mock.patch.object(
-                chat_router_impl,
-                "build_workflow_route_plan",
-                side_effect=AssertionError("explicit skill invocations should not build workflow route plans"),
-            ):
+            with self.subTest(message=message), _require_fast_path("explicit skill invocations"):
                 decision = route_chat_message(message, source="discord")
 
             self.assertEqual(decision["action"], "dispatch")
@@ -1489,72 +1363,69 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertNotEqual(route_chat_message(message, source="discord")["selected_skill"], "paper-learning")
 
     def test_common_single_workflow_requests_skip_full_recommendation_scoring(self) -> None:
-        chat_router_impl._route_chat_message_cached.cache_clear()
-        chat_router_impl._public_chat_route_payload_cached.cache_clear()
+        _clear_route_caches()
 
         cases = (
-            (("논문 요약해줘",), "paper-learning", "prepare_paper_learning", "operator_surface_fast_path:paper"),
-            (("이 PDF 쉽게 설명해줘",), "paper-learning", "prepare_paper_learning", "operator_surface_fast_path:paper"),
-            (("첨부한 paper를 쉬운 난이도로 설명해줘",), "paper-learning", "prepare_paper_learning", "operator_surface_fast_path:paper"),
-            (("웹서치해서 최신 자료 정리해줘",), "web-research", "run_hermes_research", "operator_surface_fast_path:web_research"),
-            (("이미지 생성해줘. 회의록을 세로 카드로 요약해줘",), "img-summary", "prepare_visual_prompt_card", "operator_surface_fast_path:visual"),
-            (("PPT 만들어줘",), "materials-package", "prepare_material_package", "operator_surface_fast_path:materials"),
+            ("paper-learning", "prepare_paper_learning", "operator_surface_fast_path:paper", "논문 요약해줘"),
+            ("paper-learning", "prepare_paper_learning", "operator_surface_fast_path:paper", "이 PDF 쉽게 설명해줘"),
             (
-                ("다운로드 폴더 파일 정리해줘",),
-                "workspace-file-operator",
-                "prepare_workspace_file_operator_card",
+                "paper-learning", "prepare_paper_learning", "operator_surface_fast_path:paper",
+                "첨부한 paper를 쉬운 난이도로 설명해줘",
+            ),
+            (
+                "web-research", "run_hermes_research", "operator_surface_fast_path:web_research",
+                "웹서치해서 최신 자료 정리해줘",
+            ),
+            (
+                "img-summary", "prepare_visual_prompt_card", "operator_surface_fast_path:visual",
+                "이미지 생성해줘. 회의록을 세로 카드로 요약해줘",
+            ),
+            (
+                "materials-package", "prepare_material_package", "operator_surface_fast_path:materials",
+                "PPT 만들어줘",
+            ),
+            (
+                "workspace-file-operator", "prepare_workspace_file_operator_card",
                 "operator_surface_fast_path:workspace_file",
+                "다운로드 폴더 파일 정리해줘",
             ),
             (
-                ("CSV 매출 데이터를 분석해서 이상치와 추세를 요약해줘",),
-                "data-analysis",
-                "prepare_data_analysis_card",
-                "operator_surface_fast_path:data_analysis",
+                "data-analysis", "prepare_data_analysis_card", "operator_surface_fast_path:data_analysis",
+                "CSV 매출 데이터를 분석해서 이상치와 추세를 요약해줘",
             ),
             (
-                ("터미널에서 npm test 실행하고 결과 요약해줘",),
-                "command-operator",
-                "prepare_command_operator_card",
+                "command-operator", "prepare_command_operator_card",
                 "operator_surface_fast_path:command_operator",
+                "터미널에서 npm test 실행하고 결과 요약해줘",
             ),
             (
-                ("이메일 보내기 전에 수신자와 본문 승인 경계 잡아줘",),
-                "connector-operator",
-                "prepare_connector_operator_card",
+                "connector-operator", "prepare_connector_operator_card",
                 "operator_surface_fast_path:connector_operator",
+                "이메일 보내기 전에 수신자와 본문 승인 경계 잡아줘",
             ),
             (
-                ("오늘 날씨와 환율 확인하기 전에 위치와 freshness 경계 잡아줘",),
-                "live-info-operator",
-                "prepare_live_info_operator_card",
-                "operator_surface_fast_path:live_info",
+                "live-info-operator", "prepare_live_info_operator_card", "operator_surface_fast_path:live_info",
+                "오늘 날씨와 환율 확인하기 전에 위치와 freshness 경계 잡아줘",
             ),
             (
-                (
-                    "codex로 열어줘",
-                    "codex로 새 세션 만들어서 열어줘",
-                    "claude code로 새 세션 시작하게 해줘",
-                    "코딩 에이전트 뭘로 설정돼있어?",
-                ),
-                "executor-runtime-readiness",
-                "prepare_executor_runtime_readiness",
+                "executor-runtime-readiness", "prepare_executor_runtime_readiness",
                 "operator_surface_fast_path:executor",
+                "codex로 열어줘",
+                "codex로 새 세션 만들어서 열어줘",
+                "claude code로 새 세션 시작하게 해줘",
+                "코딩 에이전트 뭘로 설정돼있어?",
             ),
             (
-                ("workflow trace 보고 다음에 스킬 고칠점 알려줘",),
-                "workflow-learning",
-                "audit_learning_readiness",
-                "workflow_learning_fast_path",
+                "workflow-learning", "audit_learning_readiness", "workflow_learning_fast_path",
+                "workflow trace 보고 다음에 스킬 고칠점 알려줘",
             ),
             (
-                ("project-scoped instincts with promotion review",),
-                "instinct-ledger",
-                "prepare_instinct_ledger",
-                "operator_surface_fast_path:instinct_ledger",
+                "instinct-ledger", "prepare_instinct_ledger", "operator_surface_fast_path:instinct_ledger",
+                "project-scoped instincts with promotion review",
             ),
         )
 
-        for messages, selected_skill, next_action, marker in cases:
+        for selected_skill, next_action, marker, *messages in cases:
             for message in messages:
                 with self.subTest(message=message), mock.patch.object(
                     chat_router_impl,
@@ -1607,15 +1478,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             "discord에서 ./ 입력하면 omh 미리보기 떠야해?",
             "why does the OMH command preview not show in Slack?",
         ):
-            with self.subTest(message=message), mock.patch.object(
-                chat_router_impl,
-                "recommend_skills",
-                side_effect=AssertionError("native entrypoint questions should skip full recommendation scoring"),
-            ), mock.patch.object(
-                chat_router_impl,
-                "build_workflow_route_plan",
-                side_effect=AssertionError("native entrypoint questions should not build workflow route plans"),
-            ):
+            with self.subTest(message=message), _require_fast_path("native entrypoint questions"):
                 decision = route_chat_message(message, source="discord")
 
             assert_fields(self, decision, action="dispatch", selected_skill="oh-my-hermes")
@@ -1658,62 +1521,38 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_operations_surfaces_dispatch_to_dedicated_harnesses(self) -> None:
         cases = (
             (
-                (
-                    "회의록 히스토리 관리하고 스크럼 스프린트 회고 운영 리듬 정리해줘",
-                    "회의록 요약을 부탁했는데 OMH 안 쓰고 일반 답변했어",
-                ),
-                "operating-rhythm",
-                "operating-rhythm",
+                "operating-rhythm", "operating-rhythm",
+                "회의록 히스토리 관리하고 스크럼 스프린트 회고 운영 리듬 정리해줘",
+                "회의록 요약을 부탁했는데 OMH 안 쓰고 일반 답변했어",
+            ),
+            ("research", "research", "리서치 요청했는데 OMH를 안 썼어"),
+            (
+                "report-package", "report-package",
+                "create a PPT report package for a monthly leadership status deck",
             ),
             (
-                ("리서치 요청했는데 OMH를 안 썼어",),
-                "research",
-                "research",
+                "reliability-review", "reliability-review",
+                "run an incident postmortem SLO error budget service reliability review",
+                "Can OMH run a release reliability review before launch?",
+            ),
+            ("materials-package", "materials-package", "엑셀 매출 리포트를 PDF로 만들고 렌더 QA까지 준비해줘"),
+            (
+                "research-department", "research-department",
+                "every morning check competitor news and send a Slack digest only if something changed",
+                "아침마다 시장 리서치 요약해줘",
             ),
             (
-                ("create a PPT report package for a monthly leadership status deck",),
-                "report-package",
-                "report-package",
+                "automation-blueprint", "scheduled-ops-blueprint",
+                "Can OMH make an automation blueprint for a daily research digest?",
             ),
             (
-                (
-                    "run an incident postmortem SLO error budget service reliability review",
-                    "Can OMH run a release reliability review before launch?",
-                ),
-                "reliability-review",
-                "reliability-review",
+                "instinct-ledger", "instinct-ledger",
+                "Turn repeated lessons into project-scoped instincts with confidence scores.",
             ),
-            (
-                ("엑셀 매출 리포트를 PDF로 만들고 렌더 QA까지 준비해줘",),
-                "materials-package",
-                "materials-package",
-            ),
-            (
-                (
-                    "every morning check competitor news and send a Slack digest only if something changed",
-                    "아침마다 시장 리서치 요약해줘",
-                ),
-                "research-department",
-                "research-department",
-            ),
-            (
-                ("Can OMH make an automation blueprint for a daily research digest?",),
-                "automation-blueprint",
-                "scheduled-ops-blueprint",
-            ),
-            (
-                ("Turn repeated lessons into project-scoped instincts with confidence scores.",),
-                "instinct-ledger",
-                "instinct-ledger",
-            ),
-            (
-                ("오늘 아침 경쟁사 뉴스 요약 자동화해줘",),
-                "automation-blueprint",
-                "scheduled-ops-blueprint",
-            ),
+            ("automation-blueprint", "scheduled-ops-blueprint", "오늘 아침 경쟁사 뉴스 요약 자동화해줘"),
         )
 
-        for messages, skill, harness in cases:
+        for skill, harness, *messages in cases:
             for message in messages:
                 with self.subTest(message=message):
                     decision = route_chat_message(message, source="discord")
@@ -1724,196 +1563,128 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_operator_surface_good_examples_route_without_skill_names(self) -> None:
         cases = (
             (
-                (
-                    "can this task run in Codex, Claude Code, or Hermes coding?",
-                    "내 코딩 에이전트 연결 상태 한번만 확인하고 안되면 물어봐",
-                ),
                 "executor-runtime-readiness",
+                "can this task run in Codex, Claude Code, or Hermes coding?",
+                "내 코딩 에이전트 연결 상태 한번만 확인하고 안되면 물어봐",
             ),
+            ("toolbelt-readiness", "FAL_KEY 없어서 이미지 생성이 막히면 어떻게 연결해야 해?"),
+            ("research-department", "Obsidian 말고 markdown folder에 리서치 결과 저장하고 싶어"),
+            ("agent-board", "coordinate PM, CTO, QA, and release agents on this launch checklist."),
             (
-                ("FAL_KEY 없어서 이미지 생성이 막히면 어떻게 연결해야 해?",),
-                "toolbelt-readiness",
-            ),
-            (
-                ("Obsidian 말고 markdown folder에 리서치 결과 저장하고 싶어",),
-                "research-department",
-            ),
-            (
-                ("coordinate PM, CTO, QA, and release agents on this launch checklist.",),
-                "agent-board",
-            ),
-            (
-                ("inventory Codex Claude Code Hermes MCP configs and worktrees for drift",),
                 "harness-session-inventory",
+                "inventory Codex Claude Code Hermes MCP configs and worktrees for drift",
             ),
             (
-                ("update codemaps and prepare a handoff for the routing package before the next coding pass",),
                 "codegraph-refresh",
+                "update codemaps and prepare a handoff for the routing package before the next coding pass",
             ),
             (
-                ("give me a first-read onboarding path for this repo before touching codemaps",),
                 "codebase-onboarding",
+                "give me a first-read onboarding path for this repo before touching codemaps",
             ),
+            ("voice-operator", "release before lunch, check risky parts from mobile."),
+            ("deliverable-package", "turn this research into PPT and PDF with attachment status."),
+            ("materials-package", "summarize this PDF deck into action items"),
+            ("doctor", "after omh update says setup is next but Hermes skills still look stale."),
             (
-                ("release before lunch, check risky parts from mobile.",),
-                "voice-operator",
-            ),
-            (
-                ("turn this research into PPT and PDF with attachment status.",),
-                "deliverable-package",
-            ),
-            (
-                ("summarize this PDF deck into action items",),
-                "materials-package",
-            ),
-            (
-                ("after omh update says setup is next but Hermes skills still look stale.",),
-                "doctor",
-            ),
-            (
-                (
-                    "Track the Codex work session and tell me what changed.",
-                    "finish the invoice export recovery until the smoke test passes or a blocker is recorded.",
-                ),
                 "ultrawork",
+                "Track the Codex work session and tell me what changed.",
+                "finish the invoice export recovery until the smoke test passes or a blocker is recorded.",
             ),
             (
-                ("compare three onboarding analytics vendors using customer notes and confidence gaps.",),
                 "research-brief",
+                "compare three onboarding analytics vendors using customer notes and confidence gaps.",
             ),
             (
-                (
-                    "Help me decide what to build next from these customer notes.",
-                    "The app keeps crashing after login.",
-                    "Users say checkout is broken.",
-                ),
                 "feedback-triage",
+                "Help me decide what to build next from these customer notes.",
+                "The app keeps crashing after login.",
+                "Users say checkout is broken.",
             ),
             (
-                (
-                    "Browser QA this checkout page with console error and network failure checks.",
-                    "Web QA the checkout page and prepare Discord screenshot attachments with visual criteria.",
-                    "Click path audit the new dashboard buttons before release.",
-                ),
                 "visual-qa",
+                "Browser QA this checkout page with console error and network failure checks.",
+                "Web QA the checkout page and prepare Discord screenshot attachments with visual criteria.",
+                "Click path audit the new dashboard buttons before release.",
             ),
+            ("github-event-ops", "This issue should become a PR."),
+            ("ultrawork", "What did the coding agent do while I was away?"),
             (
-                ("This issue should become a PR.",),
                 "github-event-ops",
+                "PR 42 has failing CI, summarize the risk and next fix path.",
+                "このPRをレビューしやすい計画にして",
+                "Quiero preparar este issue para un PR",
             ),
+            ("ultrawork", "The Claude Code session looks stuck; what is it doing and what should I do next?"),
+            ("voice-operator", "Voice note: release risky. check fast and ask before action."),
+            ("doctor", "omh setup says done but Hermes cannot see the skills."),
             (
-                ("What did the coding agent do while I was away?",),
-                "ultrawork",
-            ),
-            (
-                (
-                    "PR 42 has failing CI, summarize the risk and next fix path.",
-                    "このPRをレビューしやすい計画にして",
-                    "Quiero preparar este issue para un PR",
-                ),
                 "github-event-ops",
+                "CI is red after my latest push, help me triage the failure.",
+                "A reviewer left comments on my PR; summarize what to fix first.",
             ),
             (
-                ("The Claude Code session looks stuck; what is it doing and what should I do next?",),
-                "ultrawork",
-            ),
-            (
-                ("Voice note: release risky. check fast and ask before action.",),
-                "voice-operator",
-            ),
-            (
-                ("omh setup says done but Hermes cannot see the skills.",),
-                "doctor",
-            ),
-            (
-                (
-                    "CI is red after my latest push, help me triage the failure.",
-                    "A reviewer left comments on my PR; summarize what to fix first.",
-                ),
-                "github-event-ops",
-            ),
-            (
-                (
-                    "Customers keep asking for refunds after checkout timeouts.",
-                    "The dashboard 500s after login; make a repro plan before coding.",
-                ),
                 "feedback-triage",
+                "Customers keep asking for refunds after checkout timeouts.",
+                "The dashboard 500s after login; make a repro plan before coding.",
             ),
             (
-                (
-                    "Use Codex to implement the accepted plan and keep me posted.",
-                    "Claude Code says done; what evidence is still missing?",
-                    "The coding agent says tests passed and PR is open; what is still missing?",
-                    "What is the latest status of the Codex handoff?",
-                ),
                 "ultrawork",
+                "Use Codex to implement the accepted plan and keep me posted.",
+                "Claude Code says done; what evidence is still missing?",
+                "The coding agent says tests passed and PR is open; what is still missing?",
+                "What is the latest status of the Codex handoff?",
             ),
             (
-                (
-                    "I installed it but omh is not found in a new terminal.",
-                    "Hermes skills list does not show OMH after setup.",
-                ),
                 "doctor",
+                "I installed it but omh is not found in a new terminal.",
+                "Hermes skills list does not show OMH after setup.",
             ),
             (
-                (
-                    "Every morning collect AI agent news, synthesize it, and brief me.",
-                    "아침마다 시장 리서치 요약해줘",
-                ),
                 "research-department",
+                "Every morning collect AI agent news, synthesize it, and brief me.",
+                "아침마다 시장 리서치 요약해줘",
             ),
+            ("automation-blueprint", "Every Monday remind the team to review stale issues."),
             (
-                ("Every Monday remind the team to review stale issues.",),
-                "automation-blueprint",
-            ),
-            (
-                (
-                    "A Telegram user sent an attachment; decide delivery and thread policy.",
-                    "Slack message has a file attachment and should update the thread quietly.",
-                ),
                 "gateway-intent-card",
+                "A Telegram user sent an attachment; decide delivery and thread policy.",
+                "Slack message has a file attachment and should update the thread quietly.",
             ),
             (
-                (
-                    "Make this OSS star-worthy by repeatedly reducing first-run friction.",
-                    "Make a 100k star open source project from this repo.",
-                ),
                 "loop",
+                "Make this OSS star-worthy by repeatedly reducing first-run friction.",
+                "Make a 100k star open source project from this repo.",
             ),
             (
-                (
-                    "Let Hermes itself code this with workers and worktrees.",
-                    "Hermes만으로 코딩팀처럼 작업하고 싶어",
-                ),
                 "ultrawork",
+                "Let Hermes itself code this with workers and worktrees.",
+                "Hermes만으로 코딩팀처럼 작업하고 싶어",
             ),
             (
-                ("decide whether our onboarding should prioritize solo founders or enterprise buyers.",),
                 "strategy-brief",
+                "decide whether our onboarding should prioritize solo founders or enterprise buyers.",
             ),
             (
-                ("turn this onboarding idea into a scoped plan, implementation handoff, QA gate, and release path.",),
                 "idea-to-deploy",
+                "turn this onboarding idea into a scoped plan, implementation handoff, QA gate, and release path.",
             ),
+            ("cto-loop", "run the PM, dev, QA, security, and ops loop for this risky billing launch."),
             (
-                ("run the PM, dev, QA, security, and ops loop for this risky billing launch.",),
-                "cto-loop",
-            ),
-            (
-                ("test the setup wizard with hostile install paths, stale config, and missing PATH cases.",),
                 "ultraqa",
+                "test the setup wizard with hostile install paths, stale config, and missing PATH cases.",
             ),
             (
-                ("remove duplicated router branches and lock behavior with regression tests before refactoring.",),
                 "ai-slop-cleaner",
+                "remove duplicated router branches and lock behavior with regression tests before refactoring.",
             ),
             (
-                ("keep researching AI agent memory practices until the evidence gaps are closed or logged.",),
                 "research",
+                "keep researching AI agent memory practices until the evidence gaps are closed or logged.",
             ),
         )
 
-        for messages, skill in cases:
+        for skill, *messages in cases:
             for message in messages:
                 with self.subTest(message=message):
                     decision = route_chat_message(message, source="discord")
@@ -2030,156 +1801,85 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_route_quality_pass_handles_real_chat_misroutes(self) -> None:
         cases = (
             (
-                (
-                    "I need a 10k-star OSS loop to improve first-run experience",
-                    "설치 후 첫 성공까지 막히는 부분을 계속 개선해줘",
-                ),
-                "loop",
-                "guard:loop_goal",
+                "loop", "guard:loop_goal",
+                "I need a 10k-star OSS loop to improve first-run experience",
+                "설치 후 첫 성공까지 막히는 부분을 계속 개선해줘",
+            ),
+            ("ultrawork", "guard:coding_progress_status", "what did the codex session do so far?"),
+            ("ultrawork", "guard:coding_handoff_status", "coding-agent status for the codex handoff"),
+            ("memory-sync", "guard:memory_curation", "record stale memories and ask me what to keep"),
+            ("deep-interview", "guard:deep_interview", "run a deep interview before planning"),
+            (
+                "agent-ops-review", "trigger:throughput",
+                "show me quality, blockers, and throughput for AI-agent work",
+            ),
+            ("agent-ops-review", "trigger:" + normalized_phrase("what's going on"), "what's going on?"),
+            ("agent-ops-review", "agent_ops_status_fast_path", "what are you working on?"),
+            (
+                "paper-learning", "guard:paper_learning",
+                "I want to understand this paper PDF",
+                "논문 PDF 이해하고 싶어",
+                "이 PDF 논문 초보자도 이해하게 풀어줘",
             ),
             (
-                ("what did the codex session do so far?",),
-                "ultrawork",
-                "guard:coding_progress_status",
+                "executor-runtime-readiness", "guard:executor_runtime_readiness",
+                "open this in codex",
+                "attach existing codex session",
+                "claude code로 이어서 작업해줘",
+                "코덱스로 이 작업 시작해줘",
+                "codex로 지금 작업 열어줘",
+                "코덱스로 현재 작업 이어서 해줘",
+                "claude code로 지금 작업 열어줘",
+                "claude code 세션 연결해서 이어서 보게 해줘",
+                "codex 세션 열고 방금 핸드오프 이어서 진행해줘",
+            ),
+            ("executor-runtime-readiness", "ulw_owner_choice:named_cli", "codex 세션이 살아있는지 확인해줘"),
+            (
+                "memory-sync", "guard:memory_curation",
+                "메모리가 너무 쌓였는데 정리해줘",
+                "내 기억에 뭐 저장돼있는지 검토해줘",
             ),
             (
-                ("coding-agent status for the codex handoff",),
-                "ultrawork",
-                "guard:coding_handoff_status",
+                "doctor", "guard:doctor_health",
+                "setup이 잘 됐는지 봐줘",
+                "설치가 제대로 됐는지 확인해줘",
+                "setup 다시 해야 하는지 알려줘",
+                "설치 잘 됐어?",
+                "update 했는데 잘 된거야?",
+                "setup에서 위아래키 누르면 느려",
             ),
             (
-                ("record stale memories and ask me what to keep",),
-                "memory-sync",
-                "guard:memory_curation",
+                "agent-ops-review", "agent_ops_status_fast_path",
+                "今何してる？",
+                "现在在做什么？",
+                "qué está pasando?",
+                "qu'est-ce qui se passe?",
+                "was ist los?",
+                "무슨일이노",
+                "뭔일임?",
+                "지금 뭐 하고 있어?",
             ),
             (
-                ("run a deep interview before planning",),
-                "deep-interview",
-                "guard:deep_interview",
+                "workflow-learning", "guard:workflow_learning",
+                "I want Hermes to learn from this workflow and improve the skill next time",
             ),
+            ("instinct-ledger", "guard:instinct_ledger", "project-scoped instincts with promotion review"),
+            ("toolbelt-readiness", "guard:toolbelt_readiness", "FAL_KEY 없어서 이미지 생성이 막히면 어떻게 연결해야 해?"),
             (
-                ("show me quality, blockers, and throughput for AI-agent work",),
-                "agent-ops-review",
-                "trigger:throughput",
+                "executor-runtime-readiness", "guard:executor_runtime_readiness",
+                "내 코딩 에이전트 연결 상태 한번만 확인하고 안되면 물어봐",
+                "claude code 연결돼 있어?",
+                "I want to use codex as my coding agent",
+                "is Codex installed?",
+                "코딩 에이전트 codex로 바꾸고 싶어",
+                "codex 깔려있어?",
             ),
-            (
-                ("what's going on?",),
-                "agent-ops-review",
-                "trigger:" + normalized_phrase("what's going on"),
-            ),
-            (
-                ("what are you working on?",),
-                "agent-ops-review",
-                "agent_ops_status_fast_path",
-            ),
-            (
-                (
-                    "I want to understand this paper PDF",
-                    "논문 PDF 이해하고 싶어",
-                    "이 PDF 논문 초보자도 이해하게 풀어줘",
-                ),
-                "paper-learning",
-                "guard:paper_learning",
-            ),
-            (
-                (
-                    "open this in codex",
-                    "attach existing codex session",
-                    "claude code로 이어서 작업해줘",
-                    "코덱스로 이 작업 시작해줘",
-                    "codex로 지금 작업 열어줘",
-                    "코덱스로 현재 작업 이어서 해줘",
-                    "claude code로 지금 작업 열어줘",
-                    "claude code 세션 연결해서 이어서 보게 해줘",
-                    "codex 세션 열고 방금 핸드오프 이어서 진행해줘",
-                ),
-                "executor-runtime-readiness",
-                "guard:executor_runtime_readiness",
-            ),
-            (
-                ("codex 세션이 살아있는지 확인해줘",),
-                "executor-runtime-readiness",
-                "ulw_owner_choice:named_cli",
-            ),
-            (
-                (
-                    "메모리가 너무 쌓였는데 정리해줘",
-                    "내 기억에 뭐 저장돼있는지 검토해줘",
-                ),
-                "memory-sync",
-                "guard:memory_curation",
-            ),
-            (
-                (
-                    "setup이 잘 됐는지 봐줘",
-                    "설치가 제대로 됐는지 확인해줘",
-                    "setup 다시 해야 하는지 알려줘",
-                    "설치 잘 됐어?",
-                    "update 했는데 잘 된거야?",
-                    "setup에서 위아래키 누르면 느려",
-                ),
-                "doctor",
-                "guard:doctor_health",
-            ),
-            (
-                (
-                    "今何してる？",
-                    "现在在做什么？",
-                    "qué está pasando?",
-                    "qu'est-ce qui se passe?",
-                    "was ist los?",
-                    "무슨일이노",
-                    "뭔일임?",
-                    "지금 뭐 하고 있어?",
-                ),
-                "agent-ops-review",
-                "agent_ops_status_fast_path",
-            ),
-            (
-                ("I want Hermes to learn from this workflow and improve the skill next time",),
-                "workflow-learning",
-                "guard:workflow_learning",
-            ),
-            (
-                ("project-scoped instincts with promotion review",),
-                "instinct-ledger",
-                "guard:instinct_ledger",
-            ),
-            (
-                ("FAL_KEY 없어서 이미지 생성이 막히면 어떻게 연결해야 해?",),
-                "toolbelt-readiness",
-                "guard:toolbelt_readiness",
-            ),
-            (
-                (
-                    "내 코딩 에이전트 연결 상태 한번만 확인하고 안되면 물어봐",
-                    "claude code 연결돼 있어?",
-                    "I want to use codex as my coding agent",
-                    "is Codex installed?",
-                    "코딩 에이전트 codex로 바꾸고 싶어",
-                    "codex 깔려있어?",
-                ),
-                "executor-runtime-readiness",
-                "guard:executor_runtime_readiness",
-            ),
-            (
-                ("how do I see the current Codex session?",),
-                "ultrawork",
-                "guard:coding_progress_status",
-            ),
-            (
-                ("코덱스가 지금 뭐하고있는지 알려줘",),
-                "executor-runtime-readiness",
-                "ulw_owner_choice:named_cli",
-            ),
-            (
-                ("Obsidian 말고 markdown folder에 리서치 결과 저장하고 싶어",),
-                "research-department",
-                "guard:research_department",
-            ),
+            ("ultrawork", "guard:coding_progress_status", "how do I see the current Codex session?"),
+            ("executor-runtime-readiness", "ulw_owner_choice:named_cli", "코덱스가 지금 뭐하고있는지 알려줘"),
+            ("research-department", "guard:research_department", "Obsidian 말고 markdown folder에 리서치 결과 저장하고 싶어"),
         )
 
-        for messages, skill, marker in cases:
+        for skill, marker, *messages in cases:
             for message in messages:
                 with self.subTest(message=message):
                     decision = route_chat_message(message, source="discord")
@@ -2246,67 +1946,24 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_specific_capability_questions_route_to_the_named_workflow_card(self) -> None:
         cases = (
+            ("workflow-learning", "workflow-learning", "what can OMH do for workflow learning?"),
+            ("instinct-ledger", "instinct-ledger", "what can OMH do for project instincts?"),
             (
-                ("what can OMH do for workflow learning?",),
-                "workflow-learning",
-                "workflow-learning",
+                "gateway-intent-card", "gateway-intent-card",
+                "what can OMH do for Discord gateway routing?",
+                "route this Telegram message into a workflow card",
             ),
-            (
-                ("what can OMH do for project instincts?",),
-                "instinct-ledger",
-                "instinct-ledger",
-            ),
-            (
-                (
-                    "what can OMH do for Discord gateway routing?",
-                    "route this Telegram message into a workflow card",
-                ),
-                "gateway-intent-card",
-                "gateway-intent-card",
-            ),
-            (
-                ("what coding agents can OMH use?",),
-                "executor-runtime-readiness",
-                "executor-runtime-readiness",
-            ),
-            (
-                ("what can OMH do for research department?",),
-                "research-department",
-                "research-department",
-            ),
-            (
-                ("what can OMH do for research brief?",),
-                "research-brief",
-                "business-research",
-            ),
-            (
-                ("what can OMH do for GitHub event ops?",),
-                "github-event-ops",
-                "github-event-ops",
-            ),
-            (
-                ("what can OMH do for coding agents?",),
-                "executor-runtime-readiness",
-                "executor-runtime-readiness",
-            ),
-            (
-                ("what can OMH do for reliability review?",),
-                "reliability-review",
-                "reliability-review",
-            ),
-            (
-                ("what can OMH do for deploy and monitor?",),
-                "deploy-and-monitor",
-                "app-delivery-loop",
-            ),
-            (
-                ("what can OMH do for CTO loop?",),
-                "cto-loop",
-                "app-delivery-loop",
-            ),
+            ("executor-runtime-readiness", "executor-runtime-readiness", "what coding agents can OMH use?"),
+            ("research-department", "research-department", "what can OMH do for research department?"),
+            ("research-brief", "business-research", "what can OMH do for research brief?"),
+            ("github-event-ops", "github-event-ops", "what can OMH do for GitHub event ops?"),
+            ("executor-runtime-readiness", "executor-runtime-readiness", "what can OMH do for coding agents?"),
+            ("reliability-review", "reliability-review", "what can OMH do for reliability review?"),
+            ("deploy-and-monitor", "app-delivery-loop", "what can OMH do for deploy and monitor?"),
+            ("cto-loop", "app-delivery-loop", "what can OMH do for CTO loop?"),
         )
 
-        for messages, skill, harness in cases:
+        for skill, harness, *messages in cases:
             for message in messages:
                 with self.subTest(message=message):
                     decision = route_chat_message(message, source="discord")
@@ -2329,8 +1986,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     self.assertEqual(decision["selected_harness"], primary_harness_for_skill(skill))
 
     def test_exact_skill_id_capability_questions_use_fast_path_without_full_scoring(self) -> None:
-        chat_router_impl._route_chat_message_cached.cache_clear()
-        chat_router_impl._public_chat_route_payload_cached.cache_clear()
+        _clear_route_caches()
 
         with mock.patch.object(
             chat_router_impl,
@@ -2359,8 +2015,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         assert_excludes_at(self, explanation, ("not_evidence_yet",), "review", "CI")
 
     def test_specific_capability_alias_questions_use_fast_path_without_full_scoring(self) -> None:
-        chat_router_impl._route_chat_message_cached.cache_clear()
-        chat_router_impl._public_chat_route_payload_cached.cache_clear()
+        _clear_route_caches()
         cases = (
             ("what can OMH do for papers?", "paper-learning", "prepare_paper_learning"),
             ("what can OMH do for PDF papers?", "paper-learning", "prepare_paper_learning"),
@@ -2399,8 +2054,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertNotIn("workflow_route_plan", public)
 
     def test_generic_catalog_questions_use_picker_fast_path_without_full_scoring(self) -> None:
-        chat_router_impl._route_chat_message_cached.cache_clear()
-        chat_router_impl._public_chat_route_payload_cached.cache_clear()
+        _clear_route_caches()
 
         for message in (
             "what workflows are available?",
@@ -2433,61 +2087,40 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(public["route_explanation"]["next_action"], "choose_skill")
 
     def test_guarded_operator_questions_use_fast_path_without_full_scoring(self) -> None:
-        chat_router_impl._route_chat_message_cached.cache_clear()
-        chat_router_impl._public_chat_route_payload_cached.cache_clear()
+        _clear_route_caches()
         cases = (
-            (("setup 잘 됐어?",), "doctor", "run_local_operator_check", "guard:doctor_health"),
-            (("update 잘 됐어?",), "doctor", "run_local_operator_check", "guard:doctor_health"),
+            ("doctor", "run_local_operator_check", "guard:doctor_health", "setup 잘 됐어?"),
+            ("doctor", "run_local_operator_check", "guard:doctor_health", "update 잘 됐어?"),
             (
-                (
-                    "codex 연결돼 있어?",
-                    "내 코딩 에이전트 연결 상태 확인해줘",
-                ),
-                "executor-runtime-readiness",
-                "prepare_executor_runtime_readiness",
+                "executor-runtime-readiness", "prepare_executor_runtime_readiness",
                 "guard:executor_runtime_readiness",
+                "codex 연결돼 있어?",
+                "내 코딩 에이전트 연결 상태 확인해줘",
             ),
-            (("codex 작업 어디까지 됐어?",), "ultrawork", "show_coding_handoff_status", "guard:coding_progress_status"),
-            (("지금 PR 머지 준비 됐어?",), "ultrawork", "show_coding_handoff_status", "guard:coding_progress_status"),
+            ("ultrawork", "show_coding_handoff_status", "guard:coding_progress_status", "codex 작업 어디까지 됐어?"),
+            ("ultrawork", "show_coding_handoff_status", "guard:coding_progress_status", "지금 PR 머지 준비 됐어?"),
             (
-                (
-                    "이미지 생성 툴 연결 안됐으면 뭐 써?",
-                    "이미지 생성 연결체가 없으면 어떤걸로 연결할지 물어봐줘",
-                    "FAL_KEY 없으면 어떻게 해?",
-                ),
-                "toolbelt-readiness",
-                "prepare_toolbelt_readiness",
-                "guard:toolbelt_readiness",
+                "toolbelt-readiness", "prepare_toolbelt_readiness", "guard:toolbelt_readiness",
+                "이미지 생성 툴 연결 안됐으면 뭐 써?",
+                "이미지 생성 연결체가 없으면 어떤걸로 연결할지 물어봐줘",
+                "FAL_KEY 없으면 어떻게 해?",
             ),
+            ("memory-sync", "prepare_memory_sync", "guard:memory_curation", "메모리 점검해줘"),
             (
-                ("메모리 점검해줘",),
-                "memory-sync",
-                "prepare_memory_sync",
-                "guard:memory_curation",
-            ),
-            (
-                (
-                    "OMH가 너무 느려",
-                    "토큰을 너무 많이 쓰는 것 같아",
-                    "비용이 많이 나오는지 확인해줘",
-                ),
-                "ops-observability-card",
-                "prepare_ops_observability_card",
-                "guard:ops_observability",
+                "ops-observability-card", "prepare_ops_observability_card", "guard:ops_observability",
+                "OMH가 너무 느려",
+                "토큰을 너무 많이 쓰는 것 같아",
+                "비용이 많이 나오는지 확인해줘",
             ),
             (
-                (
-                    "setup에서 화살표 누르면 느려",
-                    "update 했는데 버전이 그대로야",
-                    "업데이트 됐는지 확인해줘",
-                ),
-                "doctor",
-                "run_local_operator_check",
-                "guard:doctor_health",
+                "doctor", "run_local_operator_check", "guard:doctor_health",
+                "setup에서 화살표 누르면 느려",
+                "update 했는데 버전이 그대로야",
+                "업데이트 됐는지 확인해줘",
             ),
         )
 
-        for messages, expected_skill, expected_action, expected_marker in cases:
+        for expected_skill, expected_action, expected_marker, *messages in cases:
             for message in messages:
                 with self.subTest(message=message), mock.patch.object(
                     chat_router_impl,
@@ -3215,8 +2848,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertIn("Hermes restart or plugin reload", task_card["evidence_boundary"]["not_observed"])
 
     def test_short_omh_maintenance_commands_use_fast_path_without_full_scoring(self) -> None:
-        chat_router_impl._route_chat_message_cached.cache_clear()
-        chat_router_impl._public_chat_route_payload_cached.cache_clear()
+        _clear_route_caches()
 
         cases = (
             ("omh update", "run_omh_update"),
@@ -3233,15 +2865,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         )
 
         for message, next_action in cases:
-            with self.subTest(message=message), mock.patch.object(
-                chat_router_impl,
-                "recommend_skills",
-                side_effect=AssertionError("short OMH maintenance commands should skip full recommendation scoring"),
-            ), mock.patch.object(
-                chat_router_impl,
-                "build_workflow_route_plan",
-                side_effect=AssertionError("short OMH maintenance commands should not build workflow route plans"),
-            ):
+            with self.subTest(message=message), _require_fast_path("short OMH maintenance commands"):
                 decision = route_chat_message(message, source="discord")
 
             self.assertEqual(decision["action"], "dispatch")
@@ -3252,23 +2876,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn("workflow_route_plan", public)
 
     def test_catalog_questions_with_omh_list_mentions_do_not_request_shell_approval(self) -> None:
-        chat_router_impl._route_chat_message_cached.cache_clear()
-        chat_router_impl._public_chat_route_payload_cached.cache_clear()
+        _clear_route_caches()
 
         for message in (
             "Hermes가 omh list 승인하라고 하는데 굳이 쳐야해?",
             "what OMH workflows are available without running omh list?",
             "OMH 워크플로우 목록 보여줘",
         ):
-            with self.subTest(message=message), mock.patch.object(
-                chat_router_impl,
-                "recommend_skills",
-                side_effect=AssertionError("catalog no-shell questions should skip full recommendation scoring"),
-            ), mock.patch.object(
-                chat_router_impl,
-                "build_workflow_route_plan",
-                side_effect=AssertionError("catalog no-shell questions should not build workflow route plans"),
-            ):
+            with self.subTest(message=message), _require_fast_path("catalog no-shell questions"):
                 decision = route_chat_message(message, source="discord")
 
             assert_fields(self, decision, action="dispatch", selected_skill="oh-my-hermes")
@@ -3797,19 +3412,10 @@ selected_workflow=ultraprocess
                 self.assertNotIn("review", explanation["not_evidence_yet"])
 
     def test_file_lookup_uses_fast_path_without_full_scoring(self) -> None:
-        chat_router_impl._route_chat_message_cached.cache_clear()
-        chat_router_impl._public_chat_route_payload_cached.cache_clear()
+        _clear_route_caches()
 
         for message in ("search docs/WORKFLOWS.md for loop", "README 파일 찾아줘", "what is in README?"):
-            with self.subTest(message=message), mock.patch.object(
-                chat_router_impl,
-                "recommend_skills",
-                side_effect=AssertionError("file lookup should skip full recommendation scoring"),
-            ), mock.patch.object(
-                chat_router_impl,
-                "build_workflow_route_plan",
-                side_effect=AssertionError("file lookup should not build workflow route plans"),
-            ):
+            with self.subTest(message=message), _require_fast_path("file lookup"):
                 decision = route_chat_message(message, source="discord")
 
             assert_fields(self, decision, action="fallback", selected_skill="oh-my-hermes", confidence="low")
@@ -4760,38 +4366,31 @@ selected_workflow=ultraprocess
                     assert_fields(self, handoff, selection_mode="open_clarification", candidates=[])
                     self.assertNotIn("rules-distill", decision["clarification"])
 
-    def test_specialist_domain_single_intent_route_is_preserved(self) -> None:
-        decision = route_chat_message("Create a product requirements document", source="discord")
-
-        assert_fields(self, decision, action="dispatch", selected_skill="product-brief")
+    def _assert_specialist_dispatch(self, message: str, skill: str) -> None:
+        decision = route_chat_message(message, source="discord")
+        assert_fields(self, decision, action="dispatch", selected_skill=skill)
         self.assertFalse(decision["ambiguous"])
+
+    def test_specialist_domain_single_intent_route_is_preserved(self) -> None:
+        self._assert_specialist_dispatch("Create a product requirements document", "product-brief")
 
     def test_negated_specialist_domain_does_not_dispatch_excluded_skill(self) -> None:
-        decision = route_chat_message(
+        self._assert_specialist_dispatch(
             "Not a finance analysis; create a product requirements document",
-            source="discord",
+            "product-brief",
         )
-
-        assert_fields(self, decision, action="dispatch", selected_skill="product-brief")
-        self.assertFalse(decision["ambiguous"])
 
     def test_mixed_positive_and_negated_domains_keep_finance_survivor(self) -> None:
-        decision = route_chat_message(
+        self._assert_specialist_dispatch(
             "Create a finance analysis and do not create a contract review",
-            source="discord",
+            "finance-analysis",
         )
-
-        assert_fields(self, decision, action="dispatch", selected_skill="finance-analysis")
-        self.assertFalse(decision["ambiguous"])
 
     def test_mixed_positive_and_negated_domains_keep_legal_survivor(self) -> None:
-        decision = route_chat_message(
+        self._assert_specialist_dispatch(
             "Create a contract review and do not create a finance analysis",
-            source="discord",
+            "legal-compliance-review",
         )
-
-        assert_fields(self, decision, action="dispatch", selected_skill="legal-compliance-review")
-        self.assertFalse(decision["ambiguous"])
 
     def test_trailing_negator_words_do_not_suppress_prior_specialist_intent(self) -> None:
         cases = (
