@@ -192,6 +192,26 @@ def _journal_events(paths: OmhPaths) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def _ensure_core_worktree(
+    paths: OmhPaths,
+    repo: Path,
+    sha: str,
+    *,
+    branch: str = "agent/core",
+    source_ref: str = "main",
+    **options,
+) -> dict:
+    return ensure_fanout_unit_worktree(
+        paths,
+        repo_root=repo,
+        unit_id="core",
+        branch=branch,
+        base_sha=sha,
+        source_ref=source_ref,
+        **options,
+    )
+
+
 class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
     """The opt-in fanout worktree path must fail closed on drifted or colliding state.
 
@@ -210,15 +230,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             repo, sha = _make_repo(root)
             paths = self._paths(root)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="main",
-                run_ref="run-core",
-            )
+            result = _ensure_core_worktree(paths, repo, sha, run_ref="run-core")
 
             self.assertEqual(result["status"], "created")
             self.assertTrue(result["created"])
@@ -234,14 +246,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             dirty.write_text("work in progress\n", encoding="utf-8")
             paths = self._paths(root)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="main",
-            )
+            result = _ensure_core_worktree(paths, repo, sha)
 
             self.assertTrue(result["created"])
             self.assertEqual(dirty.read_text(encoding="utf-8"), "work in progress\n")
@@ -255,15 +260,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "drift")
             paths = self._paths(root)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="main",
-                run_ref="run-core",
-            )
+            result = _ensure_core_worktree(paths, repo, sha, run_ref="run-core")
 
             self.assertEqual(result["status"], "failed")
             self.assertFalse(result["created"])
@@ -279,14 +276,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             repo, sha = _make_repo(root)
             paths = self._paths(root)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="no-such-branch",
-            )
+            result = _ensure_core_worktree(paths, repo, sha, source_ref="no-such-branch")
 
             self.assertEqual(result["refusal"], "source_ref_unresolvable")
             self.assertFalse((repo.parent / "repo-fanout-core").exists())
@@ -297,14 +287,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             _git(repo, "branch", "agent/core")
             paths = self._paths(root)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="main",
-            )
+            result = _ensure_core_worktree(paths, repo, sha)
 
             self.assertEqual(result["refusal"], "branch_already_exists")
             self.assertIn("agent/core", result["reason"])
@@ -316,14 +299,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             paths = self._paths(root)
             # `main` is checked out in the primary worktree, so a unit that asks
             # for it collides with a worktree git already registers.
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="main",
-                base_sha=sha,
-                source_ref="main",
-            )
+            result = _ensure_core_worktree(paths, repo, sha, branch="main")
 
             self.assertEqual(result["refusal"], "branch_checked_out_in_worktree")
             self.assertIn("main", result["reason"])
@@ -334,14 +310,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             repo, sha = _make_repo(root)
             paths = self._paths(root)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent//bad branch~1",
-                base_sha=sha,
-                source_ref="main",
-            )
+            result = _ensure_core_worktree(paths, repo, sha, branch="agent//bad branch~1")
 
             self.assertEqual(result["refusal"], "branch_name_malformed")
             self.assertFalse((repo.parent / "repo-fanout-core").exists())
@@ -357,16 +326,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
                     return completed
                 return subprocess.run(argv, **kwargs)
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="main",
-                run_ref="run-core",
-                runner=runner,
-            )
+            result = _ensure_core_worktree(paths, repo, sha, run_ref="run-core", runner=runner)
 
             self.assertEqual(result["status"], "failed")
             self.assertEqual(result["refusal"], "worktree_add_failed")
@@ -383,14 +343,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             squatter.mkdir()
             (squatter / "salvage.txt").write_text("unmerged work\n", encoding="utf-8")
 
-            result = ensure_fanout_unit_worktree(
-                paths,
-                repo_root=repo,
-                unit_id="core",
-                branch="agent/core",
-                base_sha=sha,
-                source_ref="main",
-            )
+            result = _ensure_core_worktree(paths, repo, sha)
 
             self.assertEqual(result["refusal"], "worktree_path_already_exists")
             self.assertIn("already exists", result["reason"])
