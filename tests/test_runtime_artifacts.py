@@ -220,6 +220,12 @@ class RunGateTests(unittest.TestCase):
 
         plain, both = self.verified_run, lambda: self.verified_run("review", "ci")
         reviewed = lambda: self.verified_run("review")  # noqa: E731
+
+        def failing() -> str:  # its check failed before: a pass has something to change
+            run_id = self.contract_run()
+            self.assertEqual(self.verify(run_id, *failed), 0)
+            return run_id
+
         cases = {  # the run, the check that waits, the word it finds, the exit code, what is stored then
             "exit 0 behind exit 1": (self.contract_run, verify(*passed), verify(*failed), 2, contract, False),
             "exit 0 behind started": (self.contract_run, verify(*passed), wrapper("--completion-status", "started"), 2, contract, False),
@@ -238,10 +244,10 @@ class RunGateTests(unittest.TestCase):
             "merge ready twice": (both, gate("merge", "ready"), gate("merge", "ready"), 0, status("merge"), "ready"),
             "exit 1 behind a note": (self.contract_run, verify(*failed), note("delegate"), 0, contract, False),
             "review failed behind a note": (plain, gate("review", "failed"), note("delegate"), 0, status("review"), "failed"),
-            "ci failed behind a request": (reviewed, gate("ci", "failed"), note("delegate", "--requested"), 0, status("ci"), "failed"),
+            "ci failed behind a note": (reviewed, gate("ci", "failed"), note("delegate"), 0, status("ci"), "failed"),
             "merge blocked behind a note": (both, gate("merge", "blocked"), note("delegate"), 0, status("merge"), "blocked"),
-            "exit 0 behind a note": (self.contract_run, verify(*passed), note("wrapper"), 0, contract, True),
-            "exit 0 behind a dispatch": (self.contract_run, verify(*passed), note("wrapper", "--prompt-dispatched"), 0, contract, True),
+            "exit 0 behind a note": (failing, verify(*passed), note("wrapper"), 0, contract, True),
+            "exit 0 behind a dispatch": (failing, verify(*passed), note("wrapper", "--prompt-dispatched"), 0, contract, True),
             "ci behind a note": (reviewed, gate("ci", "passed"), note("delegate"), 0, status("ci"), "passed"),
         }
         for name, (run, check, newer, code, read, stands) in cases.items():
@@ -255,8 +261,9 @@ class RunGateTests(unittest.TestCase):
     def test_a_pass_given_again_keeps_what_the_first_one_said(self) -> None:
         """Mutation: let review or CI be said again while the next gate is open: the reviewer and the checks are gone."""
         waiting = self.waiting()
-        said = {"review": ((), ("--reviewer", "ann", "--summary", "read twice")), "ci": (("review",), ("--check", "unit:passed"))}
-        for gate, (before, details) in said.items():
+        said = {"review": ((), ("--reviewer", "ann", "--summary", "read twice"), ()),
+                "ci": (("review",), ("--check", "unit:passed"), ("--check", "lint:passed"))}
+        for gate, (before, details, again) in said.items():
             for at_once in (False, True):
                 with self.subTest(gate=gate, at_once=at_once), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                     run_id = self.verified_run(*before)
@@ -265,9 +272,9 @@ class RunGateTests(unittest.TestCase):
                         self.assertEqual(self.runtime(gate, run_id, "--status", "passed", *details), 0)
 
                     waiting.append(first) if at_once else first()
-                    self.assertEqual(self.runtime(gate, run_id, "--status", "passed"), 2)
+                    self.assertEqual(self.runtime(gate, run_id, "--status", "passed", *again), 2)
                     kept = show_run(self.paths, run_id)[gate]
-                    self.assertTrue(kept["reviewer"] == "ann" if gate == "review" else kept["checks"], kept)
+                    self.assertIn("ann" if gate == "review" else "unit", str(kept))
 
     def test_a_check_whose_result_cannot_be_asked_about_is_refused(self) -> None:
         """Mutation: take every error for a missing file: two unknown results are equal, and A's check passes B."""
