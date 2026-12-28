@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
-from typing import Callable, Mapping, Sequence, TypeGuard
+from typing import Callable, Mapping, Sequence
 
 from ..version import __version__
 from ..capabilities.playbooks import playbook_capabilities
@@ -31,6 +31,7 @@ from .release_identity import (
     build_input_manifest,
     probe_source_identity,
 )
+from .release_evidence_verification import _is_mapping
 from ..plugin_bundle.omh.awareness import (
     awareness_primer_payload,
     awareness_workflow_context_markdown,
@@ -1668,11 +1669,6 @@ def skill_content_smoke() -> dict[str, object]:
     }
 
 
-def _is_mapping(value: object) -> TypeGuard[Mapping]:
-    # Report rows are normally plain JSON objects. Keep custom mappings valid.
-    return type(value) is dict or isinstance(value, Mapping)
-
-
 def _report_summary(report: Mapping[str, object]) -> Mapping[str, object]:
     return report.get("summary", {}) if _is_mapping(report.get("summary")) else {}
 
@@ -2600,89 +2596,65 @@ def run_hermes_release_smoke(
         )
     )
     hermes_path = shutil.which("hermes")
-    if include_command_smoke and not bool(command_smoke.get("ok", False)):
-        return {
-            "schema_version": HERMES_SMOKE_SCHEMA,
-            "mode": "live",
-            "ok": False,
-            "observed": bool(command_smoke.get("observed", False)),
-            "install_path": install_path,
-            "skill": skill,
-            "tap": tap,
-            "target_binding": target,
-            "hermes_cli": {"found": bool(hermes_path), "path": hermes_path},
-            "results": [],
-            "installed_command_smoke": command_smoke,
-            "first_use_status_smoke": first_use_status_smoke_plan(
-                omh_command=omh_command,
-                omh_home=target["omh_home"],
-                hermes_home=target["hermes_home"],
-            ),
-            "failed_step": "installed_command_smoke",
-            "recommended_next_action": _hermes_smoke_next_action(False, "installed_command_smoke"),
-            "proof_boundary": (
-                "Installed command smoke failed before live Hermes profile mutation. No Hermes install, list, "
-                "check, or inspect command was run."
-            ),
-        }
     results: list[dict[str, object]] = []
-    smoke_env = {"HERMES_HOME": str(target["hermes_home"])}
-    if not hermes_path:
-        return {
-            "schema_version": HERMES_SMOKE_SCHEMA,
-            "mode": "live",
-            "ok": False,
-            "observed": False,
-            "install_path": install_path,
-            "skill": skill,
-            "tap": tap,
-            "target_binding": target,
-            "hermes_cli": {"found": False, "path": None},
-            "results": [],
-            "installed_command_smoke": command_smoke,
-            "first_use_status_smoke": first_use_status_smoke_plan(
-                omh_command=omh_command,
-                omh_home=target["omh_home"],
-                hermes_home=target["hermes_home"],
-            ),
-            "failed_step": "hermes_cli",
-            "recommended_next_action": "Install Hermes Agent CLI or run this smoke from the target Hermes profile.",
-            "proof_boundary": "No Hermes CLI was observed, so no Hermes install, list, check, or inspect evidence exists.",
-        }
-    ok = True
-    failed_step = ""
-    for step in steps:
-        result = execute(step.command, timeout_seconds, smoke_env)
-        step_ok = result.returncode == 0
-        ok = ok and step_ok
-        results.append(
-            {
-                **step.to_payload(),
-                "returncode": result.returncode,
-                "ok": step_ok,
-                "environment": {"HERMES_HOME": smoke_env["HERMES_HOME"]},
-                "stdout_excerpt": bounded_text(result.stdout),
-                "stderr_excerpt": bounded_text(result.stderr),
-            }
-        )
-        if not step_ok and not failed_step:
-            failed_step = step.name
-            if step.required:
-                break
+    next_action = ""
     if include_command_smoke and not bool(command_smoke.get("ok", False)):
         ok = False
-        if not failed_step:
-            failed_step = "installed_command_smoke"
+        observed = bool(command_smoke.get("observed", False))
+        hermes_cli = {"found": bool(hermes_path), "path": hermes_path}
+        failed_step = "installed_command_smoke"
+        proof_boundary = (
+            "Installed command smoke failed before live Hermes profile mutation. No Hermes install, list, "
+            "check, or inspect command was run."
+        )
+    elif not hermes_path:
+        ok = observed = False
+        hermes_cli = {"found": False, "path": None}
+        failed_step = "hermes_cli"
+        next_action = "Install Hermes Agent CLI or run this smoke from the target Hermes profile."
+        proof_boundary = "No Hermes CLI was observed, so no Hermes install, list, check, or inspect evidence exists."
+    else:
+        smoke_env = {"HERMES_HOME": str(target["hermes_home"])}
+        ok = True
+        failed_step = ""
+        for step in steps:
+            result = execute(step.command, timeout_seconds, smoke_env)
+            step_ok = result.returncode == 0
+            ok = ok and step_ok
+            results.append(
+                {
+                    **step.to_payload(),
+                    "returncode": result.returncode,
+                    "ok": step_ok,
+                    "environment": {"HERMES_HOME": smoke_env["HERMES_HOME"]},
+                    "stdout_excerpt": bounded_text(result.stdout),
+                    "stderr_excerpt": bounded_text(result.stderr),
+                }
+            )
+            if not step_ok and not failed_step:
+                failed_step = step.name
+                if step.required:
+                    break
+        if include_command_smoke and not bool(command_smoke.get("ok", False)):
+            ok = False
+            if not failed_step:
+                failed_step = "installed_command_smoke"
+        observed = bool(results)
+        hermes_cli = {"found": True, "path": hermes_path}
+        proof_boundary = (
+            "Live smoke observes Hermes CLI install/list/check/inspect command results only. "
+            "It still does not prove a later chat session selected OMH unless that session is observed separately."
+        )
     return {
         "schema_version": HERMES_SMOKE_SCHEMA,
         "mode": "live",
         "ok": ok,
-        "observed": bool(results),
+        "observed": observed,
         "install_path": install_path,
         "skill": skill,
         "tap": tap,
         "target_binding": target,
-        "hermes_cli": {"found": True, "path": hermes_path},
+        "hermes_cli": hermes_cli,
         "results": results,
         "installed_command_smoke": command_smoke,
         "first_use_status_smoke": first_use_status_smoke_plan(
@@ -2691,11 +2663,8 @@ def run_hermes_release_smoke(
             hermes_home=target["hermes_home"],
         ),
         "failed_step": failed_step,
-        "recommended_next_action": _hermes_smoke_next_action(ok, failed_step),
-        "proof_boundary": (
-            "Live smoke observes Hermes CLI install/list/check/inspect command results only. "
-            "It still does not prove a later chat session selected OMH unless that session is observed separately."
-        ),
+        "recommended_next_action": next_action or _hermes_smoke_next_action(ok, failed_step),
+        "proof_boundary": proof_boundary,
     }
 
 
