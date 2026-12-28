@@ -4,6 +4,8 @@ interface Window {
     core: {
       invoke(name: "send", params: { request: { id: number, method: string, params: object } }): Promise<void>
       invoke(name: "desktop_close_window"): Promise<void>
+      invoke(name: "desktop_update", params: {target: "hermes" | "omh" | "both", confirmed: boolean}): Promise<{steps: Array<{target: "hermes" | "omh", ok: boolean, activated: boolean, message: string}>}>
+      invoke(name: "desktop_reconnect" | "desktop_marketplace"): Promise<void>
       invoke(name: "desktop_setup", params: {mode: string, profile: string}): Promise<void>
       invoke(name: "release_selection", params: {paths: string[]}): Promise<void>
       invoke(name: "selection_preview", params: {path: string}): Promise<ArrayBuffer>
@@ -15,6 +17,7 @@ interface Window {
     }
     event: {
       listen(name: "desktop-shortcut", callback: (data: {payload: string}) => void): Promise<() => void>
+      listen(name: "desktop-update", callback: (data: {payload: {target: "hermes" | "omh", state: "running" | "done" | "failed"}}) => void): Promise<() => void>
       listen(name: string, callback: (data: {payload: Record<string, unknown>}) => void): Promise<() => void>
     }
   }

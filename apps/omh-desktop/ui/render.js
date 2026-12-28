@@ -1,3 +1,4 @@
+import { highlight, builtins } from "./invocations.js"
 import { icon, btn, ic, esc, spin } from "./art.js"
 import { gallery, imageMarkdown, sentFiles } from "./media.js"
 import { layers, textOf } from "./state.js"
@@ -120,7 +121,7 @@ export function markdown(text, key = "", images = []) {
 // On resume, Hermes can supply the expanded workflow in a user-role row.
 // Keep its exact content available without making it the entire conversation.
 function historyWorkflow(text) {
-  const skill = text.match(/^\[IMPORTANT: The user has invoked the "(dag-ulw|ulw-work)" skill, indicating they want you to follow its instructions\. The full skill content is loaded below\.\]/)
+  const skill = text.match(/^\[IMPORTANT: The user has invoked the "([\w.:-]+)" skill, indicating they want you to follow its instructions\. The full skill content is loaded below\.\]/)
   const instruction = "\n\nThe user has provided the following instruction alongside the skill invocation: "
   if (skill) {
     const start = text.indexOf(instruction, skill[0].length)
@@ -140,7 +141,7 @@ function historyWorkflow(text) {
   return null
 }
 
-export function transcript(c) {
+export function transcript(c, catalog = builtins) {
   const rows = c.messages.map((r, i) => {
     if (r.role === "user") {
       const workflow = r.history && historyWorkflow(r.text)
@@ -148,7 +149,7 @@ export function transcript(c) {
       const files = sentFiles(r, i)
       const context = r.context ? '<details class="log omhContext" data-row="context-' + i +
         '"><summary>' + icon("right") + "OMH context</summary><pre>" + esc(r.context) + "</pre></details>" : ""
-      const bubble = files + (message ? '<div class="user">' + esc(message) + "</div>" : "") + context
+      const bubble = files + (message ? '<div class="user">' + (highlight(message, catalog) || esc(message)) + "</div>" : "") + context
       return workflow ? bubble + '<details class="log" data-row="' + i + '"><summary>' +
         icon("right") + workflow.name + "</summary><pre>" + esc(r.text) + "</pre></details>" : bubble
     }
@@ -323,32 +324,62 @@ export function dagBusy(c) {
     ["running", "armed"].includes(c.tasks.persistent?.status)
 }
 
+// Use declared dependencies only. The graph's dashed repair links are not
+// prerequisites. Preserve the source indices used by the node detail action.
+function layerList(nodes) {
+  const indices = new Map(nodes.map((node, i) => [node, i]))
+  const colors = traceColors(nodes)
+  const row = (node) => {
+    const title = node.title || node.id || "Untitled node"
+    const state = String(node.status || "Unknown").replaceAll("_", " ")
+    const route = node.model || node.worker || ""
+    const color = colors.get(node.model)
+    const body = '<span class="dagName">' + glyph(node.status) + '<span class="clip">' + esc(title) + '</span></span>' +
+      '<span class="dagRoute"' + (color ? ' style="' + color + '"' : "") + '>' +
+      (node.model ? mark(node.model) : "") +
+      (route ? '<span class="clip">' + esc(route) + '</span>' : "") + '</span>' +
+      '<span class="layerState clip">' + esc(state) + '</span>'
+    const label = [title, route, state, seconds(node.elapsed_seconds)].filter(Boolean).join(" · ")
+    return btn("node:" + indices.get(node), body, "layerNode" + (color ? " assigned" : ""), label)
+  }
+  const groups = layers(nodes).map((group, index) => {
+    const n = index + 1
+    return '<section class="dagLayer" aria-labelledby="dagLayer' + n + '">' +
+      '<h4 id="dagLayer' + n + '">Layer ' + n + '</h4><div>' + group.map(row).join("") + '</div></section>'
+  })
+  return '<div class="layerList scroll">' + groups.join("") + '</div>'
+}
+
 export function taskView(c) {
   const { todos = [], dag } = c.tasks
   if (c.collapsed || !(todos.length || dag)) return ""
   const total = todos.filter((t) => t.status !== "cancelled").length
   const count = todos.filter((t) => t.status === "completed").length
-  const isTodo = todos.length && (c.tab === "todos" || !dag)
-  const selected = (b) => "tasktab " + (b ? "selected" : "")
+  const isTodo = !!todos.length && (c.tab === "todos" || !dag)
+  const nodeCount = dag?.nodes?.length || 0
+  const isLayers = nodeCount > 0 && c.tab === "layers"
+  const tab = (key, content, selected) =>
+    btn(key, content, "tasktab" + (selected ? " selected" : ""), "", false, selected)
   const header =
     '<div class="row taskheader">' +
     (todos.length
-      ? btn(
+      ? tab(
           "todos",
           icon("todo") + 'Todo <span class="tcount">' + count + " / " + total + "</span>",
-          selected(isTodo),
+          isTodo,
         )
       : "") +
-    (dag ? btn("dag", icon("dag") + "DAG", selected(!isTodo)) : "") +
+    (dag ? tab("dag", icon("dag") + "DAG", !isTodo && !isLayers) : "") +
+    (nodeCount ? tab("layers", icon("stack") + "Layers", isLayers) : "") +
     '<span class="space"></span><span class="dim counts">' +
     (isTodo
       ? todos.filter((t) => t.status === "in_progress").length + " in progress"
-      : esc(dag.status) + " · " + (dag.nodes?.length || 0) + " nodes") +
+      : (dag.status ? esc(dag.status) + " · " : "") + nodeCount + (nodeCount === 1 ? " node" : " nodes")) +
     "</span>" +
     (!isTodo && dag?.continue_handle && dag.continue_handle !== c.continuedDag && !dagBusy(c)
       ? btn("dagContinue:" + esc(dag.continue_handle), icon("right") + "Continue DAG", "dagContinue",
         "Review the next DAG step before sending") : "") +
-    (!isTodo && dag?.nodes?.length ? ic("expandDag", "expand", "Expand DAG") : "") +
+    (!isTodo && nodeCount ? ic("expandDag", "expand", "Expand DAG") : "") +
     ic("collapseTasks", "down", "Collapse task view") +
     "</div>"
   const body = isTodo
@@ -369,7 +400,7 @@ export function taskView(c) {
         )
         .join("") +
       "</div>"
-    : graph(dag)
+    : isLayers ? layerList(dag.nodes) : graph(dag)
   return '<div class="graphlayer">' + header + body + "</div>"
 }
 

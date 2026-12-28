@@ -188,9 +188,18 @@ def models(call, sid, refresh):
 
 
 def catalog(call, sid, allowed):
-    result = call("commands.catalog", {"session_id": sid})
+    result = call("commands.catalog", {"session_id": sid} if sid else {})
     pairs = catalog_pairs(result)
     skills = catalog_skill_names(result)
+    # New gateways explicitly identify skills. Keep category checks as well:
+    # a quick command or plugin can shadow an otherwise valid skill name.
+    registered = result.get("skills")
+    if isinstance(registered, dict):
+        skills = skills.intersection(key.lstrip("/").lower() for key in registered if isinstance(key, str))
+    elif "skills" in result or not any(catalog_pairs(category) for category in rows(result.get("categories"))):
+        # Without either source of classification, raw pairs could be any command.
+        skills = frozenset()
+    skills = skills.difference(allowed)
     pairs = [(name, desc) for name, desc in pairs if name.lstrip("/").lower() in allowed | skills]
     return {"pairs": pairs, "commands": [{"name": name, "description": desc, "skill": name.lstrip("/").lower() in skills}
                                          for name, desc in pairs]}

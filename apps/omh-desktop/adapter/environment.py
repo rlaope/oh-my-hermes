@@ -14,6 +14,7 @@ import tempfile
 
 from attachments import IMAGES
 from chat_media import local_image
+from omh.system.hermes_install import installed_hermes_commit, installed_hermes_version, read_bounded_text
 from omh.system.paths import resolve_paths
 from omh.tui.bot_board import board_homes
 from omh.tui.gateway import gateway_spawn
@@ -122,6 +123,25 @@ def _install(env, root):
     return None
 
 
+def _hermes_version(source: Path) -> str:
+    # Current builds stamp their display version. The source tree's pyproject
+    # may still name an older release. Never launch Hermes during discovery.
+    stamp = source / "install-stamp.json"
+    if not stamp.is_symlink():
+        with suppress(ValueError, RecursionError):
+            data = json.loads((read_bounded_text(stamp) or "{}").removeprefix("\ufeff"))
+            if isinstance(data, dict):
+                for key in ("displayVersion", "baseVersion"):
+                    version = data.get(key)
+                    if isinstance(version, str) and re.fullmatch(r"v?[0-9][A-Za-z0-9.+_-]{0,79}", version):
+                        return version
+    legacy = installed_hermes_version(source)
+    if re.fullmatch(r"v?[0-9][A-Za-z0-9.+_-]{0,79}", legacy):
+        return legacy
+    commit = installed_hermes_commit(source)
+    return f"git.{commit[:7]}" if commit else ""
+
+
 def _model(home):
     try:
         from omh.tui.bot_board import _configured_model
@@ -180,6 +200,7 @@ class Environment:
         return {
             "profiles": list(self.profiles.values()), "profile": self.profile,
             "cwd": "", "hermes": bool(self.install), "version": version,
+            "hermes_version": _hermes_version(self.install[0]) if self.install else "",
         }
 
     def connect(self, profile):

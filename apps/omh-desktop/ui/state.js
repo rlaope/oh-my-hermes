@@ -11,6 +11,8 @@ export function conversation(data = {}) {
     messages: historyRows(data.history),
     decisions: [],
     files: [],
+    catalog: null,
+    catalogRequest: null,
     pasting: false,
     creating: null,
     draft: "",

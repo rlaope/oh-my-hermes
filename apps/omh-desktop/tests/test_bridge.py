@@ -353,6 +353,68 @@ class TestBridge(unittest.TestCase):
             self.call("prompt.submit", session_id=sid, text="inspect", attachments=[str(path)])
         self.assertEqual(self.peer.calls[-1], ("image.detach", {"session_id": sid, "path": "/staged/image.png"}))
 
+    def test_plugin_shop_is_a_separate_explicit_read_without_gateway_actions_or_custom_sources(self):
+        with patch("bridge.plugin_shop", return_value={"plugins": [], "source": "unavailable"}) as shop:
+            self.call("plugins.list")
+            self.call("commands.catalog")
+            for params in ({"action": "install"}, {"url": "https://example.org"}, {"profile": "other"}):
+                with self.assertRaises(ValueError):
+                    self.call("plugins.catalog", **params)
+            shop.assert_not_called()
+            self.peer.calls.clear()
+            self.assertEqual(self.call("plugins.catalog")["source"], "unavailable")
+            shop.assert_called_once_with(self.conn.env)
+            self.assertEqual(self.peer.calls, [])
+
+    def test_draft_catalog_lists_profile_skills_without_creating_or_authorizing_a_session(self):
+        pairs = [["/status", "Status"], ["/yolo", "Bypass"], ["/project-skill", "Read project"]]
+        self.peer.returned["commands.catalog"] = {"pairs": pairs, "skills": {"/project-skill": {}}}
+        result = self.call("commands.catalog")
+        self.assertEqual(result["pairs"], [tuple(pairs[0]), tuple(pairs[2])])
+        self.assertEqual(result["commands"], [
+            {"name": "/status", "description": "Status", "skill": False},
+            {"name": "/project-skill", "description": "Read project", "skill": True},
+        ])
+        self.assertEqual(self.peer.calls, [("commands.catalog", {})])
+        with self.assertRaises(ValueError):
+            self.call("commands.catalog", session_id="unknown")
+        with self.assertRaises(ValueError):
+            self.call("slash", text="/project-skill inspect")
+        self.assertEqual(len(self.peer.calls), 1)
+
+    def test_first_turn_skill_checks_the_live_project_before_submitting_the_hermes_message(self):
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
+        self.peer.returned["commands.catalog"] = {"pairs": [["/review-notes", "Inspect"]],
+                                                  "skills": {"/review-notes": {}}}
+        self.peer.returned["slash.exec"] = {"type": "skill", "message": "instructions and task"}
+        self.peer.returned["prompt.submit"] = {"status": "started"}
+        result = self.call("slash", session_id=sid, text="/review-notes Read the notes")
+        self.assertEqual(result["status"], "started")
+        self.assertEqual(self.peer.calls[-3:], [
+            ("commands.catalog", {"session_id": sid}),
+            ("slash.exec", {"session_id": sid, "command": "/review-notes Read the notes"}),
+            ("prompt.submit", {"session_id": sid, "text": "instructions and task"}),
+        ])
+        self.peer.returned["slash.exec"] = {"type": "send", "message": "other command"}
+        with self.assertRaises(ValueError):
+            self.call("slash", session_id=sid, text="/review-notes Read the notes")
+        self.assertEqual(self.peer.calls[-1][0], "slash.exec")
+
+    def test_session_catalog_overrides_stale_profile_suggestions_and_rejects_collisions(self):
+        pair = ["/check", "Inspect"]
+        self.peer.returned["commands.catalog"] = {"pairs": [pair], "skills": {"/check": {}}}
+        self.assertTrue(self.call("commands.catalog")["commands"][0]["skill"])
+        sid = self.call("session.create", project="none")["session_id"]
+        self.assertTrue(self.call("commands.catalog", session_id=sid)["commands"][0]["skill"])
+        for result in ({"pairs": [pair]}, {"pairs": [pair], "skills": {}},
+                       {"pairs": [pair], "categories": [{"pairs": [pair]}], "skills": {"/check": {}}}):
+            with self.subTest(catalog=result):
+                self.peer.returned["commands.catalog"] = result
+                with self.assertRaises(ValueError):
+                    self.call("slash", session_id=sid, text="/check read")
+                self.assertEqual(self.peer.calls[-1], ("commands.catalog", {"session_id": sid}))
+        self.assertNotIn("slash.exec", [m for m, _ in self.peer.calls])
+
     def test_filtered_skills_branch_and_side_question(self):
         sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         builtins = [["/status", "check"], ["/yolo", "bypass"], ["/model", "switch"]]

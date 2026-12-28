@@ -13,6 +13,7 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 from queue import Empty, Queue
+import shutil
 import subprocess
 import sys
 from threading import Thread
@@ -103,7 +104,11 @@ def attached(env):
     ) as child:
         try:
             client = Client(child)
-            profiles = client.call("environment")["profiles"]
+            discovery = client.call("environment")
+            profiles = discovery["profiles"]
+            require(discovery["version"], "Missing installed OMH version.")
+            if (Path(env["HERMES_PYTHON_SRC_ROOT"]) / "install-stamp.json").is_file():
+                require(discovery["hermes_version"], "Missing stamped Hermes version.")
             require(len(profiles) == 1 and profiles[0]["home"] == env["HERMES_HOME"], profiles)
             info = client.call("connect", profile="default")
             require(not info["cwd"], "Connection inherited a project.")
@@ -214,7 +219,10 @@ def attachments(client, model, env, sid):
 def exercise(env, model):
     config = Path(env["HERMES_HOME"]) / "config.yaml"
     before = config.read_bytes()
+    shutil.copytree(ROOT / "skills/omh-docs", config.parent / "skills/omh-docs")
     with attached(env) as client:
+        draft = client.call("commands.catalog")["commands"]
+        require(any(c["name"] == "/omh-docs" and c["skill"] for c in draft), "Missing profile skill.")
         require(not client.call("session.list")["sessions"], "Expected a new empty profile.")
         client.call("session.create", expected_error="invalid")
         client.call("session.create", cwd=env["HERMES_CWD"], expected_error="invalid")
@@ -239,11 +247,37 @@ def exercise(env, model):
         sid, stored = session["session_id"], session["stored_id"]
         require(session["info"].get("model") == MODELS[0], session["info"])
         print("PASS  Profile discovery, attach and create")
+        question = "Describe the purpose of OMH."
+        client.call("slash", session_id=sid, text="/omh-docs " + question)
+        client.turn(sid)
+        transcript = client.call("session.history", session_id=sid)["history"]
+        prompt = next(row["content"] for row in transcript if row["role"] == "user")
+        # Newer gateways project the invocation as a slash command. Older
+        # versions keep the expanded skill instructions in the user row.
+        require(prompt == "/omh-docs " + question or (
+            'invoked the "omh-docs" skill' in prompt and question in prompt
+        ), prompt[:120])
+        print("PASS  Profile skill discovery before session creation and first-turn skill dispatch")
         require(client.call("cron.list")["jobs"] == [], "Unexpected existing automation.")
         require(
             any(p["name"] == "omh" and p["enabled"] for p in client.call("plugins.list")["plugins"]),
             "The gateway did not load OMH.",
         )
+        # Supply a fresh, local-only directory snapshot. The real Hermes
+        # loader must validate its entries and apply the removal list.
+        if (Path(env["HERMES_PYTHON_SRC_ROOT"]) / "plugin-catalog").is_dir():
+            cache = config.parent / "cache/plugin-catalog.json"
+            cache.parent.mkdir(exist_ok=True)
+            entry = {"name": "shop-check", "title": "Shop Check", "tier": "community",
+                     "repo": "https://github.com/example/shop-check", "sha": "f" * 40}
+            cache.write_text(json.dumps({"entries": [entry, {**entry, "name": "retired"}],
+                                         "removed": [{"name": "retired", "reason": "Test removal"}]}))
+            shop = client.call("plugins.catalog")
+            require(shop["source"] == "cache" and [row["name"] for row in shop["plugins"]] == ["shop-check"],
+                    "Hermes did not apply the local catalog and its removals.")
+            require(all(set(row) == {"name", "title", "description", "category", "tier", "repo"}
+                        for row in shop["plugins"]), "Unexpected catalog fields.")
+            print("PASS  Plugin shop reads Hermes' profile cache and filters removed entries")
         commands = client.call("commands.catalog", session_id=sid)["commands"]
         require(any(c["name"] == "/dag-ulw" for c in commands), "Missing DAG skill.")
         (workspace / "fixture.txt").write_text("Desktop smoke")

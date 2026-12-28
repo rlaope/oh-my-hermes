@@ -1,3 +1,4 @@
+import { versionsPage } from "./updates.js"
 import { btn, esc, icon, mini } from "./art.js"
 import { details, mark } from "./render.js"
 import { memoryPage } from "./memory.js"
@@ -79,7 +80,9 @@ export function settingsPage(s) {
     '<div class="settingsTabs row">' +
     (!s.offline ? tab("memory", "memory", "Memory") : "") +
     tab("general", "switch", "General") +
-    (!s.offline ? tab("routing", "route", "Model routing") : "") + "</div>" +
+    (!s.offline ? tab("routing", "route", "Model routing") : "") +
+    tab("versions", "refresh", "Updates") + "</div>" +
+    (s.page === "versions" ? versionsPage(s) :
     (memory ? '<div class="memoryPane scroll">' + memoryPage(s) + "</div>" :
       '<div class="generalPane scroll"><h2>General</h2>' +
       '<h3>Appearance</h3>' +
@@ -91,5 +94,5 @@ export function settingsPage(s) {
       details({ profile: s.profile, project: c.info.project || (c.id ? "Session" : "Not selected"),
         workspace: c.info.cwd || "", omh_version: s.env.version, model: c.info.model,
         provider: c.info.provider, features: s.connection.capabilities }) +
-      "</div>") + "</div>"
+      "</div>")) + "</div>"
 }

@@ -1,3 +1,5 @@
+import { shopPage } from "./shop.js"
+import { catalogFor, suggestionMenu } from "./invocations.js"
 import { approvalControl, modelButton, modelEffort, pickedModel, settingsPage } from "./controls.js"
 import { filePrompt } from "./uploads.js"
 import { draftFiles } from "./media.js"
@@ -50,6 +52,8 @@ export const commands = [
   ["attention", "inbox", "Inbox", keys.attention],
   ["automations", "clock", "Automations"],
   ["plugins", "puzzle", "Plugins"],
+  ["shop", "puzzle", "Plugin shop"],
+  ["versions", "refresh", "Versions and updates"],
   ["routing", "route", "Model routing"],
   ["settings", "gear", "Settings and memory", keys.settings],
   ["shortcuts", "keyboard", "Keyboard shortcuts", keys.shortcuts],
@@ -57,18 +61,7 @@ export const commands = [
   ["collapse", "side", "Toggle sidebar", keys.collapse],
   ["overview", "panel", "Toggle overview", keys.overview],
 ]
-export const workflows = [
-  ["/todos", "Show session Todo"],
-  ["/dag", "View the graph or enter a task to run"],
-  ["/agents", "Delegate a task"],
-  ["/persistent start", "Continue toward a goal"],
-  ["/persistent status", "Check progress"],
-  ["/persistent pause", "Pause this goal"],
-  ["/persistent resume", "Resume this goal"],
-  ["/persistent stop", "Stop this goal"],
-  ["/persistent background", "Request a background goal"],
-  ["/btw", "Ask a side question"],
-]
+export { workflows } from "./invocations.js"
 
 function projectButton(c) {
   const selection = projectArgs(c)
@@ -120,7 +113,7 @@ function topbar(s) {
   const c = s.c
   const showTasks = c.tasks.todos?.length || c.tasks.dag
   const pages = { plugins: "Plugins", automations: "Automations", routing: "Model routing",
-    memory: "Settings", general: "Settings" }
+    memory: "Settings", general: "Settings", versions: "Settings", shop: "Plugin shop" }
   const name = pages[s.page] || (s.offline && !c.id ? "Local history" : title(c))
   return (
     '<div class="top ' +
@@ -259,16 +252,7 @@ function menu(s) {
         .join("") +
       "</div>"
     )
-  if (s.menu === "slash") {
-    const matches = s.catalog
-      .map(([name, desc], i) =>
-        name.startsWith(c.draft.trim())
-          ? btn("insert:" + i, esc(name) + '<small class="clip">' + esc(desc) + "</small>", "wide")
-          : "",
-      )
-      .filter(Boolean)
-    return matches.length ? '<div class="pop scroll">' + matches.join("") + "</div>" : ""
-  }
+  if (s.menu === "slash") return suggestionMenu(s.pick)
   return ""
 }
 
@@ -315,15 +299,16 @@ function composer(s, home) {
       : '<div class="composer winter"><canvas class="snowfall" aria-hidden="true" width="0" height="0"></canvas>') +
     draftFiles(c) +
     (c.files.length && c.running ? '<div class="fileNotice">Attachments can be sent when this turn finishes.</div>' : "") +
-    '<textarea id="draft" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" aria-label="Message" placeholder="' +
+    '<div class="draftEditor"><div class="draftHighlight" aria-hidden="true"></div>' +
+    '<textarea id="draft" aria-autocomplete="list" aria-controls="invocations" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" aria-label="Message" placeholder="' +
     (c.pasting ? "Adding images…" : c.files.length ? filePrompt : home
-      ? "Ask Hermes anything, or type / for commands"
+      ? "Ask Hermes anything, / for commands, $ for skills"
       : c.running
         ? "Steer this turn"
         : "Reply to Hermes…") +
     '">' +
     esc(c.draft) +
-    '</textarea><div class="row tools">' +
+    '</textarea></div><div class="row tools">' +
     ic("add", "plus", "Add context") +
     modelButton(c) +
     '<span class="space"></span>' +
@@ -340,7 +325,7 @@ function composer(s, home) {
         : c.running
           ? "Steer this turn"
           : "Send message",
-      dictating() || c.pasting || c.pending || (c.running && c.files.length > 0) || (!c.id && !projectArgs(c)),
+      s.restoring || s.updating || dictating() || c.pasting || c.pending || (c.running && c.files.length > 0) || (!c.id && !projectArgs(c)),
     ) +
     '</div><div id="popup">' +
     menu(s) +
@@ -356,7 +341,8 @@ function integrations(s) {
     (cron ? "Automations" : "Plugins") +
     "</h2>" +
     (cron ? btn("addJob", icon("plus") + "New automation", "soft end") : "") +
-    ic(s.page, "refresh", "Refresh", cron ? "" : "end") +
+    (cron ? "" : btn("shop", icon("puzzle") + "Plugin shop", "soft end")) +
+    ic(s.page, "refresh", "Refresh") +
     "</div><p>" +
     esc(s.profile) +
     " · " +
@@ -403,17 +389,18 @@ export function body(s, includeSidebar = true) {
     !c.tasks.dag &&
     !c.tasks.persistent
   const stage =
-    s.offline && !c.id
+    s.offline && !c.id && !s.page
       ? '<div class="home">' +
         brand() +
         "<h3>Choose a conversation from the sidebar</h3><p>Connect to Hermes to continue a session.</p></div>"
       : s.page
         ? s.page === "routing" ? routingPage(s) :
-            ["memory", "general"].includes(s.page) ? settingsPage(s) : integrations(s)
+            s.page === "shop" ? shopPage(s) :
+            ["memory", "general", "versions"].includes(s.page) ? settingsPage(s) : integrations(s)
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"
           : '<div class="content scroll"><div class="threadCanvas">' +
-            transcript(c) +
+            transcript(c, catalogFor(s)) +
             "</div></div>" +
             taskView(c) +
             composer(s, false)
@@ -426,7 +413,10 @@ export function body(s, includeSidebar = true) {
     "</div>" +
     (s.drawer ? overview(s) : "") +
     "</div></main>" +
-    (s.busy ? '<div class="busy">' + spin + esc(s.busy) + "</div>" : "")
+    (s.restoring && !s.updating ? '<div class="busy recovery" role="status">' + spin +
+      (s.restoreError ? esc(s.restoreError) + btn("retryConnection", "Retry now", "soft") :
+        "Reconnecting to Hermes…") + "</div>" : "") +
+    (s.busy && !s.restoring ? '<div class="busy">' + spin + esc(s.busy) + "</div>" : "")
   )
 }
 export { menu }

@@ -2,7 +2,7 @@
 const pending = new Map()
 let nextId = 0
 
-function disconnect() {
+export function disconnect() {
   for (const { reject } of pending.values())
     reject(new Error("Hermes disconnected. Check the session before resending."))
   pending.clear()
@@ -19,7 +19,9 @@ export async function listen(onEvent, onDisconnect, onFiles, onDrag) {
     if (payload.error) {
       const info = payload.error
       const message = typeof info === "object" && "message" in info ? info.message : info
-      entry.reject(new Error(String(message)))
+      entry.reject(Object.assign(new Error(String(message)), {
+        code: typeof info === "object" && "code" in info ? info.code : undefined,
+      }))
     } else entry.resolve(payload.result ?? {})
   })
   await tauri.event.listen("omh-disconnected", () => {

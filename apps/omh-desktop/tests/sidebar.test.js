@@ -116,3 +116,41 @@ test("task updates invalidate cached working indicators between parent turns", (
     assert.match(sidebar(s), /first · Idle/)
   }
 })
+
+test("waiting requests stay visible through grouping, folding and request replacement", () => {
+  const s = state()
+  const c = conversation({ session_id: "live", stored_id: "a" })
+  c.running = true
+  s.open.push(c)
+  observe(c, "decision", { kind: "clarify", request_id: "a" })
+  assert.match(sidebar(s), /first · Needs you · Reply/)
+  s.folded = new Set(["/apps/alpha/link"])
+  assert.match(sidebar(s), /1 waiting/)
+  assert.doesNotMatch(sidebar(s), /data-action="session:0"/)
+  s.groupBy = "status"
+  assert.match(sidebar(s), /first · Needs you · Reply/)
+  observe(c, "decision.resolved", { request_id: "a" })
+  observe(c, "decision", { kind: "approval", request_id: "b" })
+  assert.match(sidebar(s), /first · Needs you · Review/)
+  assert.doesNotMatch(sidebar(s), /Needs you · Reply/)
+  observe(c, "decision.resolved", { request_id: "b" })
+  assert.match(sidebar(s), /first · Working/)
+  assert.doesNotMatch(sidebar(s), /threadWait|hasRequests/)
+  s.sessions = [{ id: "x", title: "Unopened", status: "waiting" }]
+  assert.match(sidebar(s), /Unopened · Needs you · Waiting/)
+})
+
+test("the compact profile control distinguishes connection state, named profiles and OMH versions", () => {
+  const s = state()
+  s.profile = "default"
+  s.connected = true
+  s.env = { version: "7.0.0" }
+  assert.match(sidebar(s), /data-action="profiles".*Hermes · Connected.*status online.*OMH 7.0.0.*data-action="settings"/s)
+  assert.doesNotMatch(sidebar(s), /default|avatar/)
+  s.env.version = "7.0.1"
+  assert.match(sidebar(s), /OMH 7.0.1/)
+  s.profile = "studio <work>"
+  s.offline = true
+  assert.match(sidebar(s), /studio &lt;work&gt; · Offline.*status offline/)
+  assert.doesNotMatch(sidebar(s), /<work>|status online/)
+})

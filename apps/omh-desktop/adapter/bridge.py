@@ -22,11 +22,12 @@ import protocol as rpc  # noqa: E402
 from tasks import Tasks  # noqa: E402
 from routing import routing  # noqa: E402
 from memory import memory_request  # noqa: E402
+from plugin_shop import plugin_shop  # noqa: E402
 
 INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yolo title cwd usage running "
         "stored_session_id profile_name goal plan_mode version pending execution_generation revision")
 READS = rpc.SESSION_READS | {
-    "session.list", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list",
+    "session.list", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list", "plugins.catalog",
     "session.history", "session.transcript", "workspace.files", "workspace.preview", "subagent.tail", "media.read",
 }
 WORKFLOWS = {"/dag", "/dag-ulw", "/agents", "/ulw-work", "/persistent", "/ulw-loop", "/todos"}
@@ -45,7 +46,6 @@ class Connection:
         self.pending = {}
         self.confirm = {}
         self.routes = {}
-        self.skills = {}
         self.jobs = set()
         self.tasks = Tasks(self.call, emit, env)
 
@@ -141,6 +141,10 @@ class Connection:
             return result
         if method == "plugins.list":
             return rpc.plugins(self.call)
+        if method == "plugins.catalog":
+            if p:
+                raise ValueError("The official catalog accepts no parameters.")
+            return plugin_shop(self.env)
         if method == "cron.list":
             result = rpc.automations(self.call)
             self.jobs = {row["job_id"] for row in result["jobs"] if row.get("job_id")}
@@ -178,12 +182,13 @@ class Connection:
                     row["efforts"] = [v for v in ladder["efforts"] if v in contract.REASONING_LEVELS]
             self.routes[sid] = {(r["model"], r["provider"]) for r in result["models"] if not r.get("unavailable")}
             return result
+        if method == "commands.catalog":
+            # The connected gateway scopes a draft to this profile. Never
+            # create a conversation (or accept an unknown handle) to list it.
+            sid = self._live(p) if "session_id" in p else ""
+            return rpc.catalog(self.call, sid, SLASH)
         sid = self._live(p)
         params = {"session_id": sid}
-        if method == "commands.catalog":
-            result = rpc.catalog(self.call, sid, SLASH)
-            self.skills[sid] = {r["name"].lstrip("/").lower() for r in result["commands"] if r["skill"]}
-            return result
         if method == "session.history":
             return {"history": rpc.history(self.call(method, params), self.media, sid)}
         if method == "subagent.tail":
@@ -275,14 +280,22 @@ class Connection:
         command = rpc.text(p.get("text")).strip()
         first, *rest = command.split(maxsplit=1)
         name = first.lower().removeprefix("/")
-        if not first.startswith("/") or (name not in SLASH and name not in self.skills.get(sid, set())):
+        if not first.startswith("/") or not name:
             raise ValueError("This command is unavailable in the current desktop session.")
+        if name not in SLASH:
+            # Suggestions can predate session creation, a project change or
+            # a skill reload. Only the current session can authorize a skill.
+            commands = rpc.catalog(self.call, sid, SLASH)["commands"]
+            if not any(row["skill"] and row["name"].lstrip("/").lower() == name for row in commands):
+                raise ValueError("This skill is unavailable in the current desktop session.")
         try:
             result = self.call("slash.exec", {"session_id": sid, "command": command})
         except GatewayCallError as exc:
             if exc.code != contract.NOT_MINE:
                 raise
             result = self.call("command.dispatch", {"session_id": sid, "name": name, "arg": rest[0] if rest else ""})
+        if name not in SLASH and result.get("type") != "skill":
+            raise ValueError("Hermes did not return a skill for this command.")
         if result.get("type") in ("send", "skill"):
             return self.call("prompt.submit", {"session_id": sid, "text": rpc.text(result.get("message"))})
         child = result.get("branched_session_id")

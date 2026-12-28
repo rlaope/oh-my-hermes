@@ -13,7 +13,7 @@ test("a project choice is required for every new chat, including after selecting
   const popup = {}
   const calls = []
   const released = []
-  let windowCloses = 0
+  let windowCloses = 0, finishRestart, restarts = 0
   const paramsFor = (method) => calls.filter((r) => r.method === method).map((r) => r.params)
   const profile = { name: "default", configured: true, omh: true }
   const model = { model: "selected", provider: "local" }
@@ -23,6 +23,11 @@ test("a project choice is required for every new chat, including after selecting
     event: { listen: addEventListener },
     core: {
       async invoke(name, args) {
+        if (name === "desktop_reconnect") {
+          restarts++
+          return new Promise(resolve => { finishRestart = resolve })
+        }
+        if (name === "desktop_update") return { steps: [{target:args.target,ok:true}] }
         if (name === "desktop_close_window") return ++windowCloses
         if (name === "select_paths") {
           if (!args.folder) return ["/work/chart.png", "/work/brief.pdf"]
@@ -39,6 +44,9 @@ test("a project choice is required for every new chat, including after selecting
           environment: { profile: profile.name, profiles: [profile], hermes: true, cwd: "/home" },
           connect: { model: "default", provider: "local", cwd: "/home" },
           "session.list": { sessions },
+          "session.resume": {session_id: "new-" + params.session_id, stored_id: params.session_id,
+            history: [{role:"assistant",content:"Resumed from Hermes"}]},
+          "commands.catalog": {commands: [{name:"/docs", description:"Find docs", skill:true}]},
           "prompt.submit": { images: (params.attachments || []).filter(path => path.endsWith(".png"))
             .map((_, i) => ({ name: "upload_123.png", ref: "media-" + i })) },
           "model.options": { models: [model] },
@@ -67,6 +75,8 @@ test("a project choice is required for every new chat, including after selecting
     addEventListener,
     documentElement: { addEventListener },
     hasFocus: () => true,
+    createElement: () => ({setAttribute() {}, remove() {}}),
+    body: { append() {} },
     querySelectorAll: () => [],
     querySelector: (key) => ({ "#app": app, "#popup": popup })[key],
   }
@@ -105,6 +115,9 @@ test("a project choice is required for every new chat, including after selecting
   assert.match(app.innerHTML, /Model &amp; reasoning/)
   assert.match(app.innerHTML, /id="modelQuery".*data-action="refreshModels".*class="modelRows scroll"/s)
   assert.match(app.innerHTML, /data-action="model:0"[^>]+aria-pressed="false"/)
+  await click("models")
+  await click("models")
+  assert.equal(paramsFor("model.options").length, 1)
   await click("model:0")
   assert.match(app.innerHTML, /data-action="model:0"[^>]+aria-pressed="true"/)
   assert.match(app.innerHTML, /class="effortLegend row".*selected.*Use model.*aria-label="Reasoning effort"/s)
@@ -270,4 +283,34 @@ test("a project choice is required for every new chat, including after selecting
   assert.doesNotMatch(app.innerHTML, /aria-label="Inbox".*class="dialog/s)
   assert.deepEqual(paramsFor("decision"), [])
   assert.deepEqual(paramsFor("session.resume"), [])
+  incoming("request.cancel", { ...request, request_id:"req:2" })
+  type("$do")
+  assert.match(popup.innerHTML,/\$docs/)
+  await enter()
+  assert.match(app.innerHTML, /\$docs /)
+  type("$docs compare files")
+  await enter()
+  assert.deepEqual(paramsFor("slash"), [{ session_id: "s1", text: "/docs compare files" }])
+  type("keep through the restart")
+  await click("settings")
+  await click("versions")
+  await click("update:omh")
+  await click("confirm")
+  assert.equal(restarts,1)
+  // A second disconnect while the native adapter is being swapped must not
+  // consume the only retry. Hold it longer than the first retry delay.
+  handlers["omh-disconnected"]()
+  await new Promise(resolve => setTimeout(resolve, 710))
+  finishRestart()
+  await new Promise(resolve => setTimeout(resolve, 790))
+  assert.equal(paramsFor("connect").length,2)
+  assert.equal(restarts,1)
+  assert.ok(paramsFor("session.resume").some(p => p.session_id === "s1"))
+  assert.doesNotMatch(app.innerHTML, /Reconnecting/)
+  await click("backToChat")
+  assert.match(app.innerHTML,/Resumed from Hermes/)
+  assert.equal(draftText(),"keep through the restart")
+  assert.equal(paramsFor("prompt.submit").length,4)
+  assert.equal(paramsFor("slash").length,1)
+  assert.equal(paramsFor("session.create").length,4)
 })

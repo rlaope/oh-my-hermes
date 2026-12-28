@@ -1,6 +1,7 @@
 """The desktop discovers the runtime created by the Hermes installer without running a launcher."""
 
 from pathlib import Path
+from unittest.mock import patch
 import shlex
 import sys
 import tempfile
@@ -52,3 +53,30 @@ class FirstRun(unittest.TestCase):
             with self.subTest(command=command):
                 self.launcher.write_text(f"exec {command} -I -c '...'\n")
                 self.assertIsNone(_packaged_python(self.source))
+
+    def test_discovery_uses_the_selected_hermes_stamp_without_importing_hermes(self):
+        self.launcher.write_text(f"exec {shlex.quote(str(self.python))} -I -c '...'\n")
+        profile = Environment(self.env)
+        stamp = self.source / "install-stamp.json"
+        cli = self.source / "hermes_cli"
+        cli.mkdir()
+        (cli / "__init__.py").write_text('raise RuntimeError()\n__version__ = "1.0.1"\n')
+        (self.source / "pyproject.toml").write_text('version = "1.0.0"')
+        with patch("environment.metadata.version", return_value="7.0.0"):
+            stamp.write_text('\ufeff{"displayVersion":"1.0.8+4","baseVersion":"1.0.8","other":"stamp-must-not-leak"}')
+            discovery = profile.describe()
+            self.assertEqual(discovery["hermes_version"], "1.0.8+4")
+            self.assertEqual(discovery["version"], "7.0.0")
+            self.assertNotIn("stamp-must-not-leak", str(discovery))
+            stamp.write_text('{"baseVersion":"1.0.5","displayVersion":false}')
+            self.assertEqual(profile.describe()["hermes_version"], "1.0.5")
+            for invalid in ("[]", "{", '{"displayVersion":"<invalid>"}'):
+                stamp.write_text(invalid)
+                self.assertEqual(profile.describe()["hermes_version"], "1.0.1")
+            (cli / "__init__.py").write_text("raise RuntimeError()")
+            self.assertEqual(profile.describe()["hermes_version"], "")
+            (self.source / ".git").mkdir()
+            (self.source / ".git/HEAD").write_text("a" * 40)
+            self.assertEqual(profile.describe()["hermes_version"], "git.aaaaaaa")
+            profile.install = None
+            self.assertEqual(profile.describe()["hermes_version"], "")

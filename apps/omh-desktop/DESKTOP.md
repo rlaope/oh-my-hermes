@@ -49,13 +49,46 @@ or selects it for your current unsent draft. Sending is still a separate action.
 When a reply arrives in another chat or an inactive window, its unread
 marker remains until the conversation is focused. Read markers use session IDs and activity
 metadata stored locally per profile. The first inventory is a baseline. Offline history has
-temporary handles and does not change live read markers. Drafts and loaded messages stay in
-memory. Switching profiles detaches the previous client on the next connection.
+temporary handles and does not change live read markers. Switching profiles detaches the
+previous client on the next connection.
 For an unavailable gateway, **Browse local history** uses the local read-only inventory.
 It shows up to 500 eligible conversations and a bounded transcript. Choose **Reconnect to
 Hermes** for live work. No prompts are queued offline or replayed after an ambiguous reply.
 
+## Updates and recovery
+
+Open **Settings → Updates** to see the installed Hermes Agent and OMH versions.
+**Update Hermes** and **Update OMH** run the selected installation's updater.
+**Update both** runs Hermes first and stops if that step fails. Confirm once for
+the selected operation. Desktop checks for known running work and decisions.
+From **Browse local history**, check that work is idle yourself before confirming.
+The updaters require network access. Their fixed commands are
+`hermes update --yes --no-gateway-restart` and
+`omh update --yes --no-restart-gateway`. Desktop calls OMH through its installed
+Python interpreter and refreshes its own adapter after activation. A shared gateway
+may keep older code until its next restart. A profile repair warning remains
+visible even when the new OMH version is active.
+
+After a disconnect, Desktop retries the local connection with increasing delays.
+Returning to the app or coming online also checks the connection. The renderer
+keeps drafts while open, reads the profile's inventory again and resumes only
+sessions that Hermes lists as resumable. It refreshes histories, tasks and pending
+approvals. Check the latest response before manually retrying interrupted work.
+Recovery never submits a prompt, answers a decision or restarts an interrupted
+model request. Foreground Persistent work can need an explicit resume.
+
+Across launches, Desktop stores IDs for up to 24 open tabs per profile and the
+selected tab. It does not save a copy of chat history. **Keep drafts after quitting**
+also stores unsent text in local plaintext when enabled. Turning it off removes
+those saved drafts. File access and staged approvals do not survive a restart.
+A fresh draft needs an explicit project choice again.
+
 ## Model routing and approvals
+
+The picker caches model choices in memory for one minute per live session and
+separately for new drafts. It keeps prior results visible during refresh and
+clears them when the profile or connection changes. **Refresh models** asks
+Hermes for an updated list.
 
 The composer shows the conversation model and reasoning level together. Choose a
 model and click an effort level to apply both, or select **Use model** to keep a
@@ -160,12 +193,17 @@ with the pending question in memory when you switch conversations.
 
 ## In a conversation
 
+Type `$` to find a skill or start a message with `/` for commands and skills.
+Arrow keys move through suggestions and Tab completes one. The composer and
+user messages highlight recognized skills in violet and commands in blue.
+Desktop asks Hermes to expand the selected skill in the active session.
+
 | Action | Behavior |
 | --- | --- |
 | Enter, Shift+Enter | Submit or steer the active turn, or insert a newline. IME composition keeps Enter. |
 | + | Attach images and files, inspect workspace files, ask a side question or find a command. |
 | /todos | Show the session checklist. Hermes Todo updates replace the list. An OMH projection fills in for older sessions. |
-| /dag, /dag followed by a task | Inspect the latest session graph, or send the installed OMH workflow through Hermes. Select a node for its recorded status and evidence. |
+| /dag, /dag followed by a task | Inspect the latest session graph, or send the installed OMH workflow through Hermes. Switch between the graph and **Layers** to see dependencies. Select a node for its recorded status and evidence. |
 | /agents followed by a task | Ask Hermes to load the installed delegation workflow. |
 | /persistent start followed by a goal | Begin bounded foreground work. Pause, resume and stop are available above the composer. Leaving the view pauses automatic continuation. |
 | /persistent background followed by a goal | Review the board and objective before creating a Hermes Kanban card. A receipt establishes registration. A worker must run separately for the goal to advance. |
@@ -223,7 +261,9 @@ The overview groups session tool output, subagents and background jobs when retu
 Review, Terminal activity and Browser activity show recorded tool calls. They do not
 execute a shell or embed a browser. The file view previews bounded, visible images and UTF-8 files
 inside the selected folder, skips links and sensitive file types, and can insert a path
-into a draft. **Plugins** inspects the installed catalog. **Automations** lists Hermes
+into a draft. **Plugins** shows installed plugins. **Plugin shop** opens the official Hermes catalog on demand. Search, filter by category or choose **For OMH** to see matching integrations. The shop labels live, cached and bundled results. **Copy install** copies a command for review in your terminal. Only running that command installs a plugin. **Marketplace** opens the official site.
+
+**Automations** lists Hermes
 jobs including paused ones and offers confirmed creation, pause and resume.
 
 ## Runtime boundary

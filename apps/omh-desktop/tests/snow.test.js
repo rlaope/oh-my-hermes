@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { body } from "../ui/views.js"
 import { conversation } from "../ui/state.js"
-import { attachSnow, snowSpark, sendWave } from "../ui/snow.js"
+import { attachSnow, snowSpark, sendWave, syncPresence } from "../ui/snow.js"
 
 test("fresh and resumed composers honor the particle setting", () => {
   const s = { connected: true, c: conversation(), profile: "personal", open: [], sessions: [] }
@@ -160,4 +160,84 @@ test("offscreen, hidden, unfocused and reduced-motion states stop particles with
     assert.equal(canvas.width, 0)
     assert.equal(frames.size, 0)
   }
+})
+
+test("work dust and decision cues follow the active tab, live workflow and window visibility", (t) => {
+  const element = () => {
+    const names = new Set()
+    const styles = new Map()
+    return {
+      names, styles,
+      classList: {
+        toggle(name, active) { if (active) names.add(name); else names.delete(name) },
+        remove(name) { names.delete(name) },
+      },
+      style: { setProperty: (key, value) => styles.set(key, value) },
+    }
+  }
+  const host = element()
+  let composer = element()
+  const original = globalThis.document
+  t.after(() => { globalThis.document = original })
+  globalThis.document = Object.assign(new EventTarget(), {
+    hidden: false,
+    querySelector: key => ({ "#app": host, ".composer.winter": composer })[key],
+  })
+  let now = 10
+  t.mock.method(performance, "now", () => now)
+  const c = conversation({ session_id: "chat" })
+  const s = { connected: true, c }
+  syncPresence(s)
+  assert.equal(composer.names.size, 0)
+  assert.equal(host.names.size, 0)
+  c.running = true
+  syncPresence(s)
+  assert.ok(composer.names.has("workingDust"))
+  assert.equal(composer.styles.get("--dust-delay"), "-10ms")
+  now = 4015
+  composer = element()
+  syncPresence(s)
+  assert.equal(composer.styles.get("--dust-delay"), "-15ms")
+  c.decisions.push({ kind: "clarify", request_id: "interview" })
+  syncPresence(s)
+  assert.ok(host.names.has("needsInput"))
+  assert.equal(composer.names.size, 0)
+  document.hidden = true
+  document.dispatchEvent(new Event("visibilitychange"))
+  assert.ok(host.names.has("presencePaused"))
+  document.hidden = false
+  document.dispatchEvent(new Event("visibilitychange"))
+  assert.ok(!host.names.has("presencePaused"))
+  s.c = conversation()
+  syncPresence(s)
+  assert.equal(host.names.size, 0)
+  s.c = c
+  s.snow = false
+  c.decisions = [{ kind: "approval", request_id: "review" }]
+  syncPresence(s)
+  assert.ok(host.names.has("needsInput"))
+  c.decisions = []
+  syncPresence(s)
+  assert.equal(host.names.size, 0)
+  assert.equal(composer.names.size, 0)
+  c.running = false
+  s.snow = true
+  for (const tasks of [
+    { dag: { status: "running", nodes: [{ status: "running" }] } },
+    { persistent: { status: "running" } },
+  ]) {
+    c.tasks = tasks
+    syncPresence(s)
+    assert.ok(composer.names.has("workingDust"))
+  }
+  c.tasks = {}
+  c.activeAgents.add("child")
+  syncPresence(s)
+  assert.ok(composer.names.has("workingDust"))
+  c.gap = true
+  syncPresence(s)
+  assert.equal(composer.names.size, 0)
+  document.hidden = true
+  document.dispatchEvent(new Event("visibilitychange"))
+  assert.equal(host.names.size, 0)
 })

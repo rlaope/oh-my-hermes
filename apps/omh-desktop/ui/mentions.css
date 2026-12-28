@@ -1,0 +1,39 @@
+.skillToken { color: var(--violet); }
+.commandToken { color: var(--cyan); }
+
+/* Only the textarea contributes to the editor's height. Its existing caps for
+   small windows, interviews and attachments also constrain the mirror. */
+.draftEditor { position: relative; }
+.draftEditor #draft,
+.draftHighlight {
+  padding: 3px 6px;
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.draftEditor #draft { position: relative; }
+.draftHighlight {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  scrollbar-color: transparent transparent;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  color: white;
+}
+.draftHighlight:empty { display: none; }
+
+.draftHighlight:not(:empty) + #draft {
+  color: transparent;
+  caret-color: var(--ink);
+}
+.draftHighlight:not(:empty) + #draft::selection {
+  color: var(--ink);
+  background-color: color-mix(in srgb, var(--violet) 35%, var(--tile));
+}
+@media (forced-colors: active) {
+  .draftHighlight { display: none; }
+  .draftHighlight:not(:empty) + #draft { color: FieldText; caret-color: auto; }
+}

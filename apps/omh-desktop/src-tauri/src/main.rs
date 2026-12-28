@@ -5,6 +5,7 @@ mod dictation;
 #[cfg(target_os = "macos")]
 mod menu;
 mod setup;
+mod updates;
 
 use serde_json::Value;
 use std::{
@@ -12,7 +13,10 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
     thread,
     time::Duration,
 };
@@ -22,7 +26,25 @@ use tauri_plugin_dialog::DialogExt;
 // A single, app-owned stdio client. The adapter owns its Hermes attachment.
 // Closing stdin lets it detach without ever killing the person's gateway.
 #[derive(Default)]
-struct Client(Mutex<Option<Child>>);
+struct Client {
+    process: Mutex<Option<Child>>,
+    generation: AtomicU64,
+}
+
+impl Client {
+    fn restart(&self, start: impl FnOnce() -> Result<Child, String>) -> Result<(), String> {
+        let mut lock = self
+            .process
+            .try_lock()
+            .map_err(|_| "Adapter busy. Try reconnecting again.")?;
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        if let Some(child) = lock.take() {
+            detach(child);
+        }
+        *lock = Some(start()?);
+        Ok(())
+    }
+}
 
 fn detach(mut child: Child) {
     drop(child.stdin.take());
@@ -37,6 +59,19 @@ fn detach(mut child: Child) {
 }
 
 fn interpreter(home: &Path) -> Result<PathBuf, String> {
+    let mut dirs = vec![home.join(".local/bin")];
+    dirs.extend(
+        env::split_paths(&env::var_os("PATH").unwrap_or_default()).filter(|p| p.is_absolute()),
+    );
+    #[cfg(unix)]
+    dirs.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ]);
+    interpreter_from(home, &dirs)
+}
+
+fn interpreter_from(home: &Path, dirs: &[PathBuf]) -> Result<PathBuf, String> {
     if let Some(python) = env::var_os("OMH_DESKTOP_PYTHON").map(PathBuf::from) {
         return (python.is_absolute() && python.is_file())
             .then_some(python)
@@ -48,15 +83,6 @@ fn interpreter(home: &Path) -> Result<PathBuf, String> {
         "bin/python"
     };
     let omh = if cfg!(windows) { "omh.exe" } else { "omh" };
-    let mut dirs = vec![home.join(".local/bin")];
-    dirs.extend(
-        env::split_paths(&env::var_os("PATH").unwrap_or_default()).filter(|p| p.is_absolute()),
-    );
-    #[cfg(unix)]
-    dirs.extend([
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ]);
     for dir in dirs {
         if let Ok(entry) = fs::canonicalize(dir.join(omh)) {
             if let Some(folder) = entry.parent() {
@@ -138,17 +164,23 @@ fn launch(app: &tauri::AppHandle) -> Result<Child, String> {
     let stdout = child.stdout.take().ok_or("Missing adapter output")?;
     let handle = app.clone();
     let pid = child.id();
+    let generation = app.state::<Client>().generation.load(Ordering::Acquire);
     thread::spawn(move || {
+        let client = handle.state::<Client>();
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if client.generation.load(Ordering::Acquire) != generation {
+                break;
+            }
             if let Ok(msg) = serde_json::from_str::<Value>(&line) {
                 if msg.is_object() {
                     let _ = handle.emit_to("main", "omh-message", msg);
                 }
             }
         }
-        let client = handle.state::<Client>();
-        let mut lock = client.0.lock().expect("client lock");
-        if lock.as_ref().is_some_and(|c| c.id() == pid) {
+        let mut lock = client.process.lock().expect("client lock");
+        if client.generation.load(Ordering::Acquire) == generation
+            && lock.as_ref().is_some_and(|c| c.id() == pid)
+        {
             if let Some(child) = lock.take() {
                 drop(lock);
                 let _ = handle.emit_to("main", "omh-disconnected", ());
@@ -168,7 +200,7 @@ async fn send(app: tauri::AppHandle, request: Value) -> Result<(), String> {
     }
     bytes.push(b'\n');
     let client = app.state::<Client>();
-    let mut lock = client.0.lock().map_err(|_| "Adapter busy")?;
+    let mut lock = client.process.lock().map_err(|_| "Adapter busy")?;
     if lock.is_none() {
         if request["method"] != "environment" {
             return Err("Connection lost. Reconnect to Hermes.".into());
@@ -182,6 +214,18 @@ async fn send(app: tauri::AppHandle, request: Value) -> Result<(), String> {
     pipe.write_all(&bytes)
         .and_then(|_| pipe.flush())
         .map_err(|_| "Connection interrupted".into())
+}
+
+// Close only our private adapter's stdin and launch a new interpreter. The
+// renderer explicitly re-discovers profiles and reconnects after this returns.
+#[tauri::command]
+async fn desktop_reconnect(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _busy = updates::exclusive()?;
+        app.state::<Client>().restart(|| launch(&app))
+    })
+    .await
+    .map_err(|_| "Could not restart the desktop adapter. Reopen the app.")?
 }
 
 #[tauri::command]
@@ -222,6 +266,9 @@ fn main() {
             send,
             select_paths,
             desktop_close_window,
+            desktop_reconnect,
+            updates::desktop_update,
+            updates::desktop_marketplace,
             setup::desktop_setup,
             attachments::paste_png,
             attachments::selection_preview,
@@ -234,7 +281,7 @@ fn main() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<attachments::Selections>().cleanup();
-                let child = app.state::<Client>().0.lock().unwrap().take();
+                let child = app.state::<Client>().process.lock().unwrap().take();
                 if let Some(child) = child {
                     detach(child);
                 }

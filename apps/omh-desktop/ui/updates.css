@@ -1,0 +1,29 @@
+.versionsPane p {
+  max-width: 74ch;
+  font-size: 13px;
+  line-height: 1.6;
+  margin-top: 10px;
+}
+.versionsPane code { color: var(--body); }
+.versionsPane .primary,
+.versionsPane .soft { font-size: 13px; padding: 7px 12px; }
+.versionList {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--tile);
+}
+.versionRow { padding: 12px 14px; gap: 12px; }
+.versionRow + .versionRow { border-top: 1px solid var(--line); }
+.versionRow > .i { color: var(--dim); }
+.versionRow .soft { min-width: 126px; }
+.versionNumber { color: var(--dim); overflow-wrap: anywhere; margin-top: 2px; }
+.updateState { color: var(--dim); font-size: 12px; gap: 6px; }
+.updateState:empty { display: none; }
+.versionsPane .updateError,
+.versionsPane .updateHold { color: var(--amber); overflow-wrap: anywhere; }
+@media (max-width: 920px) {
+  .preferences .settingsTabs { gap: 12px; flex-wrap: wrap; }
+  .versionsPane .versionRow { flex-wrap: wrap; gap: 8px; }
+  .versionsPane .versionRow .space { min-width: 115px; }
+  .versionsPane .versionRow .soft { margin-left: auto; }
+}

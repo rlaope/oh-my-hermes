@@ -1,18 +1,24 @@
+import { requestUpdate } from "./updates.js"
+import { filterShop, shopAction } from "./shop.js"
+import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts } from "./recovery.js"
+import { createModelCache } from "./modelCache.js"
+import { builtins, catalogFor, commandCatalog, highlight, insertSuggestion, invocation, suggestions } from "./invocations.js"
+import { syncDraftHighlight } from "./draftHighlight.js"
 import { grouping, sessionProject, sidebar } from "./sidebar.js"
 import { createInbox } from "./inbox.js"
 import { attentionPanel, attentionItems } from "./attention.js"
 import { dagAction } from "./dag.js"
 import { projectArgs, chooseProject, recentProjects, stageRoute } from "./project.js"
-import { attachSnow, snowSpark, sendWave } from "./snow.js"
+import { attachSnow, syncPresence, snowSpark, sendWave } from "./snow.js"
 import { followPointer } from "./gaze.js"
 import { interviewAnswers, interviewInput } from "./interview.js"
 import { $, btn, ic, esc, icon, spin } from "./art.js"
 import { animateBrand } from "./flight.js"
 import { setupStep } from "./welcome.js"
-import { body, menu, projectMenu, commands, workflows, item, caption, ref, title, base } from "./views.js"
+import { body, menu, projectMenu, commands, item, caption, ref, title, base } from "./views.js"
 import { details, markdown, nodeDetails, persistentDetails, dagInspector } from "./render.js"
 import { conversation, observe, textOf } from "./state.js"
-import { rpc, listen, pick } from "./rpc.js"
+import { rpc, listen, pick, disconnect } from "./rpc.js"
 import { autoAccept, levels, pickedModel } from "./controls.js"
 import { dictating, syncDictation, dictationAction } from "./dictation.js"
 import { filterMemory, memoryAction } from "./memory.js"
@@ -24,6 +30,7 @@ import { routingAction } from "./routing.js"
 import { adjacent, allChats, hasDraft, newChat, removeTab, showChat } from "./tabs.js"
 import { shortcutAllowed, shortcutFor, shortcutSheet } from "./shortcuts.js"
 
+const modelCache = createModelCache()
 const app = $("#app")
 const s = {
   env: null,
@@ -44,7 +51,9 @@ const s = {
   page: "",
   items: null,
   defaults: {},
-  catalog: workflows,
+  catalog: builtins,
+  catalogRequest: null,
+  pick: null,
   collapsed: false,
   groupBy: "status",
   folded: new Set(),
@@ -56,11 +65,11 @@ const s = {
   modelPick: null,
   routing: null,
   memory: null,
-  epoch: 0,
+  epoch: 0, restoring: false, restoreError: "", updating: "", updateSteps: [], saveDrafts: false,
 }
 const call = (c, method, params = {}) => rpc(method, { ...params, session_id: c.id })
 const action = (handler) => Promise.resolve().then(handler).catch(report)
-const valid = (c) => s.connected && c === s.c
+const valid = (c) => s.connected && !s.restoring && c === s.c
 let paintedNav = ""
 let painted,
   timer,
@@ -140,6 +149,7 @@ function dialog() {
 // Preserve scroll anchors, open tool disclosures and text selection across updates.
 // Never replace a composer in the middle of IME composition.
 function render() {
+  rememberTabs(s, localStorage)
   syncDictation(s)
   if (!s.connected || s.page !== "memory") s.memory = null
   if (composing) return
@@ -171,10 +181,12 @@ function render() {
   const scroll = [
     "nav .scroll",
     ".chatTabs",
+    "#draft",
     ".content",
     ".pop",
     ".modelRows",
     ".todoitems",
+    ".layerList",
     ".graphlayer .graphScroll",
     ".dagInspector .graphScroll",
     ".dagInspector .dagInfo",
@@ -183,6 +195,7 @@ function render() {
     ".newpanel",
     ".memoryPane",
     ".generalPane",
+    "#shopResults",
     ".routingCategories",
     ".routingDetails",
   ].map((k) => [k, $(k)?.scrollTop || 0, $(k)?.scrollLeft || 0])
@@ -200,6 +213,7 @@ function render() {
   if (canvas && $(".art canvas")) $(".art canvas").replaceWith(canvas)
   animateBrand()
   attachSnow(s.c.running, !!s.c.draft)
+  syncPresence(s)
   for (const [key, value] of fields) {
     const field = $("#" + key)
     if (field && value != null && painted === s.c && key !== "draft") field.value = value
@@ -254,7 +268,70 @@ function fit() {
   if (!el) return
   el.style.height = "auto"
   el.style.height = Math.min(el.scrollHeight, Math.min(200, innerHeight * 0.22)) + "px"
+  syncDraftHighlight(el, composing ? "" : highlight(el.value, catalogFor(s)))
 }
+
+function pickCommand(el) {
+  const end = el.selectionEnd ?? el.value.length
+  s.pick = !composing && (el.selectionStart ?? end) === end ? suggestions(el.value, end, catalogFor(s)) : null
+  s.menu = s.pick ? "slash" : ""
+  $("#popup").innerHTML = menu(s)
+  if (s.pick) el.setAttribute?.("aria-activedescendant", "invocation-0")
+  else el.removeAttribute?.("aria-activedescendant")
+}
+
+function acceptSuggestion(index) {
+  if (!s.pick?.items[index] || s.c.draft !== s.pick.text) return
+  const { value, caret } = insertSuggestion(s.pick, index)
+  s.pick = null
+  edit(value, caret)
+}
+
+function navigateSuggestions(event, key) {
+  if (s.menu !== "slash" || !s.pick || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false
+  const { items, index, text, start, end, prefix } = s.pick
+  if (["arrowup", "arrowdown"].includes(key)) {
+    event.preventDefault()
+    $("#invocation-" + index)?.setAttribute("aria-selected", "false")
+    s.pick.index = (index + (key === "arrowdown" ? 1 : -1) + items.length) % items.length
+    const id = "invocation-" + s.pick.index
+    event.target.setAttribute?.("aria-activedescendant", id)
+    const option = $("#" + id)
+    option?.setAttribute("aria-selected", "true")
+    option?.scrollIntoView({ block: "nearest" })
+    return true
+  }
+  if (key !== "tab" && key !== "enter") return false
+  const word = text.slice(start, end).toLowerCase()
+  if (key === "enter" && word === prefix + items[index].name) return false
+  event.preventDefault()
+  if (!event.repeat) acceptSuggestion(index)
+  return true
+}
+
+async function loadCatalog(c = null) {
+  const epoch = s.epoch
+  const owner = c || s
+  const request = c ? call(c, "commands.catalog") : rpc("commands.catalog")
+  owner.catalogRequest = request
+  try {
+    const data = await request
+    if (epoch !== s.epoch || request !== owner.catalogRequest) return
+    owner.catalog = commandCatalog(data)
+    if (c && !valid(c)) return
+    const el = $("#draft")
+    if (el && (!s.menu || s.menu === "slash") && !composing) {
+      fit()
+      if (s.menu === "slash" || (el === document.activeElement && el.value)) pickCommand(el)
+    }
+    if (c?.messages.length) render()
+  } catch {
+    // An older gateway can still run the built-in OMH workflows.
+  } finally {
+    if (owner.catalogRequest === request) owner.catalogRequest = null
+  }
+}
+
 function filter() {
   const input = $("#query") || $("#modelQuery")
   if (!input) return
@@ -280,7 +357,7 @@ function syncSessions(list) {
   const listed = new Set(s.sessions.map((row) => row.id))
   const additions = []
   for (const c of s.open) {
-    if (c.readOnly || listed.has(c.stored) || listed.has(c.id)) continue
+    if (c.readOnly || c.gap || listed.has(c.stored) || listed.has(c.id)) continue
     additions.push({
       id: c.stored,
       title: title(c),
@@ -338,8 +415,10 @@ async function discover() {
   }
   render()
 }
+let launchTimer, launchAttempt = 0
 async function connect(offline = false) {
   if (loading) return
+  clearTimeout(launchTimer)
   loading = true
   try {
     s.error = ""
@@ -347,6 +426,8 @@ async function connect(offline = false) {
     render()
     const current = await rpc(offline ? "offline" : "connect", { profile: s.profile })
     s.epoch++
+    launchAttempt = 0
+    modelCache.clear()
     s.connection = current
     s.offline = !!current.offline
     s.defaults = { model: current.model, provider: current.provider }
@@ -365,21 +446,35 @@ async function connect(offline = false) {
     s.routing = null
     s.page = ""
     s.drawer = false
-    s.catalog = workflows
+    s.catalog = builtins
+    s.pick = null
+    if (!s.offline) loadCatalog()
     s.nextPage = null
     s.c = conversation({ info: s.defaults, readOnly: s.offline })
     s.tabs = [s.c]
-    if (!s.offline) {
+    reopenTabs(s, localStorage)
+    if (!s.offline) loadDefaults()
+    if (s.open.length) {
       const epoch = s.epoch
-      rpc("session.defaults").then((defaults) => {
-        if (epoch !== s.epoch || !s.connected) return
-        s.defaults = { ...s.defaults, ...defaults }
-        for (const c of allChats(s))
-          if (c && !c.id) c.info = { ...defaults, ...c.info }
-        render()
-      }).catch(() => {}) // Older gateways may have no config read.
-    }
-    action(refresh)
+      s.restoring = true
+      try {
+        const failed = await restoreSessions(s, rpc, context, () => epoch === s.epoch)
+        if (epoch !== s.epoch) return
+        s.restoring = false
+        syncSessions(s.sessions)
+        if (failed) notify("Some conversations could not reopen. Select Reopen to retry.", 8000)
+      } catch {
+        if (epoch === s.epoch) onDisconnect()
+      }
+    } else action(refresh)
+    if (!s.offline && !s.restoring) prefetchModels(s.c)
+  } catch (error) {
+    if (offline || s.connected || !["starting", "offline", "timeout"].includes(error?.code)) throw error
+    const epoch = s.epoch
+    s.error = "Waiting for the local Hermes gateway. Desktop will retry automatically."
+    launchTimer = setTimeout(() => {
+      if (s.epoch === epoch && !s.connected && !s.modal) action(() => connect())
+    }, retryDelay(++launchAttempt))
   } finally {
     loading = false
     s.busy = ""
@@ -401,6 +496,10 @@ async function resetProfile(profile, keep = []) {
     await leave()
   }
   s.epoch++
+  modelCache.clear()
+  clearTimeout(retryTimer)
+  clearTimeout(launchTimer)
+  s.restoring = false
   s.connected = false
   s.memory = null
   s.routing = null
@@ -507,7 +606,9 @@ function closeTab(index = s.tabs.indexOf(s.c)) {
   if (!s.connected || s.tabs.length <= 1) {
     const quit = () => window.__TAURI__.core.invoke("desktop_close_window")
     if (s.connected && allChats(s).some(c => hasDraft(c) || c.running || c.decisions.length || c.pasting))
-      return confirmAction("Close the window?", "Unsent drafts will be discarded and active work may be interrupted.", "Close window", quit)
+      return confirmAction("Close the window?", s.saveDrafts
+        ? "Keep saved text drafts. File attachments will be discarded and active work may be interrupted."
+        : "Unsent drafts will be discarded and active work may be interrupted.", "Close window", quit)
     return quit()
   }
   if (s.tabs[index] !== s.c) {
@@ -519,17 +620,10 @@ function closeTab(index = s.tabs.indexOf(s.c)) {
 
 function context(c) {
   const epoch = s.epoch
-  call(c, "commands.catalog")
-    .then((data) => {
-      if (epoch !== s.epoch) return
-      const pairs = data.pairs || data.commands?.map((cmd) => [cmd.name, cmd.description]) || []
-      s.catalog = Array.from(
-        new Map([...pairs.map(([key, val]) => ["/" + key.replace(/^\//, ""), val]), ...workflows]),
-      ).sort((a, b) => a[0].localeCompare(b[0]))
-    })
-    .catch(() => {})
+  loadCatalog(c)
   call(c, "approval.pending")
     .then((data) => {
+      if (epoch !== s.epoch) return
       for (const d of data.requests || []) if (d.request_id) observe(c, "decision", d)
       if (c.decisions.length) render()
     })
@@ -560,21 +654,143 @@ async function ensure(c) {
   return c.creating
 }
 
-function onDisconnect() {
+let retryTimer, reconnecting, retries = 0, lastProbe = Date.now(), probing = false
+function suspend() {
   s.epoch++
-  s.connected = false
-  s.env = null
-  s.busy = ""
-  s.modal = null
+  s.restoring = true
   s.menu = ""
-  s.error = "The local adapter disconnected. Reconnect and check history before retrying."
+  s.modal = null
+  s.drawer = false
+  s.busy = ""
+  s.models = null
+  s.pick = null
+  s.listing = null
+  for (const c of s.open) {
+    if (c.decisions.length) c.restoreDecisions = true
+    c.decisions = []
+  }
+  modelCache.clear()
+  clearTimeout(refreshTimer)
+  disconnect()
   render()
+}
+function onDisconnect() {
+  if (!s.connected) return
+  suspend()
+  if (!s.updating && !reconnecting) scheduleRecovery()
+}
+function scheduleRecovery() {
+  clearTimeout(retryTimer)
+  retryTimer = setTimeout(() => recover(), retryDelay(retries++))
+}
+function recover(restart = false) {
+  if (reconnecting || s.updating || !s.connected) return reconnecting
+  clearTimeout(retryTimer)
+  if (!s.restoring) suspend()
+  const epoch = s.epoch
+  const current = () => epoch === s.epoch && s.connected
+  s.restoreError = ""
+  render()
+  reconnecting = (async () => {
+    try {
+      if (restart) await window.__TAURI__.core.invoke("desktop_reconnect")
+      if (!current()) return
+      const env = await rpc("environment")
+      if (!current()) return
+      const profile = env.profiles.find(p => p.name === s.profile)
+      if (!profile || (profile.home || profile.name) !== s.profileKey)
+        throw Error("The selected profile has moved. Reopen the app to choose a profile.")
+      s.env = env
+      const connected = await rpc(s.offline ? "offline" : "connect", { profile: s.profile })
+      if (!current()) return
+      s.connection = connected
+      s.defaults = { model: connected.model, provider: connected.provider }
+      if (s.offline) {
+        // Offline handles belong exclusively to the previous local inventory.
+        s.open = []
+        s.closedTabs = []
+        s.c = conversation({ info: s.defaults, readOnly: true })
+        s.tabs = [s.c]
+      }
+      const failed = await restoreSessions(s, rpc, context, current)
+      if (!current()) return
+      s.restoring = false
+      retries = 0
+      lastProbe = Date.now()
+      syncSessions(s.sessions)
+      if (s.page === "shop") action(() => shopAction("shop", s, render, notify))
+      if (!s.offline) {
+        loadCatalog()
+        loadDefaults()
+        prefetchModels(s.c)
+        if (s.c.id && s.tabs.some(c => !c.id && c.nextModel)) prefetchModels({ id: undefined })
+      }
+      if (failed) notify("Some conversations could not reopen. Select Reopen to retry.", 8000)
+      else if (!restart) notify("Reconnected to Hermes. No messages were resent.")
+    } catch (error) {
+      if (current()) {
+        s.restoreError = String(error?.message || error)
+      }
+    } finally {
+      reconnecting = null
+      // A disconnect can invalidate this attempt during a native restart.
+      // Schedule once after ownership is released, even on stale-epoch exits.
+      if (s.connected && s.restoring && !s.updating) scheduleRecovery()
+      render()
+    }
+  })()
+  return reconnecting
+}
+function loadDefaults() {
+  const epoch = s.epoch
+  rpc("session.defaults").then((defaults) => {
+    if (epoch !== s.epoch || !s.connected) return
+    s.defaults = { ...s.defaults, ...defaults }
+    for (const c of allChats(s))
+      if (c && !c.id) c.info = { ...defaults, ...c.info }
+    render()
+  }).catch(() => {}) // Older gateways may have no config read.
+}
+
+async function probe(force = false) {
+  if (!s.connected || s.updating || s.offline || loading || document.hidden || probing || s.busy) return
+  if (s.restoring) return recover()
+  if (!force && Date.now() - lastProbe < 30000) return
+  probing = true
+  lastProbe = Date.now()
+  const epoch = s.epoch
+  try {
+    const list = await rpc("session.list")
+    if (epoch !== s.epoch) return
+    const rows = list.sessions || []
+    const c = s.open.find(c => c.running && rows.some(row => row.id === c.stored && !row.active && !row.running))
+    if (c) {
+      const info = await call(c, "session.info")
+      if (epoch === s.epoch && info.running === false && c.running) return recover()
+    }
+    if (epoch === s.epoch && !s.listing) {
+      syncSessions([...rows, ...s.sessions.filter(r => !rows.some(t => t.id === r.id))])
+      render()
+    }
+  } catch {
+    if (epoch === s.epoch) onDisconnect()
+  } finally { probing = false }
+}
+function prefetchModels(c) {
+  if (c.readOnly || c.gap || s.offline || s.restoring || !s.connected) return
+  modelCache.load(c, false, () => call(c, "model.options", { refresh: false })).catch(() => {})
 }
 let frame
 function event(name, p) {
   if (name === "disconnected" || name === "gateway.disconnected") return onDisconnect()
+  if (s.restoring && !reconnecting && !loading) return
   if (name === "notification.show" || (name === "error" && !p.session_id))
     return notify(p.message || p.text || "Hermes reported an error.")
+  if (name === "skills.changed") {
+    loadCatalog()
+    for (const chat of s.open) if (chat.id && !chat.readOnly) loadCatalog(chat)
+    return
+  }
   if (name === "sessions.changed") return laterRefresh()
   if (name === "cron.changed" && s.page === "automations") return action(() => integrations("automations"))
   const c = s.open.find((t) => t.id === p.session_id && !t.readOnly)
@@ -585,7 +801,7 @@ function event(name, p) {
     return render()
   }
   if (name === "session.info" && p.stored_session_id) c.stored = p.stored_session_id
-  if (name === "session.replay_gap") notify("Hermes paused delivery. Reopen the session to refresh it.")
+  if (name === "session.replay_gap") return onDisconnect()
   if (name.startsWith("subagent.") || name.startsWith("process.")) {
     if (s.drawer && valid(c) && !c.activityTimer)
       c.activityTimer = setTimeout(() => {
@@ -717,19 +933,25 @@ async function models(refresh = false) {
   s.modelPick = null
   s.modal = null
   s.page = ""
-  s.models = null
+  const handle = c.id
+  const epoch = s.epoch
+  const cached = modelCache.peek(c)
+  s.models = cached?.models || null
   render()
   $("#modelQuery")?.focus()
+  const current = () => valid(c) && epoch === s.epoch && c.id === handle && s.menu === "models"
   try {
-    const data = await call(c, "model.options", { refresh })
-    if (!valid(c)) return
+    const data = await modelCache.load(c, refresh, () => call(c, "model.options", { refresh }))
+    if (!current() || cached === data || modelCache.peek(c) !== data) return
     s.models = data.models || []
+    if (s.modelPick) s.modelPick = s.models.find(row => !row.unavailable &&
+      row.model === s.modelPick.model && row.provider === s.modelPick.provider) || null
     if (!c.info.model && data.model) c.info = { ...c.info, model: data.model, provider: data.provider }
-  } catch (e) {
-    s.models = []
-    throw e
-  } finally {
     render()
+  } catch (error) {
+    if (!current()) return
+    if (!s.models) { s.models = []; render() }
+    throw error
   }
 }
 async function switchModel(choice, confirm = false, thenEffort = "") {
@@ -773,12 +995,22 @@ async function applyRoute(c, choice, confirm = false, thenEffort = "") {
 
 async function submit(override, confirmed = false) {
   const c = s.c
+  const epoch = s.epoch
   const raw = override ?? (c.draft.trim() || (c.files.length ? filePrompt : ""))
-  if (c.pasting || dictating() || !raw || c.pending || loading || c.readOnly || c.gap || s.busy || s.modal || s.page) return
+  if (s.updating || s.restoring || c.pasting || dictating() || !raw || c.pending || loading || c.readOnly || c.gap || s.busy || s.modal || s.page) return
   if (!c.id && !projectArgs(c)) return openProjects()
   if (c.decisions.length && !override) throw Error("Answer the pending request first.")
+  if (raw.includes("$") || raw.startsWith("/")) {
+    const pending = c.catalogRequest || s.catalogRequest
+    if (pending) {
+      c.pending = true
+      try { await pending.catch(() => {}) } finally { c.pending = false }
+      if (!valid(c) || (!override && raw !== c.draft.trim())) return render()
+    }
+  }
   const armed = c.tasks.persistent?.status === "armed"
-  const text = armed && !raw.startsWith("/") ? "/persistent start " + raw : raw
+  const resolved = invocation(raw, catalogFor(s))
+  const text = armed && !resolved.text.startsWith("/") ? "/persistent start " + raw : resolved.text
   const task = /^\/(dag(?:-ulw)?|todos|persistent|agents)(?:\s|$)/i.test(text)
   const slash = text.startsWith("/")
   const btw = /^\/btw(?:\s|$)/i.test(text)
@@ -817,11 +1049,15 @@ async function submit(override, confirmed = false) {
     documents: override ? [] : attachments.filter(path => !imagePath(path)).map(base),
   }
   const visible =
-    !override && !btw && (!slash || /^\/(dag|agents|dag-ulw|persistent start)\s+\S/.test(text))
+    !override && !btw && (!slash || resolved.skill || /^\/(dag|agents|dag-ulw|persistent start)\s+\S/.test(text))
   render()
   try {
+    if (!c.id && c.nextModel && !modelCache.peek(c)) {
+      await modelCache.load(c, false, () => rpc("model.options", { refresh: false }))
+      if (epoch !== s.epoch || !valid(c)) return
+    }
     await ensure(c)
-    if (!valid(c)) throw Error("Return to the original conversation before submitting.")
+    if (epoch !== s.epoch || !valid(c)) throw Error("Return to the original conversation before submitting.")
     for (const route of [c.nextModel, c.nextEffort]) {
       if (route && !(await applyRoute(c, route))) return
     }
@@ -830,9 +1066,11 @@ async function submit(override, confirmed = false) {
       await changeApproval(c, true)
       if (!valid(c) || !autoAccept(c)) throw Error("Check auto-accept before sending.")
     }
+    if (epoch !== s.epoch || !valid(c)) return
     if (visible) c.messages.push(entry)
     render()
     const result = await call(c, method, params)
+    if (epoch !== s.epoch) return
     if (result.error || result.success === false)
       throw Error(result.error?.message || result.error || result.message || "Hermes declined this action.")
     if (result.confirmation) {
@@ -893,7 +1131,7 @@ async function submit(override, confirmed = false) {
 }
 function updateDraft(c) {
   const active = !!(c.draft || c.files.length)
-  if (c.id && c.drafting !== active && c.tasks.persistent) {
+  if (c.id && !s.restoring && c.drafting !== active && c.tasks.persistent) {
     c.drafting = active
     action(() => call(c, "tasks.draft", { active }))
   }
@@ -901,7 +1139,7 @@ function updateDraft(c) {
 function filesAdded(paths) {
   const c = s.c
   if (!paths?.length) return
-  if (!s.connected || s.page || s.modal || viewing() || c.readOnly || c.pending || c.gap || s.busy) {
+  if (!s.connected || s.restoring || s.updating || s.page || s.modal || viewing() || c.readOnly || c.pending || c.gap || s.busy) {
     releaseFiles(s, paths)
     return
   }
@@ -952,7 +1190,7 @@ function palette(onlyCommands = false) {
       item("session:" + i, "chat", title(t), t.project === "none" ? "No project" : t.cwd || t.source),
     )
     .join("")
-  const commandsList = s.catalog.map(([name, desc], i) => item("insert:" + i, "term", name, desc)).join("")
+  const commandsList = catalogFor(s).list.map(({ name, description, skill }) => item("insert:" + name, skill ? "spark" : "term", "/" + name, description)).join("")
   if (s.offline) return finder("Search local history", [["Conversations", sessions]])
   finder(onlyCommands ? "Find a command" : "Search conversations and actions", [
     ["Actions", actions],
@@ -1049,7 +1287,7 @@ async function findFiles(value = "") {
   $("#query").value = value
   $("#query").focus()
 }
-function edit(value) {
+function edit(value, caret = value.length) {
   s.page = ""
   s.modal = null
   s.menu = ""
@@ -1058,7 +1296,7 @@ function edit(value) {
   updateDraft(s.c)
   render()
   $("#draft")?.focus()
-  $("#draft")?.setSelectionRange(value.length, value.length)
+  $("#draft")?.setSelectionRange(caret, caret)
 }
 function threadItems(key, c) {
   return key === "agents" ? c.agents : [...(c.tasks.background || []), ...c.jobs]
@@ -1086,12 +1324,14 @@ async function act(element) {
   const raw = element.dataset.action
   const [key, idx] = raw.split(":")
   const c = s.c
+  if (s.restoring && key === "retryConnection") return recover()
+  if (s.restoring || s.updating) return
   const m = s.modal
   if (
     c.pending &&
     ["session", "sessionTab", "tab", "tabNumber", "newTab", "closeTab", "reopenTab", "nextTab", "previousTab",
       "new", "profile", "project", "models", "plugins", "automations", "fork", "yolo", "openRequest",
-      "settings", "routing", "memory", "general", "mic"].includes(key)
+      "settings", "routing", "memory", "general", "versions", "shop", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
   if (["photo", "photosBack", "photosNext"].includes(key)) return photoAction(s, element, key)
@@ -1105,6 +1345,10 @@ async function act(element) {
     return dagAction(s, key, idx, { call, modal, render, notify })
   if (m && key !== "file") s.modal = null
   if (!["models", "add", "project", "grouping", "model"].includes(key)) s.menu = ""
+  if (key === "shop" || key.startsWith("shop-")) {
+    if (!s.page) await leave()
+    return shopAction(key, s, render, notify)
+  }
   if (key === "routing" || key.startsWith("route")) {
     if (s.offline) return
     if (key === "routing" && !s.page) await leave()
@@ -1176,11 +1420,22 @@ async function act(element) {
       s.snow = !s.snow
       localStorage.setItem("omh.desktop.snow", s.snow ? "on" : "off")
       return render()
+    case "toggleDrafts":
+      toggleDrafts(s, localStorage)
+      return render()
+    case "update": {
+      if (s.page !== "versions") return
+      const epoch = s.epoch
+      if (!s.offline) await refresh()
+      if (s.page !== "versions" || epoch !== s.epoch || s.modal) return
+      return requestUpdate(s, idx, { confirmAction, render, notify, invoke: window.__TAURI__.core.invoke, recover })
+    }
+    case "versions":
     case "settings":
     case "general":
     case "memory":
       if (!s.page) await leave()
-      s.page = key === "general" || s.offline ? "general" : "memory"
+      s.page = key === "versions" ? key : key === "general" || s.offline ? "general" : "memory"
       s.drawer = false
       render()
       if (s.page === "memory") await memoryAction(s, "memoryRefresh", "", { rpc, render, notify })
@@ -1275,23 +1530,8 @@ async function act(element) {
     case "session":
     case "sessionTab":
       return activate(s.sessions[idx], key === "sessionTab")
-    case "reloadSession": {
-      const saved = c.draft,
-        files = c.files
-      if (allChats(s).some((t) => t !== c && hasDraft(t)))
-        throw Error("Save drafts in the other open sessions before reconnecting.")
-      await resetProfile(s.profile, files)
-      if (s.connected) return
-      await connect()
-      if (!s.connected) return
-      await refresh()
-      const row = s.sessions.find((row) => row.id === c.stored)
-      if (!row) throw Error("Check the session list for your most recent conversation.")
-      await activate(row)
-      s.c.draft = saved
-      s.c.files = files
-      break
-    }
+    case "reloadSession":
+      return recover()
     case "refresh":
       await refresh()
       $('[data-action="grouping"]')?.focus({ preventScroll: true })
@@ -1440,7 +1680,9 @@ async function act(element) {
     case "btw":
       return edit("/btw " + c.draft.replace(/^\/btw\s*/, ""))
     case "insert":
-      return edit(s.catalog[idx][0] + " ")
+      return edit("/" + raw.slice(7) + " ")
+    case "complete":
+      return acceptSuggestion(Number(idx))
     case "add":
       s.menu = s.menu === "add" ? "" : "add"
       break
@@ -1468,6 +1710,7 @@ async function act(element) {
       c.collapsed = !c.collapsed
       break
     case "todos":
+    case "layers":
     case "dag":
       c.tab = key
       break
@@ -1517,6 +1760,9 @@ async function act(element) {
   render()
 }
 
+app.addEventListener("pointerover", e => {
+  if (e.target.closest('[data-action="models"]')) prefetchModels(s.c)
+})
 app.addEventListener("click", (e) => {
   const el = e.target.closest("button[data-action]")
   if (el && (e.metaKey || e.ctrlKey) && el.dataset.action.startsWith("session:") && !s.offline) {
@@ -1529,12 +1775,14 @@ app.addEventListener("click", (e) => {
 app.addEventListener("input", (e) => {
   if (e.target.id === "draft") {
     s.c.draft = e.target.value
+    if (s.saveDrafts) rememberTabs(s, localStorage)
     snowSpark(e.target)
     updateDraft(s.c)
     if (s.menu === "projects") { s.menu = ""; return render() }
     fit()
-    s.menu = /^\/[^\s]*$/.test(s.c.draft) ? "slash" : ""
-    $("#popup").innerHTML = menu(s)
+    if (!s.restoring) pickCommand(e.target)
+  } else if (e.target.id === "shopQuery") {
+    filterShop(s)
   } else if (e.target.id === "memoryFind") {
     filterMemory(s, e.target.value, $("#memoryResults"))
   } else if (e.target.id === "answer" && s.c.decisions[0]) {
@@ -1553,7 +1801,7 @@ app.addEventListener("paste", (e) => {
   if (files.some(file => !/^image\/(png|jpeg|gif|webp)$/.test(file.type)))
     return notify("Use + or drag files into the conversation to attach documents.")
   const c = s.c
-  if (c.readOnly || c.pending || c.pasting || s.page || s.modal) return
+  if (s.restoring || s.updating || c.readOnly || c.pending || c.pasting || s.page || s.modal) return
   if (c.files.filter(imagePath).length + files.length > 10) return notify("Attach up to 10 images per message.")
   if (c.files.length + files.length > 12) return notify("Attach up to 12 files per message.")
   c.pasting = true
@@ -1570,10 +1818,12 @@ app.addEventListener("paste", (e) => {
 })
 app.addEventListener("compositionstart", () => {
   composing = true
+  syncDraftHighlight($("#draft"), "")
   if (dictating()) action(() => dictationAction(s, "micCancel", render, notify))
 })
 app.addEventListener("compositionend", () => {
   composing = false
+  fit()
   // A cancellation or a new question can arrive while the IME owns the field.
   if ($(".micLive") || $(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) render()
 })
@@ -1589,7 +1839,7 @@ function dispatchShortcut(name) {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (viewing() || e.isComposing || composing || e.keyCode === 229) return
+  if (s.restoring || s.updating || viewing() || e.isComposing || composing || e.keyCode === 229) return
   const key = e.key.toLowerCase()
   const command = e.metaKey || e.ctrlKey
   if (key === "escape") {
@@ -1659,6 +1909,7 @@ document.addEventListener("keydown", (e) => {
     if (!e.repeat) $('[data-action="routeCreate"]')?.click()
     return
   }
+  if (e.target.id === "draft" && navigateSuggestions(e, key)) return
   if (e.target.id === "draft" && key === "enter" && !e.shiftKey) {
     e.preventDefault()
     if (!e.repeat) action(() => submit())
@@ -1687,20 +1938,38 @@ document.addEventListener("keydown", (e) => {
   }
 })
 function focusChanged() {
+  probe()
   if (!visibleChat()) return
   markRead()
   render()
 }
 window.addEventListener("focus", focusChanged)
+window.addEventListener("online", () => probe(true))
+window.addEventListener("pageshow", () => probe())
+// A lid wake may deliver no focus or online event. Detect timer drift without
+// polling the gateway during normal use or when the window is hidden.
+let lastTick = Date.now()
+window.setInterval?.(() => {
+  const now = Date.now()
+  if (now - lastTick > 45000) probe(true)
+  lastTick = now
+}, 15000)
 document.addEventListener("visibilitychange", focusChanged)
 followPointer()
 render()
 action(async () => {
   await listen(event, onDisconnect, filesAdded, active => {
-    const ready = active && s.connected && !s.busy && !s.page && !s.modal && !viewing() &&
+    const ready = active && s.connected && !s.restoring && !s.updating && !s.busy && !s.page && !s.modal && !viewing() &&
       !s.c.readOnly && !s.c.pending && !s.c.gap
     document.documentElement.classList?.toggle("droppingFiles", ready)
   })
   await window.__TAURI__.event.listen("desktop-shortcut", ({ payload }) => dispatchShortcut(payload))
+  await window.__TAURI__.event.listen("desktop-update", ({ payload }) => {
+    if (!s.updating || !["hermes", "omh"].includes(String(payload.target))) return
+    if (payload.state === "running") s.updating = String(payload.target)
+    if (payload.state === "done" || payload.state === "failed")
+      s.updateSteps.push({ target: payload.target, ok: payload.state === "done" })
+    render()
+  })
   await discover()
 })

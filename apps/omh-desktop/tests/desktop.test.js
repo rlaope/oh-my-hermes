@@ -208,9 +208,9 @@ test("resumed workflow instructions stay available without obscuring the origina
   ]
   const c = conversation({ history: data.map(content => ({ role: "user", content })) })
   const html = transcript(c)
-  assert.match(html, /class="user">\/persistent start Compare both guides<\/div>/)
+  assert.match(html, /class="user"><span class="commandToken">\/persistent<\/span> start Compare both guides<\/div>/)
   assert.match(html, /Persistent follow-up/)
-  assert.match(html, /class="user">\/dag-ulw Check &lt;code&gt;<\/div>/)
+  assert.match(html, /class="user"><span class="commandToken">\/dag-ulw<\/span> Check &lt;code&gt;<\/div>/)
   assert.match(html, /class="user">User objective:\nA plain user note/)
   assert.match(html, /&lt;raw&gt;/)
   assert.doesNotMatch(html, /<raw>/)

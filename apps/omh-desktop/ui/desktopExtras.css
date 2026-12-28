@@ -1,0 +1,23 @@
+.pop.invocationMenu {
+  left: 8px;
+  bottom: calc(100% + 8px);
+  width: min(490px, calc(100% - 16px));
+  max-height: min(300px, 39vh);
+  border-radius: 12px;
+  padding: 5px;
+  overscroll-behavior: contain;
+}
+.pop.invocationMenu .wide { gap: 9px; border-radius: 7px; }
+.invocationMenu [aria-selected="true"] { background: var(--raise); }
+.invocationMenu .wide > span { flex: none; max-width: 65%; }
+.invocationMenu .wide > small { color: var(--dim); font-weight: 400; }
+.invocationMenu .wide .i { flex: none; color: var(--dim); }
+
+.busy.recovery {
+  max-width: min(580px, calc(100vw - 32px));
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.busy.recovery button { flex: none; }
