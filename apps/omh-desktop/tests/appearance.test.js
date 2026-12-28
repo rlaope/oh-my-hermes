@@ -1,0 +1,222 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import test from "node:test"
+import { setImmediate as settle, setTimeout as delay } from "node:timers/promises"
+import { runInNewContext } from "node:vm"
+import { appearanceValues, createAppearance, icons, themes } from "../ui/appearance.js"
+import { settingsPage } from "../ui/controls.js"
+
+const source = name => readFileSync(new URL("../ui/" + name, import.meta.url), "utf8")
+const key = "omh.desktop.appearance.v1"
+const photo = "data:image/jpeg;base64,/9j/2Q=="
+
+function setup({ initial, mac = true, respond, storage } = {}) {
+  const saved = new Map([[key, JSON.stringify(initial)]])
+  const css = new Map(), calls = [], warnings = []
+  const root = { dataset: {}, style: {
+    setProperty: (k,v) => css.set(k,v), removeProperty: k => css.delete(k),
+  } }
+  const system = { matches: false, addEventListener(name, cb) { this[name] = cb } }
+  let redraws = 0
+  const controller = createAppearance({
+    storage: storage ?? {getItem: k => saved.get(k), setItem: (k,v) => saved.set(k,v)},
+    root, mac, system, notify: message => warnings.push(message), redraw: () => redraws++,
+    invoke(name, params) {
+      calls.push([name, params])
+      return respond ? respond(name, params) : {ok: true}
+    },
+  })
+  return { ...controller, calls, css, warnings, root, system, redraws: () => redraws,
+    stored: () => JSON.parse(saved.get(key)),
+    page: () => settingsPage({appearance:controller.state, setupAvailable:mac, page:"appearance", offline:true}),
+  }
+}
+
+test("invalid device settings fall back safely without accepting paths, CSS or unsupported choices", () => {
+  const defaults = appearanceValues(null)
+  assert.deepEqual(appearanceValues({theme:"__proto__", icon:"/tmp/image", tint:"url(https://invalid)",
+    fit:"tile", position:"0% 0%", savedPhoto:"true", homeOnly:1, background:"url", blur:Infinity}), defaults)
+  assert.equal(appearanceValues({strength:130}).strength, 100)
+  assert.equal(appearanceValues({blur:-2}).blur, 0)
+  const app = setup({ storage: { getItem: () => "{", setItem: () => { throw Error() } } })
+  app.change("theme", "rose")
+  app.change("theme", "graphite")
+  assert.equal(app.root.dataset.palette, "graphite")
+  assert.equal(app.warnings.length, 1)
+  assert.deepEqual(app.calls, [])
+})
+
+test("prepaint and the live app agree on each saved palette and the system preference", () => {
+  const boot = source("theme-boot.js")
+  for (const theme of [...Object.keys(themes), "system"]) {
+    for (const matches of [true,false]) {
+      const root = {dataset:{}}
+      runInNewContext(boot, { document:{documentElement:root}, matchMedia:() => ({matches}),
+        localStorage:{getItem: k => k === key ? JSON.stringify({theme}) : null} })
+      const app = setup({ initial:{theme} })
+      app.system.matches = matches
+      app.system.change()
+      assert.equal(root.dataset.palette, app.state.resolved)
+    }
+  }
+})
+
+test("follow system and match theme are independent and a manual choice stops following", async () => {
+  const app = setup()
+  await app.change("system")
+  await app.change("match")
+  app.system.matches = true
+  app.system.change()
+  await settle()
+  assert.equal(app.root.dataset.palette, "light")
+  assert.equal(app.state.resolvedIcon, "pearl")
+  await app.change("theme", "hermes")
+  await app.change("icon", "glass")
+  app.system.matches = false
+  app.system.change()
+  assert.equal(app.state.resolved, "hermes")
+  await app.change("theme", "rose")
+  assert.equal(app.state.resolvedIcon, "glass")
+  assert.deepEqual(app.calls, ["pearl","amber","glass"].map(variant => ["desktop_icon",{variant}]))
+  const restored = setup({ initial:app.stored() })
+  assert.equal(restored.state.resolved, "rose")
+  assert.equal(restored.calls[0][1].variant, "glass")
+  await app.change("reset")
+  assert.deepEqual(app.stored(), appearanceValues({}))
+  assert.equal(app.calls.at(-1)[1].variant, "classic")
+})
+
+test("fast Dock selections coalesce and a native failure restores the last working icon", async () => {
+  let finish
+  const app = setup({ respond: () => new Promise(resolve => { finish = resolve }) })
+  const first = app.change("icon", "tide")
+  app.change("icon", "wine")
+  app.change("icon", "amber")
+  finish({ok:true})
+  await settle()
+  assert.deepEqual(app.calls.map(([,p]) => p.variant), ["tide", "amber"])
+  finish({ok:false})
+  await first
+  assert.equal(app.stored().icon, "tide")
+  assert.equal(app.state.resolvedIcon, "tide")
+  assert.equal(app.warnings.length, 1)
+})
+
+test("the offline settings tab offers complete palettes and native choices only on Mac", () => {
+  const page = setup().page()
+  assert.equal((page.match(/data-action="look-theme:/g) || []).length, 8)
+  assert.equal((page.match(/data-action="look-icon:/g) || []).length, 8)
+  assert.equal((page.match(/data-action="look-background:/g) || []).length, 6)
+  for (const name of Object.keys(icons)) assert.match(source("assets/appearance/"+name+".svg"), /^<svg /)
+  for (const [,icon] of Object.values(themes)) assert.ok(Object.hasOwn(icons, icon))
+  const other = setup({mac:false,initial:{background:"photo", icon:"glass"}})
+  assert.doesNotMatch(other.page(), /look-icon:|look-photo:|look-background:photo/)
+  assert.equal(other.root.dataset.wall, "plain")
+  assert.deepEqual(other.calls, [])
+})
+
+test("dragging updates the preview without rendering, native calls or a write per input", async () => {
+  const app = setup()
+  await app.change("background", "solid")
+  for (let i = 1; i <= 100; ++i) app.adjust("strength", i)
+  app.adjust("tint", "#aa0115")
+  app.adjust("blur", 100)
+  assert.equal(app.css.get("--wall-strength"), "1")
+  assert.equal(app.css.get("--wall-blur"), "32px")
+  assert.equal(app.css.get("--wall-tint"), "#aa0115")
+  assert.equal(app.redraws(), 1)
+  assert.equal(app.stored().strength, 40)
+  await delay(200)
+  assert.equal(app.stored().strength, 100)
+  assert.equal(app.stored().blur, 32)
+  assert.deepEqual(app.calls, [])
+})
+
+test("a normalized photo is held outside markup and preferences until its saved copy is removed", async () => {
+  const respond = (_,p) => ({ok:true, image:p.action === "clear" ? "" : photo})
+  const app = setup({ respond })
+  await app.change("background", "photo")
+  await app.change("position","left")
+  await app.change("fit","contain")
+  await app.change("homeOnly")
+  assert.equal(app.root.dataset.wallScope, "new")
+  assert.equal(app.css.get("--wall-fit"), "contain")
+  assert.equal(app.css.get("--wall-position"), "left")
+  assert.match(app.css.get("--wall-photo"), /^url\("data:image\/jpeg/)
+  assert.doesNotMatch(app.page() + JSON.stringify(app.stored()), /base64/)
+  const restored = setup({ initial:app.stored(), respond })
+  await settle()
+  assert.deepEqual(restored.calls, [["desktop_wallpaper",{action:"load"}]])
+  assert.equal(restored.root.dataset.wall, "photo")
+  await restored.change("reset")
+  assert.equal(restored.root.dataset.wall, "plain")
+  assert.ok(restored.stored().savedPhoto)
+  await restored.change("background", "photo")
+  assert.equal(restored.calls.length, 1)
+  await restored.change("photo", "clear")
+  assert.equal(restored.css.has("--wall-photo"), false)
+  assert.deepEqual(restored.stored(), appearanceValues({}))
+})
+
+test("cancellation, invalid image and a late reply preserve the selected style", async () => {
+  let response = {cancelled:true}
+  const app = setup({ initial:{background:"dots"}, respond: () => response })
+  await app.change("photo", "pick")
+  assert.deepEqual(app.warnings, [])
+  response = {ok:true, image:"https://invalid.test/photo"}
+  await app.change("photo","pick")
+  assert.equal(app.warnings.length, 1)
+  assert.equal(app.root.dataset.wall, "dots")
+  let complete
+  response = new Promise(resolve => {complete = resolve})
+  const pending = app.change("photo","pick")
+  await app.change("background", "glow")
+  complete({ok:true,image:photo})
+  await pending
+  assert.equal(app.stored().background, "glow")
+  assert.equal(app.css.has("--wall-photo"), false)
+})
+
+test("missing and damaged photos recover once, leaving a damaged copy removable", async () => {
+  for (const missing of [false,true]) {
+    const app = setup({ initial:{background:"photo",savedPhoto:true}, respond: () => {
+      if (missing) return {ok:true,image:""}
+      throw Error("Damaged image")
+    } })
+    await settle()
+    assert.equal(app.stored().background, "plain")
+    assert.equal(app.stored().savedPhoto, !missing)
+    assert.equal(app.warnings.length, 1)
+    const next = setup({initial:app.stored()})
+    assert.deepEqual(next.calls, [])
+    assert.equal(next.root.dataset.wall, "plain")
+  }
+})
+
+function luminance(hex, opacity = 0, extreme = 0) {
+  const linear = hex.slice(1).match(/../g).map(channel => {
+    const c = ((1-opacity) * parseInt(channel,16) + opacity * extreme) / 255
+    return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4
+  })
+  return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2]
+}
+
+test("all palettes keep readable text and controls on the main and secondary surfaces", () => {
+  const css = source("themes.css")
+  for (const theme of Object.keys(themes)) {
+    const block = css.split(`[data-palette="${theme}"] {`)[1].split("}")[0]
+    const colors = Object.fromEntries([...block.matchAll(/--(\w+): (#[\da-f]{6});/g)].map(([,k,v]) => [k,v]))
+    const cap = Number((block.match(/--thread-cap: ([.\d]+);/) || css.match(/--thread-cap: ([.\d]+);/))[1])
+    assert.ok(cap > 0 && cap < 1)
+    function check(text, bg, opacity = 0) {
+      const [a,b] = [luminance(text), luminance(bg, opacity, theme === "light" ? 0 : 255)].sort((x,y) => x-y)
+      assert.ok((b+.05)/(a+.05) >= 4.5, `${theme} ${text} on ${bg}`)
+    }
+    for (const fg of ["ink","body","dim","faint","pink","cyan","violet","green","amber","red"]) {
+      for (const surface of ["bg","tile","side","pop"]) check(colors[fg], colors[surface])
+      // White in dark mode or black in light mode at maximum photo intensity.
+      check(colors[fg], colors.bg, cap)
+    }
+    for (const stop of block.match(/--brand: ([^;]+)/)[1].match(/#[\da-f]{6}/g)) check("#ffffff",stop)
+  }
+})

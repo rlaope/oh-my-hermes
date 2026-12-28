@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Oh-My-Hermes · Amethyst</title>
+  <defs>
+    <linearGradient id="gem" x2=".74" y2="1">
+      <stop stop-color="#764bda"/>
+      <stop offset=".56" stop-color="#472295"/>
+      <stop offset="1" stop-color="#200d50"/>
+    </linearGradient>
+    <linearGradient id="ink" x1=".2" y1="0" x2=".76" y2="1">
+      <stop stop-color="#fff6ff"/>
+      <stop offset=".44" stop-color="#e2c8ff"/>
+      <stop offset="1" stop-color="#d593ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="192" fill="url(#gem)"/>
+  <path d="M7 556L615 6H822Q957 6 1002 127L141 1009Q7 960 7 825Z" fill="#a89fff" fill-opacity=".10"/>
+  <path d="M1017 288L344 1018H658L1017 587Z" fill="#bb78ff" fill-opacity=".085"/>
+  <rect x="6" y="6" width="1012" height="1012" rx="186" fill="none" stroke="#dbcaff" stroke-opacity=".25" stroke-width="12"/>
+  <path fill="url(#ink)" d="M96 192C188 238 339 194 416 264
+    V440H608V264
+    C685 194 836 238 928 192Q905 291 736 308V340Q818 328 873 305Q850 393 736 410V442Q786 434 816 418Q796 488 736 505
+    V816H608V560H416V752H288V505
+    Q228 488 208 418Q238 434 288 442V410Q174 393 151 305Q206 328 288 340V308Q119 291 96 192Z"/>
+</svg>

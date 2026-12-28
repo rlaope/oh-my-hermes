@@ -227,7 +227,11 @@ OMH_DAG_SCHEMA = {
             "name": {"type": "string"},
             "goal": {"type": "string", "description": "define: the run's goal, one line."},
             "criteria": {"type": "array", "items": {"type": "object", "properties": {
-                "id": {"type": "string"}, "text": {"type": "string"}}},
+                "id": {"type": "string"}, "text": {"type": "string"},
+                "check": {"type": "string", "description": (
+                    "One allowlisted command. During verify, run omh_gather_evidence(commands=[check]) "
+                    "at workspace root and require a pass before settle.")},
+                "waived": {"type": "string", "description": "Instead of check, explain why no command can prove it."}}},
                 "description": "define/extend: the state the person asked for, not that a check ran or was reported."},
             "nodes": {
                 "type": "array",
@@ -271,7 +275,7 @@ OMH_DAG_SCHEMA = {
             "fast": {"type": "boolean",
                      "description": "define, opt-in: a small graph whose verify node you run yourself."},
             "strict_checks": {"type": "boolean",
-                              "description": "define, opt-in: refuse a criterion with no check or waived."},
+                              "description": "Each criterion needs an allowlisted check or waived reason."},
             "max_repair_cycles": {
                 "type": "integer",
                 "minimum": dag_run.MAX_REPAIR_CYCLES,
@@ -583,6 +587,7 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                               settled={"node": node, "repair_nodes": added}, budget=budget, limits=limits,
                               ignored=ignored, note=replan)
             if action == "extend":
+                existing_count = len(dag_run.run_criteria(record))
                 was_stopped = dag_run.run_state(record, derived) == "stopped"
                 spend_block = _spend_blocked_reason(hermes_home, record, children) if was_stopped else ""
                 added = dag_run.extend(record, derived, args.get("nodes"), args.get("node"), now,
@@ -593,6 +598,7 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
                 if (not record.get("workspace_root") and not record.get("backend")
                         and any(item.get("check") for item in dag_run.run_criteria(record))):
                     record["workspace_root"] = os.path.realpath(_workspace_root(task) or os.getcwd())
+                _require_local_checks(record, existing_count)
                 dag_run.write_run(path, record)
                 derived = derive_for_dispatch(record, children, now, omh_home)
                 settled_info = (
@@ -752,6 +758,31 @@ def _definition_record(path: Path, session_id: str) -> dict[str, Any] | None:
         "or check prior work before deliberately choosing a fresh run id.")
 
 
+def _require_local_checks(record: Mapping[str, Any], start: int = 0) -> None:
+    """Refuse impossible runner declarations before publishing immutable local criteria.
+
+    Kanban can instead use a matching lifecycle receipt. Remote terminals have
+    their own unobserved verdict. Reuse never renegotiates a recorded check.
+    """
+    if record.get("kanban_dispatch") or record.get("backend"):
+        return
+    checks = [item for item in dag_run.run_criteria(record)[start:] if item.get("check")]
+    if not checks:
+        return
+    allowlist = evidence_tool._allowlist()
+    root = Path(record["workspace_root"])
+    rejected = [item["id"] for item in checks
+                if evidence_tool.declaration_rejection(item["check"], allowlist, root)]
+    if rejected:
+        raise dag_run.DagRefusal(
+            "unsupported_criterion_check",
+            f"omh_gather_evidence cannot observe these local checks: {', '.join(rejected)}. "
+            "No changes saved. Retry the same action and run id with all original outcomes. "
+            "Use an allowlisted command that proves the outcome. For a document lookup, put the search "
+            "in VERIFY and use waived with a reason only when direct inspection is sufficient. "
+            "Cite the exact lines in the handoff. If automated proof is required, keep that requirement.")
+
+
 def _require_unused_destination(path: Path, session_id: str) -> None:
     if _definition_record(path, session_id) is not None:
         raise dag_run.DagRefusal("run_exists", f"Run {path.stem} was just defined by another call.")
@@ -856,6 +887,7 @@ def _define(args: Mapping[str, object], omh_home: Path, hermes_home: Path, durab
             # move it.
             record["workspace_root"] = os.path.realpath(workspace)
         dag_run.require_workspace_scopes(record)
+        _require_local_checks(record)
         carry = None
         if base is not None:
             if history is None:
@@ -1959,7 +1991,7 @@ def delegation_backend(omh_home: Path, hermes_home: Path) -> dict[str, Any] | No
     if mode["backend"] == DEFAULT_BACKEND:
         return None
     routes, _status = load_model_provider_routes(omh_home)
-    chains = effective_mixture_category_chains(omh_home, hermes_home)
+    chains = effective_mixture_category_chains(omh_home, hermes_home, active_project=True)
     definitions = _omh_identities.identity_definitions(omh_home)
     identity_chains = {name: definition["model_chain"]
                        for name, definition in definitions.items()

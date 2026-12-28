@@ -2,13 +2,13 @@
 const pending = new Map()
 let nextId = 0
 
-function disconnect() {
+export function disconnect() {
   for (const { reject } of pending.values())
     reject(new Error("Hermes disconnected. Check the session before resending."))
   pending.clear()
 }
 
-export async function listen(onEvent, onDisconnect, onFiles) {
+export async function listen(onEvent, onDisconnect, onFiles, onDrag) {
   const tauri = window.__TAURI__
   if (!tauri) throw new Error("Open Oh-My-Hermes in the desktop app to connect to your local profile.")
   await tauri.event.listen("omh-message", ({ payload }) => {
@@ -19,14 +19,21 @@ export async function listen(onEvent, onDisconnect, onFiles) {
     if (payload.error) {
       const info = payload.error
       const message = typeof info === "object" && "message" in info ? info.message : info
-      entry.reject(new Error(String(message)))
+      entry.reject(Object.assign(new Error(String(message)), {
+        code: typeof info === "object" && "code" in info ? info.code : undefined,
+      }))
     } else entry.resolve(payload.result ?? {})
   })
   await tauri.event.listen("omh-disconnected", () => {
     disconnect()
     onDisconnect()
   })
-  await tauri.event.listen("tauri://drag-drop", ({ payload }) => onFiles(payload.paths))
+  await tauri.event.listen("tauri://drag-enter", () => onDrag(true))
+  await tauri.event.listen("tauri://drag-leave", () => onDrag(false))
+  await tauri.event.listen("tauri://drag-drop", ({ payload }) => {
+    onDrag(false)
+    onFiles(payload.paths)
+  })
 }
 
 export function rpc(method, params = {}) {
@@ -49,7 +56,7 @@ export function rpc(method, params = {}) {
     window.__TAURI__.core.invoke("send", { request: { id, method, params } }).catch((error) => {
       pending.delete(id)
       clearTimeout(timer)
-      reject(new Error(String(error)))
+      reject(error instanceof Error ? error : new Error(String(error)))
     })
   })
 }

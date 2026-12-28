@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Oh-My-Hermes · Glass</title>
+  <defs>
+    <linearGradient id="pane" x2=".54" y2="1">
+      <stop stop-color="#f5fcff" stop-opacity=".75"/>
+      <stop offset=".35" stop-color="#6083b8" stop-opacity=".68"/>
+      <stop offset=".7" stop-color="#7578bf" stop-opacity=".57"/>
+      <stop offset="1" stop-color="#ffccf1" stop-opacity=".8"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".86" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".37" stop-color="#d8e9ff" stop-opacity=".32"/>
+      <stop offset=".61" stop-color="#ffffff" stop-opacity=".77"/>
+      <stop offset=".86" stop-color="#9b8dbb" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#fbe9ff"/>
+    </linearGradient>
+    <linearGradient id="glint" x2=".4" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".54"/>
+      <stop offset="1" stop-color="#edfaff" stop-opacity=".05"/>
+    </linearGradient>
+    <linearGradient id="ink" x2=".38" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".55" stop-color="#ecfaff"/>
+      <stop offset="1" stop-color="#fae8ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="1008" height="1008" rx="184" fill="url(#pane)" stroke="url(#rim)" stroke-width="16"/>
+  <rect x="31" y="31" width="962" height="962" rx="163" fill="none" stroke="#e1f0ff" stroke-width="6" stroke-opacity=".51"/>
+  <path d="M32 191Q40 38 192 32H830Q926 32 967 116Q606 487 32 600Z" fill="url(#glint)"/>
+  <path d="M57 855Q74 968 203 973H819Q960 966 968 804" fill="none" stroke="#fff" stroke-opacity=".49" stroke-width="9" stroke-linecap="round"/>
+  <path fill="url(#ink)" stroke="#4f548d" stroke-opacity=".55" stroke-width="10" stroke-linejoin="round" d="M96 192C188 238 339 194 416 264
+    V440H608V264
+    C685 194 836 238 928 192Q905 291 736 308V340Q818 328 873 305Q850 393 736 410V442Q786 434 816 418Q796 488 736 505
+    V816H608V560H416V752H288V505
+    Q228 488 208 418Q238 434 288 442V410Q174 393 151 305Q206 328 288 340V308Q119 291 96 192Z"/>
+</svg>

@@ -1,8 +1,15 @@
 const $ = (x) => document.querySelector(x)
 const paths = {
+  pencil: "M4 15 16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1zM14 5l5 5M4 15l5 5",
+  bolt: "M14 2 4 14h7l-1 8 10-12h-7z",
+  verified: "M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6zM8 12l3 3 5-6",
+  gateway: "M9 6a3 3 0 1 1 6 0 3 3 0 1 1-6 0ZM2 18a3 3 0 1 1 6 0 3 3 0 1 1-6 0Zm14 0a3 3 0 1 1 6 0 3 3 0 1 1-6 0ZM10.5 9l-4 6m7-6 4 6M8 18h8",
+  inbox: "M3 13l3-9h12l3 9v7H3zM3 13h5l2 3h4l2-3h5",
+  keyboard: "M3 5h18v14H3zM6 9h.5M10 9h.5M14 9h.5M18 9h.5M6 12h.5M10 12h.5M14 12h.5M18 12h.5M9 15h6",
   todo: "M3 6l1.7 1.7L8 4.4M3 13l1.7 1.7L8 11.4M4 20h1M11 6h10M11 13h10M11 20h10",
   plus: "M12 5v14M5 12h14",
   clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2",
+  palette: "M12 2a10 10 0 1 0 0 20c2.7 0 3.2-2.3 2-4-1.3-1.9.3-4 2.5-4H19c2 0 3-1 3-3 0-4.8-4.5-9-10-9ZM7 10h.2m2.8-4h.2m5 0h.2m2.7 4h.2",
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 17.5h7M17.5 14v7",
   search: "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM16 16l5 5",
   left: "M15 6l-6 6 6 6",
@@ -14,8 +21,11 @@ const paths = {
   folder: "M2 18V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z",
   branch: "M6 3v12m1-1c7 0 11-2 11-6M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM21 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
   arrow: "M12 20V4m-7 7 7-7 7 7",
+  paperclip: "M20 11 11 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-8.8 8.7a2 2 0 0 1-2.8-2.8L14 5.7",
+  photo: "M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 8a1 1 0 1 0 2 0 1 1 0 1 0-2 0",
   mic: "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v4",
   shield: "M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5zM12 7v5m0 3v.2",
+  expand: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
   dag: "M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4m-7 4v-4h14v4",
   agents:
     "M14 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0ZM3 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M17 5q5 3 0 6m1 3q4 1 4 6",
@@ -31,6 +41,8 @@ const paths = {
   x: "M6 6l12 12M6 18 18 6",
   refresh: "M20 9a8 8 0 1 0-1 8M20 4v6h-6",
   usage: "M4 19a10 10 0 1 1 16 0zM12 15l4-6",
+  route: "M3 5h4a5 5 0 0 1 5 5v4a5 5 0 0 0 5 5h4m-3-3 3 3-3 3M3 19h4a5 5 0 0 0 5-5v-4a5 5 0 0 1 5-5h4m-3-3 3 3-3 3",
+  memory: "M4 3h16v18H4zM8 3v18M12 8h5M12 12h3",
   gear: "M10 3h4l1 2 2 1 2-1 2 4-2 2v2l2 2-2 4-2-1-2 1-1 2h-4l-1-2-2-1-2 1-2-4 2-2v-2L3 9l2-4 2 1 2-1zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
   spark: "M12 2c1 6 4 9 10 10-6 1-9 4-10 10-1-6-4-9-10-10 6-1 9-4 10-10Z",
   stack: "M12 3l10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5",
@@ -48,13 +60,14 @@ const icon = (n, c = "") =>
   '" stroke-linejoin="round" stroke-linecap="round"><path d="' +
   paths[n] +
   '"/></svg>'
-const btn = (a, t, c = "", label = "", disabled = false) =>
+const btn = (a, t, c = "", label = "", disabled = false, pressed = null) =>
     '<button type="button" data-action="' +
     a +
     '" class="' +
     c +
     '" ' +
     (disabled ? "disabled " : "") +
+    (pressed == null ? "" : 'aria-pressed="' + !!pressed + '" ') +
     (label ? 'aria-label="' + esc(label) + '" title="' + esc(label) + '"' : "") +
     ">" +
     t +
@@ -83,60 +96,5 @@ function brand() {
     "</div>"
   )
 }
-let raf
-function aura() {
-  cancelAnimationFrame(raf)
-  let cv = $(".art canvas")
-  if (!cv) return
-  let g = cv.getContext("2d"),
-    seed = 62
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  let pts = Array.from({ length: 1040 }, (_, j) => [
-    rnd() * 2 - 1,
-    rnd(),
-    rnd() * Math.PI * 2,
-    rnd(),
-    rnd(),
-    j % 4,
-  ])
-  let last = -100,
-    reduce = matchMedia("(prefers-reduced-motion:reduce)").matches
-  function animate(t) {
-    if (!reduce) raf = requestAnimationFrame(animate)
-    if (t - last < 48 || document.hidden) return
-    last = t
-    t /= 1350
-    g.setTransform(2, 0, 0, 2, 820, 210)
-    g.clearRect(-410, -105, 820, 210)
-    for (const [u, v, p, a, b, k] of pts) {
-      let x, y, o, size
-      if (k < 3) {
-        x = u * 394
-        let z = Math.abs(u)
-        y =
-          (Math.sin(z * 8 + t * 0.38 + v * 1.5) * 19 + Math.sin(z * 12 - t * 0.5) * 15 - 9) * (0.35 + z) +
-          (a - 0.5) * (18 + z * 64) +
-          Math.sin(p + t) * 4
-        o = (1 - z * z) * Math.min(1, z * 7) * (0.08 + 0.52 * b) * (0.56 + 0.4 * Math.cos(t * 0.9 + p))
-        size = 0.72 + 1.1 * v
-      } else {
-        x = u * 350 + Math.sin(p + t) * 5
-        y = (v - 0.5) * 182 + 5 * Math.sin(p + t * 0.6)
-        o = (1 - u * u) * Math.sin(Math.PI * v) * (0.1 + 0.65 * a) * (0.62 + 0.33 * Math.sin(p + t))
-        size = 0.9 + b * 1.32
-      }
-      g.globalAlpha = o
-      g.fillStyle = b > 0.84 ? "#ffe2f3" : x > 0 ? "#fa86c5" : "#c392ff"
-      if (k === 3 && a > 0.73) {
-        g.font = "10px monospace"
-        g.fillText("·+*:⠄⠂"[Math.floor(6 * b)], x, y)
-      } else {
-        g.fillRect(x, y, size, size)
-      }
-    }
-    g.globalAlpha = 1
-  }
-  animate(0)
-}
 const spin = '<span class="orbit" aria-hidden="true"><i></i><i></i><i></i><i></i></span>'
-export { $, icon, btn, ic, mini, esc, eyes, brand, aura, spin }
+export { $, icon, btn, ic, mini, esc, eyes, wing, brand, spin }

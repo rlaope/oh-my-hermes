@@ -960,11 +960,10 @@ def omh_delegate_route_handler(args: dict[str, Any], **kwargs) -> str:
     # Every chain read below honors the user's routing/model-chains.json
     # overrides and the provider reorder (routing/providers.json plus the
     # providers Hermes is linked to); the category vocabulary itself stays
-    # the shipped closed set. One function owns that composition so
-    # `omh model-chains show`, the HUD label projection, and this dispatch
-    # path never disagree on a head.
+    # the shipped closed set. A profile-owned preset can further refine
+    # this project's chain before provider entitlement shaping.
     _overrides, override_status = load_mixture_chain_overrides(omh_home)
-    chains = effective_mixture_category_chains(omh_home, hermes_home)
+    chains = effective_mixture_category_chains(omh_home, hermes_home, active_project=True)
     # Chains name models the way a person says them. A host that reaches
     # models through a provider needs a provider id and that provider's own
     # (often namespaced) model string; routing/model-providers.json supplies
