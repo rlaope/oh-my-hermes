@@ -17,7 +17,7 @@
 //    and the Hand card closed with Escape, Cancel or Open thread, give the keyboard back to the row's or cell's face;
 //    a press outside the card leaves it where that press put it.
 import { expect, test, type Page } from "@playwright/test";
-import { openKami, chooseSessionFolder } from "./chat-actions";
+import { openKami, newShell } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { dragRowOnto } from "./split-drag-helpers";
@@ -36,14 +36,6 @@ async function open(page: Page, folder: string) {
     w.__omherMockAgents = ["claude", "codex", "omh"];
   }, folder);
   await openKami(page);
-}
-
-async function newShell(page: Page): Promise<string> {
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await chooseSessionFolder(page);
-  await page.getByTestId("session-agent-shell").click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
-  return (await page.getByTestId("terminal").getAttribute("data-session"))!;
 }
 
 /** Everything the page wrote to a terminal's program (typing, a paste). */
@@ -137,8 +129,7 @@ test("a folder outside the picked bot's worktrees goes with no git facts; Cancel
   await expect(page.getByTestId("handover")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("handover")).toHaveCount(0);
-  expect(await calls("thread.create")).toHaveLength(0);
-  expect(await calls("chat.send")).toHaveLength(0);
+  for (const op of ["thread.create", "chat.send"]) expect(await calls(op)).toHaveLength(0);
 });
 
 test("a Worktrees row hands its worktree to the bot picked on the card", async ({ page }) => {
@@ -193,8 +184,7 @@ test("a worktree removed since the list was read: the card says so and Open thre
   await expect(page.getByTestId("handover-send")).toBeDisabled();
   await page.getByTestId("handover-goal").press("Enter");
   await page.waitForTimeout(300);
-  expect(await calls("thread.create")).toHaveLength(0);
-  expect(await calls("chat.send")).toHaveLength(0);
+  for (const op of ["thread.create", "chat.send"]) expect(await calls(op)).toHaveLength(0);
 });
 
 test("a Worktrees row whose diff cannot be read at all (removed inside the bridge's scan) sends nothing", async ({ page }) => {
@@ -209,8 +199,7 @@ test("a Worktrees row whose diff cannot be read at all (removed inside the bridg
   await expect(page.getByTestId("handover-send")).toBeDisabled();
   await page.getByTestId("handover-goal").press("Enter");
   await page.waitForTimeout(300);
-  expect(await calls("thread.create")).toHaveLength(0);
-  expect(await calls("chat.send")).toHaveLength(0);
+  for (const op of ["thread.create", "chat.send"]) expect(await calls(op)).toHaveLength(0);
 });
 
 test("no Hand on a Worktrees row of a bot over SSH", async ({ page }) => {
@@ -442,8 +431,7 @@ test("a cell's Hand item is reached from the keyboard and named for assistive te
   await expect(card.getByTestId("handover-preview")).toContainText("- Folder: `/w/gateway-keepalive`");
   await page.keyboard.press("Escape");
   await expect(card).toHaveCount(0);
-  expect(await calls("thread.create")).toHaveLength(0);
-  expect(await calls("chat.send")).toHaveLength(0);
+  for (const op of ["thread.create", "chat.send"]) expect(await calls(op)).toHaveLength(0);
 });
 
 test("with no bot of this computer online, a cell offers no Hand and nothing is read", async ({ page }) => {
@@ -459,8 +447,7 @@ test("with no bot of this computer online, a cell offers no Hand and nothing is 
   await expect(menu.getByTestId("session-hand")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
-  expect(await calls("panel.diff")).toHaveLength(0);
-  expect(await calls("panel.worktrees")).toHaveLength(0);
+  for (const op of ["panel.diff", "panel.worktrees"]) expect(await calls(op)).toHaveLength(0);
 });
 
 /** Whether `face` holds the keyboard: document.activeElement itself, not a class or an attribute. */
@@ -508,8 +495,7 @@ for (const kind of ["row", "cell"] as const) {
     await face.dispatchEvent("contextmenu", { clientX: 0, clientY: 0, button: 0 });
     const menu = page.getByRole("menu", { name: /actions/i });
     await expect(menu.getByRole("menuitem", { name: "Rename" })).toBeFocused();
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("Escape");
+    for (const key of ["ArrowDown", "Escape"]) await page.keyboard.press(key);
     await expect(menu).toHaveCount(0);
     await expect.poll(() => holds(face)).toBe(true);
   });

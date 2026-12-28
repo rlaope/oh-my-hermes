@@ -45,3 +45,28 @@ export async function openTerminalInFolder(page: Page, agent: string, folder: st
   await page.getByTestId(`session-agent-${agent}`).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
 }
+
+/** Type a line at the shown terminal's prompt. */
+export async function typeLine(page: Page, text: string) {
+  await page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
+  await page.keyboard.type(text);
+  await page.keyboard.press("Enter");
+}
+
+export async function openLinkedTerminal(page: Page, FOLDER: string, theme?: "dark" | "light") {
+  await page.addInitScript(
+    ([folder, th]) => {
+      if (!sessionStorage.getItem("__kept")) {
+        for (const k of ["omher.sessions.recent", "omher.sessions.open", "omher.resume", "__omherMockHistory"]) localStorage.removeItem(k);
+        sessionStorage.setItem("__kept", "1");
+      }
+      if (th) localStorage.setItem("omher.theme", th);
+      const w = window as unknown as Record<string, unknown>;
+      w.__omherPickFolder = folder;
+      w.__omherMockAgents = ["claude", "codex", "grok", "omh", "pi"];
+    },
+    [FOLDER, theme ?? ""] as const,
+  );
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+}

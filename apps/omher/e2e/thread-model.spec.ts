@@ -11,7 +11,7 @@
 // 6. a bare /model typed while the thread's turn runs opens that thread's picker and sends nothing.
 // Shots: OMHER_SHOTS=<dir> -> thread-model-{header,picker,narrow}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply, mockPort, mockResetHook } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook, restoreKamiHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -48,9 +48,7 @@ async function openThread(page: Page, thread: string) {
 }
 
 test.beforeEach(mockResetHook(mock));
-test.afterEach(async () => {
-  await mock("mock.manual", { bot: "kami", on: false });
-});
+test.afterEach(restoreKamiHook(mock));
 
 test("a thread starts on its bot's model; a pick in its composer changes that thread only", async ({ page }) => {
   const { first, second } = await seed(page);
@@ -273,6 +271,5 @@ test("a bare /model typed while the thread's turn runs opens that thread's picke
   // while a turn runs the picker says a pick waits for the next one
   await expect(pop.locator(".mp-f")).toContainText("this thread's next turn");
   await expect(chat.getByTestId("model-pill")).toHaveAttribute("aria-expanded", "true");
-  expect(await calls("chat.send")).toEqual([]);
-  expect(await calls("chat.set_model")).toEqual([]);
+  for (const op of ["chat.send", "chat.set_model"]) expect(await calls(op)).toEqual([]);
 });

@@ -199,8 +199,7 @@ test("Check lists the server's bots before anything is saved; Connect lands in t
   await page.getByTestId("remote-check").click();
   const found = page.getByTestId("remote-found");
   await expect(found).toBeVisible();
-  await expect(page.getByTestId("remote-bots")).toContainText("Kami");
-  await expect(page.getByTestId("remote-bots")).toContainText("Friren");
+  for (const text of ["Kami", "Friren"]) await expect(page.getByTestId("remote-bots")).toContainText(text);
   await expect(page.getByTestId("remote-command")).toContainText("demo@vps");
   await expect(page.getByTestId("remote-hermes")).toContainText("Python 3.12.9");
   expect(await calls(page)).toEqual([["remote_check", "demo@vps", 2222]]);
@@ -379,8 +378,7 @@ test("on a server a chat takes no file from this computer: no +, drop or paste, 
     return d;
   });
   const pane = page.locator(".pane");
-  await pane.dispatchEvent("dragenter", { dataTransfer: dt });
-  await pane.dispatchEvent("dragover", { dataTransfer: dt });
+  for (const event of ["dragenter", "dragover"]) await pane.dispatchEvent(event, { dataTransfer: dt });
   await expect(page.getByTestId("attach-drop")).toHaveCount(0);
   await pane.dispatchEvent("drop", { dataTransfer: dt });
   await page.getByTestId("composer").dispatchEvent("paste", { clipboardData: dt });
@@ -534,8 +532,7 @@ test("on a server provider sign-in is the server's: no Add key or Nous button, t
     const block = page.getByTestId("connect-block");
     await expect(block).toBeVisible();
     await expect(block.getByTestId("connect-on-server")).toContainText("hermes -p friren auth add nous");
-    await expect(block.getByTestId("connect-nous")).toHaveCount(0);
-    await expect(block.getByTestId("connect-openai-codex")).toHaveCount(0);
+    for (const id of ["connect-nous", "connect-openai-codex"]) await expect(block.getByTestId(id)).toHaveCount(0);
     // Settings › Providers: the line says where to sign in; there is no Add key anywhere
     for (const id of ["nav-settings", "settings-nav-providers"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("providers-on-server")).toContainText("hermes auth add <provider>");

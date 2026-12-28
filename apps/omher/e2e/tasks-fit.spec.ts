@@ -55,8 +55,7 @@ async function setup(page: Page, o: { lang?: string; theme?: "dark" | "light"; w
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("tasks-open").click();
-  await expect(page.getByTestId("tasks-page")).toBeVisible();
-  await expect(page.getByTestId("tasks-row-1836")).toBeVisible();
+  for (const id of ["tasks-page", "tasks-row-1836"]) await expect(page.getByTestId(id)).toBeVisible();
 }
 
 /** Rows of the list's toolbar: the controls on each and the gap left at the row's right end (px). */

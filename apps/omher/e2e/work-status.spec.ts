@@ -59,8 +59,7 @@ test("a failed turn reads as a red ! and failed; a quick reply leaves no mark", 
   await emit(ev("friren", "turn.start"));
   await page.clock.fastForward(1_000);
   await emit(ev("friren", "message", { id: "m2", text: "ok" }), ev("friren", "turn.end", { outcome: "done" }));
-  await expect(row.getByTestId("live-ring")).toHaveCount(0);
-  await expect(row.getByTestId("bot-done")).toHaveCount(0);
+  for (const id of ["live-ring", "bot-done"]) await expect(row.getByTestId(id)).toHaveCount(0);
 });
 
 test("no news for 3 minutes: quiet 3m, the ring stands still; a new event makes it busy again", async ({ page }) => {

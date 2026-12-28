@@ -30,8 +30,7 @@ test("commit, push and open a PR, each on its own press, with the result line of
   await expect(page.getByTestId("diff-ship-files")).toHaveText("3 of 3 files");
   // only Commit makes sense before anything is committed; nothing was written by opening the tab
   await expect(page.getByTestId("diff-ship-commit")).toBeEnabled();
-  await expect(page.getByTestId("diff-ship-push")).toBeDisabled();
-  await expect(page.getByTestId("diff-ship-pr")).toBeDisabled();
+  for (const id of ["diff-ship-push", "diff-ship-pr"]) await expect(page.getByTestId(id)).toBeDisabled();
   expect(await writes()).toEqual([]);
 
   const msg = 'Lower idle_timeout to 55 — "재시도" fix\n\nUpstream closes at 60s.';

@@ -436,8 +436,7 @@ test("interview: a digit picks within the focused question only", async ({ page 
   await page.keyboard.press("2");
   await expect(q1.getByRole("radio", { name: "Developers" })).toHaveAttribute("aria-checked", "true");
   await q2.getByRole("checkbox", { name: "Fixes" }).click();
-  await page.keyboard.press("1");
-  await page.keyboard.press("4");
+  for (const key of ["1", "4"]) await page.keyboard.press(key);
   await expect(q2.getByRole("checkbox", { name: "Highlights" })).toHaveAttribute("aria-checked", "true");
   await expect(q2.getByRole("checkbox", { name: "Thanks" })).toHaveAttribute("aria-checked", "true");
   await expect(q2.getByRole("checkbox", { name: "Fixes" })).toHaveAttribute("aria-checked", "true"); // the click

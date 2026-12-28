@@ -49,8 +49,7 @@ test("a bot reply with a draft: chip -> the same card, filled and naming the bot
   await expect(bubble.locator(".b")).not.toContainText("stub-acp");
   const chip = bubble.getByTestId("agent-chip");
   await expect(chip).toHaveCount(1);
-  await expect(chip).toContainText("Add agent");
-  await expect(chip).toContainText("Stub ACP");
+  for (const text of ["Add agent", "Stub ACP"]) await expect(chip).toContainText(text);
   await expect(chip).toBeEnabled();
   expect(await file(page)).toBeNull();
 

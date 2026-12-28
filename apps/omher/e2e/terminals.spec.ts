@@ -150,8 +150,7 @@ test("the + menu: Shell first, then CLIs with official marks; no chat choice; pi
   await expect(page.getByTestId("session-way")).toHaveCount(0);
   // the folder chip: home with no recent folder; Choose folder… picks another
   await expect(menu.getByTestId("session-folder")).toHaveAttribute("title", "/home/you");
-  await menu.getByTestId("session-folder").click();
-  await menu.getByTestId("session-choose").click();
+  for (const id of ["session-folder", "session-choose"]) await menu.getByTestId(id).click();
   await expect(menu.getByTestId("session-folder")).toContainText("web-app");
   await menu.getByTestId("session-agent-claude").click();
   await expect(page.getByTestId("terminal")).toBeVisible();

@@ -272,8 +272,7 @@ test("the bottom panel's terminal, hidden, draws nothing and shows what its shel
   expect((await counts(page)).panel).toEqual({ rows: 0, sel: 0 });
   await page.keyboard.press("Control+Backquote");
   await expect(page.getByTestId("termpanel")).toBeVisible();
-  await expect(shown).toContainText("line 40 of the build");
-  await expect(shown).toContainText("⠋ building");
+  for (const text of ["line 40 of the build", "⠋ building"]) await expect(shown).toContainText(text);
 });
 
 test("GPU renderer on: a hidden terminal draws nothing and takes a live GPU context again when shown", async ({ page }) => {

@@ -461,8 +461,7 @@ test("an answer being written shows a whole line at a time in one bubble, never 
   // whole lines only: the half-typed last line and the commentary before the tool call are not there
   await expect(live).toContainText("expired keep-alive connections.");
   await expect(live).toContainText("Cause: upstream connection reuse");
-  await expect(live).not.toContainText("raised the idle");
-  await expect(live).not.toContainText("check the gateway log");
+  for (const text of ["raised the idle", "check the gateway log"]) await expect(live).not.toContainText(text);
   // and the caret ends its last line, not a line of its own
   const caret = await live.locator(".b").evaluate((el) => {
     const on = (e: Element) => getComputedStyle(e, "::after").content !== "none";

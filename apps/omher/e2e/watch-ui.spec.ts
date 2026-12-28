@@ -93,8 +93,7 @@ test("Pause, Resume and Delete a watch go through the bot's cron.manage only", a
   await page.getByTestId(`auto-row-${UNREAD}`).getByRole("button").first().click();
   await page.getByTestId("auto-pause").click();
   await expect(page.getByTestId(`auto-row-${UNREAD}`)).toHaveAttribute("data-watch", "paused");
-  await page.getByTestId("auto-delete").click();
-  await page.getByTestId("auto-confirm-delete").click();
+  for (const id of ["auto-delete", "auto-confirm-delete"]) await page.getByTestId(id).click();
   await expect(page.getByTestId(`auto-row-${UNREAD}`)).toHaveCount(0);
 
   const ops = (await calls("automations.")).filter((c) => c.op !== "automations.list").map((c) => [c.op, c.params.bot, c.params.job]);

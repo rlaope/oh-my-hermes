@@ -85,9 +85,7 @@ test("Korean: the tooltip and the empty Plans text read without a particle after
   await expect(page.getByTestId("panel-button")).toHaveAttribute("title", /^패널 \((⌘|Ctrl\+)\.\)$/);
   await page.getByTestId("panel-button").click();
   const empty = page.getByTestId("plans-empty");
-  await expect(empty).toContainText("아직 계획이 없어요.");
-  await expect(empty).toContainText("서브에이전트");
-  await expect(empty).toContainText("/dag");
+  for (const text of ["아직 계획이 없어요.", "서브에이전트", "/dag"]) await expect(empty).toContainText(text);
   await expect(empty).not.toContainText("(가)");
 });
 

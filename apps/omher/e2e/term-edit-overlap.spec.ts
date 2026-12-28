@@ -70,8 +70,7 @@ test("two rows that edit one file are marked and listed once; Focus, Dismiss, a 
   await expect(entry).toHaveCount(1);
   await expect(entry.getByTestId("needs-tag")).toHaveText("Same file");
   await expect(entry.getByTestId("needs-overlap-files")).toHaveText(/^Both edited (b\d\.ts|app\.ts), (b\d\.ts|app\.ts), (b\d\.ts|app\.ts) \+2$/);
-  await expect(entry).toContainText("api · Claude Code");
-  await expect(entry).toContainText("api · Codex");
+  for (const text of ["api · Claude Code", "api · Codex"]) await expect(entry).toContainText(text);
   expect(await page.evaluate(() => (window as unknown as W).__omherBadge ?? 0)).toBe(badge);
 
   // Focus opens that row with the keyboard in its terminal, and types nothing

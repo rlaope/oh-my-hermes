@@ -1,6 +1,7 @@
 // A steer buffered after the last tool batch comes back in the CLI receipt, not the transcript.
 // The Python contract is tested in test_steer_queue.py; these are the bridge events it emits to the real UI.
 import { expect, test } from "@playwright/test";
+import { manualKamiHook } from "./bridge-client";
 import { sendComposer as say, openKami } from "./chat-actions";
 
 const port = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -18,10 +19,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
 const calls = async (op: string) => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => c.op === op);
 const incident = "도구가 끝난 뒤에도 이 메시지를 전달해 주세요";
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-  await mock("mock.manual", { bot: "kami" });
-});
+test.beforeEach(manualKamiHook(mock));
 
 for (const thread of [false, true]) {
   test(`${thread ? "thread" : "main"}: an unread steer after a tool batch is sent once, with no waiting controls`, async ({ page }) => {
@@ -73,8 +71,7 @@ for (const thread of [false, true]) {
       { ...target, event: "turn.end", outcome: "done" },
     ] });
     const row = page.getByTestId("bubble-user").filter({ hasText: "keep this message" });
-    await expect(row.getByTestId("bubble-steer-unknown")).toBeVisible();
-    await expect(row.getByTestId("bubble-retry")).toBeVisible();
+    for (const id of ["bubble-steer-unknown", "bubble-retry"]) await expect(row.getByTestId(id)).toBeVisible();
     expect((await calls("chat.send")).map((c) => c.params.text)).toEqual(["first task"]);
     await row.getByTestId("bubble-retry").click();
     await expect.poll(async () => (await calls("chat.send")).filter((c) => c.params.text === "keep this message").map((c) => c.params)).toEqual([{ ...target, text: "keep this message", queued: true }]);

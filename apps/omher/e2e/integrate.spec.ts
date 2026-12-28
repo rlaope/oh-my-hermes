@@ -11,7 +11,7 @@
 // - maximised Plans: the graph starts at the plan title's x
 // Shots (first): OMHER_SHOTS=<dir> -> integrate-{sidebar-dark,sidebar-light,thread-with-harness,terminal}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply, mockPort, mockResetHook } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook, restoreKamiHook } from "./bridge-client";
 import { dockPanel } from "./panel-dock";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
@@ -66,9 +66,7 @@ async function seed(page: Page) {
 }
 
 test.beforeEach(mockResetHook(mock));
-test.afterEach(async () => {
-  await mock("mock.manual", { bot: "kami", on: false });
-});
+test.afterEach(restoreKamiHook(mock));
 
 test.describe("shots", () => {
   test.use({ deviceScaleFactor: 2 });

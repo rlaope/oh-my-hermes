@@ -67,8 +67,7 @@ test("Settings > Terminal: Modern key encoding (Kitty) is on by default, and off
   await openApp(page);
   await newTerminal(page);
   await feed(page, "\x1b[>1u");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   const row = page.getByTestId("term-kitty-row");
   await expect(row).toContainText("Modern key encoding (Kitty)");
   const sw = page.getByTestId("term-kitty");

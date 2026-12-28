@@ -78,8 +78,7 @@ for (const theme of ["dark", "light"] as const) {
     }, theme);
     await open(page);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-general").click();
+    for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
     const slider = page.getByTestId("sounds-volume");
     const play = page.getByTestId("sounds-play");
     const seg = page.getByTestId("sounds-seg");

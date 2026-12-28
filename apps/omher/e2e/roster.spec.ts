@@ -43,8 +43,7 @@ test("fresh start: only the default bot; + lists the others; Add brings Friren i
   // kami and friren; OMH's own runtime profile (omh-tui) is never offered
   await expect(pop.locator(".ab-row")).toHaveCount(2);
   await expect(page.getByTestId("addbot-default")).toHaveCount(0);
-  await expect(page.getByTestId("addbot-friren")).toContainText("Friren");
-  await expect(page.getByTestId("addbot-friren")).toContainText("Sonnet 5.5");
+  for (const text of ["Friren", "Sonnet 5.5"]) await expect(page.getByTestId("addbot-friren")).toContainText(text);
   await expect(page.getByTestId("addbot-create")).toHaveCount(0);
   await expect(pop).not.toContainText("Soon");
 
@@ -136,8 +135,7 @@ test("an ask from a bot outside the list shows in Needs you; opening it adds tha
 test("Settings › All bots lists every profile, each In list or Add to list (same action, stays on the page)", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("bot-default")).toBeVisible();
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bots").click();
+  for (const id of ["nav-settings", "settings-nav-bots"]) await page.getByTestId(id).click();
   for (const b of ["kami", "friren", "default", "omh-tui"]) await expect(page.getByTestId(`bot-card-${b}`)).toBeVisible();
   await expect(page.getByTestId("bot-inlist-default")).toHaveText("In list");
   await page.getByTestId("bot-addlist-kami").click();

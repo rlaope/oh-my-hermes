@@ -233,9 +233,7 @@ test("in Korean every section is in Korean", async ({ page }) => {
   await page.getByTestId("bot-friren").click({ button: "right" });
   await page.getByTestId("row-menu").getByRole("menuitem", { name: "봇 편집" }).click();
   const sections = page.getByTestId("bot-sections");
-  await expect(sections).toContainText("페르소나");
-  await expect(sections).toContainText("이 프로필에는 SOUL.md가 없어요.");
-  await expect(sections).toContainText("꺼짐");
+  for (const text of ["페르소나", "이 프로필에는 SOUL.md가 없어요.", "꺼짐"]) await expect(sections).toContainText(text);
   await expect(sections).not.toContainText("bp.");
   await page.getByTestId("bp-edit-soul").click();
   await expect(page.getByTestId("composer")).toHaveValue("SOUL.md를 이렇게 고쳐줘: ");

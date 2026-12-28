@@ -147,8 +147,7 @@ test("local component checks share one notice and leave the current draft focuse
   await expect(omh.getByRole("switch")).toHaveAttribute("aria-checked", "false");
   await expect(page.getByTestId("component-updates")).toHaveCount(0);
   await page.getByTestId("set-update-check-omh").click();
-  await expect(omh).toContainText("Available 5.0.1");
-  await expect(omh).toContainText("Last successful check");
+  for (const text of ["Available 5.0.1", "Last successful check"]) await expect(omh).toContainText(text);
   const notice = page.getByTestId("component-updates");
   await expect(notice).toHaveText("OMH update available");
   await page.getByTestId("set-update-check-hermes").click();

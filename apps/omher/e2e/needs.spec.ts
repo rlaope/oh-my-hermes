@@ -2,7 +2,7 @@
 // number, so it never reads as unread), a "N need you" strip above BOTS that expands in place and jumps to the card, 1/2/3 on a focused approval card only, a 3-question
 // interview answered with one clarify.respond, timeout clears the dot, and the row menu (pin / remove from list).
 import { expect, test, type Page } from "@playwright/test";
-import { openKamiWithHistory } from "./chat-actions";
+import { openWithOtherChats as open } from "./chat-actions";
 import { mockReply, mockPort } from "./bridge-client";
 import { join } from "node:path";
 
@@ -13,13 +13,6 @@ const mock = mockReply(mockPort(), "n1", "checked-result");
 
 const calls = async (op: string) => (await mock("mock.calls")).calls.filter((c: any) => c.op === op);
 const mod = async (page: Page) => ((await page.evaluate(() => /Mac/.test(navigator.platform))) ? "Meta" : "Control");
-
-async function open(page: Page, theme: "dark" | "light" = "dark") {
-  await page.emulateMedia({ colorScheme: theme });
-  await openKamiWithHistory(page);
-  // every other bot's chat is loaded too, so its asks can show in the sidebar
-  await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
-}
 
 test.beforeEach(async ({ page }) => {
   await mock("mock.reset");
@@ -70,8 +63,7 @@ test("asks on bots you are not looking at: amber dot, strip shows 2, click jumps
   await strip.click();
   const items = page.getByTestId("needs-item");
   await expect(items).toHaveCount(2);
-  await expect(items.nth(0)).toContainText("Friren");
-  await expect(items.nth(0)).toContainText("Allow rm -rf build/?");
+  for (const text of ["Friren", "Allow rm -rf build/?"]) await expect(items.nth(0)).toContainText(text);
   await expect(items.nth(0).getByTestId("needs-tag")).toHaveText("Approve");
   await expect(items.nth(1)).toContainText("Hermes");
   await expect(items.nth(1).getByTestId("needs-tag")).toHaveText("Question");

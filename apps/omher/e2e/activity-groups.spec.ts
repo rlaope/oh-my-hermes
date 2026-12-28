@@ -38,8 +38,7 @@ test("a finished turn folds runs of one tool, names commands by their comment, a
   await expect(groups.nth(1).locator(".k")).toHaveText("Read files");
   // no shell line on a closed row
   const det = act.getByTestId("activity-details");
-  await expect(det).not.toContainText("W=/Users/me");
-  await expect(det).not.toContainText("ffmpeg -version");
+  for (const text of ["W=/Users/me", "ffmpeg -version"]) await expect(det).not.toContainText(text);
 
   // the failed command: its comment as the title, its reason's first line under it, and that the turn went on
   const failed = act.locator("[data-testid=activity-step][data-ok=false]");
@@ -50,8 +49,7 @@ test("a finished turn folds runs of one tool, names commands by their comment, a
   await expect(act.getByTestId("activity-step-error-chip")).toHaveCount(0);
   // a known tool reads in words, not its raw name
   await expect(det.locator("[data-testid=activity-step] .k", { hasText: "Analyzed image" })).toHaveCount(1);
-  await expect(det).not.toContainText("vision_analyze");
-  await expect(det).not.toContainText("vision analyze");
+  for (const text of ["vision_analyze", "vision analyze"]) await expect(det).not.toContainText(text);
 
   // a group opens to its steps, each with its command
   await groups.nth(0).click();

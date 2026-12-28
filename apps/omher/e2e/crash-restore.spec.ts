@@ -187,8 +187,7 @@ test("Decide later: a Needs-you entry, nothing restored or removed, and the ques
   const strip = page.getByTestId("needs-strip");
   // the keyboard lands on the strip that now holds the question
   await expect(strip).toBeFocused();
-  await expect(strip).toContainText("1 needs you");
-  await expect(strip).toContainText("Restore terminals");
+  for (const text of ["1 needs you", "Restore terminals"]) await expect(strip).toContainText(text);
   await page.waitForTimeout(300);
   expect(await starts(page)).toEqual([]);
   expect(await removed(page)).toEqual([]);
@@ -231,8 +230,7 @@ test("a crash loop ticks nothing and says so; an update in between is named", as
   await page.keyboard.press("Enter");
   await expect(card).toBeVisible();
   // one row ticked on purpose comes back alone
-  await page.keyboard.press(" ");
-  await page.keyboard.press("Enter");
+  for (const key of [" ", "Enter"]) await page.keyboard.press(key);
   await expect(card).toHaveCount(0);
   await expect(page.getByTestId("session-s1")).toBeVisible();
   await expect(page.getByTestId("session-s2")).toHaveCount(0);

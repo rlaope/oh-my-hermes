@@ -92,8 +92,7 @@ for (const theme of ["dark", "light"]) {
     // six installed rows (the main tier first), then More agents; the eight others are folded away
     expect(await agents.evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")!.replace("session-agent-", "")))).toEqual(["claude", "codex", "omo", "omh", "opencode", "gemini"]);
     const more = menu.getByTestId("session-more");
-    await expect(more).toContainText("More agents");
-    await expect(more).toContainText("8");
+    for (const text of ["More agents", "8"]) await expect(more).toContainText(text);
     await expect(more).toHaveAttribute("aria-expanded", "false");
     for (const a of ["qwen", "kimi", "copilot", "cline", "pi", "kilo"]) await expect(menu.getByTestId(`session-agent-${a}`)).toHaveCount(0);
     // the generic agent's row carries the mark its shell row names, never a letter
@@ -289,8 +288,7 @@ for (const [id, label, cmd] of [
     // the command is drawn as inline code, not between backtick characters
     await expect(ended.locator("code")).toHaveText(cmd);
     expect(await ended.locator("code").evaluate((e) => getComputedStyle(e).fontFamily)).toMatch(/mono|Menlo|Consolas/i);
-    await expect(page.getByTestId("chat-offline")).toHaveCount(0);
-    await expect(page.getByTestId("chat-start")).toHaveCount(0);
+    for (const id of ["chat-offline", "chat-start"]) await expect(page.getByTestId(id)).toHaveCount(0);
     // the line is said once (the failed turn does not repeat it), never as raw JSON or a code
     const text = await page.getByTestId("session-chat").innerText();
     expect(text.split(line).length - 1).toBe(1);

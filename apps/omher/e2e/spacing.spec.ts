@@ -289,14 +289,12 @@ test("footer: Automations, Plugins, Apps and Settings in one row of icon buttons
   await page.getByTestId("nav-automations").focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("nav-automations")).toHaveAttribute("aria-current", "page");
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("nav-plugins")).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("nav-plugins")).toHaveAttribute("aria-current", "page");
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("nav-apps")).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("nav-apps")).toHaveAttribute("aria-current", "page");
+  for (const id of ["nav-plugins", "nav-apps"]) {
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId(id)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId(id)).toHaveAttribute("aria-current", "page");
+  }
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("nav-settings")).toBeFocused();
   await page.keyboard.press("Enter");

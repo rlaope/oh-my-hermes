@@ -11,6 +11,7 @@
 // 7. Settings › Terminal's switch off: the menu offers none, and a saved row comes back paused and starts nothing.
 // A real computer cannot be reached from a test: the shell's argv, look and tmux command are covered by rterm.rs's tests.
 import { expect, test, type Page } from "@playwright/test";
+import { typeLine } from "./terminal-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockAck(mockPort(), "x1", "op-only");
@@ -67,12 +68,6 @@ async function connectedMini(page: Page) {
   const row = page.getByTestId(`session-${id}`);
   await expect(row).toHaveAttribute("data-remote", "connected");
   return { id, row };
-}
-
-async function typeLine(page: Page, text: string) {
-  await page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
-  await page.keyboard.type(text);
-  await page.keyboard.press("Enter");
 }
 
 test("On <computer> starts a row there with only where, the link id and a size; a drop reconnects it", async ({ page }) => {
@@ -210,9 +205,7 @@ test("a file dropped or pasted on the row is not saved and no path of this compu
     return d;
   });
   const screenEl = page.locator('[data-testid="terminal"] .xterm-screen');
-  await screenEl.dispatchEvent("dragenter", { dataTransfer: dt });
-  await screenEl.dispatchEvent("dragover", { dataTransfer: dt });
-  await screenEl.dispatchEvent("drop", { dataTransfer: dt });
+  for (const event of ["dragenter", "dragover", "drop"]) await screenEl.dispatchEvent(event, { dataTransfer: dt });
   await page.locator('[data-testid="terminal"] .xterm-helper-textarea').evaluate((el) => {
     const d = new DataTransfer();
     d.items.add(new File(["clip"], "pasted.png", { type: "image/png" }));

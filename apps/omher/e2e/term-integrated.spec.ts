@@ -10,7 +10,7 @@
 //      is the most visible one.
 // Chromium (Playwright's headless shell); nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
-import { show } from "./terminal-actions";
+import { show, typeLine as run } from "./terminal-actions";
 import { feed, mock, modKey, newTerminal, openApp, pointAt, mockResetHook } from "./term-find-helpers";
 
 test.beforeEach(mockResetHook(mock));
@@ -29,17 +29,9 @@ const MESSAGE = 64 * 1024;
 const FLOW_HIGH = 2 * MIB;
 
 const settings = async (page: Page) => {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-settings")).toBeVisible();
 };
-/** Type a line at the shown terminal's prompt. */
-const run = async (page: Page, line: string) => {
-  await page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
-  await page.keyboard.type(line);
-  await page.keyboard.press("Enter");
-};
-
 test.describe("credit through the engine's feed", () => {
   test.use({ colorScheme: "dark" });
 

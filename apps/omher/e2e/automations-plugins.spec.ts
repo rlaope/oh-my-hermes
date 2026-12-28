@@ -200,8 +200,7 @@ test("an automation the bot made in chat leaves a card there: run, open, undo", 
   await card.getByTestId("card-open-auto").click();
   await expect(page.getByTestId("auto-detail").getByRole("heading")).toHaveText("CI watch on my PRs");
   await page.getByTestId("bot-kami").click();
-  await card.getByTestId("card-undo").click();
-  await card.getByTestId("card-undo-confirm").click();
+  for (const id of ["card-undo", "card-undo-confirm"]) await card.getByTestId(id).click();
   await expect(card).toContainText("Removed");
   expect((await calls("automations.remove")).map((c) => c.params)).toEqual([{ bot: "kami", job: "a9c1e7f30d12" }]);
 });
@@ -323,8 +322,7 @@ test("a plugin the bot installed from chat leaves a card there: open, turn off",
   await open(page);
   await mock("mock.botMade", { bot: "kami", kind: "plugin" });
   const card = page.getByTestId("plugin-added-card");
-  await expect(card).toContainText("babysit installed");
-  await expect(card).toContainText("Adds 3 tools · 1 hook");
+  for (const text of ["babysit installed", "Adds 3 tools · 1 hook"]) await expect(card).toContainText(text);
   await card.getByTestId("card-turn-off").click();
   await expect(card).toContainText("Turned off");
   expect((await calls("plugins.toggle")).map((c) => c.params)).toEqual([{ bot: "kami", key: "babysit", enable: false }]);

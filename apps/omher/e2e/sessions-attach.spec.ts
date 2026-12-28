@@ -3,7 +3,7 @@
 // send of a draft carries its files; the sent bubble shows them, also after a reload; a file that cannot be saved
 // sends nothing and keeps the chips. A file dropped on a terminal is saved and its path typed at the prompt.
 import { expect, test, type Page } from "@playwright/test";
-import { openKami, chooseSessionFolder, sendWithKeyboard } from "./chat-actions";
+import { openKami, sendWithKeyboard, draftChat as draft } from "./chat-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -27,13 +27,6 @@ async function open(page: Page) {
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/omher";
   });
   await openKami(page);
-}
-
-async function draft(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
-  await chooseSessionFolder(page);
 }
 
 async function running(page: Page, agent = "claude") {
@@ -61,9 +54,7 @@ async function drop(page: Page, target: string, files: { name: string; type: str
     return d;
   }, files);
   const el = page.locator(target).first();
-  await el.dispatchEvent("dragenter", { dataTransfer: dt });
-  await el.dispatchEvent("dragover", { dataTransfer: dt });
-  await el.dispatchEvent("drop", { dataTransfer: dt });
+  for (const event of ["dragenter", "dragover", "drop"]) await el.dispatchEvent(event, { dataTransfer: dt });
 }
 
 async function pick(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[]) {

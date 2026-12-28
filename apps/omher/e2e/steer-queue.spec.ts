@@ -4,7 +4,7 @@
 // text line, and goes out after the turn, in order.
 // Shots (dark/light, en/ko, 900x600): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply, mockPort } from "./bridge-client";
+import { mockReply, mockPort, manualKamiHook } from "./bridge-client";
 import { sendComposer as say, openKamiWithHistory, openKami } from "./chat-actions";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -16,10 +16,7 @@ const mock = mockReply(mockPort(), "x1", "result");
 const calls = async (op: string) => ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => c.op === op);
 const sent = async () => (await calls("chat.send")).map((c) => c.params.text as string);
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-  await mock("mock.manual", { bot: "kami" });
-});
+test.beforeEach(manualKamiHook(mock));
 
 /** kami's chat with a turn running (the mock runs no script: the test ends it). */
 async function running(page: Page) {

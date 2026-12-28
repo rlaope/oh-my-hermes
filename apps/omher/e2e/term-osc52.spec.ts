@@ -93,8 +93,7 @@ test("a program in the bottom panel copies the same way", async ({ page }) => {
 
 test("the Terminal page has Programs may copy under Clipboard, on by default; Off is kept", async ({ page }) => {
   await openApp(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-osc52-row")).toContainText("Programs may copy");
   const sw = page.getByTestId("term-osc52");
   await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");

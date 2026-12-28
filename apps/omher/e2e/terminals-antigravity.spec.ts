@@ -123,12 +123,10 @@ for (const theme of ["dark", "light"] as const) {
 
   test(`Settings › Agents lists Antigravity as an ACP agent (${theme})`, async ({ page }) => {
     await open(page, ["claude", "codex", "omh", "agy"], theme);
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-agents").click();
+    for (const id of ["nav-settings", "settings-nav-agents"]) await page.getByTestId(id).click();
     const row = page.getByTestId("agents-row-agy");
     await expect(row).toBeVisible();
-    await expect(row).toContainText("Antigravity");
-    await expect(row).toContainText("Installed");
+    for (const text of ["Antigravity", "Installed"]) await expect(row).toContainText(text);
     await expect(page.getByTestId("agents-tier-agy")).toHaveText("ACP");
     await expect(row.locator('svg[data-agent]:not([data-agent="letter"])')).toHaveCount(1);
     await row.scrollIntoViewIfNeeded();

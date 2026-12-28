@@ -1,7 +1,7 @@
 // Terminal inline media (Mode 3: hover preview + click in-app viewer; Mode 4: inline animated GIF
 // via OSC 1337 and verified local image/GIF/video via `OSC 1337;OmherMedia=...`).
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, modKey, newTerminal, openApp, pointAt, mockResetHook } from "./term-find-helpers";
+import { feed, mock, newTerminal, openApp, mockResetHook, hover, modClick } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });
 test.beforeEach(mockResetHook(mock));
@@ -30,20 +30,6 @@ async function setupMedia(page: Page) {
     },
     [DIR, PNG_1x1, GIF_1x1, MP4_DATA] as const,
   );
-}
-
-async function hover(page: Page, text: string) {
-  const p = await pointAt(page, text, 0, Math.min(text.length, 8));
-  await page.mouse.move(p.x - 3, p.y);
-  await page.mouse.move(p.x, p.y);
-  return p;
-}
-
-async function modClick(page: Page, p: { x: number; y: number }) {
-  const key = await modKey(page);
-  await page.keyboard.down(key);
-  await page.mouse.click(p.x, p.y);
-  await page.keyboard.up(key);
 }
 
 test("hovering a confirmed media path previews it inline; Cmd/Ctrl+click opens the in-app viewer without external open", async ({ page }) => {

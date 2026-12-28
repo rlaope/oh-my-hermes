@@ -253,8 +253,7 @@ test.describe("B1/B2: New bot first, one centred dialog", () => {
     await page.getByTestId("addbot-name").press("Enter");
     await expect(page.getByTestId("addbot-done")).toContainText("plain-bot is made and its chat is open.");
     expect((await calls("bots.create")).map((c) => c.params)).toEqual([{ name: "plain-bot" }]);
-    expect(await calls("bots.set_avatar")).toEqual([]);
-    expect(await calls("chat.send")).toEqual([]);
+    for (const op of ["bots.set_avatar", "chat.send"]) expect(await calls(op)).toEqual([]);
   });
 
   test("a template chip and a role: the apply line leads the one message", async ({ page }) => {

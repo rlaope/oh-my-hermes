@@ -160,8 +160,7 @@ test("Add opens Hermes' own auth add: OAuth for a sign-in provider (with the Cla
   await expect(note).toHaveAttribute("data-kind", "opened");
   await expect(note).toContainText("Hermes' own Claude sign-in works only on a Claude Max plan with extra usage.");
   await expect(note.getByTestId("pool-cmd")).toHaveText("hermes -p kami auth add anthropic --type oauth");
-  await page.getByTestId("pool-add-kami").click();
-  await page.getByTestId("pool-add-kami-openrouter").click();
+  for (const id of ["pool-add-kami", "pool-add-kami-openrouter"]) await page.getByTestId(id).click();
   await expect(note.getByTestId("pool-cmd")).toHaveText("hermes -p kami auth add openrouter --type api-key");
   await expect(note).not.toContainText("Claude Max");
   expect(await calls(page)).toEqual([["add", "kami", "anthropic", true], ["add", "kami", "openrouter", false]]);

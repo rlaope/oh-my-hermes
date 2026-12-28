@@ -84,8 +84,7 @@ test("Where to reply: Assign leads, then the host's routes to the bot with the a
   await expect(routes.nth(0)).toContainText("replies appear as Kami's app");
   // a Discord route through the main bot's app (shown by its display name); the same place also routes to OMH TUI:
   // said, never hidden (Friren's route there is turned off, so it is not named)
-  await expect(routes.nth(1)).toContainText("#cron");
-  await expect(routes.nth(1)).toContainText("replies appear as Hermes's app");
+  for (const text of ["#cron", "replies appear as Hermes's app"]) await expect(routes.nth(1)).toContainText(text);
   await expect(page.getByTestId("wr-also-1")).toHaveText("The same place also routes to OMH TUI.");
   // the three caveats are one line: hand-over only, the app's own rules, saved applies on restart
   const scope = page.getByTestId("wr-scope");

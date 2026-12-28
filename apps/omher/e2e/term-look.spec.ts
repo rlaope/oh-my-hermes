@@ -64,8 +64,7 @@ async function terminalClaude(page: Page) {
 }
 
 async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-settings")).toBeVisible();
 }
 

@@ -63,8 +63,7 @@ test("one question: the open panel turns to Needs you, option 1 is Recommended, 
   await expect(tl.getByTestId("card-line")).toHaveText("✓Which environment should I deploy to?→staging");
   await expect(tl.getByTestId("card-clarify")).toHaveCount(0);
   // the panel keeps it, folded to the same line as the chat card
-  await expect(page.getByTestId("needs-card")).toHaveCount(0);
-  await expect(page.getByTestId("needs-panel-empty")).toHaveCount(0);
+  for (const id of ["needs-card", "needs-panel-empty"]) await expect(page.getByTestId(id)).toHaveCount(0);
   const folded = page.getByTestId("needs-answered");
   await expect(folded).toHaveCount(1);
   await expect(folded.getByTestId("needs-answered-line")).toHaveText(["✓Which environment should I deploy to? → staging"]);

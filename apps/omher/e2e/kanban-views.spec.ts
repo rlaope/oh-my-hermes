@@ -361,8 +361,7 @@ test("Needs you: a blocked task waiting on the person is listed (strip, tab, ⌘
   await page.clock.runFor(61_000);
   const strip = page.getByTestId("needs-strip");
   await expect(strip).toBeVisible();
-  await expect(page.getByTestId("needs-line")).toContainText("1 needs you");
-  await expect(page.getByTestId("needs-line")).toContainText("Kami");
+  for (const text of ["1 needs you", "Kami"]) await expect(page.getByTestId("needs-line")).toContainText(text);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __omherBadge?: number }).__omherBadge)).toBeGreaterThanOrEqual(1);
   await strip.click();
   const list = page.getByTestId("needs-list");

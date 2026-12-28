@@ -6,7 +6,7 @@
 // Shots (light, 2x): OMHER_SHOTS=<dir> OMHER_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
 import { openKamiWithHistory, sendComposer } from "./chat-actions";
-import { mockReply } from "./bridge-client";
+import { mockReply, manualKamiHook } from "./bridge-client";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,10 +20,7 @@ const mock = mockReply(MOCK, "x1", "result");
 const sendOps = async () =>
   ((await mock("mock.calls")).calls as { op: string; params: any }[]).filter((c) => c.op === "chat.attach" || c.op === "chat.send");
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-  await mock("mock.manual", { bot: "kami" });
-});
+test.beforeEach(manualKamiHook(mock));
 
 /** kami's chat with a turn running (the test ends it). */
 async function running(page: Page) {

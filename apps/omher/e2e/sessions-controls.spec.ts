@@ -145,8 +145,7 @@ test("the line under the box shows the branch and the context the agent counted"
   await expect(page.getByTestId("session-branch")).toHaveText("feat/session-controls");
   await expect(page.getByTestId("session-usage")).toHaveText(/^\d+k \/ 1M · \d+%$/);
   // a folder that is not a repository: no branch
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-agent-codex").click();
+  for (const id of ["session-new", "session-agent-codex"]) await page.getByTestId(id).click();
   await page.evaluate(() => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/notes"));
   await chooseSessionFolder(page);
   await sendWithKeyboard(page, "/status");

@@ -69,8 +69,7 @@ test("Import from… iTerm2: menu, profile in the preview, Use -> the open termi
 
   const rows = page.getByTestId("term-import-profiles").getByRole("radio");
   await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toContainText("Harbor Night");
-  await expect(rows.first()).toContainText("Default");
+  for (const text of ["Harbor Night", "Default"]) await expect(rows.first()).toContainText(text);
   await expect(rows.first()).toHaveAttribute("aria-checked", "true");
   // the default profile is in the preview at once; the saved settings are not touched yet
   await expect.poll(async () => (await termLook(page, "[data-testid=term-preview]"))?.bg).toBe("#14202b");
@@ -126,8 +125,7 @@ test("Terminal: a profile that cannot be read is greyed out and cannot be used",
   await settings(page);
   for (const id of ["term-import", "term-import-terminal"]) await page.getByTestId(id).click();
   const broken = page.getByTestId("term-import-profile-1");
-  await expect(broken).toContainText("Archived");
-  await expect(broken).toContainText("cannot read this profile");
+  for (const text of ["Archived", "cannot read this profile"]) await expect(broken).toContainText(text);
   await expect(broken).toHaveAttribute("aria-disabled", "true");
   await broken.click({ force: true });
   await expect(broken).toHaveAttribute("aria-checked", "false");

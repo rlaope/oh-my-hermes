@@ -89,8 +89,7 @@ for (const theme of ["dark", "light"] as const)
     await expect(build).toHaveAttribute("aria-expanded", "true");
     const block = act.getByTestId("activity-step-error-block");
     await expect(block).toBeVisible();
-    await expect(block).toContainText("Error");
-    await expect(block).toContainText("Earlier output was left out.");
+    for (const text of ["Error", "Earlier output was left out."]) await expect(block).toContainText(text);
     const text = block.getByTestId("activity-step-error-block-text");
     expect(await text.textContent()).toBe(
       "vite v7.1.0 building for production...\ntransforming (42) src/main.tsx\nerror TS2322: Type 'string' is not assignable to type 'number'.",

@@ -37,8 +37,7 @@ test("dropping files on a room stages them and sends them with the message", asy
     return d;
   });
   const main = page.locator(".rm-main");
-  await main.dispatchEvent("dragenter", { dataTransfer: dt });
-  await main.dispatchEvent("dragover", { dataTransfer: dt });
+  for (const event of ["dragenter", "dragover"]) await main.dispatchEvent(event, { dataTransfer: dt });
   await expect(page.getByTestId("attach-drop")).toHaveText("Drop to attach");
   await main.dispatchEvent("drop", { dataTransfer: dt });
   await expect(page.getByTestId("attach-drop")).toHaveCount(0);

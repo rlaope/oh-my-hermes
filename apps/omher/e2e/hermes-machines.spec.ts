@@ -21,8 +21,7 @@ async function openWithAtlas(page: Page) {
   );
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-general").click();
+  for (const id of ["nav-settings", "settings-nav-general"]) await page.getByTestId(id).click();
   return page.getByTestId("remote-machines").getByTestId("remote-atlas");
 }
 

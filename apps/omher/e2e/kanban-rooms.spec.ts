@@ -100,8 +100,7 @@ test("room cards follow the room's own state and clicking one opens that room", 
   const work = page.getByTestId("kanban-card-room:room-work");
   await expect(work).toBeVisible();
   await expect(page.getByTestId("kanban-col-working").getByTestId("kanban-card-room:room-work")).toBeVisible();
-  await expect(work).toContainText("Release Triage");
-  await expect(work).toContainText("2 members");
+  for (const text of ["Release Triage", "2 members"]) await expect(work).toContainText(text);
   await expect(work.getByTestId("kb-card-avatars").locator("img")).toHaveCount(2);
   await expect(work.getByTestId("kb-card-avatars").getByTestId("kb-room-ring")).toHaveClass(/ui-ring/);
   await expectRoomCountClearOfAvatars(work);
@@ -266,8 +265,7 @@ test("link a real board entry locally, reopen from the card and unlink without c
   await link.press("Enter");
   await expect(modal.getByTestId("items-page-id")).toHaveText(task.id);
   await expect(modal.getByTestId("items-page-title")).toBeVisible();
-  await expect(modal.getByTestId("items-comment-box")).toHaveCount(0);
-  await expect(modal.getByTestId("items-unblock")).toHaveCount(0);
+  for (const id of ["items-comment-box", "items-unblock"]) await expect(modal.getByTestId(id)).toHaveCount(0);
   const calls = (await mock("mock.calls")).calls as { op: string; params: Record<string, unknown> }[];
   expect(calls.filter((row) => row.op === "kanban.show").map((row) => row.params)).toContainEqual({
     bot: "kami", board: "release", task: task.id,

@@ -91,8 +91,7 @@ test("an invalid pattern (an open bracket) shows the field in an error state and
   await expect(input(page)).toHaveClass(/tfind-bad/);
   await expect(count(page)).toHaveText("Invalid pattern");
   await expect(page.getByTestId("term-find-next")).toBeDisabled();
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Shift+Enter");
+  for (const key of ["Enter", "Shift+Enter"]) await page.keyboard.press(key);
   await expect.poll(() => activeText(page)).toBe("");
   // the highlights of the last valid search are gone too
   await expect(page.locator('[data-testid="terminal"] .xterm-decoration-container > *')).toHaveCount(0);

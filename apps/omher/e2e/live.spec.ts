@@ -3,8 +3,8 @@
 // the row preview with typing dots, the amber needs-you dot taking over while an ask is open, a typing bubble
 // with the ringed face in the chat until the first delta, the same ring on a working away session's mark, and
 // a still ring and still dots under reduced motion.
-import { expect, test, type Page } from "@playwright/test";
-import { openKamiWithHistory, sendWithKeyboard } from "./chat-actions";
+import { expect, test } from "@playwright/test";
+import { sendWithKeyboard, openWithOtherChats as open } from "./chat-actions";
 import { mockReply, mockResetHook, mockPort } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -16,12 +16,6 @@ const mock = mockReply(mockPort(), "l1", "checked-result");
 
 const ev = (bot: string, event: string, extra: Record<string, unknown> = {}) => ({ event, bot, ...extra });
 const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events });
-
-async function open(page: Page, theme: "dark" | "light" = "dark") {
-  await page.emulateMedia({ colorScheme: theme });
-  await openKamiWithHistory(page);
-  await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
-}
 
 test.beforeEach(mockResetHook(mock));
 
@@ -227,8 +221,7 @@ test("needs you overrides the ring: an open ask shows the amber dot, answering i
     ev("friren", "approval.request", { request_id: "ap-live", title: "Run shell command", command: "rm -rf build/", choices: ["once", "deny"] }),
   );
   await expect(row.getByTestId("needs")).toBeVisible();
-  await expect(row.getByTestId("live-ring")).toHaveCount(0);
-  await expect(row.getByTestId("bot-typing")).toHaveCount(0);
+  for (const id of ["live-ring", "bot-typing"]) await expect(row.getByTestId(id)).toHaveCount(0);
   await expect(row.getByTestId("bot-sub")).toHaveText("Allow rm -rf build/?");
 
   await emit(ev("friren", "prompt.expired", { request_id: "ap-live", reason: "timeout" }));
@@ -279,8 +272,7 @@ test("chat: a typing bubble with the ringed face waits for the first delta, whic
   const line = tl.locator("[data-testid=activity][data-state=live]");
   await expect(line.getByTestId("activity-text")).toHaveText("Running a command");
   await expect(line.getByTestId("activity-now")).toHaveCount(0);
-  await expect(tl.getByTestId("typing")).toHaveCount(0);
-  await expect(tl.getByTestId("typing-ring")).toHaveCount(0);
+  for (const id of ["typing", "typing-ring"]) await expect(tl.getByTestId(id)).toHaveCount(0);
   const ring = tl.locator(".row-activity.live-line [data-testid=face-ring]");
   await expect(ring).toHaveCount(1);
   const inPlace = async () => {
@@ -358,8 +350,7 @@ test("chat: a pending approval has one sidebar attention mark and stops the face
   await expect(act.getByTestId("activity-waiting")).toHaveCount(0);
   await expect(act.getByTestId("activity-text")).toHaveText("Work log");
   await expect(act.locator(".act-scan")).toHaveCount(0);
-  await expect(act.getByTestId("activity-elapsed")).toHaveCount(0);
-  await expect(act.getByTestId("activity-now")).toHaveCount(0);
+  for (const id of ["activity-elapsed", "activity-now"]) await expect(act.getByTestId(id)).toHaveCount(0);
   await expect(act.locator(".ui-spin")).toHaveCount(0);
   await expect(tl.locator("[data-testid=face-ring], [data-testid=typing-ring]")).toHaveCount(0);
   // The sidebar carries the attention dot. The chat presents the request itself.

@@ -100,8 +100,7 @@ test("a Shell row whose program asked to be restarted names it after a restart, 
 
 test("Settings › Terminal turns it off: no shell is told it may ask and no record is read", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-program-resume-row")).toContainText("Programs may ask to restart");
   const sw = page.getByTestId("term-program-resume");
   await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");

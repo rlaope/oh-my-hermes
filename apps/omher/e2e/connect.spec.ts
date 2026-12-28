@@ -27,9 +27,7 @@ async function open(page: Page, lang?: string) {
 }
 
 test.beforeEach(mockResetHook(mock));
-test.afterAll(async () => {
-  await mock("mock.reset");
-});
+test.afterAll(mockResetHook(mock));
 
 test("a ready bot shows no block and is asked once", async ({ page }) => {
   await open(page);

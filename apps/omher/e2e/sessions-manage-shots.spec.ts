@@ -56,8 +56,7 @@ for (const theme of ["dark", "light"] as const) {
     await search.fill("");
 
     // the + menu
-    await page.getByTestId("bot-kami").click();
-    await page.getByTestId("session-new").click();
+    for (const id of ["bot-kami", "session-new"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("session-menu")).toBeVisible();
     await shot(page, "new", theme);
   });

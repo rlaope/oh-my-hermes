@@ -144,8 +144,7 @@ test("edit and resend: the agent takes the last message back and the box holds i
   await expect(edit).toHaveCount(1);
   await users.last().hover();
   await edit.click();
-  await expect(page.getByTestId("bubble-user")).toHaveCount(0);
-  await expect(page.getByTestId("bubble-bot")).toHaveCount(0);
+  for (const id of ["bubble-user", "bubble-bot"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("composer")).toHaveValue("rename the add function to plus");
   const calls = await page.evaluate(() => (window as unknown as { __omherSessionCalls: { op: string; input?: { kind: string } }[] }).__omherSessionCalls);
   expect(calls.filter((c) => c.op === "chat.input" && c.input?.kind === "rewind")).toHaveLength(1);

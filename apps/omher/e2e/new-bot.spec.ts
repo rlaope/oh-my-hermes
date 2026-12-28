@@ -172,8 +172,7 @@ test("without oh-my-hermes, or one that gives no templates, the gallery says so 
   await expect(page.getByTestId("addbot-gallery").getByRole("radio")).toHaveCount(1);
   await mock("mock.templates", { omh: "unavailable" });
   // New reads the templates each time it opens
-  await page.getByTestId("addbot-tab-here").click();
-  await page.getByTestId("addbot-new-open").click();
+  for (const id of ["addbot-tab-here", "addbot-new-open"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("addbot-omh-unavailable")).toContainText("oh-my-hermes gave no bot templates");
   await page.getByTestId("addbot-name").fill("plain");
   await page.getByTestId("addbot-create").click();

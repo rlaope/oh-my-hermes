@@ -170,8 +170,7 @@ test("long model id ellipsizes and stays inside the composer at 900x700 with the
   // the longest id the mock offers, picked through the UI: the button names it, the title keeps the id
   await openPicker(page);
   await page.keyboard.type("anthropic/claude");
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Escape");
+  for (const key of ["Enter", "Escape"]) await page.keyboard.press(key);
   await check("anthropic/claude-opus-5-5", "Opus 5.5");
 
   // a name far longer than the button (an id no naming rule shortens): cut with an ellipsis, not pushed past the header
@@ -222,8 +221,7 @@ test("focus on search, chips and rows; small labels readable in dark", async ({ 
     expectRing(await pop.getByTestId("model-chip-all").evaluate(ring));
     const firstRow = pop.getByTestId("model-opt").first();
     await firstRow.focus();
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
+    for (const key of ["Shift+Tab", "Tab"]) await page.keyboard.press(key);
     await expect(firstRow).toBeFocused();
     expectRing(await firstRow.evaluate(ring));
 
@@ -255,8 +253,7 @@ test("empty result says 'No models match'; Enter does nothing", async ({ page })
   await pop.getByTestId("model-search").fill("zzz-nothing");
   await expect(pop.getByTestId("model-empty")).toHaveText("No models match");
   await expect(pop.getByTestId("model-opt")).toHaveCount(0);
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("ArrowDown");
+  for (const key of ["Enter", "ArrowDown"]) await page.keyboard.press(key);
   expect(await setModelCalls()).toEqual([]);
   await expect(page.getByTestId("model-label")).toHaveText("Opus 5.5");
 });

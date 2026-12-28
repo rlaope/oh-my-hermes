@@ -71,8 +71,7 @@ test("a closed row's program keeps running for the undo window; Undo puts the sa
   await expect(term(page, b)).toHaveCount(0);
   const toast = page.getByTestId(`close-toast-${b}`);
   await expect(toast).toBeVisible();
-  await expect(toast).toContainText("api-server");
-  await expect(toast).toContainText("closed");
+  for (const text of ["api-server", "closed"]) await expect(toast).toContainText(text);
   await expect(toast.getByTestId("close-toast-left")).toHaveText(/^(10|9) s$/);
   // nothing stopped, nothing removed
   expect((await shellCalls(page)).filter((x) => x.op === "close")).toEqual([]);
@@ -206,8 +205,7 @@ test("a shell that ends by itself closes its row with no toast", async ({ page }
 
 test("Settings › Terminal: Undo window after closing is Off / 5 s / 10 s, 10 s by default", async ({ page }) => {
   await app(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   const seg = page.getByTestId("term-undo-close");
   await expect(seg.getByRole("radio")).toHaveText(["Off", "5 s", "10 s"]);
   await expect(seg.getByRole("radio", { name: "10 s" })).toHaveAttribute("aria-checked", "true");

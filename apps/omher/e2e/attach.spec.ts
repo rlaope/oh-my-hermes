@@ -41,8 +41,7 @@ async function dropFiles(page: Page, files: { name: string; type: string; size?:
     return d;
   }, files);
   const pane = page.locator(".pane");
-  await pane.dispatchEvent("dragenter", { dataTransfer: dt });
-  await pane.dispatchEvent("dragover", { dataTransfer: dt });
+  for (const event of ["dragenter", "dragover"]) await pane.dispatchEvent(event, { dataTransfer: dt });
   await expect(page.getByTestId("attach-drop")).toHaveText("Drop to attach");
   await pane.dispatchEvent("drop", { dataTransfer: dt });
   await expect(page.getByTestId("attach-drop")).toHaveCount(0);
@@ -160,8 +159,7 @@ test("the + menu has one file item and Plugins ›, the plugins open beside it; 
 test("a plugin picked in the + menu is named at the start of the message; Manage opens Plugins", async ({ page }) => {
   await openFriren(page);
   await page.getByTestId("composer").fill("make a cover image");
-  await page.getByTestId("attach").click();
-  await page.getByTestId("attach-plugins").click();
+  for (const id of ["attach", "attach-plugins"]) await page.getByTestId(id).click();
   await page.getByTestId("attach-plugin").filter({ hasText: "Fal" }).click();
   await expect(page.getByTestId("attach-menu")).toHaveCount(0);
   await expect(page.getByTestId("composer")).toHaveValue("Use Fal: make a cover image");
@@ -221,8 +219,7 @@ test("send attaches each chip in order, then sends; the bubble shows the files",
 
   const mine = page.getByTestId("timeline").getByTestId("bubble-user").last();
   await expect(mine.locator(".b")).toHaveText("Look at these"); // the @file ref is not shown
-  await expect(mine.getByTestId("media-image")).toHaveCount(2);
-  await expect(mine.getByTestId("sent-file")).toHaveCount(2);
+  for (const id of ["media-image", "sent-file"]) await expect(mine.getByTestId(id)).toHaveCount(2);
   await expect.poll(() => mine.getByTestId("media-image").first().locator("img").evaluate((e: HTMLImageElement) => e.naturalWidth)).toBe(480);
 
   // the files sit under the person's bubble (6px), on its right edge: two pictures side by side, then one

@@ -1,7 +1,7 @@
 // Shots for the SESSIONS attach work: paste a picture, drop a file, and the sent bubble, in a Claude Code chat.
 // Run with OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
-import { draftSession, sendWithKeyboard } from "./chat-actions";
+import { startClaudeChat } from "./chat-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -18,18 +18,6 @@ const mock = mockAck(MOCK, "x1", "op-only");
 
 test.beforeEach(mockResetHook(mock));
 
-async function running(page: Page, theme: string) {
-  await page.addInitScript((t) => {
-    localStorage.setItem("omher.theme", t);
-    localStorage.removeItem("omher.sessions.recent");
-    (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/omher";
-  }, theme);
-  await page.goto("/");
-  await draftSession(page, "claude");
-  await sendWithKeyboard(page, "/status");
-  await expect(page.getByTestId("session-status")).toHaveText("Ready");
-}
-
 async function paste(page: Page, png: number[]) {
   await page.getByTestId("composer").focus();
   await page.evaluate((bytes) => {
@@ -44,7 +32,7 @@ for (const theme of ["dark", "light"] as const) {
   test(`shots ${theme}`, async ({ page }) => {
     test.skip(!SHOTS, "no shot folder");
     mkdirSync(SHOTS, { recursive: true });
-    await running(page, theme);
+    await startClaudeChat(page, theme, "/status");
     await page.getByTestId("composer").fill("What does this picture say?");
     await paste(page, [...PNG]);
     await page.waitForTimeout(300);
@@ -57,8 +45,7 @@ for (const theme of ["dark", "light"] as const) {
       return d;
     });
     const pane = page.locator(".pane");
-    await pane.dispatchEvent("dragenter", { dataTransfer: dt });
-    await pane.dispatchEvent("dragover", { dataTransfer: dt });
+    for (const event of ["dragenter", "dragover"]) await pane.dispatchEvent(event, { dataTransfer: dt });
     await page.waitForTimeout(200);
     await page.screenshot({ path: join(SHOTS, `sessions-attach-drop-${TAG}-${theme}.png`), animations: "disabled" });
     await pane.dispatchEvent("drop", { dataTransfer: dt });

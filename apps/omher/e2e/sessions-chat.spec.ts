@@ -3,7 +3,7 @@
 // Bubbles, the one progress line, an approval card answered, Esc = the agent's interrupt, the model button,
 // the Terminal toggle, and close stopping the agent.
 import { expect, test, type Page } from "@playwright/test";
-import { openKami, chooseSessionFolder, sendComposer, sendWithKeyboard } from "./chat-actions";
+import { openKami, chooseSessionFolder, sendComposer, sendWithKeyboard, draftChat as draft } from "./chat-actions";
 import { mockResetHook, openBridge } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -36,14 +36,6 @@ async function open(page: Page, folder = "/home/you/code/omher") {
     (window as unknown as { __omherPickFolder: string }).__omherPickFolder = f;
   }, folder);
   await openKami(page);
-}
-
-/** A New session chat on `agent` in the dialog's folder; nothing runs until its first message. */
-async function draft(page: Page, agent: string) {
-  await page.getByTestId("session-new").click();
-  await page.getByTestId(`session-agent-${agent}`).click();
-  await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
-  await chooseSessionFolder(page);
 }
 
 /** `agent` started by its first message (`first`), its answer done. */
@@ -119,8 +111,7 @@ test("a file in a session's answer sits under its bubble in the same column, one
 test("the empty section's New session row opens a New session chat, then gives way to the session row", async ({ page }) => {
   await open(page);
   await expect(page.getByTestId("session-start")).toHaveAttribute("title", /Claude Code/);
-  await page.getByTestId("session-start").click();
-  await page.getByTestId("session-agent-claude").click();
+  for (const id of ["session-start", "session-agent-claude"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
   await expect(page.getByTestId("session-none")).toHaveCount(0);
   await expect(page.locator("[data-testid=session-list] .ss-row")).toHaveCount(1);

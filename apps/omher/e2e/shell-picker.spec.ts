@@ -44,8 +44,7 @@ async function open(page: Page, o: { theme?: "dark" | "light"; shells?: unknown[
 
 async function plusMenu(page: Page) {
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-  await expect(page.getByTestId("session-agent-shell")).toBeVisible();
+  for (const id of ["session-menu", "session-agent-shell"]) await expect(page.getByTestId(id)).toBeVisible();
 }
 
 const openTerm = async (page: Page) => {

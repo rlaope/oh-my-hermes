@@ -156,8 +156,7 @@ for (const theme of ["dark", "light"] as const) {
     await draftSession(page, "codex");
     await sendWithKeyboard(page, "/slow");
     await expect(page.locator("[data-testid=session-list] .ss-row").first().getByTestId("live-ring")).toBeVisible();
-    await page.getByTestId("bot-kami").click();
-    await page.getByTestId("needs-strip").click();
+    for (const id of ["bot-kami", "needs-strip"]) await page.getByTestId(id).click();
     await expect(page.getByTestId("needs-item")).toHaveCount(2);
     await expect(row.getByTestId("needs")).toBeVisible();
     await page.mouse.move(900, 790);

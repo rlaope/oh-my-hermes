@@ -71,8 +71,7 @@ test("Plans: the tab row's button maximises the panel in place; the sidebar stay
   await expectMaxed(page);
   // one header: the panel's own tab row; no dialog over the chat, no resizer
   await expect(page.locator("[role=dialog]")).toHaveCount(0);
-  await expect(page.getByTestId("runs-full")).toHaveCount(0);
-  await expect(page.getByTestId("panel-resizer")).toHaveCount(0);
+  for (const id of ["runs-full", "panel-resizer"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(btn).toHaveAttribute("title", "Restore");
   await expect(btn).toHaveAttribute("aria-pressed", "true");
   // the chat is still mounted, hidden and inert

@@ -1,19 +1,12 @@
 // Bot chat composers (main chat and threads) do NOT hijack ArrowUp/ArrowDown or Alt+ArrowUp/ArrowDown
 // to overwrite the draft with earlier sent prompts; arrow keys stay strictly for caret movement and open pickers.
 import { expect, test, type Page } from "@playwright/test";
+import { openFriren } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockReply(mockPort(), "x1", "result");
 
 test.beforeEach(mockResetHook(mock));
-
-async function openFriren(page: Page) {
-  await page.goto("/");
-  await page.getByTestId("bot-friren").click();
-  await expect(page.getByTestId("header").getByText("Friren", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("composer")).toBeEnabled();
-  await page.getByTestId("composer").click();
-}
 
 async function say(page: Page, text: string) {
   await page.getByTestId("composer").fill(text);

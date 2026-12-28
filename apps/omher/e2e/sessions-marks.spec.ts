@@ -47,8 +47,7 @@ const folder = (page: Page, path: string) => page.evaluate((v) => ((window as un
 /** A session of `agent` opened as its terminal, in the picker's folder. */
 async function terminal(page: Page, agent: string) {
   await draftSession(page, agent);
-  await page.getByTestId("session-way-terminal").click();
-  await page.getByTestId("session-go").click();
+  for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect(page.locator(".xterm-rows")).toContainText("(mock)");
 }
@@ -197,8 +196,7 @@ test("a chat session: an answer you did not watch says done, a failed turn error
   await expect(r.getByTestId("session-mark")).toHaveCount(0);
   // the pointer on the row brings its close button; the state stays in view, left of it
   await r.hover();
-  await expect(r.getByTestId("session-close")).toBeVisible();
-  await expect(r.getByTestId("needs")).toBeVisible();
+  for (const id of ["session-close", "needs"]) await expect(r.getByTestId(id)).toBeVisible();
   const clear = await r.evaluate((el) => {
     const s = el.querySelector("[data-testid=bot-time]")!.getBoundingClientRect();
     const x = el.querySelector("[data-testid=session-close]")!.getBoundingClientRect();

@@ -389,8 +389,7 @@ test("a second session, recent folders, and exit ends a session", async ({ page 
   await startSession(page, "grok");
   const rows = page.locator("[data-testid=session-list] .ss-row");
   await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toContainText("api");
-  await expect(rows.first()).toContainText("Grok");
+  for (const text of ["api", "Grok"]) await expect(rows.first()).toContainText(text);
   await expect(page.getByTestId("session-title")).toHaveText("api");
 
   // a New session chat opens on the agent picked (the last one, on top) in the last folder; its chip offers the recents

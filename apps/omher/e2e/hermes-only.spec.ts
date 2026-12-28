@@ -173,8 +173,7 @@ test("C. the popover: title, one sentence, Install and Don't show again; 12-13px
   const pop = page.getByTestId("omh-pop");
   await expect(pop).toBeVisible();
   await expect(pop.locator(".omh-pop-t")).toHaveText("oh-my-hermes");
-  await expect(pop).toContainText("plan big jobs in parts");
-  await expect(pop).toContainText("Plans");
+  for (const text of ["plan big jobs in parts", "Plans"]) await expect(pop).toContainText(text);
   await expect(pop).not.toContainText(/dag|delegate_task|omh_/);
   await expect(page.getByTestId("omh-pop-install")).toHaveText("Install");
   await expect(page.getByTestId("omh-pop-hide")).toHaveText("Don't show again");

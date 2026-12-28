@@ -26,8 +26,7 @@ async function shot(page: Page, name: string) {
 async function openItems(page: Page, shown = "items") {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-items").click();
+  for (const id of ["tasks-open", "tasks-scope-items"]) await page.getByTestId(id).click();
   await expect(page.getByTestId(shown)).toBeVisible();
 }
 

@@ -94,8 +94,7 @@ test("Schedule shows the routines; Worktrees opens a Diff of that worktree", asy
   await page.getByTestId("panel-tab-worktrees").click();
   const trees = page.getByTestId("panel-tree");
   await expect(trees).toHaveCount(2);
-  await expect(trees.nth(0)).toContainText("fix/keepalive");
-  await expect(trees.nth(0)).toContainText("2 changed");
+  for (const text of ["fix/keepalive", "2 changed"]) await expect(trees.nth(0)).toContainText(text);
   await expect(trees.nth(1)).toContainText("clean");
 
   // the second worktree: clean, so its diff is the last commit
@@ -178,18 +177,10 @@ test("the closed panel takes no focus; it comes after the chat in tab order", as
   await expect(page.getByTestId("details")).toHaveAttribute("inert", "");
   // from the composer (focused on open), Tab walks the composer's action bar (+ attach, model chip, microphone, voice call, voice call mode),
   // then leaves the page instead of entering the hidden panel
-  await expect(page.getByTestId("composer")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("attach")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("model-pill")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("mic")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("voice-call")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("voice-call-mode")).toBeFocused();
-  await page.keyboard.press("Tab");
+  for (const id of ["composer", "attach", "model-pill", "mic", "voice-call", "voice-call-mode"]) {
+    await expect(page.getByTestId(id)).toBeFocused();
+    await page.keyboard.press("Tab");
+  }
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Add a bot" })).toBeFocused();

@@ -212,8 +212,7 @@ test("the bottom panel's terminal asks before a multi-line paste reaches its she
 
 test("Settings > Terminal has \"Confirm multi-line paste\", on by default, and turning it off is stored", async ({ page }) => {
   await openApp(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   const sw = page.getByTestId("term-confirm-paste");
   await expect(page.getByTestId("term-confirm-paste-row")).toContainText("Confirm multi-line paste");
   await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");

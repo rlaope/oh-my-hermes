@@ -128,8 +128,7 @@ test("a crash loop shows a bar with Retry; the app, a TERMINALS session included
   // the shell is starting a bridge that died: nothing shows over the app
   await setState({ state: "starting" });
   await page.waitForTimeout(2500);
-  await expect(page.getByTestId("bridge-gate")).toHaveCount(0);
-  await expect(page.getByTestId("bridge-bar")).toHaveCount(0);
+  for (const id of ["bridge-gate", "bridge-bar"]) await expect(page.getByTestId(id)).toHaveCount(0);
 
   // it gave up: a bar says so, with Retry; no screen covers the app
   const error = "the bridge stopped unexpectedly (exit status: 1); it stopped 6 times in a row, so omher stopped starting it";

@@ -88,8 +88,7 @@ test("a session with no conversation id yet has no Copy item", async ({ page }) 
   // a terminal session reports no conversation id
   await page.evaluate(() => ((window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/api"));
   await draftSession(page, "codex");
-  await page.getByTestId("session-way-terminal").click();
-  await page.getByTestId("session-go").click();
+  for (const id of ["session-way-terminal", "session-go"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await rows(page).first().click({ button: "right" });
   await expect(page.getByTestId("session-row-menu").getByRole("menuitem")).toHaveText(["Rename", /^Show in /, "Open in Terminal", "New session here", "Close session"]);

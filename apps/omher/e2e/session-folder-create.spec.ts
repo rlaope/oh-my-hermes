@@ -116,8 +116,7 @@ test("the background menu makes a folder group that survives a reload; the heade
   // 2. the folder picked is a group at once, and nothing started
   await pick(page, NEW);
   await background(page);
-  await page.keyboard.press("End");
-  await page.keyboard.press("Enter");
+  for (const key of ["End", "Enter"]) await page.keyboard.press(key);
   const made = group(page, NEW);
   await expect(made).toBeVisible();
   await expect(made.locator(".tg-n")).toHaveText("new-app");

@@ -38,8 +38,7 @@ test("copy and paste keys: off macOS they are the page's and the program gets no
   await expect.poll(() => clipWrites(page)).toEqual([expect.stringContaining("copy-me-7731")]);
   await page.keyboard.press("Control+Insert");
   await expect.poll(async () => (await clipWrites(page)).length).toBe(2);
-  await page.keyboard.press("Control+Shift+V");
-  await page.keyboard.press("Shift+Insert");
+  for (const key of ["Control+Shift+V", "Shift+Insert"]) await page.keyboard.press(key);
   await settle(page);
   // no ^C, ^V or Insert escape reached the program
   expect((await typed(page)).slice(before.length)).not.toMatch(/\x03|\x16|\x1b\[2;2~/);

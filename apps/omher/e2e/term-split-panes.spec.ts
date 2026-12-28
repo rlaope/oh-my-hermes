@@ -418,12 +418,10 @@ test("a held ⌘W closes one terminal, not one after another and then the window
   const [a, b] = await sessions(page, ["/w/a", "/w/b"]);
   await textarea(page, b).focus();
   const menuClose = () => page.evaluate(() => (window as unknown as { __omherMenuClose(): Promise<void> }).__omherMenuClose());
-  await page.keyboard.down("Meta");
-  await page.keyboard.down("w");
+  for (const key of ["Meta", "w"]) await page.keyboard.down(key);
   // the press and three repeats reach the menu
   for (let i = 0; i < 4; i++) await menuClose();
-  await page.keyboard.up("w");
-  await page.keyboard.up("Meta");
+  for (const key of ["w", "Meta"]) await page.keyboard.up(key);
   await expect(page.getByTestId(`close-toast-${b}`)).toBeVisible();
   await expect(page.getByTestId(`session-${a}`)).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { __omherWindowCloses?: number }).__omherWindowCloses ?? 0)).toBe(0);
@@ -432,10 +430,8 @@ test("a held ⌘W closes one terminal, not one after another and then the window
   await textarea(page, a).focus();
   // a person's next press comes later than the few ms by which the menu can hear a press before the page does
   await page.waitForTimeout(150);
-  await page.keyboard.down("Meta");
-  await page.keyboard.down("w");
+  for (const key of ["Meta", "w"]) await page.keyboard.down(key);
   await menuClose();
-  await page.keyboard.up("w");
-  await page.keyboard.up("Meta");
+  for (const key of ["w", "Meta"]) await page.keyboard.up(key);
   await expect(page.getByTestId(`session-${a}`)).toHaveCount(0);
 });

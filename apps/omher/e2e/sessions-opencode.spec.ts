@@ -26,11 +26,9 @@ async function open(page: Page, installed: string[]) {
 
 test("OpenCode not installed: the + menu row is dimmed and its tooltip names OpenCode's own install line", async ({ page }) => {
   await open(page, ["claude"]);
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-more").click();
+  for (const id of ["session-new", "session-more"]) await page.getByTestId(id).click();
   const row = page.getByTestId("session-menu").getByTestId("session-agent-opencode");
-  await expect(row).toContainText("OpenCode");
-  await expect(row).toContainText("Not installed");
+  for (const text of ["OpenCode", "Not installed"]) await expect(row).toContainText(text);
   await expect(row).toHaveAttribute("aria-disabled", "true");
   await expect(row).toHaveAttribute("title", "opencode was not found on this computer · install: npm install -g opencode-ai");
   // the official mark, not a letter

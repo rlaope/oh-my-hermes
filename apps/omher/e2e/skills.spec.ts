@@ -4,7 +4,7 @@
 // out as typed. The bubble keeps the text as typed with a monospace pill. A SESSIONS chat keeps its agent's own
 // `/` and `$` menu and never gets this picker.
 import { expect, test, type Page } from "@playwright/test";
-import { draftSession } from "./chat-actions";
+import { draftSession, openFriren } from "./chat-actions";
 import { mockReply, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -21,14 +21,6 @@ const sends = async () => (await calls()).filter((c) => c.op === "chat.send").ma
 const said = async () => (await calls()).filter((c) => c.op === "chat.send" || c.op === "chat.steer").map((c) => c.params.text);
 const lists = async () => (await calls()).filter((c) => c.op === "skills.list").length;
 const options = (page: Page) => page.getByTestId("skill-option");
-
-async function openFriren(page: Page) {
-  await page.goto("/");
-  await page.getByTestId("bot-friren").click();
-  await expect(page.getByTestId("header").getByText("Friren", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("composer")).toBeEnabled();
-  await page.getByTestId("composer").click();
-}
 
 test.beforeEach(mockResetHook(mock));
 

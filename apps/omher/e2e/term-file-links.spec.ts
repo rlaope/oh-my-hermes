@@ -5,7 +5,7 @@
 // file that could run, and does nothing for a missing path, in a terminal that reaches another computer, or with
 // Settings › Terminal "Open file paths" off.
 import { expect, test, type Page } from "@playwright/test";
-import { feed, mock, modKey, newTerminal, openApp, platformIsMac, pointAt, settle, mockResetHook } from "./term-find-helpers";
+import { feed, mock, newTerminal, openApp, platformIsMac, settle, mockResetHook, hover, modClick } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });
 test.beforeEach(mockResetHook(mock));
@@ -27,20 +27,6 @@ async function ready(page: Page, term: Record<string, unknown> = {}) {
 }
 
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherFileLinkCalls?: Call[] }).__omherFileLinkCalls ?? []).map(({ op, path, cwd, act }) => ({ op, path, cwd, act })));
-
-async function hover(page: Page, text: string) {
-  const p = await pointAt(page, text, 0, Math.min(text.length, 8));
-  await page.mouse.move(p.x - 3, p.y);
-  await page.mouse.move(p.x, p.y);
-  return p;
-}
-
-async function modClick(page: Page, p: { x: number; y: number }) {
-  const key = await modKey(page);
-  await page.keyboard.down(key);
-  await page.mouse.click(p.x, p.y);
-  await page.keyboard.up(key);
-}
 
 test("a path the computer has: only it is asked about, it is underlined with the line in the hint, and Cmd/Ctrl+click opens it", async ({ page }) => {
   await ready(page);

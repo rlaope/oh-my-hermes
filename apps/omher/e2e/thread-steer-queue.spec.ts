@@ -31,8 +31,7 @@ test("a follow-up whose steer the thread refuses is held with queue actions and 
   const b = page.locator("[data-testid=bubble-user][data-held]", { hasText: "keep the old timeout" });
   await expect(b).toBeVisible();
   await expect(b.getByTestId("queue-acts")).toBeVisible();
-  await expect(b.locator(".msg-wait")).toHaveCount(0);
-  await expect(b.locator(".msg-err")).toHaveCount(0);
+  for (const selector of [".msg-wait", ".msg-err"]) await expect(b.locator(selector)).toHaveCount(0);
   // held in omher: only the first message went to the thread
   expect((await calls("chat.send")).map((c) => c.params.text)).toEqual(["first running task"]);
   await mock("mock.emit", { events: [{ event: "turn.end", bot: "kami", session: id, outcome: "done" }] });

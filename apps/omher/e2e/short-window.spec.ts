@@ -227,8 +227,7 @@ test.describe("a short desktop window", () => {
     await rooms(1);
     await page.setViewportSize({ width: 1280, height: 600 });
     await page.goto("/");
-    await page.getByTestId("side-room-room-short-0").click();
-    await page.getByTestId("room-settings-btn").click();
+    for (const id of ["side-room-room-short-0", "room-settings-btn"]) await page.getByTestId(id).click();
     const pop = page.getByTestId("room-settings-pop");
     for (const height of [600, 520]) {
       await page.setViewportSize({ width: 1280, height });

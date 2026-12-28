@@ -8,7 +8,7 @@
 // 5. the input trace is off by default; on, typing a known secret into a terminal leaves lines that name the row, the
 //    writer, the byte count and the kinds of the bytes, never the text; it turns itself off after 30 minutes and says so.
 import { expect, test, type Page } from "@playwright/test";
-import { openKami, openBotList, chooseSessionFolder } from "./chat-actions";
+import { openKami, openBotList, newShell } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockReply(mockPort(), "r1", "checked-result");
@@ -44,14 +44,6 @@ async function general(page: Page) {
 
 /** The body an address carries, decoded. */
 const bodyOf = (url: string) => decodeURIComponent(new URL(url).search.split("&body=")[1]!.split("&labels=")[0]!);
-
-async function newShell(page: Page): Promise<string> {
-  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
-  await chooseSessionFolder(page);
-  await page.getByTestId("session-agent-shell").click();
-  await expect(page.getByTestId("terminal")).toBeVisible();
-  return (await page.getByTestId("terminal").getAttribute("data-session"))!;
-}
 
 test("the dialog shows the exact text; unticking a line takes it out of the address the opener gets", async ({ page }) => {
   const opened = await open(page);
@@ -236,9 +228,7 @@ test("the input trace: off by default; on, a secret typed into a terminal leaves
   await page.getByRole("button", { name: "Close settings" }).click();
   await page.getByTestId("terminal").click();
   await page.keyboard.type(SECRET);
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("Escape");
+  for (const key of ["Enter", "ArrowUp", "Escape"]) await page.keyboard.press(key);
   await general(page);
   await page.getByTestId("trace-copy").click();
   await expect(page.getByTestId("trace-copy")).toHaveText(/Lines copied: \d+/);

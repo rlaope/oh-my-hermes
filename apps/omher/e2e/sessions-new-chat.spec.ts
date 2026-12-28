@@ -285,8 +285,7 @@ test("the + menu: installed agents first by tier (the last one used has the focu
   // Home, ArrowDown, then Enter: Codex's New session chat opens at once (the menu opens on DSH, the last one used)
   await plus.click();
   await expect(menu.getByTestId("session-agent-dsh")).toBeFocused();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("ArrowDown");
+  for (const key of ["Home", "ArrowDown"]) await page.keyboard.press(key);
   await expect(menu.getByTestId("session-agent-codex")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");

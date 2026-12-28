@@ -29,8 +29,7 @@ test("model pill: single composer model control (none in header), popover lists 
   await expect(pill).toHaveCount(1);
   // the model's company mark sits before the name (Opus -> Claude)
   await expect(pill.locator('svg.model-ic[data-mark="claude"]')).toBeVisible();
-  await expect(pill).toContainText("Opus 5.5");
-  await expect(pill).toContainText("high");
+  for (const text of ["Opus 5.5", "high"]) await expect(pill).toContainText(text);
 
   await pill.click();
   const pop = page.getByTestId("model-pop");
@@ -187,15 +186,12 @@ test("settings opens and closes; theme Light sets data-theme; bot and provider p
   await page.getByTestId("settings-nav-bot-friren").click();
   const body = page.getByTestId("settings-page-bot-friren");
   await expect(body.locator(".st-gh")).toHaveText(["Messaging", "Where to reply", "Role and speech style", /^Persona/, "Memory", /^Automations/, "Elsewhere", "Open threads", "Profile", "Model", "Work"]);
-  await expect(body).toContainText("Sonnet 5.5");
-  await expect(body).toContainText("medium");
-  await expect(body).toContainText("friren");
+  for (const text of ["Sonnet 5.5", "medium", "friren"]) await expect(body).toContainText(text);
 
   // Providers: read-only list from models.options
   await page.getByTestId("settings-nav-providers").click();
   const list = page.getByTestId("providers-list");
-  await expect(list).toContainText("Claude (proxy)");
-  await expect(list).toContainText("OpenAI");
+  for (const text of ["Claude (proxy)", "OpenAI"]) await expect(list).toContainText(text);
   await expect(list.locator("input, select, textarea")).toHaveCount(0);
 
   await page.getByTestId("settings-nav-computer").click();

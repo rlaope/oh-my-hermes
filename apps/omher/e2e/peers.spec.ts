@@ -59,8 +59,7 @@ test("sidebar + → Connect over SSH: suggestions, Check, the exact command, Can
   // suggestions from ~/.ssh/config (the mock host's: no wildcard patterns)
   await expect(card.getByTestId("peer-suggestions")).toContainText("mini");
   await card.getByRole("button", { name: "build-box" }).click();
-  await expect(card.getByTestId("peer-host")).toHaveValue("build-box");
-  await expect(card.getByTestId("peer-label")).toHaveValue("build-box");
+  for (const id of ["peer-host", "peer-label"]) await expect(card.getByTestId(id)).toHaveValue("build-box");
   // a host the shell refuses cannot be checked
   await card.getByTestId("peer-host").fill("-oProxyCommand=sh");
   await expect(card.getByTestId("peer-host-bad")).toBeVisible();
@@ -97,8 +96,7 @@ test("the SSH marker: sidebar row, chat header, bot card and page; link state on
   await open(page);
   await attachMini(page);
   const row = page.getByTestId("ssh-mark-mac-mini:mini");
-  await expect(row).toContainText("SSH");
-  await expect(row).toContainText("Mac mini");
+  for (const text of ["SSH", "Mac mini"]) await expect(row).toContainText(text);
   await expect(row).toHaveAttribute("title", /demo@host\.example/);
   // the local bots carry none
   await expect(page.getByTestId("ssh-mark-kami")).toHaveCount(0);
@@ -169,8 +167,7 @@ test(`a bot asked to connect the Mac mini drafts it (${theme}): the chip opens t
   await expect(page.getByTestId("bubble-user").last().locator(".b")).toHaveText("맥미니 헤르메스 붙여줘");
   const chip = page.getByTestId("peer-chip");
   await expect(chip).toBeVisible();
-  await expect(chip).toContainText("Connect over SSH");
-  await expect(chip).toContainText("Mac mini");
+  for (const text of ["Connect over SSH", "Mac mini"]) await expect(chip).toContainText(text);
   // the chip stands for the block: no raw JSON and no user@host in the bubble above it
   const reply = page.getByTestId("bubble-bot").last();
   await expect(reply.locator(".b")).toContainText("SSH");
@@ -415,8 +412,7 @@ test("removing the computer whose bot is open leaves a bot open, not Pick a bot"
   await page.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
   await page.getByTestId("settings-nav-general").click();
   const section = page.getByTestId("remote-machines");
-  await section.getByTestId("remote-remove-mac-mini").click();
-  await section.getByTestId("remote-remove-yes-mac-mini").click();
+  for (const id of ["remote-remove-mac-mini", "remote-remove-yes-mac-mini"]) await section.getByTestId(id).click();
   await expect(page.getByTestId("bot-mac-mini:mini")).toHaveCount(0);
   await page.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
   await expect(page.getByTestId("chat-empty")).toHaveCount(0);
@@ -435,8 +431,7 @@ test("cancelling the card while Check runs closes the tunnel the check opened", 
   const card = await openSshCard(page);
   await card.getByTestId("peer-host").fill("demo@host.example");
   await card.getByTestId("peer-label").fill("Mac mini");
-  await card.getByTestId("peer-check").click();
-  await card.getByTestId("peer-cancel").click();
+  for (const id of ["peer-check", "peer-cancel"]) await card.getByTestId(id).click();
   await expect(card).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __closed: string[] }).__closed.length)).toBe(1);
 });

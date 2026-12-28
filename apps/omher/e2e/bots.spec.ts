@@ -116,10 +116,7 @@ test("bot page: what the bot has done (sessions per place, skills, routines)", a
   await expect(facts).toContainText("skills");
   await expect(facts).toContainText("2routines");
   const places = page.getByTestId("bot-places");
-  await expect(places).toContainText("Slack78");
-  await expect(places).toContainText("Discord48");
-  await expect(places).toContainText("Cron15");
-  await expect(places).toContainText("since");
+  for (const text of ["Slack78", "Discord48", "Cron15", "since"]) await expect(places).toContainText(text);
   await page.getByTestId("bot-open-chat").click();
   await expect(page.getByTestId("settings-view")).toHaveCount(0);
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
@@ -127,17 +124,13 @@ test("bot page: what the bot has done (sessions per place, skills, routines)", a
 
 test("All bots: a card per bot with status, model and places; search filters; a card opens the bot", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bots").click();
+  for (const id of ["nav-settings", "settings-nav-bots"]) await page.getByTestId(id).click();
   const grid = page.getByTestId("bots-grid");
   // kami, friren, Hermes and OMH TUI (the mention target)
   await expect(grid.locator(".bot-card")).toHaveCount(4);
   await expect(page.getByTestId("settings-nav-bots")).toContainText("4");
   const kami = page.getByTestId("bot-card-kami");
-  await expect(kami).toContainText("Kami");
-  await expect(kami).toContainText("Working");
-  await expect(kami).toContainText("Opus 5.5");
-  await expect(kami).toContainText("78");
+  for (const text of ["Kami", "Working", "Opus 5.5", "78"]) await expect(kami).toContainText(text);
   await expect(page.getByTestId("bot-card-default")).toContainText("Connected");
 
   await page.getByTestId("bots-search").fill("research");

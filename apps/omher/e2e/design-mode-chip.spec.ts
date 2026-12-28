@@ -98,8 +98,7 @@ test("composer design chips attach, focus, remove via button & Backspace, send f
   const chip = userBubble.getByTestId("bubble-design-chip");
   await expect(chip).toHaveCount(1);
   await expect(chip).toHaveAttribute("aria-expanded", "false");
-  await expect(chip).toContainText("<button#hero-cta.cta>");
-  await expect(chip).toContainText("src/Hero.tsx:29");
+  for (const text of ["<button#hero-cta.cta>", "src/Hero.tsx:29"]) await expect(chip).toContainText(text);
   await expect(userBubble.locator(".b")).toContainText("Make this button pill-shaped");
   await expect(userBubble.locator(".b")).not.toContainText("[UI Element from Preview]");
   await expect(userBubble.getByTestId("bubble-design-details")).toHaveCount(0);

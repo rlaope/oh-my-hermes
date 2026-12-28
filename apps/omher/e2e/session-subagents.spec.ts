@@ -102,8 +102,7 @@ test("the session header's panel button opens Plans for that session alone", asy
   await expect(box.locator("[data-testid=run-node]")).toHaveCount(2);
   await expect(box.getByTestId("node-title")).toHaveText(["Read a.txt first line", "Count lines of b.txt"]);
   // the bot's own runs are not listed in a session's panel
-  await expect(panel.getByTestId("cli-run-row")).toHaveCount(0);
-  await expect(panel.getByTestId("run-row")).toHaveCount(0);
+  for (const id of ["cli-run-row", "run-row"]) await expect(panel.getByTestId(id)).toHaveCount(0);
   // the fan-out card's Plans button opens the same panel
   await motionDone(page);
   await page.getByTestId("panel-button").click();

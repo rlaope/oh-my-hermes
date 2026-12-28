@@ -62,8 +62,7 @@ async function skillWithFile(page: Page) {
   // the message and the file stay in the box; no row, no attach, no send
   await expect(box).toHaveValue("fix this $plan ");
   await expect(page.getByTestId("attach-chip")).toHaveCount(1);
-  expect(await calls("chat.attach")).toEqual([]);
-  expect(await calls("chat.send")).toEqual([]);
+  for (const op of ["chat.attach", "chat.send"]) expect(await calls(op)).toEqual([]);
   await expect(page.getByTestId("bubble-user")).toHaveCount(rows);
   // the file goes: the refusal is about it, so it goes too; the text then sends hoisted and nothing red is left
   await page.getByTestId("attach-chip").getByTestId("attach-remove").click();

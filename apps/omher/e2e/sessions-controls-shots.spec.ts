@@ -2,7 +2,7 @@
 // under the box (branch, context) and a message sent while a turn runs, in a Claude Code chat.
 // Run with OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
 import { expect, test, type Page } from "@playwright/test";
-import { draftSession, sendWithKeyboard } from "./chat-actions";
+import { sendWithKeyboard, startClaudeChat } from "./chat-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -15,18 +15,6 @@ const TAG = process.env.OMHER_SHOT_TAG || "after";
 
 test.beforeEach(mockResetHook(mock));
 
-async function running(page: Page, theme: string) {
-  await page.addInitScript((t) => {
-    localStorage.setItem("omher.theme", t);
-    localStorage.removeItem("omher.sessions.recent");
-    (window as unknown as { __omherPickFolder: string }).__omherPickFolder = "/home/you/code/omher";
-  }, theme);
-  await page.goto("/");
-  await draftSession(page, "claude");
-  await sendWithKeyboard(page, "Look at the README and tell me what this repo does");
-  await expect(page.getByTestId("session-status")).toHaveText("Ready");
-}
-
 const shot = (page: Page, what: string, theme: string) =>
   page.screenshot({ path: join(SHOTS, `sessions-controls-${what}-${TAG}-${theme}.png`), animations: "disabled" });
 
@@ -34,7 +22,7 @@ for (const theme of ["dark", "light"] as const) {
   test(`shots ${theme}`, async ({ page }) => {
     test.skip(!SHOTS, "no shot folder");
     mkdirSync(SHOTS, { recursive: true });
-    await running(page, theme);
+    await startClaudeChat(page, theme, "Look at the README and tell me what this repo does");
     await page.mouse.move(900, 790);
 
     // the line under the box (before: folder only)

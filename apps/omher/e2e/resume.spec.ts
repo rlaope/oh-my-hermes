@@ -15,8 +15,7 @@ type Call = { op: string; agent?: string; cwd?: string; resume?: string; account
 const sessionCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
 /** Found → Download → Ready, where the button opens the confirm. */
 async function toReady(page: Page) {
-  await page.getByTestId("update-btn").click();
-  await page.getByTestId("update-download").click();
+  for (const id of ["update-btn", "update-download"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
 }
 const updCalls = (page: Page) => page.evaluate(() => (window as unknown as { __updCalls: string[] }).__updCalls);

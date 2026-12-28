@@ -242,10 +242,8 @@ test("many providers collapse into a calm +N pill that opens an interactive over
   await expect(card).toHaveAttribute("data-view", "more");
   const items = card.getByTestId("usage-more-item");
   await expect(items).toHaveCount(3);
-  await expect(items.nth(0)).toContainText("Antigravity");
-  await expect(items.nth(0)).toContainText("12M tok");
-  await expect(items.nth(1)).toContainText("API usage");
-  await expect(items.nth(1)).toContainText("$12.40 · 30d");
+  for (const text of ["Antigravity", "12M tok"]) await expect(items.nth(0)).toContainText(text);
+  for (const text of ["API usage", "$12.40 · 30d"]) await expect(items.nth(1)).toContainText(text);
   await expect(items.nth(2)).toContainText("Grok");
 
   // drill into Antigravity detail card from the hovered overview (pins automatically), then navigate back

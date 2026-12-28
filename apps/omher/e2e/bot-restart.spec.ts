@@ -13,6 +13,7 @@
 // 8. ko/ja/zh: no raw keys.
 // Shots: OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after (bot-restart-<what>-<tag>-<theme>.png).
 import { expect, test, type Page } from "@playwright/test";
+import { openLocalizedKami as setup } from "./chat-actions";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -23,18 +24,6 @@ const TAG = process.env.OMHER_SHOT_TAG || "after";
 
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
-
-async function setup(page: Page, theme: "dark" | "light" = "dark", lang = "en") {
-  await page.addInitScript(
-    ([t, l]) => {
-      localStorage.setItem("omher.theme", t as string);
-      localStorage.setItem("omher.lang", l as string);
-    },
-    [theme, lang] as const,
-  );
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-}
 
 async function shot(page: Page, what: string, theme: string) {
   if (!SHOTS) return;

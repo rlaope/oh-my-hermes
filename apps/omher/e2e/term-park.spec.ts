@@ -311,8 +311,7 @@ test("the bottom panel's terminal parks while hidden and shows its shell's outpu
   await expect.poll(() => parkedCount(page)).toBe(0);
   await page.keyboard.press("Control+Backquote");
   await expect(page.getByTestId("termpanel")).toBeVisible();
-  await expect(shown).toContainText("login shell in");
-  await expect(shown).toContainText("printed while parked");
+  for (const text of ["login shell in", "printed while parked"]) await expect(shown).toContainText(text);
 });
 
 test("a terminal in a mode the snapshot cannot restore (mouse tracking) is not parked", async ({ page }) => {
@@ -357,8 +356,7 @@ test("a parked terminal whose CLI ends goes on as the shell in the remade xterm,
   await out(page, sp, "shell output after the CLI ended\r\n");
   await show(page, a);
   const rows = page.locator('[data-testid="terminal"] .xterm-rows');
-  await expect(rows).toContainText("login shell in");
-  await expect(rows).toContainText("shell output after the CLI ended");
+  for (const text of ["login shell in", "shell output after the CLI ended"]) await expect(rows).toContainText(text);
   const text = (await stateOf(page, a)).lines.join("\n");
   const at = (s: string) => text.indexOf(s);
   expect(at("printed before parking")).toBeGreaterThanOrEqual(0);

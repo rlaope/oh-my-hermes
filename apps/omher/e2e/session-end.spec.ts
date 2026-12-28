@@ -6,7 +6,7 @@
 // back as they were. A cancelled logoff resumes saving with one save. Without the notice the same deaths do reach
 // what was saved (the control case), which is why the stop is needed.
 import { expect, test, type Page } from "@playwright/test";
-import { openTerminalInFolder } from "./terminal-actions";
+import { openTerminalInFolder, typeLine } from "./terminal-actions";
 import { mockAck, mockPort, mockResetHook } from "./bridge-client";
 
 const mock = mockAck(mockPort(), "x1", "op-only");
@@ -45,12 +45,6 @@ async function newShell(page: Page, folder: string): Promise<string> {
   const id = (await list(page)).find((r) => !before.includes(r.id))!.id;
   await expect(screen(page)).toContainText("(mock)");
   return id;
-}
-
-async function typeLine(page: Page, text: string) {
-  await page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
-  await page.keyboard.type(text);
-  await page.keyboard.press("Enter");
 }
 
 /** Two Shell rows, both saved as running, the second one's terminal changed since its last history save. */

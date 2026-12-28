@@ -291,8 +291,7 @@ test("chat line: toolsets pinned, no line, and the bot's switch is never asked",
   await askKami(page, NEEDS);
   await expect.poll(async () => (await calls("computer.status")).length).toBe(1);
   await expect(page.getByTestId("computer-line")).toHaveCount(0);
-  expect(await calls("computer.bot")).toEqual([]);
-  expect(await calls("computer.toggle")).toEqual([]);
+  for (const op of ["computer.bot", "computer.toggle"]) expect(await calls(op)).toEqual([]);
 });
 
 test("chat line: on Windows it says this PC, and Turn on ends without Allow access", async ({ page }) => {

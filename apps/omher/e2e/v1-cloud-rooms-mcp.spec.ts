@@ -212,8 +212,7 @@ test("a native whole-room selection includes earlier pages while a partial drag 
   await box.evaluate((el) => window.getSelection()?.selectAllChildren(el));
   await expect(box.locator(".rm-msg")).toHaveCount(240);
   const selected = await page.evaluate(() => window.getSelection()?.toString());
-  expect(selected).toContain("Entry #1.");
-  expect(selected).toContain("Entry #240.");
+  for (const text of ["Entry #1.", "Entry #240."]) expect(selected).toContain(text);
   await expect(page.getByTestId("room-msg-240")).toBeInViewport();
 
   // Move while copying, then release the temporary expansion. The same message
@@ -226,8 +225,7 @@ test("a native whole-room selection includes earlier pages while a partial drag 
   await page.evaluate(() => window.getSelection()!.removeAllRanges());
   await expect(box.locator(".rm-msg").first()).toBeAttached();
   await expect(box.locator(".rm-show-all")).toBeAttached();
-  await expect(page.getByTestId("room-msg-1")).not.toBeAttached();
-  await expect(page.getByTestId("room-msg-240")).not.toBeAttached();
+  for (const id of ["room-msg-1", "room-msg-240"]) await expect(page.getByTestId(id)).not.toBeAttached();
   await expect(anchor).toBeInViewport();
   await expect.poll(async () => Math.abs(await anchor.evaluate((el) => el.getBoundingClientRect().top) - y)).toBeLessThan(1);
 
@@ -370,8 +368,7 @@ test("1B-cleanup: quiet rooms show days idle and multi-select disband requires c
   await page.getByTestId("side-rooms-bulk-disband").click();
   const dlg = page.getByTestId("rooms-bulk-confirm");
   await expect(dlg).toBeVisible();
-  await expect(dlg).toContainText("Old Triage");
-  await expect(dlg).toContainText("Old Script Room");
+  for (const text of ["Old Triage", "Old Script Room"]) await expect(dlg).toContainText(text);
   const cancelBtn = page.getByTestId("rooms-bulk-confirm-cancel");
   const okBtn = page.getByTestId("rooms-bulk-confirm-ok");
   await expect(cancelBtn).toBeFocused();

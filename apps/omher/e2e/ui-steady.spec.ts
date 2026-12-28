@@ -90,8 +90,7 @@ test("Items: the bot's status changing keeps the open item and the list (no spin
   await page.addInitScript(() => localStorage.removeItem("omher.tasks"));
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-items").click();
+  for (const id of ["tasks-open", "tasks-scope-items"]) await page.getByTestId(id).click();
   const row = page.getByTestId("items-row-t_f278fe85");
   await expect(row).toBeVisible();
   await row.click();
@@ -229,8 +228,7 @@ test("Items: a late reply for the bot no longer picked never replaces the picked
   const reply = await holdReplies(page, ["kanban.list"]);
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
-  await page.getByTestId("tasks-open").click();
-  await page.getByTestId("tasks-scope-items").click();
+  for (const id of ["tasks-open", "tasks-scope-items"]) await page.getByTestId(id).click();
   const chip = page.getByTestId("items-bot");
   const pick = async (name: string) => {
     await chip.click();

@@ -8,7 +8,7 @@
 // 5. x -> confirm -> the row goes (thread.remove); Cancel keeps it and sends nothing.
 // Shots (taken first): OMHER_SHOTS=<dir> -> threads-{menu,states-dark,states-light,confirm}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply, mockPort, mockResetHook } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook, restoreKamiHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -66,9 +66,7 @@ async function seed(page: Page) {
 }
 
 test.beforeEach(mockResetHook(mock));
-test.afterEach(async () => {
-  await mock("mock.manual", { bot: "kami", on: false });
-});
+test.afterEach(restoreKamiHook(mock));
 
 test.describe("shots", () => {
   // 2x, so the 1px connector and its rounded elbows read in the pictures as on a Retina screen

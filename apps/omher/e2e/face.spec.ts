@@ -5,7 +5,7 @@
 // where the agent's mark is the face.
 import { expect, test, type Page } from "@playwright/test";
 import { openKamiWithHistory, openKami, draftSession, sendWithKeyboard } from "./chat-actions";
-import { mockReply } from "./bridge-client";
+import { mockReply, manualKamiHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -94,10 +94,7 @@ async function settled(page: Page) {
   await page.waitForTimeout(260); // the activity ticker's slide (220 ms)
 }
 
-test.beforeEach(async () => {
-  await mock("mock.reset");
-  await mock("mock.manual", { bot: "kami" });
-});
+test.beforeEach(manualKamiHook(mock));
 
 test("a bot's face stays put from send to answer: typing, a recalled-memories status, a tool, streaming, done", async ({ page }) => {
   await openKamiWithHistory(page);

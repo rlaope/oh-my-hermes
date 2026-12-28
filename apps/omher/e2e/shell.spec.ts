@@ -45,8 +45,7 @@ test("sidebar lists the mock bots and search filters them", async ({ page }) => 
   await expect(page.getByTestId("bot-kami").getByTestId("live-ring")).toBeVisible();
   await page.getByLabel("Search bots and terminals").fill("fri");
   await expect(page.getByTestId("bot-friren")).toBeVisible();
-  await expect(page.getByTestId("bot-kami")).toHaveCount(0);
-  await expect(page.getByTestId("bot-default")).toHaveCount(0);
+  for (const id of ["bot-kami", "bot-default"]) await expect(page.getByTestId(id)).toHaveCount(0);
   await page.getByLabel("Search bots and terminals").fill("");
   await expect(page.getByTestId("bot-default")).toBeVisible();
 });
@@ -120,8 +119,7 @@ test("header right holds the panel button and composer holds the model pill; nam
   // one control in header right: the panel button; model pill sits in the composer
   expect(await right.locator("button, a, [role=button], input, select").count()).toBe(1);
   await expect(right.locator(":scope > *").last()).toHaveAttribute("data-testid", "panel-button");
-  await expect(page.getByTestId("model-pill")).toContainText("Opus 5.5");
-  await expect(page.getByTestId("model-pill")).toContainText("high");
+  for (const text of ["Opus 5.5", "high"]) await expect(page.getByTestId("model-pill")).toContainText(text);
   const details = page.getByTestId("details");
   expect((await details.boundingBox())?.width ?? 0).toBeLessThan(2);
   await page.getByTestId("who").click();

@@ -73,8 +73,7 @@ for (const [width, lang] of [[390, "en"], [390, "ko"], [320, "en"]] as const) {
 
     await p.getByTestId("room-narrow-board").tap();
     await expect(p.getByTestId("room-board")).toBeVisible();
-    await p.getByTestId("room-narrow-chat").tap();
-    await p.getByTestId("room-settings-btn").tap();
+    for (const id of ["room-narrow-chat", "room-settings-btn"]) await p.getByTestId(id).tap();
     await expect(p.getByTestId("room-settings-pop")).toBeInViewport({ ratio: 1 });
     await p.getByTestId("room-settings-btn").tap();
 
@@ -145,8 +144,7 @@ for (const [width, lang] of [[390, "en"], [390, "ko"], [320, "en"]] as const) {
   test(`Settings › Usage on a ${width}px phone (${lang}): a quota source keeps its words on one line, clear of the edges`, async ({ page, browser }) => {
     const p = await phone(browser, page, width, lang);
     await p.locator(".menu-b").tap();
-    await p.getByTestId("nav-settings").tap();
-    await p.getByTestId("settings-nav-usage").tap();
+    for (const id of ["nav-settings", "settings-nav-usage"]) await p.getByTestId(id).tap();
     const buttons = p.locator("[data-testid^='usage-source-row-'] .mseg button");
     await expect(buttons.first()).toBeAttached();
     const words = await buttons.evaluateAll((els) =>

@@ -78,8 +78,7 @@ test("Settings > Terminal: Show images is on by default; off drops an open termi
   await expect.poll(() => storageLimit(page)).toBe(32);
   await feed(page, `\r\n${SIXEL}\r\n`);
   await expect.poll(async () => (await probe(page)).images).toBe(1);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   await expect(page.getByTestId("term-images-row")).toContainText("Show images in the terminal");
   const sw = page.getByTestId("term-images");
   await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");

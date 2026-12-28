@@ -134,8 +134,7 @@ test("with the setting off nothing shows; turned off while one shows, it leaves"
 
 test("the Settings › Terminal switch is on by default", async ({ page }) => {
   await openApp(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-terminal").click();
+  for (const id of ["nav-settings", "settings-nav-terminal"]) await page.getByTestId(id).click();
   const row = page.getByTestId("term-agent-asks-row");
   await expect(row).toContainText("Agent asks in Needs you");
   await expect(page.getByTestId("term-agent-asks").getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");

@@ -88,8 +88,7 @@ test("a silent run: no notification, no unread, no badge call, no line", async (
   await page.getByTestId("bot-friren").click();
   await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("timeline")).toBeVisible();
-  await expect(page.getByTestId("watch-line")).toHaveCount(0);
-  await expect(page.getByTestId("routine-line")).toHaveCount(0);
+  for (const id of ["watch-line", "routine-line"]) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
 test("40 answers that came in while omher was closed: one summary notification, unread 9+ (40 in its tooltip)", async ({ page }) => {

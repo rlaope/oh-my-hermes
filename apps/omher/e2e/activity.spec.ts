@@ -72,16 +72,14 @@ test("live actions and elapsed time are visible before hover, arguments and skil
   await act.getByTestId("activity-skills").hover();
   await expect(page.getByTestId("activity-skills-item").locator("code")).toHaveText("/plan");
   await page.keyboard.press("Escape");
-  await expect(act.getByTestId("activity-now")).toHaveCount(0);
-  await expect(act.getByTestId("activity-elapsed")).toHaveCount(0);
+  for (const id of ["activity-now", "activity-elapsed"]) await expect(act.getByTestId(id)).toHaveCount(0);
   await expect(tl.getByTestId("bubble-bot").last()).toContainText("keep-alive");
 
   const { actions, tips }: { actions: string[]; tips: string[] } = await page.evaluate(() => (window as any).__actTexts);
   expect(actions).toEqual(expect.arrayContaining(["Looking into it…", "Running a command", "Using skill", "Reading", "Searching"]));
   expect(actions.at(-1)).toBe("Working");
   expect(actions.join(" ")).not.toMatch(/git log|router\.py|502 upstream/);
-  expect(tips).not.toContain("Running a command");
-  expect(tips).not.toContain("Looking into it…");
+  for (const text of ["Running a command", "Looking into it…"]) expect(tips).not.toContain(text);
   expect(tips).toEqual(
     expect.arrayContaining(["Reading src/gateway/router.py", "Searching 502 upstream"]),
   );
@@ -252,8 +250,7 @@ test("a file path still appears on ring hover and keyboard focus, then yields to
   await page.mouse.move(5, 5);
   await expect(tip).toBeHidden();
   await toggle.focus();
-  await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Tab");
+  for (const key of ["Shift+Tab", "Tab"]) await page.keyboard.press(key);
   await expect(tip).toBeVisible();
   await toggle.press("Enter");
   await expect(live.getByTestId("activity-details")).toContainText("report.ts");

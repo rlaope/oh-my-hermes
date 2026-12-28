@@ -205,8 +205,7 @@ test("two servers whose names read alike: Remove names the config entry and what
   await page.keyboard.press("Enter");
   await expect(ask).toHaveCount(0);
   await expect(remove).toBeFocused();
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Escape");
+  for (const key of ["Enter", "Escape"]) await page.keyboard.press(key);
   await expect(ask).toHaveCount(0);
   await expect(remove).toBeFocused();
   expect((await calls("apps.remove")).length).toBe(0);

@@ -26,8 +26,7 @@ async function open(page: Page, seed?: object) {
   const names = await bots();
   if (seed) await mock("mock.connections", { bots: { [names[0]]: seed, [names[1]]: { plugins: OFF, managers: OFF } } });
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-connections").click();
+  for (const id of ["nav-settings", "settings-nav-connections"]) await page.getByTestId(id).click();
   await expect(page_(page)).toBeVisible();
   return names;
 }
@@ -62,8 +61,7 @@ test("by keyboard: / finds, arrows move, Enter opens, Escape comes back to the r
   await expect(page.getByTestId("cn-detail")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(slack).toBeFocused();
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("Escape");
+  for (const key of ["ArrowUp", "Escape"]) await page.keyboard.press(key);
   await expect(page.getByTestId("cn-search")).toHaveValue("");
 });
 

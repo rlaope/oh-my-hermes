@@ -1,7 +1,7 @@
 // Settings › Providers with long catalogs (Nous Portal 58, OpenRouter 60): compact rows, one open provider,
 // vendor-grouped models, a filter for long lists, and no horizontal overflow at the 900px minimum width.
 import { expect, test, type Page } from "@playwright/test";
-import { mockReply } from "./bridge-client";
+import { mockReply, mockResetHook } from "./bridge-client";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 
@@ -20,17 +20,14 @@ test.beforeEach(async () => {
   await mock("mock.reset");
   await mock("mock.providers", { fixture: "long" });
 });
-test.afterAll(async () => {
-  await mock("mock.reset");
-});
+test.afterAll(mockResetHook(mock));
 
 test("compact rows: mark, name, slug, in use, count; only the provider in use is open, current model first", async ({ page }) => {
   await openProviders(page);
   const nous = page.getByTestId("provider-row-nous");
   await expect(nous).toContainText("Nous Portal");
   await expect(nous.locator(".pv-slug")).toHaveText("nous");
-  await expect(nous).toContainText("in use");
-  await expect(nous).toContainText("58 models");
+  for (const text of ["in use", "58 models"]) await expect(nous).toContainText(text);
   await expect(nous.locator('[data-mark="nous"]')).toHaveCount(1);
   await expect(page.getByTestId("provider-row-openrouter").locator('[data-mark="openrouter"]')).toHaveCount(1);
   await expect(page.getByTestId("provider-row-openrouter")).toContainText("60 models");

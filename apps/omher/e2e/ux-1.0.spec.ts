@@ -47,8 +47,7 @@ test("Details on a bot with nothing elsewhere: no Slack-thread note, and its tim
   const note = panel.getByTestId("where-note");
   await expect(note).toContainText("OMH TUI");
   // no "Reply there" / ↗ when there is nothing to reply to or open
-  await expect(note).not.toContainText("↗");
-  await expect(note).not.toContainText("답장");
+  for (const text of ["↗", "답장"]) await expect(note).not.toContainText(text);
 });
 
 test("Details › Routines and the Schedule tab say cadence and last run in the UI language", async ({ page }) => {

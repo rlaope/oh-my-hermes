@@ -5,8 +5,8 @@
 // delegation logs for the models and routes, and a synthetic 40-node run for the layout.
 import { expect, test, type Page } from "@playwright/test";
 import { openKami } from "./chat-actions";
-import { mockReply, mockResetHook, openBridge, trackRequests } from "./bridge-client";
-import { dockPanel } from "./panel-dock";
+import { mockReply, mockResetHook, openBridge, trackRequests, rewriteReply as rewrite } from "./bridge-client";
+import { dockPanel, showRunList as showList } from "./panel-dock";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const FAN = "dag:20261102_235818_fcfb1bdd/codex-coexist";
@@ -49,13 +49,6 @@ async function openRuns(page: Page, bot = "kami") {
 async function mod(page: Page) {
   return (await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform))) ? "Meta" : "Control";
 }
-/** Unfolds the list when it sits folded into the selected plan's header ("All 7 plans ▾"). */
-async function showList(page: Page) {
-  const t = page.getByTestId("run-list-toggle");
-  await expect(t).toBeVisible();
-  if ((await t.getAttribute("aria-expanded")) === "false") await t.click();
-  await expect(page.getByTestId("run-list")).toBeVisible();
-}
 /** A row of the list: by its plan's title (a row shows the goal; the title is in its tooltip), or by its text. */
 const rowOf = (page: Page, text: string | RegExp, testId = "run-row") =>
   typeof text === "string" ? page.locator(`[data-testid="${testId}"][title*="${text}"]`) : page.getByTestId(testId).filter({ hasText: text });
@@ -71,18 +64,6 @@ const full = (page: Page) => page.locator('[data-testid="run-graph-box"].max');
 const nodeOf = (root: ReturnType<typeof panel>, id: string) => root.locator(`[data-testid="run-node"][data-node="${id}"]`);
 /** The glyphs of the terminal's box view: none of them is drawn here. */
 const GLYPHS = /[✓✗●○◌↻←▽╎¦▪▼↓]/;
-/** Rewrites what the page hears from the bridge: `fix(op, result)` may change a reply's result in place. */
-async function rewrite(page: Page, fix: (op: string, result: any) => void) {
-  await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
-    const { server, ops } = trackRequests(ws);
-    server.onMessage((raw) => {
-      const msg = JSON.parse(String(raw));
-      const op = ops.get(msg.id);
-      if (msg.ok && op) fix(op, msg.result);
-      ws.send(JSON.stringify(msg));
-    });
-  });
-}
 /** The entrance (boxes one by one, then the lines) is over. */
 const settled = (page: Page) => page.waitForTimeout(1500);
 /** Every CSS transition that is running has finished (the 120ms ease of a box, a line's colour): what is read next
@@ -322,8 +303,7 @@ test("the run's header is plain text in the app's font: the title leads, a statu
   await expect(head.getByTestId("run-plan-goal")).toContainText("OMH suggests its own skills to Codex fanouts");
   // the "OMH / DAG · 6 tasks" line is gone, and nothing names Hermes
   await expect(head.getByTestId("run-plan-source")).toHaveCount(0);
-  await expect(head).not.toContainText("OMH / DAG");
-  await expect(head).not.toContainText("Hermes");
+  for (const text of ["OMH / DAG", "Hermes"]) await expect(head).not.toContainText(text);
   const look = await head.evaluate((e) => {
     const s = getComputedStyle(e);
     const css = (sel: string) => getComputedStyle(e.querySelector(sel)!);
@@ -1108,8 +1088,7 @@ test("a plan cancelled before anything started says Cancelled, not 'Not started'
   await expect(panel(page).locator('[data-testid="run-node"][data-state="cancelled"]')).toHaveCount(6);
   await expect(plan.getByTestId("run-state")).toHaveText("Cancelled");
   await expect(plan).not.toContainText("Not started");
-  await expect(plan.getByTestId("run-plan-start")).toHaveCount(0);
-  await expect(plan.getByTestId("run-plan-edit")).toHaveCount(0);
+  for (const id of ["run-plan-start", "run-plan-edit"]) await expect(plan.getByTestId(id)).toHaveCount(0);
 });
 
 test("clicking a node opens its detail under 'Node details'; a failed node offers 'Ask in chat', which only prefills the composer", async ({ page }) => {
@@ -1151,8 +1130,7 @@ test("clicking a node opens its detail under 'Node details'; a failed node offer
   expect(ring[3]).toBe("1px");
   // the keyboard's focus is a ring of its own, outside the box
   await box.locator('[data-testid="run-node"][data-node="t4-fence"]').focus();
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Shift+Tab");
+  for (const key of ["Tab", "Shift+Tab"]) await page.keyboard.press(key);
   expect(await box.locator('[data-testid="run-node"][data-node="t4-fence"]').evaluate((e) => [getComputedStyle(e).outlineStyle, getComputedStyle(e).outlineWidth, getComputedStyle(e).outlineOffset])).toEqual(["solid", "2px", "2px"]);
   // the failed node: a red "failed", the reason, a quiet prefill button
   await box.locator('[data-testid="run-node"][data-node="t1-discovery"]').click();
@@ -1248,8 +1226,7 @@ test("88 sub-runs: the first 8 rows, running then failed first; 'Show all 88' op
   // the full view shows every sub-run; none has a parent to name
   await box.getByTestId("graph-expand").click();
   await expect(full(page).getByTestId("run-node")).toHaveCount(88);
-  await expect(full(page).getByTestId("run-more")).toHaveCount(0);
-  await expect(full(page).getByTestId("node-parents")).toHaveCount(0);
+  for (const id of ["run-more", "node-parents"]) await expect(full(page).getByTestId(id)).toHaveCount(0);
   await expect(full(page).getByTestId("run-canvas")).not.toContainText("Start node");
   const calls = (await mock("mock.calls")).calls.map((c: any) => c.op);
   expect(calls.filter((op: string) => WRITES.includes(op))).toEqual([]);
@@ -1508,8 +1485,7 @@ test("a delegate fan-out without a dag is its own run of one frontier", async ({
   await expect(box.getByTestId("run-plan-where")).toContainText(" · main");
   await expect(box.getByTestId("run-plan")).not.toContainText("Hermes / helpers");
   await expect(box.getByTestId("run-graph")).toHaveAttribute("data-frontiers", "1");
-  await expect(box.getByTestId("run-edge")).toHaveCount(0);
-  await expect(box.getByTestId("run-deps")).toHaveCount(0);
+  for (const id of ["run-edge", "run-deps"]) await expect(box.getByTestId(id)).toHaveCount(0);
 });
 
 test("a delegate_task in chat: one plain sentence per dag part, a read-only status, and the run opens", async ({ page }) => {

@@ -65,8 +65,7 @@ test("Codex: a waiting message has no buttons and goes out after the turn", asyn
   const b = bubble(page, "also check the changelog");
   await expect(b.getByTestId("bubble-queued")).toHaveText("Waiting");
   await b.hover();
-  await expect(b.getByTestId("queue-acts")).toHaveCount(0);
-  await expect(b.getByTestId("queue-mark")).toHaveCount(0);
+  for (const id of ["queue-acts", "queue-mark"]) await expect(b.getByTestId(id)).toHaveCount(0);
   // held in omher: not sent to the agent yet
   expect(await sent(page)).toEqual(["/status", "/slow"]);
   await expect.poll(() => sent(page), { timeout: 15000 }).toEqual(["/status", "/slow", "also check the changelog"]);

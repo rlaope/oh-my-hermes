@@ -13,7 +13,7 @@
 // Shots (dark, 1440x900) when OMHER_SHOTS=<dir>: termexit-back-to-shell.png, termexit-codex-after.png,
 // termexit-korean-font.png.
 import { expect, test, type Page } from "@playwright/test";
-import { openTerminalInFolder } from "./terminal-actions";
+import { openTerminalInFolder, typeLine } from "./terminal-actions";
 import { mockAck, mockResetHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -59,12 +59,6 @@ async function newTerm(page: Page, agent: string, folder: string): Promise<strin
   const id = (await list(page)).find((r) => !before.includes(r.id))!.id;
   await expect(screen(page)).toContainText("(mock)");
   return id;
-}
-
-async function typeLine(page: Page, text: string) {
-  await page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
-  await page.keyboard.type(text);
-  await page.keyboard.press("Enter");
 }
 
 async function shot(page: Page, name: string) {

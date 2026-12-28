@@ -16,7 +16,7 @@
 // threads-chat, terminals-folders-collapsed, bot-reveal-before, bot-reveal-after, sidebar-dark-scrolled (the dock).
 import { expect, test, type Page } from "@playwright/test";
 import { openTerminalInFolder } from "./terminal-actions";
-import { mockReply, mockPort, mockResetHook } from "./bridge-client";
+import { mockReply, mockPort, mockResetHook, restoreKamiHook } from "./bridge-client";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -226,9 +226,7 @@ async function cutRows(page: Page): Promise<string[]> {
 }
 
 test.beforeEach(mockResetHook(mock));
-test.afterEach(async () => {
-  await mock("mock.manual", { bot: "kami", on: false });
-});
+test.afterEach(restoreKamiHook(mock));
 
 test.describe("shots", () => {
   test.use({ deviceScaleFactor: 2, viewport: { width: 1440, height: 900 } });

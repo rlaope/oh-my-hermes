@@ -10,6 +10,7 @@
 // 7. the sidebar's Tasks row counts the review requests of the shown accounts.
 // Shots (OMHER_SHOTS=<dir>): tasks-me-dark, tasks-me-light, accounts-github.
 import { expect, test, type Page } from "@playwright/test";
+import { taskRow, now } from "./task-host";
 import { captureShots } from "./screenshots";
 import { mockReply, mockPort, mockResetHook } from "./bridge-client";
 
@@ -18,30 +19,8 @@ const SHOTS = process.env.OMHER_SHOTS || "";
 const A = "octo@github.com";
 const B = "octo-work@github.com";
 
-const now = () => Math.floor(Date.now() / 1000);
 const D = 86_400;
-type Row = Record<string, unknown>;
-function item(repo: string, number: number, p: Row = {}): Row {
-  return {
-    repo,
-    number,
-    title: `Item ${repo}#${number}`,
-    url: `https://github.com/${repo}/pull/${number}`,
-    pr: true,
-    draft: false,
-    state: "open",
-    author: "octo",
-    labels: [],
-    created: now() - 10 * D,
-    updated: now() - number * 60,
-    asked: false,
-    ci: "",
-    review: "",
-    conflict: false,
-    requested: 0,
-    ...p,
-  };
-}
+const item = taskRow({ title: "Item", author: "octo", age: 10 * D });
 
 function ghData(opts: { failB?: "auth" | "rate" } = {}) {
   const accounts = [
@@ -240,8 +219,7 @@ test("the account chips filter to one account, the badge follows, and the list g
   // the repository holding a CI failure comes first; each repository is one group
   const groups = await page.locator(".tk-me-sec").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
   expect(groups.slice(0, 2)).toEqual(["me-sec-octo/app", "me-sec-work/api"]);
-  expect(groups).toContain("me-sec-other/lib");
-  expect(groups).toContain("me-sec-acme/site");
+  for (const text of ["me-sec-other/lib", "me-sec-acme/site"]) expect(groups).toContain(text);
 });
 
 test("keys: j / k move, Enter opens the drawer as that row's account, o opens the browser", async ({ page }) => {

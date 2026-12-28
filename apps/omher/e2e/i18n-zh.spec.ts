@@ -123,9 +123,7 @@ for (const width of [1280, 900]) {
 test("Enter that commits an IME composition does not save a rename or pick a model", async ({ page }) => {
   await openZh(page);
   // rename: composing Enter keeps the field open; a plain Enter saves
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-kami").click();
-  await page.getByTestId("rename").click();
+  for (const id of ["nav-settings", "settings-nav-bot-kami", "rename"]) await page.getByTestId(id).click();
   const field = page.getByTestId("rename-input");
   await field.fill("小咪");
   await field.dispatchEvent("keydown", { key: "Enter", keyCode: 229, isComposing: true, bubbles: true });
@@ -175,8 +173,7 @@ test("a first run takes the language from the system; an install that already ra
 
 test("dates follow the language: the bot page's 'since' and the usage reset times", async ({ page }) => {
   await openZh(page);
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-kami").click();
+  for (const id of ["nav-settings", "settings-nav-bot-kami"]) await page.getByTestId(id).click();
   const since = page.locator(".be-since");
   if (await since.count()) await expect(since).toHaveText(/^自 \d{4}年\d{1,2}月\d{1,2}日 起$/);
 });

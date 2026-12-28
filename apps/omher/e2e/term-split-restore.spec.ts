@@ -3,7 +3,7 @@
 // that came back paused show paused in their pane, with Resume, which starts that one in place. Settings › Terminal ›
 // Dim unfocused panes changes how bright the panes without the keyboard are, in TERMINALS and the bottom panel alike.
 import { expect, test, type Page } from "@playwright/test";
-import { mock, usePlatform, mockResetHook } from "./term-find-helpers";
+import { mock, mockResetHook, openKept as open } from "./term-find-helpers";
 import { closeFromSidebar, dragRowOnto, openFromSidebar, type Side } from "./split-drag-helpers";
 
 type Sessions = { startTerminal(a: string, cwd: string): string };
@@ -11,18 +11,6 @@ const start = (page: Page, cwd: string) => page.evaluate((c) => (window as unkno
 const term = (page: Page, id: string) => page.locator(`[data-testid="terminal"][data-session="${id}"]`);
 const pane = (page: Page, id: string) => page.locator(`[data-testid="split-pane"][data-session="${id}"]`);
 const mac = (page: Page) => page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-
-async function open(page: Page) {
-  await usePlatform(page);
-  await page.addInitScript(() => {
-    if (!sessionStorage.getItem("__kept")) {
-      for (const k of ["omher.sessions.recent", "omher.sessions.open", "omher.resume", "omher.splits", "omher.termpanel.tabs", "__omherMockHistory", "omher.term"]) localStorage.removeItem(k);
-      sessionStorage.setItem("__kept", "1");
-    }
-  });
-  await page.goto("/");
-  await expect(page.getByTestId("bot-kami")).toBeVisible();
-}
 
 /** `pick`'s TERMINALS row dragged onto the `side` part of `from`'s pane (`from` is on screen). */
 async function split(page: Page, from: string, side: Side, pick: string) {

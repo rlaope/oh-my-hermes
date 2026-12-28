@@ -1,6 +1,6 @@
 // Node-side clients for mock-bridge.mjs. Every call has its own socket, even
 // when a spec reuses the same request ID for several operations.
-import { expect, type WebSocketRoute } from "@playwright/test";
+import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 
 export function openBridge(port: number) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=e2e`);
@@ -77,4 +77,31 @@ export function trackRequests(ws: WebSocketRoute) {
     server.send(raw);
   });
   return { server, ops };
+}
+
+/** Rewrites what the page hears from the bridge: `fix(op, result)` may change a reply's result in place. */
+export async function rewriteReply(page: Page, fix: (op: string, result: any) => void) {
+  await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
+    const { server, ops } = trackRequests(ws);
+    server.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      const op = ops.get(msg.id);
+      if (msg.ok && op) fix(op, msg.result);
+      ws.send(JSON.stringify(msg));
+    });
+  });
+}
+
+/** Start each test with a reset bridge and manual control of Kami's next turn. */
+export function manualKamiHook(mock: Request<unknown>) {
+  return async () => {
+    await mock("mock.reset");
+    await mock("mock.manual", { bot: "kami" });
+  };
+}
+
+export function restoreKamiHook(mock: Request<unknown>) {
+  return async () => {
+    await mock("mock.manual", { bot: "kami", on: false });
+  };
 }

@@ -246,8 +246,7 @@ test("a chain written in Hermes' config is shown read-only", async ({ page }) =>
   await expect(section.getByTestId("backup-readonly")).toHaveText(
     "This list was written in Hermes' config, and omher will not rewrite it.",
   );
-  await expect(section.getByTestId("backup-add")).toHaveCount(0);
-  await expect(section.getByTestId("backup-remove")).toHaveCount(0);
+  for (const id of ["backup-add", "backup-remove"]) await expect(section.getByTestId(id)).toHaveCount(0);
   expect(await sets()).toEqual([]);
 });
 
@@ -267,9 +266,7 @@ test("a switch to the backup model during a turn leaves a compact expandable pil
   // collapsed by default: quiet one-line model switch pill, verbose HTTP 429 detail stays hidden
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(toggle).toHaveAttribute("aria-label", /Sonnet 5\.5 → x-ai\/grok-4\.7/);
-  await expect(toggle).toContainText("Sonnet 5.5");
-  await expect(toggle).toContainText("x-ai/grok-4.7");
-  await expect(toggle).toContainText("rate limit");
+  for (const text of ["Sonnet 5.5", "x-ai/grok-4.7", "rate limit"]) await expect(toggle).toContainText(text);
   await expect(notice.getByTestId("system-detail")).toHaveCount(0);
   // compact single row without dead pseudo-element spacer height, and painted with a real surface token
   const box = await notice.boundingBox();
