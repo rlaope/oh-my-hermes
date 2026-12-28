@@ -309,6 +309,21 @@ class SwitchTests(HandOverCase):
                 self.managed = managed
                 self.refused("administrator")
 
+    def test_an_administrator_who_says_what_the_person_chose_is_no_reason_to_refuse(self) -> None:
+        """Mutation: compare with what OMH would write into an empty config."""
+        self.assertEqual(hand_over.switch(self.write(SMALL, "coder"), True)["status"], "on")
+        for own, managed, fits in (("default_assignee: coder", {"default_assignee": "Coder"}, True), ("default_assignee: coder", {"default_assignee": "default"}, False),
+                                   ("auto_decompose: yes", {"auto_decompose": True}, True), ("auto_decompose: true", {"auto_decompose": False}, True),
+                                   ("auto_decompose: false", {"auto_decompose": True}, False), ("max_spawn: 2", {"auto_decompose": "off"}, True)):
+            with self.subTest(own=own, managed=managed):
+                self.managed = {"kanban": managed}
+                self.write(f"{FRESH}\nkanban:\n  {own}\n")
+                if fits:
+                    self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
+                    self.assertIn(own, self.text())
+                else:
+                    self.refused("administrator")
+
     def test_kanban_that_was_there_before_stays_after_off(self) -> None:
         before = FRESH.replace("[hermes-cli]", "[hermes-cli, kanban]")
         self.write(before)

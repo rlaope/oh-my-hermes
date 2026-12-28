@@ -204,10 +204,11 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
     if managed is None:
         raise CannotHandOver("Hermes did not say what your administrator's config sets, and that goes before what OMH would write here")
     leaves |= {"kanban.default_assignee": profile, "kanban.auto_decompose": "false"}
-    for path in ("kanban.default_assignee", "kanban.auto_decompose"):
-        if (value := _holds(managed, path)) not in _NOTHING and str(value).lower() != leaves[path]:
-            raise CannotHandOver(f"your administrator's config sets `{path}`, and that goes before what OMH would write here")
-    if card_contract.worker(home, text) == profile:
+    worker, split = card_contract.worker(home, text), str(config_scalar_text(text, ("kanban", "auto_decompose")) or "false").lower() not in _OFF
+    for path, fits in (("kanban.default_assignee", lambda value: value == worker), ("kanban.auto_decompose", lambda value: split or value in _OFF)):
+        if (value := _holds(managed, path)) not in _NOTHING and not fits(str(value).strip().lower()):
+            raise CannotHandOver(f"your administrator's config sets `{path}`, and that goes before what OMH would write here or you chose")
+    if worker == profile:
         leaves["delegation.oneshot_max_children"] = "3"
         if not any(_given(own, path) or _holds(managed, path) not in _NOTHING for path in (f"delegation.{key}" for key in ROUTE_KEYS)):
             leaves["delegation.backend"] = "omh"  # a review runs on another maker's model; who set anything of the helpers' route keeps it
