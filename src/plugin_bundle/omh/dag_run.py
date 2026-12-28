@@ -1748,7 +1748,7 @@ def _runs(child: Mapping[str, Any]) -> bool:
 def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, Any]], verify: bool = False) -> Mapping[str, Any] | None:
     """The child that speaks for this attempt: one that still runs before one that ended, one nobody asked to stop
     before one asked, one Hermes still means to resume before others asked, and of those the newest. Of the ended
-    ones the last to end, for it left the report, unless something speaks against the newest; a restart ended a lost one last if none began after it, unless a later
+    ones the last to end, for it left the report, unless something speaks against one that can have ended later; a restart ended a lost one last if none began after it, unless a later
     process replaced it or another one failed after it began. An end nobody saw (the answer to a stop, "not running") says only that it began before."""
     out = _number(attempt.get("handed_out_at")) or 0.0
     # A short park can end within the normal binding slack: its old child must not take the fresh attempt.
@@ -1761,15 +1761,19 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
                and (number := (child.get("dag") or {}).get("attempt")) in (None, attempt.get("n"))
                and (number and not child.get("lost") or (_number(child.get("started_at")) or 0.0) >= out - slack)]
 
-    def end(child: Mapping[str, Any]) -> float:
+    def bounds(child: Mapping[str, Any]) -> tuple[float, float, float | None]:
+        """The earliest and the latest this child can have ended, and how long it ran."""
         stop = child.get("stop") or {}
         began = _number(child.get("resumed_at")) or _number(child.get("started_at")) or 0.0
         seen = stop.get("observed_at") if stop.get("status") != "not_running" else None
         told = _number(seen) or _number(child.get("exit_observed_at")) or began
-        ran = _number(stop.get("duration_ms"))  # Hermes tells the ends of a batch together, when its slowest is done
-        if ran == 0:  # Hermes' filler for a run it cut off or that raised: when is not known, so the newest start decides
-            return told if child is matched[-1] else began
-        return told if ran is None else min(told, began + ran / 1000.0)
+        ran = _number(stop.get("duration_ms"))
+        return min(told, began + (ran or 0.0) / 1000.0), told, ran  # it can have waited before it ran, and be told of late
+
+    def end(child: Mapping[str, Any]) -> float:
+        first, last, ran = bounds(child)
+        # 0 is Hermes' filler for a run it cut off or that raised: when is not known, so the newest start decides.
+        return last if ran is None or ran == 0 and child is matched[-1] else first
 
     def standing(child: Mapping[str, Any]) -> tuple[int, float]:
         if _runs(child):
@@ -1782,11 +1786,11 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
     chosen = max(reversed(matched), key=standing, default=None)
     if not chosen or _runs(chosen):
         return chosen
-    # `end` is a guess: Hermes may hold a helper back before it runs, or tell of it late. So what speaks against the newest
-    # one always stands, by its last start and by its first (the other may only have been continued), and a check step's
-    # other helper counts only when it is known to have used tools.
-    newest = matched[-1]
-    for one in (newest, max(reversed(matched), key=first_start)):
+    # `end` is a guess. So what speaks against another one stands unless that one was told of before the chosen can have
+    # ended; of the newest it always does, by its last start and by its first (the other may only have been continued).
+    # A check step's other helper counts only when it is known to have used tools.
+    newest, least = matched[-1], bounds(chosen)[0]
+    for one in (newest, max(reversed(matched), key=first_start), *(other for other in matched if bounds(other)[1] >= least)):
         used = child_tools(one) if verify else None
         if cut_short(one) or used and not verify_ran(used):
             return one

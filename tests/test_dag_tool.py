@@ -3124,18 +3124,31 @@ class AutoResumeTests(unittest.TestCase):
                     settled = call(action="settle", run="feat", node="api", outcome="accepted")
                 self.assertEqual(settled.get("reason"), "child_reported_failure" if ended == "error" else None, settled)
 
-    def test_a_helper_that_failed_at_once_does_not_outrank_its_replacement(self) -> None:
-        """Mutation: take a running time of 0 for none: a late notice puts the failure after the good end."""
-        moment = time.time()
-        with homes() as home:
-            self.out(home, moment, probes=hermes_process(1000))
-            with patch_modules(hermes_process(1000)), patch.object(dag_tool.time, "time", return_value=moment + 90):
-                start(home, "child-b", "sa-b", "Node api [dag:feat/api]", now=moment + 10)
-                stop(home, "child-b", "completed", duration_ms=20_000, now=moment + 30)
-                stop(home, "child-api", "error", duration_ms=0, now=moment + 80)
-                handoff(home, "feat", "api", "done")
-                reply = call(action="settle", run="feat", node="api", outcome="accepted")
-        self.assertEqual(reply["status"], "ok", reply)
+    def test_a_failure_stands_unless_it_was_told_before_the_good_end(self) -> None:
+        """Which of two ended last is only known when one was told of before the other can have ended.
+        Mutations: order them by their guessed ends; ask only the newest and the last made for a failure; let every older failure stand."""
+        api, second, third = ("child-api", "sa-api"), ("child-b", "sa-b"), ("child-c", "sa-c")
+        for name, starts, ends, reason in (
+                # (who, start), (who, how it ended, how long it ran, when it was told)
+                ("told before", ((second, 10),), ((api, "error", 0, 15), (second, "completed", 20, 30)), None),
+                ("told late", ((second, 10),), ((second, "completed", 20, 30), (api, "error", 0, 80)), "child_reported_failure"),
+                ("told before the good one was, which may have ended first", ((second, 10),),
+                 ((api, "error", 10, 20), (second, "completed", 8, 40)), "child_reported_failure"),
+                ("both continued, one held back", ((second, 5), (api, 10), (second, 12)),
+                 ((second, "completed", 8, 20), (api, "error", 9.95, 20.05)), "child_reported_failure"),
+                ("the middle one of three", ((second, 5), (third, 6)),
+                 ((api, "completed", 30, 31), (third, "completed", 34, 40), (second, "error", 34, 41)), "child_reported_failure")):
+            with self.subTest(name), homes() as home:
+                now = time.time() - 200
+                self.out(home, now, probes=hermes_process(1000))
+                with patch_modules(hermes_process(1000)):
+                    for (child, helper), at in starts:
+                        start(home, child, helper, "Node api [dag:feat/api]", turn="", now=now + at)
+                    for (child, _), status, seconds, at in ends:
+                        stop(home, child, status, duration_ms=int(seconds * 1000), now=now + at)
+                    handoff(home, "feat", "api", "done")
+                    reply = call(action="settle", run="feat", node="api", outcome="accepted")
+                self.assertEqual(reply.get("reason"), reason, reply)
 
     def test_a_helper_hermes_cut_off_did_not_end_when_it_began(self) -> None:
         """Mutation: read Hermes' filler of 0 ms as a running time: the good end before the cut decides."""

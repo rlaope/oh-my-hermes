@@ -1088,10 +1088,11 @@ class ContinuedHelperTests(unittest.TestCase):
     def test_what_was_told_against_a_continued_helper_counts_whatever_is_told_after(self) -> None:
         """No stored result says how the continued run ended, so nobody knows which run a notice is of.
         Mutations: keep the notices in the shared list alone, which 32 others empty and a clock set back hides; let the newest `completed` win;
-        keep the last notice alone."""
+        keep the last notice alone; read the one a helper keeps only while the shared list holds something."""
         moment = time.time()
         for role, notices, others, at, reason in (
                 ("", (("error", ()),), 40, 130, "child_reported_failure"), ("", (("error", ()),), 0, 60, "child_reported_failure"),
+                ("", (("error", ()),), -1, 60, "child_reported_failure"),
                 ("", (("error", ()), ("completed", ())), 40, 130, "child_reported_failure"), ("", (("completed", ()),), 40, 130, None),
                 ("verify", (("completed", ("read_file",)), ("completed", ())), 0, 130, "verify_never_ran"),
                 ("verify", (("completed", ()), ("completed", ("terminal",))), 0, 130, None)):
@@ -1103,6 +1104,9 @@ class ContinuedHelperTests(unittest.TestCase):
                 for number in range(others):
                     stop(home, f"another-{number}", now=moment + at + 5)
                 ask_stop(home, "sa-a", {"error": "No live subagent"}, session=parent, now=moment + 140)
+                if others < 0:  # they are older than a day by now, the helper is not
+                    path = ledger_path(home.omh, PARENT)
+                    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "unjoined_stops": []}), encoding="utf-8")
                 self.assertEqual(self._settle(parent, moment + 141).get("reason"), reason)
 
     def test_a_helper_the_release_before_continued_does_not_pass_on_its_first_calls_result(self) -> None:
