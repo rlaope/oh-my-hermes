@@ -35,19 +35,24 @@ def _legacy_handoff(paths, *, session_id: str = ""):
                                       inspection={"snapshots": _memory_snapshots(paths), "conflicts": []})
 
 
+def _scope_snapshot(scope: dict, items: dict) -> dict:
+    return {"schema_version": "omh_memory_scope/v2", "scope": scope, "items": items, "tombstones": {}}
+
+
+def _update(item_id: str, scope: dict, *, key: str, value: str, summary: str) -> dict:
+    return {"op": "update", "item_id": item_id, "scope": scope, "key": key, "value": value, "summary": summary}
+
+
 def _batch(label: str, *, scope: dict[str, str] | None = None) -> dict[str, object]:
     return {
         "schema_version": "memory_update_batch/v1",
         "source_surface": "test",
         "updates": [
-            {
-                "op": "update",
-                "item_id": label,
-                "scope": scope or {"kind": "project", "ref": "default"},
-                "key": label.replace("-", "_"),
-                "value": f"value for {label}",
-                "summary": f"Remember {label}",
-            }
+            _update(
+                label, scope or {"kind": "project", "ref": "default"},
+                key=label.replace("-", "_"), value=f"value for {label}",
+                summary=f"Remember {label}",
+            )
         ],
     }
 
@@ -67,37 +72,27 @@ def _apply_worker(home: str, batch_id: str, barrier: object, ready: object, queu
 
 
 def _live_project_scope() -> dict:
-    return {
-        "schema_version": "omh_memory_scope/v2",
-        "scope": {"kind": "project", "ref": "default"},
-        "items": {
-            "live-target": {
-                "item_id": "live-item",
-                "revision": 1,
-                "key": "live_key",
-                "summary": "Original reviewed value",
-                "value": "original",
-            }
-        },
-        "tombstones": {},
-    }
+    return _scope_snapshot({"kind": "project", "ref": "default"}, {
+        "live-target": {
+            "item_id": "live-item",
+            "revision": 1,
+            "key": "live_key",
+            "summary": "Original reviewed value",
+            "value": "original",
+        }
+    })
 
 
 def _move_project_scope() -> dict:
-    return {
-        "schema_version": "omh_memory_scope/v2",
-        "scope": {"kind": "project", "ref": "default"},
-        "items": {
-            "move-target": {
-                "item_id": "move-item",
-                "revision": 1,
-                "key": "move_key",
-                "summary": "Move reviewed value",
-                "value": "move value",
-            }
-        },
-        "tombstones": {},
-    }
+    return _scope_snapshot({"kind": "project", "ref": "default"}, {
+        "move-target": {
+            "item_id": "move-item",
+            "revision": 1,
+            "key": "move_key",
+            "summary": "Move reviewed value",
+            "value": "move value",
+        }
+    })
 
 
 def _review_item(paths, staged: dict, item_id: str, decision: str) -> dict:
@@ -638,12 +633,10 @@ class MemoryBatchTests(TestCase):
             source_bytes = source_path.read_bytes()
             destination_path = paths.memory_dir / "scopes" / "runs" / "destination.json"
             destination_path.parent.mkdir(parents=True)
-            write_sorted_json_fixture(destination_path, {
-                "schema_version": "omh_memory_scope/v2",
-                "scope": {"kind": "run", "ref": "destination"},
-                "items": {"live-item": {"item_id": "live-item", "value": "concurrent"}},
-                "tombstones": {},
-            })
+            write_sorted_json_fixture(destination_path, _scope_snapshot(
+                {"kind": "run", "ref": "destination"},
+                {"live-item": {"item_id": "live-item", "value": "concurrent"}},
+            ))
 
             result = apply_approved_memory_update_batch(paths, staged["batch_id"])
 
@@ -667,12 +660,10 @@ class MemoryBatchTests(TestCase):
                 calls += 1
                 if calls == 2:
                     destination_path.parent.mkdir(parents=True)
-                    write_sorted_json_fixture(destination_path, {
-                        "schema_version": "omh_memory_scope/v2",
-                        "scope": {"kind": "run", "ref": "destination"},
-                        "items": {"live-item": {"item_id": "live-item", "value": "concurrent"}},
-                        "tombstones": {},
-                    })
+                    write_sorted_json_fixture(destination_path, _scope_snapshot(
+                        {"kind": "run", "ref": "destination"},
+                        {"live-item": {"item_id": "live-item", "value": "concurrent"}},
+                    ))
 
             result = apply_approved_memory_update_batch(
                 paths,
@@ -791,20 +782,15 @@ class MemoryBatchTests(TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             scope_path = paths.memory_dir / "scopes" / "project.json"
             scope_path.parent.mkdir(parents=True)
-            write_json_fixture(scope_path, {
-                "schema_version": "omh_memory_scope/v2",
-                "scope": {"kind": "project", "ref": "default"},
-                "items": {
-                    "item-a": {
-                        "item_id": "item-a",
-                        "revision": 1,
-                        "key": "shared_key",
-                        "summary": "Existing logical target",
-                        "value": "existing value",
-                    }
-                },
-                "tombstones": {},
-            })
+            write_json_fixture(scope_path, _scope_snapshot({"kind": "project", "ref": "default"}, {
+                "item-a": {
+                    "item_id": "item-a",
+                    "revision": 1,
+                    "key": "shared_key",
+                    "summary": "Existing logical target",
+                    "value": "existing value",
+                }
+            }))
             batch = _batch("target-b")
             updates = batch["updates"]
             if not isinstance(updates, list) or not isinstance(updates[0], dict):
@@ -848,14 +834,11 @@ class MemoryBatchTests(TestCase):
             if not isinstance(updates, list) or not isinstance(updates[0], dict):
                 self.fail("batch fixture updates must contain a mapping")
             updates.append(
-                {
-                    "op": "update",
-                    "item_id": "second-review-target",
-                    "scope": {"kind": "run", "ref": "run-1"},
-                    "key": "second_review_target",
-                    "value": "second value",
-                    "summary": "Second review target",
-                }
+                _update(
+                    "second-review-target", {"kind": "run", "ref": "run-1"},
+                    key="second_review_target", value="second value",
+                    summary="Second review target",
+                )
             )
             staged = stage_memory_update_batch(paths, batch)
             candidate_path, candidate = _read_candidate(paths, staged)
@@ -942,20 +925,15 @@ class MemoryBatchTests(TestCase):
             )
             for path, scope, target_ref, key in scopes:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                write_sorted_json_fixture(path, {
-                    "schema_version": "omh_memory_scope/v2",
-                    "scope": scope,
-                    "items": {
-                        target_ref: {
-                            "item_id": "shared-id",
-                            "revision": 1,
-                            "key": key,
-                            "summary": f"Existing {key}",
-                            "value": f"value for {key}",
-                        }
-                    },
-                    "tombstones": {},
-                })
+                write_sorted_json_fixture(path, _scope_snapshot(scope, {
+                    target_ref: {
+                        "item_id": "shared-id",
+                        "revision": 1,
+                        "key": key,
+                        "summary": f"Existing {key}",
+                        "value": f"value for {key}",
+                    }
+                }))
             batch = {
                 "schema_version": "memory_update_batch/v1",
                 "source_surface": "test",
@@ -976,20 +954,15 @@ class MemoryBatchTests(TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             scope_path = paths.memory_dir / "scopes" / "project.json"
             scope_path.parent.mkdir(parents=True)
-            write_json_fixture(scope_path, {
-                "schema_version": "omh_memory_scope/v2",
-                "scope": {"kind": "project", "ref": "default"},
-                "items": {
-                    "old-ref": {
-                        "item_id": "old-ref",
-                        "revision": 1,
-                        "key": "shared_key",
-                        "summary": "Existing logical target",
-                        "value": "existing value",
-                    }
-                },
-                "tombstones": {},
-            })
+            write_json_fixture(scope_path, _scope_snapshot({"kind": "project", "ref": "default"}, {
+                "old-ref": {
+                    "item_id": "old-ref",
+                    "revision": 1,
+                    "key": "shared_key",
+                    "summary": "Existing logical target",
+                    "value": "existing value",
+                }
+            }))
             batch = _batch("new-ref")
             updates = batch["updates"]
             if not isinstance(updates, list) or not isinstance(updates[0], dict):
@@ -1032,22 +1005,14 @@ class MemoryBatchTests(TestCase):
                 "schema_version": "memory_update_batch/v1",
                 "source_surface": "test",
                 "updates": [
-                    {
-                        "op": "update",
-                        "item_id": "project-item",
-                        "scope": {"kind": "project", "ref": "default"},
-                        "key": "project_item",
-                        "value": "project value",
-                        "summary": "Project item",
-                    },
-                    {
-                        "op": "update",
-                        "item_id": "thread-item",
-                        "scope": {"kind": "thread", "ref": "thread-1"},
-                        "key": "thread_item",
-                        "value": "thread value",
-                        "summary": "Thread item",
-                    },
+                    _update(
+                        "project-item", {"kind": "project", "ref": "default"},
+                        key="project_item", value="project value", summary="Project item",
+                    ),
+                    _update(
+                        "thread-item", {"kind": "thread", "ref": "thread-1"},
+                        key="thread_item", value="thread value", summary="Thread item",
+                    ),
                 ],
             }
             first = self._stage_and_remember(paths, first_batch)
@@ -1085,19 +1050,14 @@ class MemoryBatchTests(TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             scope_path = paths.memory_dir / "scopes" / "project.json"
             scope_path.parent.mkdir(parents=True)
-            write_json_fixture(scope_path, {
-                "schema_version": "omh_memory_scope/v2",
-                "scope": {"kind": "project", "ref": "default"},
-                "items": {
-                    "legacy-target": {
-                        "item_id": credential,
-                        "key": "safe_key",
-                        "summary": "Safe legacy summary",
-                        "value": "safe legacy value",
-                    }
-                },
-                "tombstones": {},
-            })
+            write_json_fixture(scope_path, _scope_snapshot({"kind": "project", "ref": "default"}, {
+                "legacy-target": {
+                    "item_id": credential,
+                    "key": "safe_key",
+                    "summary": "Safe legacy summary",
+                    "value": "safe legacy value",
+                }
+            }))
 
             with self.assertRaises(ValueError) as caught:
                 stage_memory_update_batch(paths, _batch("legacy-target"))
@@ -1132,14 +1092,11 @@ class MemoryBatchTests(TestCase):
             if not isinstance(updates, list):
                 self.fail("batch fixture updates must be a list")
             updates.append(
-                {
-                    "op": "update",
-                    "item_id": "defer-membership",
-                    "scope": {"kind": "project", "ref": "default"},
-                    "key": "defer_membership",
-                    "value": "value for deferred membership",
-                    "summary": "Remember deferred membership",
-                }
+                _update(
+                    "defer-membership", {"kind": "project", "ref": "default"},
+                    key="defer_membership", value="value for deferred membership",
+                    summary="Remember deferred membership",
+                )
             )
             staged = stage_memory_update_batch(paths, batch)
             decisions = {
@@ -1160,14 +1117,10 @@ class MemoryBatchTests(TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             batch = _batch("remember")
             batch["updates"].append(
-                {
-                    "op": "update",
-                    "item_id": "defer",
-                    "scope": {"kind": "project", "ref": "default"},
-                    "key": "defer",
-                    "value": "value for defer",
-                    "summary": "Remember defer",
-                }
+                _update(
+                    "defer", {"kind": "project", "ref": "default"},
+                    key="defer", value="value for defer", summary="Remember defer",
+                )
             )
             staged = stage_memory_update_batch(paths, batch)
             decisions = {staged["items"][0]["item_id"]: "remember", staged["items"][1]["item_id"]: "defer"}
@@ -1182,14 +1135,11 @@ class MemoryBatchTests(TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             batch = _batch("project-item")
             batch["updates"].append(
-                {
-                    "op": "update",
-                    "item_id": "thread-item",
-                    "scope": {"kind": "thread", "ref": "thread-1"},
-                    "key": "thread_item",
-                    "value": "value for thread-item",
-                    "summary": "Remember thread-item",
-                }
+                _update(
+                    "thread-item", {"kind": "thread", "ref": "thread-1"},
+                    key="thread_item", value="value for thread-item",
+                    summary="Remember thread-item",
+                )
             )
             staged = self._stage_and_remember(paths, batch)
             writes = 0

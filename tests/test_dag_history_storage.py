@@ -11,6 +11,7 @@ from unittest.mock import patch
 from _assertions import assert_fields
 import _load_local_omh  # noqa: F401
 
+from _delegation_graphs import saved_attempt, saved_run, saved_step
 from _delegation_state import PARENT, homes, start, stop  # noqa: E402
 from omh.plugin_bundle.omh.dag_run import (  # noqa: E402
     DAG_SCHEMA_VERSION,
@@ -52,36 +53,17 @@ def _write_dag_record(
 ) -> Path:
     path = record_path(omh_home, session_id, file_stem or run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "schema_version": DAG_SCHEMA_VERSION,
-        "run": run_id,
-        "session_id": session_id if record_session_id is None else record_session_id,
-        "name": name,
-        "created_at": updated_at - 10.0,
-        "updated_at": updated_at,
-        "repairs": {},
-        "nodes": nodes
-        if nodes is not None
-        else [
-            {
-                "id": "step-1",
-                "label": "Step 1",
-                "prompt": "Do step 1",
-                "category": "quick",
-                "depends_on": [],
-                "write_scope": [],
-                "attempts": [
-                    {
-                        "n": 1,
-                        "handed_out_at": updated_at - 5.0,
-                        "settled_at": updated_at,
-                        "outcome": "accepted",
-                        "token": "tok-1",
-                    }
-                ],
-            }
+    record = saved_run(
+        DAG_SCHEMA_VERSION, run_id, session_id if record_session_id is None else record_session_id,
+        name, updated_at,
+        nodes if nodes is not None else [
+            saved_step(
+                "step-1", "Step 1", "Do step 1",
+                depends_on=[],
+                attempts=[saved_attempt(updated_at - 5.0, updated_at, "tok-1")],
+            ),
         ],
-    }
+    )
     write_run(path, record)
     return path
 
@@ -158,15 +140,11 @@ class DagHistoryStorageTests(unittest.TestCase):
                 name="Older Shared",
                 updated_at=NOW + 10.0,
                 nodes=[
-                    {
-                        "id": "step-1",
-                        "label": "Older Step",
-                        "prompt": "old",
-                        "category": "quick",
-                        "depends_on": [],
-                        "write_scope": [],
-                        "attempts": [{"n": 1, "handed_out_at": NOW + 5.0, "settled_at": NOW + 10.0, "outcome": "accepted"}],
-                    }
+                    saved_step(
+                        "step-1", "Older Step", "old",
+                        depends_on=[],
+                        attempts=[{"n": 1, "handed_out_at": NOW + 5.0, "settled_at": NOW + 10.0, "outcome": "accepted"}],
+                    )
                 ],
             )
             start(home, "child-old", "sa-old", "Older Step", parent=SEG_1, now=NOW + 6.0)
@@ -181,15 +159,11 @@ class DagHistoryStorageTests(unittest.TestCase):
                 name="Newer Shared",
                 updated_at=NOW + 30.0,
                 nodes=[
-                    {
-                        "id": "step-1",
-                        "label": "Newer Step",
-                        "prompt": "new",
-                        "category": "quick",
-                        "depends_on": [],
-                        "write_scope": [],
-                        "attempts": [{"n": 1, "handed_out_at": NOW + 25.0}],
-                    }
+                    saved_step(
+                        "step-1", "Newer Step", "new",
+                        depends_on=[],
+                        attempts=[{"n": 1, "handed_out_at": NOW + 25.0}],
+                    )
                 ],
             )
             start(home, "child-new", "sa-new", "Newer Step", parent=SEG_2, now=NOW + 26.0)
@@ -228,15 +202,11 @@ class DagHistoryStorageTests(unittest.TestCase):
                 "run-cross",
                 updated_at=NOW + 10.0,
                 nodes=[
-                    {
-                        "id": "step-1",
-                        "label": "Cross Step",
-                        "prompt": "work",
-                        "category": "quick",
-                        "depends_on": [],
-                        "write_scope": [],
-                        "attempts": [{"n": 2, "handed_out_at": NOW + 10.0}],
-                    }
+                    saved_step(
+                        "step-1", "Cross Step", "work",
+                        depends_on=[],
+                        attempts=[{"n": 2, "handed_out_at": NOW + 10.0}],
+                    )
                 ],
             )
             home.rotate(SEG_1, SEG_2, at=NOW + 12.0)
@@ -325,24 +295,16 @@ class DagHistoryStorageTests(unittest.TestCase):
                 "run-pruned",
                 updated_at=old_ts,
                 nodes=[
-                    {
-                        "id": "step-open",
-                        "label": "Open Step",
-                        "prompt": "open",
-                        "category": "quick",
-                        "depends_on": [],
-                        "write_scope": [],
-                        "attempts": [{"n": 1, "handed_out_at": old_ts}],
-                    },
-                    {
-                        "id": "step-pending",
-                        "label": "Pending Step",
-                        "prompt": "pending",
-                        "category": "quick",
-                        "depends_on": ["step-open"],
-                        "write_scope": [],
-                        "attempts": [],
-                    },
+                    saved_step(
+                        "step-open", "Open Step", "open",
+                        depends_on=[],
+                        attempts=[{"n": 1, "handed_out_at": old_ts}],
+                    ),
+                    saved_step(
+                        "step-pending", "Pending Step", "pending",
+                        depends_on=["step-open"],
+                        attempts=[],
+                    ),
                 ],
             )
             listed = list_dag_history(home.omh, home.hermes, SEG_1, now=NOW)
@@ -372,15 +334,7 @@ class DagHistoryStorageTests(unittest.TestCase):
                 "run-unattempted",
                 updated_at=old_ts,
                 nodes=[
-                    {
-                        "id": "step-1",
-                        "label": "Not Started",
-                        "prompt": "todo",
-                        "category": "quick",
-                        "depends_on": [],
-                        "write_scope": [],
-                        "attempts": [],
-                    }
+                    saved_step("step-1", "Not Started", "todo", depends_on=[], attempts=[])
                 ],
             )
             listed = list_dag_history(home.omh, home.hermes, SEG_1, now=NOW)

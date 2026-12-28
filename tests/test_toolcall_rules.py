@@ -55,6 +55,14 @@ BOX_LEAK_RULE = {
 
 
 class _RuleHomeTestCase(unittest.TestCase):
+    def _invoke(self, hook, tool_name, tool_input, *, session_id="session-a"):
+        return hook(
+            tool_name=tool_name,
+            tool_input=tool_input,
+            session_id=session_id,
+            omh_home=str(self.home),
+        )
+
     def setUp(self):
         _reset_state()
         # Register cleanup even if a subclass's setup fails (#1731).
@@ -182,11 +190,8 @@ class LoadAndValidateTest(_RuleHomeTestCase):
 class DirectiveTest(_RuleHomeTestCase):
     def test_matching_call_is_blocked_with_rule_text(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
-        directive = toolcall_rule_directive(
-            tool_name="write_file",
-            tool_input={"path": "src/lib.rs", "content": "let s = Box::leak(name);"},
-            session_id="session-a",
-            omh_home=str(self.home),
+        directive = self._invoke(
+            toolcall_rule_directive, "write_file", {"path": "src/lib.rs", "content": "let s = Box::leak(name);"},
         )
         self.assertIsNotNone(directive)
         self.assertEqual(directive["action"], "block")
@@ -195,31 +200,18 @@ class DirectiveTest(_RuleHomeTestCase):
     def test_non_matching_call_proceeds(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         self.assertIsNone(
-            toolcall_rule_directive(
-                tool_name="write_file",
-                tool_input={"path": "src/lib.rs", "content": "Arc::new(name)"},
-                session_id="session-a",
-                omh_home=str(self.home),
+            self._invoke(
+                toolcall_rule_directive, "write_file", {"path": "src/lib.rs", "content": "Arc::new(name)"},
             )
         )
 
     def test_tool_scope_filters(self):
         _write_rules(self.home, [{**BOX_LEAK_RULE, "tools": ["patch"]}])
         self.assertIsNone(
-            toolcall_rule_directive(
-                tool_name="write_file",
-                tool_input={"content": "Box::leak"},
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            self._invoke(toolcall_rule_directive, "write_file", {"content": "Box::leak"})
         )
         self.assertIsNotNone(
-            toolcall_rule_directive(
-                tool_name="patch",
-                tool_input={"content": "Box::leak"},
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            self._invoke(toolcall_rule_directive, "patch", {"content": "Box::leak"})
         )
 
     def test_repeat_once_fires_once_per_session(self):
@@ -239,56 +231,31 @@ class DirectiveTest(_RuleHomeTestCase):
     def test_string_tool_input_is_matched_directly(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         self.assertIsNotNone(
-            toolcall_rule_directive(
-                tool_name="execute_code",
-                tool_input='{"code": "Box::leak(x)"}',
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            self._invoke(toolcall_rule_directive, "execute_code", '{"code": "Box::leak(x)"}')
         )
 
     def test_empty_tool_name_proceeds(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         self.assertIsNone(
-            toolcall_rule_directive(
-                tool_name="",
-                tool_input={"content": "Box::leak"},
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            self._invoke(toolcall_rule_directive, "", {"content": "Box::leak"})
         )
 
 
 class HookWiringTest(_RuleHomeTestCase):
     def test_pre_tool_call_returns_block_directive_for_matching_rule(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
-        result = pre_tool_call(
-            tool_name="write_file",
-            tool_input={"content": "Box::leak(x)"},
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        result = self._invoke(pre_tool_call, "write_file", {"content": "Box::leak(x)"})
         self.assertIsNotNone(result)
         self.assertEqual(result["action"], "block")
         self.assertIn("[OMH Rule] no-box-leak", str(result["message"]))
 
     def test_pre_tool_call_stays_quiet_without_a_rules_file(self):
-        result = pre_tool_call(
-            tool_name="write_file",
-            tool_input={"content": "Box::leak(x)"},
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        result = self._invoke(pre_tool_call, "write_file", {"content": "Box::leak(x)"})
         self.assertIsNone(result)
 
     def test_rule_block_applies_to_a_delegate_goal_with_a_role_marker(self):
         _write_rules(self.home, [{"name": "goal-guard", "pattern": "forbidden", "message": "m"}])
-        result = pre_tool_call(
-            tool_name="delegate_task",
-            tool_input={"goal": "[omh-role:not-a-role] forbidden work"},
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        result = self._invoke(pre_tool_call, "delegate_task", {"goal": "[omh-role:not-a-role] forbidden work"})
         self.assertEqual(result.get("action"), "block")
 
 
@@ -315,12 +282,7 @@ class AskEffectTest(_RuleHomeTestCase):
         self.addCleanup(env.stop)
 
     def _call(self, session_id="session-a", content="Box::leak(x)"):
-        return pre_tool_call(
-            tool_name="write_file",
-            tool_input={"content": content},
-            session_id=session_id,
-            omh_home=str(self.home),
-        )
+        return self._invoke(pre_tool_call, "write_file", {"content": content}, session_id=session_id)
 
     def test_attended_ask_rule_escalates_with_a_per_rule_key(self):
         _write_rules(self.home, [ASK_RULE])
@@ -516,20 +478,10 @@ class ValidateCliTest(_RuleHomeTestCase):
 class BurstLedgerOrderingTest(_RuleHomeTestCase):
     def test_blocked_calls_do_not_tick_the_burst_ledger(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
-        pre_tool_call(
-            tool_name="write_file",
-            tool_input={"content": "Box::leak(x)"},
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        self._invoke(pre_tool_call, "write_file", {"content": "Box::leak(x)"})
         self.assertFalse((self.home / "runtime" / "tool-bursts.json").exists())
         # An allowed call ticks it.
-        pre_tool_call(
-            tool_name="write_file",
-            tool_input={"content": "Arc::new(x)"},
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        self._invoke(pre_tool_call, "write_file", {"content": "Arc::new(x)"})
         self.assertTrue((self.home / "runtime" / "tool-bursts.json").exists())
 
 
@@ -548,12 +500,7 @@ class RuleGateFaultTest(_RuleHomeTestCase):
     def test_an_evaluation_failure_allows_the_call(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         with self._raise_in_the_gate(RuntimeError("gate exploded")):
-            result = pre_tool_call(
-                tool_name="write_file",
-                tool_input={"content": "Box::leak(x)"},
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            result = self._invoke(pre_tool_call, "write_file", {"content": "Box::leak(x)"})
         # No block directive: the module's contract is fail-open, and blocking
         # every call on a broken gate is the #1674 outage.
         self.assertIsNone(result)
@@ -561,12 +508,7 @@ class RuleGateFaultTest(_RuleHomeTestCase):
     def test_an_evaluation_failure_is_recorded_with_its_error(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
         with self._raise_in_the_gate(RuntimeError("gate exploded")):
-            pre_tool_call(
-                tool_name="write_file",
-                tool_input={"content": "Box::leak(x)"},
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            self._invoke(pre_tool_call, "write_file", {"content": "Box::leak(x)"})
         record = read_toolcall_rule_faults(str(self.home))
         assert_fields(self, record, fault_count=1, last_tool="write_file", last_error_type="RuntimeError")
         self.assertTrue(record["first_fault_at"])
@@ -584,12 +526,7 @@ class RuleGateFaultTest(_RuleHomeTestCase):
         with self._raise_in_the_gate(
             ValueError(f"bad pattern {rule_sentinel!r} while matching {argument_sentinel!r}")
         ):
-            pre_tool_call(
-                tool_name="write_file",
-                tool_input={"content": argument_sentinel},
-                session_id="session-a",
-                omh_home=str(self.home),
-            )
+            self._invoke(pre_tool_call, "write_file", {"content": argument_sentinel})
         written = toolcall_rule_faults_path(str(self.home)).read_text(encoding="utf-8")
         self.assertNotIn(rule_sentinel, written)
         self.assertNotIn(argument_sentinel, written)
@@ -614,21 +551,16 @@ class RuleGateFaultTest(_RuleHomeTestCase):
 
     def test_a_clean_gate_records_nothing(self):
         _write_rules(self.home, [BOX_LEAK_RULE])
-        pre_tool_call(
-            tool_name="write_file",
-            tool_input={"content": "Arc::new(x)"},
-            session_id="session-a",
-            omh_home=str(self.home),
-        )
+        self._invoke(pre_tool_call, "write_file", {"content": "Arc::new(x)"})
         self.assertEqual(read_toolcall_rule_faults(str(self.home))["fault_count"], 0)
         self.assertFalse(toolcall_rule_faults_path(str(self.home)).exists())
 
     def test_faults_accumulate_and_keep_the_first_time(self):
         with self._raise_in_the_gate(RuntimeError("one")):
-            pre_tool_call(tool_name="terminal", tool_input={}, session_id="s", omh_home=str(self.home))
+            self._invoke(pre_tool_call, "terminal", {}, session_id="s")
         first = read_toolcall_rule_faults(str(self.home))
         with self._raise_in_the_gate(ValueError("two")):
-            pre_tool_call(tool_name="read_file", tool_input={}, session_id="s", omh_home=str(self.home))
+            self._invoke(pre_tool_call, "read_file", {}, session_id="s")
         second = read_toolcall_rule_faults(str(self.home))
         self.assertEqual(second["fault_count"], 2)
         self.assertEqual(second["first_fault_at"], first["first_fault_at"])

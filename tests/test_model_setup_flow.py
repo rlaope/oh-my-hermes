@@ -29,6 +29,7 @@ def _inspection(
     config_path: Path,
     *,
     aliases: dict[str, str] | None = None,
+    providers: tuple[ProviderPresence, ...] | None = None,
 ) -> HermesModelConfigInspection:
     return HermesModelConfigInspection(
         hermes="hermes",
@@ -37,7 +38,7 @@ def _inspection(
         config_check_ok=True,
         model_aliases={},
         model_dot_aliases=aliases or {},
-        providers=(
+        providers=providers if providers is not None else (
             ProviderPresence(
                 provider_id="openai",
                 auth_present=True,
@@ -353,16 +354,7 @@ class ModelSetupFlowTests(unittest.TestCase):
             ProviderPresence(provider, True, True, False)
             for provider in ("anthropic", "apitopia", "openai", "sglang")
         )
-        inspection = HermesModelConfigInspection(
-            hermes="hermes",
-            config_path=Path("/tmp/config.yaml"),
-            config_digest="before-digest",
-            config_check_ok=True,
-            model_aliases={},
-            model_dot_aliases={},
-            providers=providers,
-            commands=(),
-        )
+        inspection = _inspection(Path("/tmp/config.yaml"), providers=providers)
         confirmed = [
             f"{observation['provider']}/{observation['model_id']}"
             for observation in observations
@@ -423,15 +415,8 @@ class ModelSetupFlowTests(unittest.TestCase):
                 }}}),
                 encoding="utf-8",
             )
-            inspection = HermesModelConfigInspection(
-                hermes="hermes",
-                config_path=home / "config.yaml",
-                config_digest="before-digest",
-                config_check_ok=True,
-                model_aliases={},
-                model_dot_aliases={},
-                providers=(ProviderPresence("qwen", True, True, False),),
-                commands=(),
+            inspection = _inspection(
+                home / "config.yaml", providers=(ProviderPresence("qwen", True, True, False),),
             )
             with patch("omh.commands.model_setup_flow.Path.home", return_value=home), patch.object(
                 setup_commands, "discover_local_models", return_value=_discovery(observations)
@@ -621,22 +606,13 @@ class ModelSetupFlowTests(unittest.TestCase):
     def test_next_actions_send_a_providers_entry_to_its_key_not_a_login(self) -> None:
         # Given: issue #2882's machine, `mistral` under Hermes `providers:` with
         # its key unobservable, next to an unconfigured provider.
-        inspection = HermesModelConfigInspection(
-            hermes="hermes",
-            config_path=Path("config.yaml"),
-            config_digest="before-digest",
-            config_check_ok=True,
-            model_aliases={},
-            model_dot_aliases={},
-            providers=(
-                ProviderPresence(
-                    "mistral", False, True, False,
-                    provider_entry=True, credential_env="MISTRAL_API_KEY",
-                ),
-                ProviderPresence("google", False, True, False),
+        inspection = _inspection(Path("config.yaml"), providers=(
+            ProviderPresence(
+                "mistral", False, True, False,
+                provider_entry=True, credential_env="MISTRAL_API_KEY",
             ),
-            commands=(),
-        )
+            ProviderPresence("google", False, True, False),
+        ))
 
         # When: both are confirmed.
         actions = provider_next_actions({"mistral/large", "google/gemini"}, inspection)
@@ -660,19 +636,10 @@ class ModelSetupFlowTests(unittest.TestCase):
     def test_next_actions_name_the_custom_provider_instead_of_a_bare_custom_login(self) -> None:
         # Given: issue #1998's custom-pool machine, where the configured name
         # carries the pool auth and bare `custom` carries none.
-        inspection = HermesModelConfigInspection(
-            hermes="hermes",
-            config_path=Path("config.yaml"),
-            config_digest="before-digest",
-            config_check_ok=True,
-            model_aliases={},
-            model_dot_aliases={},
-            providers=(
-                ProviderPresence("9router", True, True, False),
-                ProviderPresence("custom", False, True, False),
-            ),
-            commands=(),
-        )
+        inspection = _inspection(Path("config.yaml"), providers=(
+            ProviderPresence("9router", True, True, False),
+            ProviderPresence("custom", False, True, False),
+        ))
 
         # When: both spellings of the gateway model are confirmed.
         actions = provider_next_actions(

@@ -13,6 +13,13 @@ from omh.surfaces.hermes_processes import HERMES_PROCESS_SCHEMA_VERSION, observe
 NOW = datetime(2026, 8, 16, 4, 30, tzinfo=timezone.utc)
 
 
+def _observe_output(ps_output: str) -> dict:
+    with patch("omh.surfaces.hermes_processes.os.getpid", return_value=90001), patch(
+        "omh.surfaces.hermes_processes.os.getppid", return_value=90000
+    ):
+        return observe_hermes_processes(ps_output=ps_output)
+
+
 class HermesProcessObservationTests(unittest.TestCase):
     def test_real_process_tree_classifies_one_root_and_filters_shell_decoy(self) -> None:
         ps_output = """\
@@ -42,10 +49,7 @@ class HermesProcessObservationTests(unittest.TestCase):
 41000 1 /usr/bin/python /opt/hermes-agent/hermes
 42000 2 /usr/bin/python -m hermes_cli.main gateway run
 """
-        with patch("omh.surfaces.hermes_processes.os.getpid", return_value=90001), patch(
-            "omh.surfaces.hermes_processes.os.getppid", return_value=90000
-        ):
-            result = observe_hermes_processes(ps_output=ps_output)
+        result = _observe_output(ps_output)
 
         assert_fields(self, result, agent_count=2, process_count=2)
         self.assertEqual({row["role"] for row in result["rows"]}, {"agent"})
@@ -56,10 +60,7 @@ class HermesProcessObservationTests(unittest.TestCase):
 43001 1 /Applications/Visual Studio Code.app/Contents/MacOS/Electron --goto /Users/u/.hermes/hermes-agent/hermes
 43002 1 /usr/bin/printf /Users/u/.hermes/hermes-agent/hermes
 """
-        with patch("omh.surfaces.hermes_processes.os.getpid", return_value=90001), patch(
-            "omh.surfaces.hermes_processes.os.getppid", return_value=90000
-        ):
-            result = observe_hermes_processes(ps_output=ps_output)
+        result = _observe_output(ps_output)
 
         assert_fields(self, result, agent_count=0, process_count=0, rows=[])
 
@@ -68,10 +69,7 @@ class HermesProcessObservationTests(unittest.TestCase):
             '44000 1 "/Users/Example User/.hermes/hermes-agent/venv/bin/python" '
             '"/Users/Example User/.hermes/hermes-agent/hermes"\n'
         )
-        with patch("omh.surfaces.hermes_processes.os.getpid", return_value=90001), patch(
-            "omh.surfaces.hermes_processes.os.getppid", return_value=90000
-        ):
-            result = observe_hermes_processes(ps_output=ps_output)
+        result = _observe_output(ps_output)
 
         assert_fields(self, result, agent_count=1, process_count=1)
         self.assertEqual(result["rows"][0]["label"], "python hermes")
@@ -81,10 +79,7 @@ class HermesProcessObservationTests(unittest.TestCase):
             "44500 1 python "
             "/tmp/Hermes Bare Space/hermes-agent/hermes --cli\n"
         )
-        with patch("omh.surfaces.hermes_processes.os.getpid", return_value=90001), patch(
-            "omh.surfaces.hermes_processes.os.getppid", return_value=90000
-        ):
-            result = observe_hermes_processes(ps_output=ps_output)
+        result = _observe_output(ps_output)
 
         assert_fields(self, result, agent_count=1, process_count=1)
         self.assertEqual(result["rows"][0]["label"], "python hermes")
@@ -97,10 +92,7 @@ class HermesProcessObservationTests(unittest.TestCase):
 45003 1 /usr/bin/python -m hermes_cli.main gateway status
 45004 1 /usr/bin/python -m hermes_cli.main --profile work status
 """
-        with patch("omh.surfaces.hermes_processes.os.getpid", return_value=90001), patch(
-            "omh.surfaces.hermes_processes.os.getppid", return_value=90000
-        ):
-            result = observe_hermes_processes(ps_output=ps_output)
+        result = _observe_output(ps_output)
 
         assert_fields(self, result, agent_count=0, process_count=0, rows=[])
 
@@ -112,10 +104,7 @@ class HermesProcessObservationTests(unittest.TestCase):
 46003 1 /usr/bin/python /opt/hermes-agent/hermes --profile=personal --tui
 46004 1 /usr/bin/python /opt/hermes-agent/hermes --cli
 """
-        with patch("omh.surfaces.hermes_processes.os.getpid", return_value=90001), patch(
-            "omh.surfaces.hermes_processes.os.getppid", return_value=90000
-        ):
-            result = observe_hermes_processes(ps_output=ps_output)
+        result = _observe_output(ps_output)
 
         assert_fields(self, result, agent_count=5, process_count=5)
 
@@ -167,10 +156,7 @@ class HermesProcessObservationTests(unittest.TestCase):
             "61000 1 /opt/homebrew/bin/node "
             "/a/path/that/is/longer/than/the/display/limit/ui-tui/dist/entry.js\n"
         )
-        with patch("omh.surfaces.hermes_processes.os.getpid", return_value=90001), patch(
-            "omh.surfaces.hermes_processes.os.getppid", return_value=90000
-        ):
-            result = observe_hermes_processes(ps_output=ps_output)
+        result = _observe_output(ps_output)
 
         self.assertEqual(result["rows"][0]["label"], "node entry.js")
 

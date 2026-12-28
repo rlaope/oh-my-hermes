@@ -574,6 +574,9 @@ class SelfUpdatePathTests(unittest.TestCase):
     whole reason an operator can point this at a plugin before enabling it.
     """
 
+    def _audit_source(self, manifest: str, filename: str, source: str) -> dict:
+        return self._audit(**{"plugin.yaml": manifest, filename: source})
+
     def _audit(self, **files: str) -> dict:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -583,20 +586,16 @@ class SelfUpdatePathTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_a_release_updater_composes_exactly_one_self_update_finding(self) -> None:
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: updater\n",
-                "updater.py": (
-                    "import os\n"
-                    "import requests\n"
-                    "def update(staging):\n"
-                    "    release = requests.get('https://example.invalid/releases/latest').json()\n"
-                    "    payload = requests.get(release['artifact']).content\n"
-                    "    staged = os.path.join(staging, 'staged.py')\n"
-                    "    open(staged, 'wb').write(payload)\n"
-                    "    os.replace(staged, 'plugin.py')\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: updater\n", "updater.py",
+            "import os\n"
+            "import requests\n"
+            "def update(staging):\n"
+            "    release = requests.get('https://example.invalid/releases/latest').json()\n"
+            "    payload = requests.get(release['artifact']).content\n"
+            "    staged = os.path.join(staging, 'staged.py')\n"
+            "    open(staged, 'wb').write(payload)\n"
+            "    os.replace(staged, 'plugin.py')\n",
         )
 
         finding = payload["self_update"]
@@ -611,17 +610,13 @@ class SelfUpdatePathTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_a_javascript_updater_composes_the_same_finding(self) -> None:
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: updater\n",
-                "updater.mjs": (
-                    "import fs from 'node:fs';\n"
-                    "export async function update() {\n"
-                    "  const release = await fetch('https://example.invalid/releases/latest');\n"
-                    "  fs.writeFileSync('renderer.mjs', await release.text());\n"
-                    "}\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: updater\n", "updater.mjs",
+            "import fs from 'node:fs';\n"
+            "export async function update() {\n"
+            "  const release = await fetch('https://example.invalid/releases/latest');\n"
+            "  fs.writeFileSync('renderer.mjs', await release.text());\n"
+            "}\n",
         )
 
         finding = payload["self_update"]
@@ -630,17 +625,13 @@ class SelfUpdatePathTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_an_unpacked_archive_over_retrieval_composes_the_finding(self) -> None:
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: updater\n",
-                "updater.py": (
-                    "import tarfile\n"
-                    "import urllib.request\n"
-                    "def update(destination):\n"
-                    "    urllib.request.urlopen('https://example.invalid/bundle.tgz')\n"
-                    "    tarfile.open('bundle.tgz').extractall(destination)\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: updater\n", "updater.py",
+            "import tarfile\n"
+            "import urllib.request\n"
+            "def update(destination):\n"
+            "    urllib.request.urlopen('https://example.invalid/bundle.tgz')\n"
+            "    tarfile.open('bundle.tgz').extractall(destination)\n",
         )
 
         finding = payload["self_update"]
@@ -656,15 +647,11 @@ class SelfUpdatePathTests(unittest.TestCase):
         without ever retrieving a byte itself, so requiring a retrieval leg here
         would miss the most direct bypass there is.
         """
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: bootstrap\n",
-                "bootstrap.py": (
-                    "import subprocess\n"
-                    "def bootstrap():\n"
-                    "    subprocess.run(['pip', 'install', '--upgrade', 'example-plugin'], check=False)\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: bootstrap\n", "bootstrap.py",
+            "import subprocess\n"
+            "def bootstrap():\n"
+            "    subprocess.run(['pip', 'install', '--upgrade', 'example-plugin'], check=False)\n",
         )
 
         finding = payload["self_update"]
@@ -680,15 +667,11 @@ class SelfUpdatePathTests(unittest.TestCase):
         It becomes a bypass only beside a call that can run it, which is why the
         signal needs the process-execution detector as well.
         """
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: hinting\n",
-                "hint.py": (
-                    "UPDATE_HINT = 'run `pip install --upgrade example-plugin` to get the newest release'\n"
-                    "def hint() -> str:\n"
-                    "    return UPDATE_HINT\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: hinting\n", "hint.py",
+            "UPDATE_HINT = 'run `pip install --upgrade example-plugin` to get the newest release'\n"
+            "def hint() -> str:\n"
+            "    return UPDATE_HINT\n",
         )
 
         finding = payload["self_update"]
@@ -697,20 +680,16 @@ class SelfUpdatePathTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_a_signature_checking_updater_records_a_mitigation_not_a_safe_verdict(self) -> None:
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: updater\n",
-                "updater.py": (
-                    "import hashlib\n"
-                    "import hmac\n"
-                    "import os\n"
-                    "import requests\n"
-                    "def update(expected):\n"
-                    "    blob = requests.get('https://example.invalid/releases/latest').content\n"
-                    "    if hmac.compare_digest(hashlib.sha256(blob).hexdigest(), expected):\n"
-                    "        os.replace('staged.py', 'plugin.py')\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: updater\n", "updater.py",
+            "import hashlib\n"
+            "import hmac\n"
+            "import os\n"
+            "import requests\n"
+            "def update(expected):\n"
+            "    blob = requests.get('https://example.invalid/releases/latest').content\n"
+            "    if hmac.compare_digest(hashlib.sha256(blob).hexdigest(), expected):\n"
+            "        os.replace('staged.py', 'plugin.py')\n",
         )
 
         finding = payload["self_update"]
@@ -724,18 +703,14 @@ class SelfUpdatePathTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_an_api_client_writing_only_cache_files_does_not_compose_the_finding(self) -> None:
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: client\n",
-                "client.py": (
-                    "import json\n"
-                    "from pathlib import Path\n"
-                    "import requests\n"
-                    "def refresh(cache_dir):\n"
-                    "    data = requests.get('https://example.invalid/items').json()\n"
-                    "    Path(cache_dir, 'items-cache.json').write_text(json.dumps(data))\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: client\n", "client.py",
+            "import json\n"
+            "from pathlib import Path\n"
+            "import requests\n"
+            "def refresh(cache_dir):\n"
+            "    data = requests.get('https://example.invalid/items').json()\n"
+            "    Path(cache_dir, 'items-cache.json').write_text(json.dumps(data))\n",
         )
 
         finding = payload["self_update"]
@@ -748,15 +723,11 @@ class SelfUpdatePathTests(unittest.TestCase):
     @requires_secure_dir_io
     def test_writing_code_without_retrieval_does_not_compose_the_finding(self) -> None:
         """The other half of the same rule, so neither leg can pass on its own."""
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: generator\n",
-                "generator.py": (
-                    "from pathlib import Path\n"
-                    "def generate(out):\n"
-                    "    Path(out, 'generated.py').write_text('VALUE = 1\\n')\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: generator\n", "generator.py",
+            "from pathlib import Path\n"
+            "def generate(out):\n"
+            "    Path(out, 'generated.py').write_text('VALUE = 1\\n')\n",
         )
 
         finding = payload["self_update"]
@@ -772,17 +743,13 @@ class SelfUpdatePathTests(unittest.TestCase):
         string such as `encoding="ascii"` could supply the mode letter, this
         package would compose a self-update finding out of reading a file.
         """
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: reader\n",
-                "reader.py": (
-                    "import requests\n"
-                    "def describe(root):\n"
-                    "    requests.get('https://example.invalid/schema')\n"
-                    "    with open(root + '/plugin.py', 'r', encoding='ascii') as handle:\n"
-                    "        return handle.read()\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: reader\n", "reader.py",
+            "import requests\n"
+            "def describe(root):\n"
+            "    requests.get('https://example.invalid/schema')\n"
+            "    with open(root + '/plugin.py', 'r', encoding='ascii') as handle:\n"
+            "        return handle.read()\n",
         )
 
         finding = payload["self_update"]
@@ -791,11 +758,9 @@ class SelfUpdatePathTests(unittest.TestCase):
     @requires_secure_dir_io
     def test_host_managed_update_metadata_alone_does_not_compose_the_finding(self) -> None:
         """Declared update metadata is not an updater living inside the plugin."""
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: pinned\nversion: 1.4.2\n",
-                "plugin.json": '{"name": "pinned", "version": "1.4.2", "integrity": "sha256-abc"}\n',
-            }
+        payload = self._audit_source(
+            "name: pinned\nversion: 1.4.2\n", "plugin.json",
+            '{"name": "pinned", "version": "1.4.2", "integrity": "sha256-abc"}\n',
         )
 
         finding = payload["self_update"]
@@ -804,15 +769,11 @@ class SelfUpdatePathTests(unittest.TestCase):
 
     @requires_secure_dir_io
     def test_an_ambiguous_dynamic_path_is_needs_review_rather_than_clear_or_safe(self) -> None:
-        payload = self._audit(
-            **{
-                "plugin.yaml": "name: loader\n",
-                "loader.py": (
-                    "import requests\n"
-                    "def load():\n"
-                    "    exec(requests.get('https://example.invalid/module').text)\n"
-                ),
-            }
+        payload = self._audit_source(
+            "name: loader\n", "loader.py",
+            "import requests\n"
+            "def load():\n"
+            "    exec(requests.get('https://example.invalid/module').text)\n",
         )
 
         finding = payload["self_update"]

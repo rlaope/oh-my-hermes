@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import unittest
 
+from _delegation_graphs import saved_attempt, saved_run, saved_step
 from _delegation_state import PARENT, homes
 from _tui_gateway_replay import Scenario, materialize, recorded_answer, spans
 from _tui_pty import dag_terminal
@@ -25,51 +26,18 @@ NOW = 1_800_000_000.0
 def _write_saved_run(omh_home: Path, session_id: str, run_id: str, *, name: str) -> None:
     path = record_path(omh_home, session_id, run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "schema_version": DAG_SCHEMA_VERSION,
-        "run": run_id,
-        "session_id": session_id,
-        "name": name,
-        "created_at": NOW - 10.0,
-        "updated_at": NOW,
-        "repairs": {},
-        "nodes": [
-            {
-                "id": "step-1",
-                "label": "Build Core",
-                "prompt": "Build core",
-                "category": "quick",
-                "depends_on": [],
-                "write_scope": [],
-                "attempts": [
-                    {
-                        "n": 1,
-                        "handed_out_at": NOW - 5.0,
-                        "settled_at": NOW,
-                        "outcome": "accepted",
-                        "token": "tok-1",
-                    }
-                ],
-            },
-            {
-                "id": "step-2",
-                "label": "Verify Core",
-                "prompt": "Verify core",
-                "category": "quick",
-                "depends_on": ["step-1"],
-                "write_scope": [],
-                "attempts": [
-                    {
-                        "n": 1,
-                        "handed_out_at": NOW - 4.0,
-                        "settled_at": NOW,
-                        "outcome": "accepted",
-                        "token": "tok-2",
-                    }
-                ],
-            },
-        ],
-    }
+    record = saved_run(DAG_SCHEMA_VERSION, run_id, session_id, name, NOW, [
+        saved_step(
+            "step-1", "Build Core", "Build core",
+            depends_on=[],
+            attempts=[saved_attempt(NOW - 5.0, NOW, "tok-1")],
+        ),
+        saved_step(
+            "step-2", "Verify Core", "Verify core",
+            depends_on=["step-1"],
+            attempts=[saved_attempt(NOW - 4.0, NOW, "tok-2")],
+        ),
+    ])
     path.write_text(json.dumps(record), encoding="utf-8")
 
 

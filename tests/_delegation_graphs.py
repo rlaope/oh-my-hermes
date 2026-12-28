@@ -3,6 +3,24 @@
 from __future__ import annotations
 
 
+def saved_attempt(started: float, settled: float, token: str) -> dict:
+    return {"n": 1, "handed_out_at": started, "settled_at": settled, "outcome": "accepted", "token": token}
+
+
+def saved_step(node_id: str, label: str, prompt: str, *, depends_on: list[str], attempts: list[dict]) -> dict:
+    return {
+        "id": node_id, "label": label, "prompt": prompt, "category": "quick",
+        "depends_on": depends_on, "write_scope": [], "attempts": attempts,
+    }
+
+
+def saved_run(schema: str, run_id: str, session: str, name: str, updated_at: float, nodes: list[dict]) -> dict:
+    return {
+        "schema_version": schema, "run": run_id, "session_id": session, "name": name,
+        "created_at": updated_at - 10.0, "updated_at": updated_at, "repairs": {}, "nodes": nodes,
+    }
+
+
 def root(model: str = "claude-opus-5-5", effort: str = "high") -> dict:
     return {"id": "root", "kind": "root", "title": "main", "model": model, "effort": effort, "state": "root",
             "status": "", "order": 0, "group": ""}

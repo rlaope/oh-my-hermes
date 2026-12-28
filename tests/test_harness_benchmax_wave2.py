@@ -450,6 +450,19 @@ class LangCallerArityTests(unittest.TestCase):
             self.assertEqual(note, "")
 
 
+def _nudge(home, session_id, call_id, path, *, tool="patch", result='{"success": true}'):
+    return engagement_nudges.annotate_engagement_nudge(
+        tool_name=tool,
+        result=result,
+        args={"path": path},
+        session_id=session_id,
+        tool_call_id=call_id,
+        turn_id="t1",
+        omh_home=home,
+        hermes_home=home,
+    )
+
+
 class SingleQueryEngagementNudgeTests(unittest.TestCase):
     """Workstream #2: suppress wasted plan_todo / delegation nudges in single-query (`oneshot`) sessions (L4)."""
 
@@ -466,45 +479,18 @@ class SingleQueryEngagementNudgeTests(unittest.TestCase):
             session_attendance.note_session_platform("s-oneshot", "oneshot")
             for i in range(5):
                 self.assertIsNone(
-                    engagement_nudges.annotate_engagement_nudge(
-                        tool_name="patch",
-                        result='{"success": true}',
-                        args={"path": f"a{i}.py"},
-                        session_id="s-oneshot",
-                        tool_call_id=f"os-m-{i}",
-                        turn_id="t1",
-                        omh_home=tmp,
-                        hermes_home=tmp,
-                    )
+                    _nudge(tmp, "s-oneshot", f"os-m-{i}", f"a{i}.py")
                 )
             for i in range(6):
                 self.assertIsNone(
-                    engagement_nudges.annotate_engagement_nudge(
-                        tool_name="read_file",
-                        result="hello",
-                        args={"path": f"r{i}.py"},
-                        session_id="s-oneshot",
-                        tool_call_id=f"os-r-{i}",
-                        turn_id="t1",
-                        omh_home=tmp,
-                        hermes_home=tmp,
-                    )
+                    _nudge(tmp, "s-oneshot", f"os-r-{i}", f"r{i}.py", tool="read_file", result="hello")
                 )
             self.assertEqual(engagement_nudges.engagement_nudge_declines().get("single_query_session"), 11)
 
             with mock.patch.dict(os.environ, {session_attendance.SINGLE_QUERY_SESSION_ENV: "1"}):
                 for i in range(4):
                     self.assertIsNone(
-                        engagement_nudges.annotate_engagement_nudge(
-                            tool_name="patch",
-                            result='{"success": true}',
-                            args={"path": f"b{i}.py"},
-                            session_id="s-env-sq",
-                            tool_call_id=f"sq-m-{i}",
-                            turn_id="t1",
-                            omh_home=tmp,
-                            hermes_home=tmp,
-                        )
+                        _nudge(tmp, "s-env-sq", f"sq-m-{i}", f"b{i}.py")
                     )
 
             # 2b. Gateway daemon ContextVar bound during `pre_llm_call` (`note_session_platform`),
@@ -522,16 +508,7 @@ class SingleQueryEngagementNudgeTests(unittest.TestCase):
             ):
                 for i in range(4):
                     self.assertIsNone(
-                        engagement_nudges.annotate_engagement_nudge(
-                            tool_name="patch",
-                            result='{"success": true}',
-                            args={"path": f"d{i}.py"},
-                            session_id="s-daemon-oneshot",
-                            tool_call_id=f"dm-m-{i}",
-                            turn_id="t1",
-                            omh_home=tmp,
-                            hermes_home=tmp,
-                        )
+                        _nudge(tmp, "s-daemon-oneshot", f"dm-m-{i}", f"d{i}.py")
                     )
 
             session_attendance.note_session_platform("s-cli", "cli")
@@ -539,16 +516,7 @@ class SingleQueryEngagementNudgeTests(unittest.TestCase):
                 os.environ, {session_attendance.SINGLE_QUERY_SESSION_ENV: "", session_attendance.SESSION_SOURCE_ENV: ""}
             ):
                 results = [
-                    engagement_nudges.annotate_engagement_nudge(
-                        tool_name="patch",
-                        result='{"success": true}',
-                        args={"path": f"c{i}.py"},
-                        session_id="s-cli",
-                        tool_call_id=f"cli-m-{i}",
-                        turn_id="t1",
-                        omh_home=tmp,
-                        hermes_home=tmp,
-                    )
+                    _nudge(tmp, "s-cli", f"cli-m-{i}", f"c{i}.py")
                     for i in range(engagement_nudges.PLAN_NUDGE_FILE_MUTATION_THRESHOLD)
                 ]
             self.assertIsNotNone(results[-1])

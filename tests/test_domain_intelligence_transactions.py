@@ -31,6 +31,10 @@ from omh.workflows import domain_intelligence_rejection_operations as rejection_
 LIFECYCLE = "omh.workflows.domain_intelligence_lifecycle"
 
 
+def _interrupt(operation: str, message: str):
+    return patch(f"{LIFECYCLE}.{operation}", side_effect=OSError(message))
+
+
 def _snapshot(root: Path) -> dict[str, bytes]:
     store = root / ".omh" / "memory" / "domain-intelligence"
     return {
@@ -74,9 +78,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
         for boundary in boundaries:
             with self.subTest(boundary=boundary), temporary_root() as root:
                 paths, candidate = self._replacement(root)
-                with patch(
-                    f"{LIFECYCLE}.{boundary}", side_effect=OSError(f"fault:{boundary}")
-                ):
+                with _interrupt(boundary, f"fault:{boundary}"):
                     with self.assertRaisesRegex(OSError, f"fault:{boundary}"):
                         approve_domain_candidate(
                             paths,
@@ -102,10 +104,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     ) -> None:
         with temporary_root() as root:
             paths, candidate = self._replacement(root)
-            with patch(
-                f"{LIFECYCLE}.write_candidate_resumable",
-                side_effect=OSError("candidate fault"),
-            ):
+            with _interrupt("write_candidate_resumable", "candidate fault"):
                 with self.assertRaisesRegex(OSError, "candidate fault"):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
 
@@ -126,10 +125,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     ) -> None:
         with temporary_root() as root:
             paths, candidate = self._replacement(root)
-            with patch(
-                f"{LIFECYCLE}.write_candidate_resumable",
-                side_effect=OSError("candidate fault"),
-            ):
+            with _interrupt("write_candidate_resumable", "candidate fault"):
                 with self.assertRaisesRegex(OSError, "candidate fault"):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
             store = root / ".omh" / "memory" / "domain-intelligence"
@@ -162,10 +158,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
         for boundary in ("write_archive_idempotent", "write_candidate_resumable"):
             with self.subTest(boundary=boundary), temporary_root() as root:
                 paths, candidate = self._replacement(root)
-                with patch(
-                    f"{LIFECYCLE}.{boundary}",
-                    side_effect=OSError("approval interrupted"),
-                ):
+                with _interrupt(boundary, "approval interrupted"):
                     with self.assertRaisesRegex(OSError, "approval interrupted"):
                         approve_domain_candidate(paths, str(candidate["candidate_id"]))
                 with self.assertRaisesRegex(
@@ -180,10 +173,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 for term in ("pipeline", "forecast")
             ]
             rejected, approved = candidates
-            with patch(
-                f"{LIFECYCLE}.delete_rejection_operation",
-                side_effect=OSError("rejection interrupted"),
-            ):
+            with _interrupt("delete_rejection_operation", "rejection interrupted"):
                 with self.assertRaisesRegex(OSError, "rejection interrupted"):
                     reject_domain_candidate(
                         paths,
@@ -208,10 +198,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_completed_approval_journal_fences_retirement_until_retry(self) -> None:
         with temporary_root() as root:
             paths, candidate = self._replacement(root)
-            with patch(
-                f"{LIFECYCLE}.delete_approval_operation",
-                side_effect=OSError("approval journal stranded"),
-            ):
+            with _interrupt("delete_approval_operation", "approval journal stranded"):
                 with self.assertRaisesRegex(OSError, "approval journal stranded"):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
 
@@ -247,10 +234,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 "domain_id": "payments",
                 "reason": "superseded",
             }
-            with patch(
-                f"{LIFECYCLE}.delete_retirement_operation",
-                side_effect=OSError("retirement interrupted"),
-            ):
+            with _interrupt("delete_retirement_operation", "retirement interrupted"):
                 with self.assertRaisesRegex(OSError, "retirement interrupted"):
                     retire_domain_profile(paths, **retirement)
 
@@ -285,9 +269,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
         for name, boundary, original, conflicting, decision in cases:
             with self.subTest(name=name), temporary_omh_workspace(resolve_paths) as (root, paths):
                 candidate = capture_user_sales(paths, f"mutual-{name}")["candidate"]
-                with patch(
-                    f"{LIFECYCLE}.{boundary}", side_effect=OSError("decision interrupted")
-                ):
+                with _interrupt(boundary, "decision interrupted"):
                     with self.assertRaisesRegex(OSError, "decision interrupted"):
                         original(paths, str(candidate["candidate_id"]))
                 before = _snapshot(root)
@@ -302,10 +284,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_recovery_conflict_preserves_store_byte_for_byte(self) -> None:
         with temporary_root() as root:
             paths, candidate = self._replacement(root)
-            with patch(
-                f"{LIFECYCLE}.write_review_idempotent",
-                side_effect=OSError("review fault"),
-            ):
+            with _interrupt("write_review_idempotent", "review fault"):
                 with self.assertRaisesRegex(OSError, "review fault"):
                     approve_domain_candidate(paths, str(candidate["candidate_id"]))
 
@@ -326,10 +305,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
         for artifact in ("history", "review"):
             with self.subTest(artifact=artifact), temporary_root() as root:
                 paths, candidate = self._replacement(root)
-                with patch(
-                    f"{LIFECYCLE}.write_archive_idempotent",
-                    side_effect=OSError("archive fault"),
-                ):
+                with _interrupt("write_archive_idempotent", "archive fault"):
                     with self.assertRaisesRegex(OSError, "archive fault"):
                         approve_domain_candidate(paths, str(candidate["candidate_id"]))
                 store = root / ".omh" / "memory" / "domain-intelligence"
@@ -365,10 +341,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
         ):
             with self.subTest(violation=violation), temporary_root() as root:
                 paths, candidate = self._replacement(root)
-                with patch(
-                    f"{LIFECYCLE}.write_archive_idempotent",
-                    side_effect=OSError("archive fault"),
-                ):
+                with _interrupt("write_archive_idempotent", "archive fault"):
                     with self.assertRaisesRegex(OSError, "archive fault"):
                         approve_domain_candidate(paths, str(candidate["candidate_id"]))
                 operation_path = next(
@@ -394,10 +367,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
         ):
             with self.subTest(violation=violation), temporary_root() as root:
                 paths, candidate = self._replacement(root)
-                with patch(
-                    f"{LIFECYCLE}.write_archive_idempotent",
-                    side_effect=OSError("archive fault"),
-                ):
+                with _interrupt("write_archive_idempotent", "archive fault"):
                     with self.assertRaisesRegex(OSError, "archive fault"):
                         approve_domain_candidate(paths, str(candidate["candidate_id"]))
                 operation_path = next(
@@ -430,9 +400,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
         for boundary in boundaries:
             with self.subTest(boundary=boundary), temporary_omh_workspace(resolve_paths) as (root, paths):
                 candidate = capture_user_sales(paths, "reject-user")["candidate"]
-                with patch(
-                    f"{LIFECYCLE}.{boundary}", side_effect=OSError(f"fault:{boundary}")
-                ):
+                with _interrupt(boundary, f"fault:{boundary}"):
                     with self.assertRaisesRegex(OSError, f"fault:{boundary}"):
                         reject_domain_candidate(
                             paths,
@@ -468,10 +436,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
     def test_rejection_operation_profile_claim_is_validated_before_retry(self) -> None:
         with temporary_omh_workspace(resolve_paths) as (root, paths):
             candidate = capture_user_sales(paths, "rejection-claim")["candidate"]
-            with patch(
-                f"{LIFECYCLE}.write_rejection_review_idempotent",
-                side_effect=OSError("rejection interrupted"),
-            ):
+            with _interrupt("write_rejection_review_idempotent", "rejection interrupted"):
                 with self.assertRaisesRegex(OSError, "rejection interrupted"):
                     reject_domain_candidate(paths, str(candidate["candidate_id"]))
             operation_path = next(
@@ -504,10 +469,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     operations.mkdir(mode=0o700, parents=True, exist_ok=True)
                     (operations / "broken.json").write_text("{}", encoding="utf-8")
                 else:
-                    with patch(
-                        f"{LIFECYCLE}.write_rejection_review_idempotent",
-                        side_effect=OSError("rejection interrupted"),
-                    ):
+                    with _interrupt("write_rejection_review_idempotent", "rejection interrupted"):
                         with self.assertRaisesRegex(OSError, "rejection interrupted"):
                             reject_domain_candidate(
                                 paths, str(candidates[0]["candidate_id"])
@@ -528,10 +490,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                 capture_sales_project(paths, f"operation-capacity-{index}", "pipeline")["candidate"]
                 for index in range(2)
             ]
-            with patch(
-                f"{LIFECYCLE}.write_rejection_review_idempotent",
-                side_effect=OSError("rejection interrupted"),
-            ):
+            with _interrupt("write_rejection_review_idempotent", "rejection interrupted"):
                 with self.assertRaisesRegex(OSError, "rejection interrupted"):
                     reject_domain_candidate(paths, str(candidates[0]["candidate_id"]))
             before = _snapshot(root)
@@ -702,7 +661,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     )
 
                 boundary = f"delete_{name}_operation"
-                with patch(f"{LIFECYCLE}.{boundary}", side_effect=OSError("stranded")):
+                with _interrupt(boundary, "stranded"):
                     with self.assertRaisesRegex(OSError, "stranded"):
                         action()
 
@@ -749,9 +708,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                     "domain_id": "payments",
                     "reason": "superseded",
                 }
-                with patch(
-                    f"{LIFECYCLE}.{boundary}", side_effect=OSError(f"fault:{boundary}")
-                ):
+                with _interrupt(boundary, f"fault:{boundary}"):
                     with self.assertRaisesRegex(OSError, f"fault:{boundary}"):
                         retire_domain_profile(paths, **kwargs)
                 operations = (
@@ -811,9 +768,7 @@ class DomainIntelligenceTransactionTests(unittest.TestCase):
                         "scope_ref": "retirement-org",
                         "domain_id": "payments",
                     }
-                with patch(
-                    f"{LIFECYCLE}.{boundary}", side_effect=OSError("decision fault")
-                ):
+                with _interrupt(boundary, "decision fault"):
                     with self.assertRaisesRegex(OSError, "decision fault"):
                         action(*args, **kwargs)
                 store = root / ".omh" / "memory" / "domain-intelligence"
