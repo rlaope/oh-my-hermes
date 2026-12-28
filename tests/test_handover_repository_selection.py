@@ -388,7 +388,7 @@ class RepositorySelectionTests(unittest.TestCase):
             _init_repo(root)
         project = chat.handover_repository.Project("p_shop", "shop", (app, app_v2), "shop")
         words = f"Fix bug in {app_v2}"
-        body = f'Scope: ["one", "Fix bug in {app_v2}", "unused", "target"]\nRepository: named\n' + CARD
+        body = f"Scope: {json.dumps(['one', words, 'unused', 'target'])}\nRepository: named\n" + CARD
         # Shared path prefix (/app vs /app-v2) must not cause /app to match /app-v2; explicit None for board/workspace_path is treated as omitted.
         self.assertEqual(
             project.select(words, {"project": "shop", "workspace_kind": "worktree", "board": None, "workspace_path": None}, body),
