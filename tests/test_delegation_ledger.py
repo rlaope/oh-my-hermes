@@ -157,6 +157,27 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual(record["children"][0]["stop"]["status"], "completed")
         self.assertEqual(record["unjoined_stops"], [])
 
+    def test_a_resumed_step_and_its_sister_each_end_as_their_own_last_run_did(self) -> None:
+        """Both began in one unit, whose result still names the resumed one. Mutation: look a helper up in every unit that was read."""
+        with homes() as home:
+            home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+            home.execute("CREATE TABLE resumable_subagents (subagent_id TEXT PRIMARY KEY, state TEXT, record_json TEXT)")
+            for index, name in enumerate("ab"):
+                start(home, f"child-{name}", f"sa-{index}-{name}", f"Edit [dag:run1/{name}]", now=NOW)
+            dispatched(home, ["sa-0-a", "sa-1-b"], now=NOW + 1)
+            stop(home, "child-b", now=NOW + 2)
+            start(home, "child-a", "sa-0-a", "Edit [dag:run1/a]", now=NOW + 100)
+            stop(home, "child-a", now=NOW + 200)
+            for unit, ends in (("deleg-1", ("error", "completed")), ("again", ("max_iterations",))):
+                home.execute("DELETE FROM async_delegations WHERE delegation_id = ?", (unit,))
+                home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, dispatched_at, result_json) VALUES (?, ?, 'completed', 0, ?)", (
+                    unit, PARENT, json.dumps({"results": [{"task_index": index, "exit_reason": end, "subagent_id": f"sa-{index}-{'ab'[index]}"} for index, end in enumerate(ends)]})))
+            home.execute("INSERT INTO resumable_subagents VALUES ('sa-0-a', 'completed', ?)", (json.dumps({"unit_id": "again"}),))
+            children = read_ledger(home.omh, PARENT)["children"]
+            self.assertEqual([child.get("delegation_id") for child in children], [None, "deleg-1"])
+            ended = delegation_ledger.with_background_exits(home.hermes, children)
+        self.assertEqual([child["exit"]["exit_reason"] for child in ended], ["max_iterations", "completed"])
+
     def test_a_repeated_start_under_another_session_is_still_refused(self) -> None:
         """Mutation: take any repeated subagent id as a resume."""
         with homes() as home:

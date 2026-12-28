@@ -24,9 +24,9 @@ writes what they say, metadata only, into one record per conversation
 A second `subagent_start` naming a child already held, with the same session,
 is Hermes continuing that child (`delegation.auto_resume` after a usage limit
 or a restart, or the parent's `delegate_task(action='continue')`): its earlier
-stop is dropped, ``resumed_at`` and ``resumes`` are kept, and a dag-ulw
-child's process is the one it resumed in, so the resumed run's own stop is
-the one that counts.
+stop, call and delegation are dropped, ``resumed_at`` and ``resumes`` are
+kept, and a dag-ulw child's process is the one it resumed in, so the resumed
+run's own stop and result are the ones that count.
 
 Each top-level child (one whose parent is the session's own agent, not
 another child) is also counted in memory per conversation, whether or not its
@@ -811,19 +811,14 @@ def observe_subagent_start(kwargs: dict[str, object], *, now: float | None = Non
         for item in record["children"]:
             if item["subagent_id"] != subagent_id:
                 continue
-            if item["child_session_id"] != child:
+            if child != item["child_session_id"] and child not in _kanban_board_reader.conversation_session_ids(hermes_home, item["child_session_id"]):
                 return False
-            # Hermes continued this child on its own conversation (`delegation.auto_resume`, or the parent's
-            # `delegate_task(action='continue')`): the same subagent id and session start again. The earlier
-            # stop (a usage limit, a restart) no longer describes it, and it now runs in this process.
-            item.pop("stop", None)
-            item.pop("exit", None)
-            item["resumed_at"] = moment
-            item["resumes"] = min(int(item.get("resumes", 0)) + 1, RESUME_LIMIT)
-            if "host" in entry:
-                item["host"] = entry["host"]
-            else:
-                item.pop("host", None)
+            # Hermes continued this child on its own conversation, in its newest segment (`delegation.auto_resume`, or the parent's
+            # `delegate_task(action='continue')`). The end, call, delegation and process of its earlier run no longer describe it.
+            for key in ("stop", "exit", "call_id", "delegation_id", "task_index", "host"):
+                item.pop(key, None)
+            item.update({key: entry[key] for key in ("child_session_id", "host") if key in entry},
+                        resumed_at=moment, resumes=min(int(item.get("resumes", 0)) + 1, RESUME_LIMIT))
             return True
         record["children"].append(entry)
         return True
@@ -982,30 +977,31 @@ def with_background_exits(hermes_home: Path | None, children: list[dict[str, Any
 
     A synchronous call's result names it at once (`observe_delegate_call`); a background one's
     arrives later, kept per unit in `state.db` ``async_delegations.result_json`` with each task's ``exit_reason``,
-    ``truncated`` and ``schema_valid``. Read-only, and every unit is read: one left out would count as finished. A Hermes without the column, a store this cannot read,
-    or no ``hermes_home`` adds nothing, which leaves settle reading the stop status alone (#3309).
+    ``truncated`` and ``schema_valid``. The unit of a child's present run is the one Hermes' own record of the child names (``resumable_subagents``:
+    a resume by Hermes itself has no call), else the one its call named. Read-only, and every unit is read: one left out would count as finished.
+    A Hermes without the column, a store this cannot read, or no ``hermes_home`` adds nothing, which leaves settle reading the stop status alone (#3309).
     """
-    wanted = [child for child in children if ("dag" in child or child.get("review")) and isinstance(child.get("stop"), dict)
-              and "exit" not in child and child.get("delegation_id") and isinstance(child.get("task_index"), int)]
+    wanted = [child for child in children if ("dag" in child or child.get("review")) and isinstance(child.get("stop"), dict) and "exit" not in child]
     if hermes_home is None or not wanted:
         return children
     state_db = Path(hermes_home) / "state.db"
     if not state_db.is_file():
         return children
-    ids = json.dumps(sorted({str(child["delegation_id"]) for child in wanted}))
+    unit_of = {child["subagent_id"]: child.get("delegation_id") for child in wanted}
     try:
         connection = connect_readonly(state_db, timeout=0.25)
         try:
-            columns = {str(row[1]) for row in connection.execute('PRAGMA table_info("async_delegations")')}
-            if "result_json" not in columns:
-                return children
-            rows = connection.execute(
-                "SELECT delegation_id, result_json FROM async_delegations WHERE delegation_id IN (SELECT value FROM json_each(?))", (ids,)).fetchall()
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'resumable_subagents'").fetchone():
+                unit_of.update(connection.execute(
+                    "SELECT subagent_id, json_extract(record_json, '$.unit_id') AS unit FROM resumable_subagents WHERE json_valid(record_json) "
+                    "AND unit IS NOT NULL AND subagent_id IN (SELECT value FROM json_each(?))", (json.dumps(list(unit_of)),)))
+            rows = connection.execute("SELECT delegation_id, result_json FROM async_delegations WHERE delegation_id IN (SELECT value FROM json_each(?))",
+                                      (json.dumps(list(unit_of.values())),)).fetchall()
         finally:
             connection.close()
     except sqlite3.Error:
         return children
-    exits: dict[object, dict[str, Any]] = {}  # by subagent id, or by unit and task index where Hermes gives no id
+    exits: dict[tuple[str, object], dict[str, Any]] = {}  # by unit, and in it by subagent id, or by task index where Hermes gives no id
     for delegation_id, raw in rows:
         try:
             result = json.loads(raw) if isinstance(raw, str) else None
@@ -1018,9 +1014,10 @@ def with_background_exits(hermes_home: Path | None, children: list[dict[str, Any
         named = any(_text(entry.get("subagent_id")) for _, entry in reported)
         for index, entry in reported:
             if ended := exit_of(entry):
-                exits[_text(entry.get("subagent_id")) if named else (str(delegation_id), index)] = ended
-    return [{**child, "exit": ended} if child in wanted and (ended := exits.get(child["subagent_id"]) or exits.get(
-        (str(child["delegation_id"]), child["task_index"]))) else child for child in children]
+                exits[delegation_id, _text(entry.get("subagent_id")) if named else index] = ended
+    # A continue has one task.
+    return [{**child, "exit": ended} if child in wanted and (ended := exits.get((unit := unit_of[child["subagent_id"]], child["subagent_id"]))
+                                                             or exits.get((unit, child.get("task_index", 0)))) else child for child in children]
 
 
 def posted_fingerprint(omh_home: Path, session_id: str) -> str:

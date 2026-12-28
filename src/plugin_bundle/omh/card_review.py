@@ -137,9 +137,11 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
                                          for segment in conversations[0][0]}
                 if "stop" in child:
                     stops.add((name, child["stop"]["status"]))
-            # Its stop can be on another segment's record. One that ran out of steps read only a part, whatever its status says.
+            # Its stop can be on another segment's record. One that ran out of steps read only a part, whatever its status says; of one
+            # that was resumed, only the result of its last run tells.
             readers = [{"stop": {}, **child} for child in children.values() if child["review"]]
-            stops |= {(child["child_session_id"], "out of steps") for child in with_background_exits(state_db.parent, readers) if out_of_steps(child)}
+            stops |= {(child["child_session_id"], "out of steps") for child in with_background_exits(state_db.parent, readers)
+                      if out_of_steps(child) or "resumed_at" in child and "exit" not in child}
             stops |= {(stop["child_session_id"], stop["status"]) for stop in ledger["unjoined_stops"]}
             if children.keys() - seen:  # a child whose session is gone
                 judged.append(({_UNKNOWN}, False, False, ""))
@@ -172,14 +174,15 @@ def _judged(state_db: Path, session: str, omh_home: Path, asked_run: bool, outco
 
 
 def _card_runs(kanban_db: Any, connection: Any, task_id: str) -> tuple[list[tuple[Any, str]], set[int | None]]:
-    """A card's claimed runs, each with the session Hermes itself let work on that claim ("" for none), and the ids of those claimed as the review.
-    What a completion says of its session is not read: anybody who closes a card can write another card's there. A close without a claim is a
-    run to Hermes too, in which nobody worked."""
+    """The runs of a card that somebody held, each with the session Hermes itself let work on that claim ("" for not known), and the ids of those
+    claimed as the review. What a completion says of its session is not read: anybody who closes a card can write another card's there. A close
+    without a claim is a run to Hermes too, one that never had a lock, a worker or a length; a claim event that is gone says nothing."""
     events = kanban_db.list_events(connection, task_id)
     admitted = {event.run_id: str((event.payload or {}).get("session_id") or "") for event in events if event.kind == "owner_admitted"}
     claimed = {event.run_id: (event.payload or {}).get("source_status") for event in events if event.kind == "claimed"}
-    return [(run, admitted.get(run.id, "")) for run in kanban_db.list_runs(connection, task_id) if run.id in claimed], {
-        number for number, source in claimed.items() if source == "review"}
+    return [(run, admitted.get(run.id, "")) for run in kanban_db.list_runs(connection, task_id)
+            if run.id in claimed or run.claim_lock or run.worker_pid or run.started_at != run.ended_at], {
+                number for number, source in claimed.items() if source == "review"}
 
 
 def _judged_run(run: Any, session: str, review_runs: set[int | None], hermes_home: Path, omh_home: Path,

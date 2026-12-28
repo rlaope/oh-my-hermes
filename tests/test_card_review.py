@@ -46,8 +46,8 @@ REVIEW = "Review the diff: is it right?"
 def run(number: int = 1, session: str = PARENT, **fields: object) -> types.SimpleNamespace:
     """A run of the card. ``admitted`` is the session Hermes let work on it, which it notes at the claim; the metadata is what the close said."""
     return types.SimpleNamespace(**{
-        "admitted": session, "claimed": True,
-        "id": number, "profile": "default", "started_at": time.time(), "outcome": "completed", "worker_pid": 7,
+        "admitted": session, "claimed": True, "claim_lock": "here:7",
+        "id": number, "profile": "default", "started_at": 1.0, "ended_at": 2.0, "outcome": "completed", "worker_pid": 7,
         "metadata": {"worker_session_id": session} if session else None, **fields})
 
 
@@ -223,6 +223,34 @@ class ReviewLineTest(_Card):
                     self.home.execute("DELETE FROM sessions WHERE id = ?", (name,))
                     delegation_ledger.ledger_path(self.home.omh, PARENT).unlink()
 
+    def test_a_review_hermes_resumed_ends_as_its_last_run_did(self) -> None:
+        """A resume by Hermes itself has no call: only Hermes' record of the helper names the unit of its present run. Mutations: ask the unit of
+        the first call; take an end nobody knows for a good one; know the helper only in the session it began in."""
+        self.home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+        self.home.execute("CREATE TABLE resumable_subagents (subagent_id TEXT PRIMARY KEY, state TEXT, record_json TEXT)")
+        for rotated in (False, True):
+            for first, last in (("completed", "max_iterations"), ("max_iterations", "completed"), ("completed", ""), ("completed", None)):
+                name = f"review-{rotated}-{first}-{last}"
+                with self.subTest(rotated=rotated, first=first, last=last):
+                    self.child(name, GPT, goal=REVIEW, status="" if rotated else "error")
+                    observe_delegate_call({"tool_name": "delegate_task", "session_id": PARENT, "turn_id": "turn-3", "tool_call_id": name, "args": {},
+                                           "result": json.dumps({"status": "dispatched", "delegation_id": f"{name}-1", "subagent_ids": [f"sa-{name}"]}), **self.home.hooks()})
+                    session = f"{name}-2" if rotated else name
+                    if rotated:
+                        self.home.rotate(name, session)
+                        self.home.usage(session, GPT, last_seen=2.0)
+                    start(self.home, session, f"sa-{name}", REVIEW, parent=PARENT, now=time.time(), code="same")
+                    self.stopped(session)
+                    for unit, reason in ((f"{name}-1", first), (f"{name}-2", last)):
+                        if reason:
+                            self.home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, dispatched_at, result_json) VALUES (?, ?, 'completed', 0, ?)", (
+                                unit, PARENT, json.dumps({"results": [{"task_index": 0, "status": "completed", "exit_reason": reason, "subagent_id": f"sa-{name}"}]})))
+                    if last is not None:  # else Hermes no longer has its record of the helper
+                        self.home.execute("INSERT INTO resumable_subagents VALUES (?, 'completed', ?)", (f"sa-{name}", json.dumps({"unit_id": f"{name}-2", "run_origin": "auto"})))
+                    self.assertEqual(self.line().split(" · ")[2], "independent" if last == "completed" else "not independent")
+                    self.home.execute("DELETE FROM sessions WHERE id IN (?, ?)", (name, session))
+                    delegation_ledger.ledger_path(self.home.omh, PARENT).unlink()
+
     def test_a_task_refused_before_its_start_hides_nobodys_end(self) -> None:
         """Hermes lists it beside the results of a call that was waited for, and leaves it out of a background call's children.
         Mutation: match by position, and a reviewer that ran out of steps counts as a clean one."""
@@ -390,6 +418,7 @@ class ReviewLineTest(_Card):
 
     def test_a_result_hermes_cut_or_wrapped_still_counts_as_read(self) -> None:
         shown = '{"content": "1|x = 1", "total_lines": 1}'
+        self.child("review", GPT, goal=REVIEW, tools=())
         for result in (shown + "\n\n[Tool loop warning: idempotent_no_progress; count=2; read_file]", WRAPPED.format(shown),
                        PREVIEW.format('{\n "error": null,\n "exit_code": 0,\n "text_field": "output"\n}', "+ x = 1\n+ y = 2"),
                        PREVIEW.format('{\n "error": null,\n "exit_code": 0,\n "text_field": "output"\n}', "+ x = 1").removeprefix(LARGE),
@@ -398,7 +427,6 @@ class ReviewLineTest(_Card):
                        '\0json:[{"type": "text", "text": "Image loaded"}]', '<untrusted_tool_result>\n{"output": "+ x"}\n</untrusted_tool_result>',
                        '{"matches": [{"path": "app.py", "line": 1, "content": "x"}]}'):
             with self.subTest(result=result):
-                self.child("review", GPT, goal=REVIEW, tools=())
                 self.called("review", "terminal", result=result)
                 self.assertIndependent()
                 self.home.execute("DELETE FROM messages WHERE session_id = 'review'")
@@ -493,9 +521,13 @@ class ReviewLineTest(_Card):
         self.assertEqual(self.line(run(admitted="other")), f"Written by {GEMINI} · no clean review · not independent", "claimed, and closed in another's name")
         self.assertIndependent(run(1, outcome="crashed", metadata=None), run(2, "other"))
         # Hermes keeps a close without a claim as a run too, an Outcome's that OMH ends itself for one. Mutation: count it as somebody's work.
-        closed = run(2, admitted="", claimed=False, metadata=None)
-        self.assertIndependent(run(1), closed)
-        self.assertEqual(self.line(closed), nobody)
+        unheld = {"admitted": "", "claimed": False, "metadata": None, "claim_lock": None, "worker_pid": None, "ended_at": 1.0}
+        self.assertIndependent(run(1), run(2, **unheld))
+        self.assertEqual(self.line(run(2, **unheld)), nobody)
+        # `hermes kanban gc` takes the events of a finished card, and what the run itself says stays. Mutation: take a missing claim for nobody's.
+        for held in ({"claim_lock": "here:7"}, {"worker_pid": 7}, {"ended_at": 9.0}, {"ended_at": None}):
+            with self.subTest(held=held):
+                self.assertEqual(self.line(run(1, **{**unheld, **held}), run(2)), f"Written by an unknown model, {OPUS} · reviewed by {GPT} · not independent")
 
 
 class FinishedCardTest(_Card):
