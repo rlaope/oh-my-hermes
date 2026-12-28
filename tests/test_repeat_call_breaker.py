@@ -77,6 +77,12 @@ BURN_ARGS = {"pattern": BURN_PATTERN, "path": "src"}
 NOW = 1_787_040_000.0
 
 
+def _search_directive(digest: str, *, home: str, now):
+    return repeat_call_directive(
+        tool_name="search_files", args_digest=digest, session_id="session-a", omh_home=home, now=now,
+    )
+
+
 class RepeatCallBreakerTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -235,26 +241,14 @@ class RepeatCallBreakerTest(unittest.TestCase):
                 now=NOW,
             )
         self.assertEqual(
-            repeat_call_directive(
-                tool_name="search_files",
-                args_digest=digest,
-                session_id="session-a",
-                omh_home=str(self.home),
-                now=NOW,
-            )["action"],
+            _search_directive(digest, home=str(self.home), now=NOW)["action"],
             "approve",
         )
 
         stale = NOW + REPEAT_STREAK_WINDOW_SECONDS + 1
 
         self.assertIsNone(
-            repeat_call_directive(
-                tool_name="search_files",
-                args_digest=digest,
-                session_id="session-a",
-                omh_home=str(self.home),
-                now=stale,
-            )
+            _search_directive(digest, home=str(self.home), now=stale)
         )
         self.assertEqual(
             repeat_call_streak(
@@ -435,13 +429,7 @@ class RepeatCallBreakerTest(unittest.TestCase):
         gate = last_call + REPEAT_STREAK_WINDOW_SECONDS - 1
 
         self.assertIsNone(
-            repeat_call_directive(
-                tool_name="search_files",
-                args_digest=digest,
-                session_id="session-a",
-                omh_home=str(self.home),
-                now=gate,
-            )
+            _search_directive(digest, home=str(self.home), now=gate)
         )
         self.assertEqual(
             repeat_call_streak(
@@ -462,22 +450,10 @@ class RepeatCallBreakerTest(unittest.TestCase):
             )
 
         self.assertIsNotNone(
-            repeat_call_directive(
-                tool_name="search_files",
-                args_digest=digest,
-                session_id="session-a",
-                omh_home=str(self.home),
-                now=NOW + REPEAT_STREAK_WINDOW_SECONDS,
-            )
+            _search_directive(digest, home=str(self.home), now=NOW + REPEAT_STREAK_WINDOW_SECONDS)
         )
         self.assertIsNone(
-            repeat_call_directive(
-                tool_name="search_files",
-                args_digest=digest,
-                session_id="session-a",
-                omh_home=str(self.home),
-                now=NOW + REPEAT_STREAK_WINDOW_SECONDS + 1,
-            )
+            _search_directive(digest, home=str(self.home), now=NOW + REPEAT_STREAK_WINDOW_SECONDS + 1)
         )
 
 

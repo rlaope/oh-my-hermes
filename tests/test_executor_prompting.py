@@ -23,6 +23,14 @@ from omh.runtime.records import (
 )
 
 
+def _implementation_delegation(target, **options):
+    return build_coding_delegation_payload("Implement src/example.py", executor_target=target, **options)
+
+
+def _refactor_delegation(target, **options):
+    return build_coding_delegation_payload("risky refactor src/example.py", executor_target=target, **options)
+
+
 class ExecutorPromptingTests(unittest.TestCase):
     def test_observed_codex_candidate_is_ask_before_dispatch(self) -> None:
         # Given: an exact observed-available Codex workflow snapshot.
@@ -50,13 +58,9 @@ class ExecutorPromptingTests(unittest.TestCase):
             )
 
             # When: the executor handoff is constructed.
-            payload = build_coding_delegation_payload(
-                "risky refactor src/example.py",
-                executor_target="codex",
-                preferred_workflow="ai-slop-cleaner",
-                preferred_workflow_score=10,
-                force_coding_handoff=True,
-                capability_snapshot_directory=directory,
+            payload = _refactor_delegation(
+                "codex", preferred_workflow="ai-slop-cleaner", preferred_workflow_score=10,
+                force_coding_handoff=True, capability_snapshot_directory=directory,
             )
 
             # Then: the candidate is invocable only behind the parent ask-before-dispatch policy.
@@ -73,12 +77,8 @@ class ExecutorPromptingTests(unittest.TestCase):
             self.assertEqual(validate_coding_executor_handoff(handoff), [])
 
     def test_noncatalog_preferred_workflow_cannot_replace_guarded_recommendation(self) -> None:
-        payload = build_coding_delegation_payload(
-            "risky refactor src/example.py",
-            executor_target="codex",
-            preferred_workflow="rm-rf",
-            preferred_workflow_score=10,
-            force_coding_handoff=True,
+        payload = _refactor_delegation(
+            "codex", preferred_workflow="rm-rf", preferred_workflow_score=10, force_coding_handoff=True,
         )
 
         self.assertEqual(
@@ -101,11 +101,8 @@ class ExecutorPromptingTests(unittest.TestCase):
         for profile, handoff_key, candidate_template in cases:
             with self.subTest(profile=profile):
                 # When: the mapped handoff is built without matching observed evidence.
-                payload = build_coding_delegation_payload(
-                    "risky refactor src/example.py",
-                    executor_target=profile,
-                    preferred_workflow="ultrawork",
-                    preferred_workflow_score=10,
+                payload = _refactor_delegation(
+                    profile, preferred_workflow="ultrawork", preferred_workflow_score=10,
                     force_coding_handoff=True,
                 )
 
@@ -121,11 +118,8 @@ class ExecutorPromptingTests(unittest.TestCase):
 
         for profile in ("claude-code", "generic"):
             with self.subTest(profile=profile):
-                prompt = build_coding_delegation_payload(
-                    "risky refactor src/example.py",
-                    executor_target=profile,
-                    preferred_workflow="ultrawork",
-                    preferred_workflow_score=10,
+                prompt = _refactor_delegation(
+                    profile, preferred_workflow="ultrawork", preferred_workflow_score=10,
                     force_coding_handoff=True,
                 )["prompt_handoff"]
                 self.assertNotIn("executor_local_workflow", prompt)
@@ -172,11 +166,7 @@ class ExecutorPromptingTests(unittest.TestCase):
                 self.assertIn(payload["delegation"]["verification"][0], handoff["prompt_template"])
 
     def test_gpt_sol_codex_handoff_adds_parallel_execution_overlay(self) -> None:
-        payload = build_coding_delegation_payload(
-            "Implement src/example.py",
-            executor_target="codex",
-            main_agent_model="gpt-5.6-sol",
-        )
+        payload = _implementation_delegation("codex", main_agent_model="gpt-5.6-sol")
         handoff = payload["executor_handoff"]
 
         self.assertEqual(
@@ -194,11 +184,7 @@ class ExecutorPromptingTests(unittest.TestCase):
         # purpose; this test names the id so it is not a suffix accident.
         for model in ("gpt-6-sol", "openai/gpt-6-sol", "openai-codex/gpt-6-sol"):
             with self.subTest(model=model):
-                payload = build_coding_delegation_payload(
-                    "Implement src/example.py",
-                    executor_target="codex",
-                    main_agent_model=model,
-                )
+                payload = _implementation_delegation("codex", main_agent_model=model)
                 overlay = payload["executor_handoff"]["executor_prompting_contract"]["throughput_overlay"]
                 self.assertEqual(overlay["mode"], "gpt_sol_codex_handoff")
                 self.assertEqual(overlay["eval_strategy"], "single_cell_internal_parallel")
@@ -214,11 +200,7 @@ class ExecutorPromptingTests(unittest.TestCase):
         for model in ("gpt-6.1-sol", "openai/gpt-6.1-sol", "openai-codex/gpt-6.1-sol",
                       "gpt-6.2-sol", "openai/gpt-6.2-sol", "openai-codex/gpt-6.2-sol"):
             with self.subTest(model=model):
-                payload = build_coding_delegation_payload(
-                    "Implement src/example.py",
-                    executor_target="codex",
-                    main_agent_model=model,
-                )
+                payload = _implementation_delegation("codex", main_agent_model=model)
                 overlay = payload["executor_handoff"]["executor_prompting_contract"]["throughput_overlay"]
                 self.assertEqual(overlay["mode"], "gpt_sol_codex_handoff")
                 self.assertEqual(overlay["eval_strategy"], "single_cell_internal_parallel")
@@ -241,30 +223,18 @@ class ExecutorPromptingTests(unittest.TestCase):
                     {"selected_model": model, "selected_reasoning_effort": "high", "model_family": "gpt"}
                 )
                 self.assertEqual(entry[0] if entry else None, "gpt-6.1-sol")
-                payload = build_coding_delegation_payload(
-                    "Implement src/example.py",
-                    executor_target="codex",
-                    main_agent_model=model,
-                )
+                payload = _implementation_delegation("codex", main_agent_model=model)
                 overlay = payload["executor_handoff"]["executor_prompting_contract"]["throughput_overlay"]
                 self.assertEqual(overlay["mode"], "gpt_sol_codex_handoff")
         # A GPT id that projects to no Sol contract keeps the plain overlay.
         for model in ("gpt-6-astra", "gpt-6.2-astra", "gpt-6-solar-preview"):
             with self.subTest(model=model):
-                payload = build_coding_delegation_payload(
-                    "Implement src/example.py",
-                    executor_target="codex",
-                    main_agent_model=model,
-                )
+                payload = _implementation_delegation("codex", main_agent_model=model)
                 overlay = payload["executor_handoff"]["executor_prompting_contract"]["throughput_overlay"]
                 self.assertEqual(overlay["mode"], "parallel_handoff")
 
     def test_gpt_sol_codex_handoff_adds_eval_batching_guidance(self) -> None:
-        payload = build_coding_delegation_payload(
-            "Implement src/example.py",
-            executor_target="codex",
-            main_agent_model="gpt-5.6-sol",
-        )
+        payload = _implementation_delegation("codex", main_agent_model="gpt-5.6-sol")
         overlay = payload["executor_handoff"]["executor_prompting_contract"]["throughput_overlay"]
 
         assert_fields(self, overlay, mode="gpt_sol_codex_handoff", eval_strategy="single_cell_internal_parallel")
@@ -292,11 +262,7 @@ class ExecutorPromptingTests(unittest.TestCase):
     def test_parallel_execution_overlay_is_scoped_to_gpt_sol_routes(self) -> None:
         cases = (
             (
-                build_coding_delegation_payload(
-                    "Implement src/example.py",
-                    executor_target="codex",
-                    main_agent_model="claude-fable-5",
-                )["executor_handoff"],
+                _implementation_delegation("codex", main_agent_model="claude-fable-5")["executor_handoff"],
                 "claude Codex handoff",
             ),
             (
@@ -333,11 +299,7 @@ class ExecutorPromptingTests(unittest.TestCase):
 
     def test_claude_code_handoff_adds_measured_advanced_rules(self) -> None:
         # Given: a Claude-family model on the measured Claude Code surface.
-        payload = build_coding_delegation_payload(
-            "Implement src/example.py",
-            executor_target="claude-code",
-            main_agent_model="claude-fable-5",
-        )
+        payload = _implementation_delegation("claude-code", main_agent_model="claude-fable-5")
 
         # When: the portable prompt handoff is prepared.
         handoff = payload["prompt_handoff"]
@@ -362,13 +324,10 @@ class ExecutorPromptingTests(unittest.TestCase):
         for profile, model, family in cases:
             with self.subTest(family=family):
                 # When: a handoff is prepared for the unmeasured surface.
-                payload = build_coding_delegation_payload(
-                    "Implement src/example.py",
-                    executor_target=profile,
-                    preferred_workflow="ultrawork" if profile == "hermes" else "",
+                payload = _implementation_delegation(
+                    profile, preferred_workflow="ultrawork" if profile == "hermes" else "",
                     preferred_workflow_score=10 if profile == "hermes" else 0,
-                    force_coding_handoff=profile == "hermes",
-                    main_agent_model=model,
+                    force_coding_handoff=profile == "hermes", main_agent_model=model,
                 )
                 handoff = payload["runtime_handoff" if profile == "hermes" else "prompt_handoff"]
                 overlay = handoff["executor_prompting_contract"]["throughput_overlay"]

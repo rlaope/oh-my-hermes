@@ -50,6 +50,19 @@ from omh.workflow_learning import (
 from omh.wrapper.contract import build_chat_interaction_payload
 
 
+def _write_discord_trace(paths, message: str, **options):
+    return write_learning_trace(
+        paths,
+        build_trace_from_chat_interaction(
+            build_chat_interaction_payload(message, source="discord"), **options
+        ),
+    )
+
+
+def _write_trace_case(paths, trace, **options):
+    return write_regression_case(paths, build_regression_case_from_trace(trace, **options))
+
+
 class WorkflowLearningTests(unittest.TestCase):
     def test_chat_trace_is_metadata_only_and_ref_is_explicit_attachment(self) -> None:
         message = "I want to safely add a feature with secret-token-123"
@@ -142,7 +155,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(no_regression_proposal["status"], "needs_regression_case")
             self.assertEqual(no_regression_proposal["primary_action"], "add_regression_case")
             self.assertEqual(no_regression_proposal["regression_gate"]["snapshot"], [])
-            case = write_regression_case(paths, build_regression_case_from_trace(trace, redacted_message=fixture))
+            case = _write_trace_case(paths, trace, redacted_message=fixture)
             replay = replay_regression_cases(paths)
             self.assertEqual(case["schema_version"], "regression_case/v1")
             self.assertEqual(case["fixture"]["fixture_text"], fixture)
@@ -189,7 +202,7 @@ class WorkflowLearningTests(unittest.TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             interaction = build_chat_interaction_payload("I want to safely add a feature to this repo", source="discord")
             trace = write_learning_trace(paths, build_trace_from_chat_interaction(interaction))
-            write_regression_case(paths, build_regression_case_from_trace(trace))
+            _write_trace_case(paths, trace)
 
             replay = replay_regression_cases(paths)
 
@@ -224,20 +237,8 @@ class WorkflowLearningTests(unittest.TestCase):
 
     def test_routing_quality_metrics_aggregate_outcomes_and_corrections(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            write_learning_trace(
-                paths,
-                build_trace_from_chat_interaction(
-                    build_chat_interaction_payload("plan a safe implementation", source="discord"),
-                    outcome="useful",
-                ),
-            )
-            write_learning_trace(
-                paths,
-                build_trace_from_chat_interaction(
-                    build_chat_interaction_payload("help me with this", source="discord"),
-                    outcome="unknown",
-                ),
-            )
+            _write_discord_trace(paths, "plan a safe implementation", outcome="useful")
+            _write_discord_trace(paths, "help me with this", outcome="unknown")
             record_missed_route(
                 paths,
                 build_chat_interaction_payload("make an image explaining the cron feature", source="discord"),
@@ -282,22 +283,11 @@ class WorkflowLearningTests(unittest.TestCase):
             candidate["status"] = "accepted"
             candidate["human_gate"]["decision"] = "approve"
             candidate["review_card"] = build_improvement_candidate_review_card(candidate)
-            write_regression_case(
-                paths,
-                build_regression_case_from_trace(
-                    trace,
-                    case_id="case_b",
-                    redacted_message="I want to safely add a feature to this repo",
-                ),
+            _write_trace_case(
+                paths, trace, case_id="case_b",
+                redacted_message="I want to safely add a feature to this repo",
             )
-            write_regression_case(
-                paths,
-                build_regression_case_from_trace(
-                    trace,
-                    case_id="case_a",
-                    redacted_message="safely add a feature to this repo",
-                ),
-            )
+            _write_trace_case(paths, trace, case_id="case_a", redacted_message="safely add a feature to this repo")
 
             proposal = build_improvement_patch_proposal(paths, candidate)
 
@@ -533,10 +523,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertEqual(approved_queue["entries"][0]["status"], "needs_patch_proposal")
             self.assertEqual(approved_queue["entries"][0]["primary_action"], "prepare_patch_proposal")
 
-            write_regression_case(
-                paths,
-                build_regression_case_from_trace(trace, redacted_message="safely add a feature to this repo"),
-            )
+            _write_trace_case(paths, trace, redacted_message="safely add a feature to this repo")
             ready_proposal = write_improvement_patch_proposal(paths, build_improvement_patch_proposal(paths, reviewed))
             ready_queue = build_workflow_learning_review_queue(paths)
 
@@ -550,18 +537,10 @@ class WorkflowLearningTests(unittest.TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             interaction = build_chat_interaction_payload("I want to safely add a feature to this repo", source="discord")
             trace = write_learning_trace(paths, build_trace_from_chat_interaction(interaction))
-            first = write_regression_case(
-                paths,
-                build_regression_case_from_trace(trace, redacted_message="safely add a feature"),
-            )
-            second = write_regression_case(
-                paths,
-                build_regression_case_from_trace(
-                    trace,
-                    redacted_message="risky refactor",
-                    expected_workflow="ai-slop-cleaner",
-                    expected_harness="code-quality",
-                ),
+            first = _write_trace_case(paths, trace, redacted_message="safely add a feature")
+            second = _write_trace_case(
+                paths, trace, redacted_message="risky refactor", expected_workflow="ai-slop-cleaner",
+                expected_harness="code-quality",
             )
 
             replay = replay_regression_cases(paths)
@@ -571,19 +550,10 @@ class WorkflowLearningTests(unittest.TestCase):
 
     def test_learning_index_is_read_before_directory_scan(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            first_trace = write_learning_trace(
-                paths,
-                build_trace_from_chat_interaction(build_chat_interaction_payload("safely add a feature", source="discord")),
-            )
-            second_trace = write_learning_trace(
-                paths,
-                build_trace_from_chat_interaction(build_chat_interaction_payload("diagnose installation health", source="discord")),
-            )
-            first_case = write_regression_case(
-                paths,
-                build_regression_case_from_trace(first_trace, redacted_message="safely add a feature"),
-            )
-            second_case = write_regression_case(paths, build_regression_case_from_trace(second_trace))
+            first_trace = _write_discord_trace(paths, "safely add a feature")
+            second_trace = _write_discord_trace(paths, "diagnose installation health")
+            first_case = _write_trace_case(paths, first_trace, redacted_message="safely add a feature")
+            second_case = _write_trace_case(paths, second_trace)
             index = json.loads(paths.learning_index_path.read_text(encoding="utf-8"))
             index["records"] = [
                 record
@@ -604,22 +574,10 @@ class WorkflowLearningTests(unittest.TestCase):
 
     def test_learning_index_rebuild_repairs_stale_index(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            first_trace = write_learning_trace(
-                paths,
-                build_trace_from_chat_interaction(build_chat_interaction_payload("safely add a feature", source="discord")),
-            )
-            second_trace = write_learning_trace(
-                paths,
-                build_trace_from_chat_interaction(build_chat_interaction_payload("diagnose installation health", source="discord")),
-            )
-            first_case = write_regression_case(
-                paths,
-                build_regression_case_from_trace(first_trace, redacted_message="safely add a feature"),
-            )
-            second_case = write_regression_case(
-                paths,
-                build_regression_case_from_trace(second_trace, redacted_message="diagnose installation health"),
-            )
+            first_trace = _write_discord_trace(paths, "safely add a feature")
+            second_trace = _write_discord_trace(paths, "diagnose installation health")
+            first_case = _write_trace_case(paths, first_trace, redacted_message="safely add a feature")
+            second_case = _write_trace_case(paths, second_trace, redacted_message="diagnose installation health")
             stale_index = json.loads(paths.learning_index_path.read_text(encoding="utf-8"))
             stale_index["records"] = [
                 record
@@ -652,10 +610,7 @@ class WorkflowLearningTests(unittest.TestCase):
 
     def test_learning_index_rebuild_reports_invalid_records_without_writing(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            write_learning_trace(
-                paths,
-                build_trace_from_chat_interaction(build_chat_interaction_payload("safely add a feature", source="discord")),
-            )
+            _write_discord_trace(paths, "safely add a feature")
             before = paths.learning_index_path.read_text(encoding="utf-8")
             bad_path = paths.learning_traces_dir / "broken.json"
             bad_path.write_text('{"schema_version":"wrong"}', encoding="utf-8")
@@ -683,10 +638,7 @@ class WorkflowLearningTests(unittest.TestCase):
             trace = write_learning_trace(paths, build_trace_from_chat_interaction(interaction))
             eval_result = write_workflow_eval(paths, build_workflow_eval_result(trace))
             candidate = write_improvement_candidate(paths, build_improvement_candidate(trace, eval_result))
-            case = write_regression_case(
-                paths,
-                build_regression_case_from_trace(trace, redacted_message="feature request with secret-token-123"),
-            )
+            case = _write_trace_case(paths, trace, redacted_message="feature request with secret-token-123")
             trace_path = paths.learning_traces_dir / f"{trace['trace_id']}.json"
             stored_trace = json.loads(trace_path.read_text(encoding="utf-8"))
             stored_trace["source"]["raw_text"] = "RAW SECRET PROMPT SHOULD NOT EXPORT"
@@ -797,10 +749,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertIn("automatic skill patch", empty["learning_audit_card"]["not_evidence_yet"])
             validate_learning_audit_card(empty["learning_audit_card"])
 
-            trace = write_learning_trace(
-                paths,
-                build_trace_from_chat_interaction(build_chat_interaction_payload(message, source="discord")),
-            )
+            trace = _write_discord_trace(paths, message)
             attention = build_workflow_learning_audit(paths)
             self.assertEqual(attention["status"], "needs_attention")
             self.assertEqual(attention["counts"]["traces"], 1)
@@ -815,10 +764,7 @@ class WorkflowLearningTests(unittest.TestCase):
             self.assertNotIn("secret-token-123", json.dumps(attention))
 
             write_workflow_eval(paths, build_workflow_eval_result(trace))
-            write_regression_case(
-                paths,
-                build_regression_case_from_trace(trace, redacted_message="safely add a feature"),
-            )
+            _write_trace_case(paths, trace, redacted_message="safely add a feature")
             pending_candidate = write_improvement_candidate(paths, build_improvement_candidate(trace, build_workflow_eval_result(trace)))
             pending_audit = build_workflow_learning_audit(paths)
             self.assertEqual(pending_audit["status"], "needs_attention")
@@ -866,10 +812,7 @@ class WorkflowLearningTests(unittest.TestCase):
 
     def test_learning_audit_blocks_on_stale_index(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            trace = write_learning_trace(
-                paths,
-                build_trace_from_chat_interaction(build_chat_interaction_payload("diagnose installation health", source="discord")),
-            )
+            trace = _write_discord_trace(paths, "diagnose installation health")
             index = json.loads(paths.learning_index_path.read_text(encoding="utf-8"))
             index["records"] = [item for item in index["records"] if item["id"] != trace["trace_id"]]
             paths.learning_index_path.write_text(json.dumps(index), encoding="utf-8")

@@ -90,6 +90,10 @@ class _TodoHomeTest(unittest.TestCase):
         )["todo"]
 
 
+def _session_story(items):
+    return _story_record("story", items, session_ref=SESSION)
+
+
 class StampShapeTest(_TodoHomeTest):
     """What a stamp with no items of its own produces."""
 
@@ -129,11 +133,7 @@ class StampShapeTest(_TodoHomeTest):
         # `set` replaces the whole record -- so a re-declaration would drop
         # the template because nothing showed it was there.
         todo = self.project(
-            _story_record(
-                "story",
-                None,
-                session_ref=SESSION,
-            )
+            _session_story(None)
         )
 
         self.assertEqual(todo["template"], CODE_STORY_TEMPLATE)
@@ -255,11 +255,7 @@ class SkippingCostsAReasonTest(_TodoHomeTest):
         }
         write_todo(
             self.home,
-            _story_record(
-                "story",
-                items,
-                session_ref=SESSION,
-            ),
+            _session_story(items),
         )
 
         lines = read_omh_hud(
@@ -286,11 +282,7 @@ class SkippingCostsAReasonTest(_TodoHomeTest):
         items[5] = {**items[5], "blocked_reason": "no UI in this change"}
 
         todo = self.project(
-            _story_record(
-                "story",
-                items,
-                session_ref=SESSION,
-            )
+            _session_story(items)
         )
 
         self.assertEqual(todo["status"], "all_done")
@@ -299,11 +291,7 @@ class SkippingCostsAReasonTest(_TodoHomeTest):
     def test_the_skip_is_reachable_through_advance(self):
         write_todo(
             self.home,
-            _story_record(
-                "story",
-                None,
-                session_ref=SESSION,
-            ),
+            _session_story(None),
         )
 
         advanced = advance_todo_item(
@@ -341,11 +329,7 @@ class SkippedPhasesStayVisibleTest(_TodoHomeTest):
                 item["state"] = "done"
                 item["blocked_reason"] = f"phase {index + 1} does not apply"
         return self.project(
-            _story_record(
-                "story",
-                items,
-                session_ref=SESSION,
-            )
+            _session_story(items)
         )
 
     def test_the_skipped_count_is_derived_from_the_two_fields_an_item_already_has(self):
@@ -355,11 +339,7 @@ class SkippedPhasesStayVisibleTest(_TodoHomeTest):
         items[2] = {**items[2], "state": "active", "blocked_reason": "owner approval"}
 
         counts = self.project(
-            _story_record(
-                "story",
-                items,
-                session_ref=SESSION,
-            )
+            _session_story(items)
         )["counts"]
 
         # Only the closed item carrying a reason. A done item with no reason
@@ -479,11 +459,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
     def test_an_advance_keeps_the_stamp(self):
         write_todo(
             self.home,
-            _story_record(
-                "story",
-                None,
-                session_ref=SESSION,
-            ),
+            _session_story(None),
         )
 
         advanced = advance_todo_item(
@@ -517,11 +493,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
         # the writer to send a different `template`, and action=advance has
         # no such argument -- so the refusal is relabelled with the one thing
         # that does clear it.
-        record = _story_record(
-            "story",
-            None,
-            session_ref=SESSION,
-        )
+        record = _session_story(None)
         record["template"] = "spec-story"
         write_todo(self.home, record)
 
@@ -543,11 +515,7 @@ class CoverageIsRecheckedOnEveryWriteTest(_TodoHomeTest):
         # A hand edit can put anything there, including a value that is not
         # hashable. The relabel must not raise while deciding whether to
         # relabel.
-        record = _story_record(
-            "story",
-            None,
-            session_ref=SESSION,
-        )
+        record = _session_story(None)
         record["template"] = {"code": "story"}
         write_todo(self.home, record)
 
@@ -642,11 +610,7 @@ class ItemCapTest(_TodoHomeTest):
         # moves, and a person assumes the first. The record is untouched and
         # no file appears, which is what the message claims.
         with self.assertRaises(TodoValidationError):
-            _story_record(
-                "story",
-                self._with_subtasks(11),
-                session_ref=SESSION,
-            )
+            _session_story(self._with_subtasks(11))
 
         todo = read_omh_hud(self.home, self.hermes, session_ref=SESSION)["todo"]
         self.assertEqual(todo["status"], "absent")
@@ -719,11 +683,7 @@ class OlderReadersTest(_TodoHomeTest):
     def test_the_stamp_changes_no_other_projected_value(self):
         items = template_items(CODE_STORY_TEMPLATE)
         items[0] = {**items[0], "state": "active"}
-        stamped = _story_record(
-            "story",
-            items,
-            session_ref=SESSION,
-        )
+        stamped = _session_story(items)
         unstamped = dict(stamped)
         del unstamped["template"]
 
