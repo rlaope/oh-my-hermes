@@ -19,6 +19,14 @@ from omh.plugin_bundle.omh.hooks.tool_hooks import post_tool_call, pre_tool_call
 from omh.plugin_bundle.omh.tool_bursts import tool_call_activity
 
 
+def _patch_status(status):
+    return patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status", return_value=status)
+
+
+def _patch_activity(executors):
+    return patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_activity", return_value={"active_executors": executors})
+
+
 class HookManifestTests(unittest.TestCase):
     def _assert_no_learning_hint(self, message: str) -> None:
         payload = awareness_route_hint(message)
@@ -116,10 +124,7 @@ class HookManifestTests(unittest.TestCase):
     def test_generic_first_turn_skips_setup_only_context_and_hud(self) -> None:
         with TemporaryDirectory() as omh_home:
             with (
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
-                    return_value={"runtime_state_present": True, "runs": []},
-                ) as status_read,
+                _patch_status({"runtime_state_present": True, "runs": []}) as status_read,
                 patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_hud") as hud_read,
             ):
                 result = pre_llm_call(
@@ -143,10 +148,7 @@ class HookManifestTests(unittest.TestCase):
     def test_relevant_first_turn_keeps_route_hint_without_setup_status(self) -> None:
         with TemporaryDirectory() as omh_home:
             with (
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
-                    return_value={"runtime_state_present": True, "runs": []},
-                ),
+                _patch_status({"runtime_state_present": True, "runs": []}),
                 patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_hud") as hud_read,
             ):
                 result = pre_llm_call(
@@ -167,10 +169,7 @@ class HookManifestTests(unittest.TestCase):
                     "omh.plugin_bundle.omh.hooks.llm_hooks.awareness_context_matches_message",
                     return_value=False,
                 ) as matcher,
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
-                    return_value={"runtime_state_present": True, "runs": []},
-                ),
+                _patch_status({"runtime_state_present": True, "runs": []}),
             ):
                 results = [
                     pre_llm_call(
@@ -316,10 +315,7 @@ class HookManifestTests(unittest.TestCase):
                     "omh.plugin_bundle.omh.hooks.llm_hooks.awareness_route_hint",
                     return_value=route_failure,
                 ),
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
-                    return_value={"runtime_state_present": True, "runs": []},
-                ),
+                _patch_status({"runtime_state_present": True, "runs": []}),
             ):
                 result = pre_llm_call(
                     user_message="Hello, how are you?",
@@ -337,10 +333,7 @@ class HookManifestTests(unittest.TestCase):
     def test_historical_runs_do_not_trigger_status_context(self) -> None:
         with TemporaryDirectory() as omh_home:
             with (
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_activity",
-                    return_value={"active_executors": []},
-                ),
+                _patch_activity([]),
                 patch(
                     "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
                     return_value={
@@ -374,10 +367,7 @@ class HookManifestTests(unittest.TestCase):
         }
         with TemporaryDirectory() as omh_home:
             with (
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_activity",
-                    return_value={"active_executors": [active_executor]},
-                ),
+                _patch_activity([active_executor]),
                 patch(
                     "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
                     return_value={
@@ -420,14 +410,8 @@ class HookManifestTests(unittest.TestCase):
         }
         with TemporaryDirectory() as omh_home:
             with (
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_activity",
-                    return_value={"active_executors": status["active_executors"]},
-                ),
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status",
-                    return_value=status,
-                ) as status_read,
+                _patch_activity(status["active_executors"]),
+                _patch_status(status) as status_read,
                 patch(
                     "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_hud",
                     return_value={"display": {"line": "[omh] active"}},
@@ -446,10 +430,7 @@ class HookManifestTests(unittest.TestCase):
     def test_idle_turn_skips_full_status_projection(self) -> None:
         with TemporaryDirectory() as omh_home:
             with (
-                patch(
-                    "omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_activity",
-                    return_value={"active_executors": []},
-                ),
+                _patch_activity([]),
                 patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_status") as status_read,
                 patch("omh.plugin_bundle.omh.hooks.llm_hooks.read_omh_hud") as hud_read,
             ):

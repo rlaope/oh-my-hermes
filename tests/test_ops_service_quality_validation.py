@@ -20,23 +20,25 @@ from omh.ops_service_quality import (
 from tests._ops_quality_helpers import object_items
 
 
+def _single_provider_board(title: str, provider, *, created_at: str):
+    return build_ops_service_quality_board(
+        ServiceQualityBoardInput(title=title, providers=(provider,), created_at=created_at)
+    )
+
+
+def _grafana_provider(**options):
+    return build_external_metric_provider(ExternalMetricProviderInput(
+        provider_id="grafana-panel-export",
+        provider_kind="grafana",
+        display_name="Grafana panel export",
+        **options,
+    ))
+
+
 class OpsServiceQualityValidationTests(unittest.TestCase):
     def test_board_validation_rejects_removed_required_gaps_and_boundaries(self) -> None:
-        provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="grafana-panel-export",
-                provider_kind="grafana",
-                display_name="Grafana panel export",
-                metrics=(MetricObservationInput("error_rate", "0.2", "%", "panel:error-rate"),),
-            )
-        )
-        board = build_ops_service_quality_board(
-            ServiceQualityBoardInput(
-                title="Tampered API quality board",
-                providers=(provider,),
-                created_at="2026-07-02T10:04:00Z",
-            )
-        )
+        provider = _grafana_provider(metrics=(MetricObservationInput("error_rate", "0.2", "%", "panel:error-rate"),))
+        board = _single_provider_board("Tampered API quality board", provider, created_at="2026-07-02T10:04:00Z")
         board["downgrade_gaps"] = []
         board["accepted_input_contracts"] = ["external_metric_provider/v1"]
         board["specialist_lanes"] = [{"workflow": "reliability-review"}]
@@ -60,13 +62,7 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
                 source_refs=("prometheus://api/v1/query",),
             )
         )
-        board = build_ops_service_quality_board(
-            ServiceQualityBoardInput(
-                title="Tampered service quality board",
-                providers=(provider,),
-                created_at="2026-07-02T10:05:00Z",
-            )
-        )
+        board = _single_provider_board("Tampered service quality board", provider, created_at="2026-07-02T10:05:00Z")
         board["kind"] = "generic_dashboard"
         board["status"] = "observed"
         board["observation_status"] = "observed"
@@ -83,21 +79,8 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
         self.assertIn("accepted_input_contracts contains unsupported contracts: legacy_dashboard/v0", errors)
 
     def test_board_validation_rejects_tampered_gap_claims(self) -> None:
-        provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="grafana-panel-export",
-                provider_kind="grafana",
-                display_name="Grafana panel export",
-                metrics=(MetricObservationInput("error_rate", "0.2", "%", "panel:error-rate"),),
-            )
-        )
-        board = build_ops_service_quality_board(
-            ServiceQualityBoardInput(
-                title="Tampered gap board",
-                providers=(provider,),
-                created_at="2026-07-02T10:06:00Z",
-            )
-        )
+        provider = _grafana_provider(metrics=(MetricObservationInput("error_rate", "0.2", "%", "panel:error-rate"),))
+        board = _single_provider_board("Tampered gap board", provider, created_at="2026-07-02T10:06:00Z")
         for gap in object_items(board, "downgrade_gaps"):
             if gap["code"] == "provider_truth_not_observed":
                 gap["status"] = "observed"
@@ -109,20 +92,8 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
         self.assertIn("downgrade_gaps provider_truth_not_observed message must match canonical missing evidence", errors)
 
     def test_board_validation_rejects_duplicate_gap_overclaims(self) -> None:
-        provider = build_external_metric_provider(
-            ExternalMetricProviderInput(
-                provider_id="grafana-panel-export",
-                provider_kind="grafana",
-                display_name="Grafana panel export",
-            )
-        )
-        board = build_ops_service_quality_board(
-            ServiceQualityBoardInput(
-                title="Duplicate gap board",
-                providers=(provider,),
-                created_at="2026-07-02T10:07:00Z",
-            )
-        )
+        provider = _grafana_provider()
+        board = _single_provider_board("Duplicate gap board", provider, created_at="2026-07-02T10:07:00Z")
         board["downgrade_gaps"] = [
             {
                 "code": "provider_truth_not_observed",
@@ -192,13 +163,7 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
                 freshness="exported_at=2026-07-02T09:00:00Z",
             )
         )
-        board = build_ops_service_quality_board(
-            ServiceQualityBoardInput(
-                title="Malformed list board",
-                providers=(provider,),
-                created_at="2026-07-02T10:08:00Z",
-            )
-        )
+        board = _single_provider_board("Malformed list board", provider, created_at="2026-07-02T10:08:00Z")
         board["metric_providers"] = [*object_items(board, "metric_providers"), "not-a-provider"]
         board["provider_adapters"] = [*object_items(board, "provider_adapters"), "not-an-adapter"]
         board["downgrade_gaps"] = [*object_items(board, "downgrade_gaps"), "not-a-gap"]
@@ -218,13 +183,7 @@ class OpsServiceQualityValidationTests(unittest.TestCase):
                 source_refs=("prometheus://api/v1/query",),
             )
         )
-        board = build_ops_service_quality_board(
-            ServiceQualityBoardInput(
-                title="Malformed list board",
-                providers=(provider,),
-                created_at="2026-07-02T10:09:00Z",
-            )
-        )
+        board = _single_provider_board("Malformed list board", provider, created_at="2026-07-02T10:09:00Z")
 
         missing = dict(board)
         del missing["provider_adapters"]

@@ -65,6 +65,10 @@ def _discord_interaction(*options: str) -> list[str]:
     return ["chat", "interact", "--source", "discord", *options]
 
 
+def _discord_payload(message: str, **options):
+    return build_chat_interaction_payload(message, source="discord", **options)
+
+
 class FiveIssueWrapperSurfaceTests(unittest.TestCase):
     """Wrapper integration uses real metadata producers, never native-success fixtures."""
 
@@ -87,7 +91,7 @@ class FiveIssueWrapperSurfaceTests(unittest.TestCase):
         from test_agent_board_kanban import AgentBoardFoundation, request
         fixture = AgentBoardFoundation()
         with mock.patch("subprocess.Popen", side_effect=AssertionError("chat cannot launch")):
-            payload = build_chat_interaction_payload("agent-board coordinate durable work", source="discord")
+            payload = _discord_payload("agent-board coordinate durable work")
         response = self.record(payload["chat_response"])
         actions = self.actions(response["actions"])
         prepare = self.record(actions["prepare_agent_board_card"]["payload"])
@@ -293,11 +297,8 @@ class DomainContextAttachmentTests(unittest.TestCase):
             "omh.wrapper.contract.resolve_domain_routing_context_result",
             return_value=DomainRoutingResolution("absent", "no_match"),
         ) as resolver:
-            payload = build_chat_interaction_payload(
-                "something feels off",
-                source="discord",
-                source_metadata={},
-                _host_project_binding_factory=binding_factory,
+            payload = _discord_payload(
+                "something feels off", source_metadata={}, _host_project_binding_factory=binding_factory,
             )
 
         self.assertEqual(payload["mode"], "clarify")
@@ -317,11 +318,8 @@ class DomainContextAttachmentTests(unittest.TestCase):
                     "omh.wrapper.contract.resolve_domain_routing_context_result",
                     return_value=DomainRoutingResolution("absent", "no_match"),
                 ) as resolver:
-                    payload = build_chat_interaction_payload(
-                        message,
-                        source="discord",
-                        mode=mode,
-                        source_metadata={},
+                    payload = _discord_payload(
+                        message, mode=mode, source_metadata={},
                         _host_project_binding_factory=binding_factory,
                     )
 
@@ -340,17 +338,9 @@ class DomainContextAttachmentTests(unittest.TestCase):
             root = _repository(Path(tmp) / "wrapper-project")
             _approve_profile(root, domain_id="sales", phrase="feels off")
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            baseline = build_chat_interaction_payload(
-                message,
-                source="discord",
-                source_metadata={},
-                paths=paths,
-            )
-            applied = build_chat_interaction_payload(
-                message,
-                source="discord",
-                source_metadata={},
-                paths=paths,
+            baseline = _discord_payload(message, source_metadata={}, paths=paths)
+            applied = _discord_payload(
+                message, source_metadata={}, paths=paths,
                 _host_project_binding_factory=lambda: _binding(root),
             )
 
@@ -410,21 +400,15 @@ class DomainContextAttachmentTests(unittest.TestCase):
                 (root / ".omh" / "memory" / "domain-intelligence" / "profiles").glob("*.json")
             )
             profile_path.write_bytes(b"\xff")
-            unhealthy = build_chat_interaction_payload(
-                "something feels off",
-                source="discord",
-                source_metadata={},
-                paths=paths,
+            unhealthy = _discord_payload(
+                "something feels off", source_metadata={}, paths=paths,
                 _host_project_binding_factory=lambda: _binding(root),
             )
             with mock.patch(
                 "omh.wrapper.contract.resolve_domain_routing_context_result"
             ) as resolver:
-                protected = build_chat_interaction_payload(
-                    "what's 2+2?",
-                    source="discord",
-                    source_metadata={},
-                    paths=paths,
+                protected = _discord_payload(
+                    "what's 2+2?", source_metadata={}, paths=paths,
                     _host_project_binding_factory=lambda: _binding(root),
                 )
             resolver.assert_not_called()
@@ -433,11 +417,8 @@ class DomainContextAttachmentTests(unittest.TestCase):
             self.assertNotIn("domain_routing_context", protected)
 
             binding_factory = mock.Mock()
-            protected_without_derivation = build_chat_interaction_payload(
-                "what's 2+2?",
-                source="discord",
-                source_metadata={},
-                paths=paths,
+            protected_without_derivation = _discord_payload(
+                "what's 2+2?", source_metadata={}, paths=paths,
                 _host_project_binding_factory=binding_factory,
             )
             binding_factory.assert_not_called()
@@ -487,12 +468,7 @@ class DomainContextAttachmentTests(unittest.TestCase):
                     root = _repository(Path(tmp) / f"protected-{index}")
                     _approve_profile(root, domain_id="protected", phrase=message)
                     paths = resolve_paths(root / ".omh", root / ".hermes")
-                    baseline = build_chat_interaction_payload(
-                        message,
-                        source="discord",
-                        source_metadata={},
-                        paths=paths,
-                    )
+                    baseline = _discord_payload(message, source_metadata={}, paths=paths)
                     base = cli_homes(root / ".omh", root / ".hermes")
                     with mock.patch("omh.commands.chat.Path.cwd", return_value=root):
                         status, stdout, stderr = run_cli(base + _discord_interaction("--json", message))
@@ -727,7 +703,7 @@ class WrapperContractTests(unittest.TestCase):
     def test_chat_interaction_omits_raw_message_by_default(self) -> None:
         message = "risky refactor with private-token-123"
 
-        payload = build_chat_interaction_payload(message, source="discord")
+        payload = _discord_payload(message)
 
         serialized = json.dumps(payload)
         assert_fields(self, payload, schema_version="chat_interaction/v1", mode="plan")
@@ -740,7 +716,7 @@ class WrapperContractTests(unittest.TestCase):
     def test_chat_interaction_include_message_is_explicit_stdout_policy(self) -> None:
         message = "risky refactor with private-token-123"
 
-        payload = build_chat_interaction_payload(message, source="discord", include_message=True)
+        payload = _discord_payload(message, include_message=True)
 
         self.assertEqual(payload["message"], message)
         self.assertEqual(payload["redaction_policy"], "stdout_includes_message")
@@ -753,11 +729,7 @@ class WrapperContractTests(unittest.TestCase):
             "native_hermes": {"skills": ["native-browser"]},
         }
 
-        payload = build_chat_interaction_payload(
-            "plan a product change",
-            source="discord",
-            skill_policy=policy,
-        )
+        payload = _discord_payload("plan a product change", skill_policy=policy)
 
         self.assertEqual(payload["route"]["selected_skill"], "code-review")
         self.assertEqual(payload["route"]["native_skill_recommendations"], ["native-browser"])
@@ -945,8 +917,8 @@ class WrapperContractTests(unittest.TestCase):
         # cache-path consumers payloads without the field, and passing the
         # lru-cached list through uncopied would alias it across callers.
         message = "please review my pull request diff"
-        first = build_chat_interaction_payload(message, source="discord")
-        second = build_chat_interaction_payload(message, source="discord")
+        first = _discord_payload(message)
+        second = _discord_payload(message)
 
         first_chunks = first["chat_response"]["messenger_rendering"]["chunked_body_texts"]
         second_chunks = second["chat_response"]["messenger_rendering"]["chunked_body_texts"]
@@ -956,7 +928,7 @@ class WrapperContractTests(unittest.TestCase):
         # Mutating one caller's copy must not leak into the shared cache.
         expected = list(second_chunks)
         first_chunks.append("mutated")
-        third = build_chat_interaction_payload(message, source="discord")
+        third = _discord_payload(message)
         self.assertEqual(
             third["chat_response"]["messenger_rendering"]["chunked_body_texts"], expected
         )
@@ -1012,7 +984,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertNotIn("secret-token-123", json.dumps(payload))
 
     def test_retired_design_quality_phrase_opens_the_visual_qa_card(self) -> None:
-        payload = build_chat_interaction_payload("ui ux pro max website design and layout validation", source="discord")
+        payload = _discord_payload("ui ux pro max website design and layout validation")
 
         response = payload["chat_response"]
         actions = {action["id"]: action for action in response["actions"]}
@@ -1061,7 +1033,7 @@ class WrapperContractTests(unittest.TestCase):
             "and transfer the Discord gateway without duplicate responders."
         )
 
-        payload = build_chat_interaction_payload(message, source="discord")
+        payload = _discord_payload(message)
 
         assert_fields(self, payload, schema_version="chat_interaction/v1", mode="route")
         self.assertEqual(payload["route"]["selected_skill"], "agent-ops-review")
@@ -1079,7 +1051,7 @@ class WrapperContractTests(unittest.TestCase):
     def test_chat_interaction_renders_omh_maintenance_card_without_coding_handoff(self) -> None:
         for command in ("update", "uninstall"):
             with self.subTest(command=command):
-                payload = build_chat_interaction_payload(f"omh {command}", source="discord")
+                payload = _discord_payload(f"omh {command}")
 
                 assert_fields(self, payload, schema_version="chat_interaction/v1", mode="route")
                 self.assertEqual(payload["route"]["selected_skill"], "oh-my-hermes")
@@ -1122,7 +1094,7 @@ class WrapperContractTests(unittest.TestCase):
             "claim_boundary": "Target topology is setup evidence only; it does not prove another Hermes agent executed this workflow.",
         }
 
-        payload = build_chat_interaction_payload("risky refactor", source="discord", target_notice=notice)
+        payload = _discord_payload("risky refactor", target_notice=notice)
 
         actions = {action["id"] for action in payload["chat_response"]["actions"]}
         self.assertEqual(payload["target_notice"]["action"], "ask_to_apply_target_change")
@@ -1359,11 +1331,7 @@ class WrapperContractTests(unittest.TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             write_setup_profile(paths, default_executor="claude-code")
 
-            payload = build_chat_interaction_payload(
-                "risky refactor with tests",
-                source="discord",
-                paths=paths,
-            )
+            payload = _discord_payload("risky refactor with tests", paths=paths)
 
         coding_delegate = payload["plan"]["wrapper_contract"]["coding_delegate"]
         state = payload["chat_response"]["state"]
@@ -1378,11 +1346,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("not dispatch", state["prepared_handoff_boundary"])
 
     def test_plan_mode_choose_executor_default_exposes_choice_requirement(self) -> None:
-        payload = build_chat_interaction_payload(
-            "risky refactor with tests",
-            source="discord",
-            mode="plan",
-        )
+        payload = _discord_payload("risky refactor with tests", mode="plan")
 
         coding_delegate = payload["plan"]["wrapper_contract"]["coding_delegate"]
         actions = {action["id"]: action for action in payload["chat_response"]["actions"]}
@@ -1398,9 +1362,8 @@ class WrapperContractTests(unittest.TestCase):
         with temporary_omh_paths(resolve_paths) as paths:
             write_setup_profile(paths, default_executor="omx-runtime")
 
-            payload = build_chat_interaction_payload(
+            payload = _discord_payload(
                 "research the repo, plan, implement, code-review, sync docs, and prepare a PR",
-                source="discord",
                 paths=paths,
             )
 
@@ -1432,21 +1395,16 @@ class WrapperContractTests(unittest.TestCase):
                 ]
             })
 
-            payload = build_chat_interaction_payload(
+            payload = _discord_payload(
                 "research the repo, plan, implement, code-review, sync docs, and prepare a PR",
-                source="discord",
-                executor_target="hermes",
-                paths=paths,
+                executor_target="hermes", paths=paths,
             )
 
         binding = payload["delegation"]["runtime_handoff"]["hermes_native_model_binding"]
         assert_fields(self, binding, binding="apitopia/kimi-k3.1-pro", status="prepared_not_observed")
 
     def test_route_coding_workflow_requires_executor_choice_without_default(self) -> None:
-        payload = build_chat_interaction_payload(
-            "research the repo, plan, implement, code-review, sync docs, and prepare a PR",
-            source="discord",
-        )
+        payload = _discord_payload("research the repo, plan, implement, code-review, sync docs, and prepare a PR")
 
         actions = {action["id"]: action for action in payload["chat_response"]["actions"]}
         self.assertEqual(payload["mode"], "route")
@@ -1469,9 +1427,8 @@ class WrapperContractTests(unittest.TestCase):
                 )
             write_owner_preference(paths, state)
 
-            payload = build_chat_interaction_payload(
+            payload = _discord_payload(
                 "research the repo, plan, implement, code-review, sync docs, and prepare a PR",
-                source="discord",
                 paths=paths,
             )
 
@@ -1493,9 +1450,8 @@ class WrapperContractTests(unittest.TestCase):
     def test_a_setup_profile_owner_still_stands_without_a_named_owner(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             write_setup_profile(paths, default_executor="claude-code")
-            payload = build_chat_interaction_payload(
+            payload = _discord_payload(
                 "research the repo, plan, implement, code-review, sync docs, and prepare a PR",
-                source="discord",
                 paths=paths,
             )
         self.assertEqual(payload["executor_resolution"]["source"], "setup_profile")
@@ -1505,17 +1461,12 @@ class WrapperContractTests(unittest.TestCase):
         message = "research the repo, plan, implement, code-review, sync docs, and prepare a PR"
         with temporary_omh_paths(resolve_paths) as paths:
 
-            initial = build_chat_interaction_payload(message, source="discord", paths=paths)
+            initial = _discord_payload(message, paths=paths)
             self.assertEqual(initial["next_action"], "choose_executor")
             self.assertFalse(owner_preference_path(paths).exists())
 
             for expected_count in range(1, 4):
-                accepted = build_chat_interaction_payload(
-                    message,
-                    source="discord",
-                    paths=paths,
-                    executor_target="codex",
-                )
+                accepted = _discord_payload(message, paths=paths, executor_target="codex")
                 state = read_owner_preference(paths)
                 self.assertEqual(accepted["executor_resolution"]["source"], "explicit")
                 self.assertEqual(
@@ -1526,7 +1477,7 @@ class WrapperContractTests(unittest.TestCase):
                 )
 
             # A fourth request that names no owner asks again: the three answers count only for their own requests.
-            fourth = build_chat_interaction_payload(message, source="discord", paths=paths)
+            fourth = _discord_payload(message, paths=paths)
             self.assertEqual(fourth["executor_resolution"]["source"], "caller_default")
             self.assertEqual(fourth["next_action"], "choose_executor")
             self.assertEqual(
@@ -1537,11 +1488,9 @@ class WrapperContractTests(unittest.TestCase):
     def test_authority_gate_prevents_explicit_owner_acceptance_learning(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
 
-            payload = build_chat_interaction_payload(
+            payload = _discord_payload(
                 "research the repo, plan, implement, code-review, sync docs, deploy to production, and prepare a PR",
-                source="discord",
-                paths=paths,
-                executor_target="codex",
+                paths=paths, executor_target="codex",
             )
 
             self.assertEqual(payload["coding_route_decision"]["source"], "user_choice_required")
@@ -1565,9 +1514,8 @@ class WrapperContractTests(unittest.TestCase):
             )
             write_owner_preference(paths, state)
 
-            payload = build_chat_interaction_payload(
+            payload = _discord_payload(
                 "research the repo, plan, implement, code-review, sync docs, and prepare a PR",
-                source="discord",
                 paths=paths,
             )
 
@@ -1585,10 +1533,7 @@ class WrapperContractTests(unittest.TestCase):
         )
 
     def test_executor_choice_card_offers_neutral_split_across_agents(self) -> None:
-        payload = build_chat_interaction_payload(
-            "research the repo, plan, implement, code-review, sync docs, and prepare a PR",
-            source="discord",
-        )
+        payload = _discord_payload("research the repo, plan, implement, code-review, sync docs, and prepare a PR")
         response = payload["chat_response"]
         actions = {action["id"]: action for action in response["actions"]}
 
@@ -1661,7 +1606,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertNotIn("omh ", json.dumps(response).lower())
 
     def test_plan_mode_attaches_playbook_without_executor_choice_overclaiming(self) -> None:
-        payload = build_chat_interaction_payload("risky refactor with tests", source="discord", mode="plan")
+        payload = _discord_payload("risky refactor with tests", mode="plan")
 
         playbook = payload["agentic_playbook"]
         response = payload["chat_response"]
@@ -1676,12 +1621,7 @@ class WrapperContractTests(unittest.TestCase):
     def test_plan_mode_attaches_playbook_for_executor_neutral_owners(self) -> None:
         for executor_target in ("claude-code", "hermes", "omx-runtime"):
             with self.subTest(executor_target=executor_target):
-                payload = build_chat_interaction_payload(
-                    "risky refactor with tests",
-                    source="discord",
-                    mode="plan",
-                    executor_target=executor_target,
-                )
+                payload = _discord_payload("risky refactor with tests", mode="plan", executor_target=executor_target)
 
                 playbook = payload["agentic_playbook"]
                 coding_delegate = payload["plan"]["wrapper_contract"]["coding_delegate"]
@@ -1693,7 +1633,7 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertEqual(payload["chat_response"]["state"]["agentic_playbook"]["status"], "prepared_not_observed")
 
     def test_light_path_trackpad_question_does_not_attach_agentic_playbook(self) -> None:
-        payload = build_chat_interaction_payload("why does my trackpad scroll feel reversed?", source="discord")
+        payload = _discord_payload("why does my trackpad scroll feel reversed?")
 
         self.assertNotIn("agentic_playbook", payload)
         self.assertNotIn("agentic_playbook", payload["chat_response"]["state"])
@@ -1851,7 +1791,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("prepared only", payload["chat_response"]["claim_boundary"].lower())
 
     def test_auto_mode_korean_hermes_coding_team_prepares_runtime_handoff(self) -> None:
-        payload = build_chat_interaction_payload("Hermes만으로 코딩팀처럼 작업하고 싶어", source="discord")
+        payload = _discord_payload("Hermes만으로 코딩팀처럼 작업하고 싶어")
 
         actions = {action["id"] for action in payload["chat_response"]["actions"]}
         runtime = payload["delegation"]["runtime_handoff"]
@@ -1867,10 +1807,7 @@ class WrapperContractTests(unittest.TestCase):
         assert_contains(self, actions, "show_runtime_handoff", "start_hermes_coding")
 
     def test_route_mode_surfaces_recommendation_policy_actions(self) -> None:
-        payload = build_chat_interaction_payload(
-            "prepare weekly ops review from customer feedback and release risks",
-            source="discord",
-        )
+        payload = _discord_payload("prepare weekly ops review from customer feedback and release risks")
 
         assert_fields(self, payload, mode="route", next_action="prepare_ops_review")
         response = payload["chat_response"]
@@ -1896,7 +1833,7 @@ class WrapperContractTests(unittest.TestCase):
 
         for message in messages:
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 serialized = json.dumps(payload)
                 self.assertEqual(payload["mode"], "route")
@@ -1953,7 +1890,7 @@ class WrapperContractTests(unittest.TestCase):
 
         for message in messages:
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 serialized = json.dumps(payload)
                 response = payload["chat_response"]
@@ -2012,10 +1949,7 @@ class WrapperContractTests(unittest.TestCase):
         assert_excludes(self, serialized, "abcdef123456", "run_abc123def456")
 
     def test_chat_interaction_memory_candidate_uses_review_action_without_learn_prompt(self) -> None:
-        payload = build_chat_interaction_payload(
-            "다음부터 이렇게 답해줘: 짧게 한국어로 요약해",
-            source="discord",
-        )
+        payload = _discord_payload("다음부터 이렇게 답해줘: 짧게 한국어로 요약해")
         response = payload["chat_response"]
         actions = {action["id"]: action for action in response["actions"]}
         card = payload["learning_candidate_card"]
@@ -2029,9 +1963,8 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("new memory candidate", response["body"])
 
     def test_learning_candidate_scope_does_not_treat_agent_ref_as_executor_runtime(self) -> None:
-        payload = build_chat_interaction_payload(
+        payload = _discord_payload(
             "learn this: when opening PRs, run git diff --check before gh pr create",
-            source="discord",
             source_metadata={"agent_ref": "hermes-chat-target"},
         )
 
@@ -2040,10 +1973,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(card["scope"]["executor_runtime"], "")
 
     def test_route_mode_exposes_visible_omh_usage_trace_for_web_research(self) -> None:
-        payload = build_chat_interaction_payload(
-            "research로 Hermes Agent와 Oh My Codex/OpenCode 계열을 비교해서 OMHM 포지셔닝 근거를 찾아줘.",
-            source="discord",
-        )
+        payload = _discord_payload("research로 Hermes Agent와 Oh My Codex/OpenCode 계열을 비교해서 OMHM 포지셔닝 근거를 찾아줘.")
 
         response = payload["chat_response"]
         trace = response["usage_trace"]
@@ -2436,14 +2366,14 @@ class WrapperContractTests(unittest.TestCase):
 
         for message, workflow in cases:
             with self.subTest(workflow=workflow):
-                response = build_chat_interaction_payload(message, source="discord")["chat_response"]
+                response = _discord_payload(message)["chat_response"]
 
                 self.assertEqual(response["usage_trace"]["visible_prefix"], f"[omh] {workflow}")
                 self.assertTrue(response["headline"].startswith(f"[omh] {workflow} - "))
                 self.assertNotIn("[omh]", response["body"])
 
     def test_feedback_triage_interaction_shows_investigation_before_coding(self) -> None:
-        payload = build_chat_interaction_payload("결제 실패 이슈가 자주 나와", source="discord")
+        payload = _discord_payload("결제 실패 이슈가 자주 나와")
 
         response = payload["chat_response"]
         trace = response["usage_trace"]
@@ -2471,7 +2401,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("do not claim completed feedback triage", explanation["primary_action_hint"])
 
     def test_plan_interaction_keeps_route_specific_reason_in_workflow_explanation(self) -> None:
-        payload = build_chat_interaction_payload("I want to safely add a feature to this repo", source="discord")
+        payload = _discord_payload("I want to safely add a feature to this repo")
 
         response = payload["chat_response"]
         explanation = response["state"]["workflow_explanation"]
@@ -2521,7 +2451,7 @@ class WrapperContractTests(unittest.TestCase):
 
         for message, workflow, kind, headline, not_evidence, primary_action in cases:
             with self.subTest(workflow=workflow):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 response = payload["chat_response"]
                 explanation = response["state"]["workflow_explanation"]
@@ -2586,7 +2516,7 @@ class WrapperContractTests(unittest.TestCase):
 
         for message, workflow, kind, headline, not_evidence, primary_action in cases:
             with self.subTest(workflow=workflow):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 response = payload["chat_response"]
                 explanation = response["state"]["workflow_explanation"]
@@ -2721,7 +2651,7 @@ class WrapperContractTests(unittest.TestCase):
 
         for message, (workflow, kind, primary_action), headline, not_evidence in cases:
             with self.subTest(workflow=workflow):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 response = payload["chat_response"]
                 explanation = response["state"]["workflow_explanation"]
@@ -2781,7 +2711,7 @@ class WrapperContractTests(unittest.TestCase):
                 "is OMH installed correctly?",
             ):
                 with self.subTest(message=message):
-                    payload = build_chat_interaction_payload(message, source="discord", paths=paths)
+                    payload = _discord_payload(message, paths=paths)
 
                     assert_fields(self, payload, mode="status", next_action="show_quickstart")
                     self.assertEqual(payload["route"]["selected_skill"], "oh-my-hermes")
@@ -2821,7 +2751,7 @@ class WrapperContractTests(unittest.TestCase):
 
     def test_explicit_omh_status_questions_can_still_render_probe_roadmap(self) -> None:
         with temporary_profile_paths(OmhPaths) as paths:
-            payload = build_chat_interaction_payload("show OMH status", source="discord", paths=paths)
+            payload = _discord_payload("show OMH status", paths=paths)
 
             assert_fields(self, payload, mode="status", next_action="show_status")
             self.assertEqual(payload["route"]["selected_skill"], "oh-my-hermes")
@@ -2845,7 +2775,7 @@ class WrapperContractTests(unittest.TestCase):
             self.assertEqual(state["workflow_explanation"]["label"], "status")
 
     def test_direct_omh_invocation_exposes_skill_picker(self) -> None:
-        payload = build_chat_interaction_payload("./omh", source="discord")
+        payload = _discord_payload("./omh")
 
         assert_fields(self, payload, mode="route", next_action="choose_skill")
         self.assertEqual(payload["route"]["selected_skill"], "oh-my-hermes")
@@ -2921,7 +2851,7 @@ class WrapperContractTests(unittest.TestCase):
             "Какие команды OMH доступны?",
         ):
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 assert_fields(self, payload, mode="route", next_action="choose_skill")
                 self.assertEqual(payload["chat_response"]["kind"], "skill_picker")
@@ -3009,7 +2939,7 @@ class WrapperContractTests(unittest.TestCase):
             "OMH 사용법 소개해줘",
         ):
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 assert_fields(self, payload, mode="route", next_action="show_context_brief")
                 self.assertEqual(payload["route"]["selected_skill"], "oh-my-hermes")
@@ -3056,7 +2986,7 @@ class WrapperContractTests(unittest.TestCase):
             "Welche Datei erwähnt command injection?",
         ):
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 self.assertNotEqual(payload["chat_response"]["kind"], "skill_picker")
                 self.assertNotEqual(payload["next_action"], "choose_skill")
@@ -3066,7 +2996,7 @@ class WrapperContractTests(unittest.TestCase):
     def test_file_lookup_fallback_card_uses_lookup_copy(self) -> None:
         for message in ("search docs/WORKFLOWS.md for loop", "README 파일 찾아줘"):
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 self.assertEqual(payload["mode"], "clarify")
                 self.assertEqual(payload["route"]["action"], "fallback")
@@ -3102,7 +3032,7 @@ class WrapperContractTests(unittest.TestCase):
             "what is OAuth in simple terms?",
         ):
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 self.assertEqual(payload["mode"], "clarify")
                 self.assertEqual(payload["route"]["action"], "fallback")
@@ -3119,7 +3049,7 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertTrue(actions["answer:direct"]["enabled"])
 
     def test_interaction_route_explanation_matches_special_route_overrides(self) -> None:
-        payload = build_chat_interaction_payload("What is OMH and how should I use it?", source="discord")
+        payload = _discord_payload("What is OMH and how should I use it?")
 
         route = payload["route"]
         explanation = route["route_explanation"]
@@ -3142,7 +3072,7 @@ class WrapperContractTests(unittest.TestCase):
 
         for message, insert_text in cases.items():
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 assert_fields(self, payload, mode="route", next_action="show_command_preview")
                 self.assertEqual(payload["chat_response"]["kind"], "command_preview")
@@ -3182,7 +3112,7 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertIn("not observed platform registration", surface["claim_boundary"])
 
     def test_command_preview_can_render_platform_native_fallback_card(self) -> None:
-        interaction = build_chat_interaction_payload("./", source="discord")
+        interaction = _discord_payload("./")
 
         rendered = render_native_command_response(interaction, source="discord")
 
@@ -3197,7 +3127,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("workflow selected", rendered["not_evidence"])
 
     def test_native_render_exposes_grouped_skill_picker(self) -> None:
-        interaction = build_chat_interaction_payload("./omh", source="discord")
+        interaction = _discord_payload("./omh")
 
         rendered = render_native_command_response(interaction, source="discord")
 
@@ -3215,7 +3145,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("fallback_options", component)
 
     def test_direct_skills_invocation_uses_picker_not_management_skill(self) -> None:
-        payload = build_chat_interaction_payload("./skills", source="discord")
+        payload = _discord_payload("./skills")
 
         assert_fields(self, payload, mode="route", next_action="choose_skill")
         self.assertEqual(payload["route"]["selected_skill"], "oh-my-hermes")
@@ -3227,7 +3157,7 @@ class WrapperContractTests(unittest.TestCase):
     def test_loop_interaction_exposes_start_card_without_raw_goal_by_default(self) -> None:
         message = "./loop make OMH a 10k-star quality Hermes-native project"
 
-        payload = build_chat_interaction_payload(message, source="discord")
+        payload = _discord_payload(message)
 
         serialized = json.dumps(payload)
         assert_fields(self, payload, mode="route", next_action="start_loop_cycle")
@@ -3244,7 +3174,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(action_ids, {action["id"] for action in payload["chat_response"]["actions"]})
 
     def test_loop_interaction_routes_tiny_goal_to_direct_task_action(self) -> None:
-        payload = build_chat_interaction_payload("./loop change the button color", source="discord")
+        payload = _discord_payload("./loop change the button color")
 
         assert_fields(self, payload, mode="route", next_action="route_direct_task")
         self.assertEqual(payload["chat_response"]["kind"], "loop")
@@ -3254,7 +3184,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertFalse(actions["start_loop"]["enabled"])
 
     def test_terse_loop_invocation_starts_agentic_loop_without_picker(self) -> None:
-        payload = build_chat_interaction_payload("loop reinforcement omh", source="discord")
+        payload = _discord_payload("loop reinforcement omh")
 
         assert_fields(self, payload, mode="route", next_action="start_loop_cycle")
         self.assertEqual(payload["chat_response"]["kind"], "loop")
@@ -3272,35 +3202,35 @@ class WrapperContractTests(unittest.TestCase):
             sum(1 for action in payload["chat_response"]["actions"] if action["id"] == "start_loop"),
         )
 
-        korean = build_chat_interaction_payload("OMH 루프 강화 ㄱㄱ", source="discord")
+        korean = _discord_payload("OMH 루프 강화 ㄱㄱ")
         self.assertEqual(korean["mode"], "route")
         self.assertTrue(korean["route"]["explicit"])
         self.assertEqual(korean["next_action"], "start_loop_cycle")
         self.assertEqual(korean["chat_response"]["kind"], "loop")
         self.assertEqual(korean["loop_start_card"]["loop_invocation"]["progress_policy"], "do_not_stop_until_gate")
 
-        empty_command = build_chat_interaction_payload("./loop", source="discord")
+        empty_command = _discord_payload("./loop")
         self.assertEqual(empty_command["next_action"], "ask_goal_boundary")
         self.assertIn("clarification", empty_command["chat_response"]["headline"].lower())
         empty_actions = {action["id"]: action for action in empty_command["chat_response"]["actions"]}
         self.assertFalse(empty_actions["start_loop"]["enabled"])
         self.assertFalse(empty_actions["choose_permission_profile"]["enabled"])
 
-        help_command = build_chat_interaction_payload("omh loop help", source="discord")
+        help_command = _discord_payload("omh loop help")
         self.assertEqual(help_command["next_action"], "ask_goal_boundary")
         self.assertTrue(help_command["route"]["explicit"])
         help_actions = {action["id"]: action for action in help_command["chat_response"]["actions"]}
         self.assertFalse(help_actions["start_loop"]["enabled"])
 
     def test_loop_mentions_do_not_force_explicit_loop_dispatch(self) -> None:
-        lookup = build_chat_interaction_payload("look up OMH loop docs", source="discord")
+        lookup = _discord_payload("look up OMH loop docs")
 
         self.assertNotEqual(lookup["next_action"], "start_loop_cycle")
         lookup_actions = {action["id"]: action for action in lookup["chat_response"].get("actions", [])}
         if "start_loop" in lookup_actions:
             self.assertFalse(lookup_actions["start_loop"]["enabled"])
 
-        loopback = build_chat_interaction_payload("loopback interface on OMH is broken", source="discord")
+        loopback = _discord_payload("loopback interface on OMH is broken")
         self.assertNotEqual(loopback["next_action"], "start_loop_cycle")
 
     def test_loopable_north_star_stays_loop_before_coding_handoff(self) -> None:
@@ -3309,7 +3239,7 @@ class WrapperContractTests(unittest.TestCase):
             "설치 후 첫 성공까지 막히는 부분을 계속 개선해줘",
         ):
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 self.assertEqual(payload["mode"], "route")
                 assert_route_action(self, payload, "loop", "choose_permission_profile")
@@ -3344,7 +3274,7 @@ class WrapperContractTests(unittest.TestCase):
 
         for message, next_action, choice_required, primary_action, primary_label in cases:
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 self.assertEqual(payload["mode"], "route")
                 self.assertEqual(payload["next_action"], next_action)
@@ -3374,7 +3304,7 @@ class WrapperContractTests(unittest.TestCase):
                     self.assertIn("not execution evidence", payload["chat_response"]["claim_boundary"])
 
     def test_codex_status_question_surfaces_session_evidence_boundary(self) -> None:
-        payload = build_chat_interaction_payload("Codex 작업이 어디까지 진행됐는지 알려줘", source="discord")
+        payload = _discord_payload("Codex 작업이 어디까지 진행됐는지 알려줘")
 
         actions = {action["id"]: action for action in payload["chat_response"]["actions"]}
         state = payload["chat_response"]["state"]
@@ -3392,7 +3322,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("wrapper session id", actions["attach_executor_session"]["payload"]["disabled_reason"])
 
     def test_claude_code_status_question_surfaces_prompt_session_boundary(self) -> None:
-        payload = build_chat_interaction_payload("Claude Code session looks stuck", source="discord")
+        payload = _discord_payload("Claude Code session looks stuck")
 
         actions = {action["id"]: action for action in payload["chat_response"]["actions"]}
         state = payload["chat_response"]["state"]
@@ -3424,7 +3354,7 @@ class WrapperContractTests(unittest.TestCase):
 
         for message in cases:
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 assert_fields(self, payload, mode="route", next_action="prepare_visual_prompt_card")
                 self.assertEqual(payload["chat_response"]["kind"], "img_summary")
@@ -3481,9 +3411,8 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertIn("visual QA", explanation["not_evidence_yet"])
 
     def test_web_visual_qa_interaction_projects_capture_package_boundaries(self) -> None:
-        payload = build_chat_interaction_payload(
+        payload = _discord_payload(
             "Web QA the checkout page and prepare Discord screenshot attachments with visual criteria.",
-            source="discord",
         )
 
         response = payload["chat_response"]
@@ -3521,7 +3450,7 @@ class WrapperContractTests(unittest.TestCase):
         assert_excludes_at(self, response, ("body",), "screenshot has been captured", "sent to Discord")
 
     def test_paper_learning_interaction_uses_learning_evidence_not_coding_gates(self) -> None:
-        payload = build_chat_interaction_payload("explique ce PDF de recherche simplement", source="discord")
+        payload = _discord_payload("explique ce PDF de recherche simplement")
 
         assert_fields(self, payload, mode="route", next_action="prepare_paper_learning")
         self.assertEqual(payload["chat_response"]["kind"], "paper_learning")
@@ -3543,7 +3472,7 @@ class WrapperContractTests(unittest.TestCase):
         assert_excludes_at(self, explanation, ("not_evidence_yet",), "review", "CI")
 
     def test_source_finder_interaction_uses_acquisition_evidence_not_coding_gates(self) -> None:
-        payload = build_chat_interaction_payload("trouve le dépôt GitHub et le PDF public", source="discord")
+        payload = _discord_payload("trouve le dépôt GitHub et le PDF public")
 
         assert_fields(self, payload, mode="route", next_action="prepare_source_finder_plan")
         self.assertEqual(payload["chat_response"]["kind"], "source_finder")
@@ -3618,7 +3547,7 @@ class WrapperContractTests(unittest.TestCase):
 
         for message, kind, next_action, action_id, headline_text, body_text in cases:
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 self.assertEqual(payload["next_action"], next_action)
                 response = payload["chat_response"]
@@ -3631,7 +3560,7 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertIn("claim_boundary", response)
 
     def test_generic_catalog_question_still_uses_picker(self) -> None:
-        payload = build_chat_interaction_payload("OMH 기능 뭐 있어?", source="discord")
+        payload = _discord_payload("OMH 기능 뭐 있어?")
 
         self.assertEqual(payload["mode"], "route")
         self.assertEqual(payload["route"]["selected_skill"], "oh-my-hermes")
@@ -3656,7 +3585,7 @@ class WrapperContractTests(unittest.TestCase):
 
         for message, selected_workflow, next_action in cases:
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 self.assertEqual(payload["mode"], "route")
                 assert_route_action(self, payload, selected_workflow, next_action)
@@ -3688,7 +3617,7 @@ class WrapperContractTests(unittest.TestCase):
 
         for message, (selected_workflow, response_kind, next_action) in cases:
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 self.assertEqual(payload["mode"], "route")
                 assert_route_action(self, payload, selected_workflow, next_action)
@@ -3770,7 +3699,7 @@ class WrapperContractTests(unittest.TestCase):
 
         for message, (selected_workflow, response_kind, next_action), body_marker in cases:
             with self.subTest(message=message):
-                payload = build_chat_interaction_payload(message, source="discord")
+                payload = _discord_payload(message)
 
                 self.assertEqual(payload["mode"], "route")
                 assert_route_action(self, payload, selected_workflow, next_action)
@@ -3784,7 +3713,7 @@ class WrapperContractTests(unittest.TestCase):
                 self.assertNotIn("artifact", payload["chat_response"]["body"].lower())
 
     def test_ulw_context_renders_a_visible_project_terms_card(self) -> None:
-        payload = build_chat_interaction_payload("use ulw-context to align the terms this project uses", source="discord")
+        payload = _discord_payload("use ulw-context to align the terms this project uses")
 
         assert_route_action(self, payload, "context", "prepare_project_terms_context")
         self.assertEqual(payload["chat_response"]["kind"], "project_terms_context")
@@ -4177,7 +4106,7 @@ class WrapperContractTests(unittest.TestCase):
         )
 
     def test_cancel_routes_to_control_action_without_plan_ui(self) -> None:
-        payload = build_chat_interaction_payload("cancel", source="discord")
+        payload = _discord_payload("cancel")
 
         assert_fields(self, payload, mode="route", next_action="cancel")
         self.assertEqual(payload["chat_response"]["kind"], "cancellation")
@@ -4187,7 +4116,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertNotIn("accept_plan", actions)
 
     def test_plan_mode_disables_prepare_handoff_before_acceptance(self) -> None:
-        payload = build_chat_interaction_payload("risky refactor", source="discord")
+        payload = _discord_payload("risky refactor")
 
         actions = {action["id"]: action for action in payload["chat_response"]["actions"]}
         self.assertEqual(payload["chat_response"]["kind"], "plan")

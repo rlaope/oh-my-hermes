@@ -414,6 +414,19 @@ class OutcomesStayApart(unittest.TestCase):
         )
 
 
+def _record_preflight(paths, *, outcome: str, reason_code: str, request):
+    return record_blocked_work(
+        paths,
+        source="safety_preflight",
+        outcome=outcome,
+        reason_domain="safety_preflight_correction",
+        reason_code=reason_code,
+        owner="hermes",
+        safety_profile_revision="rev-1",
+        request=request,
+    )
+
+
 class AnAllowIsNeverAttemptedOrCompleted(unittest.TestCase):
     """#806 AC3, held as a table property rather than an absence of rows."""
 
@@ -441,16 +454,7 @@ class AnAllowIsNeverAttemptedOrCompleted(unittest.TestCase):
 
     def test_the_history_renders_an_allow_as_not_attempted(self) -> None:
         with temporary_project(_paths) as paths:
-            record_blocked_work(
-                paths,
-                source="safety_preflight",
-                outcome="allowed",
-                reason_domain="safety_preflight_correction",
-                reason_code="allowed",
-                owner="hermes",
-                safety_profile_revision="rev-1",
-                request=_request(),
-            )
+            _record_preflight(paths, outcome="allowed", reason_code="allowed", request=_request())
             history = decision_history(paths)
             self.assertEqual(len(history["entries"]), 1)
             entry = history["entries"][0]
@@ -542,16 +546,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
 
     def test_a_block_is_explainable_from_the_store_alone(self) -> None:
         with temporary_project(_paths) as paths:
-            record_blocked_work(
-                paths,
-                source="safety_preflight",
-                outcome="blocked",
-                reason_domain="safety_preflight_correction",
-                reason_code="secret_shaped_value",
-                owner="hermes",
-                safety_profile_revision="rev-1",
-                request=_request(),
-            )
+            _record_preflight(paths, outcome="blocked", reason_code="secret_shaped_value", request=_request())
             # A later turn: nothing but the store on disk. No request, no
             # payload, no gate verdict in memory.
             raw = paths.runtime_blocked_work_records_path.read_text(encoding="utf-8")
@@ -567,16 +562,7 @@ class HistoryExplainsBlocksAfterTheTurn(unittest.TestCase):
         # The case the family exists for: a preflight denial happens before a
         # run exists, so `run_id` is empty and per-run storage would lose it.
         with temporary_project(_paths) as paths:
-            record = record_blocked_work(
-                paths,
-                source="safety_preflight",
-                outcome="blocked",
-                reason_domain="safety_preflight_correction",
-                reason_code="owner_missing",
-                owner="hermes",
-                safety_profile_revision="rev-1",
-                request=_request(),
-            )
+            record = _record_preflight(paths, outcome="blocked", reason_code="owner_missing", request=_request())
             self.assertEqual(record["run_id"], "")
             self.assertEqual(len(decision_history(paths)["entries"]), 1)
 
@@ -664,14 +650,8 @@ class HistoryCarriesNoRequestContent(unittest.TestCase):
 
     def test_the_projection_carries_no_path_no_secret_and_no_prompt(self) -> None:
         with temporary_project(_paths) as paths:
-            record_blocked_work(
-                paths,
-                source="safety_preflight",
-                outcome="blocked",
-                reason_domain="safety_preflight_correction",
-                reason_code="secret_shaped_value",
-                owner="hermes",
-                safety_profile_revision="rev-1",
+            _record_preflight(
+                paths, outcome="blocked", reason_code="secret_shaped_value",
                 request=_request(target_paths=["src/auth/token.py"], approved_scope="billing"),
             )
             serialized = json.dumps(decision_history(paths))
@@ -700,16 +680,7 @@ class StoreWiring(unittest.TestCase):
 
     def test_the_store_validates_clean_and_counts_its_records(self) -> None:
         with temporary_project(_paths) as paths:
-            record_blocked_work(
-                paths,
-                source="safety_preflight",
-                outcome="blocked",
-                reason_domain="safety_preflight_correction",
-                reason_code="owner_missing",
-                owner="hermes",
-                safety_profile_revision="rev-1",
-                request=_request(),
-            )
+            _record_preflight(paths, outcome="blocked", reason_code="owner_missing", request=_request())
             report = validate_blocked_work_record_store(paths.runtime_blocked_work_records_path)
             self.assertTrue(report["ok"], report["errors"])
             self.assertEqual(report["record_count"], 1)
@@ -1178,14 +1149,8 @@ class CoverageIsWhatTheDocsSay(unittest.TestCase):
         # #806 asks for a block to be explainable after the turn. Until the
         # export carried this, the only way to answer it was to open the JSONL.
         with temporary_project(_paths) as paths:
-            record_blocked_work(
-                paths,
-                source="safety_preflight",
-                outcome="blocked",
-                reason_domain="safety_preflight_correction",
-                reason_code="secret_shaped_value",
-                owner="hermes",
-                safety_profile_revision="rev-1",
+            _record_preflight(
+                paths, outcome="blocked", reason_code="secret_shaped_value",
                 request=_request(target_paths=["src/auth/token.py"]),
             )
             exported = export_runtime(paths)

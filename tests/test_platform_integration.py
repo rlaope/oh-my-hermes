@@ -77,13 +77,13 @@ def _platform_chat_args(source: str, context: str, message: str) -> list[str]:
     return ["chat", "interact", "--source", source, "--platform-context-json", context, "--json", message]
 
 
+def _generic_payload(message: str, context, **options):
+    return build_chat_interaction_payload(message, source="generic", platform_context=context, **options)
+
+
 class DirectApiPlatformContextTests(unittest.TestCase):
     def test_generic_source_with_whatsapp_context_attaches_envelope(self) -> None:
-        payload = build_chat_interaction_payload(
-            _MESSAGE,
-            source="generic",
-            platform_context=_WHATSAPP_CONTEXT,
-        )
+        payload = _generic_payload(_MESSAGE, _WHATSAPP_CONTEXT)
 
         envelope = payload["platform"]
         assert_fields(self, envelope, schema_version="omh_platform_envelope/v1", platform_id="whatsapp")
@@ -100,16 +100,9 @@ class DirectApiPlatformContextTests(unittest.TestCase):
         self.assertEqual(payload["source"], "generic")
 
     def test_thread_key_has_no_event_id_or_message_hash(self) -> None:
-        first = build_chat_interaction_payload(
-            "first message",
-            source="generic",
-            platform_context=_WHATSAPP_CONTEXT,
-            source_metadata={"source_event_id": "event-a"},
-        )
-        second = build_chat_interaction_payload(
-            "a different second message",
-            source="generic",
-            platform_context=_WHATSAPP_CONTEXT,
+        first = _generic_payload("first message", _WHATSAPP_CONTEXT, source_metadata={"source_event_id": "event-a"})
+        second = _generic_payload(
+            "a different second message", _WHATSAPP_CONTEXT,
             source_metadata={"source_event_id": "event-b"},
         )
 
@@ -120,27 +113,16 @@ class DirectApiPlatformContextTests(unittest.TestCase):
 
     def test_thread_key_omits_thread_ref_when_not_declared(self) -> None:
         context = {key: value for key, value in _WHATSAPP_CONTEXT.items() if key != "thread_ref"}
-        payload = build_chat_interaction_payload(
-            _MESSAGE, source="generic", platform_context=context
-        )
+        payload = _generic_payload(_MESSAGE, context)
         self.assertEqual(payload["thread_key"], _whatsapp_key(thread=False))
 
     def test_thread_key_appends_target_scope_when_target_metadata_present(self) -> None:
-        payload = build_chat_interaction_payload(
-            _MESSAGE,
-            source="generic",
-            platform_context=_WHATSAPP_CONTEXT,
-            source_metadata={"agent_ref": "agent-a"},
-        )
+        payload = _generic_payload(_MESSAGE, _WHATSAPP_CONTEXT, source_metadata={"agent_ref": "agent-a"})
         self.assertTrue(payload["thread_key"].startswith(_whatsapp_key() + ":target-"))
 
     def test_same_refs_on_whatsapp_and_signal_produce_different_keys(self) -> None:
-        whatsapp = build_chat_interaction_payload(
-            _MESSAGE, source="generic", platform_context=_WHATSAPP_CONTEXT
-        )
-        signal = build_chat_interaction_payload(
-            _MESSAGE, source="generic", platform_context=_SIGNAL_CONTEXT
-        )
+        whatsapp = _generic_payload(_MESSAGE, _WHATSAPP_CONTEXT)
+        signal = _generic_payload(_MESSAGE, _SIGNAL_CONTEXT)
         self.assertNotEqual(whatsapp["thread_key"], signal["thread_key"])
         self.assertNotEqual(
             platform_session_id_for_thread_key(whatsapp["thread_key"]),
@@ -149,12 +131,7 @@ class DirectApiPlatformContextTests(unittest.TestCase):
 
     def test_missing_conversation_ref_uses_legacy_event_fallback(self) -> None:
         context = {"platform": "whatsapp", "user_ref": "user-9012-ijkl"}
-        payload = build_chat_interaction_payload(
-            _MESSAGE,
-            source="generic",
-            platform_context=context,
-            source_metadata={"source_event_id": "m1", "channel_ref": "c1"},
-        )
+        payload = _generic_payload(_MESSAGE, context, source_metadata={"source_event_id": "m1", "channel_ref": "c1"})
 
         self.assertEqual(payload["thread_key"], "generic:c1:m1")
         self.assertEqual(payload["platform"]["session_scope"], "event_fallback")
@@ -166,9 +143,7 @@ class DirectApiPlatformContextTests(unittest.TestCase):
         # empty message.
         context = {"platform": "whatsapp"}
         legacy = build_chat_interaction_payload(_MESSAGE, source="generic")
-        with_context = build_chat_interaction_payload(
-            _MESSAGE, source="generic", platform_context=context
-        )
+        with_context = _generic_payload(_MESSAGE, context)
 
         expected = (
             "generic:channel:"
@@ -212,37 +187,21 @@ class DirectApiPlatformContextTests(unittest.TestCase):
 
     def test_raw_phone_ref_fails_closed(self) -> None:
         with self.assertRaises(PlatformContextError):
-            build_chat_interaction_payload(
-                _MESSAGE,
-                source="generic",
-                platform_context={**_WHATSAPP_CONTEXT, "user_ref": "+1 (555) 010-2030"},
-            )
+            _generic_payload(_MESSAGE, {**_WHATSAPP_CONTEXT, "user_ref": "+1 (555) 010-2030"})
 
     def test_raw_email_ref_fails_closed(self) -> None:
         with self.assertRaises(PlatformContextError):
-            build_chat_interaction_payload(
-                _MESSAGE,
-                source="generic",
-                platform_context={**_WHATSAPP_CONTEXT, "user_ref": "person@example.com"},
-            )
+            _generic_payload(_MESSAGE, {**_WHATSAPP_CONTEXT, "user_ref": "person@example.com"})
 
     def test_secret_shaped_ref_fails_closed(self) -> None:
         with self.assertRaises(PlatformContextError):
-            build_chat_interaction_payload(
-                _MESSAGE,
-                source="generic",
-                platform_context={**_WHATSAPP_CONTEXT, "user_ref": "ghp_0123456789abcdefXYZ"},
-            )
+            _generic_payload(_MESSAGE, {**_WHATSAPP_CONTEXT, "user_ref": "ghp_0123456789abcdefXYZ"})
 
     def test_colon_in_conversation_ref_cannot_collide_with_thread_ref_segment(self) -> None:
         # D1 structural collision: before segment encoding, conversation_ref
         # 'conv:th_9' with no thread and conversation_ref 'conv' + thread_ref
         # 'th_9' produced the identical scope 'whatsapp:conv:th_9'.
-        merged = build_chat_interaction_payload(
-            _MESSAGE,
-            source="generic",
-            platform_context={"platform": "whatsapp", "conversation_ref": "conv:th_9"},
-        )
+        merged = _generic_payload(_MESSAGE, {"platform": "whatsapp", "conversation_ref": "conv:th_9"})
         split = build_chat_interaction_payload(
             _MESSAGE,
             source="generic",
@@ -280,9 +239,7 @@ class DirectApiPlatformContextTests(unittest.TestCase):
         self.assertNotEqual(scope_plain, scope_percent)
 
     def test_refs_without_reserved_chars_keep_visible_keys(self) -> None:
-        payload = build_chat_interaction_payload(
-            _MESSAGE, source="generic", platform_context=_WHATSAPP_CONTEXT
-        )
+        payload = _generic_payload(_MESSAGE, _WHATSAPP_CONTEXT)
         self.assertEqual(payload["thread_key"], _whatsapp_key())
 
     def test_raw_discord_snowflake_ref_rejected_but_prefixed_snowflake_accepted(self) -> None:

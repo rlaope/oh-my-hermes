@@ -168,6 +168,10 @@ def _ledger_entries(cache: dict, *, source: str | None = None, event_key: str | 
     return entries
 
 
+def _force_check(paths, *, now, **responses):
+    return evaluate_update_check(paths, now=now, force=True, runner=_runner(**responses))
+
+
 class CursorUnreachableRecoveryTests(unittest.TestCase):
     def test_unreachable_cursor_classifies_and_opens_a_gap(self) -> None:
         # The pin: cursor a*40 is recorded, the new head b*40 is readable,
@@ -193,9 +197,7 @@ class CursorUnreachableRecoveryTests(unittest.TestCase):
             first = evaluate_update_check(paths, now=_T0, runner=_runner(head_sha="a" * 40))
             self.assertEqual(first["ancestry"], "fast_forward")
             later = _T0 + timedelta(hours=3)
-            result = evaluate_update_check(
-                paths, now=later, force=True, runner=_runner(head_sha="b" * 40, compare_status=404)
-            )
+            result = _force_check(paths, now=later, head_sha="b" * 40, compare_status=404)
             gap = result["gap"]
             self.assertEqual(gap["status"], "open")
             self.assertEqual(gap["since"], _T0.isoformat(timespec="seconds"))
@@ -219,15 +221,8 @@ class CursorUnreachableRecoveryTests(unittest.TestCase):
                 runner=_runner(head_sha="a" * 40, head_time="2026-01-05T00:00:00Z"),
             )
             later = _T0 + timedelta(hours=1)
-            result = evaluate_update_check(
-                paths,
-                now=later,
-                force=True,
-                runner=_runner(
-                    head_sha="b" * 40,
-                    head_time="2026-01-01T00:00:00Z",
-                    compare_status=404,
-                ),
+            result = _force_check(
+                paths, now=later, head_sha="b" * 40, head_time="2026-01-01T00:00:00Z", compare_status=404,
             )
             self.assertEqual(result["ancestry"], "branch_recreated")
             self.assertNotEqual(result["ancestry"], "cursor_unreachable")
@@ -301,9 +296,7 @@ class DefaultBranchChangedTests(unittest.TestCase):
             _write_local_commit(paths, "a" * 40)
             # Prime the persisted default branch with a clean observation.
             evaluate_update_check(paths, now=_T0, runner=_runner(head_sha="a" * 40))
-            result = evaluate_update_check(
-                paths, now=_T0 + timedelta(hours=1), force=True, runner=_runner(default_branch="trunk")
-            )
+            result = _force_check(paths, now=_T0 + timedelta(hours=1), default_branch="trunk")
             self.assertEqual(result["ancestry"], "default_branch_changed")
             self.assertNotEqual(result["outcome"], "behind")
             self.assertNotEqual(result["outcome"], "up_to_date")
@@ -345,11 +338,8 @@ class ShallowOrDelayedVisibilityTests(unittest.TestCase):
     def test_regressing_head_time_is_unknown_with_an_open_gap(self) -> None:
         with temporary_project(_notifying_checkout) as paths:
             evaluate_update_check(paths, now=_T0, runner=_runner(head_sha="a" * 40, head_time="2026-01-05T00:00:00Z"))
-            result = evaluate_update_check(
-                paths,
-                now=_T0 + timedelta(hours=1),
-                force=True,
-                runner=_runner(head_sha="b" * 40, head_time="2026-01-01T00:00:00Z"),
+            result = _force_check(
+                paths, now=_T0 + timedelta(hours=1), head_sha="b" * 40, head_time="2026-01-01T00:00:00Z",
             )
             self.assertEqual(result["ancestry"], "unknown")
             self.assertEqual(result["gap"]["status"], "open")
@@ -417,11 +407,9 @@ class AncestryProbeFailureTests(unittest.TestCase):
             first = evaluate_update_check(paths, now=_T0, runner=_runner(head_sha="a" * 40))
             self.assertEqual(first["outcome"], "up_to_date")
             cutoff = read_update_check_cache(paths)["last_successful_cutoff"]
-            second = evaluate_update_check(
-                paths,
-                now=_T0 + timedelta(hours=1),
-                force=True,
-                runner=_runner(compare_raises=subprocess.TimeoutExpired(cmd=["curl"], timeout=1.5)),
+            second = _force_check(
+                paths, now=_T0 + timedelta(hours=1),
+                compare_raises=subprocess.TimeoutExpired(cmd=["curl"], timeout=1.5),
             )
             assert_fields(self, second, ancestry="unknown", outcome="up_to_date")
             cache = read_update_check_cache(paths)
@@ -442,16 +430,9 @@ class RecoveryWindowTests(unittest.TestCase):
         write_update_check_policy(paths, mode="notify")
         _write_local_commit(paths, "a" * 40)
         evaluate_update_check(paths, now=_T0, runner=_runner(head_sha="a" * 40))
-        result = evaluate_update_check(
-            paths,
-            now=_T0 + timedelta(hours=1),
-            force=True,
-            runner=_runner(
-                head_sha="b" * 40,
-                compare_status=404,
-                tags_status=tags_status,
-                releases_status=releases_status,
-            ),
+        result = _force_check(
+            paths, now=_T0 + timedelta(hours=1), head_sha="b" * 40, compare_status=404,
+            tags_status=tags_status, releases_status=releases_status,
         )
         self.assertEqual(result["ancestry"], "cursor_unreachable")
         self.assertEqual(result["gap"]["status"], "open")
@@ -461,12 +442,7 @@ class RecoveryWindowTests(unittest.TestCase):
             evaluate_update_check(paths, now=_T0, runner=_runner(head_sha="a" * 40))
             calls: list = []
 
-            evaluate_update_check(
-                paths,
-                now=_T0 + timedelta(hours=1),
-                force=True,
-                runner=_runner(head_sha="b" * 40, compare_status=404, calls=calls),
-            )
+            _force_check(paths, now=_T0 + timedelta(hours=1), head_sha="b" * 40, compare_status=404, calls=calls)
 
             urls = [arg for argv, _ in calls for arg in argv if arg.startswith("http")]
             self.assertTrue(any("/tags" in url for url in urls))
@@ -486,11 +462,9 @@ class RecoveryWindowTests(unittest.TestCase):
             # The cursor converges (as after `omh update`), but the failed
             # source was never enumerated: coverage stays incomplete.
             _write_local_commit(paths, "b" * 40)
-            converged = evaluate_update_check(
-                paths,
-                now=_T0 + timedelta(hours=2),
-                force=True,
-                runner=_runner(head_sha="b" * 40, compare_status=404, tags_status=500),
+            converged = _force_check(
+                paths, now=_T0 + timedelta(hours=2), head_sha="b" * 40, compare_status=404,
+                tags_status=500,
             )
             self.assertEqual(converged["outcome"], "up_to_date")
             self.assertEqual(converged["gap"]["status"], "open")
@@ -508,11 +482,9 @@ class RecoveryWindowTests(unittest.TestCase):
             self.assertFalse(cursor_advance_allowed(paths))
             _write_local_commit(paths, "b" * 40)
 
-            converged = evaluate_update_check(
-                paths,
-                now=_T0 + timedelta(hours=2),
-                force=True,
-                runner=_runner(head_sha="b" * 40, tags_status=200, releases_status=500),
+            converged = _force_check(
+                paths, now=_T0 + timedelta(hours=2), head_sha="b" * 40, tags_status=200,
+                releases_status=500,
             )
 
             self.assertEqual(converged["gap"]["status"], "open")
@@ -522,11 +494,9 @@ class RecoveryWindowTests(unittest.TestCase):
         with temporary_project(_paths) as paths:
             self._open_rewrite_gap(paths, tags_status=500)
             _write_local_commit(paths, "b" * 40)
-            recovered = evaluate_update_check(
-                paths,
-                now=_T0 + timedelta(hours=2),
-                force=True,
-                runner=_runner(head_sha="b" * 40, compare_status=404, tags_status=200),
+            recovered = _force_check(
+                paths, now=_T0 + timedelta(hours=2), head_sha="b" * 40, compare_status=404,
+                tags_status=200,
             )
             self.assertEqual(recovered["ancestry"], "fast_forward")
             self.assertEqual(recovered["gap"]["status"], "none")

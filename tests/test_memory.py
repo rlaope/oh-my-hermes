@@ -79,16 +79,17 @@ def _write_v2_record_with_matching_review(paths, record_path, record) -> None:
     write_json_fixture(record_path, record)
 
 
+def _capture_procedure(paths, summary: str, **options):
+    return capture_project_memory_candidate(paths, summary, record_type="procedure", **options)
+
+
 class MemoryContractTests(unittest.TestCase):
     def test_project_memory_capture_review_approve_and_recall_are_local_and_typed(self) -> None:
         with temporary_memory_paths() as paths:
 
-            captured = capture_project_memory_candidate(
-                paths,
-                "Use unittest discovery before release checklist changes",
-                record_type="procedure",
-                tags=["tests", "release"],
-                stale_after_days=120,
+            captured = _capture_procedure(
+                paths, "Use unittest discovery before release checklist changes",
+                tags=["tests", "release"], stale_after_days=120,
             )
 
             candidate = captured["candidate"]
@@ -605,7 +606,7 @@ class MemoryContractTests(unittest.TestCase):
     def test_project_memory_auto_safe_policy_auto_approves_safe_candidates(self) -> None:
         with _auto_safe_memory_paths() as paths:
 
-            captured = capture_project_memory_candidate(paths, "Prefer docs workflow checks for generated workflow docs", record_type="procedure")
+            captured = _capture_procedure(paths, "Prefer docs workflow checks for generated workflow docs")
 
             self.assertTrue(captured["auto_approved"])
             self.assertEqual(captured["record"]["schema_version"], "project_memory_record/v2")
@@ -748,11 +749,8 @@ class MemoryContractTests(unittest.TestCase):
 
     def test_staleness_uses_injected_now_and_utc_naive_rule(self) -> None:
         with _auto_safe_memory_paths() as paths:
-            capture_project_memory_candidate(
-                paths,
-                "Deterministic staleness fixture for release tests",
-                record_type="procedure",
-                tags=["release", "tests"],
+            _capture_procedure(
+                paths, "Deterministic staleness fixture for release tests", tags=["release", "tests"],
                 ttl_days=5,
             )
             record = _read_only_record(paths)
@@ -772,12 +770,8 @@ class MemoryContractTests(unittest.TestCase):
     @requires_posix
     def test_recall_reads_naive_expiry_as_utc_under_any_host_timezone(self) -> None:
         with _auto_safe_memory_paths() as paths:
-            capture_project_memory_candidate(
-                paths,
-                "Naive timestamp fixture for release tests",
-                record_type="procedure",
-                tags=["release", "tests"],
-                ttl_days=5,
+            _capture_procedure(
+                paths, "Naive timestamp fixture for release tests", tags=["release", "tests"], ttl_days=5,
             )
             record = _read_only_record(paths)
             record_path = paths.memory_dir / "records" / f"{record['record_id']}.json"
@@ -806,12 +800,8 @@ class MemoryContractTests(unittest.TestCase):
 
     def test_memory_retirement_report_is_fail_closed_and_write_free(self) -> None:
         with _auto_safe_memory_paths() as paths:
-            capture_project_memory_candidate(
-                paths, "Expired fixture keeps release tests honest", record_type="procedure", tags=["release"], ttl_days=5
-            )
-            capture_project_memory_candidate(
-                paths, "Expiring fixture keeps release tests honest", record_type="procedure", tags=["release"], ttl_days=7
-            )
+            _capture_procedure(paths, "Expired fixture keeps release tests honest", tags=["release"], ttl_days=5)
+            _capture_procedure(paths, "Expiring fixture keeps release tests honest", tags=["release"], ttl_days=7)
             records_dir = paths.memory_dir / "records"
             by_ttl = {}
             for path in records_dir.glob("*.json"):
@@ -872,18 +862,10 @@ class MemoryContractTests(unittest.TestCase):
         carry no hint (issue #740)."""
         with _auto_safe_memory_paths() as paths:
             for idx in range(3):
-                capture_project_memory_candidate(
-                    paths,
-                    f"Deploy policy variant {idx} for release tests",
-                    record_type="procedure",
-                    tags=["release", "tests"],
+                _capture_procedure(
+                    paths, f"Deploy policy variant {idx} for release tests", tags=["release", "tests"],
                 )
-            capture_project_memory_candidate(
-                paths,
-                "Unrelated onboarding note for docs",
-                record_type="procedure",
-                tags=["onboarding"],
-            )
+            _capture_procedure(paths, "Unrelated onboarding note for docs", tags=["onboarding"])
             pack = build_project_memory_recall_pack(paths, "release tests deploy policy", limit=2)
             self.assertTrue(pack["truncated"])
             kept_ids = {str(item["record_id"]) for item in pack["included_records"]}
@@ -898,10 +880,8 @@ class MemoryContractTests(unittest.TestCase):
     def test_project_memory_recall_pack_budget_marks_truncation(self) -> None:
         with _auto_safe_memory_paths() as paths:
             for idx in range(4):
-                capture_project_memory_candidate(
-                    paths,
-                    f"Release tests procedure variant {idx} keeps workflow docs verified",
-                    record_type="procedure",
+                _capture_procedure(
+                    paths, f"Release tests procedure variant {idx} keeps workflow docs verified",
                     tags=["release", "tests"],
                 )
 
@@ -939,12 +919,7 @@ class MemoryContractTests(unittest.TestCase):
         looked like it did not exist. CJK tags were also dropped at capture.
         """
         with _auto_safe_memory_paths() as paths:
-            captured = capture_project_memory_candidate(
-                paths,
-                "배포는 staging 환경을 먼저 거친다",
-                record_type="procedure",
-                tags=["배포", "release"],
-            )
+            captured = _capture_procedure(paths, "배포는 staging 환경을 먼저 거친다", tags=["배포", "release"])
             self.assertIn("배포", captured["candidate"]["tags"])
 
             # Particle-inflected query: "배포" must match "배포는" in the summary.
@@ -1057,9 +1032,7 @@ class MemoryContractTests(unittest.TestCase):
         import unicodedata
 
         with _auto_safe_memory_paths() as paths:
-            capture_project_memory_candidate(
-                paths, "배포는 staging 환경을 먼저 거친다", record_type="procedure", tags=["배포"]
-            )
+            _capture_procedure(paths, "배포는 staging 환경을 먼저 거친다", tags=["배포"])
             nfc = build_project_memory_recall_pack(paths, "배포 정책")
             nfd = build_project_memory_recall_pack(paths, unicodedata.normalize("NFD", "배포 정책"))
             self.assertEqual(nfc["record_count"], 1)
@@ -1072,9 +1045,7 @@ class MemoryContractTests(unittest.TestCase):
     def test_project_memory_recall_skips_corrupt_store_files(self) -> None:
         """A crash-truncated record file must cost only itself, not all recall."""
         with _auto_safe_memory_paths() as paths:
-            capture_project_memory_candidate(
-                paths, "배포는 staging 환경을 먼저 거친다", record_type="procedure", tags=["배포"]
-            )
+            _capture_procedure(paths, "배포는 staging 환경을 먼저 거친다", tags=["배포"])
             records_dir = paths.memory_dir / "records"
             (records_dir / "zz-truncated.json").write_text('{"schema_version": "project_mem', encoding="utf-8")
             (records_dir / "zz-not-json.json").write_text("{not json", encoding="utf-8")
@@ -1088,12 +1059,7 @@ class MemoryContractTests(unittest.TestCase):
     def test_project_memory_recall_query_without_indexable_tokens_falls_back(self) -> None:
         """A query with no indexable tokens must not silently empty the pack."""
         with _auto_safe_memory_paths() as paths:
-            capture_project_memory_candidate(
-                paths,
-                "Run release tests before merge",
-                record_type="procedure",
-                tags=["release"],
-            )
+            _capture_procedure(paths, "Run release tests before merge", tags=["release"])
 
             pack = build_project_memory_recall_pack(paths, "\U0001f44d\U0001f64f")
             self.assertTrue(pack["task_ref"]["query_supplied"])
@@ -1102,10 +1068,8 @@ class MemoryContractTests(unittest.TestCase):
 
     def test_project_memory_recall_pack_feeds_coding_handoff_when_enabled(self) -> None:
         with temporary_memory_paths() as paths:
-            captured = capture_project_memory_candidate(
-                paths,
-                "Run setup diagnostics before changing installation health checks",
-                record_type="procedure",
+            captured = _capture_procedure(
+                paths, "Run setup diagnostics before changing installation health checks",
                 tags=["setup", "diagnose"],
             )
             approve_project_memory_candidate(paths, captured["candidate"]["candidate_id"])
@@ -1457,7 +1421,7 @@ class MemoryContractTests(unittest.TestCase):
 
     def test_tampered_summary_is_rejected_at_every_replay_boundary(self) -> None:
         with _auto_safe_memory_paths() as paths:
-            capture_project_memory_candidate(paths, "Run release checks", record_type="procedure", tags=["release"])
+            _capture_procedure(paths, "Run release checks", tags=["release"])
             record = _read_only_record(paths)
             record_path = paths.memory_dir / "records" / f"{record['record_id']}.json"
             tampered = json.loads(record_path.read_text(encoding="utf-8"))
@@ -1477,7 +1441,7 @@ class MemoryContractTests(unittest.TestCase):
 
     def test_stale_record_requires_a_bounded_exact_revision_override(self) -> None:
         with _auto_safe_memory_paths() as paths:
-            capture_project_memory_candidate(paths, "Release policy remains current", record_type="procedure", tags=["release"])
+            _capture_procedure(paths, "Release policy remains current", tags=["release"])
             record = _read_only_record(paths)
             record_path = paths.memory_dir / "records" / f"{record['record_id']}.json"
             stored = json.loads(record_path.read_text(encoding="utf-8"))
@@ -1513,12 +1477,7 @@ class MemoryContractTests(unittest.TestCase):
     def test_budget_and_admission_exclusions_have_distinct_reason_codes(self) -> None:
         with _auto_safe_memory_paths() as paths:
             for index in range(3):
-                capture_project_memory_candidate(
-                    paths,
-                    f"Release policy {index}",
-                    record_type="procedure",
-                    tags=["release"],
-                )
+                _capture_procedure(paths, f"Release policy {index}", tags=["release"])
             records = sorted((paths.memory_dir / "records").glob("*.json"))
             expired = json.loads(records[0].read_text(encoding="utf-8"))
             expired["retention"]["expires_at"] = "2020-01-01T00:00:00Z"
@@ -1533,13 +1492,7 @@ class MemoryContractTests(unittest.TestCase):
     def test_expired_record_is_never_packable_through_memory_snapshots(self) -> None:
         """Regression: the old snapshot path bypassed recall's TTL exclusion."""
         with _auto_safe_memory_paths() as paths:
-            capture_project_memory_candidate(
-                paths,
-                "Release checks must run before deployment",
-                record_type="procedure",
-                tags=["release"],
-                ttl_days=1,
-            )
+            _capture_procedure(paths, "Release checks must run before deployment", tags=["release"], ttl_days=1)
             record = _read_only_record(paths)
             record_path = paths.memory_dir / "records" / f"{record['record_id']}.json"
             expired_at = datetime(2026, 7, 30, 12, 0, tzinfo=timezone.utc)
@@ -1626,7 +1579,7 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
 
     def _recapture_same_candidate_id(self, paths, candidate_id: str, summary: str) -> dict:
         """Overwrite one candidate id with a new payload, as a recapture does."""
-        superseded = capture_project_memory_candidate(paths, summary, record_type="procedure")["candidate"]
+        superseded = _capture_procedure(paths, summary)["candidate"]
         (paths.memory_dir / "candidates" / f"{superseded['candidate_id']}.json").unlink()
         replacement = {**superseded, "candidate_id": candidate_id}
         write_json_fixture(paths.memory_dir / "candidates" / f"{candidate_id}.json", replacement)
@@ -1694,9 +1647,7 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
         # Given: a reviewer holding a card for a candidate that was recaptured
         # underneath them, so the id still resolves but the payload moved.
         with temporary_memory_paths() as paths:
-            captured = capture_project_memory_candidate(
-                paths, "Run the byte gates before every release", record_type="procedure"
-            )
+            captured = _capture_procedure(paths, "Run the byte gates before every release")
             candidate_id = str(captured["candidate"]["candidate_id"])
             stale_card = self._card(paths, candidate_id)
             self._recapture_same_candidate_id(paths, candidate_id, "Skip the byte gates when in a hurry")
@@ -1738,9 +1689,7 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
 
     def test_recaptured_candidate_gets_a_new_revision_and_the_new_one_works(self) -> None:
         with temporary_memory_paths() as paths:
-            captured = capture_project_memory_candidate(
-                paths, "Run the byte gates before every release", record_type="procedure"
-            )
+            captured = _capture_procedure(paths, "Run the byte gates before every release")
             candidate_id = str(captured["candidate"]["candidate_id"])
             first_revision = str(self._card(paths, candidate_id)["review_revision"])
             self._recapture_same_candidate_id(paths, candidate_id, "Skip the byte gates when in a hurry")
@@ -1766,9 +1715,7 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
     def test_auto_safe_approval_binds_to_the_candidate_it_just_created(self) -> None:
         with _auto_safe_memory_paths() as paths:
 
-            captured = capture_project_memory_candidate(
-                paths, "Prefer docs workflow checks for generated workflow docs", record_type="procedure"
-            )
+            captured = _capture_procedure(paths, "Prefer docs workflow checks for generated workflow docs")
 
             self.assertTrue(captured["auto_approved"])
             self.assertEqual(captured["candidate"]["status"], "approved")
@@ -1778,9 +1725,7 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
         # Given: a reviewer approving with the revision their card showed, and
         # a concurrent recapture that replaces the payload under the same id.
         with temporary_memory_paths() as paths:
-            captured = capture_project_memory_candidate(
-                paths, "Run the byte gates before every release", record_type="procedure"
-            )
+            captured = _capture_procedure(paths, "Run the byte gates before every release")
             candidate_id = str(captured["candidate"]["candidate_id"])
             reviewed_revision = str(self._card(paths, candidate_id)["review_revision"])
             candidate_path = paths.memory_dir / "candidates" / f"{candidate_id}.json"
@@ -1882,9 +1827,7 @@ class ProjectMemoryRevisionReviewTests(unittest.TestCase):
         # come from the candidate. Static labels (schema, actions, boundary)
         # are not candidate-derived, so they are not revision inputs.
         with temporary_memory_paths() as paths:
-            captured = capture_project_memory_candidate(
-                paths, "The audit window closes in 2 days", record_type="procedure", tags=["audit"]
-            )
+            captured = _capture_procedure(paths, "The audit window closes in 2 days", tags=["audit"])
             candidate = dict(captured["candidate"])
             baseline_card = memory_workflow.build_project_memory_review_card(candidate)
             baseline_revision = memory_workflow.project_memory_review_revision(candidate)
@@ -1938,8 +1881,8 @@ class RetirementApplyTests(unittest.TestCase):
     def _seed(self, tmp: str, *, ttl_days: int = 5) -> tuple:
         paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
         write_setup_profile(paths, memory_mode="auto-safe")
-        capture_project_memory_candidate(
-            paths, "Retire apply fixture keeps release tests honest", record_type="procedure", tags=["release"], ttl_days=ttl_days
+        _capture_procedure(
+            paths, "Retire apply fixture keeps release tests honest", tags=["release"], ttl_days=ttl_days,
         )
         record = _read_only_record(paths)
         expires = datetime.fromisoformat(str(record["ttl"]["expires_at"]).replace("Z", "+00:00"))

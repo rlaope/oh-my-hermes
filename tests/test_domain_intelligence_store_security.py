@@ -276,6 +276,10 @@ class WindowsDomainStoreLockTests(unittest.TestCase):
             self.assertFalse(lock_path.exists())
 
 
+def _write_operation(paths, filename: str, state: str):
+    return store_writer.atomic_write_managed_json(paths, "operations", filename, {"state": state})
+
+
 class PortableManagedJsonWriteTests(unittest.TestCase):
     @staticmethod
     def _metadata(*, inode: int = 7, mode: int = stat.S_IFREG | 0o600):
@@ -288,12 +292,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
                 patch.object(store_writer, "_NOFOLLOW_FLAG", 0),
                 patch.object(store_writer, "_DIRECTORY_FLAG", 0),
             ):
-                store_writer.atomic_write_managed_json(
-                    paths,
-                    "operations",
-                    "portable.json",
-                    {"state": "created"},
-                )
+                _write_operation(paths, "portable.json", "created")
 
             target = paths.memory_dir / "domain-intelligence" / "operations" / "portable.json"
             self.assertEqual(
@@ -312,12 +311,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
                 patch.object(store_writer, "_NOFOLLOW_FLAG", 0),
                 patch.object(store_writer, "_DIRECTORY_FLAG", 0),
             ):
-                store_writer.atomic_write_managed_json(
-                    paths,
-                    "operations",
-                    target.name,
-                    {"state": "replaced"},
-                )
+                _write_operation(paths, target.name, "replaced")
 
             self.assertEqual(
                 target.read_bytes(),
@@ -336,12 +330,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
                 patch.object(store_writer.os, "open") as open_file,
                 self.assertRaisesRegex(ValueError, "symlink"),
             ):
-                store_writer.atomic_write_managed_json(
-                    paths,
-                    "operations",
-                    "portable.json",
-                    {"state": "unsafe"},
-                )
+                _write_operation(paths, "portable.json", "unsafe")
 
             open_file.assert_not_called()
 
@@ -355,12 +344,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
                 patch.object(store_writer, "_DIRECTORY_FLAG", 0),
                 self.assertRaisesRegex(ValueError, "regular file"),
             ):
-                store_writer.atomic_write_managed_json(
-                    paths,
-                    "operations",
-                    target.name,
-                    {"state": "unsafe"},
-                )
+                _write_operation(paths, target.name, "unsafe")
 
             self.assertTrue(target.is_dir())
 
@@ -397,12 +381,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
                     ),
                     self.assertRaisesRegex(ValueError, "temporary content changed"),
                 ):
-                    store_writer.atomic_write_managed_json(
-                        paths,
-                        "operations",
-                        target.name,
-                        {"state": "trusted-new"},
-                    )
+                    _write_operation(paths, target.name, "trusted-new")
 
                 self.assertEqual(target.read_bytes(), b"trusted-existing")
                 self.assertEqual(list(directory.glob(".*.tmp")), [])
@@ -426,12 +405,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(ValueError, "changed before replacement"),
             ):
-                store_writer.atomic_write_managed_json(
-                    paths,
-                    "operations",
-                    target.name,
-                    {"state": "replacement"},
-                )
+                _write_operation(paths, target.name, "replacement")
 
             self.assertEqual(target.read_text(encoding="utf-8"), "original")
             self.assertEqual(list(directory.glob(".*.tmp")), [])
@@ -470,12 +444,7 @@ class PosixManagedJsonWriteTests(unittest.TestCase):
                     ),
                     self.assertRaisesRegex(ValueError, "temporary content changed"),
                 ):
-                    store_writer.atomic_write_managed_json(
-                        paths,
-                        "operations",
-                        target.name,
-                        {"state": "trusted-new"},
-                    )
+                    _write_operation(paths, target.name, "trusted-new")
 
                 self.assertEqual(target.read_bytes(), b"trusted-existing")
                 self.assertEqual(list(directory.glob(".*.tmp")), [])

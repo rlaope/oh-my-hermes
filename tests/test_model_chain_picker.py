@@ -174,6 +174,15 @@ def _screen_after(writes: list[str]) -> list[str]:
     return screen
 
 
+def _write_custom_identity(root, *, prompt: str, model: str, effort: str):
+    return _write_identities(root, {
+        "custom-one": {
+            "prompt": prompt,
+            "model_chain": [{"model_id": model, "reasoning_effort": effort}],
+        },
+    })
+
+
 class PickerModelTests(unittest.TestCase):
     """The bundle layer: rules a widget and the CLI both rely on."""
 
@@ -435,15 +444,7 @@ class PickerModelTests(unittest.TestCase):
 
     def test_custom_identity_picker_change_writes_chain_and_disabled_state(self) -> None:
         with temporary_root() as root:
-            _write_identities(
-                root,
-                {
-                    "custom-one": {
-                        "prompt": "keep this prompt",
-                        "model_chain": [{"model_id": "deepseek-flash", "reasoning_effort": "low"}],
-                    },
-                },
-            )
+            _write_custom_identity(root, prompt="keep this prompt", model="deepseek-flash", effort="low")
             result = apply_picker_changes(_omh_home(root), PickerChanges({"identity:custom-one": {"chain": (("gpt-6.2-sol", "high"),), "enabled": False}}), contract_option=contract_effort_option)
             document = json.loads((_omh_home(root) / "routing" / "identities.json").read_text(encoding="utf-8"))
         self.assertEqual(result["identities_changed"], ["custom-one"])
@@ -692,15 +693,7 @@ class PickerNavigationTests(unittest.TestCase):
 
 
     def test_space_toggles_only_a_custom_identity(self) -> None:
-        _write_identities(
-            self.root,
-            {
-                "custom-one": {
-                    "prompt": "custom",
-                    "model_chain": [{"model_id": "deepseek-flash", "reasoning_effort": "low"}],
-                },
-            },
-        )
+        _write_custom_identity(self.root, prompt="custom", model="deepseek-flash", effort="low")
         payload = _payload(self.root)
         custom_index = len(payload["categories"])
         result, frames = _drive(payload, [KEY_DOWN] * custom_index + [KEY_TOGGLE, KEY_ENTER])
@@ -1030,15 +1023,7 @@ class EffortPickerTests(unittest.TestCase):
 
 
     def test_a_custom_identity_row_steps_its_models_override(self) -> None:
-        _write_identities(
-            self.root,
-            {
-                "custom-one": {
-                    "prompt": "custom",
-                    "model_chain": [{"model_id": "my-custom", "reasoning_effort": "low"}],
-                },
-            },
-        )
+        _write_custom_identity(self.root, prompt="custom", model="my-custom", effort="low")
         _write_efforts(self.root, {"my-custom": ["low", "max"]})
         payload = _payload(self.root)
         by_alias = {row["alias"]: row for row in payload["models"]}
@@ -1401,15 +1386,7 @@ class EffortSaveTests(unittest.TestCase):
                 "quick": (("claude-haiku-5-5", "low"),),
             },
         )
-        _write_identities(
-            self.root,
-            {
-                "custom-one": {
-                    "prompt": "keep this prompt",
-                    "model_chain": [{"model_id": "glm-5.3", "reasoning_effort": "high"}],
-                },
-            },
-        )
+        _write_custom_identity(self.root, prompt="keep this prompt", model="glm-5.3", effort="high")
         result = apply_picker_changes(_omh_home(self.root), PickerChanges({
                 "identity:custom-one": {
                     "chain": (("glm-5.3", "high"),),
@@ -1429,15 +1406,7 @@ class EffortSaveTests(unittest.TestCase):
         self.assertEqual(self._stored("quick"), [{"model": "claude-haiku-5-5", "reasoning_effort": "high"}])
 
     def test_tui_saves_a_custom_identity_chain_and_enabled_state(self) -> None:
-        _write_identities(
-            self.root,
-            {
-                "custom-one": {
-                    "prompt": "keep this prompt",
-                    "model_chain": [{"model_id": "claude-haiku-5-5", "reasoning_effort": "low"}],
-                },
-            },
-        )
+        _write_custom_identity(self.root, prompt="keep this prompt", model="claude-haiku-5-5", effort="low")
         from omh.tui.app import run_model_chain_picker
         from omh.tui.theme import DEFAULT_THEME
 
@@ -1476,14 +1445,8 @@ class EffortSaveTests(unittest.TestCase):
                 for stale in (_omh_home(self.root) / "routing").glob("*.json"):
                     stale.unlink()
                 if custom:
-                    _write_identities(
-                        self.root,
-                        {
-                            "custom-one": {
-                                "prompt": "keep this prompt",
-                                "model_chain": [{"model_id": "claude-haiku-5-5", "reasoning_effort": "low"}],
-                            }
-                        },
+                    _write_custom_identity(
+                        self.root, prompt="keep this prompt", model="claude-haiku-5-5", effort="low",
                     )
                     name = "custom-one"
                     document = _omh_home(self.root) / "routing" / "identities.json"
@@ -1522,15 +1485,7 @@ class EffortSaveTests(unittest.TestCase):
                 self.assertEqual(document.read_bytes(), before)
 
     def test_a_malformed_document_at_save_warns_but_permits_enable_only_changes(self) -> None:
-        _write_identities(
-            self.root,
-            {
-                "custom-one": {
-                    "prompt": "keep this prompt",
-                    "model_chain": [{"model_id": "glm-5.3", "reasoning_effort": "high"}],
-                }
-            },
-        )
+        _write_custom_identity(self.root, prompt="keep this prompt", model="glm-5.3", effort="high")
         _write_efforts(self.root, {"claude-haiku-5-5": ["low", "high"]})
         effort_path = _omh_home(self.root) / "routing" / "model-efforts.json"
         changes = PickerChanges({"identity:custom-one": {"chain": (("glm-5.3", "high"),), "enabled": False}})

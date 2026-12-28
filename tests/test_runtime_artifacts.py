@@ -73,6 +73,10 @@ def _prepared_cleaner_run(paths: OmhPaths) -> dict[str, object]:
     )
 
 
+def _ultrawork_delegation(target):
+    return build_coding_delegation_payload("$ultrawork complete the goal", executor_target=target)
+
+
 class RuntimeArtifactTests(unittest.TestCase):
     def test_executor_local_workflow_round_trips_all_handoff_lanes(self) -> None:
         cases = (
@@ -82,10 +86,7 @@ class RuntimeArtifactTests(unittest.TestCase):
 
         for profile, handoff_key, parent_dispatchable in cases:
             with self.subTest(profile=profile):
-                payload = build_coding_delegation_payload(
-                    "$ultrawork complete the goal",
-                    executor_target=profile,
-                )
+                payload = _ultrawork_delegation(profile)
                 handoff = payload[handoff_key]
                 binding = build_executor_local_workflow(
                     profile=profile,
@@ -106,10 +107,7 @@ class RuntimeArtifactTests(unittest.TestCase):
                 validator = validate_coding_executor_handoff if handoff_key == "executor_handoff" else validate_coding_runtime_handoff
                 self.assertEqual(validator(replayed[handoff_key]), [])
 
-        prompt = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="claude-code",
-        )
+        prompt = _ultrawork_delegation("claude-code")
         compacted_prompt = build_coding_delegation_record(
             coding_delegation_record_payload(prompt, "$ultrawork complete the goal")
         )["prompt_handoff"]
@@ -117,10 +115,7 @@ class RuntimeArtifactTests(unittest.TestCase):
         self.assertEqual(validate_coding_prompt_handoff(compacted_prompt), [])
 
     def test_executor_local_workflow_compaction_is_idempotent(self) -> None:
-        payload = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="codex",
-        )
+        payload = _ultrawork_delegation("codex")
         binding = build_executor_local_workflow(
             profile="codex",
             routed_workflow="ultrawork",
@@ -155,10 +150,7 @@ class RuntimeArtifactTests(unittest.TestCase):
                 self.assertEqual(validator(handoff), [])
 
     def test_executor_local_workflow_rejects_cross_field_forgery(self) -> None:
-        executor = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="codex",
-        )["executor_handoff"]
+        executor = _ultrawork_delegation("codex")["executor_handoff"]
         executor_binding = build_executor_local_workflow(
             profile="codex",
             routed_workflow="ultrawork",
@@ -201,10 +193,7 @@ class RuntimeArtifactTests(unittest.TestCase):
                 mutate(forged)
                 self.assertIn(expected_path, json.dumps(validate_coding_executor_handoff(forged)))
 
-        runtime = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="omx-runtime",
-        )["runtime_handoff"]
+        runtime = _ultrawork_delegation("omx-runtime")["runtime_handoff"]
         runtime_binding = build_executor_local_workflow(
             profile="omx-runtime",
             routed_workflow="ultrawork",
@@ -217,10 +206,7 @@ class RuntimeArtifactTests(unittest.TestCase):
         runtime_errors = json.dumps(validate_coding_runtime_handoff(runtime))
         self.assertIn("executor_local_workflow.dispatchability.candidate_invocation_dispatchable", runtime_errors)
 
-        prompt = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="claude-code",
-        )["prompt_handoff"]
+        prompt = _ultrawork_delegation("claude-code")["prompt_handoff"]
         prompt["executor_local_workflow"] = deepcopy(executor_binding)
         self.assertIn(
             "executor_local_workflow.profile",
@@ -228,10 +214,7 @@ class RuntimeArtifactTests(unittest.TestCase):
         )
 
     def test_executor_handoff_rejects_dispatch_template_when_candidate_is_not_dispatchable(self) -> None:
-        handoff = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="codex",
-        )["executor_handoff"]
+        handoff = _ultrawork_delegation("codex")["executor_handoff"]
         self.assertFalse(
             handoff["executor_local_workflow"]["dispatchability"]["candidate_invocation_dispatchable"]
         )
@@ -242,10 +225,7 @@ class RuntimeArtifactTests(unittest.TestCase):
         self.assertTrue(any("codex_invocation.dispatch_text_template" in error for error in errors), errors)
 
     def test_executor_handoff_rejects_observed_binding_without_matching_snapshot_evidence(self) -> None:
-        handoff = build_coding_delegation_payload(
-            "$ultrawork complete the goal",
-            executor_target="codex",
-        )["executor_handoff"]
+        handoff = _ultrawork_delegation("codex")["executor_handoff"]
         binding = build_executor_local_workflow(
             profile="codex",
             routed_workflow="ultrawork",
@@ -283,10 +263,7 @@ class RuntimeArtifactTests(unittest.TestCase):
         for profile, handoff_key, parent_dispatchable, validator in cases:
             for field, forged_value in mutations:
                 with self.subTest(profile=profile, field=field):
-                    handoff = build_coding_delegation_payload(
-                        "$ultrawork complete the goal",
-                        executor_target=profile,
-                    )[handoff_key]
+                    handoff = _ultrawork_delegation(profile)[handoff_key]
                     binding = build_executor_local_workflow(
                         profile=profile,
                         routed_workflow="ultrawork",
@@ -303,20 +280,14 @@ class RuntimeArtifactTests(unittest.TestCase):
     def test_descriptor_only_runtime_profiles_allow_no_executable_templates(self) -> None:
         for profile in ("pi-family-runtime", "omc-runtime"):
             with self.subTest(profile=profile):
-                handoff = build_coding_delegation_payload(
-                    "$ultrawork complete the goal",
-                    executor_target=profile,
-                )["runtime_handoff"]
+                handoff = _ultrawork_delegation(profile)["runtime_handoff"]
 
                 self.assertEqual(handoff["runtime_templates"], [])
                 self.assertEqual(validate_coding_runtime_handoff(handoff), [])
 
         for profile in ("hermes", "omx-runtime"):
             with self.subTest(profile=profile):
-                handoff = build_coding_delegation_payload(
-                    "$ultrawork complete the goal",
-                    executor_target=profile,
-                )["runtime_handoff"]
+                handoff = _ultrawork_delegation(profile)["runtime_handoff"]
                 handoff["runtime_templates"] = []
 
                 self.assertIn(
