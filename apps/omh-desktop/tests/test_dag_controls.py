@@ -75,6 +75,34 @@ class DagControls(unittest.TestCase):
         for field in ("attempt", "model", "outcome", "worker", "handle"):
             self.assertNotIn(field, node)
 
+    def test_dag_summary_uses_only_the_graphs_first_task_clause(self):
+        self.assertNotIn("summary", self.node)
+        self.entry.update(prompt="TASK: Check the four guide headings.\nCONTEXT: private-handoff", attempts=[])
+        node = self.save()
+        self.assertEqual(node["summary"], "Check the four guide headings")
+        self.assertNotIn("private-", repr(node))
+        self.assertNotIn("prompt", node)
+        self.assertNotIn("effort", node)
+
+    def test_summary_is_optional_bounded_and_independent_of_worker_facts(self):
+        lane = {"id": "lane", "dag_node": "verify", "title": "Check output",
+                "prompt": "private-prompt", "model": "planned", "effort": "high"}
+        graph = {"dag_run": "build", "owner_session_id": "stored", "nodes": [lane]}
+        entry = {"run": "build", "owner_session_id": "stored", "state": "running"}
+        for value in (None, {}, "  CHECK   Output. ", "Run checks\nprivate-handoff",
+                      "Use API_KEY=private-value", "Inspect /Users/example/project", "Email user@example.com"):
+            with self.subTest(value=value):
+                if value is not None:
+                    lane["summary"] = value
+                node = dag_view(graph, entry)["nodes"][0]
+                self.assertNotIn("summary", node)
+                self.assertNotIn("private-", repr(node))
+                self.assertNotIn("effort", node)
+        lane["summary"] = "Review the report " * 4 + "and continue the audit"
+        summary = dag_view(graph, entry)["nodes"][0]["summary"]
+        self.assertEqual(summary, "Review the report " * 4 + "and…")
+        self.assertLessEqual(len(summary), 80)
+
     def returned(self):
         self.entry["attempts"] = [{"n": 1, "handed_out_at": self.now - 4}]
         path = delegation_ledger.ledger_path(self.omh, "stored")

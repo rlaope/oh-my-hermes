@@ -98,7 +98,7 @@ test("A long burst of tools folds old successes and keeps the latest action, fai
   for (let i = 0; i < 7; i++)
     observe(c, "tool.complete", { tool_id: String(i), name: "read_file", args: { path: i + ".txt" },
       result: i === 4 ? { error: "Unavailable" } : { content: "file" } })
-  assert.match(transcript(c), /Completed 4 file reads.*<\/details><details class="toolStep failed" data-row="4".*Completed 2 file reads.*6.txt/s)
+  assert.match(transcript(c), /Read 4 files.*<\/details><details class="toolStep failed" data-row="4".*Read 2 files.*6.txt/s)
   observe(c, "message.complete", { text: "Finished" })
   assert.match(transcript(c), /data-action="copy:7"/)
 })
@@ -124,7 +124,7 @@ test("Projected Hermes tool rows show targets without inventing commands or succ
     { role: "tool", name: "read_file", context: "only <preview>" },
   ] })
   const html = transcript(c)
-  assert.match(html, />Read file<.*>docs\/README.md<.*>Search<.*>setup<.*>Command<.*>pwd</s)
+  assert.match(html, />File read<.*>docs\/README.md<.*>Search<.*>setup<.*>Command<.*>pwd</s)
   assert.match(html, /only &lt;preview&gt;/)
   assert.doesNotMatch(html, />Ran<|>Searched for<|Exit 0|truncated|<preview>|toolStep done/)
   assert.match(html, /Result unavailable in history/)
@@ -306,7 +306,7 @@ test("read, edit, search, browser and Git bursts retain all details and stable r
     for (const id of [1, 2]) observe(c, "tool.complete", { name, tool_id: name + id, args, result: { success: true } })
   }
   const html = transcript(c)
-  assert.match(html, /Completed 2 file reads.*Applied 2 edits.*Ran 2 web searches.*Completed 2 browser actions.*Ran 2 Git commands/s)
+  assert.match(html, /Read notes twice.*Applied 2 edits.*Ran 2 web searches.*Completed 2 browser actions.*Ran 2 Git commands/s)
   assert.deepEqual(Array.from(html.matchAll(/data-row="group-(\d+)"/g), m => m[1]), ["0","2","4","6","8"])
   assert.equal((html.match(/class="toolStep done"/g) || []).length, 10)
 })

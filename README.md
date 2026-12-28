@@ -31,11 +31,13 @@ It never patches or replaces Hermes, and it never reports planned work as done.
 
 </div>
 
-| Interface | What you can do |
-| --- | --- |
-| [`omh`](#install) | Run agents and follow DAGs in your terminal. |
-| [`omher`](#omher-desktop) | Manage Hermes bots, threads and Multi-Bot Rooms in one desktop app. |
-| [`omh-desktop`](apps/omh-desktop/DESKTOP.md) | Resume local Hermes sessions by project or status in a standalone desktop app. |
+<p align="center">
+  <a href="#omh-native"><img src="assets/omh-native.svg" width="31%" alt="omh — A Hermes Agent plugin that coordinates multiple agents and verifies their work."></a>&thinsp;
+  <a href="#oh-my-hermes-desktop"><img src="assets/omh-desktop.svg" width="31%" alt="OMH Desktop — Chat with Hermes, choose a model, and follow each task as it runs."></a>&thinsp;
+  <a href="#omher-desktop"><img src="assets/omher-desktop.svg" width="31%" alt="omher — Manage your Hermes bots, message threads, and shared rooms in one app."></a>
+</p>
+
+<br>
 
 ## Install
 
@@ -90,30 +92,38 @@ omh setup
 
 <br>
 
-<div align="center">
+## Oh-My-Hermes Desktop
 
-### omher desktop
+OMH Desktop brings your OMH sessions, models, and live tasks into one chat window.<br>
+Choose a model for the conversation, then open the DAG to see what each agent is working on.
 
-<a href="https://omher.app/#omher"><img src="assets/omher-hero.webp" alt="The omher desktop app in dark mode: sidebar with Tasks, Needs you, bots Kami (with live threads and per-bot Thread mode), Friren, Juno and Pip, and TERMINALS for web-app running Claude Code and Codex; Kami's main chat with Slack, Discord and GitHub links over the frosted composer; and the right Plans panel showing the live six-node Docs dark mode DAG graph and Node details" width="1000"></a>
+<a href="https://omher.app/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="OMH Desktop showing an eight-node DAG with each agent’s task, model and reasoning level" width="100%"></a>
 
-Your Hermes bots in one window — live DAG plans, per-bot Thread mode, inline thread answer previews, canonical `/new` · `/undo` session controls, plus built-in terminal panes when you want them.
-
-[Try live preview →](https://omher.app/#omher) · [macOS (Apple silicon)](https://omher.app/#omher) · [macOS (Intel)](https://omher.app/#omher) · [Linux](https://omher.app/#omher) · [Windows](https://omher.app/#omher) · [All releases →](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
-
-</div>
+[Download for macOS, Windows or Linux →](https://omher.app/#desktop) · [Desktop guide](apps/omh-desktop/DESKTOP.md)
 
 <br>
 
-## Graph Engineering
+## omher desktop
 
-**Build a feature in steps and check the result.**
+omher brings your Hermes bots together in one app.<br>
+Reply in a bot’s thread, check its running tasks, or invite several bots into a shared room.
+
+<a href="https://omher.app/#omher"><img src="assets/omher-hero.webp" alt="omher showing a bot conversation alongside its live plan" width="100%"></a>
+
+[Try the live preview →](https://omher.app/#omher) · [Download omher](https://omher.app/desktop/download/) · [All releases](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
+
+<br>
+
+## OMH Native
+
+OMH is a Hermes Agent plugin that coordinates multiple agents and checks their work.<br>
+Open `omh` and use `/dag` to give them a shared goal.
 
 ```text
 /dag build the API, connect the UI and test both
 ```
 
-Your goal becomes a graph of small nodes that run in parallel, each on its own model.<br>
-A separate node verifies the goal before you get the report.
+Independent steps run in parallel. A separate step checks the result before Hermes reports back.
 
 <p align="center">
   <img src="assets/omh-dag-ulw-tui.gif" alt="The OMH TUI running /dag-ulw: the prompt is typed, the box graph of seven lanes is defined, the lanes run layer by layer on Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 and Kimi K3.1 Pro, and every lane ends accepted" width="1000">

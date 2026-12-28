@@ -39,10 +39,26 @@ function harness() {
 
 test("Attempt evidence distinguishes checked, reported and unobserved criteria", () => {
   const html = dagInspector(dag, node.id)
-  for (const value of ["Passed · receipt", "Reported met", "Unobserved", "terminal × 2", "Mismatch &lt;input&gt;",
+  for (const value of ["Passed · receipt", "Reported met", "Unobserved", "Command × 2", "Mismatch &lt;input&gt;",
     "unverified", "1/3 criteria met", "dagCommands:revision", "dagRetry:revision"]) assert.ok(html.includes(value))
   assert.doesNotMatch(html, /<script>|<input>/)
   assert.doesNotMatch(nodeDetails({ ...node, repairable: false }), /dagRetry/)
+})
+
+test("DAG tool chips count calls with neutral names and preserve escaped raw identifiers", () => {
+  const html = nodeDetails({ status: "failed", tools: {
+    read_file: 6, skill_view: 2, terminal: 1, tool_call: 1, tool_describe: 1, write_file: 1,
+    "functions.search_files": 3, "functions.omh_dag": 4, "functions.patch": 2,
+    "mcp__custom__read_file": 7, 'plug_in"<img>': 5,
+  } })
+  for (const text of ["File read × 6", "Skill view × 2", "Command × 1", "Tool call × 1", "Tool lookup × 1",
+    "File write × 1", "File search × 3", "DAG × 4", "File edit × 2", "Custom · read file × 7"])
+    assert.ok(html.includes(">" + text + "</span>"), text)
+  assert.match(html, /title="functions.search_files"/)
+  assert.match(html, /title="plug_in&quot;&lt;img&gt;"/)
+  assert.doesNotMatch(html, /<img>|>read_file|>functions\.|Read 6 files|Completed|Succeeded/)
+  const long = "third_party_extension_for_custom_code_analysis"
+  assert.ok(nodeDetails({ tools: { [long]: 1 } }).includes('title="' + long + '">Third party extension for… × 1'))
 })
 
 test("Command records open on demand and keep unknown and failed evidence distinct", async () => {

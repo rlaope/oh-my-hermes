@@ -22,7 +22,7 @@ import { $, btn, ic, esc, icon, spin } from "./art.js"
 import { animateBrand } from "./flight.js"
 import { setupStep } from "./welcome.js"
 import { body, menu, projectMenu, commands, item, caption, ref, title, base } from "./views.js"
-import { details, markdown, nodeDetails, persistentDetails, dagInspector } from "./render.js"
+import { details, markdown, nodeDetails, persistentDetails, dagInspector, toolInspector } from "./render.js"
 import { conversation, observe, textOf } from "./state.js"
 import { refreshClocks } from "./activityClock.js"
 import { reactToReply } from "./replyActions.js"
@@ -161,7 +161,8 @@ function dialog() {
     ic("close", "x", "Close", "end") +
     "</div>" +
     (m.inspectDag ? dagInspector(s.c.tasks.dag, m.nodeId) : m.attention ? attentionPanel(s) :
-      m.timeline ? persistentDetails(s.c.tasks.persistent) : m.content) +
+      m.timeline ? persistentDetails(s.c.tasks.persistent) :
+      m.tools ? m.content + toolInspector(s.c, m.tools) : m.content) +
     "</section></div>"
   )
 }
@@ -1294,34 +1295,10 @@ async function openLink(raw, target) {
   }
 }
 function inspectTools(type) {
-  const pattern = {
-    review: /patch|write|edit|replace|create_file/,
-    terminal: /terminal|shell|exec|process/,
-    browser: /browser|web_|navigate|browse/,
-  }[type]
-  const rows = s.c.messages.filter((t) => t.role === "tool" && pattern.test(t.name))
-  const label = { review: "Review changes", terminal: "Terminal activity", browser: "Browser activity" }[
-    type
-  ]
-  modal(
-    type === "browser" ? "Browser" : label,
-    (type === "browser" ? addressBar(s.linkTarget) + "<h3>Browser activity</h3>" : "") +
-    (rows.length
-      ? rows
-          .map(
-            (r) =>
-              '<details class="toolDetail"><summary>' +
-              esc(r.name) +
-              "</summary><pre>" +
-              esc(r.args || "") +
-              "</pre><pre>" +
-              esc(r.text) +
-              "</pre></details>",
-          )
-          .join("")
-      : "<p>No matching tool calls in this conversation.</p>"),
-    { wide: true, browser: type === "browser" },
-  )
+  const label = { review: "Review changes", terminal: "Terminal activity", browser: "Browser" }[type]
+  const browser = type === "browser"
+  modal(label, browser ? addressBar(s.linkTarget) + "<h3>Browser activity</h3>" : "",
+    { wide: true, browser, tools: type })
 }
 let fileTimeout
 function searchWorkspace(value) {
@@ -2120,7 +2097,7 @@ document.addEventListener("keydown", (e) => {
     if (first instanceof HTMLButtonElement) first.click()
   }
   if (key === "tab" && s.modal) {
-    const els = Array.from(document.querySelectorAll(".dialog input,.dialog button")).filter(
+    const els = Array.from(document.querySelectorAll(".dialog input,.dialog button,.dialog summary")).filter(
       (el) => el instanceof HTMLElement,
     )
     const shown = els.filter((el) => el.offsetParent)
