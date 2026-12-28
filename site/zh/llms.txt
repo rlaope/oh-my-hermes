@@ -11,7 +11,7 @@ OMH 是独立、非官方项目，不替代或修改 Hermes。本资料覆盖已
 
 ## 简体中文页面
 
-- [omher、OMH Desktop 与 Oh My Hermes（OMH）：Hermes Agent 的应用和插件](https://omher.app/zh/): omher 在一个窗口中显示你的 Hermes 机器人和编码智能体。OMH Desktop 即将推出。Oh My Hermes（OMH）是面向 Hermes Agent 的开源插件，提供按工作类别配置的模型链、并行子智能体、专业技能与结果验证。手机应用也即将推出。
+- [omher、OMH Desktop 与 Oh My Hermes（OMH）：Hermes Agent 的应用和插件](https://omher.app/zh/): 下载适用于 macOS、Windows 和 Linux 的 OMH Desktop，继续本机的 Hermes 对话并跟踪并行任务。用 omher 管理机器人，或用 Oh My Hermes（OMH）插件为 Hermes Agent 添加模型链和技能。
 - [Oh My Hermes 入门指南：安装、模型路由与工作流](https://omher.app/zh/guide/): 了解如何安装 Oh My Hermes、选择模型，以及如何在 Agents、DAG 和 Persistent 之间做出选择。查看 OMH 终端和 omher 桌面应用的使用示例。
 - [omher：面向 Hermes Agent 机器人的开源桌面应用](https://omher.app/zh/desktop/): 了解 omher 如何在一个桌面窗口中展示 Hermes 机器人、主聊天、任务线程和终端会话，并只读查看其他平台的活动。包含 macOS、Windows、Linux 安装入口、相关指南与应用职责边界说明。
 - [OMH 功能概览：工作流、长期项目记忆、模型与前端](https://omher.app/zh/features/): 比较 OMH 的技能路由、模型路由、长期项目记忆、终端界面、omher 桌面应用与 DAG 图工程，按当前问题找到对应指南，并明确区分上下文准备、工作流建议、宿主执行及验证证据。

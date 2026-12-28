@@ -33,8 +33,8 @@ omher 和 OMH Desktop 是两款不同的电脑应用。OMH 是为 Hermes Agent �
 
 OMH 对话应用
 
-如果你主要和 Hermes 聊天，只想要一个简单的窗口，就选它。需要先安装 OMH。
-即将推出
+继续之前的 Hermes 对话，选择模型，通过实时图表跟踪并行任务。
+下载
 
 ### OMH
 
@@ -90,9 +90,25 @@ omher 自带八个主题。选一个看看吧。
 
 ## OMH Desktop
 
-一个安静的窗口，只用来进行 OMH 对话。
+在一个窗口中管理本机的 Hermes 对话、模型和项目。
 
-即将推出
+### macOS
+
+Apple silicon
+Intel
+
+### Windows x64
+
+安装程序 (.exe)
+
+### Linux x64
+
+.deb
+AppImage
+
+在 Windows 和 Linux 上，请先安装 Hermes Agent 和 OMH。 设置 OMH
+
+Mac 版使用临时签名，Windows 安装程序未签名。 SHA-256 校验值
 
 ### 按项目整理
 

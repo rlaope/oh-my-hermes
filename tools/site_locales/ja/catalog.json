@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ja",
-  "source_commit": "165bc92439348b33dc53c30a1ed94962a73ec64b",
+  "source_commit": "b80cc229c1b9d6e3a4157c38456673d0fd61e726",
   "common": {
     "home_label": "ホーム",
     "docs_label": "ドキュメント",
@@ -61,12 +61,12 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "111c8b48d838504c07523cddaf9a19e907cc5efaae3d23be151ac15971eb037b",
-        "site/i18n.js": "b85c3d9a603fdc5a96c90889ba2df1cd588ed99f9da30532566bbd32a4342fe9"
+        "site/index.html": "54cf8f5ff0723ca54ad42185edd1fafbca771fe361ccb845e5435ee4244cfa81",
+        "site/i18n.js": "1cb91d771a16288ea0dbe7bc2e797216b5c0cea17dd24e01864106fe223f12cf"
       },
       "metadata": {
         "title": "omher・OMH Desktop・Oh My Hermes（OMH）｜Hermes Agent のアプリとプラグイン",
-        "description": "omher は Hermes のボットとコーディングエージェントを一つのウィンドウに表示します。OMH Desktop は近日公開です。Oh My Hermes（OMH）は Hermes Agent 向けのオープンソースプラグインで、作業別モデルチェーン、並列サブエージェント、専門スキル、検証済みの結果を提供します。モバイルアプリも近日公開です。",
+        "description": "macOS、Windows、Linux 向けの OMH Desktop で、手元の Hermes の会話を再開し、並列タスクの進捗を確認できます。omher でボットを管理したり、Oh My Hermes（OMH）プラグインで Hermes Agent にモデルチェーンやスキルを追加したりできます。",
         "breadcrumb_name": "ホーム",
         "image_alt": "Oh My Hermes と omher：Hermes Agent の並列作業とデスクトップアプリを紹介する共有画像",
         "jsonld_strings": {
@@ -84,7 +84,7 @@
       "mode": "existing_i18n",
       "source_files": {
         "site/guide/index.html": "87854b80891f2618285babcfef07b0eafe46c8261e13d0daf16957dafffe8399",
-        "site/i18n.js": "b85c3d9a603fdc5a96c90889ba2df1cd588ed99f9da30532566bbd32a4342fe9",
+        "site/i18n.js": "1cb91d771a16288ea0dbe7bc2e797216b5c0cea17dd24e01864106fe223f12cf",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {

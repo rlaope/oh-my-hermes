@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "ko",
-  "source_commit": "165bc92439348b33dc53c30a1ed94962a73ec64b",
+  "source_commit": "b80cc229c1b9d6e3a4157c38456673d0fd61e726",
   "common": {
     "home_label": "홈",
     "docs_label": "문서",
@@ -54,12 +54,12 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "111c8b48d838504c07523cddaf9a19e907cc5efaae3d23be151ac15971eb037b",
-        "site/i18n.js": "b85c3d9a603fdc5a96c90889ba2df1cd588ed99f9da30532566bbd32a4342fe9"
+        "site/index.html": "54cf8f5ff0723ca54ad42185edd1fafbca771fe361ccb845e5435ee4244cfa81",
+        "site/i18n.js": "1cb91d771a16288ea0dbe7bc2e797216b5c0cea17dd24e01864106fe223f12cf"
       },
       "metadata": {
         "title": "omher, OMH Desktop, Oh My Hermes(OMH) · Hermes Agent용 앱과 플러그인",
-        "description": "omher는 Hermes 봇과 코딩 에이전트를 한 창에 보여 줍니다. OMH Desktop은 곧 나옵니다. Oh My Hermes(OMH)는 Hermes Agent용 오픈소스 플러그인으로 작업별 model chain, 병렬 subagent, 전문 skill, 검증된 결과를 제공합니다. 모바일 앱도 곧 나옵니다.",
+        "description": "macOS, Windows, Linux용 OMH Desktop을 다운로드해 내 컴퓨터의 Hermes 대화를 이어가고 병렬 작업을 확인하세요. omher로 봇을 관리하거나 Oh My Hermes(OMH) 플러그인으로 Hermes Agent에 모델 체인과 스킬을 추가할 수 있습니다.",
         "breadcrumb_name": "홈",
         "image_alt": "Oh My Hermes의 병렬 에이전트와 작업 검증",
         "jsonld_strings": {
@@ -77,7 +77,7 @@
       "mode": "existing_i18n",
       "source_files": {
         "site/guide/index.html": "87854b80891f2618285babcfef07b0eafe46c8261e13d0daf16957dafffe8399",
-        "site/i18n.js": "b85c3d9a603fdc5a96c90889ba2df1cd588ed99f9da30532566bbd32a4342fe9",
+        "site/i18n.js": "1cb91d771a16288ea0dbe7bc2e797216b5c0cea17dd24e01864106fe223f12cf",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {
