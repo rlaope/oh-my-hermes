@@ -384,9 +384,17 @@ def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
             return _define(args, omh_home, hermes_home, durable, segments, now, shown, task, limits=limits,
                            ignored=ignored, chosen=turn_owners(session), live=live)
         found = _find(omh_home, segments, args.get("run"))
-        if found is None and not args.get("run"):
-            return _refused(action, "run_not_found", NO_RUN_YET_SAY)
         if found is None:
+            requested = args.get("run")
+            if not requested:
+                return _refused(action, "run_not_found", NO_RUN_YET_SAY)
+            try:
+                named = dag_run.valid_id(requested, "invalid_run_id", "")
+            except dag_run.DagRefusal:
+                named = ""
+            if named:
+                for segment in segments:
+                    _definition_record(dag_run.record_path(omh_home, segment, named), segment)
             return _refused(action, "run_not_found", "No dag run by that id in this conversation; define it first.")
         record, path = found
         session_id = _validated_run_session(record)
