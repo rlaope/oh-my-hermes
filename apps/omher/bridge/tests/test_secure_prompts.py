@@ -50,16 +50,21 @@ class Clock:
         return self.now
 
 
+SHIPPED_WAYS = ob.SECURE_WAYS
+
+
 class SecureCase(BridgeCase):
+    ways = frozenset({"tailscale", "local"})  # a phone over Tailscale may type, which is off in what ships (`AsShipped`)
+
     async def asyncSetUp(self):
-        for name, value in (("SECURE_POLL", 0.01), ("SECURE_CONFIRM", 0.2)):
+        for name, value in (("SECURE_POLL", 0.01), ("SECURE_CONFIRM", 0.2), ("SECURE_WAYS", self.ways)):
             patch = mock.patch.object(ob, name, value)
             patch.start()
             self.addCleanup(patch.stop)
 
     async def page(self, env, *, phone=False, ready=True, push=False, way="tailscale") -> Session:
         headers = [*([("X-Omher-Client", "phone")] if phone or push else []), *([("X-Omher-Push", "1")] if push else []),
-                   *([("X-Omher-Way", w) for w in ([way] if isinstance(way, str) else way)] if phone else [])]
+                   *([("X-Omher-Way", w) for w in ([way] if isinstance(way, str) else way)] if phone or push else [])]
         ws = await connect(env.url(), proxy=None, additional_headers=headers or None)
         self.addAsyncCleanup(ws.close)
         s = Session(ws)
@@ -396,7 +401,6 @@ class WhoCanAnswer(SecureCase):
             self.assertEqual({f["id"] for f in sent}, {"srq-vault.save_login", "srq-vault.code"})
 
     async def test_a_phone_on_a_way_that_others_can_read_takes_nothing(self):
-        self.assertEqual(ob.SECURE_WAYS, {"tailscale", "local"})
         for way, code in (("cloudflare", "way_cloudflare"), ("unknown", "way_unknown"), ("", "way_unknown"), ("TAILSCALE", "way_unknown"),
                           ([], "way_unknown"), (["tailscale", "cloudflare"], "way_unknown"), (["local", "local"], "way_unknown")):
             with self.subTest(way=way):
@@ -546,6 +550,58 @@ class WhoCanAnswer(SecureCase):
                     self.assertEqual(r["error"]["code"], "remote_bot")
                     self.assertNotIn(CANARY, json.dumps(r))
                 call.assert_not_awaited()
+
+
+class AsShipped(SecureCase):
+    """No phone may type a login or a code yet. A browser on the computer itself still may."""
+    ways = SHIPPED_WAYS
+
+    async def test_a_tailscale_phone_hears_only_that_a_bot_waits(self):
+        self.assertEqual(SHIPPED_WAYS, {"local"})
+        async with Env() as env:
+            s, phone = await self.page(env), await self.page(env, phone=True, ready=False)
+            r = await phone.req("secure.ready")
+            self.assertEqual(r["error"]["code"], "way_unknown")
+            self.assertIn("coming soon", r["error"]["message"])
+            await s.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            for kind in sorted(ob.SECURE_PHONE_KINDS):
+                rid = f"srq-{kind}"
+                await self.raised(env, s, rid, kind)
+                self.only_waiting(await self.waiting(phone, rid), rid, kind)
+                for answer in (typed(kind), {"decline": True}):
+                    r = await phone.req("secure.respond", bot="kami", request_id=rid, kind=kind, **answer)
+                    self.assertEqual(r["error"]["code"], "way_unknown")
+                self.assertEqual([f["id"] for f in sent if f["id"] == rid], [])
+                r = await s.req("secure.respond", bot="kami", request_id=rid, kind=kind, **typed(kind))
+                self.assertTrue(r["ok"])  # the computer's own card takes it as before
+            self.assertEqual({f["id"] for f in sent}, {f"srq-{kind}" for kind in ob.SECURE_PHONE_KINDS})
+
+    async def test_no_notice_goes_out_and_no_bot_waits_for_a_phone(self):
+        for way in ("tailscale", "cloudflare", "unknown", []):
+            with self.subTest(way=way):
+                async with Env() as env:
+                    push = await self.page(env, push=True, way=way)
+                    phone = await self.page(env, phone=True, ready=False)
+                    await push.req("chat.open", bot="kami")
+                    sent = self.gateway(env)
+                    env.clients["kami"].events.put_nowait(ask("alone", "vault.code"))
+                    await self.declined(sent, "alone")
+                    self.assertEqual(env.bridge.conns["kami"].secure, {})
+                    s = await self.page(env)
+                    await self.raised(env, s, "srq-1", "vault.code")
+                    self.only_waiting(await self.waiting(phone, "srq-1"), "srq-1", "vault.code")
+                    await push.req("chat.open", bot="kami")
+                    self.assertEqual([e for e in push.events if e["event"].startswith("secure.")], [])
+
+    async def test_a_browser_on_the_computer_may_type(self):
+        async with Env() as env:
+            local = await self.page(env, phone=True, way="local")
+            await local.req("chat.open", bot="kami")
+            sent = self.gateway(env)
+            await self.raised(env, local, "srq-1", "vault.code")
+            r = await local.req("secure.respond", bot="kami", request_id="srq-1", kind="vault.code", **typed("vault.code"))
+            self.assertEqual((r["ok"], [f["id"] for f in sent]), (True, ["srq-1"]))
 
 
 class ToldOnAPhone(SecureCase):

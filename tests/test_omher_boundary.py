@@ -11170,7 +11170,8 @@ class SecurePromptsAreRule121(unittest.TestCase):
             "only a phone page that said `secure.ready` gets their cards",
             "waits for a phone only when a push service took the notice of it",
             "The bridge takes `secure.hold` from a connection with the watcher's own mark only",
-            "refuses `secure.ready` and `secure.respond` on any way but `tailscale`",
+            "refuses `secure.ready` and `secure.respond` on any way that is not in `SECURE_WAYS`",
+            "Today that is only `local`, a browser on this computer, so no phone can type a login or a code yet",
             "Closing the sheet answers nothing",
             "a notice says only that the bot waits for one",
             "A bot of another computer (rule 13) gets no card here",
@@ -11184,7 +11185,12 @@ class SecurePromptsAreRule121(unittest.TestCase):
         self.assertEqual(ast.literal_eval(self._const("SECURE_TIMEOUTS")), self.KINDS)
         self.assertEqual(ast.unparse(self._const("SECURE_PHONE_KINDS")),
                          "frozenset({'vault.save_login', 'vault.code'})")
-        self.assertEqual(ast.unparse(self._const("SECURE_WAYS")), "frozenset({'tailscale', 'local'})")
+        self.assertEqual(ast.unparse(self._const("SECURE_WAYS")), "frozenset({'local'})")
+        # the web server only says which way it is; no second list there
+        for name in ("server.mjs", "push.mjs"):
+            self.assertNotIn("takesLogins", (UI_SRC.parent / "remote" / name).read_text(encoding="utf-8"))
+        self.assertIn("self._phone_way(ws) in SECURE_WAYS", ast.unparse(self.fns["_secure_push"]))
+        self.assertIn("self._is_push_ws(ws) and self._phone_way(ws) not in SECURE_WAYS", ast.unparse(self.fns["_secure_frames"]))
         self.assertEqual(ast.literal_eval(self._const("SECURE_MAX")), 8)
         self.assertEqual(ast.literal_eval(self._const("SECURE_BOT_MAX")), 32)
         self.assertLessEqual({"secure.respond", "secure.hold"}, set(ast.literal_eval(self._const("PEER_REFUSED"))))
