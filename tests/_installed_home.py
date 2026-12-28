@@ -13,9 +13,13 @@ class InstalledHomeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
-        folder = Path(cls.enterClassContext(TemporaryDirectory())).resolve()
+        folder = cls._home_folder()
         cls._working = folder / "my homes"
         cls._installed = folder / "installed"
+
+    @classmethod
+    def _home_folder(cls) -> Path:
+        return Path(cls.enterClassContext(TemporaryDirectory())).resolve()
 
     @contextmanager
     def fresh_root(self) -> Iterator[Path]:
