@@ -988,8 +988,9 @@ class ContinuedHelperTests(unittest.TestCase):
 
     LATER = "20261020_160000_later"
 
-    def _continued(self, home, mode: str, moment: float, rotated: str = "", role: str = "") -> str:
-        """`api` ran and was continued 100 seconds later, by a call that still runs. Returns the parent's session."""
+    def _continued(self, home, mode: str, moment: float, rotated: str = "", role: str = "", between=lambda: None) -> str:
+        """`api` ran and was continued 100 seconds later, by a call that still runs. Returns the parent's session.
+        ``between``: what comes after the helper started again and before its call is known."""
         slots_table(home)
         for column in ("result_json TEXT", "completed_at REAL"):
             home.execute(f"ALTER TABLE async_delegations ADD COLUMN {column}")
@@ -1003,6 +1004,7 @@ class ContinuedHelperTests(unittest.TestCase):
             parent = self.LATER
             home.rotate(PARENT, parent, at=moment + 50)
         start(home, "child-a", "sa-a", "Node api [dag:feat/api]", parent=parent, turn="turn-9", now=moment + 100)
+        between()
         if mode == "background":
             home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state) VALUES (?, ?, 'running')",
                          ("deleg-9", parent))
@@ -1069,6 +1071,30 @@ class ContinuedHelperTests(unittest.TestCase):
                     stop(home, "child-a", parent=parent, duration_ms=90_000, now=moment + 131)
                     refused = self._settle(parent, moment + 132)
                     self.assertEqual((refused["status"], refused.get("reason")), ("refused", reason), refused)
+
+    def test_a_receipt_hermes_repeats_says_nothing_of_the_run_continued_since(self) -> None:
+        """The same call sent again gets its first receipt back. Mutations: bind the present run to it, by id or by turn; or bind no
+        helper to it: after a crash it is the only receipt OMH sees."""
+        moment = time.time()
+        first = {"task_index": 0, "status": "completed", "exit_reason": "completed", "duration_seconds": 5.0}
+        for receipt in ({"results": [{**first, "subagent_id": "sa-a"}]}, {"results": [first]},
+                        {"status": "dispatched", "delegation_id": "deleg-1", "subagent_ids": ["sa-a"]}):
+            for mode in ("sync", "background"):
+                for word, reason in (("error", "child_reported_failure"), ("completed", None)):
+                    with self.subTest(receipt=receipt, mode=mode, word=word), homes() as home:
+                        parent = self._continued(home, mode, moment, between=lambda home=home: observe_delegate_call({
+                            "tool_name": "delegate_task", "session_id": PARENT, "tool_call_id": "call-1", "turn_id": "turn-9",
+                            "result": json.dumps({**receipt, "replayed": True}), **home.hooks()}, now=moment + 101))
+                        home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, result_json) VALUES ('deleg-1', ?, 'completed', ?)",
+                                     (PARENT, json.dumps({"results": [{**first, "subagent_id": "sa-a"}]})))
+                        self._ends(home, mode, parent, now=moment + 130, seconds=29.0, status=word, exit_reason=word)
+                        handoff(home, "feat", "api")
+                        self.assertEqual(self._settle(parent, moment + 140).get("reason"), reason)
+        with homes() as home:
+            start(home, "child-a", "sa-a", "Node api [dag:feat/api]", now=moment)
+            observe_delegate_call({"tool_name": "delegate_task", "session_id": PARENT, "tool_call_id": "call-1", "turn_id": "turn-3", "result": json.dumps(
+                {"status": "dispatched", "delegation_id": "deleg-1", "subagent_ids": ["sa-a"], "replayed": True}), **home.hooks()}, now=moment + 9)
+            self.assertEqual(read_ledger(home.omh, PARENT)["children"][0].get("delegation_id"), "deleg-1")
 
     def test_a_call_without_its_result_does_not_hide_that_the_check_never_ran(self) -> None:
         """Mutation: let the call's `completed` stand over the helper's own notice, which names what it ran."""

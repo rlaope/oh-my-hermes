@@ -994,11 +994,9 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
 def _resume_promises(hermes_home: Path | None, subagent_ids: list[str]) -> dict[str, dict[str, Any]]:
     """The children among ``subagent_ids`` Hermes promised an automatic resume, by subagent id. Read-only.
 
-    Hermes 0.23.2+ keeps a durable record per child (`state.db` ``resumable_subagents``, written by
-    `tools/delegate_tool_resumable.py`). With `delegation.auto_resume` on, a child stopped by a usage limit or a
-    restart is ``resumable`` (or ``claimed`` while its resume starts) with ``auto_promised`` and no
-    ``auto_gave_up``: the gateway will continue it under the same subagent id and session, and its parent hears
-    nothing until then. Each answer is ``{"at": <epoch or None>, "attempt": n}``: ``at`` is when the limit resets
+    Hermes 0.23.2+ keeps a durable record per child (`state.db` ``resumable_subagents``). With `delegation.auto_resume`
+    on, a child stopped by a usage limit or a restart is ``resumable`` (or ``claimed`` while its resume starts): the
+    gateway will continue it, and its parent hears nothing until then. Each answer is ``{"at": <epoch or None>, "attempt": n}``: ``at`` is when the limit resets
     (None: as soon as the gateway is up). A Hermes without the table, a store this cannot read, or no
     ``hermes_home`` answers nothing, which leaves the restart and failure rules as they were.
     """

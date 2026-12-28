@@ -892,6 +892,9 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
                     for owner in sorted({root, *segments(hermes_home, root)})])
     call_id = _text(kwargs.get("tool_call_id"))
     turn = _text(kwargs.get("turn_id"))
+    def unbound(child: Mapping[str, Any]) -> bool:  # an old receipt Hermes `replayed` says nothing of a run continued since
+        return "call_id" not in child and not (payload.get("replayed") and "resumed_at" in child)
+
     if payload.get("status") == "dispatched" and isinstance(payload.get("subagent_ids"), list):
         order = [_text(item) for item in payload["subagent_ids"]]
         main_id = _text(payload.get("delegation_id"))
@@ -913,7 +916,7 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
             record["calls"].append(call)
             for index, subagent_id in zip(places, order):
                 for child in record["children"]:
-                    if subagent_id and child["subagent_id"] == subagent_id and "call_id" not in child:
+                    if subagent_id and child["subagent_id"] == subagent_id and unbound(child):
                         # `place`: an older OMH counted a `task_index` without the refused tasks.
                         child.update(call_id=call_id, task_index=index, place=index,
                                      delegation_id=by_index.get(index) or main_id)
@@ -933,13 +936,13 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
         record["calls"].append(call)
         started = sorted(
             (child for child in record["children"]
-             if child["parent_session_id"] == session and "call_id" not in child
+             if child["parent_session_id"] == session and unbound(child)
              and (not turn or child["parent_turn_id"] == turn) and since <= child["started_at"] <= moment),
             key=lambda child: child["started_at"],
         )
         # Hermes builds a call's children one by one in task order, and each one's `subagent_start`
         # fires as it is built; only an exact count makes that order the task order.
-        named = {item["subagent_id"]: item for item in record["children"] if "call_id" not in item}
+        named = {item["subagent_id"]: item for item in record["children"] if unbound(item)}
         named = [named[name] for name in names if name in named]  # a current Hermes names them in its result
         if len(named) == count:
             started = named
