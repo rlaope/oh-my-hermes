@@ -67,21 +67,66 @@ def release(child: str) -> None:
         _children.pop(child, None)
 
 
-def _option(model, provider, base_url):
-    if not model or not provider:
+def _option(model, provider, base_url, api_mode):
+    if not model or not provider or not base_url:
         return {}
     try:
         from hermes_cli.models import resolve_fast_mode_overrides
-        if base_url and urlsplit(base_url).scheme != 'https':
+        route = urlsplit(base_url)
+        if (route.scheme != 'https' or not route.hostname or route.username is not None
+                or route.port not in (None, 443)):
             return {}
         option = resolve_fast_mode_overrides(model, provider=provider, base_url=base_url, tier='priority')
-        # Only the priority wire shape is self-contained. Native Messages also
-        # needs an account-specific beta header that this boundary cannot rebuild.
-        if option == {'service_tier': 'priority'}:
+        if option == {'service_tier': 'priority'} and api_mode in ('', 'chat_completions', 'codex_responses'):
+            return option
+        if (api_mode == 'anthropic_messages' and provider == 'anthropic'
+                and option == {'speed': 'fast'}):
             return option
     except (ImportError, ValueError, TypeError, AttributeError):
         return {}
     return {}
+
+
+def _messages_headers(wire, fast):
+    """Remove inherited Fast betas and opt in without replacing client defaults."""
+    headers = dict(wire.get('extra_headers') or {})
+    explicit = False
+    for key, value in list(headers.items()):
+        if key.lower() != 'anthropic-beta':
+            continue
+        if not isinstance(value, str):
+            fast = False  # SDK omission sentinel: do not override it.
+            continue
+        tokens = [part.strip() for part in value.split(',')]
+        keep = [token for token in tokens if not token.lower().startswith('fast-mode-')]
+        if not any(keep):
+            del headers[key]
+            continue
+        if len(keep) != len(tokens):
+            headers[key] = ','.join(keep)
+        explicit = explicit or key == 'anthropic-beta'
+    if 'extra_headers' in wire:
+        wire['extra_headers'] = headers
+    if not fast:
+        return False
+    try:
+        from agent.anthropic_adapter import _FAST_MODE_BETA
+        if explicit:
+            # Hermes already built the complete auth-specific list for this request.
+            headers['anthropic-beta'] += ',' + _FAST_MODE_BETA
+        else:
+            # Otherwise that list exists only on the client. Send an additional
+            # list field. The SDK merges dicts before HTTP case normalization;
+            # refuse Fast if it would clobber the lowercase client default.
+            from anthropic._base_client import merge_headers
+            key = 'Anthropic-Beta'
+            if len(merge_headers({'anthropic-beta': 'a'}, {key: 'b'})) != 2:
+                return False
+            headers[key] = ','.join(filter(None, (headers.get(key), _FAST_MODE_BETA)))
+    except (ImportError, TypeError, AttributeError):
+        return False
+    wire['extra_headers'] = headers
+    return True
 
 
 def execute(request, next_call, model, provider, base_url, *, session_id='', platform='', **kwargs):
@@ -98,11 +143,22 @@ def execute(request, next_call, model, provider, base_url, *, session_id='', pla
         return {k: v for k, v in body.items() if k not in ('service_tier', 'speed')}
 
     wire = clean(request)
+    actual = wire.get('model', model)
     if isinstance(wire.get('extra_body'), dict):
         wire['extra_body'] = clean(wire['extra_body'])
-    option = _option(model, provider, base_url) if state.enabled else {}
+        actual = wire['extra_body'].get('model', actual)
+    mode = kwargs.get('api_mode', '')
+    option = _option(actual, provider, base_url, mode) if state.enabled and model else {}
+    if actual != model and option and option != _option(model, provider, base_url, mode):
+        option = {}
+    if _messages_headers(wire, 'speed' in option):
+        wire['extra_body'] = {**(wire.get('extra_body') or {}), **option}
+    elif 'speed' in option:
+        option = {}
+    else:
+        wire.update(option)
     try:
-        return next_call({**wire, **option})
+        return next_call(wire)
     except Exception as wrapped:
         # Hermes unwraps downstream errors before classification. Mark only this exact
         # exception, never match another child's error by its model or message.
@@ -114,7 +170,8 @@ def execute(request, next_call, model, provider, base_url, *, session_id='', pla
                 and getattr(getattr(error, 'response', None), 'status_code', None) == error.status_code
                 and isinstance(body, dict) and body.get('type') == 'invalid_request_error'
                 and body.get('code') in ('unsupported_parameter', 'unsupported_value')
-                and body.get('param') in option):
+                and isinstance(body.get('param'), str) and body['param'] in option
+                and set(body) <= {'type', 'param', 'code', 'message', 'request_id'}):
             error._omh_fast_refusal = state
         raise
 

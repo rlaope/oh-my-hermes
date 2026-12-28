@@ -52,7 +52,7 @@ class DelegatedFast(unittest.TestCase):
         self.option("global", "off")
         self.assertFalse(self.option("session")["enabled"])
 
-    def spawn(self, child, source="ordinary", parent="a"):
+    def prepare(self, source, parent, model):
         omh = self.home / "omh"
         goal = "Check the unit"
         if source == "dag":
@@ -66,9 +66,15 @@ class DelegatedFast(unittest.TestCase):
             goal += " [dag:check/unit]"
         elif source == "ordinary":
             result = json.loads(omh_delegate_route_handler(
-                dict(action="set", model="gpt-5.4", reasoning_effort="high", hermes_home=str(self.bot), omh_home=str(omh)),
+                dict(action="set", model=model, reasoning_effort="high", hermes_home=str(self.bot), omh_home=str(omh)),
                 session_id=parent, task_id="probe"))
             self.assertEqual(result["status"], "routed", result)
+
+        return goal
+
+    def spawn(self, child, source="ordinary", parent="a"):
+        goal = self.prepare(source, parent, "gpt-5.4")
+        omh = self.home / "omh"
 
         def start(_):
             ledger.observe_subagent_start(dict(hermes_home=self.bot, omh_home=omh,
