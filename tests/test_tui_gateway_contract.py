@@ -440,21 +440,24 @@ class InboundTests(unittest.TestCase):
         fields = {
             contract.SESSION_INFO_YOLO, contract.SESSION_INFO_REASONING_EFFORT, contract.TAIL_AVAILABLE, contract.TAIL_TRUNCATED,
         }
-        for name, module in tui_modules().items():
+        modules = tui_modules()
+        for name, module in modules.items():
             for node in ast.walk(module):
-                with self.subTest(module=name, line=getattr(node, "lineno", 0)):
-                    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                        # A subagent name written out is a method the TUI calls, never an event it reads.
-                        if node.value.startswith(contract.SUBAGENT_EVENT_PREFIX):
-                            self.assertIn(node.value, contract.CLIENT_METHODS)
-                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
-                        literal = node.args[0] if node.args and isinstance(node.args[0], ast.Constant) else None
-                        self.assertNotIn(getattr(literal, "value", None), fields)
-                    if isinstance(node, ast.Compare):
-                        compared = [part for part in (node.left, *node.comparators) if isinstance(part, ast.Constant)]
-                        self.assertFalse({part.value for part in compared} & contract.STEER_STATUSES)
+                match node:
+                    # A subagent name written out is a method the TUI calls, never an event it reads.
+                    case ast.Constant(value=str(value)) if value.startswith(contract.SUBAGENT_EVENT_PREFIX):
+                        with self.subTest(module=name, line=node.lineno):
+                            self.assertIn(value, contract.CLIENT_METHODS)
+                    case ast.Call(func=ast.Attribute(attr="get"), args=args):
+                        with self.subTest(module=name, line=node.lineno):
+                            key = args[0].value if args and isinstance(args[0], ast.Constant) else None
+                            self.assertNotIn(key, fields)
+                    case ast.Compare(left=left, comparators=rest):
+                        with self.subTest(module=name, line=node.lineno):
+                            compared = {part.value for part in (left, *rest) if isinstance(part, ast.Constant)}
+                            self.assertFalse(compared & contract.STEER_STATUSES)
         (on_tail,) = [
-            node for node in ast.walk(tui_modules()["agent_view.py"])
+            node for node in ast.walk(modules["agent_view.py"])
             if isinstance(node, ast.FunctionDef) and node.name == "_on_tail"
         ]
         literal_gets = [
