@@ -1,4 +1,4 @@
-import { backgrounds, themes, icons } from "./appearance.js"
+import { backgrounds, themes, icons, maxTransparency } from "./appearance.js"
 import { btn, esc, icon, wing } from "./art.js"
 
 function toggle(key, label, enabled) {
@@ -40,6 +40,31 @@ function adjust(a,key,name,max,unit) {
     <output for="look-${key}">${a[key]}${unit}</output></label>`
 }
 
+function windowSettings(a) {
+  return `<section class="look-section look-window">
+    ${adjust(a, "transparency", "Window transparency", maxTransparency, "%")}
+    <p class="look-transparency-note">The whole window fades slightly so you can see what’s behind it.</p>
+    <p class="look-reduced">Reduce Transparency is on in macOS. Your window stays opaque and chat backgrounds are hidden.</p>
+  </section>`
+}
+
+function preview(a) {
+  const thread = a.preview === "thread"
+  const sample = thread
+    ? '<div class="wall-sample-thread"><span>How do I change themes?</span><span>Open Settings → Appearance.</span></div>'
+    : `<div class="wall-eyes"><i></i><i></i></div>
+        <div class="wall-logo">${wing}<span>Oh-My-Hermes</span>${wing}</div>`
+  return `<div><div class="wall-preview" aria-label="${thread ? "Conversation" : "New chat"} preview">
+      ${wallLayer(!thread)}
+      <div class="wall-sample">${sample}
+        <div class="wall-sample-input">${icon("plus")}<i></i>${icon("arrow")}</div></div>
+    </div>
+    <div class="wall-preview-modes" role="group" aria-label="Preview background">
+      ${btn("look-preview:new", "New chat", "", "Preview a new chat", false, !thread)}
+      ${btn("look-preview:thread", "Conversation", "", "Preview a conversation", false, thread)}
+    </div></div>`
+}
+
 function scene(a, mac) {
   const photo = a.background === "photo"
   const list = Object.entries(backgrounds).filter(([key]) => mac || key !== "photo").map(([key, label]) => {
@@ -65,15 +90,11 @@ function scene(a, mac) {
   return `<section class="look-section"><div class="look-title"><h3>Chat background</h3>
     ${toggle("homeOnly","New chats only",a.homeOnly)}</div>
     <div class="look-scene">
-      <div class="wall-preview" aria-label="New chat preview">${wallLayer(true)}
-        <div class="wall-sample"><div class="wall-eyes"><i></i><i></i></div>
-        <div class="wall-logo">${wing}<span>Oh-My-Hermes</span>${wing}</div>
-        <div class="wall-sample-input">${icon("plus")}<i></i>${icon("arrow")}</div></div>
-      </div>
+      ${preview(a)}
       <div class="look-options">
         <div class="wall-options" role="group" aria-label="Background style">${list}</div>
         ${swatch}
-        ${a.background === "plain" ? "" : adjust(a, "strength", "Intensity", 100, "%")}
+        ${a.background === "plain" ? "" : adjust(a, "strength", "Opacity", 100, "%")}
         ${photo ? adjust(a, "blur", "Blur", 32, " px") : ""}
         ${crop}${tools}
       </div>
@@ -85,6 +106,7 @@ export function appearancePage(s) {
   return `<div class="appearancePane scroll"><div class="look-body">
     <header class="look-head"><h2>Appearance</h2>
     ${btn("look-reset",icon("refresh") + "Restore defaults","look-reset","Restore appearance defaults",a.loading)}</header>
-    ${schemeGrid(a)}${s.setupAvailable ? dockGrid(a) : ""}${scene(a,s.setupAvailable)}
+    ${schemeGrid(a)}${s.setupAvailable ? windowSettings(a) : ""}${scene(a,s.setupAvailable)}
+    ${s.setupAvailable ? dockGrid(a) : ""}
     </div></div>`
 }

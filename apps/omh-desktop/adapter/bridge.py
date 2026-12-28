@@ -19,7 +19,7 @@ from omh.tui.gateway import Event, GatewayCallError, GatewayExited, GatewayTimeo
 # Finder launches this entry with -I. Only add packaged siblings, never the selected project.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import Environment, files, preview, project_directory, project_fields, project_kind, workspace  # noqa: E402
-from gateway_monitor import GatewayMonitor, MONITOR_READS  # noqa: E402
+from gateway_machines import MachineMonitor, MONITOR_READS  # noqa: E402
 from offline import LocalHistory, stored_folders  # noqa: E402
 from chat_media import Media  # noqa: E402
 import protocol as rpc  # noqa: E402
@@ -496,7 +496,7 @@ def _desktop_client(spawn):
 class Bridge:
     def __init__(self, emit, environment=Environment, client=_desktop_client):
         self.emit, self.environment, self.client = emit, environment, client
-        self.monitor = GatewayMonitor(environment)
+        self.monitor = MachineMonitor(environment)
         self.connection = None
 
     def close(self):
@@ -634,7 +634,8 @@ def main():
     finally:
         bridge.close()
         readers.shutdown(wait=False, cancel_futures=True)
-        archive.shutdown(wait=False, cancel_futures=True)
+        archive.shutdown(wait=True, cancel_futures=True)
+        bridge.monitor.close()
 
 
 if __name__ == "__main__":

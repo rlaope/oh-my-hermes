@@ -1,6 +1,7 @@
 import { categoryMark, dagSignal } from "./dag-visuals.js"
 import { levelName, modelLabel } from "./modelLabel.js"
 import { chatLink } from "./links.js"
+import { idFormatter } from "./serviceLinks.js"
 import { highlight, builtins } from "./invocations.js"
 import { icon, btn, ic, esc, spin } from "./art.js"
 import { gallery, imageMarkdown, sentFiles } from "./media.js"
@@ -8,6 +9,8 @@ import { layers, textOf } from "./state.js"
 import { activityLine, toolCountLabel, toolFlow, toolRow, toolSummary } from "./activity.js"
 import { replyActions } from "./replyActions.js"
 import { conversationFold } from "./conversationFold.js"
+import { computerStage } from "./computerStage.js"
+import { screenToolTitle } from "./computerActivity.js"
 
 /** @type {Array<[RegExp, string]>} */
 const logos = [
@@ -45,15 +48,19 @@ export function mark(model, provider = "") {
   return brand ? '<img class="modelmark" alt="" src="./assets/' + brand + '.svg">' : icon("box", "violet")
 }
 
-function inline(line, rich = true) {
-  const tokens = /`([^`\n]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/(?:[^\s()<>]|\([^()\s]+\))+)\)|\b(https?:\/\/[^\s<>"`]+)/gi
+function renderInline(line, rich, plain) {
+  const tokens = /`([^`\n]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/(?:[^\s()<>]|\([^()\s]+\))+)\)|<(https?:\/\/[^\s<>|]+)\|([^<>\n]+)>|\b(https?:\/\/[^\s<>"`]+)/gi
   let text = "", cursor = 0
   for (const match of line.matchAll(tokens)) {
-    const [raw, code, bold, label, url, bare] = match
-    text += esc(line.slice(cursor, match.index))
+    const [raw, code, bold, label, url, shared, caption, bare] = match
+    text += plain(line.slice(cursor, match.index))
     if (code) text += rich ? "<code>" + esc(code) + "</code>" : esc(raw)
-    else if (bold) text += rich ? "<strong>" + inline(bold, false) + "</strong>" : esc(raw)
+    else if (bold) {
+      const inner = renderInline(bold, false, plain)
+      text += rich ? "<strong>" + inner + "</strong>" : "**" + inner + "**"
+    }
     else if (url) text += chatLink(url, label)
+    else if (shared) text += chatLink(shared, caption)
     else {
       let address = bare.replace(/[.,;:!?。，、！？]+$/u, "")
       const closing = address.match(/\)+$/)?.[0].length || 0
@@ -65,11 +72,21 @@ function inline(line, rich = true) {
     }
     cursor = match.index + raw.length
   }
-  return text + esc(line.slice(cursor))
+  return text + plain(line.slice(cursor))
+}
+
+function userMessage(message, catalog, plain) {
+  const format = text => renderInline(text, false, plain)
+  // User messages keep their literal fences. Neither links nor skill tokens
+  // should become interactive inside pasted code, including an open fence.
+  return message.split(/^```/gm)
+    .map((part, i) => i % 2 ? esc(part) : highlight(part, catalog, format) || format(part)).join("```")
 }
 
 // Tokenize a small Markdown subset. All model, terminal and file text is inert.
-export function markdown(text, key = "", images = []) {
+export function markdown(text, key = "", images = [], chat = undefined, index = undefined) {
+  const plain = idFormatter(chat, index)
+  const inline = line => renderInline(line, true, plain)
   const photos = [...images]
   return String(text)
     .split(/^```/gm)
@@ -175,6 +192,8 @@ function inInspector(row, type) {
   if (row.role !== "tool") return false
   // Older Hermes sessions can store the actual operation inside tool_call.
   const name = row.name === "tool_call" || row.name === "functions.tool_call" ? toolSummary(row).name : row.name
+  // browser_exec is browser automation, even though its name contains "exec".
+  if (type !== "review" && (screenToolTitle(name) || inspectorTools.browser.test(name))) return type === "browser"
   return inspectorTools[type].test(name)
 }
 
@@ -183,7 +202,9 @@ export function toolInspector(c, type) {
   c.messages.forEach((row, index) => {
     if (inInspector(row, type)) {
       // A disclosure in the dialog must not expand its twin in the chat.
-      steps.push(toolRow(row, "inspect-" + index, c.info?.cwd).html)
+      const step = toolRow(row, "inspect-" + index, c.info?.cwd)
+      steps.push(step.html)
+      if (type === "browser" && step.media) steps.push(gallery(step.media.images, "inspect-" + index))
     }
   })
   return steps.length ? '<section class="toolFlow">' + steps.join("") + "</section>" :
@@ -200,7 +221,8 @@ export function transcript(c, catalog = builtins) {
       const files = sentFiles(r, i)
       const context = r.context ? '<details class="log omhContext" data-row="context-' + i +
         '"><summary>' + icon("right") + "OMH context</summary><pre>" + esc(r.context) + "</pre></details>" : ""
-      const bubble = files + (message ? '<div class="user">' + (highlight(message, catalog) || inline(message, false)) + "</div>" : "") + context
+      const bubble = files + (message ? '<div class="user">' +
+        userMessage(message, catalog, idFormatter(c, i)) + "</div>" : "") + context
       return workflow ? bubble + '<details class="log" data-row="' + i + '"><summary>' +
         icon("right") + workflow.name + "</summary><pre>" + esc(r.text) + "</pre></details>" : bubble
     }
@@ -214,7 +236,7 @@ export function transcript(c, catalog = builtins) {
         " · " +
         esc(r.question || "") +
         '</summary><section class="prose">' +
-        markdown(r.text, "side-" + i, r.images) +
+        markdown(r.text, "side-" + i, r.images, c, i) +
         "</section></details>"
       )
     if (r.role === "tool") {
@@ -227,7 +249,7 @@ export function transcript(c, catalog = builtins) {
       '<div class="answer' +
       (r.streaming ? " streaming" : "") +
       '"><div class="prose">' +
-      markdown(r.text, r.streaming ? "" : "answer-" + i, r.images) +
+      markdown(r.text, r.streaming ? "" : "answer-" + i, r.images, c, i) +
       replyActions(c, i) +
       "</div></div>"
     )
@@ -245,7 +267,7 @@ export function transcript(c, catalog = builtins) {
         btn("review", "Review", "soft") +
         "</div>",
     )
-  rows.push(activityLine(c))
+  rows.push(computerStage(c), activityLine(c))
   return rows.join("")
 }
 

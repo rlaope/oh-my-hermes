@@ -145,6 +145,11 @@
 .look-adjust { display: grid; grid-template-columns: 72px 1fr 44px; gap: 8px; align-items: center; }
 .look-adjust input { width: 100%; margin: 0; cursor: pointer; accent-color: var(--pink); }
 .look-adjust output { text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+.look-window .look-adjust { grid-template-columns: minmax(170px,40%) minmax(0,1fr) 44px; }
+.look-window .look-adjust > span { color: var(--ink); font-weight: 600; font-size: 14px; }
+.look-window p, .look-window output { font-size: 12px; color: var(--dim); }
+.look-window p { margin: 5px 0 0; }
+.look-reduced { display: none; }
 .look-color .mono { margin-left: auto; color: var(--dim); }
 .look-color input { width: 38px; height: 26px; cursor: pointer; padding: 0; }
 .look-selects select, .look-upload {
@@ -171,6 +176,17 @@
   user-select: none;
 }
 .wall-sample { display: grid; justify-items: center; gap: 12px; width: 74%; }
+.wall-sample-thread { display: grid; gap: 9px; width: 100%; font-size: 11px; color: var(--body); }
+.wall-sample-thread span:first-child {
+  justify-self: end;
+  background: var(--tile);
+  color: var(--ink);
+  padding: 4px 7px;
+  border-radius: 7px;
+}
+.wall-preview-modes { display: flex; justify-content: center; gap: 3px; margin-top: 6px; }
+.wall-preview-modes button { color: var(--dim); font-size: 11.5px; padding: 4px 8px; }
+.wall-preview-modes button[aria-pressed=true] { color: var(--ink); background: var(--raise); }
 .wall-eyes, .wall-logo, .wall-sample-input { display: flex; align-items: center; gap: 5px; }
 .wall-eyes i { width: 3px; height: 7px; border-radius: 3px; background: var(--ink); }
 .wall-logo { font: 500 19px/1.2 Oswald, sans-serif; color: var(--pink); }
@@ -202,7 +218,29 @@
 }
 .wall-layer > i { display: block; position: absolute; inset: 0; }
 [data-wall="plain"] .wall-layer, [data-wall-scope="new"] .wall-thread { display: none; }
-.wall-thread { opacity: calc(var(--wall-strength) * var(--thread-cap)); }
+.wall-thread { opacity: calc(var(--wall-strength) * var(--thread-cap) * (1 - var(--window-blend, 0) * .5)); }
+
+/* NSWindow fades foreground text too. Increase contrast as the desktop
+   shows through, leaving the original tokens intact in theme previews. */
+:root {
+  --opaque-body: var(--body);
+  --opaque-dim: var(--dim);
+  --opaque-faint: var(--faint);
+}
+@supports not (color: color-mix(in srgb, black, white)) {
+  :root[data-translucent="true"] > body {
+    --body: var(--ink);
+    --dim: var(--ink);
+    --faint: var(--ink);
+  }
+}
+@supports (color: color-mix(in srgb, black, white)) {
+  :root[data-translucent="true"] > body {
+    --body: color-mix(in srgb, var(--opaque-body), var(--ink) calc(var(--window-blend, 0) * 45%));
+    --dim: color-mix(in srgb, var(--opaque-dim), var(--ink) calc(var(--window-blend, 0) * 86%));
+    --faint: color-mix(in srgb, var(--opaque-faint), var(--ink) calc(var(--window-blend, 0) * 83%));
+  }
+}
 [data-wall="glow"] .wall-layer > i {
   background: radial-gradient(ellipse 64% 66% at 6% 0%, color-mix(in srgb, var(--violet) 66%, transparent), transparent),
     radial-gradient(ellipse 62% 100% at 95% 80%, color-mix(in srgb, var(--pink) 51%, transparent), transparent),
@@ -257,5 +295,8 @@
   .dock-item:hover img { transform: none; }
 }
 @media (prefers-reduced-transparency:reduce) {
+  :root > body { --window-blend: 0; }
+  .look-transparency-note { display: none; }
+  .look-reduced { display: block; }
   .wall-layer { display: none; }
 }

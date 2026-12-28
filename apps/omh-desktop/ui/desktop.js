@@ -1,5 +1,6 @@
 import { paintQueue } from "./paintQueue.js"
 import { createAppearance } from "./appearance.js"
+import { computerStageAction } from "./computerStage.js"
 import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
 import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway } from "./updates.js"
 import { filterShop, shopAction } from "./shop.js"
@@ -857,7 +858,7 @@ const queuePaint = paintQueue(render, c => {
   const scroll = $(".content")
   if (!block || !row?.streaming || !scroll) return false
   const follow = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 72
-  block.innerHTML = markdown(row.text)
+  block.innerHTML = markdown(row.text, "", [], c)
   if (follow) scroll.scrollTop = scroll.scrollHeight
   return true
 })
@@ -1325,7 +1326,7 @@ async function openLink(raw, target) {
     const opened = await visitLink(raw, target, {
       notify, invoke: (name, args) => window.__TAURI__.core.invoke(name, args),
       choose: url => {
-        if (current()) modal(url.host, linkMenu(url, s.setupAvailable), { url: url.href })
+        if (current()) modal(url.host, linkMenu(url, s.setupAvailable), { url: raw.trim() })
       },
     })
     if (opened && origin && current()) close()
@@ -1336,7 +1337,7 @@ async function openLink(raw, target) {
 function inspectTools(type) {
   const label = { review: "Review changes", terminal: "Terminal activity", browser: "Browser" }[type]
   const browser = type === "browser"
-  modal(label, browser ? addressBar(s.linkTarget) + "<h3>Browser activity</h3>" : "",
+  modal(label, browser ? addressBar(s.linkTarget) + "<h3>Browser &amp; computer activity</h3>" : "",
     { wide: true, browser, tools: type })
 }
 let fileTimeout
@@ -1471,6 +1472,7 @@ async function act(element) {
     return m.confirm()
   }
   if (s.busy || loading) return
+  if (key === "computerStage" && !m) return computerStageAction(c, idx, render)
   if (key === "recallPrompt" || key === "copyHistory") {
     const entry = m?.historyItems?.[Number(idx)]
     if (m?.chat !== c || !entry?.text) return
@@ -2016,7 +2018,7 @@ app.addEventListener("input", (e) => {
     const field = e.target, key = field.dataset.adjust
     looks.adjust(key, field.value)
     const readout = field.parentElement.querySelector("output,.mono")
-    if (readout) readout.textContent = field.value + ({blur:" px",strength:"%"}[key] || "")
+    if (readout) readout.textContent = field.value + ({blur:" px",strength:"%",transparency:"%"}[key] || "")
     return
   }
   if (e.target.id === "draft") {

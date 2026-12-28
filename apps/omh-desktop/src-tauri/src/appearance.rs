@@ -1,6 +1,32 @@
-//! Only embedded, reviewed app artwork can reach AppKit. Neither a local
-//! path nor renderer-supplied image data is accepted.
+//! AppKit receives only embedded app artwork or a bounded transparency
+//! percentage for the invoking main window.
 use serde_json::Value;
+
+#[tauri::command]
+pub fn desktop_transparency(webview: tauri::Webview, transparency: u8) -> Result<Value, String> {
+    if webview.label() != "main" {
+        return Err("Only the main window can change its transparency.".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn omh_window_transparency(handle: *mut std::ffi::c_void, percent: u8) -> bool;
+        }
+        let window = webview.window();
+        let handle = window.ns_window().map_err(|e| e.to_string())?;
+        // SAFETY: AppKit receives the invoking window's NSWindow handle
+        // synchronously, then keeps only a weak reference for display changes.
+        if !unsafe { omh_window_transparency(handle, transparency) } {
+            return Err("Could not adjust window transparency.".into());
+        }
+        Ok(serde_json::json!({"ok": true}))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = transparency;
+        Err("Window transparency requires macOS.".into())
+    }
+}
 
 fn icon(variant: &str) -> Result<Option<&'static [u8]>, String> {
     macro_rules! artwork {

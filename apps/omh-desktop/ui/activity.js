@@ -3,13 +3,15 @@ import { gallery, imageList } from "./media.js"
 import { imagePath } from "./uploads.js"
 import { isTerminal, serviceActivity, serviceNames } from "./activityKinds.js"
 import { waitClock } from "./activityClock.js"
+import { computerActivity, screenInfo } from "./computerActivity.js"
 import { fileActivity, fileToolName } from "./fileActivity.js"
 
-const services = { github: "GitHub", git: "Git", browse: "Browser", ...serviceNames }
+const services = { github: "GitHub", git: "Git", browse: "Browser", computer: "Computer use", ...serviceNames }
 const batches = {
   command: ["commands", "Running", "Ran"],
   git: ["Git commands", "Running", "Ran"],
   browse: ["browser actions", "Running", "Completed"],
+  computer: ["computer actions", "Running", "Completed"],
   read: ["file reads", "Running", "Completed"],
   write: ["file writes", "Running", "Completed"],
   edit: ["edits", "Applying", "Applied"],
@@ -72,7 +74,7 @@ function outcome(row, result) {
 }
 
 function describe(name, args, result, phase, cwd) {
-  const service = serviceActivity(name, args, cwd)
+  const service = serviceActivity(name, args, cwd) || computerActivity(name, args)
   if (service) {
     const label = phase === "live" ? service.running : phase === "done" ? service.done : services[service.group]
     return { glyph: service.glyph, label, subject: service.subject, group: service.group }
@@ -220,6 +222,7 @@ export function toolRow(row, index, cwd) {
     (raw ? '<details data-row="raw-' + esc(index) + '"><summary>Raw details</summary><pre>' +
       esc(row.name || name) + "</pre>" + raw + "</details>" : "") + "</section></details>"
   const entry = { html, phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args, glyph,
+    screen: screenInfo(name, args, action),
     name: row.name, fileKey: action.key, fileName: action.subject, context: row.context, duration: row.duration,
     waiting: !!waiting, family: waiting ? undefined : action.group || action.family ||
       (terminal ? "command" : name === "web_search" ? "web" : undefined),
