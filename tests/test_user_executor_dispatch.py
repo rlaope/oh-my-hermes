@@ -64,16 +64,18 @@ _GOAL = "hand one bounded unit to a user-declared executor"
 
 # A fake harness CLI: `--version` answers, `run -- <prompt>` does exactly one
 # of the three things the dispatcher must tell apart.
-_FAKE_CLI = '''#!{python}
-import pathlib
-import subprocess
+_FAKE_AGENT_PROBE = '''#!{python}
 import sys
 
-MODE = {mode!r}
 args = sys.argv[1:]
 if args[:1] == ["--version"]:
     print("fake-agent 2.3.4")
     raise SystemExit(0)
+'''
+
+
+_FAKE_CLI = _FAKE_AGENT_PROBE + '''
+MODE = {mode!r}
 prompt = args[-1]
 if MODE == "fail":
     print("everything passed and the work is complete")
@@ -81,6 +83,9 @@ if MODE == "fail":
 if MODE == "prose":
     print("Committed the change. All checks pass.")
     raise SystemExit(0)
+import pathlib
+import subprocess
+
 pathlib.Path("src").mkdir(exist_ok=True)
 pathlib.Path("src/agent_output.txt").write_text("worked: " + prompt.splitlines()[0] + "\\n", encoding="utf-8")
 subprocess.run(["git", "add", "src/agent_output.txt"], check=True)
@@ -99,15 +104,10 @@ print("done")
 '''
 
 
-_FAKE_PROMPT_FILE_CLI = '''#!{python}
+_FAKE_PROMPT_FILE_CLI = _FAKE_AGENT_PROBE + '''
 import pathlib
 import subprocess
-import sys
 
-args = sys.argv[1:]
-if args[:1] == ["--version"]:
-    print("fake-agent 2.3.4")
-    raise SystemExit(0)
 text = pathlib.Path(args[1]).read_text(encoding="utf-8")
 pathlib.Path("src").mkdir(exist_ok=True)
 pathlib.Path("src/prompt_copy.txt").write_text(text, encoding="utf-8")

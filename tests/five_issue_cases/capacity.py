@@ -166,15 +166,17 @@ def run_case(case_id: str) -> CaseResult:
         control_token = uuid4().hex
         child_control: socket.socket | None = None
         executor_argv = write_fixture_executable(root / 'executor',
-            'import sys,json,re,socket\nfrom pathlib import Path\n' +
+            'import sys\n' +
             "if '--version' in sys.argv: print('codex 0.0.0'); raise SystemExit(0)\n" +
             "if '--help' in sys.argv: print('--json resume --output-format stream-json --verbose --resume'); raise SystemExit(0)\n" +
             "if '--held' in sys.argv:\n" +
+            " import socket\n" +
             " i=sys.argv.index('--held')\n" +
             " with socket.create_connection(('127.0.0.1',int(sys.argv[i+1])),timeout=" + str(FIXTURE_DEADLINE) + ") as control:\n" +
             "  control.sendall((sys.argv[i+2]+'\\n').encode())\n" +
             "  with control.makefile('rb') as incoming: assert incoming.readline(64)==b'finish\\n'\n" +
             "if '--reject' in sys.argv:\n" +
+            " import json\n" +
             " sys.stdout.buffer.write((json.dumps({'type':'thread.started','thread_id':'11111111-1111-4111-8111-111111111111'})+'\\n').encode('utf-8'))\n" +
             ' sys.stderr.buffer.write(' + repr(ERROR_LINE.encode('utf-8')) + "); raise SystemExit(1)\n" +
             "if '--ordinary' in sys.argv: sys.stderr.write('compiler failed\\n'); raise SystemExit(3)\n" +
