@@ -150,10 +150,29 @@ def _prompted_sidecar(argv: list[str]) -> Path:
     return Path(match[1])
 
 
-def _dispatch_sample(paths, contract, repo, sha, *, runner, **options):
+def _frozen_sample(root: Path):
+    paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+    repo, sha = _make_repo(root)
+    snapshots = {
+        owner: build_executor_capability_snapshot(
+            executor=owner,
+            capabilities={"edit_format_patch": {"status": "unknown"}},
+            recorded_at="2026-08-13T12:01:00Z",
+        )
+        for owner in ("codex", "claude-code")
+    }
+    contract = build_fanout_contract(
+        _GOAL,
+        _UNITS,
+        capability_snapshots=snapshots,
+    )
+    return paths, repo, sha, snapshots, contract
+
+
+def _dispatch_sample(paths, contract, repo, sha, *, runner, readiness=_ready, **options):
     return dispatch_fanout(
         paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha,
-        **options, runner=runner, readiness=_ready,
+        **options, runner=runner, readiness=readiness,
     )
 
 
@@ -1262,12 +1281,8 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             def not_ready(paths_, profile, **kwargs):
                 return {"status": "missing", "profile": profile}
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = _dispatch_sample(
+                paths, contract, repo, sha,
                 runner=_agent_runner(),
                 readiness=not_ready,
             )
@@ -1403,12 +1418,8 @@ class FanoutDispatchEngineTests(unittest.TestCase):
             docs = {entry["unit_id"]: entry for entry in contract["units"]}["docs"]
             docs["handoff"]["executor_capability_snapshot"] = "not-a-snapshot"
 
-            second = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            second = _dispatch_sample(
+                paths, contract, repo, sha,
                 runner=_agent_runner(),
                 readiness=lambda *args, **kwargs: self.fail(
                     "atomic refusal must not run readiness"
@@ -2166,12 +2177,8 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
             def readiness(*args, **kwargs):
                 self.fail("invalid capability metadata must refuse before readiness")
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = _dispatch_sample(
+                paths, contract, repo, sha,
                 only_units=["core"],
                 runner=runner,
                 readiness=readiness,
@@ -2183,21 +2190,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
 
     def test_current_contract_refuses_a_deleted_frozen_snapshot(self) -> None:
         with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-            repo, sha = _make_repo(root)
-            snapshots = {
-                owner: build_executor_capability_snapshot(
-                    executor=owner,
-                    capabilities={"edit_format_patch": {"status": "unknown"}},
-                    recorded_at="2026-08-13T12:01:00Z",
-                )
-                for owner in ("codex", "claude-code")
-            }
-            contract = build_fanout_contract(
-                _GOAL,
-                _UNITS,
-                capability_snapshots=snapshots,
-            )
+            paths, repo, sha, snapshots, contract = _frozen_sample(root)
             core = {entry["unit_id"]: entry for entry in contract["units"]}["core"]
             del core["handoff"]["executor_capability_snapshot"]
             del core["handoff"]["executor_capability_snapshot_policy"]
@@ -2205,12 +2198,8 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
             def readiness(*args, **kwargs):
                 self.fail("a missing current snapshot must refuse before readiness")
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = _dispatch_sample(
+                paths, contract, repo, sha,
                 only_units=["core"],
                 runner=_agent_runner(),
                 readiness=readiness,
@@ -2241,12 +2230,8 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                     side_effect=AssertionError("skill discovery ran"),
                 ),
             ):
-                summary = dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=_GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
+                summary = _dispatch_sample(
+                    paths, contract, repo, sha,
                     runner=runner,
                     readiness=readiness,
                 )
@@ -2305,21 +2290,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
         for policy in ("frozen-requird", ["frozen_required"]):
             with self.subTest(policy=policy), TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-                repo, sha = _make_repo(root)
-                snapshots = {
-                    owner: build_executor_capability_snapshot(
-                        executor=owner,
-                        capabilities={"edit_format_patch": {"status": "unknown"}},
-                        recorded_at="2026-08-13T12:01:00Z",
-                    )
-                    for owner in ("codex", "claude-code")
-                }
-                contract = build_fanout_contract(
-                    _GOAL,
-                    _UNITS,
-                    capability_snapshots=snapshots,
-                )
+                paths, repo, sha, snapshots, contract = _frozen_sample(root)
                 core = {entry["unit_id"]: entry for entry in contract["units"]}["core"]
                 del core["handoff"]["executor_capability_snapshot"]
                 core["handoff"]["executor_capability_snapshot_policy"] = policy
@@ -2327,12 +2298,8 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
                 def readiness(*args, **kwargs):
                     self.fail("a malformed policy must refuse before readiness")
 
-                summary = dispatch_fanout(
-                    paths,
-                    contract,
-                    goal_text=_GOAL,
-                    repo_root=repo,
-                    base_sha=sha,
+                summary = _dispatch_sample(
+                    paths, contract, repo, sha,
                     only_units=["core"],
                     runner=_agent_runner(),
                     readiness=readiness,
@@ -2344,21 +2311,7 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
 
     def test_dispatch_binds_declared_handoff_and_snapshot_owner_before_readiness(self) -> None:
         with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
-            repo, sha = _make_repo(root)
-            snapshots = {
-                owner: build_executor_capability_snapshot(
-                    executor=owner,
-                    capabilities={"edit_format_patch": {"status": "unknown"}},
-                    recorded_at="2026-08-13T12:01:00Z",
-                )
-                for owner in ("codex", "claude-code")
-            }
-            contract = build_fanout_contract(
-                _GOAL,
-                _UNITS,
-                capability_snapshots=snapshots,
-            )
+            paths, repo, sha, snapshots, contract = _frozen_sample(root)
             core = {entry["unit_id"]: entry for entry in contract["units"]}["core"]
             core["handoff"]["executor_target"] = "claude-code"
             core["handoff"]["executor_capability_snapshot"] = snapshots["claude-code"]
@@ -2366,12 +2319,8 @@ class FanoutDispatchTelemetryTests(unittest.TestCase):
             def readiness(*args, **kwargs):
                 self.fail("owner rebinding must refuse before readiness")
 
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = _dispatch_sample(
+                paths, contract, repo, sha,
                 only_units=["core"],
                 runner=_agent_runner(),
                 readiness=readiness,
@@ -3746,6 +3695,35 @@ class FanoutDispatchVerificationTests(unittest.TestCase):
             self.assertEqual(runner.verified, [])
 
 
+def _integration_checks() -> list[dict[str, object]]:
+    return [
+        {"command": _PASSING_COMMAND, "id": "unit-tests", "safety": "read_only"},
+        {"command": _ENV_COMMAND, "id": "full-gate", "tier": "integration"},
+    ]
+
+
+def _head_tree(repo: Path) -> str:
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD^{tree}"], cwd=repo, check=True, text=True, capture_output=True
+    ).stdout.strip()
+
+
+def _dispatch_integrated_sample(paths, contract, repo, sha, *, runner, integrated_revision, **options):
+    return dispatch_fanout(
+        paths,
+        contract,
+        goal_text=_GOAL,
+        repo_root=repo,
+        base_sha=sha,
+        **options,
+        runner=runner,
+        readiness=_ready,
+        run_verification=True,
+        integrated_worktree=repo,
+        integrated_revision=integrated_revision,
+    )
+
+
 class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
     """Contracts carrying `verification_checks` metadata run through the
     revision-bound plan engine; metadata-free contracts keep the legacy loop."""
@@ -3921,27 +3899,11 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
 
     def test_an_integration_check_runs_after_the_producer_lanes_fan_in(self) -> None:
         with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract, runner = self._two_unit_setup(
-                tmp,
-                [
-                    {"command": _PASSING_COMMAND, "id": "unit-tests", "safety": "read_only"},
-                    {"command": _ENV_COMMAND, "id": "full-gate", "tier": "integration"},
-                ],
-            )
+            paths, repo, sha, contract, runner = self._two_unit_setup(tmp, _integration_checks())
 
-            integrated_revision = subprocess.run(
-                ["git", "rev-parse", "HEAD^{tree}"], cwd=repo, check=True, text=True, capture_output=True
-            ).stdout.strip()
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=runner,
-                readiness=_ready,
-                run_verification=True,
-                integrated_worktree=repo,
+            integrated_revision = _head_tree(repo)
+            summary = _dispatch_integrated_sample(
+                paths, contract, repo, sha, runner=runner,
                 integrated_revision=integrated_revision,
             )
             entries = {entry["unit_id"]: entry for entry in summary["units"]}
@@ -3983,9 +3945,7 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
                     verification_envs.append(dict(kwargs.get("env") or {}))
                 return completed
 
-            revision = subprocess.run(
-                ["git", "rev-parse", "HEAD^{tree}"], cwd=repo, check=True, text=True, capture_output=True
-            ).stdout.strip()
+            revision = _head_tree(repo)
             summary = dispatch_fanout(
                 paths,
                 contract,
@@ -4016,29 +3976,12 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
     def test_selected_lane_fan_in_runs_an_integrated_gate_without_unselected_units(self) -> None:
         # Given a two-unit contract where only core is selected for this dispatch
         with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract, runner = self._two_unit_setup(
-                tmp,
-                [
-                    {"command": _PASSING_COMMAND, "id": "unit-tests", "safety": "read_only"},
-                    {"command": _ENV_COMMAND, "id": "full-gate", "tier": "integration"},
-                ],
-            )
-            integrated_revision = subprocess.run(
-                ["git", "rev-parse", "HEAD^{tree}"], cwd=repo, check=True, text=True, capture_output=True
-            ).stdout.strip()
+            paths, repo, sha, contract, runner = self._two_unit_setup(tmp, _integration_checks())
+            integrated_revision = _head_tree(repo)
 
             # When the selected producer completes against the clean integrated checkout
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["core"],
-                runner=runner,
-                readiness=_ready,
-                run_verification=True,
-                integrated_worktree=repo,
+            summary = _dispatch_integrated_sample(
+                paths, contract, repo, sha, only_units=["core"], runner=runner,
                 integrated_revision=integrated_revision,
             )
 
@@ -4052,25 +3995,11 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
     def test_an_integration_gate_holds_when_the_supplied_tree_revision_is_stale(self) -> None:
         # Given producer work and an explicitly supplied integrated checkout
         with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract, runner = self._two_unit_setup(
-                tmp,
-                [
-                    {"command": _PASSING_COMMAND, "id": "unit-tests", "safety": "read_only"},
-                    {"command": _ENV_COMMAND, "id": "full-gate", "tier": "integration"},
-                ],
-            )
+            paths, repo, sha, contract, runner = self._two_unit_setup(tmp, _integration_checks())
 
             # When the caller's revision does not bind that checkout exactly
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=runner,
-                readiness=_ready,
-                run_verification=True,
-                integrated_worktree=repo,
+            summary = _dispatch_integrated_sample(
+                paths, contract, repo, sha, runner=runner,
                 integrated_revision="stale-tree",
             )
 
@@ -4109,13 +4038,7 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
     def test_a_forged_base_sidecar_after_producer_head_moves_holds_the_integration_gate(self) -> None:
         # Given an executor that commits after reporting the stale base SHA
         with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract, original_runner = self._two_unit_setup(
-                tmp,
-                [
-                    {"command": _PASSING_COMMAND, "id": "unit-tests", "safety": "read_only"},
-                    {"command": _ENV_COMMAND, "id": "full-gate", "tier": "integration"},
-                ],
-            )
+            paths, repo, sha, contract, original_runner = self._two_unit_setup(tmp, _integration_checks())
             committed = threading.Event()
 
             def runner(argv, **kwargs):
@@ -4128,23 +4051,12 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
                     committed.set()
                 return completed
 
-            integrated_revision = subprocess.run(
-                ["git", "rev-parse", "HEAD^{tree}"], cwd=repo, check=True, text=True, capture_output=True
-            ).stdout.strip()
+            integrated_revision = _head_tree(repo)
 
             # When dispatch observes the producer after process completion,
             # Then stale sidecar identity invalidates producer evidence and no gate runs.
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["core"],
-                runner=runner,
-                readiness=_ready,
-                run_verification=True,
-                integrated_worktree=repo,
+            summary = _dispatch_integrated_sample(
+                paths, contract, repo, sha, only_units=["core"], runner=runner,
                 integrated_revision=integrated_revision,
             )
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
@@ -4156,13 +4068,7 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
     def test_a_dirty_producer_cannot_enter_integration_fan_in(self) -> None:
         # Given an executor that leaves uncommitted content after a valid sidecar
         with TemporaryDirectory() as tmp:
-            paths, repo, sha, contract, original_runner = self._two_unit_setup(
-                tmp,
-                [
-                    {"command": _PASSING_COMMAND, "id": "unit-tests", "safety": "read_only"},
-                    {"command": _ENV_COMMAND, "id": "full-gate", "tier": "integration"},
-                ],
-            )
+            paths, repo, sha, contract, original_runner = self._two_unit_setup(tmp, _integration_checks())
             dirtied = threading.Event()
 
             def runner(argv, **kwargs):
@@ -4172,20 +4078,9 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
                     dirtied.set()
                 return completed
 
-            integrated_revision = subprocess.run(
-                ["git", "rev-parse", "HEAD^{tree}"], cwd=repo, check=True, text=True, capture_output=True
-            ).stdout.strip()
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                only_units=["core"],
-                runner=runner,
-                readiness=_ready,
-                run_verification=True,
-                integrated_worktree=repo,
+            integrated_revision = _head_tree(repo)
+            summary = _dispatch_integrated_sample(
+                paths, contract, repo, sha, only_units=["core"], runner=runner,
                 integrated_revision=integrated_revision,
             )
 
@@ -4200,28 +4095,13 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
         # Given producer evidence that names a commit outside the clean base checkout
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract, runner = self._two_unit_setup(
-                tmp,
-                [
-                    {"command": _PASSING_COMMAND, "id": "unit-tests", "safety": "read_only"},
-                    {"command": _ENV_COMMAND, "id": "full-gate", "tier": "integration"},
-                ],
-                producer_head_outside_integrated=True,
+                tmp, _integration_checks(), producer_head_outside_integrated=True,
             )
-            integrated_revision = subprocess.run(
-                ["git", "rev-parse", "HEAD^{tree}"], cwd=repo, check=True, text=True, capture_output=True
-            ).stdout.strip()
+            integrated_revision = _head_tree(repo)
 
             # When the supplied clean checkout omits the observed producer commit
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=runner,
-                readiness=_ready,
-                run_verification=True,
-                integrated_worktree=repo,
+            summary = _dispatch_integrated_sample(
+                paths, contract, repo, sha, runner=runner,
                 integrated_revision=integrated_revision,
             )
 
@@ -4242,19 +4122,9 @@ class FanoutDispatchPlannedVerificationTests(unittest.TestCase):
                 ],
             )
 
-            integrated_revision = subprocess.run(
-                ["git", "rev-parse", "HEAD^{tree}"], cwd=repo, check=True, text=True, capture_output=True
-            ).stdout.strip()
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
-                runner=runner,
-                readiness=_ready,
-                run_verification=True,
-                integrated_worktree=repo,
+            integrated_revision = _head_tree(repo)
+            summary = _dispatch_integrated_sample(
+                paths, contract, repo, sha, runner=runner,
                 integrated_revision=integrated_revision,
             )
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
@@ -4344,7 +4214,7 @@ class FanoutDispatchVerificationCliTests(unittest.TestCase):
         self.assertEqual(units_by_id["core"]["verification_commands"], [_PASSING_COMMAND])
         return str(contract["fanout_id"])
 
-    def test_flag_is_off_by_default_and_threaded_when_passed(self) -> None:
+    def _assert_dispatch_flag(self, flag: str, key: str) -> None:
         with temporary_root() as root:
             repo, _sha = _make_repo(root)
             base = cli_homes(root / ".omh", root / ".hermes")
@@ -4357,53 +4227,22 @@ class FanoutDispatchVerificationCliTests(unittest.TestCase):
                 captured.update(kwargs)
                 return {"schema_version": "fanout_dispatch_summary/v1", "units": []}
 
-            argv = base + [
-                "coding",
-                "fanout",
-                "dispatch",
-                fanout_id,
-                "--goal-file",
-                str(goal_path),
-                "--repo-root",
-                str(repo),
-                "--dry-run",
-            ]
+            argv = base + fanout_dispatch_args(fanout_id, str(goal_path), str(repo), "--dry-run")
             with mock.patch("omh.coding.fanout_dispatch.dispatch_fanout", fake_dispatch):
                 status, _stdout, stderr = run_cli(argv)
             self.assertEqual(status, 0, stderr)
-            self.assertFalse(captured["run_verification"])
+            self.assertFalse(captured[key])
 
             with mock.patch("omh.coding.fanout_dispatch.dispatch_fanout", fake_dispatch):
-                status, _stdout, stderr = run_cli(argv + ["--run-verification"])
+                status, _stdout, stderr = run_cli(argv + [flag])
             self.assertEqual(status, 0, stderr)
-            self.assertTrue(captured["run_verification"])
+            self.assertTrue(captured[key])
+
+    def test_flag_is_off_by_default_and_threaded_when_passed(self) -> None:
+        self._assert_dispatch_flag("--run-verification", "run_verification")
 
     def test_health_events_flag_is_threaded_to_dispatch(self) -> None:
-        with temporary_root() as root:
-            repo, _sha = _make_repo(root)
-            base = cli_homes(root / ".omh", root / ".hermes")
-            fanout_id = self._prepare(root, base)
-            goal_path = root / "goal.txt"
-            goal_path.write_text(_GOAL, encoding="utf-8")
-            captured: dict[str, object] = {}
-
-            def fake_dispatch(paths, contract, **kwargs):
-                captured.update(kwargs)
-                return {"schema_version": "fanout_dispatch_summary/v1", "units": []}
-
-            argv = base + [
-                "coding", "fanout", "dispatch", fanout_id, "--goal-file", str(goal_path),
-                "--repo-root", str(repo), "--dry-run",
-            ]
-            with mock.patch("omh.coding.fanout_dispatch.dispatch_fanout", fake_dispatch):
-                status, _stdout, stderr = run_cli(argv)
-            self.assertEqual(status, 0, stderr)
-            self.assertFalse(captured["emit_health_events"])
-
-            with mock.patch("omh.coding.fanout_dispatch.dispatch_fanout", fake_dispatch):
-                status, _stdout, stderr = run_cli(argv + ["--health-events"])
-            self.assertEqual(status, 0, stderr)
-            self.assertTrue(captured["emit_health_events"])
+        self._assert_dispatch_flag("--health-events", "emit_health_events")
 
     def test_integration_target_requires_verification_and_a_complete_pair(self) -> None:
         with temporary_root() as root:
@@ -4412,17 +4251,7 @@ class FanoutDispatchVerificationCliTests(unittest.TestCase):
             fanout_id = self._prepare(root, base)
             goal_path = root / "goal.txt"
             goal_path.write_text(_GOAL, encoding="utf-8")
-            argv = base + [
-                "coding",
-                "fanout",
-                "dispatch",
-                fanout_id,
-                "--goal-file",
-                str(goal_path),
-                "--repo-root",
-                str(repo),
-                "--dry-run",
-            ]
+            argv = base + fanout_dispatch_args(fanout_id, str(goal_path), str(repo), "--dry-run")
 
             for incomplete in (
                 ["--integration-worktree", str(repo)],
@@ -4583,18 +4412,19 @@ class FanoutSpawnGuardTests(unittest.TestCase):
         contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, units or _UNITS))
         return paths, repo, sha, contract
 
+    def _dispatch(self, paths, contract, repo, sha, **options):
+        return dispatch_fanout(
+            paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha, **options,
+        )
+
     def test_depth_zero_dispatches_and_records_the_bounds_it_ran_under(self) -> None:
         # The negative control for the whole feature: an operator's own
         # invocation carries no marker, runs normally, and the summary states
         # the bounds rather than leaving them implicit.
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             runner = _agent_runner()
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = self._dispatch(
+                paths, contract, repo, sha,
                 runner=runner,
                 readiness=_ready,
                 env={},
@@ -4611,12 +4441,8 @@ class FanoutSpawnGuardTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp, self._TWO_UNITS)
             runner = _env_capturing_runner()
-            dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            self._dispatch(
+                paths, contract, repo, sha,
                 runner=runner,
                 readiness=_ready,
                 env={"PATH": "/usr/bin"},
@@ -4638,12 +4464,8 @@ class FanoutSpawnGuardTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp, self._TWO_UNITS[:1])
             runner = _env_capturing_runner()
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = self._dispatch(
+                paths, contract, repo, sha,
                 only_units=["core"],
                 runner=runner,
                 readiness=_ready,
@@ -4663,12 +4485,8 @@ class FanoutSpawnGuardTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp, self._TWO_UNITS[:1])
             runner = _env_capturing_runner()
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = self._dispatch(
+                paths, contract, repo, sha,
                 only_units=["core"],
                 runner=runner,
                 readiness=_ready,
@@ -4688,12 +4506,8 @@ class FanoutSpawnGuardTests(unittest.TestCase):
         # in the plan without the failure signal.
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp, self._TWO_UNITS[:1])
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = self._dispatch(
+                paths, contract, repo, sha,
                 only_units=["core"],
                 dry_run=True,
                 runner=_env_capturing_runner(),
@@ -4714,12 +4528,8 @@ class FanoutSpawnGuardTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp, self._TWO_UNITS[:1])
             runner = _env_capturing_runner()
-            dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            self._dispatch(
+                paths, contract, repo, sha,
                 only_units=["core"],
                 runner=runner,
                 readiness=_ready,
@@ -4734,12 +4544,8 @@ class FanoutSpawnGuardTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp)
             runner = _agent_runner()
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = self._dispatch(
+                paths, contract, repo, sha,
                 runner=runner,
                 readiness=_ready,
                 env={FANOUT_DEPTH_ENV_VAR: "1", FANOUT_LINEAGE_ENV_VAR: "outer:core"},
@@ -4761,12 +4567,8 @@ class FanoutSpawnGuardTests(unittest.TestCase):
         # same refusal must fire in strict posture too.
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             runner = _agent_runner()
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = self._dispatch(
+                paths, contract, repo, sha,
                 runner=runner,
                 readiness=_ready,
                 env={FANOUT_DEPTH_ENV_VAR: "1", "OMH_SECURITY": "strict"},
@@ -4781,12 +4583,8 @@ class FanoutSpawnGuardTests(unittest.TestCase):
     def test_a_deeper_marker_refuses_too_and_a_raised_cap_admits_it(self) -> None:
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp, self._TWO_UNITS[:1])
-            refused = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            refused = self._dispatch(
+                paths, contract, repo, sha,
                 only_units=["core"],
                 runner=_agent_runner(),
                 readiness=_ready,
@@ -4796,12 +4594,8 @@ class FanoutSpawnGuardTests(unittest.TestCase):
             # The cap is a tunable, not a hardcoded 1: raising it admits the
             # same depth, and the child is stamped one deeper again.
             runner = _env_capturing_runner()
-            allowed = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            allowed = self._dispatch(
+                paths, contract, repo, sha,
                 only_units=["core"],
                 runner=runner,
                 readiness=_ready,
@@ -4825,12 +4619,8 @@ class FanoutSpawnGuardTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths, repo, sha, contract = self._setup(tmp, self._TWO_UNITS)
             runner = _agent_runner()
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = self._dispatch(
+                paths, contract, repo, sha,
                 concurrency=1,
                 runner=runner,
                 readiness=_ready,
@@ -4854,12 +4644,8 @@ class FanoutSpawnGuardTests(unittest.TestCase):
         # budget dispatches exactly as it did before the guard existed.
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             runner = _agent_runner()
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = self._dispatch(
+                paths, contract, repo, sha,
                 runner=runner,
                 readiness=_ready,
                 spawn_ceiling=10,
@@ -4872,12 +4658,8 @@ class FanoutSpawnGuardTests(unittest.TestCase):
     def test_a_dry_run_neither_spends_the_budget_nor_stamps_a_child(self) -> None:
         with temporary_project_from_name(self._setup) as (paths, repo, sha, contract):
             runner = _env_capturing_runner()
-            summary = dispatch_fanout(
-                paths,
-                contract,
-                goal_text=_GOAL,
-                repo_root=repo,
-                base_sha=sha,
+            summary = self._dispatch(
+                paths, contract, repo, sha,
                 dry_run=True,
                 runner=runner,
                 readiness=_ready,

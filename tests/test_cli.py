@@ -245,6 +245,63 @@ def _init_git_repo(root: Path) -> None:
 _one_parser = lru_cache(maxsize=1)(build_parser)
 
 
+def _self_update_args(*, channel: str | None) -> Namespace:
+    return Namespace(
+        command_package_updated=False,
+        dry_run=False,
+        from_skills_dir=None,
+        source=None,
+        channel=channel,
+        version="",
+        package_url="",
+    )
+
+
+def _package_launcher(root: Path) -> tuple[Path, Path, Path]:
+    package_root = root / "oh-my-hermes"
+    entrypoint = package_root / "bin" / "omh.js"
+    entrypoint.parent.mkdir(parents=True)
+    entrypoint.write_text("export {};\n", encoding="utf-8")
+    write_json_fixture(package_root / "package.json", {
+        "name": "oh-my-hermes",
+        "version": setup_commands.__version__,
+        "bin": {"omh": "bin/omh.js"},
+    })
+    runtime = root / "node"
+    runtime.touch()
+    return package_root, runtime, entrypoint
+
+
+def _launcher_env(manager: str, package_root: Path, runtime: Path, entrypoint: Path) -> dict[str, str]:
+    return {
+        setup_commands.COMMAND_PACKAGE_MANAGER_ENV: manager,
+        setup_commands.COMMAND_PACKAGE_ROOT_ENV: str(package_root),
+        setup_commands.COMMAND_PACKAGE_RUNTIME_ENV: str(runtime),
+        setup_commands.COMMAND_PACKAGE_ENTRYPOINT_ENV: str(entrypoint),
+        setup_commands.SELF_UPDATE_SKIP_ENV: "",
+    }
+
+
+def _install_menubar_fixture(root: Path) -> None:
+    app_dir = root / ".omh" / "menubar"
+    app_dir.mkdir(parents=True)
+    executable = app_dir / "omh-menubar"
+    executable.touch()
+    launch_agent = root / "Library" / "LaunchAgents" / "com.rlaope.omh.menubar.plist"
+    launch_agent.parent.mkdir(parents=True)
+    launch_agent.touch()
+
+
+def _menubar_update_args(omh_home: str | None, hermes_home: str | None) -> Namespace:
+    return Namespace(
+        omh_home=omh_home,
+        hermes_home=hermes_home,
+        scope=None,
+        dry_run=False,
+        force=False,
+    )
+
+
 class CliTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -2594,27 +2651,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("installer-managed", stdout + stderr)
 
     def test_package_manager_update_plans_native_self_update(self) -> None:
-        args = Namespace(
-            command_package_updated=False,
-            dry_run=False,
-            from_skills_dir=None,
-            source=None,
-            channel=None,  # a bare `omh update`; --channel preview is refused here
-            version="",
-            package_url="",
-        )
+        args = _self_update_args(channel=None)  # a bare `omh update`; --channel preview is refused here
         with _temporary_root() as root:
-            package_root = root / "oh-my-hermes"
-            entrypoint = package_root / "bin" / "omh.js"
-            entrypoint.parent.mkdir(parents=True)
-            entrypoint.write_text("export {};\n", encoding="utf-8")
-            write_json_fixture(package_root / "package.json", {
-                "name": "oh-my-hermes",
-                "version": setup_commands.__version__,
-                "bin": {"omh": "bin/omh.js"},
-            })
-            runtime = root / "node"
-            runtime.touch()
+            package_root, runtime, entrypoint = _package_launcher(root)
 
             cases = (
                 (
@@ -2642,19 +2681,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             for manager, executable, expected_command in cases:
                 executable.touch()
                 with self.subTest(manager=manager):
-                    launcher_env = {
-                        setup_commands.COMMAND_PACKAGE_MANAGER_ENV: manager,
-                        setup_commands.COMMAND_PACKAGE_ROOT_ENV: str(
-                            package_root
-                        ),
-                        setup_commands.COMMAND_PACKAGE_RUNTIME_ENV: str(
-                            runtime
-                        ),
-                        setup_commands.COMMAND_PACKAGE_ENTRYPOINT_ENV: str(
-                            entrypoint
-                        ),
-                        setup_commands.SELF_UPDATE_SKIP_ENV: "",
-                    }
+                    launcher_env = _launcher_env(manager, package_root, runtime, entrypoint)
                     with (
                         patch.dict(os.environ, launcher_env),
                         patch.object(
@@ -2688,15 +2715,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_package_manager_env_without_launcher_contract_is_guidance_only(
         self,
     ) -> None:
-        args = Namespace(
-            command_package_updated=False,
-            dry_run=False,
-            from_skills_dir=None,
-            source=None,
-            channel="preview",
-            version="",
-            package_url="",
-        )
+        args = _self_update_args(channel="preview")
         env = {
             setup_commands.COMMAND_PACKAGE_MANAGER_ENV: "npm",
             setup_commands.COMMAND_PACKAGE_ROOT_ENV: "",
@@ -2728,36 +2747,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_package_manager_missing_executable_keeps_workflow_update(
         self,
     ) -> None:
-        args = Namespace(
-            command_package_updated=False,
-            dry_run=False,
-            from_skills_dir=None,
-            source=None,
-            channel=None,  # a bare `omh update`; --channel preview is refused here
-            version="",
-            package_url="",
-        )
+        args = _self_update_args(channel=None)  # a bare `omh update`; --channel preview is refused here
         with _temporary_root() as root:
-            package_root = root / "oh-my-hermes"
-            entrypoint = package_root / "bin" / "omh.js"
-            entrypoint.parent.mkdir(parents=True)
-            entrypoint.write_text("export {};\n", encoding="utf-8")
-            write_json_fixture(package_root / "package.json", {
-                "name": "oh-my-hermes",
-                "version": setup_commands.__version__,
-                "bin": {"omh": "bin/omh.js"},
-            })
-            runtime = root / "node"
-            runtime.touch()
-            env = {
-                setup_commands.COMMAND_PACKAGE_MANAGER_ENV: "npm",
-                setup_commands.COMMAND_PACKAGE_ROOT_ENV: str(package_root),
-                setup_commands.COMMAND_PACKAGE_RUNTIME_ENV: str(runtime),
-                setup_commands.COMMAND_PACKAGE_ENTRYPOINT_ENV: str(
-                    entrypoint
-                ),
-                setup_commands.SELF_UPDATE_SKIP_ENV: "",
-            }
+            package_root, runtime, entrypoint = _package_launcher(root)
+            env = _launcher_env("npm", package_root, runtime, entrypoint)
             with (
                 patch.dict(os.environ, env),
                 patch.object(
@@ -2775,38 +2768,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("not available", str(plan["reason"]))
 
     def test_unsafe_package_manager_shim_keeps_workflow_update(self) -> None:
-        args = Namespace(
-            command_package_updated=False,
-            dry_run=False,
-            from_skills_dir=None,
-            source=None,
-            channel=None,  # a bare `omh update`; --channel preview is refused here
-            version="",
-            package_url="",
-        )
+        args = _self_update_args(channel=None)  # a bare `omh update`; --channel preview is refused here
         with _temporary_root() as root:
-            package_root = root / "oh-my-hermes"
-            entrypoint = package_root / "bin" / "omh.js"
-            entrypoint.parent.mkdir(parents=True)
-            entrypoint.write_text("export {};\n", encoding="utf-8")
-            write_json_fixture(package_root / "package.json", {
-                "name": "oh-my-hermes",
-                "version": setup_commands.__version__,
-                "bin": {"omh": "bin/omh.js"},
-            })
-            runtime = root / "node"
-            runtime.touch()
+            package_root, runtime, entrypoint = _package_launcher(root)
             manager = root / "npm.cmd"
             manager.touch()
-            env = {
-                setup_commands.COMMAND_PACKAGE_MANAGER_ENV: "npm",
-                setup_commands.COMMAND_PACKAGE_ROOT_ENV: str(package_root),
-                setup_commands.COMMAND_PACKAGE_RUNTIME_ENV: str(runtime),
-                setup_commands.COMMAND_PACKAGE_ENTRYPOINT_ENV: str(
-                    entrypoint
-                ),
-                setup_commands.SELF_UPDATE_SKIP_ENV: "",
-            }
+            env = _launcher_env("npm", package_root, runtime, entrypoint)
             with (
                 patch.dict(os.environ, env),
                 patch.object(
@@ -2829,28 +2796,10 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_package_manager_rejects_explicit_release_metadata(self) -> None:
         with _temporary_root() as root:
-            package_root = root / "oh-my-hermes"
-            entrypoint = package_root / "bin" / "omh.js"
-            entrypoint.parent.mkdir(parents=True)
-            entrypoint.write_text("export {};\n", encoding="utf-8")
-            write_json_fixture(package_root / "package.json", {
-                "name": "oh-my-hermes",
-                "version": setup_commands.__version__,
-                "bin": {"omh": "bin/omh.js"},
-            })
-            runtime = root / "node"
-            runtime.touch()
+            package_root, runtime, entrypoint = _package_launcher(root)
             manager = root / "npm"
             manager.touch()
-            env = {
-                setup_commands.COMMAND_PACKAGE_MANAGER_ENV: "npm",
-                setup_commands.COMMAND_PACKAGE_ROOT_ENV: str(package_root),
-                setup_commands.COMMAND_PACKAGE_RUNTIME_ENV: str(runtime),
-                setup_commands.COMMAND_PACKAGE_ENTRYPOINT_ENV: str(
-                    entrypoint
-                ),
-                setup_commands.SELF_UPDATE_SKIP_ENV: "",
-            }
+            env = _launcher_env("npm", package_root, runtime, entrypoint)
             args = Namespace(
                 command_package_updated=False,
                 dry_run=False,
@@ -2979,15 +2928,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @requires_posix
     def test_homebrew_runtime_uses_native_update_guidance(self) -> None:
-        args = Namespace(
-            command_package_updated=False,
-            dry_run=False,
-            from_skills_dir=None,
-            source=None,
-            channel=None,  # a bare `omh update`; --channel preview is refused here
-            version="",
-            package_url="",
-        )
+        args = _self_update_args(channel=None)  # a bare `omh update`; --channel preview is refused here
         with _temporary_root() as root:
             prefix = root / "Cellar" / "omh" / "1.0.5" / "libexec"
             prefix.mkdir(parents=True)
@@ -3034,15 +2975,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
     def test_homebrew_like_prefix_without_linked_formula_is_guidance_only(
         self,
     ) -> None:
-        args = Namespace(
-            command_package_updated=False,
-            dry_run=False,
-            from_skills_dir=None,
-            source=None,
-            channel="preview",
-            version="",
-            package_url="",
-        )
+        args = _self_update_args(channel="preview")
         with _temporary_root() as root:
             prefix = root / "Cellar" / "omh" / "1.0.5" / "libexec"
             prefix.mkdir(parents=True)
@@ -3117,15 +3050,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(setup_commands._run_command_package_self_update(args, plan), 1)
 
     def test_update_self_update_skips_local_channel_without_package_source(self) -> None:
-        args = Namespace(
-            command_package_updated=False,
-            dry_run=False,
-            from_skills_dir=None,
-            source=None,
-            channel="local",
-            version="",
-            package_url="",
-        )
+        args = _self_update_args(channel="local")
 
         with patch.object(
             setup_commands,
@@ -3182,20 +3107,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_update_refreshes_an_existing_native_menubar_install(self) -> None:
         with _temporary_root() as root:
-            app_dir = root / ".omh" / "menubar"
-            app_dir.mkdir(parents=True)
-            executable = app_dir / "omh-menubar"
-            executable.touch()
-            launch_agent = root / "Library" / "LaunchAgents" / "com.rlaope.omh.menubar.plist"
-            launch_agent.parent.mkdir(parents=True)
-            launch_agent.touch()
-            args = Namespace(
-                omh_home=str((root / ".omh").resolve()),
-                hermes_home=str((root / ".hermes").resolve()),
-                scope=None,
-                dry_run=False,
-                force=False,
-            )
+            _install_menubar_fixture(root)
+            args = _menubar_update_args(str((root / ".omh").resolve()), str((root / ".hermes").resolve()))
             with (
                 patch.object(
                     setup_commands,
@@ -3221,13 +3134,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_update_does_not_install_the_native_menubar_for_the_first_time(self) -> None:
         with _temporary_root() as root:
-            args = Namespace(
-                omh_home=str(root / ".omh"),
-                hermes_home=str(root / ".hermes"),
-                scope=None,
-                dry_run=False,
-                force=False,
-            )
+            args = _menubar_update_args(str(root / ".omh"), str(root / ".hermes"))
             with (
                 patch.object(
                     setup_commands,
@@ -3243,20 +3150,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_update_does_not_take_over_another_menubar_install(self) -> None:
         with _temporary_root() as root:
-            app_dir = root / ".omh" / "menubar"
-            app_dir.mkdir(parents=True)
-            executable = app_dir / "omh-menubar"
-            executable.touch()
-            launch_agent = root / "Library" / "LaunchAgents" / "com.rlaope.omh.menubar.plist"
-            launch_agent.parent.mkdir(parents=True)
-            launch_agent.touch()
-            args = Namespace(
-                omh_home=str(root / ".omh"),
-                hermes_home=str(root / ".hermes"),
-                scope=None,
-                dry_run=False,
-                force=False,
-            )
+            _install_menubar_fixture(root)
+            args = _menubar_update_args(str(root / ".omh"), str(root / ".hermes"))
             with (
                 patch.object(
                     setup_commands,
@@ -3272,20 +3167,8 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_update_survives_an_optional_menubar_rebuild_failure(self) -> None:
         with _temporary_root() as root:
-            app_dir = root / ".omh" / "menubar"
-            app_dir.mkdir(parents=True)
-            executable = app_dir / "omh-menubar"
-            executable.touch()
-            launch_agent = root / "Library" / "LaunchAgents" / "com.rlaope.omh.menubar.plist"
-            launch_agent.parent.mkdir(parents=True)
-            launch_agent.touch()
-            args = Namespace(
-                omh_home=str((root / ".omh").resolve()),
-                hermes_home=str((root / ".hermes").resolve()),
-                scope=None,
-                dry_run=False,
-                force=False,
-            )
+            _install_menubar_fixture(root)
+            args = _menubar_update_args(str((root / ".omh").resolve()), str((root / ".hermes").resolve()))
             for failure in (RuntimeError("swiftc failed"), OSError("write failed")):
                 with self.subTest(error=type(failure).__name__):
                     with (
@@ -3308,13 +3191,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_update_reports_an_installed_menubar_restart_failure(self) -> None:
         with _temporary_root() as root:
-            args = Namespace(
-                omh_home=str((root / ".omh").resolve()),
-                hermes_home=str((root / ".hermes").resolve()),
-                scope=None,
-                dry_run=False,
-                force=False,
-            )
+            args = _menubar_update_args(str((root / ".omh").resolve()), str((root / ".hermes").resolve()))
             failed_result = {
                 "status": "installed_start_failed",
                 "start_message": "launchctl bootstrap failed",
@@ -3358,13 +3235,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
             for name, configured_omh, configured_hermes, environment in cases:
                 with self.subTest(case=name):
-                    args = Namespace(
-                        omh_home=configured_omh,
-                        hermes_home=configured_hermes,
-                        scope=None,
-                        dry_run=False,
-                        force=False,
-                    )
+                    args = _menubar_update_args(configured_omh, configured_hermes)
                     test_environment = {
                         "OMH_ALIAS_ROOT": str(aliased_home),
                         "OMH_HOME": canonical_omh,
@@ -3391,15 +3262,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             venv_bin.mkdir(parents=True)
             venv_python = venv_bin / "python"
             venv_python.symlink_to(Path(sys.executable).resolve())
-            args = Namespace(
-                command_package_updated=False,
-                dry_run=False,
-                from_skills_dir=None,
-                source=None,
-                channel="preview",
-                version="",
-                package_url="",
-            )
+            args = _self_update_args(channel="preview")
 
             env = {
                 # USERPROFILE alongside HOME: ntpath.expanduser reads
