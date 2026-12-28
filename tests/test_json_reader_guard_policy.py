@@ -61,6 +61,11 @@ import json
 import unittest
 from pathlib import Path
 
+if __package__:
+    from ._policy_ast import policy_nodes
+else:
+    from _policy_ast import policy_nodes
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = REPO_ROOT / "src"
 KNOWN_SITES_PATH = REPO_ROOT / "tests" / "fixtures" / "json_reader_guard_sites.json"
@@ -252,7 +257,7 @@ def _guard_names(call: ast.Call, parent: dict[ast.AST, ast.AST], names: _FileNam
 def _json_reads(source: str) -> tuple[int, list[tuple[int, str, str]]]:
     """Count and check the same calls, retaining the tree only while scanning this file."""
     tree = ast.parse(source)
-    nodes = list(ast.walk(tree))
+    nodes = list(policy_nodes(tree))
     names = _FileNames(tree, nodes)
     reads = [node for node in nodes if isinstance(node, ast.Call) and names.is_json_read(node)]
     if not reads:

@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import NamedTuple
 from tempfile import TemporaryDirectory
 
+from _policy_ast import policy_nodes
 from _test_temp_root import temporary_project
 from _local_package import load_local_package
 
@@ -754,7 +755,7 @@ def _writer_sites() -> _WriterSites:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         relative = path.relative_to(REPO_ROOT)
         has_update = False
-        for node in ast.walk(tree):
+        for node in policy_nodes(tree):
             if isinstance(node, ast.ImportFrom):
                 for alias in node.names:
                     if alias.name == "write_config" and alias.asname:
@@ -958,7 +959,7 @@ class OsFlagModellingGateTests(unittest.TestCase):
         offenders: list[str] = []
         for path in sorted((REPO_ROOT / "tests").rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
+            for node in policy_nodes(tree, statements_only=True):
                 if isinstance(node, ast.Assign):
                     targets = node.targets
                 elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
