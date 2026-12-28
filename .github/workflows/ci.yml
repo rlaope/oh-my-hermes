@@ -40,8 +40,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
-      - name: Install package
-        run: python -m pip install -e .
       - name: Prepare committed timing fallback
         run: |
           mkdir -p timings-history
@@ -72,29 +70,20 @@ jobs:
             echo "SCOPE_ARGS=--changed-paths changed-paths.txt" >> "$GITHUB_ENV"
             wc -l < changed-paths.txt
           fi
+      # Discover once. Windows takes more than twice as long per test, so
+      # it gets six shards over the same inventory as Linux's three.
       - name: Plan test shards
         id: plan-linux
         run: |
           out="$(python tools/test_sharding/plan.py --shards 3 --shard0-offset 25 \
             --durations timings-history/timings.json \
             --quarantine tools/test_sharding/quarantine.json \
-            --out shard-plan/plan.json $SCOPE_ARGS)"
+            --out shard-plan/plan.json --workers 4 \
+            --additional-plan 6 90 shard-plan/plan-windows.json $SCOPE_ARGS)"
           printf '%s\n' "$out"
           scope="$(printf '%s\n' "$out" | sed -n 's/.*scope=\([a-z]*\)$/\1/p' | tail -n 1)"
           [ -n "$scope" ] || { echo "could not parse shard plan scope" >&2; exit 1; }
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
-      # Windows runs the same suite more than twice as slowly as Linux, so its lane
-      # gets its own 6-shard plan over the same inventory and quarantine; the
-      # Linux lanes run 3. At 2 and 4 every shard took 26-29 min of unit tests
-      # (PR #3215's run); 3 and 6 put both lanes near 17 min of measured test
-      # time per shard, and the longest single Windows test (12.6 min) still fits. The aggregate validates each lane against the plan
-      # that lane actually ran.
-      - name: Plan Windows test shards
-        run: >-
-          python tools/test_sharding/plan.py --shards 6 --shard0-offset 90
-          --durations timings-history/timings.json
-          --quarantine tools/test_sharding/quarantine.json
-          --out shard-plan/plan-windows.json $SCOPE_ARGS
       - name: Upload shard plan
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

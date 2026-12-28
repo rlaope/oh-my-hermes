@@ -121,7 +121,7 @@ def load_result(path: Path) -> ShardResult:
     )
 
 
-def load_plan(path: Path) -> dict[int, tuple[str, ...]]:
+def load_plan(path: Path, *, preserve_order: bool = False) -> dict[int, tuple[str, ...]]:
     """Parse and internally reconcile the static plan before trusting results."""
 
     try:
@@ -152,7 +152,7 @@ def load_plan(path: Path) -> dict[int, tuple[str, ...]]:
     for key, value in shards.items():
         if not isinstance(key, str) or not key.isdecimal() or not isinstance(value, list) or not all(isinstance(test_id, str) for test_id in value):
             raise ShardingError(f"plan shard {key} is malformed")
-        parsed[int(key)] = tuple(sorted(value))
+        parsed[int(key)] = tuple(value) if preserve_order else tuple(sorted(value))
     assigned = [test_id for shard in parsed.values() for test_id in shard] + sorted(quarantine)
     if (
         len(assigned) != len(set(assigned))

@@ -134,10 +134,11 @@ class RecordingResult(unittest.TextTestResult):
             self._record_outcome(test, "failure" if is_failure else "error")
 
 
-def load_plan_ids(plan_path: Path, shard: int | None) -> tuple[str, list[str]]:
+def load_plan_ids(plan_path: Path, shard: int | None, *, parallel: bool = False) -> tuple[str, list[str]]:
     """Select one fully validated shard list or serial quarantine list."""
 
-    assignments = load_plan(plan_path)
+    # Only the worker queue consumes module priorities. Serial runs and reports stay canonical.
+    assignments = load_plan(plan_path, preserve_order=parallel)
     if shard is None:
         return "quarantine", list(assignments[QUARANTINE_KEY])
     planned = assignments.get(shard)
@@ -436,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     shard = None if args.quarantine else args.shard
     try:
-        kind, planned = load_plan_ids(args.plan, shard)
+        kind, planned = load_plan_ids(args.plan, shard, parallel=args.workers > 1)
         suite = load_suite(planned, args.start_dir)
     except ShardingError as exc:
         print(f"test sharding: {exc}", file=sys.stderr)

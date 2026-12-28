@@ -10,6 +10,8 @@ shards, and fail closed on discovery failure or count mismatches.
 
 from __future__ import annotations
 
+from _assertions import assert_contains, assert_fields
+from _test_temp_root import temporary_root
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -142,8 +144,7 @@ class PlanDeterminismTests(unittest.TestCase):
     """Identical inventory and timings must produce byte-identical plans."""
 
     def test_plan_is_byte_identical_across_runs(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             make_fixture(root)
             # CI plans the Linux lanes at 3 shards and Windows at 6.
             for shards in (3, 6):
@@ -165,6 +166,31 @@ class PlanDeterminismTests(unittest.TestCase):
         for shard in plan_a.shards:
             self.assertEqual(list(shard), sorted(shard))
 
+    def test_parallel_workers_prioritize_module_totals_and_preserve_fixture_order(self) -> None:
+        ids = ("a.C.test_a", "b.C.test_b", "pkg.z.C.test_a", "pkg.z.D.test_b")
+        # z's two classes add up to 12 with the median fallback of 7.
+        measured = plan_mod.PlanningInputs(ids, dict(zip(ids, (7.0, 7.0, 5.0))), ())
+        self.assertEqual(plan_mod.build_plan(measured, 1).shards, (ids,))
+        self.assertEqual(plan_mod.build_plan(measured, 1, workers=4).shards, (ids[2:] + ids[:2],))
+        unknown = plan_mod.PlanningInputs(ids, {"unrelated.C.test_old": 1.0}, ())
+        self.assertEqual(plan_mod.build_plan(unknown, 2, 1, workers=4), plan_mod.build_plan(unknown, 2, 1))
+        for workers in (0, -1):
+            with self.subTest(workers=workers), self.assertRaises(plan_mod.ShardingError):
+                plan_mod.build_plan(measured, 1, workers=workers)
+
+    def test_parallel_plan_keeps_small_fixtures_together_and_splits_large_modules(self) -> None:
+        large = tuple(f"pkg.large.C.test_{i}" for i in range(8))
+        small = ("pkg.small.C.test_a", "pkg.small.D.test_b")
+        ids = large + small
+        durations = dict.fromkeys(large, 10.0) | dict.fromkeys(small, 1.0)
+        inputs = plan_mod.PlanningInputs(ids, durations, ())
+        plan = plan_mod.build_plan(inputs, 2, workers=2)
+        reverse = plan_mod.PlanningInputs(ids[::-1], dict(reversed(durations.items())), ())
+        self.assertEqual(plan, plan_mod.build_plan(reverse, 2, workers=2))
+        self.assertCountEqual([t for shard in plan.shards for t in shard], ids)
+        self.assertEqual(sum(set(small).issubset(shard) for shard in plan.shards), 1)
+        self.assertEqual([len(set(large).intersection(shard)) for shard in plan.shards], [4, 4])
+
     def test_shard0_offset_and_quarantine_seed_shift_load_deterministically(self) -> None:
         ids = tuple(f"mod{i:02d}.TestCase.test_x" for i in range(12))
         durations = {test_id: 10.0 for test_id in ids}
@@ -182,6 +208,9 @@ class PlanDeterminismTests(unittest.TestCase):
         offset = plan_mod.build_plan(inputs, 4, shard0_offset=20.0)
         self.assertEqual(loads(offset), [20.0, 40.0, 30.0, 20.0])
         self.assertEqual(offset, plan_mod.build_plan(inputs, 4, shard0_offset=20.0))
+        # Two workers turn the 20 s and 10 s serial seeds into 40 and 20 worker-seconds.
+        parallel = plan_mod.build_plan(inputs, 4, shard0_offset=20.0, workers=2)
+        self.assertEqual(loads(parallel), [10.0, 40.0, 40.0, 20.0])
         for bad in (-1.0, float("nan"), float("inf")):
             with self.subTest(offset=bad), self.assertRaises(plan_mod.ShardingError):
                 plan_mod.build_plan(inputs, 4, shard0_offset=bad)
@@ -207,8 +236,7 @@ class PlanFailureTests(unittest.TestCase):
     """Planning fails closed on broken discovery and stale quarantine."""
 
     def test_static_planning_never_imports_test_modules(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "test_static.py").write_text(
                 "raise RuntimeError('planning must not import this module')\n"
                 "import unittest\n"
@@ -233,9 +261,25 @@ class PlanFailureTests(unittest.TestCase):
                 {"test_static.StaticTests.test_visible_to_static_inventory"},
             )
 
+    def test_invalid_additional_lane_cannot_publish_a_partial_plan(self) -> None:
+        with temporary_root() as root:
+            make_fixture(root)
+            out, other = root / "plan.json", root / "windows.json"
+            make_quarantine(root / "quarantine.json")
+            write_json(root / "timings.json", {"version": 1, "durations": {}})
+            for lane in (("0", "90", other), ("6", "nan", other), ("bad", "90", other), ("6", "90", out)):
+                with self.subTest(lane=lane):
+                    result = run_tool(
+                        PLAN_PY, "--shards", "3", "--durations", str(root / "timings.json"),
+                        "--quarantine", str(root / "quarantine.json"), "--out", str(out),
+                        "--start-dir", str(root), "--additional-plan", *map(str, lane),
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("test sharding:", result.stderr)
+                    self.assertFalse(out.exists() or other.exists())
+
     def test_static_discovery_failure_exits_nonzero_without_plan(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "test_broken.py").write_text(
                 "def broken(:\n", encoding="utf-8"
             )
@@ -245,8 +289,7 @@ class PlanFailureTests(unittest.TestCase):
             self.assertFalse(out.exists())
 
     def test_stale_quarantine_entry_fails_plan(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             make_fixture(root)
             out = root / "plan.json"
             result = plan_fixture(root, out, match="test_no_such_module")
@@ -254,24 +297,28 @@ class PlanFailureTests(unittest.TestCase):
             self.assertIn("test_no_such_module", result.stderr)
 
     def test_dynamic_setattr_test_name_fails_static_planning(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "test_dynamic.py").write_text(
+        with temporary_root() as root:
+            fixture = (
                 "import unittest\n"
                 "class DynamicTests(unittest.TestCase):\n"
                 "    def test_visible(self):\n"
                 "        pass\n"
                 "suffix = 'late'\n"
-                "setattr(DynamicTests, f'test_{suffix}', lambda self: None)\n",
-                encoding="utf-8",
             )
-            result = plan_fixture(root, root / "plan.json", match="test_dynamic")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("dynamically assigned test", result.stderr)
+            for source, diagnostic in (
+                ("setattr(DynamicTests, f'test_{suffix}', lambda self: None)", "dynamically assigned test"),
+                ("def f(v=setattr(DynamicTests, suffix, None)): pass", "dynamically assigned test"),
+                ("class C:\n    test_name: str", "dynamically assigned test"),
+                ("if True:\n    async def load_tests(): pass", "load_tests discovery hook"),
+            ):
+                with self.subTest(source=source):
+                    (root / "test_dynamic.py").write_text(fixture + source + "\n", encoding="utf-8")
+                    result = plan_fixture(root, root / "plan.json", match="test_dynamic")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(diagnostic, result.stderr)
 
     def test_top_level_class_test_assignment_fails_static_planning(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "test_assignment.py").write_text(
                 "import unittest\n"
                 "class AssignmentTests(unittest.TestCase):\n"
@@ -285,8 +332,7 @@ class PlanFailureTests(unittest.TestCase):
             self.assertIn("dynamically assigned test", result.stderr)
 
     def test_boolean_timing_duration_fails_plan(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             make_fixture(root)
             quarantine = root / "quarantine.json"
             make_quarantine(quarantine)
@@ -379,8 +425,7 @@ class RunShardTests(unittest.TestCase):
     """run.py executes exactly the planned IDs, fail-closed on failures."""
 
     def test_run_shards_and_quarantine_cover_fixture_exactly_once(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             expected = make_fixture(root)
             plan_path = root / "plan.json"
             result = plan_fixture(root, plan_path)
@@ -403,9 +448,7 @@ class RunShardTests(unittest.TestCase):
                 )
                 self.assertEqual(ran.returncode, 0, ran.stderr)
                 payload = json.loads(out.read_text(encoding="utf-8"))
-                self.assertEqual(payload["attempt"], 1)
-                self.assertEqual(payload["failures"], [])
-                self.assertEqual(payload["errors"], [])
+                assert_fields(self, payload, attempt=1, failures=[], errors=[])
                 planned = payload["planned"]
                 self.assertEqual(
                     sorted(payload["executed"] + payload["skipped"]), sorted(planned)
@@ -415,8 +458,7 @@ class RunShardTests(unittest.TestCase):
             self.assertEqual(sorted(executed), expected)
 
     def test_run_fails_closed_when_a_test_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "test_delta.py").write_text(
                 "import unittest\n"
                 "class TestDelta(unittest.TestCase):\n"
@@ -459,8 +501,7 @@ class RunShardTests(unittest.TestCase):
             )
             self.assertNotEqual(ran.returncode, 0)
             payload = json.loads(out.read_text(encoding="utf-8"))
-            self.assertEqual(payload["failures"], ["test_delta.TestDelta.test_bad"])
-            self.assertEqual(payload["attempt"], 1)
+            assert_fields(self, payload, failures=["test_delta.TestDelta.test_bad"], attempt=1)
             ran = run_tool(
                 RUN_PY, "--plan", str(plan_path), "--lane", "fixture", "--shard", "0",
                 "--attempt", "3", "--out", str(out), "--start-dir", str(root),
@@ -475,8 +516,7 @@ class RunShardTests(unittest.TestCase):
             self.assertFalse((root / "never.json").exists())
 
     def test_run_subtest_recording_failure_and_error_dominance(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "test_subtests.py").write_text(
                 "import unittest\n"
                 "class TestSub(unittest.TestCase):\n"
@@ -537,8 +577,7 @@ class RunShardTests(unittest.TestCase):
             self.assertIn("test_subtests.TestSub.test_sub_passing", payload["executed"])
 
     def test_run_monotone_outcome_hierarchy_and_subtest_normalization(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             (root / "test_monotone.py").write_text(
                 "import unittest\n"
                 "class TestSubtestErrorThenAssert(unittest.TestCase):\n"
@@ -1063,8 +1102,7 @@ class EventLaneAggregateTests(AggregateFixture):
         )
         windows = {lane for lanes in aggregate_mod.EXPECTED_LANES.values() for lane in lanes if lane.startswith("windows-")}
         self.assertEqual(windows, {"windows-3.12"})
-        self.assertIn("--lane windows-3.12 --shard", workflow)
-        self.assertIn("--event ${{ github.event_name }}", workflow)
+        assert_contains(self, workflow, "--lane windows-3.12 --shard", "--event ${{ github.event_name }}")
 
     def test_every_shard_result_is_named_and_stamped_by_run_attempt(self) -> None:
         # Issue #1894: a re-run attempt's result must never share a name with

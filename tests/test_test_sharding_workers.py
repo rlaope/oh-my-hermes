@@ -87,6 +87,29 @@ class WorkerMergeTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
 
+    def test_worker_queue_keeps_plan_priorities_without_reordering_serial_runs(self) -> None:
+        from tools.test_sharding.aggregate import load_plan
+        from tools.test_sharding.run import load_plan_ids, load_suite, plan_units
+
+        write_modules(self.root, {
+            "test_fast_module": _PASSING.format(name="Fast"),
+            "test_slow_module": _PASSING.format(name="Slow"),
+            "test_solo_module": _PASSING.format(name="Solo"),
+        })
+        path = plan(self.root, quarantine_match="test_solo_module")
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        fast, slow = payload["shards"]["0"][:2], payload["shards"]["0"][2:]
+        payload["shards"]["0"] = slow + fast
+        write_json(path, payload)
+        self.addCleanup(sys.path.__setitem__, slice(None), sys.path.copy())
+        for name in ("test_fast_module", "test_slow_module"):
+            self.addCleanup(sys.modules.pop, name, None)
+        _, planned = load_plan_ids(path, 0, parallel=True)
+        self.assertEqual(plan_units(load_suite(planned, self.root)), [tuple(slow), tuple(fast)])
+        self.assertEqual(load_plan_ids(path, 0), ("shard", fast + slow))
+        self.assertEqual(load_plan(path)[0], tuple(fast + slow))
+        self.assertEqual(load_plan_ids(path, None, parallel=True), load_plan_ids(path, None))
+
     def test_parallel_result_matches_serial_result(self) -> None:
         write_modules(self.root, {
             "test_alpha": _PASSING.format(name="Alpha"),

@@ -73,7 +73,24 @@ lanes, so it gets its own plan. The `plan` job writes two files into the
 `shard-plan` artifact from the same inventory, timing history, and quarantine:
 `plan.json` with 3 shards for each Linux lane, and `plan-windows.json` with
 6 shards for `windows-3.12`. Both are deterministic, so identical inputs give
-byte-identical plans.
+byte-identical plans. The planner reads the sources, change list, quarantine
+and timing history once. The same invocation writes the Windows assignment
+with `--additional-plan 6 90 shard-plan/plan-windows.json`. The planning job
+needs only the Python standard library.
+
+With timing history for the selected tests, `--workers 4` converts the
+serial costs below to worker-seconds before balancing. A module that fits
+within half of one worker’s average test load stays on one shard so its
+fixtures run once per lane. Larger modules balance by test ID. Within each shard,
+workers take the modules with the largest estimated totals first. Each
+module keeps its test order and runs on one worker in that shard. Without
+measurements the original alphabetical queue and count-based weights apply.
+The serial quarantine and the aggregate still use sorted test IDs.
+
+Distribution tests serialize builds that share the checkout's setuptools
+staging area. npm, Bun and Homebrew consumers build one wheel per test
+class and copy it into a fresh directory for each test. The reproducibility
+check builds both artifacts independently on each attempt.
 
 `aggregate.py` binds each lane to the plan it ran (`--lane-plan
 windows-3.12=shard-plan/plan-windows.json`; every other lane uses `--plan`).

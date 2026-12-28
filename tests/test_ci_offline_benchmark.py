@@ -74,7 +74,11 @@ class CiOfflineBenchmarkTests(unittest.TestCase):
 
         self.assertIn("fromJSON('[\"3.11\"]') || fromJSON('[\"3.11\", \"3.13\"]')", workflow)
         self.assertIn("--lane windows-3.12 --shard", workflow)
-        self.assertIn("python tools/test_sharding/plan.py --shards 3", workflow)
+        planner = workflow.split("  plan:", 1)[1].split("  test:", 1)[0]
+        self.assertNotIn("pip install", planner)
+        self.assertEqual(workflow.count("python tools/test_sharding/plan.py"), 1)
+        self.assertIn("python tools/test_sharding/plan.py --shards 3 --shard0-offset 25", planner)
+        self.assertIn("--out shard-plan/plan.json --workers 4", planner)
         # Each lane runs its shard list and, in its last shard's job, the
         # serial quarantine -- both from the plan that lane was given.
         self.assertEqual(
@@ -84,7 +88,7 @@ class CiOfflineBenchmarkTests(unittest.TestCase):
         self.assertIn("--lane linux-${{ matrix.python-version }} --quarantine", workflow)
         # The Windows lane runs its own 6-shard plan over the same inventory,
         # and the aggregate reconciles that lane against it.
-        self.assertIn("python tools/test_sharding/plan.py --shards 6", workflow)
+        self.assertIn("--additional-plan 6 90 shard-plan/plan-windows.json $SCOPE_ARGS", planner)
         self.assertEqual(
             workflow.count("python tools/test_sharding/run.py --plan shard-plan/plan-windows.json"),
             2,

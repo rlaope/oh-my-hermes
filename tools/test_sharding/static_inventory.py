@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections import deque
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
@@ -52,51 +53,47 @@ def _reference(node: ast.expr, aliases: dict[str, str], module: str) -> str:
             raise ShardingError(f"unsupported dynamic base class in {module}")
 
 
+def _assigns_test(node: ast.stmt, *, class_body: bool) -> bool:
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, ast.AnnAssign):
+        targets = [node.target]
+    else:
+        return False
+    return any(
+        isinstance(target, ast.Attribute) and target.attr.startswith("test")
+        or class_body and isinstance(target, ast.Name) and target.id.startswith("test")
+        for target in targets
+    )
+
+
 def _reject_dynamic_shapes(tree: ast.Module, module: str, is_test_module: bool) -> None:
     if not is_test_module:
         return
-    for node in ast.walk(tree):
+    # Preserve ast.walk's breadth-first diagnostic order. Names, constants
+    # and operators contain no statements or calls, even inside decorators.
+    pending: deque[ast.AST] = deque([tree])
+    while pending:
+        node = pending.popleft()
+        if not node._fields or isinstance(node, (ast.Name, ast.Constant)):
+            continue
+        pending.extend(ast.iter_child_nodes(node))
+        if not isinstance(node, (ast.stmt, ast.Call)):
+            continue
         match node:
             case ast.FunctionDef(name="load_tests") | ast.AsyncFunctionDef(name="load_tests"):
                 raise ShardingError(f"unsupported load_tests discovery hook in {module}")
             case ast.ClassDef(body=body):
-                for member in body:
-                    match member:
-                        case ast.Assign(targets=targets):
-                            if any(
-                                isinstance(target, ast.Name | ast.Attribute)
-                                and (
-                                    (isinstance(target, ast.Name) and target.id.startswith("test"))
-                                    or (
-                                        isinstance(target, ast.Attribute)
-                                        and target.attr.startswith("test")
-                                    )
-                                )
-                                for target in targets
-                            ):
-                                raise ShardingError(
-                                    f"unsupported dynamically assigned test in {module}"
-                                )
-                        case ast.AnnAssign(target=ast.Name(id=name)) if name.startswith("test"):
-                            raise ShardingError(
-                                f"unsupported dynamically assigned test in {module}"
-                            )
-                        case ast.AnnAssign(target=ast.Attribute(attr=name)) if name.startswith("test"):
-                            raise ShardingError(
-                                f"unsupported dynamically assigned test in {module}"
-                            )
-            case ast.Assign(targets=targets):
-                if any(
-                    isinstance(target, ast.Attribute) and target.attr.startswith("test")
-                    for target in targets
-                ):
-                    raise ShardingError(f"unsupported dynamically assigned test in {module}")
-            case ast.AnnAssign(target=ast.Attribute(attr=name)) if name.startswith("test"):
-                raise ShardingError(f"unsupported dynamically assigned test in {module}")
+                dynamic = any(_assigns_test(member, class_body=True) for member in body)
+            case ast.Assign() | ast.AnnAssign():
+                dynamic = _assigns_test(node, class_body=False)
             case ast.Call(func=ast.Name(id="setattr"), args=arguments) if len(arguments) >= 2:
                 name = arguments[1]
-                if not isinstance(name, ast.Constant) or not isinstance(name.value, str) or name.value.startswith("test"):
-                    raise ShardingError(f"unsupported dynamically assigned test in {module}")
+                dynamic = not isinstance(name, ast.Constant) or not isinstance(name.value, str) or name.value.startswith("test")
+            case _:
+                continue
+        if dynamic:
+            raise ShardingError(f"unsupported dynamically assigned test in {module}")
 
 
 def _parse_sources(root: Path) -> tuple[dict[str, ClassSource], dict[str, ModuleSource]]:
