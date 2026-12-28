@@ -33,7 +33,11 @@ LANES = (
 )
 LANE_FALLBACK = "Research and company ops"
 ORIGIN = "https://omher.app"
-SHARE_ALT = "Oh My Hermes brings parallel agents and verified results to Hermes Agent."
+# The spelling link previews and page titles use; visible page text keeps "Oh My Hermes".
+SITE_NAME = "Oh-My-Hermes"
+# Services cache a preview picture by its address: raise v when the picture changes.
+SHARE_IMAGE = "https://omher.app/assets/og/omh-share.png?v=2"
+SHARE_ALT = f"{SITE_NAME}: apps and skills for Hermes Agent."
 # One public page per lane: (url slug, page name, what the lane's skills do,
 # related focused guide (path, label) or None).
 LANE_PAGES = {
@@ -270,11 +274,11 @@ def page_head(title: str, social_title: str, description: str, url: str, up: str
     <meta name="description" content="{desc}">
     <link rel="canonical" href="{url}">
     <meta property="og:type" content="article">
-    <meta property="og:site_name" content="Oh My Hermes">
+    <meta property="og:site_name" content="{SITE_NAME}">
     <meta property="og:title" content="{social}">
     <meta property="og:description" content="{desc}">
     <meta property="og:url" content="{url}">
-    <meta property="og:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta property="og:image" content="{SHARE_IMAGE}">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
@@ -282,7 +286,7 @@ def page_head(title: str, social_title: str, description: str, url: str, up: str
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="{social}">
     <meta name="twitter:description" content="{desc}">
-    <meta name="twitter:image" content="https://omher.app/assets/og/omh-share.png">
+    <meta name="twitter:image" content="{SHARE_IMAGE}">
     <meta name="twitter:image:alt" content="{SHARE_ALT}">
     <meta name="twitter:site" content="@rlaope">
     <meta name="twitter:creator" content="@rlaope">
@@ -448,7 +452,7 @@ def render(recs: list[dict]) -> str:
     toc_html = "\n        ".join(toc)
     return (
         page_head(
-            "OMH skills · What each skill does | Oh My Hermes",
+            f"OMH skills · What each skill does | {SITE_NAME}",
             "OMH skills · What each skill does",
             description,
             f"{ORIGIN}/docs/skills/",
@@ -553,7 +557,7 @@ def render_lane(recs: list[dict], key: str) -> str:
     ]
     return (
         page_head(
-            f"{name} skills for Hermes Agent | Oh My Hermes",
+            f"{name} skills for Hermes Agent | {SITE_NAME}",
             f"{name} skills for Hermes Agent",
             description,
             url,
