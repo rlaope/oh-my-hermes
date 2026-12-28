@@ -4,7 +4,7 @@
 // is low or critical, from the event and from `diskWatch`'s answer, asked again every minute (no system call: the
 // shell answers its last reading). Settings › General picks the warn value, saved on this computer in
 // `omher.diskWarn`. Nothing is ever deleted.
-import { useSyncExternalStore } from "react";
+import { useListenerSnapshot } from "./useListenerSnapshot";
 import { t } from "../i18n";
 import type { Note } from "./notify";
 
@@ -72,14 +72,7 @@ function set(s: DiskState | null | undefined): void {
 
 /** The current reading (the chip). */
 export function useDisk(): DiskState {
-  return useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    () => now,
-    () => now,
-  );
+  return useListenerSnapshot(subs, () => now);
 }
 
 let host: DiskHost | null = null;

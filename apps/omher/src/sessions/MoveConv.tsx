@@ -2,7 +2,8 @@
 // first has the shell check that computer (read-only), then says what the move does; only its Move button moves the
 // conversation (sessions.ts `moveTo`). One dialog at a time, mounted once in the TERMINALS list; convMove.ts holds the
 // rules.
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import { remoteOnly } from "../app/remote";
@@ -49,14 +50,7 @@ const hold = (h: typeof held) => {
 
 /** The dialog, mounted once in the TERMINALS list. */
 export function MoveConvAsk() {
-  const now = useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    () => asking,
-    () => asking,
-  );
+  const now = useListenerSnapshot(subs, () => asking);
   if (!now) return null;
   return <MoveCard key={now.rec.id} rec={now.rec} at={now.at} back={now.back} />;
 }
@@ -71,14 +65,7 @@ function MoveCard({ rec, at, back }: { rec: SessionRec; at: { x: number; y: numb
   const places = useRemotePlaces().filter((p) => p.on !== "server");
   const [on, setOn] = useState(places[0]?.on ?? "");
   const [local, setStep] = useState<Step>({ kind: "checking" });
-  const kept = useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    () => held,
-    () => held,
-  );
+  const kept = useListenerSnapshot(subs, () => held);
   const step: Step = kept?.id === rec.id ? kept.step : local;
   const state = useAgentState(rec.id);
   const busy = busyState(state);

@@ -4,7 +4,7 @@
 // `cpu-hogs` carries the current hogs whenever that list changes: the sidebar chip shows the hottest while there is one.
 // Settings › General's "Warn when another app keeps the CPU busy" (on by default, saved on this computer in
 // `omher.cpuWarn`) turns the reading itself on and off.
-import { useSyncExternalStore } from "react";
+import { useListenerSnapshot } from "./useListenerSnapshot";
 import { cpuHogNote, type Note } from "./notify";
 
 export interface CpuHog {
@@ -52,14 +52,7 @@ function set(hogs: CpuHog[] | null | undefined): void {
 
 /** The current hogs, hottest first (the chip). */
 export function useCpuHogs(): CpuHog[] {
-  return useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    () => now,
-    () => now,
-  );
+  return useListenerSnapshot(subs, () => now);
 }
 
 let host: CpuHost | null = null;

@@ -4,7 +4,8 @@
 // limited) and auto-switch is on, the next signed-in account with room becomes the one new sessions use, with one
 // quiet line in the bot chat; when none has room, that is said once per episode instead. Codex switches at most once
 // every CODEX_SWITCH_EVERY_S, also across a reload. Running sessions are never touched.
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
+import { useListenerSnapshot } from "../../lib/useListenerSnapshot";
 import type { AccountCli, AccountGroup } from "../../lib/protocol";
 import { getStore, notifyEnabled, useStore } from "../../state/store";
 import { showNote } from "../../lib/notify";
@@ -291,14 +292,7 @@ export const accountStatuses = (): Snap["status"] => snap.status;
 export const accountGroups = (): AccountGroup[] | null => snap.groups;
 
 export function useAccounts(): Snap {
-  return useSyncExternalStore(
-    (f) => {
-      fns.add(f);
-      return () => fns.delete(f);
-    },
-    () => snap,
-    () => snap,
-  );
+  return useListenerSnapshot(fns, () => snap);
 }
 
 /** The bridge says the accounts changed. What the auto-switch itself changed is read, and switches nothing more. */

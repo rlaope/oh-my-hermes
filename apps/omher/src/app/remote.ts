@@ -2,7 +2,7 @@
 // to that server's bridge. The page learns the mode from `bridge_status` (`mode: "remote"`, `host`, `label`), which the
 // gate polls; this module keeps the last answer so any gate that would hand THIS computer's folders or files to a bot
 // can ask `remoteOnly()` (a bot there cannot read a folder here, the same reason a peer bot is never offered one).
-import { useSyncExternalStore } from "react";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 
 export interface ServerMode {
   mode: "local" | "remote";
@@ -47,14 +47,7 @@ export const phonePage = (): boolean =>
 export const remoteOnly = (): boolean => current.mode === "remote";
 
 export function useServerMode(): ServerMode {
-  return useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    () => current,
-    () => current,
-  );
+  return useListenerSnapshot(subs, () => current);
 }
 
 /** How the server is named on screen: its label, else the host. */

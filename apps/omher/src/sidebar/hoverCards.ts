@@ -1,7 +1,7 @@
 // Settings › General › Sidebar: "Show details on hover". On (the default) a sidebar mark opens its details card when
 // the pointer rests on it (the usage meters' card); off, the card opens only on a click. Saved on this computer in
 // `omher.hoverCards`.
-import { useSyncExternalStore } from "react";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 
 const KEY = "omher.hoverCards";
 const subs = new Set<() => void>();
@@ -26,12 +26,5 @@ export function setHoverCards(on: boolean): void {
 
 /** The setting, re-read when Settings changes it. */
 export function useHoverCards(): boolean {
-  return useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    hoverCards,
-    hoverCards,
-  );
+  return useListenerSnapshot(subs, hoverCards);
 }

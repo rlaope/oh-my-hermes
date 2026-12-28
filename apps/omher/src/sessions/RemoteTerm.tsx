@@ -2,6 +2,7 @@
 // row's connection line, and End session's confirmation. The row itself is a TermRow (SessionsSection.tsx); sessions.ts
 // starts, reconnects and ends it (rterm.ts holds the rules).
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import { serverLabel, useServerMode } from "../app/remote";
@@ -291,14 +292,7 @@ const W = 260;
 /** The confirmation, mounted once in the TERMINALS list. Cancel is the default; End session runs the one fixed `ssh`
  *  (sessions.ts `endRemote`), and the row closes when it is done, or the card says why it could not. */
 export function RemoteEndAsk() {
-  const now = useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    () => asking,
-    () => asking,
-  );
+  const now = useListenerSnapshot(subs, () => asking);
   if (!now) return null;
   return <EndCard key={now.rec.id} rec={now.rec} at={now.at} back={now.back} />;
 }

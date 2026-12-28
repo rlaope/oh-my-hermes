@@ -5,7 +5,8 @@
 // link's own path, query and fragment; Open here instead opens the link as written; Cancel does nothing. Open may be
 // remembered per computer in this module's memory only, so a restart asks again.
 // In a plain browser (dev, e2e) a mock host plays the shell: it starts nothing and opens the rewritten link in a tab.
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import { isRemote } from "./peerKey";
 import { onPeerRemoved, peerList } from "./links";
 
@@ -159,14 +160,7 @@ export function useForwards(): ForwardInfo[] {
     const id = setInterval(() => void refreshForwards(), 5000);
     return () => clearInterval(id);
   }, []);
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => forwards,
-    () => forwards,
-  );
+  return useListenerSnapshot(listeners, () => forwards);
 }
 
 export async function stopForward(peer: string, port: number): Promise<void> {
@@ -232,14 +226,7 @@ export function closeAsk(req: ForwardAskReq): void {
 export const askingNow = (): ForwardAskReq | null => asking;
 
 export function useForwardAsk(): ForwardAskReq | null {
-  return useSyncExternalStore(
-    (l) => {
-      askListeners.add(l);
-      return () => askListeners.delete(l);
-    },
-    () => asking,
-    () => asking,
-  );
+  return useListenerSnapshot(askListeners, () => asking);
 }
 
 /** A click on a link that applies: ask, or, when Open was remembered for that computer, open through the forward

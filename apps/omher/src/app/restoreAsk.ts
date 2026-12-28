@@ -12,7 +12,7 @@
 //   question stays open for the next start.
 // - Decide later (Esc): nothing is restored and nothing removed; the question waits as a Needs-you entry, and at the
 //   next start too (ASK_KEY stays pending, naming the rows it holds), until it is answered.
-import { useSyncExternalStore } from "react";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import { getSessions } from "../sessions/sessions";
 import { readTermSettings } from "../sessions/term/settings";
 import { sessionEnding } from "./sessionEnd";
@@ -66,14 +66,7 @@ export function onAskChange(f: () => void): () => void {
 export const askView = (): AskView | null => view;
 
 export function useRestoreAsk(): AskView | null {
-  return useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    askView,
-    askView,
-  );
+  return useListenerSnapshot(subs, askView);
 }
 
 /** The rows held back while the question waits: the resume snapshot keeps them, so nothing is lost. */

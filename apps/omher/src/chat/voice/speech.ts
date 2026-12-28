@@ -2,7 +2,7 @@
 // another, one answer at a time. Starting another, Stop, a chat switch or an unmount ends what plays and asks for no
 // later part; a part already asked for ahead is still made by Hermes and dropped when it arrives. The audio lives in
 // an object URL only while its part plays.
-import { useSyncExternalStore } from "react";
+import { useListenerSnapshot } from "../../lib/useListenerSnapshot";
 import type { VoiceInfo, VoiceSpeech } from "../../lib/protocol";
 
 /** Hermes' own Desktop gives up on audio that neither plays nor fails for this long (voice-playback.ts). */
@@ -203,14 +203,7 @@ export function claimMic(cancel: () => void): () => void {
   };
 }
 export function useMicBusy(): boolean {
-  return useSyncExternalStore(
-    (f) => {
-      micSubs.add(f);
-      return () => micSubs.delete(f);
-    },
-    () => micBusy || micOwner !== null,
-    () => micBusy || micOwner !== null,
-  );
+  return useListenerSnapshot(micSubs, () => micBusy || micOwner !== null);
 }
 
 /** `voice.info` per bot, asked once per window (a failed ask is asked again next time). */

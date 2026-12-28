@@ -1,7 +1,8 @@
 // Keeps the bridge in step with the desktop shell's SSH links: a link that comes up is attached to the bridge
 // (`peers.attach`, its bots join the list as `<peer>:<name>`), and a link that goes away or is removed is detached.
 // The same state feeds the SSH marker's status line and Settings › Remote machines.
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import { BridgeClient } from "../lib/bridge";
 import { getStore } from "../state/store";
 import { getPeersHost, type PeerStatus } from "./host";
@@ -125,14 +126,7 @@ export function usePeers(): PeerStatus[] {
   useEffect(() => {
     void startPeers();
   }, []);
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => peers,
-    () => peers,
-  );
+  return useListenerSnapshot(listeners, () => peers);
 }
 
 /** One peer's link state by id. */

@@ -1,7 +1,8 @@
 // The person's own VRM files for the character, kept in this page's IndexedDB (database `omher-her`, store `models`:
 // the name and the file's bytes) on this computer only, so they outlive a restart. Nothing goes to Hermes or anywhere
 // else; the picker adds and removes them and the dock draws one through an object URL it revokes after the load.
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
+import { useListenerSnapshot } from "../lib/useListenerSnapshot";
 import { isGlb, nameFromFile, ownId, ownKey } from "./characters";
 
 const DB = "omher-her";
@@ -94,14 +95,7 @@ export function useOwnModels(): OwnModel[] {
       console.warn("oh-my-her: own models not read:", e);
     });
   }, []);
-  return useSyncExternalStore(
-    (fn) => {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    },
-    () => list,
-    () => list,
-  );
+  return useListenerSnapshot(listeners, () => list);
 }
 
 /** Keep a VRM file the person chose; returns its id. Throws NotVrm for anything else, or the storage's own error. */
