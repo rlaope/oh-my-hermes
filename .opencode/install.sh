@@ -98,7 +98,8 @@ printf '%s\n' "$checksums" | while IFS= read -r row; do
     esac
 done
 printf '%s\n' "$paths" | while IFS= read -r path; do
-    mkdir -p "$target/${path%/*}"
+    parent="$target/${path%/*}"
+    [ -d "$parent" ] || mkdir -p "$parent"
     cp "$source/$path" "$target/$path"
 done
 verify "$target"
