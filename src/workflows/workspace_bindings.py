@@ -131,6 +131,7 @@ from ..system.append_only_store import (
 )
 from ..system.local_store import file_lock, read_jsonl_objects, utc_now
 from ..system.paths import OmhPaths, expand_path
+from . import _execution_claim_keys
 
 
 WORKSPACE_BINDING_SCHEMA_VERSION: Final[str] = "workspace_binding_guard/v1"
@@ -416,32 +417,7 @@ RECOVERY_GUIDANCE: Final[dict[str, str]] = {
 # is named and refused by name first. Mirrors
 # `approval_receipts._EXECUTION_CLAIM_KEYS` rather than importing a private name
 # across modules; `tests/test_workspace_binding_guard.py` pins the two equal.
-EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "applied",
-        "attempted",
-        "completed",
-        "dispatched",
-        "effect_applied",
-        "enforced",
-        "executed",
-        "execution",
-        "execution_result",
-        "exit_code",
-        "external_ref",
-        "host_applied",
-        "observed",
-        "observed_at",
-        "observed_result",
-        "outcome",
-        "performed",
-        "ran",
-        "result",
-        "status",
-        "succeeded",
-        "success",
-    }
-)
+EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = _execution_claim_keys()
 
 # The store label every error line and every reference fault is reported under.
 _LABEL: Final[str] = "workspace_binding"

@@ -110,6 +110,7 @@ from ..system.append_only_store import (
 )
 from ..system.local_store import file_lock, read_jsonl_objects, utc_now
 from ..system.paths import OmhPaths
+from . import _execution_claim_keys
 
 
 RUN_LINEAGE_CHECKPOINT_SCHEMA_VERSION: Final[str] = "run_lineage_checkpoint/v1"
@@ -296,32 +297,7 @@ ARTIFACT_REF_LIMIT: Final[int] = 12
 # `workspace_bindings.EXECUTION_CLAIM_KEYS` rather than importing across two
 # unrelated record families; `tests/test_run_lineage_checkpoint.py` pins them
 # equal so the two cannot drift.
-EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "applied",
-        "attempted",
-        "completed",
-        "dispatched",
-        "effect_applied",
-        "enforced",
-        "executed",
-        "execution",
-        "execution_result",
-        "exit_code",
-        "external_ref",
-        "host_applied",
-        "observed",
-        "observed_at",
-        "observed_result",
-        "outcome",
-        "performed",
-        "ran",
-        "result",
-        "status",
-        "succeeded",
-        "success",
-    }
-)
+EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = _execution_claim_keys()
 
 # Why a reconstruction stopped. Closed ids rather than sentences, for the reason
 # `workspace_bindings.RECOVERY_ACTIONS` is: localized copy is then a lookup per

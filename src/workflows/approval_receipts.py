@@ -114,6 +114,7 @@ from ..system.append_only_store import (
 )
 from ..system.local_store import file_lock, read_jsonl_objects, utc_now
 from ..system.paths import OmhPaths
+from . import _execution_claim_keys
 
 
 APPROVAL_RECEIPT_SCHEMA_VERSION: Final[str] = "approval_receipt/v1"
@@ -321,32 +322,7 @@ REFUSAL_REASONS: Final[dict[str, str]] = {
 # point of this family is that an approval is not an outcome -- so the shape is
 # named and refused by name first. Enforcing E of #800: a record asserting that
 # something ran is not constructible here.
-_EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "applied",
-        "attempted",
-        "completed",
-        "dispatched",
-        "effect_applied",
-        "enforced",
-        "executed",
-        "execution",
-        "execution_result",
-        "exit_code",
-        "external_ref",
-        "host_applied",
-        "observed",
-        "observed_at",
-        "observed_result",
-        "outcome",
-        "performed",
-        "ran",
-        "result",
-        "status",
-        "succeeded",
-        "success",
-    }
-)
+_EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = _execution_claim_keys()
 
 # The store label every error line and every reference fault is reported under.
 _LABEL: Final[str] = "approval_receipt"

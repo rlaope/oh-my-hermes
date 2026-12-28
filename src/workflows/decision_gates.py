@@ -181,6 +181,7 @@ from .approval_receipts import (
     approval_age_seconds,
 )
 from ..plugin_bundle.omh.iso_datetime import strict_fromisoformat
+from . import _execution_claim_keys
 
 
 DECISION_GATE_SCHEMA_VERSION: Final[str] = "decision_gate/v1"
@@ -460,32 +461,7 @@ GATE_REFUSAL_REASONS: Final[dict[str, str]] = {
 # named and refused by name first. Mirrors `run_lineage.EXECUTION_CLAIM_KEYS`
 # rather than importing across two unrelated record families;
 # `tests/test_decision_gate.py` pins them equal so the two cannot drift.
-EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "applied",
-        "attempted",
-        "completed",
-        "dispatched",
-        "effect_applied",
-        "enforced",
-        "executed",
-        "execution",
-        "execution_result",
-        "exit_code",
-        "external_ref",
-        "host_applied",
-        "observed",
-        "observed_at",
-        "observed_result",
-        "outcome",
-        "performed",
-        "ran",
-        "result",
-        "status",
-        "succeeded",
-        "success",
-    }
-)
+EXECUTION_CLAIM_KEYS: Final[frozenset[str]] = _execution_claim_keys()
 
 # The store label every error line and every reference fault is reported under.
 _LABEL: Final[str] = "decision_gate"
