@@ -2322,6 +2322,21 @@ def _verification(intent: str, action: str, workflow: str, target_paths: Sequenc
     return checks
 
 
+def _executor_evidence_contract() -> dict[str, list[str]]:
+    return {
+        "prepared_is_not": ["dispatch", "implementation", "verification", "review", "ci", "merge"],
+        "observed_required_for": [
+            "executor_dispatch",
+            "executor_result",
+            "verification",
+            "review",
+            "ci",
+            "merge_readiness",
+            "merge",
+        ],
+    }
+
+
 def _executor_handoff(
     executor_target: str,
     delegation: CodingDelegation,
@@ -2438,18 +2453,7 @@ def _executor_handoff(
             ],
             "review_fields": ["review_comments_addressed", "remaining_review_risks"],
         },
-        "evidence_contract": {
-            "prepared_is_not": ["dispatch", "implementation", "verification", "review", "ci", "merge"],
-            "observed_required_for": [
-                "executor_dispatch",
-                "executor_result",
-                "verification",
-                "review",
-                "ci",
-                "merge_readiness",
-                "merge",
-            ],
-        },
+        "evidence_contract": _executor_evidence_contract(),
         "harness_quality": harness_quality_contract(delegation.recommended_harness),
     }
     return handoff
@@ -2507,18 +2511,7 @@ def _prompt_handoff(
             "workflow": delegation.review_workflow,
             "evidence_required": "Review evidence must be reported by the chosen executor or wrapper after real work occurs.",
         },
-        "evidence_contract": {
-            "prepared_is_not": ["dispatch", "implementation", "verification", "review", "ci", "merge"],
-            "observed_required_for": [
-                "executor_dispatch",
-                "executor_result",
-                "verification",
-                "review",
-                "ci",
-                "merge_readiness",
-                "merge",
-            ],
-        },
+        "evidence_contract": _executor_evidence_contract(),
         "harness_quality": with_wrapper_actions(
             harness_quality_contract(delegation.recommended_harness),
             ("show_prompt_handoff", "copy_prompt_handoff", "choose_executor", "show_status"),
@@ -2529,6 +2522,19 @@ def _prompt_handoff(
     if profile == "claude-code":
         handoff["session_observation_contract"] = _claude_code_session_observation_contract()
     return handoff
+
+
+_RUNTIME_HANDOFF_EVENTS = (
+    "runtime_start",
+    "worktree_creation",
+    "worker_dispatch",
+    "worker_result",
+    "verification",
+    "review",
+    "ci",
+    "merge_readiness",
+    "merge",
+)
 
 
 def _runtime_handoff(
@@ -2639,28 +2645,8 @@ def _runtime_handoff(
                 f"{profile} --event <runtime_start|worktree_creation|worker_dispatch|worker_result|verification|review|ci|merge_readiness|merge> "
                 "--status <observed|blocked|cancelled|failed|not_observed> --summary <observed metadata>"
             ),
-            "allowed_events": [
-                "runtime_start",
-                "worktree_creation",
-                "worker_dispatch",
-                "worker_result",
-                "verification",
-                "review",
-                "ci",
-                "merge_readiness",
-                "merge",
-            ],
-            "status_ladder": [
-                "runtime_start",
-                "worktree_creation",
-                "worker_dispatch",
-                "worker_result",
-                "verification",
-                "review",
-                "ci",
-                "merge_readiness",
-                "merge",
-            ],
+            "allowed_events": [*_RUNTIME_HANDOFF_EVENTS],
+            "status_ladder": [*_RUNTIME_HANDOFF_EVENTS],
             "claim_boundary": (
                 "Runtime templates are prepared guidance. Runtime status changes only when a wrapper or operator records "
                 "runtime_observation/v1 evidence."
@@ -2696,17 +2682,7 @@ def _runtime_handoff(
                 "ci",
                 "merge",
             ],
-            "observed_required_for": [
-                "runtime_start",
-                "worktree_creation",
-                "worker_dispatch",
-                "worker_result",
-                "verification",
-                "review",
-                "ci",
-                "merge_readiness",
-                "merge",
-            ],
+            "observed_required_for": [*_RUNTIME_HANDOFF_EVENTS],
         },
         "harness_quality": with_wrapper_actions(
             harness_quality_contract(delegation.recommended_harness),

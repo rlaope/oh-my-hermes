@@ -303,6 +303,16 @@ _FORMAT_PROFILES = {
         "visual_metaphor": "group practical details into one secondary reading area",
     },
 }
+_POSTER_PROFILE_FIELDS = (
+    "label",
+    "visual_grammar",
+    "composition_principle",
+    "type_treatment",
+    "image_strategy",
+    "texture_finish",
+    "background_behavior",
+    "avoid",
+)
 _POSTER_ARCHETYPE_PROFILES = {
     "swiss_grid": {
         "label": "Swiss grid information poster",
@@ -803,16 +813,7 @@ def validate_visual_prompt_card(record: dict[str, Any]) -> list[str]:
             errors.append("poster_archetype_profile.schema_version must be poster_archetype/v1")
         if poster_profile.get("id") != record.get("poster_archetype"):
             errors.append("poster_archetype_profile.id must match poster_archetype")
-        for field in (
-            "label",
-            "visual_grammar",
-            "composition_principle",
-            "type_treatment",
-            "image_strategy",
-            "texture_finish",
-            "background_behavior",
-            "avoid",
-        ):
+        for field in _POSTER_PROFILE_FIELDS:
             if not str(poster_profile.get(field, "")).strip():
                 errors.append(f"poster_archetype_profile.{field} is required")
         best_for = poster_profile.get("best_for")
@@ -1228,20 +1229,10 @@ def _art_direction(archetype: str) -> dict[str, Any]:
 
 def _public_poster_archetype_profile(archetype: str) -> dict[str, Any]:
     profile = _POSTER_ARCHETYPE_PROFILES.get(archetype, {})
-    fields = (
-        "label",
-        "visual_grammar",
-        "composition_principle",
-        "type_treatment",
-        "image_strategy",
-        "texture_finish",
-        "background_behavior",
-        "avoid",
-    )
     return {
         "schema_version": POSTER_ARCHETYPE_SCHEMA_VERSION,
         "id": archetype,
-        **{field: profile.get(field, NOT_SPECIFIED) for field in fields},
+        **{field: profile.get(field, NOT_SPECIFIED) for field in _POSTER_PROFILE_FIELDS},
         "best_for": list(profile.get("best_for", ())),
     }
 
