@@ -4827,9 +4827,10 @@ class RouterContentTests(unittest.TestCase):
         # or reorders a top-level section, this table (and the localized
         # README files) must be updated in the same commit, or the assertions
         # below fail with a message pointing at the drift. This test asserts
-        # structure (heading set and order) and a few historical stale-copy
+        # structure (headings and preview links) and a few historical stale-copy
         # regressions only; it intentionally does not assert prose wording,
         # so natural, non-mechanical per-language translation is allowed.
+        locales = ("ko", "ja", "zh", "ru", "es", "fr", "de", "pt-BR", "it")
         readme_section_translations = (
             ("## Install", {
                 "ko": "## 설치", "ja": "## インストール", "zh": "## 安装",
@@ -4841,10 +4842,10 @@ class RouterContentTests(unittest.TestCase):
                 "ru": "## Что вы получаете", "es": "## Qué obtienes", "fr": "## Ce que vous obtenez",
                 "de": "## Was du bekommst", "pt-BR": "## O que você ganha", "it": "## Cosa ottieni",
             }),
-            ("## Graph Engineering", {
-                locale: "## Graph Engineering"
-                for locale in ("ko", "ja", "zh", "ru", "es", "fr", "de", "pt-BR", "it")
-            }),
+            # Product names also serve as stable anchors for the screenshots.
+            *((heading, dict.fromkeys(locales, heading)) for heading in (
+                "## Oh-My-Hermes Desktop", "## omher desktop", "## OMH Native",
+            )),
             ("## Others", {
                 "ko": "## 기타", "ja": "## その他", "zh": "## 其他",
                 "ru": "## Прочее", "es": "## Otros", "fr": "## Autres",
@@ -4860,7 +4861,7 @@ class RouterContentTests(unittest.TestCase):
         readme = Path("README.md").read_text(encoding="utf-8")
         localized_readmes = {
             locale: Path(f"README.{locale}.md").read_text(encoding="utf-8")
-            for locale in readme_section_translations[0][1]
+            for locale in locales
         }
 
         english_headings = re.findall(r"^## .+$", readme, flags=re.MULTILINE)
@@ -4886,12 +4887,22 @@ class RouterContentTests(unittest.TestCase):
                 "English without updating this locale.",
             )
 
+        previews = [
+            ("#omh-native", "assets/omh-native.svg"),
+            ("#oh-my-hermes-desktop", "assets/omh-desktop.svg"),
+            ("#omher-desktop", "assets/omher-desktop.svg"),
+        ]
+        for _, image in previews:
+            self.assertTrue(Path(image).is_file(), f"Missing README preview {image}")
         # Every README links every README from its language switcher, so a
         # locale added to the table above is reachable from all the others.
         readme_files = ["README.md", *(f"README.{locale}.md" for locale in localized_readmes)]
         for name, text in {"README.md": readme, **{f"README.{k}.md": v for k, v in localized_readmes.items()}}.items():
             for target in readme_files:
                 self.assertIn(f"]({target})", text, f"{name} language switcher is missing {target}")
+            intro = text.split("\n## ", 1)[0]
+            links = re.findall(r'<a href="(#[^"]+)">\s*<img src="([^"]+)"[^>]*>\s*</a>', intro)
+            self.assertEqual(links, previews, f"{name} must link each product preview to its section in order")
 
         # Regression guards for the exact stale onboarding copy identified in
         # issue #639: a four-line request-pipeline block, and a "then ask

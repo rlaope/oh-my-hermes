@@ -31,6 +31,14 @@ Ele nunca altera nem substitui o Hermes, e nunca relata trabalho planejado como 
 
 </div>
 
+<p align="center">
+  <a href="#omh-native"><img src="assets/omh-native.svg" width="31%" alt="omh — Plugin do Hermes Agent que coordena vários agentes e verifica o trabalho deles"></a>&thinsp;
+  <a href="#oh-my-hermes-desktop"><img src="assets/omh-desktop.svg" width="31%" alt="OMH Desktop — Converse com o Hermes, escolha o modelo e acompanhe as tarefas ao vivo"></a>&thinsp;
+  <a href="#omher-desktop"><img src="assets/omher-desktop.svg" width="31%" alt="omher — Bots do Hermes, conversas e salas compartilhadas em um só aplicativo"></a>
+</p>
+
+<br>
+
 ## Instalação
 
 ```sh
@@ -98,20 +106,38 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 <br>
 
-## Graph Engineering
+## Oh-My-Hermes Desktop
 
-**Divida o trabalho em etapas e confira o resultado.**
+Com o OMH Desktop, você conversa com o Hermes e acompanha o trabalho dos agentes em tempo real.<br>
+Escolha o modelo da conversa e abra o DAG para ver a tarefa de cada agente.
+
+<a href="https://omher.app/#desktop"><img src="site/assets/omh-desktop-chat.webp" alt="OMH Desktop com uma conversa local, alterações nos arquivos e o botão de revisão" width="100%"></a>
+
+[Baixar para macOS, Windows ou Linux →](https://omher.app/#desktop) · [Guia do aplicativo](apps/omh-desktop/DESKTOP.md)
+
+<br>
+
+## omher desktop
+
+Gerencie seus bots do Hermes e as respectivas conversas em uma só janela.<br>
+Abra um bot para responder ou conferir as tarefas em andamento. Você também pode reunir vários bots em uma mesma sala.
+
+<a href="https://omher.app/#omher"><img src="assets/omher-hero.webp" alt="O omher mostra a conversa com um bot ao lado do plano em andamento" width="100%"></a>
+
+[Testar a prévia interativa →](https://omher.app/#omher) · [Baixar o omher](https://omher.app/desktop/download/) · [Todas as versões](https://github.com/rlaope/oh-my-hermes/releases?q=omher&expanded=true)
+
+<br>
+
+## OMH Native
+
+O OMH é um plugin do Hermes Agent que coordena vários agentes e verifica o trabalho deles.<br>
+Abra `omh` e use `/dag` para definir um objetivo comum.
 
 ```text
 /dag crie a API, conecte a interface e teste as duas
 ```
 
-**Agents** · `/agents <tarefa>`<br>
-**DAG** · `/dag <tarefa>`<br>
-**Persistent** · `/persistent start <objetivo>`
-
-Seu objetivo vira um grafo de nós pequenos que rodam em paralelo, cada um no seu próprio modelo.<br>
-Um nó separado verifica o objetivo antes de você receber o relatório.
+As etapas independentes são executadas em paralelo. O Hermes verifica o resultado em uma etapa separada antes de apresentá-lo a você.
 
 <p align="center">
   <img src="assets/omh-dag-ulw-tui.gif" alt="A TUI do OMH rodando /dag-ulw: o prompt é digitado, o grafo de sete lanes é definido, as lanes rodam camada por camada em Claude Opus 5.5, GPT-6.1 Sol, DeepSeek V4.1 Flash, GLM 5.3 e Kimi K3.1 Pro, e todas terminam aceitas" width="1000">
