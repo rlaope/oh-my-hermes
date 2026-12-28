@@ -20,9 +20,6 @@ from typing import Any
 from unittest import mock
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.paths import resolve_paths  # noqa: E402
 from omh.workflows.hermes_planning import (  # noqa: E402
     build_hermes_plan_payload,

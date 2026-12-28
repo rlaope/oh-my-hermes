@@ -10,10 +10,7 @@ from _assertions import assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_root
 from _cli_harness import cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
 
-
-load_local_package()
 from omh.local_store import atomic_write_json
 from omh.paths import resolve_paths
 from omh.runtime.run_efficiency import build_run_efficiency_report, parse_run_efficiency_input, write_run_efficiency_report

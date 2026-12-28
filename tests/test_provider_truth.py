@@ -24,9 +24,6 @@ from _fixture_files import write_json_fixture
 from _assertions import assert_excludes, assert_fields
 from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import assert_cli_ok, cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.commands import setup as setup_cmd  # noqa: E402
 from omh.commands.language import LANGUAGE_CODES, tr  # noqa: E402

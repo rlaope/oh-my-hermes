@@ -19,10 +19,7 @@ from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID, AWS_TEMPORARY_ACCESS_KEY_ID
-from _local_package import load_local_package
 from _platform_support import requires_posix_permissions, requires_symlinks
-
-load_local_package()
 from omh.paths import resolve_paths  # noqa: E402
 from omh.plugin_bundle.omh.memory_admission import (  # noqa: E402
     capture_project_memory_candidate,

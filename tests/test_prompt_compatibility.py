@@ -8,11 +8,8 @@ from unittest.mock import patch
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
 from _platform_support import requires_posix, requires_secure_dir_io
 
-
-load_local_package()
 from omh.workflows.prompt_compatibility import audit_prompt_compatibility
 
 

@@ -7,9 +7,6 @@ import unittest
 from typing import Callable
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.workflows.memory_provider_posture import build_memory_provider_posture, parse_memory_provider_posture_input
 from omh.workflows.memory_sync_fidelity_validation import is_metadata_list, metadata_mapping
 

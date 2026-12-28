@@ -6,9 +6,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.chat_router import route_chat_message
 from omh.hermes_ops import build_scheduled_ops_blueprint, validate_hermes_ops_blueprint
 from omh.paths import OmhPaths

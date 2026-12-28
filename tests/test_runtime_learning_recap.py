@@ -10,9 +10,6 @@ from _test_temp_root import temporary_project
 from _assertions import assert_fields
 from _fixture_files import write_json_fixture
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.paths import resolve_paths
 from omh.runtime.artifacts import (
     create_run,

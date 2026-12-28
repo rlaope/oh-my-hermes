@@ -12,9 +12,6 @@ import json
 import unittest
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.routing.localization import normalized_phrase
 from omh.skills.catalog import builtin_definitions

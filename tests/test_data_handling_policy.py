@@ -15,9 +15,6 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.coding.data_handling_policy import (  # noqa: E402
     REASON_AXIS_NOT_DECLARED,

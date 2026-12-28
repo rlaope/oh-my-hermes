@@ -14,10 +14,7 @@ from typing import Protocol
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import assert_cli_ok, cli_homes, run_cli
-from _local_package import load_local_package
 from _typing_support import override
-
-load_local_package()
 from omh.commands.main import build_parser
 from omh.goal_ledger import goal_ledger_path, read_goal_ledger
 from omh.paths import resolve_paths

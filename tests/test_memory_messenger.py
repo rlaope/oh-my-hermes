@@ -31,9 +31,6 @@ import unittest
 from unittest.mock import patch
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.coding_delegation import build_coding_delegation_payload  # noqa: E402
 from omh.paths import resolve_paths  # noqa: E402
 from omh.plugin_bundle.omh.memory_admission import capture_project_memory_candidate  # noqa: E402

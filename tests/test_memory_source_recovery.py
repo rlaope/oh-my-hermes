@@ -22,9 +22,6 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from project_identity_fixture import PROJECT_IDENTITY, memory_paths
 from omh.workflows import memory
 from omh.workflows.memory_evaluation import _seed_retrieval_store, run_memory_retrieval_evaluation

@@ -21,10 +21,7 @@ from tempfile import TemporaryDirectory
 from _assertions import assert_contains, assert_fields
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
 
-
-load_local_package()
 from omh.catalogs.awesome_hermes_agent import (  # noqa: E402
     PACKAGED_COVERAGE_SCOPE,
     awesome_hermes_coverage_payload,

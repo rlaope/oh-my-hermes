@@ -10,9 +10,6 @@ from _fixture_files import write_json_fixture
 from _assertions import assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.paths import resolve_paths
 from omh.runtime.context_budget import (
     RUN_CONTEXT_BUDGET_BYTES,

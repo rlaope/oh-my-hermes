@@ -27,10 +27,7 @@ from unittest.mock import patch
 from _assertions import assert_excludes, assert_fields
 from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
 from _platform_support import requires_posix, requires_symlinks
-
-load_local_package()
 
 from omh.commands import setup as setup_commands  # noqa: E402
 from omh.install.config_adapter import ensure_plugin_enabled  # noqa: E402

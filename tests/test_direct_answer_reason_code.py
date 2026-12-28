@@ -16,9 +16,6 @@ import unittest
 from pathlib import Path
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.quality.routing_precision import ROUTING_INTERVENTION_CASES, ROUTING_PRECISION_CASES
 from omh.routing import chat

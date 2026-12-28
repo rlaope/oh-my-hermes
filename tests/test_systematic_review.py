@@ -31,9 +31,6 @@ from typing import Any
 
 from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.commands.research_screening import _screening_merge_exit_code  # noqa: E402
 from omh.quality.reported_rate import reported_rate_shape_errors  # noqa: E402

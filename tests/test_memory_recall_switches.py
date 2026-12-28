@@ -23,9 +23,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.install.config_adapter import memory_provider_selection, set_plugin_setting  # noqa: E402
 from omh.plugin_bundle.omh.memory_dreaming import DEFAULT_TURN_INTERVAL  # noqa: E402

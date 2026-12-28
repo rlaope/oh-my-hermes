@@ -31,9 +31,6 @@ from typing import Any
 from _test_temp_root import temporary_project_from_name
 from _assertions import assert_contains, assert_fields
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.commands import runtime as runtime_command  # noqa: E402
 from omh.commands.main import build_parser  # noqa: E402
 from omh.local_store import atomic_write_text  # noqa: E402

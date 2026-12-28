@@ -19,9 +19,6 @@ import unittest
 from unittest.mock import patch
 
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.config_adapter import configured_provider_ids as core_configured_provider_ids  # noqa: E402
 from omh.plugin_bundle.omh import provider_detection as detection  # noqa: E402

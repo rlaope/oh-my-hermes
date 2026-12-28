@@ -7,9 +7,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.maintenance.doctor import doctor_ok, run_doctor  # noqa: E402
 from omh.maintenance.prompt_cache_route import (  # noqa: E402

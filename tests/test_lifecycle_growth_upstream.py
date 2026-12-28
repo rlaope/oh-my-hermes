@@ -14,9 +14,6 @@ import unittest
 
 from _assertions import assert_excludes, assert_fields
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.workflows import lifecycle_growth_contracts as contracts
 from omh.workflows.lifecycle_growth_values import ARTIFACT_KEYS, PREPARED_STATUS
 import test_lifecycle_growth_contracts as legacy_contracts

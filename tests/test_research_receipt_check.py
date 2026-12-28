@@ -33,9 +33,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.commands.research import _receipts_verify_exit_code  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import LEDGER_SCHEMA_VERSION, ledger_path  # noqa: E402

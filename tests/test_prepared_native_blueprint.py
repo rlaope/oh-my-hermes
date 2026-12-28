@@ -20,9 +20,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.hermes_ops import (
     build_scheduled_ops_blueprint,
     list_hermes_ops_blueprints,

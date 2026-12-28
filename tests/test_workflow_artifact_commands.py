@@ -12,12 +12,9 @@ from typing import Any
 
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
 from test_decision_prototypes import _proposal
 from test_product_discovery_validation import _ledger, _prepared_artifacts
 from test_sales_pipeline_review import review_input
-
-load_local_package()
 
 
 def _workflow_artifact_args(workflow: str, operation: str, source: str, *options: str) -> list[str]:

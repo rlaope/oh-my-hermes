@@ -40,9 +40,6 @@ from _assertions import assert_contains, assert_excludes, assert_fields
 from _cli_harness import run_cli
 from _module_patch import patch_modules
 from _standalone_bundle import run_in_no_package_host
-from _local_package import load_local_package
-
-load_local_package()
 from omh.plugin_bundle.omh import loop_bridge, package_backend  # noqa: E402
 from omh.plugin_bundle.omh.metadata import PROVIDED_TOOLS, TOOL_FILE_STEMS  # noqa: E402
 from omh.plugin_bundle.omh.tools import BUILTIN_TOOL_NAMES, builtin_tool_schemas  # noqa: E402

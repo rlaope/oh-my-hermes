@@ -12,9 +12,6 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.install.config_adapter import _normalize, ensure_external_dir, external_dirs, remove_external_dir, update_config  # noqa: E402
 

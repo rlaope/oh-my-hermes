@@ -6,9 +6,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _cli_harness import checkout_capture_args, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.workflows.web_visual_qa_captures import MAX_CAPTURE_FILE_BYTES
 from omh.web_visual_qa import build_web_visual_qa_package, validate_web_visual_qa_package

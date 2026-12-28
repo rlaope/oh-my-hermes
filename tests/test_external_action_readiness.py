@@ -21,9 +21,6 @@ from tempfile import TemporaryDirectory
 
 from _assertions import assert_fields
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.coding.context_safety import coding_progress_policy_enforcement
 from omh.local_store import atomic_write_text
 from omh.mcp.bridge import record_mcp_host_session

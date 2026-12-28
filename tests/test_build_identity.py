@@ -24,9 +24,6 @@ from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.maintenance.build_identity import (  # noqa: E402
     ARCHIVE_COMMIT_FILE_NAME,

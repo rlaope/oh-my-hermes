@@ -6,9 +6,6 @@ from pathlib import Path
 
 from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.paths import resolve_paths
 from omh.runtime.context_budget import PROGRESS_STATUS_LEDGER_KEY, run_context_budget
 

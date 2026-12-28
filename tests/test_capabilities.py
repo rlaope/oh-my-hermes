@@ -7,9 +7,6 @@ from pathlib import Path
 
 from _assertions import assert_contains, assert_fields
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.capabilities.families import capability_family_projection, family_for_workflow
 from omh.capabilities.registry import capability_snapshot, capability_summary, inspect_capability, list_capabilities

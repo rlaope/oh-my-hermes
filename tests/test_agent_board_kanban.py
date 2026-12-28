@@ -18,9 +18,6 @@ if TYPE_CHECKING:
 
 from _assertions import assert_excludes, assert_fields
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 # Preserve helper exports while sharing the exact fixture with component QA.
 from five_issue_cases.kanban import (

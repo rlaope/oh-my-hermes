@@ -9,10 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
-from _local_package import load_local_package
 from _platform_support import requires_symlinks
-
-load_local_package()
 
 from omh.install.installer import uninstall_skill_pack  # noqa: E402
 from omh.paths import OmhPaths  # noqa: E402

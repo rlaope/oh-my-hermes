@@ -21,9 +21,6 @@ import unittest
 from pathlib import Path
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.commands.research import _litqa2_grade_exit_code  # noqa: E402
 from omh.quality.reported_rate import REPORTED_RATE_SCHEMA_VERSION, reported_rate_shape_errors  # noqa: E402

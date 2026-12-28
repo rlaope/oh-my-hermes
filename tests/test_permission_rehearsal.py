@@ -16,9 +16,6 @@ import unittest
 from pathlib import Path
 
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.commands.permission_rehearsal import _permission_rehearsal_exit_code
 from omh.plugin_bundle.omh.toolcall_rules import (

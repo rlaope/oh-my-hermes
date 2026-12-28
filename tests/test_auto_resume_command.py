@@ -20,9 +20,6 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.commands import auto_resume as command  # noqa: E402
 # Imported here, before any test patches `bare_launch._launch_hermes_tui`: `main` binds that name at its first import,

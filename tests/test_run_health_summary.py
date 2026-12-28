@@ -25,9 +25,6 @@ import unittest
 
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.coding.context_safety import coding_progress_policy_enforcement  # noqa: E402
 from omh.coding.owner_progress_normalization import (  # noqa: E402

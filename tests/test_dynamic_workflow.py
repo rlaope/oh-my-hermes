@@ -9,10 +9,7 @@ from tempfile import TemporaryDirectory
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import run_cli
-from _local_package import load_local_package
 from _platform_support import requires_posix_permissions
-
-load_local_package()
 
 from omh.dynamic_workflow import (
     DYNAMIC_WORKFLOW_CHART_SCHEMA_VERSION,

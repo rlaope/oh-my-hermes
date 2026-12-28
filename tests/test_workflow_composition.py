@@ -21,9 +21,6 @@ from unittest import mock
 
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.capabilities.families import capability_family_projection  # noqa: E402
 from omh.routing.compound_intent import compound_request_segments  # noqa: E402
 from omh.workflows import workflow_composition as composition_module  # noqa: E402

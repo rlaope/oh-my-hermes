@@ -7,9 +7,6 @@ import unittest
 
 from _assertions import assert_fields
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.coding.model_contract_coverage import (  # noqa: E402
     MODEL_CONTRACT_COVERAGE_SCHEMA_VERSION,

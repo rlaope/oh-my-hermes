@@ -16,9 +16,6 @@ from pathlib import Path
 from unittest import mock
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.commands import pr_delivery as pr_delivery_cli  # noqa: E402
 from omh.plugin_bundle.omh import pr_delivery  # noqa: E402

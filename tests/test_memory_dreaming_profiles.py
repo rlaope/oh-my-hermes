@@ -30,9 +30,6 @@ import unittest
 from unittest.mock import patch
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.paths import resolve_paths  # noqa: E402
 from omh.maintenance.doctor import _memory_consolidation_check, run_doctor_advisories  # noqa: E402
 from omh.plugin_bundle.omh import runtime_paths  # noqa: E402

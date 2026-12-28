@@ -23,9 +23,6 @@ from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_root
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
 from omh.codegraph.schema import CODEGRAPH_CONTEXT_TRUTH_LEVEL
 from omh.coding_delegation import build_coding_delegation_payload
 from omh.local_store import atomic_write_text

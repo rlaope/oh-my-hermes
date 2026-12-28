@@ -17,9 +17,6 @@ from pathlib import Path
 from unittest import mock
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.commands import mobile as mobile_command  # noqa: E402
 from omh.commands.fast_dispatch import SUBCOMMAND_REGISTRARS, registrar_for  # noqa: E402

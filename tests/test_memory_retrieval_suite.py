@@ -25,9 +25,6 @@ import unittest
 from unittest import mock
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.workflows.memory_evaluation import (
     RETRIEVAL_EVALUATION_SCHEMA_VERSION,
     RETRIEVAL_IDENTITY_FIELDS,

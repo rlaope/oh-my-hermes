@@ -36,10 +36,7 @@ from tempfile import TemporaryDirectory
 
 from _fixture_files import write_json_fixture
 from _cli_harness import run_cli
-from _local_package import load_local_package
 from test_plugin_distribution import FakeHermesContext, load_installed_plugin
-
-load_local_package()
 from omh.plugin_bundle.omh.code_mode_guidance import CODE_MODE_GUIDANCE_TOOL
 from omh.plugin_bundle.omh.engagement_nudges import (
     DELEGATION_TOOLS,

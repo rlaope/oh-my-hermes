@@ -29,9 +29,6 @@ from typing import Any
 
 from _test_temp_root import temporary_project_from_name
 from _cli_harness import assert_cli_json, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.coding.action_gate import CONFIRMATION_LADDERS as GATE_CONFIRMATION_LADDERS
 from omh.coding.action_gate import MUTATING_ACTIONS as GATE_MUTATING_ACTIONS
 from omh.paths import resolve_paths

@@ -24,11 +24,8 @@ from _assertions import assert_contains, assert_excludes, assert_fields
 from _test_temp_root import temporary_root
 from _installed_home import InstalledHomeTests
 from _cli_harness import assert_cli_json, assert_cli_ok, cli_homes, run_cli, turn_omh_on
-from _local_package import load_local_package
 from _platform_support import requires_hermes_host, requires_posix, requires_symlinks
 from _small_release import small_catalog, small_release
-
-load_local_package()
 
 from _legacy_display import brand_legacy_home, seed_legacy_skins, seed_legacy_widget
 from omh.commands import chat as _chat_module

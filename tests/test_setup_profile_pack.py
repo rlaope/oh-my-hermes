@@ -19,9 +19,6 @@ from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
 from omh.capabilities.toggles import (
     read_capability_policy,
     write_capability_policy,

@@ -25,10 +25,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from _cli_harness import assert_cli_ok, run_cli, turn_omh_on
-from _local_package import load_local_package
 from _platform_support import requires_symlinks
-
-load_local_package()
 
 from omh.commands.setup import _sync_hermes_profiles, read_config  # noqa: E402
 from omh.commands import setup as setup_cmd  # noqa: E402

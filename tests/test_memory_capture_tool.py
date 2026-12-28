@@ -18,10 +18,7 @@ from unittest.mock import patch
 
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
 from _platform_support import requires_symlinks
-
-load_local_package()
 from omh.paths import resolve_paths
 from omh.plugin_bundle.omh import memory_admission, memory_store_io
 from omh.plugin_bundle.omh.tools import memory_tool

@@ -13,9 +13,6 @@ from _assertions import assert_fields
 from _fixture_files import write_json_fixture
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.cli import build_parser
 from omh.menubar_status import build_menubar_status_payload, model_icon_descriptor, source_icon_descriptor
 from omh.paths import resolve_paths

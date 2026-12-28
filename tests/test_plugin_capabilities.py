@@ -6,9 +6,6 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from test_plugin_distribution import FakeHermesContext, load_installed_plugin
 

@@ -9,9 +9,6 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.workflows.memory_evaluation import (
     build_evaluation_corpus,
     corpus_digest,

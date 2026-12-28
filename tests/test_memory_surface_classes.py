@@ -31,9 +31,6 @@ import unittest
 from unittest.mock import patch
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.paths import resolve_paths  # noqa: E402
 from omh.plugin_bundle.omh.memory_blocks import approve_memory_block, build_memory_block, write_memory_block  # noqa: E402
 from omh.plugin_bundle.omh.memory_dreaming import consolidation_path, dreaming_state_path, read_latest_consolidation  # noqa: E402

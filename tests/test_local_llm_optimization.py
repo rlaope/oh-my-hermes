@@ -19,9 +19,6 @@ if _TESTS_DIR not in sys.path:
 
 from _assertions import assert_contains, assert_fields
 from _cli_harness import cli_homes, run_cli  # noqa: E402
-from _local_package import load_local_package  # noqa: E402
-
-load_local_package()
 
 from omh.coding.model_routing import model_family  # noqa: E402
 from omh.commands.model_chains import build_local_preset_overrides  # noqa: E402

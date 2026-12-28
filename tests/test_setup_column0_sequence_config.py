@@ -42,9 +42,6 @@ from types import SimpleNamespace
 from unittest import mock
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.install import config_adapter as adapter  # noqa: E402
 from omh.install.compression_defaults import ensure_compression_defaults  # noqa: E402
 from omh.maintenance.doctor import _plugins_enabled_extension_check  # noqa: E402

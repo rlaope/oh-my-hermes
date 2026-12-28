@@ -10,10 +10,7 @@ from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
 from project_identity_fixture import seed_project_identity
-
-load_local_package()
 from omh.mcp import bridge as mcp_bridge
 from omh.mcp.bridge import (
     MEMORY_CAPTURE_CLAIM_BOUNDARY,

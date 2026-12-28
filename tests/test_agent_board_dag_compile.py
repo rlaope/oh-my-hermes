@@ -8,9 +8,6 @@ import unittest
 
 from _assertions import assert_excludes, assert_fields
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.maintenance.drift import budget_metrics
 from omh.maintenance.release import PLUGIN_TOOL_SCHEMA_CHAR_LIMIT

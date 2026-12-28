@@ -7,9 +7,6 @@ import unittest
 from unittest.mock import patch
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.catalogs.documentation_navigation import (
     NavigationRoot,

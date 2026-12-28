@@ -63,9 +63,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.coding.action_gate import (  # noqa: E402
     MUTATING_ACTIONS,

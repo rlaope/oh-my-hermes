@@ -6,9 +6,6 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.memory import (
     LifecycleCandidateError,
     approve_project_memory_candidate,

@@ -17,10 +17,7 @@ from unittest.mock import patch
 
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
 from _platform_support import requires_posix_permissions, requires_secure_dir_io, requires_symlinks
-
-load_local_package()
 from memory_recall_fixture import GLOBAL, PROJECT, reviewed  # noqa: E402
 from omh.plugin_bundle.omh import hermes_memory, memory_records, memory_sqlite_index  # noqa: E402
 from omh.plugin_bundle.omh.memory_recall_selector import select_memory_recall  # noqa: E402

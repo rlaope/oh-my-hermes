@@ -7,9 +7,6 @@ import unittest
 from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.maintenance.drift import (
     BudgetMetric,
     CountMetric,

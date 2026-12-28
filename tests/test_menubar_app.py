@@ -14,9 +14,6 @@ from unittest.mock import patch
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _test_temp_root import temporary_omh_workspace, temporary_root
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 import omh.menubar_app as menubar_app_module
 from omh.menubar_app import MENUBAR_APP_SCHEMA_VERSION, setup_menubar_app
 from omh.paths import resolve_paths

@@ -7,9 +7,6 @@ from pathlib import Path
 
 from _test_temp_root import temporary_root
 from _cli_harness import assert_cli_json, assert_cli_ok, checkout_capture_args, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 import omh.web_visual_qa as web_visual_qa_facade
 from omh.workflows.web_visual_qa_contracts import JsonObject

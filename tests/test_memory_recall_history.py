@@ -10,9 +10,6 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from project_identity_fixture import memory_paths as resolve_paths
 from omh.workflows import memory
 from omh.workflows.memory_lifecycle import build_memory_correction

@@ -10,9 +10,6 @@ from unittest.mock import patch
 
 from _test_temp_root import temporary_omh_paths
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.commands.decision_gate import apply_connector_decision_answer  # noqa: E402
 from omh.paths import resolve_paths  # noqa: E402
 from omh.runtime.artifacts import validate_runtime  # noqa: E402

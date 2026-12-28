@@ -21,9 +21,6 @@ from tempfile import TemporaryDirectory
 from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from _local_package import load_local_package
-
-load_local_package()
 from omh.quality.routing_precision import ROUTING_INTERVENTION_CASES, ROUTING_PRECISION_CASES
 from omh.routing.chat import route_chat_message
 from omh.routing.policy import REALTIME_VOICE_CONNECTOR_READINESS_PHRASES

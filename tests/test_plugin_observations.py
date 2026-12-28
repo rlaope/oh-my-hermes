@@ -12,9 +12,6 @@ from unittest import mock
 
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.plugin_bundle.omh import host_observation
 from omh.plugin_bundle.omh.host_observation import observe_plugin_hook_call
 from _module_patch import patch_modules

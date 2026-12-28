@@ -6,9 +6,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _cli_harness import assert_cli_json, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.operator_productivity import (
     build_agent_operator_productivity_card,
     validate_agent_operator_productivity_card,

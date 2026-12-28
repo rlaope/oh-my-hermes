@@ -6,9 +6,6 @@ from pathlib import Path
 
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.paths import resolve_paths
 from omh.runtime.artifacts import DEFAULT_RUN_HISTORY_LIMIT
 from omh.runtime.context_budget import (

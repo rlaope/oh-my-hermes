@@ -34,9 +34,6 @@ from pathlib import Path
 
 from _test_temp_root import temporary_omh_paths, temporary_root
 from _cli_harness import assert_cli_json, cli_homes, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.paths import resolve_paths
 from omh.runtime_records import validate_wrapper_session_record

@@ -13,11 +13,8 @@ from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
 from _cli_harness import assert_cli_json, run_cli
-from _local_package import load_local_package
 from _platform_support import requires_posix_permissions, requires_symlinks
 from _standalone_bundle import load_standalone_bundle
-
-load_local_package()
 
 from omh.commands.main import build_parser  # noqa: E402
 from omh.maintenance.advisory import check_dreaming_mode_setting  # noqa: E402

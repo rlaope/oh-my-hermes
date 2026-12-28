@@ -15,9 +15,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _cli_harness import assert_cli_ok, run_cli
-from _local_package import load_local_package
-
-load_local_package()
 from omh.paths import OmhPaths
 from omh.workflows.recurring_intents import (
     BACKFILL_POSTURES,

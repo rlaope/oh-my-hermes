@@ -9,9 +9,6 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
-from _local_package import load_local_package
-
-load_local_package()
 
 from omh.coding.model_portfolio_qualification import (  # noqa: E402
     PORTFOLIO_DISPOSITIONS,

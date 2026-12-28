@@ -8,10 +8,7 @@ import unittest
 
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
-from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
-
-load_local_package()
 from _domain_candidates import capture_payment_org, capture_sales_project, capture_user_support
 from omh.paths import resolve_paths
 from omh.workflows.domain_intelligence import (

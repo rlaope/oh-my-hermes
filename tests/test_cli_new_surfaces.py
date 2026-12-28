@@ -16,10 +16,7 @@ import unittest
 from unittest.mock import patch
 
 from _cli_harness import cli_entry, cli_homes, run_cli
-from _local_package import load_local_package
 from _work_artifact_shape_payloads import WorkArtifactShapeSessionPayloads
-
-load_local_package()
 
 from omh.commands.paired_run import cmd_coding_paired_run_dispatch  # noqa: E402
 from omh.coding.paired_run_execution import PairedRunExecutionReport  # noqa: E402
