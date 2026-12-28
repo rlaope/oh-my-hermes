@@ -30,6 +30,24 @@ function object(value) {
 const first = (...values) => values.find(s => typeof s === "string" && s.trim()) || ""
 const clean = s => s.replace(/\s+/g, " ").trim()
 const title = s => clean(s.replaceAll("_", " ")).replace(/^./, ch => ch.toUpperCase())
+const operationLabels = new Map([
+  ["omh_dag", "DAG"], ["omh_delegate_route", "Model route"], ["omh_gather_evidence", "Evidence collection"],
+  ["omh_persistent", "Persistent task"], ["todo", "Task list"], ["todo_list", "Task list"],
+  ["tool_describe", "Tool lookup"], ["delegate_task", "Delegation"],
+])
+const toolTitle = name => operationLabels.get(name) || title(name).replace(/^Omh\b/, "OMH")
+
+// Compact histories sometimes echo the tool ID as a title in context.
+// Keep structured paths and search strings intact even when they resemble IDs.
+function summarySubject(row, name, label, action) {
+  if (action.group || action.subject) return action.subject
+  const context = first(row.context)
+  if (!context) return ""
+  const formatted = title(fileToolName(context.trim())).toLowerCase()
+  if (formatted === title(name).toLowerCase() || formatted === label.toLowerCase()) return ""
+  if (action.glyph === "todo" && /^(?:checking|updating) tasks$/.test(formatted)) return ""
+  return context
+}
 
 function outcome(row, result) {
   if (!row.finished) return "live"
@@ -58,7 +76,7 @@ function describe(name, args, result, phase, cwd) {
   const command = first(args.command, args.cmd)
   const target = cwd && command.startsWith("cd " + cwd + " && ") ? command.slice(cwd.length + 7) : command
   const action = (glyph, running, done, subject = "") => ({
-    glyph, label: phase === "live" ? running : phase === "done" ? done : title(name), subject,
+    glyph, label: phase === "live" ? running : phase === "done" ? done : toolTitle(name), subject,
   })
   if (isTerminal(name)) return action("term", "Running", "Ran", target)
   switch (name) {
@@ -70,6 +88,7 @@ function describe(name, args, result, phase, cwd) {
     case "web_search": return action("search", "Searching for", "Searched for", first(args.pattern, args.query, display))
     case "todo":
     case "todo_list": return action("todo", "Checking tasks", "Checked tasks")
+    case "omh_gather_evidence": return action("verified", "Gathering evidence", "Gathered evidence")
     case "omh_delegate_route": {
       const category = title(first(args.category, result.category))
       const model = first(result.applied?.alias, result.applied?.model)
@@ -89,9 +108,9 @@ function describe(name, args, result, phase, cwd) {
     }
     case "tool_describe":
       return action("box", "Checking tools", "Checked tools",
-        Array.isArray(args.names) ? args.names.filter(n => typeof n === "string").map(n => title(fileToolName(n))).join(", ") : "")
+        Array.isArray(args.names) ? args.names.filter(n => typeof n === "string").map(n => toolTitle(fileToolName(n))).join(", ") : "")
     default:
-      return action("box", "Using", "Used", title(name))
+      return action("box", "Using", "Used", phase === "live" || phase === "done" ? toolTitle(name) : "")
   }
 }
 
@@ -159,9 +178,8 @@ export function toolRow(row, index, cwd) {
   // Compact history establishes a recorded call, not its outcome. Use nouns
   // until the gateway supplies an actual result, especially for commands.
   const recorded = { term: "Command", search: "Search", dag: "DAG", route: "Model route", agents: "Delegation" }
-  const label = phase === "recorded" && !action.group && !action.noun ? recorded[glyph] || title(name) : action.label
-  const context = first(row.context)
-  const subject = action.group ? action.subject : first(action.subject, fileToolName(context.trim()) !== name && context)
+  const label = phase === "recorded" && !action.group && !action.noun ? recorded[glyph] || toolTitle(name) : action.label
+  const subject = summarySubject(row, name, label, action)
   const live = phase === "live"
   const waiting = live && waitClock(row, name, args)
   const status = phase === "blocked" ? (["interrupted", "cancelled"].includes(result.status || row.status)
@@ -177,7 +195,7 @@ export function toolRow(row, index, cwd) {
     ? toolText("command", command) + toolText("output", output) + toolText("stderr", first(result.stderr))
     : [output, first(result.stderr)].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
   const raw = [row.args, row.text].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
-  const meta = [action.noun || services[action.group] || title(name), action.path, action.range,
+  const meta = [action.noun || services[action.group] || toolTitle(name), action.path, action.range,
     exit, action.noun && duration].filter(Boolean).join(" · ")
   const targetClass = command && !action.group ? " cmd" : action.noun ? " fileTarget" : ""
   const html = '<details class="toolStep ' + phase + '" data-row="' + esc(index) + '"><summary>' +

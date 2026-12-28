@@ -63,3 +63,17 @@ test("inspector updates with events, keeps failed calls visible and never guesse
   assert.match(toolInspector(mix, "terminal"), /No matching/)
   assert.match(toolInspector(mix, "review"), /No matching/)
 })
+
+test("compact DAG activity has one descriptive label without echoing tool IDs or claiming success", () => {
+  const summary = (name, context, args) => {
+    const html = transcript(conversation({ history: [{ role: "tool", name, context, args }] }))
+    return html.match(/<summary>(.*?)<\/summary>/s)[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+  }
+  assert.equal(summary("omh_dag", "Omh Dag"), "DAG")
+  assert.equal(summary("omh_dag", "coverage"), "DAG coverage")
+  assert.equal(summary("omh_gather_evidence", "Omh gather evidence"), "Evidence collection")
+  assert.equal(summary("todo_list", "Updating tasks"), "Task list")
+  assert.equal(summary("tool_describe", "", { names: ["omh_gather_evidence"] }), "Tool lookup Evidence collection")
+  assert.equal(summary("other_tool", "Other tool"), "Other tool")
+  assert.equal(summary("read_file", "read_file", { path: "read_file" }), "File read read_file")
+})
