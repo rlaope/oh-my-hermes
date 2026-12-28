@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appearance;
 mod attachments;
 mod dictation;
 mod links;
@@ -7,6 +8,7 @@ mod links;
 mod menu;
 mod setup;
 mod updates;
+mod wallpaper;
 
 use serde_json::Value;
 use std::{
@@ -269,6 +271,8 @@ fn main() {
         )
         .on_window_event(links::on_window_event)
         .invoke_handler(links::main_only(tauri::generate_handler![
+            appearance::desktop_icon,
+            wallpaper::desktop_wallpaper,
             links::desktop_open_link,
             send,
             select_paths,

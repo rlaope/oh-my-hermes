@@ -41,7 +41,7 @@
   margin-bottom: 5px;
 }
 .introbox p { color: var(--dim); }
-.introbox p.error { margin: 15px 0; color: #ffacae; }
+.introbox p.error { margin: 15px 0; color: var(--red); }
 .introcard.line { border-radius: 11px; margin-block: 18px; padding: 0 8px; }
 .intro .introcard > .row { padding: 11px; font-size: 13px; }
 .setupLinks { display: flex; gap: 8px; justify-content: center; }

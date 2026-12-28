@@ -74,7 +74,7 @@
 .memDiagram,
 .memEmpty {
   position: relative;
-  background-image: radial-gradient(#a7abcc20 0.8px, transparent 1px);
+  background-image: radial-gradient(color-mix(in srgb, var(--ink) 11%, transparent) 0.8px, transparent 1px);
   background-size: 16px 16px;
   background-position: center;
 }
@@ -97,7 +97,7 @@
   pointer-events: none;
 }
 .memDiagram path {
-  stroke: #735b88;
+  stroke: color-mix(in srgb, var(--violet) 48%, var(--line));
   stroke-width: 1.25;
   fill: none;
   vector-effect: non-scaling-stroke;
@@ -110,7 +110,7 @@
   position: absolute;
   transform: translate(-50%, -50%);
   background: var(--tile);
-  border: 1px solid #414452;
+  border: 1px solid color-mix(in srgb, var(--ink) 17%, var(--line));
   border-radius: 6px;
   padding: 6px 10px;
   width: 26%;
@@ -119,9 +119,9 @@
 }
 .memCenter {
   padding: 9px;
-  background: #241c32;
+  background: color-mix(in srgb, var(--violet) 9%, var(--side));
   color: var(--violet);
-  border-color: #725491;
+  border-color: color-mix(in srgb, var(--violet) 48%, var(--line));
   font-weight: 600;
   top: 50%;
   left: 50%;
@@ -138,8 +138,8 @@
   font-size: 11px;
 }
 .memNode[aria-pressed=true] {
-  background: #2c1f2b;
-  border-color: #975a81;
+  background: color-mix(in srgb, var(--pink) 12%, var(--side));
+  border-color: color-mix(in srgb, var(--pink) 60%, var(--line));
   color: var(--pink);
 }
 .memNode:hover {
@@ -339,11 +339,11 @@
 }
 .memRemoved {
   color: var(--pink);
-  background: #ea6f9e15;
+  background: var(--accent-fill);
 }
 .memAdded {
   color: var(--green);
-  background: #64d6b514;
+  background: color-mix(in srgb, var(--green) 8%, transparent);
 }
 .memProposal {
   padding: 14px 16px;

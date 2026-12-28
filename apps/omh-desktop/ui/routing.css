@@ -187,10 +187,10 @@
   height: 14px;
 }
 .routingChoice:hover {
-  background: #ffffff06;
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
 }
 .routingChoice.current {
-  background: #ed99be10;
+  background: var(--accent-fill);
 }
 .routingLevels {
   display: flex;
@@ -201,7 +201,7 @@
 }
 .routingLevels button {
   color: var(--body);
-  background: #ffffff08;
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
   padding: 4px 6px;
   min-height: 25px;
   white-space: nowrap;
@@ -215,7 +215,7 @@
 }
 .routingLevels button:hover,
 .routingLevels .selected {
-  background: #ef9dc41b;
+  background: var(--accent-fill);
   color: var(--pink);
   opacity: 1;
 }
@@ -275,7 +275,7 @@
 }
 .routeSwitch button[aria-pressed="true"],
 .routePresetList button:disabled {
-  background: #ef9dc416;
+  background: var(--accent-fill);
   color: var(--pink);
   opacity: 1;
 }

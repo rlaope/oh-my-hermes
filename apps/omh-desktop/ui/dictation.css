@@ -11,10 +11,10 @@
   flex: none;
   gap: 2px;
   padding: 1px 2px 1px 10px;
-  border: 1px solid #60374f;
+  border: 1px solid color-mix(in srgb, var(--pink) 40%, var(--line));
   border-radius: 17px;
   color: var(--pink);
-  background: #311e2b;
+  background: color-mix(in srgb, var(--pink) 12%, var(--side));
   font-size: 12px;
 }
 
@@ -34,5 +34,5 @@
 .mic:hover,
 .tools .micLive button:hover {
   color: var(--ink);
-  background: #ffffff13;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
 }

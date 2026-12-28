@@ -1,9 +1,10 @@
+import { pigments as colors } from "./appearance.js"
 import { liveWorking } from "./inbox.js"
 
 // .snowfall extends 20px to either side and 66px above the composer.
 // Leave the canvas empty until the user types or sends a message.
 const RIM = 66
-const colors = ["#cd9be5", "#f19aca", "#f5afbb", "#ffe6f6"]
+
 let active
 
 function mount(canvas) {

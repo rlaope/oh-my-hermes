@@ -6,6 +6,7 @@ const paths = {
   todo: "M3 6l1.7 1.7L8 4.4M3 13l1.7 1.7L8 11.4M4 20h1M11 6h10M11 13h10M11 20h10",
   plus: "M12 5v14M5 12h14",
   clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2",
+  palette: "M12 2a10 10 0 1 0 0 20c2.7 0 3.2-2.3 2-4-1.3-1.9.3-4 2.5-4H19c2 0 3-1 3-3 0-4.8-4.5-9-10-9ZM7 10h.2m2.8-4h.2m5 0h.2m2.7 4h.2",
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 17.5h7M17.5 14v7",
   search: "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM16 16l5 5",
   left: "M15 6l-6 6 6 6",
@@ -93,4 +94,4 @@ function brand() {
   )
 }
 const spin = '<span class="orbit" aria-hidden="true"><i></i><i></i><i></i><i></i></span>'
-export { $, icon, btn, ic, mini, esc, eyes, brand, spin }
+export { $, icon, btn, ic, mini, esc, eyes, wing, brand, spin }

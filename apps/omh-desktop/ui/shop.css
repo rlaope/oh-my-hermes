@@ -55,7 +55,7 @@
   border-radius: 6px;
 }
 .shopFilter[aria-pressed="true"] {
-  background: #e972be18;
+  background: var(--accent-fill);
   color: var(--pink);
 }
 #shopResults {

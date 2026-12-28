@@ -1,11 +1,11 @@
 .graphlayer .graphScroll,
 .dagInspector .graphScroll {
-  background-image: radial-gradient(circle, #ffffff0f 0.75px, transparent 0.9px);
+  background-image: radial-gradient(circle, var(--hover-fill) 0.75px, transparent 0.9px);
   background-size: 14px 14px;
   background-position: center;
 }
 .diagram.dagNetwork {
-  --trace: #868b9b;
+  --trace: var(--faint);
   margin: 2px auto;
 }
 .dagNetwork > div {
@@ -16,12 +16,22 @@
   stroke-linecap: round;
   stroke-width: 1.8;
 }
+/* The renderer assigns a pastel hue to each model. Darken it on light surfaces. */
+:root[data-palette="light"] {
+  --trace-weight: 36%;
+}
+.dagNetwork .edges g,
+.dagNetwork > div,
+.dagSummary span,
+.layerNode .dagRoute {
+  --trace-ink: color-mix(in srgb, var(--trace, var(--dim)) var(--trace-weight, 100%), var(--ink));
+}
 .dagNetwork .edges g {
-  stroke: var(--trace);
+  stroke: var(--trace-ink);
 }
 .dagNetwork circle {
   stroke: none;
-  fill: var(--trace);
+  fill: var(--trace-ink);
 }
 .traceLink {
   opacity: 0.72;
@@ -51,12 +61,12 @@
   height: 68px;
   padding: 6px 12px;
   background: var(--tile);
-  border: 1px solid #343640;
+  border: 1px solid var(--edge);
   border-radius: 5px;
 }
 .dagCard.assigned {
-  border-color: color-mix(in srgb, var(--trace) 28%, var(--line));
-  background: color-mix(in srgb, var(--trace) 4%, var(--tile));
+  border-color: color-mix(in srgb, var(--trace-ink) 28%, var(--line));
+  background: color-mix(in srgb, var(--trace-ink) 4%, var(--tile));
 }
 .dagCard.assigned::before {
   content: "";
@@ -64,13 +74,13 @@
   inset: 10px auto 10px 0;
   width: 2px;
   border-radius: 0 2px 2px 0;
-  background: var(--trace);
+  background: var(--trace-ink);
 }
 .dagCard.active,
 .dagCard:hover,
 .dagCard:focus-visible {
-  background: color-mix(in srgb, var(--trace) 10%, var(--tile));
-  border-color: color-mix(in srgb, var(--trace) 68%, var(--line));
+  background: color-mix(in srgb, var(--trace-ink) 10%, var(--tile));
+  border-color: color-mix(in srgb, var(--trace-ink) 68%, var(--line));
 }
 .dagName,
 .dagRoute {
@@ -100,7 +110,7 @@
 .dagName .orbit {
   margin: 0;
   transform: scale(0.84);
-  color: var(--trace);
+  color: var(--trace-ink);
 }
 .dagRoute {
   color: var(--dim);
@@ -108,7 +118,7 @@
   font-size: 11.5px;
 }
 .assigned .dagRoute {
-  color: color-mix(in srgb, var(--trace) 72%, var(--body));
+  color: color-mix(in srgb, var(--trace-ink) 72%, var(--body));
 }
 .dagRoute small {
   margin-left: auto;
@@ -218,7 +228,7 @@
   align-items: center;
   gap: 7px;
   overflow-wrap: anywhere;
-  color: var(--trace);
+  color: var(--trace-ink);
 }
 .dagSummary i {
   width: 16px;
@@ -238,15 +248,15 @@
   display: flex;
   overflow: auto;
   max-height: none;
-  background-color: #111216;
+  background-color: var(--side);
 }
 .dagInspector .dagNetwork {
   flex: none;
   margin: auto;
 }
 .dagCard.inspected {
-  border-color: var(--trace);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--trace) 15%, transparent);
+  border-color: var(--trace-ink);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--trace-ink) 15%, transparent);
 }
 .dagInfo {
   padding: 21px 18px;

@@ -32,7 +32,7 @@
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 14px 20px 4px;
-  background: radial-gradient(circle, #ffffff0c 0.9px, transparent 1px) 0 0 / 16px 16px, var(--side);
+  background: radial-gradient(circle, var(--hover-fill) 0.9px, transparent 1px) 0 0 / 16px 16px, var(--side);
 }
 .gwi-head, .gwi-lane, .gwi-bot {
   display: grid;
@@ -46,7 +46,7 @@
   color: var(--dim);
 }
 .gwi-group { padding: 8px 0; }
-.gwi-group + .gwi-group { border-top: 1px solid #ffffff0b; }
+.gwi-group + .gwi-group { border-top: 1px solid var(--hover-fill); }
 .gwi-bot {
   min-height: 58px;
   grid-template-columns: 46% 11.75% 42.25%;
@@ -78,19 +78,19 @@
 }
 .gwi-lane > .gwi-node {
   color: var(--green);
-  background: #15201f;
-  border-color: #274139;
+  background: color-mix(in srgb, var(--green) 6%, var(--side));
+  border-color: color-mix(in srgb, var(--green) 18%, var(--line));
 }
 .gwi-links {
   align-self: stretch;
   position: relative;
-  stroke: #736584;
+  stroke: color-mix(in srgb, var(--violet) 48%, var(--line));
   stroke-width: 1.3;
   fill: none;
   transition: stroke .15s;
 }
 .gwi-links > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.gwi-lane > .gwi-links { stroke: #436d62; }
+.gwi-lane > .gwi-links { stroke: color-mix(in srgb, var(--green) 42%, var(--line)); }
 .gwi-lane:is(:hover,:focus-within) > .gwi-links { stroke: var(--green); }
 .gwi-bot:is(:hover,:focus-within) .gwi-links { stroke: var(--violet); }
 .gwi button.gwi-node:is(:hover,:focus-visible) {

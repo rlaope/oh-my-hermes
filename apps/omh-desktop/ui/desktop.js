@@ -1,3 +1,4 @@
+import { createAppearance } from "./appearance.js"
 import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
 import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway } from "./updates.js"
 import { filterShop, shopAction } from "./shop.js"
@@ -82,6 +83,13 @@ let painted,
   refreshTimer,
   loading = false,
   composing = false
+
+const looks = createAppearance({
+  root: document.documentElement, system: matchMedia("(prefers-color-scheme: light)"), mac: s.setupAvailable,
+  invoke: (name, params) => window.__TAURI__.core.invoke(name, params),
+  notify, redraw: () => { if (s.page === "appearance") render() },
+})
+s.appearance = looks.state
 
 function report(e) {
   const message = e?.message || String(e)
@@ -203,12 +211,16 @@ function render() {
     ".newpanel",
     ".memoryPane",
     ".generalPane",
+    ".appearancePane",
+    ".settingsTabs",
     "#shopResults",
     ".routingCategories",
     ".routingDetails",
   ].map((k) => [k, $(k)?.scrollTop || 0, $(k)?.scrollLeft || 0])
   const fields = ["modelQuery", "query", "draft", "routePresetName"].map((k) => [k, $("#" + k)?.value])
+  const lookFocus = el?.closest(".appearancePane") ? el.dataset.action : ""
   const canvas = $(".art canvas")
+  const wall = $(".stage > .wall-layer")
   const navigation = s.connected && !s.collapsed ? sidebar(s) : ""
   const content = body(s, false) + dialog()
   // Leave the navigation DOM and its scroll position intact while replies stream.
@@ -219,6 +231,8 @@ function render() {
     paintedNav = navigation
   }
   if (canvas && $(".art canvas")) $(".art canvas").replaceWith(canvas)
+  const nextWall = $(".stage > .wall-layer")
+  if (wall && nextWall && wall.className === nextWall.className) nextWall.replaceWith(wall)
   animateBrand()
   attachSnow(s.c.running, !!s.c.draft)
   syncPresence(s)
@@ -259,6 +273,7 @@ function render() {
       node.scrollLeft = left
     }
   }
+  if (lookFocus) $('.appearancePane [data-action="' + lookFocus + '"]')?.focus({preventScroll:true})
   if (dagFocus && s.modal?.inspectDag) {
     const button = [...document.querySelectorAll(".dagInspector button")].find(b =>
       b instanceof HTMLButtonElement && b.dataset.action === dagFocus)
@@ -1375,7 +1390,7 @@ async function act(element) {
     c.pending &&
     ["session", "sessionTab", "tab", "tabNumber", "newTab", "closeTab", "reopenTab", "nextTab", "previousTab",
       "new", "profile", "project", "models", "plugins", "automations", "fork", "yolo", "openRequest",
-      "settings", "routing", "memory", "general", "agentWork", "workChat", "versions", "shop", "mic"].includes(key)
+      "settings", "routing", "memory", "general", "appearance", "agentWork", "workChat", "versions", "shop", "mic"].includes(key)
   )
     return notify("Wait for Hermes to acknowledge this message.")
   if (["photo", "photosBack", "photosNext"].includes(key)) return photoAction(s, element, key)
@@ -1393,6 +1408,7 @@ async function act(element) {
   if (key === "url") return openLink(element.dataset.url, s.linkTarget)
   if (m && key !== "file") s.modal = null
   if (!["models", "add", "project", "grouping", "model"].includes(key)) s.menu = ""
+  if (key.startsWith("look-") && s.page === "appearance") return looks.change(key.slice(5), idx)
   if (key === "shop" || key.startsWith("shop-")) {
     if (!s.page) await leave()
     return shopAction(key, s, render, notify)
@@ -1506,10 +1522,11 @@ async function act(element) {
     case "versions":
     case "settings":
     case "general":
+    case "appearance":
     case "agentWork":
     case "memory":
       if (!s.page) await leave()
-      s.page = key === "versions" ? key : s.offline ? "general" : key === "settings" ? "memory" : key
+      s.page = key === "versions" || key === "appearance" ? key : s.offline ? "general" : key === "settings" ? "memory" : key
       s.drawer = false
       render()
       if (s.page === "versions") void checkForUpdates()
@@ -1861,7 +1878,23 @@ app.addEventListener("click", (e) => {
   if (el) action(() => act(el))
   else if (e.target.matches(".shade") || (s.menu && !e.target.closest(".pop"))) close()
 })
+app.addEventListener("change", (e) => {
+  if (s.page !== "appearance") return
+  const input = e.target
+  if (input.dataset.adjust) looks.persist()
+  if (input.dataset.look) {
+    looks.change(input.dataset.look, input.value)
+    document.getElementById(input.id)?.focus({preventScroll:true})
+  }
+})
 app.addEventListener("input", (e) => {
+  if (s.page === "appearance" && e.target.dataset?.adjust) {
+    const field = e.target, key = field.dataset.adjust
+    looks.adjust(key, field.value)
+    const readout = field.parentElement.querySelector("output,.mono")
+    if (readout) readout.textContent = field.value + ({blur:" px",strength:"%"}[key] || "")
+    return
+  }
   if (e.target.id === "draft") {
     clearPrompt(s.c)
     s.c.draft = e.target.value

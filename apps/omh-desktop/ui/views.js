@@ -1,3 +1,4 @@
+import { wallLayer } from "./appearance-view.js"
 import { shopPage } from "./shop.js"
 import { catalogFor, suggestionMenu } from "./invocations.js"
 import { approvalControl, modelButton, modelEffort, pickedModel, settingsPage } from "./controls.js"
@@ -55,6 +56,7 @@ export const commands = [
   ["automations", "clock", "Automations"],
   ["plugins", "puzzle", "Plugins"],
   ["shop", "puzzle", "Plugin shop"],
+  ["appearance", "palette", "Appearance"],
   ["versions", "refresh", "Versions and updates"],
   ["routing", "route", "Model routing"],
   ["settings", "gear", "Settings and memory", keys.settings],
@@ -115,7 +117,7 @@ function topbar(s) {
   const c = s.c
   const showTasks = c.tasks.todos?.length || c.tasks.dag
   const pages = { plugins: "Plugins", automations: "Automations", routing: "Model routing",
-    memory: "Settings", general: "Settings", agentWork: "Settings", versions: "Settings", shop: "Plugin shop" }
+    memory: "Settings", general: "Settings", appearance: "Settings", agentWork: "Settings", versions: "Settings", shop: "Plugin shop" }
   const name = pages[s.page] || (s.offline && !c.id ? "Local history" : title(c))
   return (
     '<div class="top ' +
@@ -399,7 +401,7 @@ export function body(s, includeSidebar = true) {
       : s.page
         ? s.page === "routing" ? routingPage(s) :
             s.page === "shop" ? shopPage(s) :
-            ["memory", "general", "agentWork", "versions"].includes(s.page) ? settingsPage(s) : integrations(s)
+            ["memory", "general", "appearance", "agentWork", "versions"].includes(s.page) ? settingsPage(s) : integrations(s)
         : home
           ? '<div class="home">' + brand() + composer(s, true) + "</div>"
           : '<div class="content scroll"><div class="threadCanvas">' +
@@ -412,6 +414,7 @@ export function body(s, includeSidebar = true) {
     "<main>" +
     topbar(s) +
     '<div class="deck"><div class="stage">' +
+    (!s.page && !s.offline ? wallLayer(home) : "") +
     stage +
     "</div>" +
     (s.drawer ? overview(s) : "") +

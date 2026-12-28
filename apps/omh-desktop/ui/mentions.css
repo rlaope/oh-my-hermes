@@ -21,7 +21,7 @@
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
-  color: white;
+  color: var(--ink);
 }
 .draftHighlight:empty { display: none; }
 

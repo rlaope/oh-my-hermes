@@ -1,4 +1,5 @@
 import { agentsPage } from "./agentWork.js"
+import { appearancePage } from "./appearance-view.js"
 import { switchRow, browserSettings, suggestionPreferences } from "./preferences.js"
 import { versionsPage } from "./updates.js"
 import { btn, esc, icon, mini } from "./art.js"
@@ -82,10 +83,11 @@ export function settingsPage(s) {
     '<div class="settingsTabs row">' +
     (!s.offline ? tab("memory", "memory", "Memory") : "") +
     tab("general", "switch", "General") +
+    tab("appearance", "palette", "Appearance") +
     (!s.offline ? tab("agentWork", "agents", "Agents") : "") +
     (!s.offline ? tab("routing", "route", "Model routing") : "") +
     tab("versions", "refresh", "Updates") + "</div>" +
-    (s.page === "versions" ? versionsPage(s) : s.page === "agentWork" ? agentsPage(s) :
+    (s.page === "appearance" ? appearancePage(s) : s.page === "versions" ? versionsPage(s) : s.page === "agentWork" ? agentsPage(s) :
     (memory ? '<div class="memoryPane scroll">' + memoryPage(s) + "</div>" :
       '<div class="generalPane scroll"><h2>General</h2>' +
       '<h3>Composer</h3>' +

@@ -1,0 +1,90 @@
+/* The same scopes paint the live window and the small previews in Settings. */
+:root, [data-palette] {
+  --tone: var(--pink);
+  --on-brand: white;
+  --thread-cap: .13;
+  --shadow: #0006;
+  --shade: #08090bcc;
+}
+
+:root, [data-palette="dark"] {
+  color-scheme: dark;
+  --bg: #0d0e11; --side: #131418; --tile: #191b20; --pop: #1b1d23; --raise: #23252c; --line: #2b2d36;
+  --ink: #f3f4f6; --body: #d6d9e0; --dim: #a4a8b3; --faint: #969aa7;
+  --pink: #ed8cca; --violet: #c9a3ff; --cyan: #76d6ec;
+  --green: #76deb2; --amber: #ebba7b; --red: #eb8e97;
+  --brand: linear-gradient(120deg, #9842b4, #b62b75 55%, #b73660);
+  --wordmark: linear-gradient(90deg, #be79d0, #f07bc4 52%, #f492a8);
+}
+
+[data-palette="light"] {
+  color-scheme: light;
+  --thread-cap: .09;
+  --bg: #ffffff; --side: #f4f4f7; --tile: #f9f9fb; --pop: #ffffff; --raise: #eaebf0; --line: #d9d9e1;
+  --ink: #191921; --body: #32323e; --dim: #565765; --faint: #646573;
+  --pink: #a1266b; --violet: #6b3baf; --cyan: #006880;
+  --green: #126c50; --amber: #905405; --red: #ad303b;
+  --brand: linear-gradient(120deg, #8739ac, #b72c73 55%, #af3457);
+  --wordmark: linear-gradient(90deg, #8d409f, #bd327d 52%, #bd405a);
+  --shade: #26263455; --shadow: #1713291e;
+}
+
+[data-palette="rose"] {
+  color-scheme: dark;
+  --bg: #180f1a; --side: #211523; --tile: #2a1c2c; --pop: #302132; --raise: #402a3e; --line: #50354e;
+  --ink: #fff4fc; --body: #f1deeb; --dim: #c5adbf; --faint: #b99bae;
+  --pink: #ff95cb; --violet: #d3a4ff; --cyan: #9bd8ef;
+  --green: #8cdbb7; --amber: #f5bf87; --red: #ff9a9e;
+  --brand: linear-gradient(115deg, #993d9b, #bb286f 58%, #b53354);
+  --wordmark: linear-gradient(95deg, #e39afa, #ff85bf 52%, #ffb7a9);
+}
+
+[data-palette="amethyst"] {
+  color-scheme: dark;
+  --bg: #110e20; --side: #19152c; --tile: #221e37; --pop: #27213e; --raise: #332b50; --line: #443860;
+  --ink: #f8f5ff; --body: #e1def8; --dim: #b9b1d5; --faint: #aaa1c7;
+  --pink: #c7a3ff; --violet: #a2bdff; --cyan: #8bdefb;
+  --green: #81dec7; --amber: #f5c582; --red: #ff96b0;
+  --brand: linear-gradient(125deg, #6240be, #8143c3 65%, #973faf);
+  --wordmark: linear-gradient(100deg, #9ab1ff, #bf92ff 48%, #e8acfc);
+}
+
+[data-palette="black"] {
+  color-scheme: dark;
+  --bg: #000000; --side: #090909; --tile: #121212; --pop: #181818; --raise: #242424; --line: #343434;
+  --ink: #ffffff; --body: #e2e2e2; --dim: #b7b7b7; --faint: #9b9b9b;
+  --pink: #eeeeee; --violet: #c4c4c4; --cyan: #b4dcf0;
+  --green: #a2dbbc; --amber: #e1c493; --red: #e89a9f;
+  --brand: linear-gradient(145deg, #555555, #3f3f3f);
+  --wordmark: linear-gradient(100deg, #adadad, #ffffff 52%, #c1c1c1);
+}
+
+[data-palette="graphite"] {
+  color-scheme: dark;
+  --bg: #24272c; --side: #1d2025; --tile: #30343a; --pop: #34383f; --raise: #3b4048; --line: #505761;
+  --ink: #fafbfd; --body: #e3e7ec; --dim: #c1c7ce; --faint: #b0b9c4;
+  --pink: #a9d6fb; --violet: #c6c6fb; --cyan: #88e1ed;
+  --green: #9bdfbb; --amber: #f7cf92; --red: #ffa6ad;
+  --brand: linear-gradient(115deg, #3c5f7d, #435e88);
+  --wordmark: linear-gradient(100deg, #c0cae1, #f1f6ff 45%, #a4d0f6);
+}
+
+[data-palette="burgundy"] {
+  color-scheme: dark;
+  --bg: #1a0c10; --side: #241216; --tile: #321a21; --pop: #392028; --raise: #472530; --line: #5d323d;
+  --ink: #fff6ee; --body: #f2dfd9; --dim: #cfaeac; --faint: #be9f9f;
+  --pink: #ff8e9d; --violet: #eeb696; --cyan: #a1d4d7;
+  --green: #a7d5ae; --amber: #f1c47a; --red: #ff9b84;
+  --brand: linear-gradient(115deg, #852542, #a32a46 58%, #ad4354);
+  --wordmark: linear-gradient(100deg, #f5b297, #ff809c 48%, #f7c7a3);
+}
+
+[data-palette="hermes"] {
+  color-scheme: dark;
+  --bg: #14110c; --side: #1e1911; --tile: #292218; --pop: #2e281d; --raise: #3b3122; --line: #514431;
+  --ink: #fff8dc; --body: #eee5d2; --dim: #c7bba2; --faint: #b4a790;
+  --pink: #ffbf00; --violet: #edaa71; --cyan: #80d6de;
+  --green: #afda89; --amber: #ffd86c; --red: #fc988c;
+  --brand: linear-gradient(115deg, #87470e, #976109 56%, #945018);
+  --wordmark: linear-gradient(100deg, #e4974a, #ffd700 52%, #ffbf00);
+}

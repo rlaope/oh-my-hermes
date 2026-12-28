@@ -1,3 +1,5 @@
+import { pigments } from "./appearance.js"
+
 // One canvas per visible brand. The two sides use mirrored feather geometry and
 // independent characters, so the silhouette stays legible even at small sizes.
 const TAU = Math.PI * 2
@@ -83,7 +85,7 @@ function drawIdle(g, t, opacity) {
       size = 0.9 + b * 1.32
     }
     g.globalAlpha = opacity * o
-    g.fillStyle = b > 0.84 ? "#ffe2f3" : x > 0 ? "#fa86c5" : "#c392ff"
+    g.fillStyle = pigments[b > 0.84 ? 3 : x > 0 ? 1 : 0]
     if (k === 3 && a > 0.73) g.fillText("·+*:⠄⠂"[Math.floor(6 * b)], x, y)
     else g.fillRect(x, y, size, size)
   }
@@ -112,7 +114,7 @@ function draw(ctx, elapsed, reduced) {
     const glint = 0.77 + 0.23 * Math.cos(phase * 3 - 4 * p.u + p.phase)
     const lift = 0.55 * Math.max(0, 1 - Math.abs(open - p.u) * 7) * (1 - disperse)
     ctx.globalAlpha = (1 - disperse) * Math.min(1, reach * glint * p.alpha * (0.72 + lift))
-    ctx.fillStyle = p.drift > 0.85 ? "#ffe6f7" : p.side === 1 ? "#ff8cc5" : "#cd9aff"
+    ctx.fillStyle = pigments[p.drift > 0.85 ? 3 : p.side === 1 ? 1 : 0]
     if (p.char === "·") ctx.fillRect(p.side * x, y, 1.65, 1.65)
     else ctx.fillText(p.char, p.side * x, y)
   }

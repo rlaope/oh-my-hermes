@@ -106,7 +106,7 @@
   border: 1px solid var(--media-outline);
   color: var(--ink);
   background: var(--media-overlay);
-  box-shadow: 0 1px 8px #0006;
+  box-shadow: 0 1px 8px var(--shadow);
 }
 .photoFrame > button:hover { background: var(--raise); }
 .railBack { left: 6px; }

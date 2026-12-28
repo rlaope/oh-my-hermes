@@ -241,7 +241,7 @@ microphone and speech recognition access. Dictation requires on-device recogniti
 your language and stops after 55 seconds. Review the text before sending. Switching
 conversations or leaving the app cancels capture.
 
-## Memory and appearance
+## Memory
 
 Select the gear next to the profile to open **Memory**. Choose whether new conversations
 use long-term notes and profile preferences, whether memory writes require review and
@@ -264,6 +264,26 @@ while comparing, reopen the comparison before restoring. Escape returns to the o
 Under **General**, toggle **Typing particles**. Small dots
 appear briefly above the composer as you type or send a message. The effect stays
 idle between inputs and respects reduced motion.
+
+## Appearance
+
+Open **Settings → Appearance** to change this device across all Hermes profiles.
+Choose Dark, Light, OMH Rose, Amethyst, Pure Black, Graphite, Burgundy or Hermes
+Agent. **Follow system** switches between Dark and Light. On macOS, select one
+of eight Dock icons or use **Match theme**. Your choice returns when Desktop
+launches. Finder and the signed app bundle keep the packaged icon.
+
+Under **Chat background**, choose Aurora, Contours, Dots, a color or a local
+photo. Adjust intensity in the preview. Photos also have blur, fit and alignment
+controls. Desktop dims the background behind messages. **New chats only** hides
+it after the first message. Reduce Transparency hides decorative backgrounds.
+
+On Mac, choose a still PNG, JPEG, WebP or HEIC file up to 32 MiB, 64 megapixels
+and 16,384 pixels on either side. Desktop saves one local JPEG copy up to 2,560
+pixels on its longest side, without source metadata. It never attaches the
+background to a message. **Restore defaults** returns to Dark, Classic and None.
+Use **Remove photo** to delete the saved copy. Your original file stays intact.
+
 The app icon joins the wordmark’s three-feather wings to a geometric H and uses its violet,
 pink and rose gradient on the desktop’s charcoal background. Regenerate the tracked icon sizes
 from `icon.svg` with `pnpm tauri icon icon.svg --output <temporary-directory>`, then
