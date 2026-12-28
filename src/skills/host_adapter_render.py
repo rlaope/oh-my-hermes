@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import json
-import re
 from string import Template
 
-from ..install.agent_skills_projection import SCHEMA_VERSION, sibling_pack_root
+from ..install.agent_skills_projection import SCHEMA_VERSION, sibling_pack_root, valid_agent_skill_path
 from .host_adapters import HOST_ADAPTERS, host_adapter_manifest
 
 
@@ -93,14 +92,20 @@ printf '%s\n' "$$paths" '$receipt_name' | while IFS= read -r path; do
 done
 # Support data needs ownership even though ordinary skill bodies are replaceable.
 # Use the previous one receipt, never a per-host or duplicate inventory.
+# A matching receipt already names every prior digest. A missing cmp,
+# an older receipt or a comparison error keeps the per-file lookup.
+prior_receipt="$$target/$receipt_name"
+if [ -f "$$prior_receipt" ] && cmp -s "$$inventory" "$$prior_receipt" 2>/dev/null; then
+    prior_receipt=
+fi
 printf '%s\n' "$$checksums" | while IFS= read -r row; do
     hash=$${row%% *}; path=$${row#*  }
     case $$path in
         */toolkit/*)
             if [ -f "$$target/$$path" ]; then
                 prior=
-                if [ -f "$$target/$receipt_name" ]; then
-                    prior=$$(awk -v key="\"$$path\":" '$$1 == key {gsub(/[",]/, "", $$2); print $$2}' "$$target/$receipt_name")
+                if [ -f "$$prior_receipt" ]; then
+                    prior=$$(awk -v key="\"$$path\":" '$$1 == key {gsub(/[",]/, "", $$2); print $$2}' "$$prior_receipt")
                 fi
                 [ -n "$$prior" ] || prior=$$hash
                 actual=$$(checksum "$$target/$$path"); actual=$${actual%% *}
@@ -286,8 +291,7 @@ def host_adapter_files(files: dict[str, str]) -> dict[str, str]:
     """All 21 committed files derive from the host rows alone; none carries a file digest."""
     # The scripts accept only these paths; JSON would escape others, and a
     # `.`/`..` segment would alias or escape the destination.
-    unsafe = sorted(path for path in files if not re.fullmatch(r"[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*", path)
-                    or any(part in (".", "..") for part in path.split("/")))
+    unsafe = sorted(path for path in files if not valid_agent_skill_path(path))
     if unsafe:
         raise ValueError(f"Agent Skills paths the clone installers cannot read: {unsafe}")
     result = {}

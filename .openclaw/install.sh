@@ -82,14 +82,20 @@ printf '%s\n' "$paths" '.omh-agent-skills-manifest.json' | while IFS= read -r pa
 done
 # Support data needs ownership even though ordinary skill bodies are replaceable.
 # Use the previous one receipt, never a per-host or duplicate inventory.
+# A matching receipt already names every prior digest. A missing cmp,
+# an older receipt or a comparison error keeps the per-file lookup.
+prior_receipt="$target/.omh-agent-skills-manifest.json"
+if [ -f "$prior_receipt" ] && cmp -s "$inventory" "$prior_receipt" 2>/dev/null; then
+    prior_receipt=
+fi
 printf '%s\n' "$checksums" | while IFS= read -r row; do
     hash=${row%% *}; path=${row#*  }
     case $path in
         */toolkit/*)
             if [ -f "$target/$path" ]; then
                 prior=
-                if [ -f "$target/.omh-agent-skills-manifest.json" ]; then
-                    prior=$(awk -v key="\"$path\":" '$1 == key {gsub(/[",]/, "", $2); print $2}' "$target/.omh-agent-skills-manifest.json")
+                if [ -f "$prior_receipt" ]; then
+                    prior=$(awk -v key="\"$path\":" '$1 == key {gsub(/[",]/, "", $2); print $2}' "$prior_receipt")
                 fi
                 [ -n "$prior" ] || prior=$hash
                 actual=$(checksum "$target/$path"); actual=${actual%% *}
