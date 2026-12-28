@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **A terminal on an external drive starts by itself when the drive comes a little late.**
+  At login a drive is often there a few seconds after omher. Its terminals were paused and
+  each one had to be resumed by hand. Now omher looks for the drive for a minute and then
+  resumes them in their folders. A drive that comes later still needs Resume, or Enter in
+  the bottom panel.
 - **omher 1.4.0.** Terminals can have a picture or a gradient behind the text, bots ask for logins and passwords on a secure card, one page shows every connection and manages site logins, and your answers to a bot's questions are kept as you pick them. The page for your phone is now for bots only.
   - Terminal backgrounds: **Settings › Terminal › Background** puts a gradient or your own picture behind the terminals. It is off until you turn it on. A slider sets how much of it shows and stops where the text would get hard to read, and one picture runs across all panes of a split. omher keeps its own copy, without details such as where a photo was taken; Remove deletes that copy, never your file (#4199, #4242).
   - Eight terminal themes with a background come with omher: Moonlit Ridge, Harbour Lights, Northern Lights, Paper Hills, Ember, Deep Tide, Apricot Dawn and Sea Glass. A change to one makes your own copy (#4254).
@@ -56,6 +61,10 @@ All notable changes will be documented here.
 - Two DAG runs starting together now share the same 16-run session limit.
   A new plan that fails validation or cannot be saved leaves earlier runs
   and their handoff reports intact.
+- When a DAG run carries work forward, making room for another run keeps
+  the original reports available to its verifier, even across conversations.
+  The reports stay protected until the last run using them is cancelled or
+  removed. A finished run can still add work that reads them.
 - **An objective with a number, a target and a budget.** With `omh handover on`,
   "get the start time below a second" becomes a proposal: the number a command of
   your project prints today, the target, and the most tokens it may use. Nothing
