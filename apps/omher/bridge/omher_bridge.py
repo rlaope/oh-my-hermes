@@ -911,8 +911,7 @@ def read_terminal_runs(profile_dir: Path, limit: int = PANEL_RUNS, session_id: s
     if not db.is_file():
         return []
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             top = con.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0
             lo = max(0, top - PANEL_WINDOW)
             where = ["m.id > ?", "m.role = 'tool'", "m.tool_name = 'terminal'"]
@@ -930,8 +929,6 @@ def read_terminal_runs(profile_dir: Path, limit: int = PANEL_RUNS, session_id: s
                 "SELECT id, session_id, tool_calls FROM messages WHERE id > ? AND role = 'assistant'"
                 " AND tool_calls LIKE ? AND (? IS NULL OR session_id = ?) ORDER BY id DESC",
                 (lo, '%"terminal"%', session_id, session_id)).fetchall()
-        finally:
-            con.close()
     except sqlite3.Error:
         return []
     # Tool ids are local to a conversation and can repeat when a session resumes.
@@ -1943,16 +1940,13 @@ def media_named(profile_dir: Path, path: str) -> bool:
     args = (path, BOT_CHAT_TITLE, THREAD_PREFIX, "subagent", "oneshot", *sorted(LOCAL_SOURCES), "subagent", "oneshot")
     hit = lambda rows: any(isinstance(c, str) and path in media_paths(c) for (c,) in rows)
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             # the newest rows first: a rowid range, so a long history is not read for a file the bot just sent
             # (a 1.5 GB state.db took ~110 ms per file, every tile, every time a chat opened); then the whole table
             if hit(con.execute(sql.format(recent=" AND m.id > (SELECT MAX(id) FROM messages) - ?"),
                                (*args, MEDIA_RECENT, MEDIA_SCAN)).fetchall()):
                 return True
             rows = con.execute(sql.format(recent=""), (*args, MEDIA_SCAN)).fetchall()
-        finally:
-            con.close()
     except sqlite3.Error:
         return False
     return hit(rows)
@@ -2003,8 +1997,7 @@ def media_user_named(profile_dir: Path, path: str) -> bool:
     held = ("SELECT a.payload_json FROM sessions s CROSS JOIN session_admissions a ON a.target_session_id = s.id"
             f" WHERE a.status IN ('queued', 'started') AND {_USER_MEDIA_SESSIONS}")
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             try:
                 if any(path in [f["path"] for f in _admission_pictures(c)] for (c,) in con.execute(held, args[1:])):
                     return True
@@ -2014,8 +2007,6 @@ def media_user_named(profile_dir: Path, path: str) -> bool:
                                (*args, MEDIA_RECENT, MEDIA_SCAN)).fetchall()):
                 return True
             rows = con.execute(sql.format(recent=""), (*args, MEDIA_SCAN)).fetchall()
-        finally:
-            con.close()
     except sqlite3.Error:
         return False
     return hit(rows)
@@ -2045,16 +2036,13 @@ def pending_pictures(profile_dir: Path, snap: dict) -> dict[str, list[dict]]:
         return {}
     out: dict[str, list[dict]] = {}
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             for i in range(0, len(ids), 500):
                 chunk = ids[i:i + 500]
                 for aid, raw in con.execute("SELECT admission_id, payload_json FROM session_admissions"
                                             f" WHERE admission_id IN ({','.join('?' * len(chunk))})", chunk):
                     if files := _admission_pictures(raw):
                         out[aid] = files
-        finally:
-            con.close()
     except sqlite3.Error as e:
         log.debug("reading the waiting messages' pictures failed: %s", e)
     return out
@@ -3588,8 +3576,7 @@ def read_bot_facts(profile_dir: Path) -> dict:
     db = profile_dir / "state.db"
     if db.is_file():
         try:
-            con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-            try:
+            with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
                 for source, n, lo, hi in con.execute(
                         "SELECT source, COUNT(*), MIN(started_at), MAX(COALESCE(last_activity_at, started_at)) "
                         "FROM sessions GROUP BY source"):
@@ -3600,8 +3587,6 @@ def read_bot_facts(profile_dir: Path) -> dict:
                     places[src] = int(n)
                     first = lo if first is None or (lo is not None and lo < first) else first
                     last = hi if last is None or (hi is not None and hi > last) else last
-            finally:
-                con.close()
         except sqlite3.Error:
             pass
     skills_dir = profile_dir / "skills"
@@ -6319,11 +6304,8 @@ def _slack_dm_users(profile_dir: Path) -> list[tuple[str, str]]:
     if not db.is_file():
         return []
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             rows = con.execute("SELECT origin_json FROM sessions WHERE origin_json LIKE '%slack%'").fetchall()
-        finally:
-            con.close()
     except sqlite3.Error:
         return []
     out = []
@@ -11700,8 +11682,7 @@ def read_run_origins(profile_dir: Path, delegations: list[str], sessions: list[s
     parents: dict[str, str] = {}
     facts: dict[str, dict] = {}
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             if delegations:
                 marks = ",".join("?" * len(delegations))
                 try:
@@ -11754,8 +11735,6 @@ def read_run_origins(profile_dir: Path, delegations: list[str], sessions: list[s
                     marks = ",".join("?" * len(ids))
                     titles = dict(con.execute(f"SELECT id, title FROM sessions WHERE id IN ({marks})", ids).fetchall())
                     f["title"] = next((t for i in ids if isinstance(t := titles.get(i), str) and t), "")
-        finally:
-            con.close()
     except sqlite3.Error:
         return {}, {}
     return parents, facts
@@ -11938,12 +11917,9 @@ def resuming_nodes(profile_dir: Path, now: float | None = None) -> set[tuple[str
     now = time.time() if now is None else now
     out: set[tuple[str, str]] = set()
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             rows = con.execute("SELECT state, record_json, expires_at FROM resumable_subagents"
                                " WHERE state IN ('running', 'claimed', 'resumable') AND record_json LIKE '%[dag:%'").fetchall()
-        finally:
-            con.close()
     except sqlite3.Error:
         return set()
     for state, raw, expires in rows:
@@ -12073,11 +12049,8 @@ class DagRuns:
         if not db.is_file():
             return set()
         try:
-            con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-            try:
+            with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
                 return {str(r[0]) for r in con.execute("SELECT id FROM sessions")}
-            finally:
-                con.close()
         except sqlite3.Error:
             return set()
 
@@ -13526,8 +13499,7 @@ class NodeSessions:
                     since: float | None = None, parent: str | None = None) -> str | None:
         """The newest subagent session whose prompt carries `goal_mark` (`[dag:run/node]`), else starts with `goal`
         (started at or after `since`, a minute's grace), optionally under `parent`."""
-        con = self._db(profile_dir)
-        try:
+        with contextlib.closing(self._db(profile_dir)) as con:
             q = ("SELECT s.id, s.started_at, (SELECT content FROM messages m WHERE m.session_id = s.id AND m.role = 'user'"
                  " ORDER BY m.id LIMIT 1) FROM sessions s WHERE s.source = 'subagent'")
             args: list = []
@@ -13538,8 +13510,6 @@ class NodeSessions:
                 q += " AND s.started_at >= ?"
                 args.append(since - 60)
             rows = con.execute(q + " ORDER BY s.started_at DESC LIMIT 2000", args).fetchall()
-        finally:
-            con.close()
         want = " ".join((goal or "").split())[:120]
         for sid, _, first in rows:
             text = str(first or "")
@@ -13555,8 +13525,7 @@ class NodeSessions:
         else (a Discord or Slack chat, an orphaned or looping child) is not read."""
         if not _HERMES_SID.match(sid):
             return False
-        con = self._db(profile_dir)
-        try:
+        with contextlib.closing(self._db(profile_dir)) as con:
             cur, seen = sid, set()
             while cur and cur not in seen and len(seen) < 32:
                 seen.add(cur)
@@ -13567,8 +13536,6 @@ class NodeSessions:
                     return cur != sid
                 cur = row[1]
             return False
-        finally:
-            con.close()
 
     def hermes_read(self, profile_dir: Path, sid: str, parent_name: str = "", own_ref: str = "") -> dict:
         """`own_ref` set: the person's own oh-my-hermes terminal (`omh:<link>`), read as that chat: only the messages Hermes
@@ -13577,8 +13544,7 @@ class NodeSessions:
         import sqlite3
         if not _HERMES_SID.match(sid):
             raise BridgeError("bad_request", "bad session id")
-        con = self._db(profile_dir)
-        try:
+        with contextlib.closing(self._db(profile_dir)) as con:
             row = con.execute("SELECT id, parent_session_id, model, billing_provider, started_at, ended_at, title, source"
                               " FROM sessions WHERE id = ?", (sid,)).fetchone()
             if row is None:
@@ -13611,8 +13577,6 @@ class NodeSessions:
                                " AND (m.tool_calls IS NULL OR m.tool_calls = '' OR m.tool_calls = '[]') AND m.content != ''"
                                " ORDER BY m.id DESC LIMIT 1) FROM sessions s WHERE s.parent_session_id = ?"
                                " ORDER BY s.started_at", (sid,)).fetchall()
-        finally:
-            con.close()
         results = {str(m[4]): str(m[1] or "") for m in msgs if m[0] == "tool" and m[4]}
         children = [{"type": "child", "ref": f"hermes:{k[0]}", "kind": "hermes", "model": k[1] or "",
                      "provider": k[2] or "", "goal": _one_line(mask_secrets(DAG_MARK.sub("", str(k[6] or ""))), 200),
@@ -14368,15 +14332,12 @@ class NodeSessions:
         profile_dir, sid = found
         import sqlite3
         try:
-            con = self._db(profile_dir)
-            try:
+            with contextlib.closing(self._db(profile_dir)) as con:
                 sig = con.execute(
                     "SELECT COUNT(*), MAX(id), SUM(COALESCE(active, 1)), SUM(display_kind = 'hidden'),"
                     " SUM(LENGTH(COALESCE(content, ''))), (SELECT ended_at FROM sessions WHERE id = ?),"
                     " (SELECT title FROM sessions WHERE id = ?), (SELECT COUNT(*) FROM sessions WHERE id = ?)"
                     " FROM messages WHERE session_id = ?", (sid, sid, sid, sid)).fetchone()
-            finally:
-                con.close()
         except sqlite3.Error:
             raise BridgeError("unavailable", "the session could not be read; try again") from None
         if sig is None or not sig[-1]:
@@ -16385,8 +16346,7 @@ def read_session_cwds(profile_dir: Path, ids: list[str]) -> dict[str, str]:
         return {}
 
     def _query(uri: str) -> dict[str, str]:
-        con = sqlite3.connect(uri, uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as con:
             found: dict[str, str] = {}
             for i in range(0, len(ids), 500):
                 chunk = ids[i:i + 500]
@@ -16398,8 +16358,6 @@ def read_session_cwds(profile_dir: Path, ids: list[str]) -> dict[str, str]:
                     if isinstance(cwd, str) and cwd:
                         found[str(sid)] = cwd
             return found
-        finally:
-            con.close()
 
     try:
         return _query(ro_uri(db))
@@ -16481,13 +16439,10 @@ def thread_last_row(profile_dir: Path, session_id: str) -> int | None:
     if not session_id or not db.is_file():
         return None
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             ids = thread_lineage(con, session_id)
             row = con.execute(f"SELECT MAX(id) FROM messages WHERE session_id IN ({','.join('?' * len(ids))})",
                               ids).fetchone()
-        finally:
-            con.close()
     except sqlite3.Error:
         return None
     return row[0] if row and isinstance(row[0], int) else None
@@ -16504,8 +16459,7 @@ def read_thread_rows(profile_dir: Path, session_id: str) -> list[dict]:
         return []
     cols = ("id", "role", "content", "timestamp", "display_kind", "display_metadata")
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             ids = thread_lineage(con, session_id)
             tries = (cols, cols[:5], cols[:4])  # an older state.db has no display_metadata, or no display_kind
             for use in tries:
@@ -16517,8 +16471,6 @@ def read_thread_rows(profile_dir: Path, session_id: str) -> list[dict]:
                 except sqlite3.OperationalError:
                     if use is tries[-1]:
                         raise
-        finally:
-            con.close()
     except sqlite3.Error:
         return []
     out = []
@@ -16549,8 +16501,7 @@ def read_recorded_session_rows(profile_dir: Path, ids: list[str]) -> dict[str, d
     if not ids or not db.is_file():
         return {}
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             cols = {r[1] for r in con.execute("PRAGMA table_info(sessions)").fetchall()}
             if "id" not in cols:
                 return {}
@@ -16565,8 +16516,6 @@ def read_recorded_session_rows(profile_dir: Path, ids: list[str]) -> dict[str, d
                     row = {"id": str(r[0]), **dict(zip(pick, r[1:]))}
                     found[row["id"]] = {k: v for k, v in row.items() if v is not None}
             return found
-        finally:
-            con.close()
     except sqlite3.Error:
         return {}
 
@@ -16579,11 +16528,8 @@ def read_session_title(profile_dir: Path, session_id: str) -> tuple[str, str] | 
     if not session_id or not db.is_file():
         return None
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             row = con.execute("SELECT title, cwd FROM sessions WHERE id = ?", (session_id,)).fetchone()
-        finally:
-            con.close()
     except sqlite3.Error:
         return None
     if row is None:
@@ -16601,8 +16547,7 @@ def read_session_facts(profile_dir: Path, ids: list[str]) -> dict[str, dict]:
     ids = list(dict.fromkeys(ids))
     marks = ",".join("?" * len(ids))
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             origins = con.execute(f"SELECT id, origin_json FROM sessions WHERE id IN ({marks})", ids).fetchall()
             try:
                 # Start one reverse index walk per requested id. Rediscovering those ids with DISTINCT on
@@ -16618,8 +16563,6 @@ def read_session_facts(profile_dir: Path, ids: list[str]) -> dict[str, dict]:
                     ids).fetchall()
             except sqlite3.Error:
                 replies = []
-        finally:
-            con.close()
     except sqlite3.Error:
         return {}
     out: dict[str, dict] = {}
@@ -16771,13 +16714,10 @@ def read_link_places(profile_dir: Path) -> dict[str, dict[str, str]]:
     if not db.is_file():
         return out
     try:
-        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
-        try:
+        with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)) as con:
             rows = con.execute("SELECT origin_json FROM sessions WHERE origin_json IS NOT NULL AND (origin_json LIKE"
                                " '%\"slack\"%' OR origin_json LIKE '%\"discord\"%') ORDER BY rowid DESC LIMIT ?",
                                (LINK_PLACES_MAX,)).fetchall()
-        finally:
-            con.close()
     except sqlite3.Error:
         return out
     for (raw,) in rows:
