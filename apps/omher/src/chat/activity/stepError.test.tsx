@@ -87,12 +87,10 @@ it("shows the leaf first and makes the full path available separately from the c
       disclosure={{ preview: false, detail, toggle: () => { throw new Error("unexpected toggle"); } }} />,
   );
   const closed = render(false);
-  expect(closed).toContain('role="button"');
-  expect(closed).toContain('tabindex="0"');
-  expect(closed).toContain('aria-expanded="false"');
-  expect(closed).toContain('title="~/work/my project/package.json"');
-  expect(closed).toContain('aria-description="~/work/my project/package.json"');
-  expect(closed).toContain(">package.json</code>");
+  for (const fragment of [
+    'role="button"', 'tabindex="0"', 'aria-expanded="false"', 'title="~/work/my project/package.json"',
+    'aria-description="~/work/my project/package.json"', ">package.json</code>",
+  ]) expect(closed).toContain(fragment);
   expect(closed).not.toContain(">~/work/my project/package.json</code>");
   const open = render(true);
   expect(open).toContain('aria-expanded="true"');

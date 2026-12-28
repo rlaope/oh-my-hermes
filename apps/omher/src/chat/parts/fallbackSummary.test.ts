@@ -88,14 +88,12 @@ describe("FallbackNotice", () => {
     const detail =
       "claude-opus-5-5 via custom could not respond (rate limit: HTTP 429: All credentials are cooling down); using gpt-6.1-sol via openai-codex. Primary retry eligible in ~22701 s; recovery is not guaranteed.";
     const html = renderToStaticMarkup(createElement(FallbackNotice, { detail }));
-    expect(html).toContain('data-testid="backup-notice"');
-    expect(html).toContain('data-testid="backup-toggle"');
-    expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain("aria-controls=");
-    expect(html).toContain('title="Hermes switched to a backup model"');
-    expect(html).toContain('aria-label="Hermes switched to a backup model: claude-opus-5-5 → gpt-6.1-sol, rate limit"');
-    expect(html).toContain("claude-opus-5-5");
-    expect(html).toContain("gpt-6.1-sol");
+    for (const fragment of [
+      'data-testid="backup-notice"', 'data-testid="backup-toggle"', 'aria-expanded="false"',
+      "aria-controls=", 'title="Hermes switched to a backup model"',
+      'aria-label="Hermes switched to a backup model: claude-opus-5-5 → gpt-6.1-sol, rate limit"',
+      "claude-opus-5-5", "gpt-6.1-sol",
+    ]) expect(html).toContain(fragment);
     expect(html).not.toContain('data-testid="system-detail"');
     expect(html).not.toContain("22701");
     expect(html).not.toContain("recovery is not guaranteed");

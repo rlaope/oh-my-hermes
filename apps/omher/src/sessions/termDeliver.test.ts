@@ -205,9 +205,7 @@ describe("createKeyHold", () => {
     const c = clock();
     const w: string[] = [];
     const h = createKeyHold(async (d) => void w.push(d), c.later, c.cancel);
-    expect(h.take("o")).toBe(true);
-    expect(h.take("k")).toBe(true);
-    expect(h.take("\r")).toBe(true);
+    for (const char of ["o", "k", "\r"]) expect(h.take(char)).toBe(true);
     expect(w).toEqual([]);
     expect(await h.end("enter")).toEqual({ ok: true, dropped: false });
     expect(w).toEqual(["\r", "ok\r"]);

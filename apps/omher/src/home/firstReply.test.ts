@@ -64,10 +64,8 @@ describe("phone first reply", () => {
     expect(greetingOwnerScope(null)).toBeNull();
     expect(greetingOwnerScope({ bridge: "real", version: "1.0.0", hermes: { home: "/home/alice" } })).toBeNull();
     expect(greetingOwnerScope({ owner_scope: "a".repeat(64) })).toBeNull();
-    expect(greetingOwnerScope("short")).toBeNull();
-    expect(greetingOwnerScope("has spaces in owner scope")).toBeNull();
-    expect(greetingOwnerScope("owner-verified-alpha-1234567890")).toBeNull();
-    expect(greetingOwnerScope("alice@example.com")).toBeNull();
+    for (const owner of ["short", "has spaces in owner scope", "owner-verified-alpha-1234567890", "alice@example.com"])
+      expect(greetingOwnerScope(owner)).toBeNull();
     const opaque = "a".repeat(64);
     expect(greetingOwnerScope(opaque)).toBe(opaque);
   });

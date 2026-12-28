@@ -69,9 +69,7 @@ describe("the remembered pick", () => {
   });
 
   it("is read defensively from storage", () => {
-    expect(parseOpens(null)).toEqual({});
-    expect(parseOpens("not json")).toEqual({});
-    expect(parseOpens("[1]")).toEqual({});
+    for (const raw of [null, "not json", "[1]"]) expect(parseOpens(raw)).toEqual({});
     expect(parseOpens(JSON.stringify({ claude: "terminal", dsh: "terminal", "no pe": "chat", codex: "x", pi: "chat" }))).toEqual({ claude: "terminal", dsh: "terminal", pi: "chat" });
   });
 });

@@ -156,9 +156,7 @@ describe("HomePage roster filtering", () => {
     mockStore.planBotCalls = [];
     mockStore.state = mkState(null);
     const html = renderToStaticMarkup(createElement(HomePage));
-    expect(html).toContain('data-bot="bot-1"');
-    expect(html).toContain('data-bot="hermes"');
-    expect(html).toContain("2 / 2 온라인");
+    for (const fragment of ['data-bot="bot-1"', 'data-bot="hermes"', "2 / 2 온라인"]) expect(html).toContain(fragment);
     expect(mockStore.planBotCalls).toEqual([["bot-1", "hermes"]]);
   });
 });

@@ -94,9 +94,7 @@ describe("PlaceholderStore.handle", () => {
     expect(s.handle(`a=T,i=1,f=100;${b64("x")}`)).toBe(false);
     expect(s.handle(`a=t,i=1,f=100,m=1;${b64("x")}`)).toBe(false);
     expect(s.handle(`m=0;${b64("x")}`)).toBe(false); // the add-on's continuation, not ours
-    expect(s.handle("a=p,U=1,i=1")).toBe(false);
-    expect(s.handle("a=q,i=1")).toBe(false);
-    expect(s.handle("a=d,d=a")).toBe(false);
+    for (const payload of ["a=p,U=1,i=1", "a=q,i=1", "a=d,d=a"]) expect(s.handle(payload)).toBe(false);
   });
 
   it("a=d drops its pictures (all, or one id) and still lets the add-on delete its own", async () => {

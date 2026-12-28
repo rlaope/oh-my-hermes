@@ -143,9 +143,7 @@ describe("pathKey", () => {
   });
 
   it("spells a Windows path with backslashes, keeping the drive root and a share's two leading ones", () => {
-    expect(pathSpelling("C:\\")).toBe("C:\\");
-    expect(pathSpelling("C:/")).toBe("C:\\");
-    expect(pathSpelling("C:\\\\")).toBe("C:\\");
+    for (const path of ["C:\\", "C:/", "C:\\\\"]) expect(pathSpelling(path)).toBe("C:\\");
     expect(pathSpelling("C:\\Users\\you\\app\\")).toBe("C:\\Users\\you\\app");
     expect(pathSpelling("C:/Users//you/app/")).toBe("C:\\Users\\you\\app");
     expect(pathSpelling("\\\\server\\share\\app\\")).toBe("\\\\server\\share\\app");
@@ -490,9 +488,7 @@ describe("groupSpaces", () => {
 describe("normalizeRemoteCwd & remoteFolderGroups", () => {
   it("defaults empty or whitespace remote cwds to ~ and trims trailing slashes", () => {
     expect(normalizeRemoteCwd(undefined)).toBe("~");
-    expect(normalizeRemoteCwd("")).toBe("~");
-    expect(normalizeRemoteCwd("   ")).toBe("~");
-    expect(normalizeRemoteCwd("~/")).toBe("~");
+    for (const path of ["", "   ", "~/"]) expect(normalizeRemoteCwd(path)).toBe("~");
     expect(normalizeRemoteCwd("~/work/api/")).toBe("~/work/api");
     expect(normalizeRemoteCwd("/srv/app///")).toBe("/srv/app");
     expect(normalizeRemoteCwd("/")).toBe("/");

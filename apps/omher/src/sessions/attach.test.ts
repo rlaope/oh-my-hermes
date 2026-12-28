@@ -13,9 +13,7 @@ describe("attach helpers", () => {
     expect(inlinePicture("a.PNG", 10)).toBe(true);
     expect(inlinePicture("shot.jpeg", INLINE_MAX)).toBe(true);
     expect(inlinePicture("shot.jpeg", INLINE_MAX + 1)).toBe(false);
-    expect(inlinePicture("logo.svg", 10)).toBe(false);
-    expect(inlinePicture("notes.txt", 10)).toBe(false);
-    expect(inlinePicture("scan.pdf", 10)).toBe(false);
+    for (const name of ["logo.svg", "notes.txt", "scan.pdf"]) expect(inlinePicture(name, 10)).toBe(false);
   });
 
   it("the message names each saved copy after the text, in plain words", () => {

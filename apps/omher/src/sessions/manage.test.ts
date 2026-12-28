@@ -44,10 +44,7 @@ describe("the row menu", () => {
 describe("the sidebar search", () => {
   it("matches a session by the name its row shows or by its folder, ignoring case", () => {
     const r = live({ agentTitle: "Fix the login redirect", cwd: "/Home/you/code/Web-App" });
-    expect(sessionMatches(r, "")).toBe(true);
-    expect(sessionMatches(r, "login")).toBe(true);
-    expect(sessionMatches(r, "web-app")).toBe(true);
-    expect(sessionMatches(r, "/home/you/code")).toBe(true);
+    for (const query of ["", "login", "web-app", "/home/you/code"]) expect(sessionMatches(r, query)).toBe(true);
     expect(sessionMatches(r, "codex")).toBe(false);
     // the person's own name wins over the agent's, as on the row
     expect(sessionMatches({ ...r, title: "Auth work" }, "auth")).toBe(true);

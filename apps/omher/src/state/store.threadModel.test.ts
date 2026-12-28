@@ -36,6 +36,13 @@ const opened = (model: string, provider: string, extra: Record<string, unknown> 
   ...extra,
 });
 
+const pickThreadModel = (current: Extract<Action, { type: "thread.model" }>["current"]): Action => ({
+  type: "thread.model",
+  bot: "kami",
+  thread: TH,
+  current,
+});
+
 function seeded(): AppState {
   let s = reduce(initialState(), {
     type: "bots",
@@ -59,12 +66,7 @@ const picker = (s: AppState, thread?: string) => renderToStaticMarkup(createElem
 }));
 
 it("describes new thread defaults separately from the current thread's effective effort", () => {
-  const s = reduce(seeded(), {
-    type: "thread.model",
-    bot: "kami",
-    thread: TH,
-    current: { ...OPTIONS.current, reasoning: "ultra", reasoning_wire: "max" },
-  });
+  const s = reduce(seeded(), pickThreadModel({ ...OPTIONS.current, reasoning: "ultra", reasoning_wire: "max" }));
   const html = picker(s, TH);
   expect(html).toContain('data-testid="reasoning-label">max</span>');
   expect(html).toContain('aria-description="New threads can use the Bot Chat model. Reasoning starts from the profile setting, not the Bot Chat override."');
@@ -80,12 +82,7 @@ describe("a thread's own model (reducer)", () => {
 
   it("a pick changes that thread's chat alone", () => {
     const before = seeded();
-    const s = reduce(before, {
-      type: "thread.model",
-      bot: "kami",
-      thread: TH,
-      current: { model: "gpt-6-sol", provider: "openai-codex", reasoning: "max", reasoning_wire: "max", reasoning_levels: CODEX },
-    });
+    const s = reduce(before, pickThreadModel({ model: "gpt-6-sol", provider: "openai-codex", reasoning: "max", reasoning_wire: "max", reasoning_levels: CODEX }));
     const th = s.chats[threadKey("kami", TH)]!;
     expect([th.model, th.provider, th.reasoning, th.reasoningWire]).toEqual(["gpt-6-sol", "openai-codex", "max", "max"]);
     expect(th.reasoningLevels).toEqual(CODEX);
@@ -98,22 +95,12 @@ describe("a thread's own model (reducer)", () => {
 
   it("an answer without levels (an older bridge) keeps the thread's levels only while it stays on its route", () => {
     // a level change on the same model: the route is the same, so its levels still hold
-    let s = reduce(seeded(), {
-      type: "thread.model",
-      bot: "kami",
-      thread: TH,
-      current: { model: "claude-opus-5-5", provider: "claude-proxy", reasoning: "low" },
-    });
+    let s = reduce(seeded(), pickThreadModel({ model: "claude-opus-5-5", provider: "claude-proxy", reasoning: "low" }));
     let th = s.chats[threadKey("kami", TH)]!;
     expect([th.model, th.reasoning, th.reasoningWire]).toEqual(["claude-opus-5-5", "low", ""]);
     expect(th.reasoningLevels).toEqual(COMPAT);
     // another model: the old route's levels would offer what this one may not send, so none are kept
-    s = reduce(s, {
-      type: "thread.model",
-      bot: "kami",
-      thread: TH,
-      current: { model: "gpt-6-sol", provider: "openai-codex", reasoning: "low" },
-    });
+    s = reduce(s, pickThreadModel({ model: "gpt-6-sol", provider: "openai-codex", reasoning: "low" }));
     th = s.chats[threadKey("kami", TH)]!;
     expect(th.model).toBe("gpt-6-sol");
     expect(th.reasoningLevels).toBeUndefined();

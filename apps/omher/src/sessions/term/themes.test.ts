@@ -100,9 +100,7 @@ describe("terminal theme catalog", () => {
 
   it("reads luminance from 3, 6 and 8 digit hex and nothing else", () => {
     expect(luminance("#000000")).toBe(0);
-    expect(luminance("#ffffff")).toBeCloseTo(1, 6);
-    expect(luminance("#fff")).toBeCloseTo(1, 6);
-    expect(luminance("#ffffff80")).toBeCloseTo(1, 6);
+    for (const white of ["#ffffff", "#fff", "#ffffff80"]) expect(luminance(white)).toBeCloseTo(1, 6);
     for (const bad of [undefined, "", "white", "#12", "rgb(0 0 0)"]) expect(luminance(bad)).toBeNull();
     // the split is where black text and white text contrast equally (luminance about 0.179)
     expect(isLightBackground("#777777")).toBe(true);

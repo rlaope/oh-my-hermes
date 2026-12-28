@@ -25,13 +25,10 @@ describe("parseOmhRecallStatus", () => {
   });
 
   it("ignores non-recall statuses and other providers", () => {
-    expect(parseOmhRecallStatus("")).toBeNull();
-    expect(parseOmhRecallStatus("Thinking…")).toBeNull();
-    expect(parseOmhRecallStatus("Working…")).toBeNull();
-    expect(parseOmhRecallStatus("Running git status")).toBeNull();
-    expect(parseOmhRecallStatus("🧠 Honcho — recalled 2 memories")).toBeNull();
-    expect(parseOmhRecallStatus("Reading OMH — recalled 2 memories")).toBeNull();
-    expect(parseOmhRecallStatus("OMH — dreaming")).toBeNull();
+    for (const status of [
+      "", "Thinking…", "Working…", "Running git status", "🧠 Honcho — recalled 2 memories",
+      "Reading OMH — recalled 2 memories", "OMH — dreaming",
+    ]) expect(parseOmhRecallStatus(status)).toBeNull();
   });
 });
 

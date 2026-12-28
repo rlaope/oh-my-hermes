@@ -145,10 +145,8 @@ describe("the bar and its Send to… list", () => {
     const one = renderToStaticMarkup(<DiffNoteBar n={1} open={false} onToggle={() => {}} onClear={() => {}} />);
     expect(one).toContain(">1 comment<");
     const two = renderToStaticMarkup(<DiffNoteBar n={2} open={false} onToggle={() => {}} onClear={() => {}} />);
-    expect(two).toContain(">2 comments<");
-    expect(two).toContain('data-testid="diff-comments-send"');
-    expect(two).toContain('aria-expanded="false"');
-    expect(two).toContain(">Clear<");
+    for (const fragment of [">2 comments<", 'data-testid="diff-comments-send"', 'aria-expanded="false"', ">Clear<"])
+      expect(two).toContain(fragment);
   });
 
   it("lists the bot's chat as a draft, then this folder's terminals, or says there are none", () => {

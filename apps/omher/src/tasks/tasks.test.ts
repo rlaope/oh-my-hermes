@@ -33,10 +33,7 @@ describe("Start in thread text", () => {
 describe("repository names", () => {
   it("takes owner/repo on GitHub and subgroups on GitLab, nothing that reads as an option or path", () => {
     expect(repoOk("github", "rlaope/oh-my-hermes")).toBe(true);
-    expect(repoOk("github", "a/b/c")).toBe(false);
-    expect(repoOk("github", "-R/x")).toBe(false);
-    expect(repoOk("github", "../x")).toBe(false);
-    expect(repoOk("github", "o/r x")).toBe(false);
+    for (const repo of ["a/b/c", "-R/x", "../x", "o/r x"]) expect(repoOk("github", repo)).toBe(false);
     expect(repoOk("gitlab", "g/s/p")).toBe(true);
     expect(repoOk("gitlab", "g")).toBe(false);
   });
