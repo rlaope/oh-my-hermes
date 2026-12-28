@@ -139,19 +139,7 @@ def _write_skill(
         and not target_file.is_symlink()
     ):
         return
-    encoded = template.content.encode("utf-8")
-    if target_file.is_file() and not target_file.is_symlink():
-        if target_file.read_bytes() == encoded:
-            if incoming_sha256 is not None and digest_cache is not None:
-                digest_cache[target_file] = incoming_sha256
-            return
-        if not managed and not _overwrite_allowed(force):
-            raise OmhError(f"local skill differs, refusing to overwrite without --force: {target_file}")
-    elif target_file.exists() and not managed:
-        existing = target_file.read_text(encoding="utf-8")
-        if existing != template.content and not _overwrite_allowed(force):
-            raise OmhError(f"local skill differs, refusing to overwrite without --force: {target_file}")
-    atomic_write_text(target_file, template.content)
+    _write_skill_text(target_file, template.content, "skill", force, managed)
     if incoming_sha256 is not None and digest_cache is not None:
         digest_cache[target_file] = incoming_sha256
 
@@ -163,17 +151,21 @@ def _write_skill_reference(
     managed: bool = False,
 ) -> None:
     target_file = skills_dir / skill_install_relative_dir(template.skill_name) / template.relative_path
-    encoded = template.content.encode("utf-8")
+    _write_skill_text(target_file, template.content, "skill reference", force, managed)
+
+
+def _write_skill_text(target_file: Path, content: str, kind: str, force: bool, managed: bool) -> None:
+    encoded = content.encode("utf-8")
+    conflict = False
     if target_file.is_file() and not target_file.is_symlink():
         if target_file.read_bytes() == encoded:
             return
-        if not managed and not _overwrite_allowed(force):
-            raise OmhError(f"local skill reference differs, refusing to overwrite without --force: {target_file}")
+        conflict = not managed
     elif target_file.exists() and not managed:
-        existing = target_file.read_text(encoding="utf-8")
-        if existing != template.content and not _overwrite_allowed(force):
-            raise OmhError(f"local skill reference differs, refusing to overwrite without --force: {target_file}")
-    atomic_write_text(target_file, template.content)
+        conflict = target_file.read_text(encoding="utf-8") != content
+    if conflict and not _overwrite_allowed(force):
+        raise OmhError(f"local {kind} differs, refusing to overwrite without --force: {target_file}")
+    atomic_write_text(target_file, content)
 
 
 def _manifest_describes(manifest: dict | None, skills_dir: Path) -> bool:
@@ -321,6 +313,8 @@ def hermes_edited_skills(
         skill_file_changed = observed_digest != record.get("sha256")
         evidence = record.get(HERMES_EDIT_RECORD_KEY)
         if not (isinstance(evidence, dict) and not skill_file_changed):
+            if not pack_writes:
+                continue
             if skill_file_changed:
                 write = newest_write_to(skill_file.parent, "SKILL.md", pack_writes)
                 if write is None or not write_still_on_disk(write):
@@ -716,6 +710,7 @@ def install_skill_pack(
         else ([], [])
     )
     digest_cache: dict[Path, str] = {}
+    catalog_names = {template.name for template in all_templates}
     hermes_edited = hermes_edited_skills(
         manifest,
         paths,
@@ -723,7 +718,7 @@ def install_skill_pack(
         writes=ledger_writes,
         stored_writes=stored_writes,
         reference_templates=all_reference_templates,
-        catalog_names={template.name for template in all_templates},
+        catalog_names=catalog_names,
         digest_cache=digest_cache,
     )
     same_pack = _manifest_describes(manifest, paths.skills_dir)
@@ -778,7 +773,8 @@ def install_skill_pack(
     if unreadable_ledgers:
         _mark_partial_loss_lists(hermes_edited)
     kept_names = {str(item["name"]) for item in kept.values()}
-    support_templates = [t for t in support_templates if t.skill_name in install_names - kept_names]
+    rendered_names = install_names - kept_names
+    support_templates = [t for t in support_templates if t.skill_name in rendered_names]
     support_current = preflight_support(
         paths.skills_dir, support_templates, manifest, overwrite=overwrite_allowed, digest_cache=digest_cache
     )
@@ -844,7 +840,7 @@ def install_skill_pack(
     for template in reference_templates:
         _write_skill_reference(paths.skills_dir, template, force=force, managed=managed)
     support_hashes = write_support(
-        paths.skills_dir, support_current, manifest, rendered_names={t.name for t in templates}, digest_cache=digest_cache
+        paths.skills_dir, support_current, manifest, rendered_names=rendered_names, digest_cache=digest_cache
     )
     _carry_kept_skills(paths.skills_dir, kept.values())
     if kept_names:
@@ -868,7 +864,6 @@ def install_skill_pack(
         if manifest
         else None
     )
-    catalog_names = {template.name for template in all_templates}
     # `overwrite_allowed`, not `force`: under OMH_SECURITY=strict `--force`
     # no longer overrides a local change, and a changed retired skill is one.
     orphans_removed, prune_skipped, force_pruned = _prune_orphaned_skills(
@@ -909,11 +904,7 @@ def install_skill_pack(
     for record in manifest_data["skills"]:
         if record["path"] in kept:
             record[HERMES_EDIT_RECORD_KEY] = {key: kept[record["path"]][key] for key in HERMES_EDIT_EVIDENCE_KEYS}
-    _write_render_marks(
-        manifest_data,
-        recorded_manifest,
-        rendered_paths={f"{skill_install_relative_dir(template.name).as_posix()}/SKILL.md" for template in templates},
-    )
+    _write_render_marks(manifest_data, recorded_manifest, rendered_paths=set(written_hashes))
     # What a plain install over this manifest would leave in place, persisted
     # so the manifest says the same thing on every install over an unchanged
     # disk, and so the next install can tell a directory it has named before.
@@ -1635,19 +1626,17 @@ def _skill_prompt_cost(
     core_fixed_index_bytes = 0
     full_only_fixed_index_bytes = 0
     installed_skill_body_bytes = 0
-    for skill_dir in installed_skill_directories(skills_dir):
+    directories = installed_skill_directories(skills_dir)
+    canonical_by_directory: dict[str, str] = {}
+    if directories:
+        for name in core_names | full_only_names:
+            canonical_by_directory.setdefault(skill_directory_name(name), name)
+    for skill_dir in directories:
         skill_file = skill_dir / "SKILL.md"
         bytes_count = _skill_index_line_bytes(skill_file)
         fixed_index_bytes += bytes_count
         installed_skill_body_bytes += skill_file.stat().st_size
-        canonical_name = next(
-            (
-                name
-                for name in core_names | full_only_names
-                if skill_directory_name(name) == skill_file.parent.name
-            ),
-            skill_file.parent.name,
-        )
+        canonical_name = canonical_by_directory.get(skill_dir.name, skill_dir.name)
         if canonical_name in core_names:
             core_fixed_index_bytes += bytes_count
         elif canonical_name in full_only_names:
@@ -1684,8 +1673,8 @@ def skill_profile_state(skills_dir: Path, manifest: dict | None) -> dict:
     target_names = set(core_with_packs_skill_names(requested_packs)) if requested_packs else core_names
     installed = installed_skill_names(skills_dir)
     installed_catalog = [name for name in installed if name in catalog_names]
-    full_only_installed = sorted(name for name in installed_catalog if name not in core_names)
-    outside_target = sorted(name for name in installed_catalog if name not in target_names)
+    full_only_installed = [name for name in installed_catalog if name not in core_names]
+    outside_target = not target_names.issuperset(installed_catalog)
     requested = str((manifest or {}).get("skill_profile") or "")
     if not installed_catalog:
         effective = "none"
@@ -1697,7 +1686,7 @@ def skill_profile_state(skills_dir: Path, manifest: dict | None) -> dict:
         effective = "core+packs"
     else:
         effective = "mixed"
-    retained_exception = bool(requested == "core" and outside_target)
+    retained_exception = requested == "core" and outside_target
     prompt_cost = _skill_prompt_cost(
         skills_dir,
         core_names,

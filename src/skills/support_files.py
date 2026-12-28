@@ -18,15 +18,19 @@ class SkillSupportTemplate:
     kind: str = "support"
 
 
+_WINDOWS_RESERVED = frozenset(
+    {"CON", "PRN", "AUX", "NUL", *(f"{prefix}{i}" for prefix in ("COM", "LPT") for i in range(1, 10))}
+)
+
+
 def validate_support_path(relative: str) -> str:
     if not isinstance(relative, str) or len(relative) > 240:
         raise ValueError("invalid support path")
     parts = relative.split("/")
     if len(parts) < 2 or parts[0] != "toolkit":
         raise ValueError("support must be under toolkit/")
-    reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
     for part in parts:
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", part) or part in (".", "..") or part.endswith(".") or part.split(".")[0].upper() in reserved:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", part) or part in (".", "..") or part.endswith(".") or part.partition(".")[0].upper() in _WINDOWS_RESERVED:
             raise ValueError(f"unsafe support path: {relative!r}")
     if parts[-1] != "LICENSE.upstream" and Path(parts[-1]).suffix not in (".md", ".json", ".html", ".css", ".js", ".mjs", ".py", ".swift", ".sh"):
         raise ValueError("support is restricted to declared UTF-8 text types")
