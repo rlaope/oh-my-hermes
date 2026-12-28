@@ -19,7 +19,7 @@ import unittest
 
 from _tui_lines import line_text
 from test_tui_app import FakePoller, ScriptedTerminal
-from test_tui_modes import SID, answer, make_app, notices, submit_text, type_text
+from test_tui_modes import SID, answer, make_app, timed_app, notices, submit_text, type_text
 from test_tui_respawn import ENVIRON, STORED, RespawnClient, Spawner, crash, crashing
 from omh.tui.app import (
     AUTO_CONTINUE_ASKED,
@@ -404,8 +404,7 @@ class ReplayGapTests(unittest.TestCase):
         self.assertFalse(app._busy())
 
     def test_an_unanswered_resume_closes_the_turn_too(self) -> None:
-        now = [100.0]
-        app, _client = make_app(clock=lambda: now[0])
+        app, _client, now = timed_app()
         app.stored_id = STORED
         streaming(app)
         app._on_event(Event("session.replay_gap", SID, {}))
@@ -465,8 +464,7 @@ class ReplayGapTests(unittest.TestCase):
         self.assertFalse(app._busy())
 
     def test_a_tool_whose_end_the_gap_may_have_lost_no_longer_holds_back_the_silence(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app.stored_id = STORED
         app._on_event(Event("message.start", SID, {}))
         app._on_event(Event("tool.start", SID, {"tool_id": "t1", "name": "terminal"}))
@@ -632,6 +630,13 @@ def wait_out(app: object, now: list[float], seconds: float = AUTO_CONTINUE_SECON
     app._auto_continue_when_due()  # type: ignore[attr-defined]
 
 
+def assert_after_wait(
+    case: unittest.TestCase, app: object, client: object, now: list[float], expected: list[str],
+) -> None:
+    wait_out(app, now)
+    case.assertEqual(sent(client), expected)
+
+
 class AutoContinueTests(unittest.TestCase):
     """A turn Hermes interrupted itself (a sleep past its turn lease) goes on with the `continue` the notice names."""
 
@@ -652,30 +657,25 @@ class AutoContinueTests(unittest.TestCase):
     def test_it_goes_the_way_a_typed_continue_goes(self) -> None:
         app, client, now = interrupted_by_hermes()
         app.plan_mode = True  # a typed `continue` goes as `/plan continue` in plan mode, so this one does too
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
         self.assertEqual(len(client.named("slash.exec")) + len(client.named("command.dispatch")), 1)
 
     def test_the_persons_esc_is_never_resumed(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         streaming(app, ours=True)
         app._on_input(Key(ESCAPE))  # the person's interrupt
         self.assertTrue(app.interrupting)
         app._on_event(Event("message.complete", SID, dict(HERMES_STOPPED)))
         self.assertEqual(notices(app), [INTERRUPTED_NOTICE])
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_the_persons_stop_is_never_resumed(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         streaming(app, ours=True)
         submit_text(app, "/stop")
         app._on_event(Event("message.complete", SID, dict(HERMES_STOPPED)))
         self.assertEqual(notices(app), [INTERRUPTED_NOTICE])
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_a_turn_that_failed_is_never_resumed(self) -> None:
         for payload in ({"text": "", "status": "error", "error": "provider down"},
@@ -687,16 +687,13 @@ class AutoContinueTests(unittest.TestCase):
                 app._on_event(Event("message.complete", SID, payload))
                 self.assertNotIn(RESUMING, notices(app))
                 self.assertIsNone(app.auto_continue)
-                wait_out(app, now)
-                self.assertEqual(sent(client), [])
+                assert_after_wait(self, app, client, now, [])
 
     def test_a_turn_that_completed_is_never_resumed(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         streaming(app, ours=True)
         app._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_at_most_the_limit_between_two_prompts_of_the_persons_own(self) -> None:
         app, client, now = interrupted_by_hermes()
@@ -723,26 +720,22 @@ class AutoContinueTests(unittest.TestCase):
         self.assertEqual(app.auto_continues, 0)
 
     def test_a_draft_in_the_composer_asks_the_person_instead(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         streaming(app, ours=True)
         type_text(app, "half a thought")
         app._on_event(Event("message.complete", SID, dict(HERMES_STOPPED)))
         self.assertEqual(notices(app), [HERMES_INTERRUPTED_NOTICE])
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_a_draft_typed_during_the_wait_holds_it(self) -> None:
         app, client, now = interrupted_by_hermes()
         type_text(app, "wait")
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
         self.assertEqual(notices(app)[-1], AUTO_CONTINUE_HELD_NOTICE.format(why=AUTO_CONTINUE_DRAFTED))
         self.assertEqual(app.composer.text, "wait")
 
     def test_a_queued_line_goes_instead(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         streaming(app, ours=True)
         app._send_prompt("after this")
         app._on_event(Event("message.complete", SID, dict(HERMES_STOPPED)))
@@ -764,8 +757,7 @@ class AutoContinueTests(unittest.TestCase):
         self.assertIsNone(app.auto_continue)
         self.assertEqual(notices(app)[-1], AUTO_CONTINUE_HELD_NOTICE.format(why=AUTO_CONTINUE_ESCAPED))
         self.assertIsNone(app.escape_armed)  # the press was the cancel's: it arms no rewind
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_a_turn_started_meanwhile_drops_it_without_a_word(self) -> None:
         app, client, now = interrupted_by_hermes()
@@ -786,8 +778,7 @@ class AutoContinueTests(unittest.TestCase):
     def test_another_session_open_drops_it(self) -> None:
         app, client, now = interrupted_by_hermes()
         app.stored_id = "other-session"
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_the_loop_sends_it_when_due_and_waits_for_it(self) -> None:
         app, client, now = interrupted_by_hermes()
@@ -861,8 +852,7 @@ class AutoContinueTests(unittest.TestCase):
         app._on_input(Key(ESCAPE))
         self.assertTrue(app.interrupting)
         self.assertEqual(len(client.named("session.interrupt")), 1)
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_one_esc_in_vim_insert_cancels_the_wait(self) -> None:
         app, client, now = interrupted_by_hermes()
@@ -871,8 +861,7 @@ class AutoContinueTests(unittest.TestCase):
         self.assertEqual(app.composer.vim_label, VIM_NORMAL)  # the press still leaves INSERT
         self.assertIsNone(app.auto_continue)
         self.assertEqual(notices(app)[-1], AUTO_CONTINUE_HELD_NOTICE.format(why=AUTO_CONTINUE_ESCAPED))
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_a_local_command_during_the_wait_cancels_it(self) -> None:
         for command in ("/stop", "/help"):
@@ -881,8 +870,7 @@ class AutoContinueTests(unittest.TestCase):
                 submit_text(app, command)
                 self.assertIsNone(app.auto_continue)
                 self.assertIn(AUTO_CONTINUE_HELD_NOTICE.format(why=AUTO_CONTINUE_SENT), notices(app))
-                wait_out(app, now)
-                self.assertEqual(sent(client), [])
+                assert_after_wait(self, app, client, now, [])
                 self.assertEqual(app.auto_continues, 0)
 
     def test_a_submit_held_for_its_paste_cancels_the_wait(self) -> None:
@@ -892,30 +880,25 @@ class AutoContinueTests(unittest.TestCase):
         submit_text(app, "and this")
         self.assertIsNone(app.auto_continue)
         self.assertIn(AUTO_CONTINUE_HELD_NOTICE.format(why=AUTO_CONTINUE_SENT), notices(app))
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_another_clients_interrupted_turn_is_not_resumed(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         streaming(app)  # a turn this TUI never submitted: another client's on the shared gateway
         app._on_event(Event("message.complete", SID, dict(HERMES_STOPPED)))
         self.assertIsNone(app.auto_continue)
         self.assertNotIn(RESUMING, notices(app))
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_the_turn_is_the_tuis_own_only_until_it_ends(self) -> None:
         app, client, now = interrupted_by_hermes()
-        wait_out(app, now)
-        self.assertEqual(sent(client), ["continue"])
+        assert_after_wait(self, app, client, now, ["continue"])
         streaming(app)  # the `continue`'s own turn: its prompt was out at its start
         app._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
         streaming(app)  # then another client's
         app._on_event(Event("message.complete", SID, dict(HERMES_STOPPED)))
         self.assertIsNone(app.auto_continue)
-        wait_out(app, now)
-        self.assertEqual(sent(client), ["continue"])
+        assert_after_wait(self, app, client, now, ["continue"])
 
     def test_new_during_the_wait_cancels_it(self) -> None:
         app, client, now = interrupted_by_hermes()
@@ -923,8 +906,7 @@ class AutoContinueTests(unittest.TestCase):
         self.assertIsNone(app.auto_continue)
         answer(app, client, {"session_id": "live-2", "stored_session_id": "stored-2", "info": {}})
         self.assertEqual(app.stored_id, "stored-2")
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_resume_during_the_wait_cancels_it(self) -> None:
         app, client, now = interrupted_by_hermes()
@@ -933,16 +915,14 @@ class AutoContinueTests(unittest.TestCase):
         answer(app, client, {"session_id": "live-3", "stored_session_id": "another-stored-id", "info": {},
                                     "messages": []})
         self.assertEqual(app.stored_id, "another-stored-id")
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_another_session_adopted_during_the_wait_drops_it_and_says_so(self) -> None:
         app, client, now = interrupted_by_hermes()
         app._adopt_session({"session_id": "live-2", "stored_session_id": "stored-rotated", "info": {}})
         self.assertIsNone(app.auto_continue)
         self.assertEqual(notices(app)[-1], AUTO_CONTINUE_HELD_NOTICE.format(why=AUTO_CONTINUE_LEFT))
-        wait_out(app, now)
-        self.assertEqual(sent(client), [])
+        assert_after_wait(self, app, client, now, [])
 
     def test_a_prompt_waiting_to_start_at_the_due_time_holds_it_and_says_so(self) -> None:
         for state in ("starting", "held_submits"):
@@ -952,8 +932,7 @@ class AutoContinueTests(unittest.TestCase):
                     app.starting = ("mine", lambda: None, SID)
                 else:
                     app.held_submits.append(HeldSubmit("mine", "", (), (), False, now[0]))
-                wait_out(app, now)
-                self.assertEqual(sent(client), [])
+                assert_after_wait(self, app, client, now, [])
                 self.assertEqual(notices(app)[-1], AUTO_CONTINUE_HELD_NOTICE.format(why=AUTO_CONTINUE_QUEUED))
 
     def test_a_turn_start_read_in_the_step_that_makes_it_due_drops_it(self) -> None:
@@ -1028,8 +1007,7 @@ class GatewaySilenceTests(unittest.TestCase):
 
     def test_a_running_tool_is_never_silence(self) -> None:
         # Hermes sends nothing between a terminal tool's start and its end: a long build is not a quiet gateway.
-        now = [100.0]
-        app, _client = make_app(clock=lambda: now[0])
+        app, _client, now = timed_app()
         streaming(app)
         app._on_event(Event("tool.start", SID, {"tool_id": "t1", "name": "terminal", "args": {"command": "make"}}))
         app.inbound_at = now[0]
@@ -1040,8 +1018,7 @@ class GatewaySilenceTests(unittest.TestCase):
         self.assertIn("no word from", "\n".join(line_text(line) for line in app._tail(120)))
 
     def test_a_tool_running_after_a_finished_one_still_holds_back_the_silence(self) -> None:
-        now = [100.0]
-        app, _client = make_app(clock=lambda: now[0])
+        app, _client, now = timed_app()
         streaming(app)
         app._on_event(Event("tool.start", SID, {"tool_id": "t1", "name": "terminal"}))
         app._on_event(Event("tool.complete", SID, {"tool_id": "t1", "name": "terminal", "result": "ok"}))
@@ -1063,8 +1040,7 @@ class GatewaySilenceTests(unittest.TestCase):
         self.assertFalse(app.transcript.tool_running())
 
     def test_anything_from_the_gateway_restarts_the_count(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         streaming(app)
         now[0] += GATEWAY_SILENCE_SECONDS + 5
         client.inbox.append(Event("message.delta", SID, {"text": " more"}))

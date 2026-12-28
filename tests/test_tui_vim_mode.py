@@ -25,7 +25,7 @@ from _assertions import assert_contains, assert_excludes, assert_fields
 from _tui_lines import line_text, without_badge
 from test_tui_agent_view import agent_app
 from test_tui_cc_look import working_rows
-from test_tui_modes import SID, make_app, type_text
+from test_tui_modes import SID, make_app, timed_app, type_text
 from test_tui_subagents import FIRST
 from test_tui_rewind import Clock
 from _vim_input import (
@@ -704,8 +704,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(app.composer.vim_label, "")
 
     def test_it_reaches_the_draft_set_aside_for_a_question_not_the_questions_composer(self) -> None:
-        now = [100.0]
-        app, _client = make_app(clock=lambda: now[0])
+        app, _client, now = timed_app()
         draft = app.composer
         app._on_server_request(ServerRequest("srq-1", "clarify", CLARIFY))
         self.assertIsNot(app.composer, draft)
@@ -838,8 +837,7 @@ class AppEscTests(unittest.TestCase):
 
 class AppOwnersTests(unittest.TestCase):
     def test_an_approval_keeps_its_keys(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._take_settings({"config": {"display": {"vim_mode": True}}})
         type_and_escape(app, "draft")
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
@@ -849,8 +847,7 @@ class AppOwnersTests(unittest.TestCase):
         self.assertEqual(app.composer.text, "draft")
 
     def test_a_question_typed_into_is_not_modal_and_esc_declines_it(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._take_settings({"config": {"display": {"vim_mode": True}}})
         app._on_server_request(ServerRequest("srq-1", "clarify", CLARIFY))
         now[0] += 1.0
@@ -862,8 +859,7 @@ class AppOwnersTests(unittest.TestCase):
         self.assertTrue(app.composer.vim)  # the draft comes back, modal
 
     def test_a_masked_secret_is_not_modal(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._take_settings({"config": {"display": {"vim_mode": True}}})
         app._on_server_request(ServerRequest("srq-1", "sudo", {}))
         now[0] += 1.0

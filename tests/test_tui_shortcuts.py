@@ -19,7 +19,7 @@ from unittest.mock import patch
 from _assertions import assert_contains, assert_contains_at
 from _tui_lines import line_text
 from test_tui_app import FakePoller, ScriptedTerminal
-from test_tui_modes import RecordingClient, drawn, make_app, submit_text, type_text
+from test_tui_modes import RecordingClient, drawn, make_app, timed_app, submit_text, type_text
 from omh.tui.app import App, SESSION_LIST_LIMIT
 from omh.tui.gateway import ServerRequest
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, TAB, UP, Key, Paste, list_nav_step
@@ -211,8 +211,7 @@ class GuideKeyTests(unittest.TestCase):
                 self.assertFalse(self.open(app))
 
     def test_a_question_mark_typed_as_an_answer_is_the_answer(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._on_server_request(ServerRequest("srq-1", "vault.code", {}))
         now[0] += 1.0
         app._on_input(QUESTION_MARK)
@@ -221,8 +220,7 @@ class GuideKeyTests(unittest.TestCase):
         self.assertEqual(client.answers, [("srq-1", {"result": {"value": "?"}})])
 
     def test_a_question_mark_on_an_approval_opens_nothing_and_allows_nothing(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "rm -rf ./x"}))
         now[0] += 1.0
         app._on_input(QUESTION_MARK)
@@ -982,6 +980,11 @@ class LeaderShortcutTests(unittest.TestCase):
         app._on_input(Key(CHAR, " "))
         self.assertTrue(app.composer.leader)
 
+    def armed_app(self) -> tuple[App, RecordingClient]:
+        app, client = self.normal_app()
+        self.arm(app)
+        return app, client
+
     def test_leader_escape_discards_confirmation_without_changing_the_draft(self) -> None:
         from test_tui_rewind import Clock
 
@@ -1057,8 +1060,7 @@ class LeaderShortcutTests(unittest.TestCase):
                 self.assertEqual(client.calls, [])
 
     def test_leader_s_opens_sessions(self) -> None:
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_input(Key(CHAR, "s"))
         self.assertEqual(client.named("session.list"), [{"limit": SESSION_LIST_LIMIT}])
         self.assertFalse(app.composer.leader)
@@ -1098,8 +1100,7 @@ class LeaderShortcutTests(unittest.TestCase):
     def test_leader_r_opens_search_in_normal_mode(self) -> None:
         for char in ("r", "/"):
             with self.subTest(char=char):
-                app, client = self.normal_app()
-                self.arm(app)
+                app, client = self.armed_app()
                 app._on_input(Key(CHAR, char))
                 self.assertIsNotNone(app.search)
                 assert app.search is not None
@@ -1109,8 +1110,7 @@ class LeaderShortcutTests(unittest.TestCase):
                 self.assertEqual(client.calls, [])
 
     def test_leader_u_opens_rewind_and_preserves_draft(self) -> None:
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_input(Key(CHAR, "u"))
         self.assertEqual(client.named("session.history"), [{"session_id": app.sid}])
         self.assertFalse(app.composer.leader)
@@ -1195,8 +1195,7 @@ class LeaderShortcutTests(unittest.TestCase):
         from omh.tui.proofread import Review, Snapshot
 
         # 1. Approval/clarify slot
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "echo hi"}))
         app.slot_opened_at = app.clock() - 10.0
         app._on_input(Key(CHAR, "m"))
@@ -1206,8 +1205,7 @@ class LeaderShortcutTests(unittest.TestCase):
         # 2. Front picker
         for kind in ("launch_picker", "picker", "search", "rewind_picker", "model_picker"):
             with self.subTest(kind=kind):
-                app, client = self.normal_app()
-                self.arm(app)
+                app, client = self.armed_app()
                 self.picker_fixture(app, kind)
                 self.assertTrue(app._leader_key(Key(CHAR, "m")))
                 self.assertEqual(client.named("model.options"), [])
@@ -1215,8 +1213,7 @@ class LeaderShortcutTests(unittest.TestCase):
         # 3. list_selected, tree_selected, proofread_review
         for guard in ("list_selected", "tree_selected", "proofread_review"):
             with self.subTest(guard=guard):
-                app, client = self.normal_app()
-                self.arm(app)
+                app, client = self.armed_app()
                 if guard == "list_selected":
                     app.list_selected = 0
                 elif guard == "tree_selected":
@@ -1308,8 +1305,7 @@ class LeaderShortcutTests(unittest.TestCase):
 
         for char in "sbpr/mt":
             with self.subTest(char=char):
-                app, client = self.normal_app()
-                self.arm(app)
+                app, client = self.armed_app()
                 app.search = HistorySearch([], "")
                 with patch.object(app, "_leader_key") as leader:
                     app._on_input(Key(CHAR, char))
@@ -1353,8 +1349,7 @@ class LeaderShortcutTests(unittest.TestCase):
         ]}, None))
 
     def waiting_picker(self) -> tuple[App, RecordingClient]:
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_input(Key(CHAR, "s"))
         request_id = len(client.calls)
         type_text(app, "i!")
@@ -1413,8 +1408,7 @@ class LeaderShortcutTests(unittest.TestCase):
         for kind in ("launch_picker", "picker", "search", "rewind_picker", "model_picker"):
             for char in ("l", "o"):
                 with self.subTest(kind=kind, char=char):
-                    app, client = self.normal_app()
-                    self.arm(app)
+                    app, client = self.armed_app()
                     picker = self.picker_fixture(app, kind)
                     app._on_input(Key(CHAR, char, ctrl=True))
                     self.assertFalse(app.composer.pending)
@@ -1431,8 +1425,7 @@ class LeaderShortcutTests(unittest.TestCase):
                               ("model_picker", "_model_picker_key")):
             for event in (Key(DOWN), Key(CHAR, "m"), Key(CHAR, "m", alt=True), Paste("filter")):
                 with self.subTest(kind=kind, event=event):
-                    app, client = self.normal_app()
-                    self.arm(app)
+                    app, client = self.armed_app()
                     self.picker_fixture(app, kind)
                     original = getattr(app, handler)
 
@@ -1581,8 +1574,7 @@ class LeaderShortcutTests(unittest.TestCase):
 
         for kind in ("launch_picker", "search"):
             with self.subTest(kind=kind):
-                app, client = self.normal_app()
-                self.arm(app)
+                app, client = self.armed_app()
                 app._on_input(Key(CHAR, "s"))
                 request_id = len(client.calls)
                 self.arm(app)
@@ -1600,8 +1592,7 @@ class LeaderShortcutTests(unittest.TestCase):
         handlers = ("_launch_picker_key", "_picker_key", "_search_key", "_rewind_picker_key", "_model_picker_key")
         for offset, kind in enumerate(kinds):
             with self.subTest(kind=kind):
-                app, client = self.normal_app()
-                self.arm(app)
+                app, client = self.armed_app()
                 owners = [self.picker_fixture(app, candidate) for candidate in kinds[offset:]]
                 self.assertIs(app._front_picker(), owners[0])
                 original = getattr(app, handlers[offset])
@@ -1616,8 +1607,7 @@ class LeaderShortcutTests(unittest.TestCase):
                 self.assertEqual(client.named("prompt.submit"), [])
 
     def test_prompt_slot_preempts_leader_shortcuts(self) -> None:
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_server_request(ServerRequest("srq-leader", "vault.code", {}))
         self.assertFalse(app.composer.leader)
         with patch.object(app, "_leader_key") as leader:
@@ -1705,8 +1695,7 @@ class LeaderShortcutTests(unittest.TestCase):
 
     def test_server_request_invalidates_leader_across_focus_transfer(self) -> None:
         # Approval request
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_server_request(ServerRequest("srq-1", "approval", {"command": "test"}))
         app.slot_opened_at = app.clock() - 10.0
         app._on_input(Key(ESCAPE))
@@ -1716,8 +1705,7 @@ class LeaderShortcutTests(unittest.TestCase):
         self.assertEqual(client.calls, [])
 
         # Text question
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_server_request(ServerRequest("srq-2", "vault.code", {}))
         type_text(app, "1234")
         app.slot_opened_at = app.clock() - 10.0
@@ -1728,8 +1716,7 @@ class LeaderShortcutTests(unittest.TestCase):
         self.assertEqual(client.calls, [])
 
     def test_paste_after_space_preserves_attachment_drop(self) -> None:
-        app, client = self.normal_app()
-        self.arm(app)
+        app, client = self.armed_app()
         app._on_input(Paste("/Users/example/image.png"))
         self.assertFalse(app.composer.leader)
         self.assertEqual(app.composer.text, "draft")

@@ -11,7 +11,7 @@ from __future__ import annotations
 import unittest
 
 from _tui_lines import line_text
-from test_tui_modes import SID, FakePoller, RecordingClient, ScriptedTerminal, drawn, make_app, notices, submit_text, type_text
+from test_tui_modes import SID, FakePoller, RecordingClient, ScriptedTerminal, drawn, make_app, timed_app, notices, submit_text, type_text
 from omh.tui import app as app_module
 from omh.tui.app import (
     QueuedLine,
@@ -118,8 +118,7 @@ class ResumeFeedbackTests(unittest.TestCase):
         self.assertFalse(any(SESSIONS_LOADING_LINE in line for line in drawn(app)))
 
     def test_no_answer_within_the_wait_says_so_and_a_late_answer_opens_nothing(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         resume(app)
         now[0] += app_module.CALL_ANSWER_SECONDS
         app._expire_calls()
@@ -201,8 +200,7 @@ class ResumeFeedbackTests(unittest.TestCase):
                 self.assertEqual(app.composer.text, "바꾸고 리드미나 그런 스타일 해줘")
 
     def test_a_list_that_answers_right_after_the_enter_that_asked_takes_keys_at_once(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         resume(app)
         now[0] += 0.05  # a fast gateway: the Enter that asked is no typing meanwhile
         reply(app, client, LISTED)
@@ -211,8 +209,7 @@ class ResumeFeedbackTests(unittest.TestCase):
         self.assertEqual(app.picker.index, 1)
 
     def test_a_list_that_arrives_after_a_pause_takes_keys_at_once(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         resume(app)
         now[0] += app_module.SLOT_ARM_SECONDS
         reply(app, client, LISTED)
@@ -459,8 +456,7 @@ class ReviewFollowUpTests(unittest.TestCase):
         self.assertTrue(sent and all(params.get("session_id") == "live-2" for params in sent), client.calls[rid:])
 
     def test_a_switch_answered_after_its_expiry_is_closed_again(self) -> None:
-        now = [100.0]
-        app, client = make_app(clock=lambda: now[0])
+        app, client, now = timed_app()
         app.stored_id = "s-a"
         submit_text(app, "/sessions s-b")
         now[0] += app_module.CALL_ANSWER_SECONDS
