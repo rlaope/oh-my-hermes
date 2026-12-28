@@ -338,7 +338,9 @@ def hermes_usage_record(
     returns ``amount_usd=None``), and a row with neither status nor source said
     nothing about cost; both leave the tokens unpriced. Any other status --
     ``estimated``, ``actual``, ``included`` and whatever billing word a host
-    adds later -- vouches for the amount beside it, zero included.
+    adds later -- vouches for the amount beside it, explicit numeric zero
+    included. When both amount columns are missing or invalid (``None`` after
+    ``_amount``), the tokens stay unpriced rather than falling back to ``0.0``.
     """
     status = _text(cost_status)
     source = _text(cost_source)
@@ -347,6 +349,8 @@ def hermes_usage_record(
         return record
     actual = _amount(actual_cost)
     estimated = _amount(estimated_cost)
+    if actual is None and estimated is None:
+        return record
     record["cost_usd"] = actual if actual else (estimated or 0.0)
     record["basis"] = f"Hermes {status or source}"
     return record
