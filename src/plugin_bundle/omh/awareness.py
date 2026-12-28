@@ -3663,21 +3663,23 @@ def awareness_lane_examples(lane_id: str) -> list[str]:
     return list(LANE_CROSS_LANE_EXAMPLES.get(lane_id, []))
 
 
+def _materialize_workflow_card(card: Mapping[str, str | tuple[str, ...]]) -> dict[str, object]:
+    """Expose the public fields and give each request its own lists."""
+    return {
+        "id": card["id"],
+        "label": card["label"],
+        "user_signal": card["user_signal"],
+        "omh_pattern": card["omh_pattern"],
+        "representative_workflows": [*card["representative_workflows"]],
+        "user_examples": [*card["user_examples"]],
+        "first_response_shape": card["first_response_shape"],
+        "not_evidence_until_observed": [*card["not_evidence_until_observed"]],
+    }
+
+
 def workflow_context_cards() -> list[dict[str, object]]:
     """Return compact workflow cards that teach Hermes when OMH should help."""
-    return [
-        {
-            "id": card["id"],
-            "label": card["label"],
-            "user_signal": card["user_signal"],
-            "omh_pattern": card["omh_pattern"],
-            "representative_workflows": list(card["representative_workflows"]),
-            "user_examples": list(card["user_examples"]),
-            "first_response_shape": card["first_response_shape"],
-            "not_evidence_until_observed": list(card["not_evidence_until_observed"]),
-        }
-        for card in WORKFLOW_CONTEXT_CARDS
-    ]
+    return [_materialize_workflow_card(card) for card in WORKFLOW_CONTEXT_CARDS]
 
 
 def workflow_context_card_for_workflow(workflow: str) -> dict[str, object]:
@@ -3692,9 +3694,10 @@ def workflow_context_card_for_workflow(workflow: str) -> dict[str, object]:
                 break
     if not card_id:
         return {}
-    for card in workflow_context_cards():
+    # A route needs only one card. Keep its lists private to this request.
+    for card in WORKFLOW_CONTEXT_CARDS:
         if card["id"] == card_id:
-            return card
+            return _materialize_workflow_card(card)
     return {}
 
 
@@ -3975,26 +3978,15 @@ def _awareness_route_hint_cached(
                 isinstance(hint, dict) and hint.get("workflow") == "verification-gate" for hint in hints
             ):
                 context_card = workflow_context_card_for_workflow("verification-gate")
-                hints.append(
-                    {
-                        "id": str(verification_rule["id"]),
-                        "workflow": "verification-gate",
-                        "lane": str(verification_rule["lane"]),
-                        "next_action": str(verification_rule["next_action"]),
-                        "reason": "The user is making a fixed or passing check claim, so Hermes should gather fresh verification evidence instead of re-triaging stale failures.",
-                        "fallback_action": str(verification_rule["fallback_action"]),
-                        "matched_cues": ["fixed_or_pass_claim"],
-                        "adjacent_workflows": list(verification_rule["adjacent_workflows"]),
-                        "workflow_context_card": context_card,
-                        "not_evidence_yet": _workflow_not_evidence_yet(
-                            "verification-gate",
-                            context_card,
-                            verification_rule,
-                        )
-                        if isinstance(context_card, dict)
-                        else [],
-                    }
-                )
+                hints.append(_workflow_hint(
+                    str(verification_rule["id"]), "verification-gate", str(verification_rule["lane"]),
+                    str(verification_rule["next_action"]),
+                    reason="The user is making a fixed or passing check claim, so Hermes should gather fresh verification evidence instead of re-triaging stale failures.",
+                    fallback_action=str(verification_rule["fallback_action"]),
+                    matched_cues=["fixed_or_pass_claim"],
+                    adjacent_workflows=list(verification_rule["adjacent_workflows"]),
+                    context_card=context_card, rule=verification_rule,
+                ))
         named_coding_agent_delivery = _named_coding_agent_delivery_signal(routing_normalized, tokens)
         jit_learn_match = (
             not named_coding_agent_delivery
@@ -4080,22 +4072,14 @@ def _awareness_route_hint_cached(
             if workflow == "workflow-learning" and any(hint.get("workflow") == workflow for hint in hints):
                 continue
             context_card = workflow_context_card_for_workflow(workflow)
-            hints.append(
-                {
-                    "id": str(rule["id"]),
-                    "workflow": workflow,
-                    "lane": str(rule["lane"]),
-                    "next_action": next_action,
-                    "reason": _DAG_ULW_BY_SIZE_REASON if big_work else str(rule["reason"]),
-                    "fallback_action": str(rule["fallback_action"]),
-                    "matched_cues": _bounded_matches(phrase_matches + token_matches),
-                    "adjacent_workflows": list(rule["adjacent_workflows"]),
-                    "workflow_context_card": context_card,
-                    "not_evidence_yet": _workflow_not_evidence_yet(workflow, context_card, rule)
-                    if isinstance(context_card, dict)
-                    else [],
-                }
-            )
+            hints.append(_workflow_hint(
+                str(rule["id"]), workflow, str(rule["lane"]), next_action,
+                reason=_DAG_ULW_BY_SIZE_REASON if big_work else str(rule["reason"]),
+                fallback_action=str(rule["fallback_action"]),
+                matched_cues=_bounded_matches(phrase_matches + token_matches),
+                adjacent_workflows=list(rule["adjacent_workflows"]),
+                context_card=context_card, rule=rule,
+            ))
             if len(hints) >= hint_limit:
                 break
         links = reference_regions(message).links
@@ -4167,27 +4151,19 @@ def _awareness_route_hint_cached(
             elif domain_rule is not None and existing_index is None:
                 workflow = str(domain_rule["workflow"])
                 context_card = workflow_context_card_for_workflow(workflow)
-                hints.insert(
-                    0,
-                    {
-                        "id": str(domain_rule["id"]),
-                        "workflow": workflow,
-                        "lane": str(domain_rule["lane"]),
-                        "next_action": str(domain_rule["next_action"]),
-                        "reason": str(domain_rule["reason"]),
-                        "fallback_action": str(domain_rule["fallback_action"]),
-                        "matched_cues": list(
-                            domain_operator_override.matched_cues
-                            if domain_operator_override is not None
-                            else domain_signal.matched_cues
-                        ),
-                        "adjacent_workflows": list(domain_rule["adjacent_workflows"]),
-                        "workflow_context_card": context_card,
-                        "not_evidence_yet": _workflow_not_evidence_yet(workflow, context_card, domain_rule)
-                        if isinstance(context_card, dict)
-                        else [],
-                    },
-                )
+                hints.insert(0, _workflow_hint(
+                    str(domain_rule["id"]), workflow, str(domain_rule["lane"]),
+                    str(domain_rule["next_action"]),
+                    reason=str(domain_rule["reason"]),
+                    fallback_action=str(domain_rule["fallback_action"]),
+                    matched_cues=list(
+                        domain_operator_override.matched_cues
+                        if domain_operator_override is not None
+                        else domain_signal.matched_cues
+                    ),
+                    adjacent_workflows=list(domain_rule["adjacent_workflows"]),
+                    context_card=context_card, rule=domain_rule,
+                ))
                 del hints[hint_limit:]
         if not hints:
             # The hint rules cover only some pack phrases. Ask the router
@@ -5709,19 +5685,35 @@ def _direct_workflow_invocation_hint(
     workflow, next_action = _ulw_retired_hint_target(workflow, next_action, routing_normalized)
     context_card = workflow_context_card_for_workflow(workflow)
     lane = str(context_card.get("id") or _WORKFLOW_CONTEXT_CARD_BY_WORKFLOW.get(workflow.casefold(), "intent_to_plan"))
+    return _workflow_hint(
+        "direct_workflow_invocation", workflow, lane, next_action,
+        reason="The user explicitly invoked an OMH workflow, so the hint should not be overridden by broad content keywords.",
+        fallback_action="run_the_named_workflow_or_show_picker_if_unavailable",
+        matched_cues=["direct workflow invocation"],
+        context_card=context_card,
+    )
+
+
+def _workflow_hint(
+    hint_id: str, workflow: str, lane: str, next_action: str, *,
+    reason: str, fallback_action: str, matched_cues: list[str], context_card: dict[str, object],
+    adjacent_workflows: list[str] | None = None, rule: dict[str, object] | None = None,
+    not_evidence_yet: list[str] | None = None,
+) -> dict[str, object]:
+    """Keep the route hint fields in wire order and distinguish an explicit empty boundary."""
+    if not_evidence_yet is None:
+        not_evidence_yet = _workflow_not_evidence_yet(workflow, context_card, rule) if isinstance(context_card, dict) else []
     return {
-        "id": "direct_workflow_invocation",
+        "id": hint_id,
         "workflow": workflow,
         "lane": lane,
         "next_action": next_action,
-        "reason": "The user explicitly invoked an OMH workflow, so the hint should not be overridden by broad content keywords.",
-        "fallback_action": "run_the_named_workflow_or_show_picker_if_unavailable",
-        "matched_cues": ["direct workflow invocation"],
-        "adjacent_workflows": [],
+        "reason": reason,
+        "fallback_action": fallback_action,
+        "matched_cues": matched_cues,
+        "adjacent_workflows": [] if adjacent_workflows is None else adjacent_workflows,
         "workflow_context_card": context_card,
-        "not_evidence_yet": _workflow_not_evidence_yet(workflow, context_card)
-        if isinstance(context_card, dict)
-        else [],
+        "not_evidence_yet": not_evidence_yet,
     }
 
 
@@ -6074,18 +6066,14 @@ _DAG_ULW_CONTROL_NEXT_ACTIONS = {"cancel": "cancel", "status": "show_status", "c
 
 def _dag_ulw_control_hint(control: str) -> dict[str, object]:
     context_card = workflow_context_card_for_workflow("dag-ulw")
-    return {
-        "id": _DAG_ULW_CONTROL_HINT_ID,
-        "workflow": "dag-ulw",
-        "lane": str(context_card.get("id") or "intent_to_plan"),
-        "next_action": _DAG_ULW_CONTROL_NEXT_ACTIONS[control],
-        "reason": _DAG_ULW_CANCEL_OR_RUN_REASON if control == "cancel_or_run" else _DAG_ULW_CONTROL_REASON,
-        "fallback_action": "show_status",
-        "matched_cues": [control],
-        "adjacent_workflows": [],
-        "workflow_context_card": context_card,
-        "not_evidence_yet": [],
-    }
+    return _workflow_hint(
+        _DAG_ULW_CONTROL_HINT_ID, "dag-ulw", str(context_card.get("id") or "intent_to_plan"),
+        _DAG_ULW_CONTROL_NEXT_ACTIONS[control],
+        reason=_DAG_ULW_CANCEL_OR_RUN_REASON if control == "cancel_or_run" else _DAG_ULW_CONTROL_REASON,
+        fallback_action="show_status",
+        matched_cues=[control],
+        context_card=context_card, not_evidence_yet=[],
+    )
 
 
 _DAG_ULW_OFFER_HINT_ID = "dag_ulw_offer"
@@ -6101,18 +6089,14 @@ _DAG_ULW_OFFER_RESPONSE = (
 
 def _dag_ulw_offer_hint() -> dict[str, object]:
     context_card = workflow_context_card_for_workflow("dag-ulw")
-    return {
-        "id": _DAG_ULW_OFFER_HINT_ID,
-        "workflow": "dag-ulw",
-        "lane": str(context_card.get("id") or "intent_to_plan"),
-        "next_action": "ask_one_clarification",
-        "reason": _DAG_ULW_OFFER_REASON,
-        "fallback_action": "answer_directly",
-        "matched_cues": ["many targets"],
-        "adjacent_workflows": [],
-        "workflow_context_card": context_card,
-        "not_evidence_yet": [],
-    }
+    return _workflow_hint(
+        _DAG_ULW_OFFER_HINT_ID, "dag-ulw", str(context_card.get("id") or "intent_to_plan"),
+        "ask_one_clarification",
+        reason=_DAG_ULW_OFFER_REASON,
+        fallback_action="answer_directly",
+        matched_cues=["many targets"],
+        context_card=context_card, not_evidence_yet=[],
+    )
 
 
 _CODE_REVIEW_REQUEST_HINT_ID = "code_review_request"
@@ -6160,36 +6144,28 @@ def _code_review_request_hint_applies(routing_text: str) -> bool:
 
 
 def _code_review_request_hint() -> dict[str, object]:
-    rule = {"adjacent_workflows": ("ultrawork", "verification-gate")}
     context_card = workflow_context_card_for_workflow("code-review")
-    return {
-        "id": _CODE_REVIEW_REQUEST_HINT_ID,
-        "workflow": "code-review",
-        "lane": str(context_card.get("id") or "coding_handoff"),
-        "next_action": _DIRECT_WORKFLOW_NEXT_ACTIONS["code-review"],
-        "reason": _CODE_REVIEW_REQUEST_REASON,
-        "fallback_action": "prepare_review_scope_and_verification_commands",
-        "matched_cues": ["guard:code_review_request"],
-        "adjacent_workflows": list(rule["adjacent_workflows"]),
-        "workflow_context_card": context_card,
-        "not_evidence_yet": _workflow_not_evidence_yet("code-review", context_card) if isinstance(context_card, dict) else [],
-    }
+    return _workflow_hint(
+        _CODE_REVIEW_REQUEST_HINT_ID, "code-review", str(context_card.get("id") or "coding_handoff"),
+        _DIRECT_WORKFLOW_NEXT_ACTIONS["code-review"],
+        reason=_CODE_REVIEW_REQUEST_REASON,
+        fallback_action="prepare_review_scope_and_verification_commands",
+        matched_cues=["guard:code_review_request"],
+        adjacent_workflows=["ultrawork", "verification-gate"],
+        context_card=context_card,
+    )
 
 
 def _dag_ulw_by_size_hint() -> dict[str, object]:
     context_card = workflow_context_card_for_workflow("dag-ulw")
-    return {
-        "id": "dag_ulw_by_size",
-        "workflow": "dag-ulw",
-        "lane": str(context_card.get("id") or "intent_to_plan"),
-        "next_action": _DIRECT_WORKFLOW_NEXT_ACTIONS["dag-ulw"],
-        "reason": _DAG_ULW_BY_SIZE_REASON,
-        "fallback_action": "run_the_named_workflow_or_show_picker_if_unavailable",
-        "matched_cues": ["several parts"],
-        "adjacent_workflows": [],
-        "workflow_context_card": context_card,
-        "not_evidence_yet": _workflow_not_evidence_yet("dag-ulw", context_card) if isinstance(context_card, dict) else [],
-    }
+    return _workflow_hint(
+        "dag_ulw_by_size", "dag-ulw", str(context_card.get("id") or "intent_to_plan"),
+        _DIRECT_WORKFLOW_NEXT_ACTIONS["dag-ulw"],
+        reason=_DAG_ULW_BY_SIZE_REASON,
+        fallback_action="run_the_named_workflow_or_show_picker_if_unavailable",
+        matched_cues=["several parts"],
+        context_card=context_card,
+    )
 
 
 def _direct_workflow_prefix(routing_normalized: str) -> str:
@@ -6407,23 +6383,19 @@ def _matched_text_cues(cues: tuple[str, ...], text: str, compact: str) -> tuple[
 def _omh_quality_improvement_hint(intent: object) -> dict[str, object]:
     workflow = "ultrawork"
     context_card = workflow_context_card_for_workflow(workflow)
-    return {
-        "id": "omh_quality_improvement_loop",
-        "workflow": workflow,
-        "lane": "coding_handoff",
-        "next_action": "prepare_one_cycle_delivery",
-        "reason": (
+    return _workflow_hint(
+        "omh_quality_improvement_loop", workflow, "coding_handoff", "prepare_one_cycle_delivery",
+        reason=(
             "The whole request is about improving OMH routing, context, progress, or coding-handoff quality; "
             "bug or failure words are evidence for a coding/process lane, not customer feedback triage."
         ),
-        "fallback_action": "prepare_loop_or_coding_handoff_quality_regression",
-        "matched_cues": _bounded_matches([str(item) for item in getattr(intent, "matched_cues", ())]),
-        "adjacent_workflows": ["loop", "workflow-learning", "code-review", "agent-ops-review"],
-        "workflow_context_card": context_card,
-        "not_evidence_yet": list(context_card.get("not_evidence_until_observed", []))
-        if isinstance(context_card, dict)
-        else [],
-    }
+        fallback_action="prepare_loop_or_coding_handoff_quality_regression",
+        matched_cues=_bounded_matches([str(item) for item in getattr(intent, "matched_cues", ())]),
+        adjacent_workflows=["loop", "workflow-learning", "code-review", "agent-ops-review"],
+        context_card=context_card,
+        not_evidence_yet=list(context_card.get("not_evidence_until_observed", []))
+        if isinstance(context_card, dict) else [],
+    )
 
 
 def _workflow_vocabulary_reference_hint(intent: object) -> dict[str, object]:
@@ -6637,21 +6609,14 @@ def _trigger_pack_route_hint(message: str) -> dict[str, object]:
             "A trigger language pack installed in this OMH home recognises part of this message; "
             "the router weighed the whole message and dispatches it to this workflow."
         )
-    hint: dict[str, object] = {
-        "id": hint_id,
-        "workflow": workflow,
-        "lane": lane,
-        "next_action": next_action,
-        "reason": reason,
-        "fallback_action": fallback_action,
-        "matched_cues": _bounded_matches([matched_cue]),
-        "adjacent_workflows": adjacent_workflows,
-        "workflow_context_card": context_card,
-        "not_evidence_yet": _workflow_not_evidence_yet(workflow, context_card, rule)
-        if isinstance(context_card, dict)
-        else [],
-    }
-    return hint
+    return _workflow_hint(
+        hint_id, workflow, lane, next_action,
+        reason=reason,
+        fallback_action=fallback_action,
+        matched_cues=_bounded_matches([matched_cue]),
+        adjacent_workflows=adjacent_workflows,
+        context_card=context_card, rule=rule,
+    )
 
 
 def _long_document_page_count_signal(text: str) -> bool:
