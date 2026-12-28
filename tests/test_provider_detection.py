@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import temporary_path, temporary_root
 from _cli_harness import cli_homes, run_cli
 
 from omh.config_adapter import configured_provider_ids as core_configured_provider_ids  # noqa: E402
@@ -136,8 +137,7 @@ class TableTests(unittest.TestCase):
         # which serves every alias: shaping would fall back to the shipped
         # order and a key-holder's working category routes would refuse.
         for name, provider_id in self.ROUTE_ONLY_RELAYS:
-            with self.subTest(name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(name), temporary_root() as root:
                 without, with_key = root / "without" / "hermes", root / "with" / "hermes"
                 _write(without / ".env", f"DEEPSEEK_API_KEY={KEY_VALUE}\n")
                 _write(with_key / ".env", f"DEEPSEEK_API_KEY={KEY_VALUE}\n{name}={KEY_VALUE}\n")
@@ -160,8 +160,7 @@ class TableTests(unittest.TestCase):
                 ("active provider", {"active_provider": provider_id}),
                 ("provider state", {"providers": {provider_id: {"token_type": "key"}}}),
             ):
-                with self.subTest(provider_id, store=label), TemporaryDirectory() as tmp:
-                    root = Path(tmp)
+                with self.subTest(provider_id, store=label), temporary_root() as root:
                     without, held = root / "without" / "hermes", root / "held" / "hermes"
                     _write(without / ".env", f"DEEPSEEK_API_KEY={KEY_VALUE}\n")
                     _write(held / ".env", f"DEEPSEEK_API_KEY={KEY_VALUE}\n")
@@ -181,8 +180,7 @@ class TableTests(unittest.TestCase):
                 f"providers:\n  {provider_id}:\n    base_url: https://relay.example/v1\n",
                 f"model:\n  provider: {provider_id}\n",
             ):
-                with self.subTest(provider_id, config=config), TemporaryDirectory() as tmp:
-                    home = Path(tmp) / "hermes"
+                with self.subTest(provider_id, config=config), temporary_path("hermes") as home:
                     _write(home / "config.yaml", config)
                     self.assertEqual(
                         detection.detect_linked_providers(home),
@@ -206,8 +204,7 @@ class TableTests(unittest.TestCase):
                 ("no key", "", False, False),
                 ("excluded", f"{name}={KEY_VALUE}\n", True, False),
             ):
-                with self.subTest(provider_id, case=label), TemporaryDirectory() as tmp:
-                    root = Path(tmp)
+                with self.subTest(provider_id, case=label), temporary_root() as root:
                     hermes, omh = root / "hermes", root / "omh"
                     _write(hermes / ".env", f"ANTHROPIC_API_KEY={KEY_VALUE}\n{env}")
                     if excluded:
@@ -362,8 +359,7 @@ class DetectionTests(unittest.TestCase):
             self.assertNotIn(absent, serialized)
 
     def test_auto_is_a_mode_not_a_provider_and_a_caller_may_supply_the_names(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _write(home / "config.yaml", "model:\n  provider: auto\n")
             _write(home / ".env", f"OPENAI_API_KEY={KEY_VALUE}\n")
             self.assertEqual(
@@ -379,8 +375,7 @@ class DetectionTests(unittest.TestCase):
             )
 
     def test_names_come_from_the_file_and_only_from_the_environment_when_handed_in(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _write(home / ".env", f"export GLM_API_KEY={KEY_VALUE}\nXAI_API_KEY = {KEY_VALUE}\n# GEMINI_API_KEY=commented\nNOT_A_KEY\n")
             with patch.dict(os.environ, {"DEEPSEEK_API_KEY": KEY_VALUE}, clear=True):
                 self.assertEqual(detection.env_key_names(home), ["GLM_API_KEY", "XAI_API_KEY"])
@@ -390,8 +385,7 @@ class DetectionTests(unittest.TestCase):
     def test_an_empty_line_is_not_a_key_and_the_last_line_decides(self) -> None:
         empty = ("X=", "X=   ", 'X=""', "X=''", 'X="  "', 'X="" # none yet', "X='' # none yet", "export X=")
         filled = (f"X={KEY_VALUE}", f'X="{KEY_VALUE}"', "X=# note", 'X="', '""x', 'X="" tail')
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             for line in empty:
                 with self.subTest(empty=line):
                     _write(home / ".env", line.replace("X", "DEEPSEEK_API_KEY") + "\n")
@@ -408,8 +402,7 @@ class DetectionTests(unittest.TestCase):
             self.assertEqual(detection.env_key_names(home), ["DEEPSEEK_API_KEY"])
 
     def test_an_empty_line_stops_counting_for_every_reader_of_the_names(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / "hermes"
             _write(home / ".env", f"ANTHROPIC_API_KEY=\nXAI_API_KEY={KEY_VALUE}\nTYPESAFE_API_KEY=\nOMH_HOME=\n")
             self.assertEqual([row["id"] for row in detection.detect_linked_providers(home)], ["xai"])
@@ -420,8 +413,7 @@ class DetectionTests(unittest.TestCase):
             self.assertEqual(detection.auth_store_provider_ids(store, detection.env_key_names(home)), [])
 
     def test_a_filled_line_returns_the_name_and_never_the_value(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _write(home / ".env", f"DEEPSEEK_API_KEY={KEY_VALUE}\n")
             self.assertNotIn(KEY_VALUE, repr(detection.env_key_names(home)))
             self.assertNotIn(KEY_VALUE, repr(detection.detect_linked_providers(home)))
@@ -475,8 +467,7 @@ class ProviderPluginTests(unittest.TestCase):
         )
 
     def test_the_model_providers_layout_is_read_too_and_the_name_falls_back_to_the_directory(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             # Under `model-providers/` Hermes imports a plugin without checking
             # its manifest kind; with no manifest the directory names it.
             _write(home / "plugins" / "model-providers" / DIRECTSDK / "__init__.py", "")
@@ -485,8 +476,7 @@ class ProviderPluginTests(unittest.TestCase):
             )
 
     def test_a_yml_manifest_is_read_and_a_quoted_name_unquoted(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _provider_plugin(home / "plugins" / "dsdk", name=f'"{DIRECTSDK}"', kind="'model-provider'  # flat", manifest="plugin.yml")
             self.assertEqual(self._rows(home), [(DIRECTSDK, "anthropic", "plugin", "plugins/dsdk")])
 
@@ -500,8 +490,7 @@ class ProviderPluginTests(unittest.TestCase):
             "flow list closing on its own line": "plugins:\n  disabled: [\n    dsdk\n  ]\n",
             "quoted block item with a comment": "plugins:\n  disabled:\n    - \"dsdk\"  # off\n",
         }
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _provider_plugin(home / "plugins" / "dsdk")
             for label, config in configs.items():
                 with self.subTest(case=label):
@@ -519,8 +508,7 @@ class ProviderPluginTests(unittest.TestCase):
                     self.assertEqual(self._rows(home), [(DIRECTSDK, "anthropic", "plugin", "plugins/dsdk")])
 
     def test_plugins_disabled_in_the_managed_config_removes_it_too(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _provider_plugin(home / "plugins" / "dsdk")
             _write(home / "config.yaml", "plugins:\n  disabled: [other]\n")
             _write(self.managed_dir / "config.yaml", "plugins:\n  enabled: [dsdk]\n")
@@ -935,8 +923,7 @@ class GoogleAiUltraTests(unittest.TestCase):
                 self.assertEqual(rows, [{"id": alias, "kind": "google-ai-ultra", "source": "config", "evidence": "config.yaml"}])
 
     def test_the_grant_end_is_read_without_the_secrets(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             self.assertIsNone(detection.google_ai_ultra_grant_expiry(home))
             _plan_store(home / "credentials" / "google_accounts.json", 1_900_000_000)
             self.assertEqual(detection.google_ai_ultra_grant_expiry(home), 1_900_000_000)
@@ -1092,8 +1079,7 @@ class GoogleAiUltraTests(unittest.TestCase):
     def test_the_grant_end_is_found_where_the_plugin_falls_back(self) -> None:
         import hashlib
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             user_home = root / "user"
             with patch.object(Path, "home", return_value=user_home):
                 # A home inside a git repository: the plugin writes under

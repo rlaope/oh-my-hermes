@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from _assertions import assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_profile_workspace
 from _fanout_fixtures import _make_repo, _ready
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase
 from omh.coding.fanout import build_fanout_contract
@@ -84,8 +84,7 @@ class _ControlledRunner:
 
 class FanoutAdaptiveSchedulerTests(unittest.TestCase):
     def test_adaptive_scheduler_starts_at_two_then_grows_after_a_clean_completion(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, base_sha = _make_repo(root)
             units = [
                 {
@@ -347,8 +346,7 @@ class FanoutRecoveredPressureIntegrationTests(unittest.TestCase):
     """
 
     def test_recovered_limit_pressure_reduces_admission_before_the_next_queued_unit(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, base_sha = _make_repo(root)
             unit_ids = ["a-clean", "b-pressure", "c-hold", "d-hold", "e-later", "f-later"]
             units = [
@@ -415,8 +413,7 @@ class FanoutRecoveredPressureIntegrationTests(unittest.TestCase):
 
 class FanoutInterruptedAdmissionTests(InterruptFlagIsolatedTestCase):
     def test_interrupt_cleanup_observes_a_collected_clean_completion_once(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, base_sha = _make_repo(root)
             contract = write_fanout_contract(
                 paths,
@@ -467,8 +464,7 @@ class FanoutInterruptedAdmissionTests(InterruptFlagIsolatedTestCase):
 
 class AdaptiveAdmissionRecursionRefusalTests(unittest.TestCase):
     def test_adaptive_recursion_refusal_carries_an_unobserved_receipt(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             receipts = []
 
             with patch(
@@ -511,8 +507,7 @@ class AdaptiveAdmissionRecursionRefusalTests(unittest.TestCase):
 
 class AdaptiveAdmissionDryRunTests(unittest.TestCase):
     def test_dry_run_receipt_makes_no_observed_execution_or_pressure_claim(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, base_sha = _make_repo(root)
             contract = write_fanout_contract(
                 paths,

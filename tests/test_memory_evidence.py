@@ -20,7 +20,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from _test_temp_root import temporary_project_from_name
+from _test_temp_root import temporary_profile_paths, temporary_profile_workspace, temporary_project_from_name
 from _cli_harness import run_cli
 from omh.paths import OmhPaths
 from omh.quality.memory_evidence import (
@@ -215,8 +215,7 @@ class MemoryEvidenceCountTests(unittest.TestCase):
         self.assertEqual(state_db["sessions_with_omh_memory_write"], {"total": 3, "by_source": {"(none)": 1, "cli": 1, "tui": 1}})
 
     def test_lifecycle_actions_are_labelled_and_only_correct_and_retire_count_as_writes(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
             paths.hermes_home.mkdir(parents=True)
             connection = sqlite3.connect(paths.hermes_home / "state.db")
             with connection:
@@ -393,9 +392,7 @@ class MemoryEvidenceJournalTests(unittest.TestCase):
 
 class MemoryEvidenceReadFailureTests(unittest.TestCase):
     def test_an_empty_but_readable_home_is_an_honest_zero(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             paths.hermes_home.mkdir()
             # Closed before the temp dir is removed: Windows will not unlink an open database.
             connection = sqlite3.connect(paths.hermes_home / "state.db")
@@ -415,9 +412,7 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
         self.assertEqual(_memory_evidence_exit_code(payload), 0)
 
     def test_a_missing_or_unreadable_state_db_is_named_and_not_a_zero(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             paths.hermes_home.mkdir()
             missing = build_memory_evidence(paths, now=NOW)
             (paths.hermes_home / "state.db").write_bytes(b"not a database" * 100)
@@ -460,8 +455,7 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
             ("hermes MEMORY.md", lambda paths: paths.hermes_home / "memories" / "MEMORY.md", "hermes_memory_files", "unreadable"),
         )
         for label, directory_of, section, state in cases:
-            with self.subTest(directory=label), TemporaryDirectory() as tmp:
-                paths = _home(tmp)
+            with self.subTest(directory=label), temporary_project_from_name(_home) as paths:
                 directory = directory_of(paths)
                 directory.chmod(0)
                 try:
@@ -486,8 +480,7 @@ class MemoryEvidenceReadFailureTests(unittest.TestCase):
         self.assertNotIn("None", text)
 
     def test_a_bad_window_is_a_named_error(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
             with self.assertRaises(MemoryEvidenceError):
                 build_memory_evidence(paths, days=0, now=NOW)
             with self.assertRaises(MemoryEvidenceError):

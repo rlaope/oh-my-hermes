@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from _assertions import assert_fields
 from _fixture_files import write_json_fixture
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_homes, temporary_omh_workspace, temporary_root
 from _cli_harness import cli_homes, run_cli
 from omh.cli import build_parser
 from omh.menubar_status import build_menubar_status_payload, model_icon_descriptor, source_icon_descriptor
@@ -85,9 +85,7 @@ class MenubarStatusTests(unittest.TestCase):
     def test_long_model_is_bounded_in_human_output_but_preserved_in_payload(self) -> None:
         long_model = "provider/" + "model-segment-" * 6
         expected_display = long_model[:45] + "..."
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             self._seed_hermes_observers(hermes_home)
             connection = sqlite3.connect(hermes_home / "state.db")
@@ -235,9 +233,7 @@ class MenubarStatusTests(unittest.TestCase):
         )
 
     def test_menubar_status_keeps_hermes_agents_and_external_executors_separate(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             status, stdout, stderr = run_cli(
                 [*cli_homes(omh_home, hermes_home), *_delegate_args(
@@ -349,9 +345,7 @@ class MenubarStatusTests(unittest.TestCase):
         # readiness and the next request route, not by an idle coding agent
         # named "choose"/"ask". See docs/INSTALLATION.md "Status model:
         # no-run, prepared-handoff, observed-run".
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
 
             status, stdout, stderr = run_cli(_menubar_args(omh_home, hermes_home))
@@ -367,9 +361,7 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(footer["rows"], [{"label": "coding", "value": "Not selected", "detail": "metadata only"}])
 
     def test_menubar_status_shows_recorded_preference_without_a_run(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             self.assertEqual(
                 run_cli(
                     [
@@ -394,9 +386,7 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(footer["rows"], [{"label": "coding", "value": "Codex", "detail": "metadata only"}])
 
     def test_menubar_status_defaults_to_human_readable_output(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             self.assertEqual(
                 run_cli(
@@ -442,9 +432,7 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(payload["settings"]["coding_handoff"]["label"], "Coding agent: Codex")
 
     def test_process_overlay_applies_pid_status_and_model_only_when_fresh(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             self.assertEqual(
                 run_cli(
@@ -591,9 +579,7 @@ class MenubarStatusTests(unittest.TestCase):
             self.assertEqual(payload["hermes_agents"][0]["status"], "configured")
 
     def test_external_executor_overlay_requires_run_identity_when_multiple_runs_exist(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             for message in (
                 "implement first coding task in src/omh/runtime/first.py",
@@ -692,8 +678,7 @@ class MenubarStatusTests(unittest.TestCase):
             run.assert_called_once()
 
     def test_empty_hermes_home_degrades_and_plain_status_never_scans_processes(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             paths.hermes_home.mkdir()
             with patch("omh.surfaces.hermes_processes.subprocess.run") as run:
                 payload = build_menubar_status_payload(paths)
@@ -738,8 +723,7 @@ class MenubarStatusTests(unittest.TestCase):
         # lands in the sidecar and leaves the database's own mtime where it
         # was until a checkpoint. A poller that stats only the database is
         # blind for exactly the window it exists to cover.
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             paths.hermes_home.mkdir(parents=True, exist_ok=True)
             connection = sqlite3.connect(paths.hermes_home / "state.db")
             connection.execute("pragma journal_mode=wal")
@@ -767,8 +751,7 @@ class MenubarStatusTests(unittest.TestCase):
         # Not a hand-kept list: the producer and the session reader call the
         # same expression, so renaming the store cannot leave a watcher
         # pointing at a path nothing reads.
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             derived = menubar_watch_paths(paths)
             from_reader = [str(path) for path in hermes_state_watch_paths(paths)]

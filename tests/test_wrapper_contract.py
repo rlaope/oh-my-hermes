@@ -10,7 +10,7 @@ from unittest import mock
 
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
-from _test_temp_root import temporary_omh_paths, temporary_root
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_profile_paths
 from _local_package import load_local_package
 from _cli_harness import cli_homes, run_cli
 from _platform_support import requires_domain_intelligence_store
@@ -1296,8 +1296,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(payload["chat_response"]["state"]["executor_target"], "codex")
 
     def test_delegate_mode_resolves_production_hermes_model_binding(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             runtime_config = root / RUNTIME_HOME / RUNTIME_CONFIG_FILES[0]
             runtime_config.parent.mkdir(parents=True)
             write_json_fixture(runtime_config, {
@@ -1327,8 +1326,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertNotIn("maestro", json.dumps(binding).casefold())
 
     def test_delegate_mode_keeps_owner_default_hermes_binding_unpinned(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             payload = _discord_delegation(
                 "implement a focused parser fix in src/omh/parser.py and update tests",
@@ -1430,8 +1428,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertNotIn("continuity_briefing", payload)
 
     def test_route_coding_workflow_resolves_production_hermes_model_binding(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             runtime_config = root / RUNTIME_HOME / RUNTIME_CONFIG_FILES[0]
             runtime_config.parent.mkdir(parents=True)
             write_json_fixture(runtime_config, {
@@ -2859,8 +2856,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(response["usage_trace"]["evidence_state"], "observed_partial")
 
     def test_omh_first_use_questions_render_quickstart_card_without_shell(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
             for message in (
                 "what should I do next with OMH setup?",
                 "omh 상태랑 다음 액션 알려줘",
@@ -2910,8 +2906,7 @@ class WrapperContractTests(unittest.TestCase):
                     self.assertNotIn(message, json.dumps(payload))
 
     def test_explicit_omh_status_questions_can_still_render_probe_roadmap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
             payload = build_chat_interaction_payload("show OMH status", source="discord", paths=paths)
 
             assert_fields(self, payload, mode="status", next_action="show_status")

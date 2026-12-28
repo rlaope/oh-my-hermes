@@ -9,7 +9,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture, write_sorted_json_fixture
-from _test_temp_root import temporary_omh_paths
+from _test_temp_root import temporary_omh_paths, temporary_path
 from _local_package import load_local_package
 from _platform_support import requires_enforced_file_lock, requires_symlinks
 
@@ -218,8 +218,7 @@ class MemoryBatchTests(TestCase):
             "mQvHzLrNaPeTgWuYbJxDcFkSiOoUaZcV",
             "JBSWYDPFJBSWYDPFJBSWYDPFJBSWYDPF",
         ):
-            with self.subTest(value_kind=value[:4]), TemporaryDirectory() as home:
-                paths = resolve_paths(Path(home) / ".omh", Path(home) / ".hermes")
+            with self.subTest(value_kind=value[:4]), temporary_omh_paths(resolve_paths) as paths:
                 unsafe = _batch("structural-credential")
                 updates = unsafe["updates"]
                 self.assertIsInstance(updates, list)
@@ -301,8 +300,7 @@ class MemoryBatchTests(TestCase):
     def test_batch_control_metadata_rejects_credentials_before_candidate_persistence(self) -> None:
         credential = "gh" + "u_" + "a" * 36
         for field in ("item_id", "scope_ref", "retention_class"):
-            with self.subTest(field=field), TemporaryDirectory() as home:
-                paths = resolve_paths(Path(home) / ".omh", Path(home) / ".hermes")
+            with self.subTest(field=field), temporary_omh_paths(resolve_paths) as paths:
                 batch = _batch("control-metadata")
                 updates = batch["updates"]
                 assert isinstance(updates, list)
@@ -431,8 +429,7 @@ class MemoryBatchTests(TestCase):
             "forged_authorization": "accepted",
         }
         for field, value in mutations.items():
-            with self.subTest(field=field), TemporaryDirectory() as home:
-                paths = resolve_paths(Path(home) / ".omh", Path(home) / ".hermes")
+            with self.subTest(field=field), temporary_omh_paths(resolve_paths) as paths:
                 staged = stage_memory_update_batch(paths, _batch(f"tampered-review-{field}"))
                 item_id = staged["items"][0]["item_id"]
                 reviewed = review_memory_update_batch(
@@ -540,8 +537,7 @@ class MemoryBatchTests(TestCase):
 
     def test_deleting_or_rewriting_candidate_review_state_cannot_change_a_refusal(self) -> None:
         for mutation in ("delete_seals", "rewrite_request"):
-            with self.subTest(mutation=mutation), TemporaryDirectory() as home:
-                paths = resolve_paths(Path(home) / ".omh", Path(home) / ".hermes")
+            with self.subTest(mutation=mutation), temporary_omh_paths(resolve_paths) as paths:
                 staged = stage_memory_update_batch(paths, _batch(f"sealed-refusal-{mutation}"))
                 item_id = staged["items"][0]["item_id"]
                 review_memory_update_batch(
@@ -990,8 +986,7 @@ class MemoryBatchTests(TestCase):
 
     def test_review_rejects_unbound_retention_and_unsafe_review_id(self) -> None:
         for mutation in ("retention", "review_id"):
-            with self.subTest(mutation=mutation), TemporaryDirectory() as home:
-                paths = resolve_paths(Path(home) / ".omh", Path(home) / ".hermes")
+            with self.subTest(mutation=mutation), temporary_omh_paths(resolve_paths) as paths:
                 staged = stage_memory_update_batch(paths, _batch(f"review-{mutation}"))
                 candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
                 candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
@@ -1234,8 +1229,7 @@ class MemoryBatchTests(TestCase):
 
     def test_apply_rejects_missing_wrong_or_extra_review_seals_before_any_write(self) -> None:
         for mutation in ("missing", "wrong", "extra"):
-            with self.subTest(mutation=mutation), TemporaryDirectory() as home:
-                paths = resolve_paths(Path(home) / ".omh", Path(home) / ".hermes")
+            with self.subTest(mutation=mutation), temporary_omh_paths(resolve_paths) as paths:
                 staged = self._stage_and_remember(paths, _batch(f"{mutation}-review-seal"))
                 candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
                 candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
@@ -1401,8 +1395,7 @@ class ScopePathContainmentTests(TestCase):
                 return Path(str(resolved).replace("literal", "CANONICAL"))
             return resolved
 
-        with TemporaryDirectory() as home:
-            base = Path(home) / "literal"
+        with temporary_path("literal") as base:
             paths = resolve_paths(base / ".omh", base / ".hermes")
             paths.memory_dir.mkdir(parents=True)
             with patch.object(Path, "resolve", existence_dependent_resolve):

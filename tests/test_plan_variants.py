@@ -19,6 +19,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest import mock
 
+from _test_temp_root import temporary_project_from_name
 from _cli_harness import run_cli
 from omh.paths import resolve_paths  # noqa: E402
 from omh.workflows.hermes_planning import (  # noqa: E402
@@ -148,8 +149,7 @@ class ChangedInputsAndInheritedRefsTests(unittest.TestCase):
             self.assertEqual(validate_plan_variant(variant), [])
 
     def test_the_accepted_parent_is_always_an_inherited_reference(self) -> None:
-        with TemporaryDirectory() as tmp:
-            parent = _accepted_plan(tmp)
+        with temporary_project_from_name(_accepted_plan) as parent:
             variant = _variant(parent)
 
             inherited = variant["inherited_refs"]
@@ -190,8 +190,7 @@ class ChangedInputsAndInheritedRefsTests(unittest.TestCase):
             )
 
     def test_a_fork_with_nothing_changed_is_not_a_variant(self) -> None:
-        with TemporaryDirectory() as tmp:
-            parent = _accepted_plan(tmp)
+        with temporary_project_from_name(_accepted_plan) as parent:
             with self.assertRaises(ValueError) as raised:
                 _variant(parent, deltas=[])
             self.assertIn("at least one delta", str(raised.exception))
@@ -245,8 +244,7 @@ class NoReplayToolNetworkOrDispatchTests(unittest.TestCase):
         )
 
     def test_building_a_variant_runs_with_sockets_and_subprocesses_disabled(self) -> None:
-        with TemporaryDirectory() as tmp:
-            parent = _accepted_plan(tmp)
+        with temporary_project_from_name(_accepted_plan) as parent:
 
             def refuse(*args: object, **kwargs: object) -> None:
                 raise AssertionError("plan variant creation reached the network or a subprocess")
@@ -313,8 +311,7 @@ class AVariantIsNotThePlanTests(unittest.TestCase):
             self.assertIn(word, PLAN_VARIANT_CLAIM_BOUNDARY)
 
     def test_the_next_handoff_question_stays_open_and_changes_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            parent = _accepted_plan(tmp)
+        with temporary_project_from_name(_accepted_plan) as parent:
             handoff = _variant(parent)["next_handoff"]
 
             self.assertEqual(handoff["decision"], "undecided")
@@ -359,8 +356,7 @@ class AVariantIsNotThePlanTests(unittest.TestCase):
             self.assertNotEqual(baseline["variant_id"], other_delta_same_parent["variant_id"])
 
     def test_identity_is_reproducible_and_carries_no_clock(self) -> None:
-        with TemporaryDirectory() as tmp:
-            parent = _accepted_plan(tmp)
+        with temporary_project_from_name(_accepted_plan) as parent:
 
             early = _variant(parent, created_at=T0)
             late = _variant(parent, created_at=T1)

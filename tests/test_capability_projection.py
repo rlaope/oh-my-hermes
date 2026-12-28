@@ -27,7 +27,7 @@ from pathlib import Path
 import unittest
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_omh_workspace
 from _cli_harness import cli_homes, run_cli
 from omh.capabilities import projection as projection_module
 from omh.capabilities.projection import (
@@ -178,8 +178,7 @@ class BudgetedProjectionTests(unittest.TestCase):
         self.assertEqual(starved.to_dict()["authority"]["digest"], authority.digest)
 
     def test_the_cli_spends_the_task_budget_through_the_shared_ledger(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             base = cli_homes(root / ".omh", root / ".hermes")
 
             status, stdout, stderr = run_cli([*base, "capabilities", "project", CODING_REQUEST, "--task-id", "task-a"])
@@ -196,8 +195,7 @@ class BudgetedProjectionTests(unittest.TestCase):
             self.assertEqual(run_context_budget(paths, "task-b")["emitted_bytes"], 0)
 
     def test_an_exhausted_task_budget_degrades_the_cli_projection(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             base = cli_homes(root / ".omh", root / ".hermes")
             record_context_emission(
                 paths,
@@ -345,8 +343,7 @@ class ApprovedAuthorityTests(unittest.TestCase):
         self.assertNotIn("granted", json.dumps(changed))
 
     def test_the_cli_refuses_a_projection_whose_grant_no_longer_matches(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             status, stdout, _ = run_cli(
                 [*base, "capabilities", "project", CODING_REQUEST, "--authority-digest", "stale-digest"]
@@ -527,8 +524,7 @@ class ExpansionGuardTests(unittest.TestCase):
         self.assertIn("outside the approved authority", str(caught.exception))
 
     def test_the_cli_expands_only_on_request(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             _status, stdout, _ = run_cli([*base, "capabilities", "project", CODING_REQUEST])
             target = json.loads(stdout)["included"][0]["capability"]
 
@@ -577,8 +573,7 @@ class ProjectionSurfaceTests(unittest.TestCase):
             project_capabilities(CODING_REQUEST, authority=_full_authority(), budget=_budget(200_000), limit=0)
 
     def test_the_cli_defaults_to_plain_text_and_opts_into_json(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             _status, text, _ = run_cli([*base, "capabilities", "project", CODING_REQUEST], output_json=False)
             _status, machine, _ = run_cli(

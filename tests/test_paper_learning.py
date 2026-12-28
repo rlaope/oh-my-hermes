@@ -7,11 +7,10 @@ import sys
 import threading
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _assertions import assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_path, temporary_profile_paths, temporary_profile_workspace
 import _load_local_omh  # noqa: F401
 
 from omh.paper_learning import (
@@ -106,8 +105,7 @@ class PaperLearningContractTests(unittest.TestCase):
 
 class PaperLearningStoreTests(unittest.TestCase):
     def test_record_wraps_card_and_classifies_source_without_parsing_it(self) -> None:
-        with TemporaryDirectory() as tmp:
-            source = Path(tmp) / "paper.pdf"
+        with temporary_path("paper.pdf") as source:
             source.write_bytes(b"binary that is not text")
 
             record = build_paper_learning_record(
@@ -149,8 +147,7 @@ class PaperLearningStoreTests(unittest.TestCase):
         self.assertEqual(len(build_paper_learning_record(title="T")["card"]["coverage_ledger"]), 10)
 
     def test_source_hash_stats_first_respects_budget_and_classifies_unreadable(self) -> None:
-        with TemporaryDirectory() as tmp:
-            source = Path(tmp) / "big.pdf"
+        with temporary_path("big.pdf") as source:
             source.write_bytes(b"x" * 64)
             with patch("omh.workflows.paper_learning.PAPER_SOURCE_HASH_BYTE_BUDGET", 32):
                 over = describe_paper_source(str(source))
@@ -238,8 +235,7 @@ class PaperLearningStoreTests(unittest.TestCase):
         self.assertEqual(broken.exception.reason_code, "record_corrupt")
 
     def test_store_round_trip_ledger_and_validation(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             record = build_paper_learning_record(title="Stored paper", source_ref="arxiv:1")
 
             written = write_paper_learning_record(paths, record)
@@ -311,8 +307,7 @@ class PaperLearningStoreTests(unittest.TestCase):
             self.assertTrue(validate_paper_learning_store(paths)["ok"])
 
     def test_concurrent_progress_calls_serialize_under_one_lock(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             sections = [f"Section {index}" for index in range(1, 9)]
             record = write_paper_learning_record(paths, build_paper_learning_record(title="Concurrent paper", sections=sections))
             paper_id = record["paper_id"]
@@ -342,8 +337,7 @@ class PaperLearningStoreTests(unittest.TestCase):
             self.assertTrue(validate_paper_learning_store(paths)["ok"], validate_paper_learning_store(paths)["errors"])
 
     def test_progress_appends_ledger_before_card_so_history_is_never_short(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             paper_id = write_paper_learning_record(paths, build_paper_learning_record(title="Order"))["paper_id"]
 
             # Ledger append fails: nothing written at all, card still at 0.
@@ -365,8 +359,7 @@ class PaperLearningStoreTests(unittest.TestCase):
             self.assertIn(f"{paper_id}: progress_count 0 but the ledger holds 1 entries", result["errors"])
 
     def test_scan_skips_linked_record_directories(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             paper_id = write_paper_learning_record(paths, build_paper_learning_record(title="Linked"))["paper_id"]
             link = paths.paper_learning_dir / "linked-copy"
             try:
@@ -381,8 +374,7 @@ class PaperLearningStoreTests(unittest.TestCase):
             self.assertEqual(refused.exception.reason_code, "record_not_found")
 
     def test_same_instant_plans_list_in_recorded_order(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             frozen = 1_800_000_000_000_000_000
             with patch("omh.workflows.paper_learning.time.time_ns", return_value=frozen):
                 first = write_paper_learning_record(paths, build_paper_learning_record(title="Same second", created_at="2026-09-14T02:30:49Z"))
@@ -405,8 +397,7 @@ class PaperLearningStoreTests(unittest.TestCase):
             self.assertTrue(validate_paper_learning_store(paths)["ok"])
 
     def test_store_is_empty_when_directory_is_absent(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
             self.assertEqual(list_paper_learning_records(paths), [])
             result = validate_paper_learning_store(paths)
             self.assertTrue(result["ok"])

@@ -6,9 +6,9 @@ import subprocess
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import run_cli
 
 from omh.browser_workflow_learning import (
@@ -36,8 +36,7 @@ class BrowserWorkflowLearningTests(unittest.TestCase):
         self.assertEqual(trace["lifecycle"]["status"], "pending_approval")
 
     def test_store_trace_when_git_root_is_observed_deduplicates_and_binds_approval(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
+        with temporary_root() as root:
             _git(root)
             trace = write_browser_workflow_trace(_trace("click"), root)
             duplicate = write_browser_workflow_trace(_trace("click"), root)
@@ -51,8 +50,7 @@ class BrowserWorkflowLearningTests(unittest.TestCase):
             self.assertEqual(len([path for path in (root / ".omh" / "web-visual-qa" / "traces").glob("bwt-*.json")]), 1)
 
     def test_cli_trace_when_project_local_inspects_approves_and_marks_drift(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
+        with temporary_root() as root:
             _git(root)
             trace_input = root / "trace.json"
             trace_input.write_text(json.dumps(_trace("click")), encoding="utf-8")
@@ -138,8 +136,7 @@ class BrowserWorkflowLearningTests(unittest.TestCase):
         )
 
     def test_stored_replay_consumes_the_only_safe_retry_and_quarantines_repeated_drift(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
+        with temporary_root() as root:
             _git(root)
             trace = write_browser_workflow_trace(_trace("read"), root)
 
@@ -165,8 +162,7 @@ class BrowserWorkflowLearningTests(unittest.TestCase):
             )
 
     def test_web_qa_trace_when_project_resolver_mints_a_reference_is_admitted(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
+        with temporary_root() as root:
             _git(root)
             trace = write_browser_workflow_trace(_trace("click"), root)
             reference = resolved_browser_workflow_trace_reference(
@@ -257,8 +253,7 @@ class BrowserWorkflowLearningTests(unittest.TestCase):
         self.assertEqual((drift["status"], drift["reason"]), ("stale", "zero_locator"))
 
     def test_promotion_reference_requires_approved_fixture_proof_and_binds_every_digest(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            root = _git(Path(temporary_directory))
+        with temporary_project(_git) as root:
             trace = write_browser_workflow_trace(_trace("click"), root)
             with self.assertRaisesRegex(ValueError, "approved"):
                 resolved_browser_workflow_promotion_reference(root, str(trace["trace_id"]))
@@ -274,8 +269,7 @@ class BrowserWorkflowLearningTests(unittest.TestCase):
                 resolved_browser_workflow_promotion_reference(root, str(trace["trace_id"]))
 
     def test_promotion_reference_accepts_expected_safe_read_retry_fixtures(self) -> None:
-        with TemporaryDirectory() as temporary_directory:
-            root = _git(Path(temporary_directory))
+        with temporary_project(_git) as root:
             trace = write_browser_workflow_trace(_trace("read"), root)
             approve_browser_workflow_trace(root, str(trace["trace_id"]), str(trace["digest"]))
 
@@ -287,8 +281,7 @@ class BrowserWorkflowLearningTests(unittest.TestCase):
     def test_approval_rechecks_drift_after_acquiring_the_record_lock(self) -> None:
         from omh.workflows import browser_workflow_learning_store as store
 
-        with TemporaryDirectory() as temporary_directory:
-            root = _git(Path(temporary_directory))
+        with temporary_project(_git) as root:
             trace = write_browser_workflow_trace(_trace("click"), root)
             trace_id = str(trace["trace_id"])
             original_lock = store.file_lock
@@ -311,8 +304,7 @@ class BrowserWorkflowLearningTests(unittest.TestCase):
     def test_interleaved_fresh_mismatches_preserve_both_observations(self) -> None:
         from omh.workflows import browser_workflow_learning_store as store
 
-        with TemporaryDirectory() as temporary_directory:
-            root = _git(Path(temporary_directory))
+        with temporary_project(_git) as root:
             trace = write_browser_workflow_trace(_trace("click"), root)
             trace_id = str(trace["trace_id"])
             original_lock = store.file_lock

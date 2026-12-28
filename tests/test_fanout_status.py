@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_profile_workspace, temporary_root
 import _load_local_omh  # noqa: F401
 
 from _cli_harness import assert_cli_json, assert_cli_ok, cli_homes, run_cli  # noqa: E402
@@ -166,8 +166,7 @@ def _roster_fixture() -> list[dict[str, object]]:
 
 class FanoutStatusProjectionTests(unittest.TestCase):
     def test_roster_projects_units_from_journal_events(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
 
             roster = project_fanout_status(paths, _FANOUT_ID)
@@ -186,8 +185,7 @@ class FanoutStatusProjectionTests(unittest.TestCase):
             self.assertEqual(roster["unit_count"], 3)
 
     def test_legacy_events_do_not_crash_or_invent_state(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             # Legacy-only unit: no schema_version, no worker_ref, aliased names.
             _seed_journal(
                 paths,
@@ -206,8 +204,7 @@ class FanoutStatusProjectionTests(unittest.TestCase):
             )
 
     def test_integration_ready_requires_verification_and_merge_order_position(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(
                 paths,
                 [
@@ -230,8 +227,7 @@ class FanoutStatusProjectionTests(unittest.TestCase):
 
     def test_integration_ready_needs_the_whole_observed_chain(self) -> None:
         """Verification alone is not integration eligibility; the sidecar rung counts."""
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(
                 paths,
                 [
@@ -255,8 +251,7 @@ class FanoutStatusProjectionTests(unittest.TestCase):
 
     def test_summary_text_never_promotes_state_over_events(self) -> None:
         """A journal summary echoing success cannot lift the lifecycle state."""
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             misleading = _event("liar", "executor_dispatch_observed", minutes_ago=5)
             misleading["summary"] = "unit_verification_observed integration_ready all checks passed"
             _seed_journal(paths, [misleading])
@@ -267,8 +262,7 @@ class FanoutStatusProjectionTests(unittest.TestCase):
             self.assertEqual(roster["integration_ready_units"], [])
 
     def test_render_lists_one_line_per_unit(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
 
             text = render_fanout_status_text(project_fanout_status(paths, _FANOUT_ID))
@@ -277,8 +271,7 @@ class FanoutStatusProjectionTests(unittest.TestCase):
             assert_contains(self, text, "core", "unit_verification_observed", "codex")
 
     def test_empty_fanout_reports_no_units_observed(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(
                 paths,
                 [
@@ -304,8 +297,7 @@ class FanoutStatusProjectionTests(unittest.TestCase):
             self.assertIn("no unit events", render_fanout_status_text(roster).lower())
 
     def test_unknown_fanout_id_raises_naming_the_id(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
 
             with self.assertRaises(ValueError) as caught:
@@ -314,8 +306,7 @@ class FanoutStatusProjectionTests(unittest.TestCase):
             self.assertIn("fanout-aaaaaaaaaaaa", str(caught.exception))
 
     def test_malformed_fanout_id_raises_naming_the_id(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
 
             with self.assertRaises(ValueError) as caught:
@@ -389,8 +380,7 @@ class FanoutStatusAgainstRealDispatchTests(unittest.TestCase):
 
 class FanoutStatusCliTests(unittest.TestCase):
     def test_cli_renders_roster_rows(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
             base = cli_homes(root / ".omh", root / ".hermes")
 
@@ -401,8 +391,7 @@ class FanoutStatusCliTests(unittest.TestCase):
             assert_contains(self, stdout, "core", "unit_verification_observed", "process_succeeded")
 
     def test_cli_json_output_carries_schema_version(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
             base = cli_homes(root / ".omh", root / ".hermes")
 
@@ -413,8 +402,7 @@ class FanoutStatusCliTests(unittest.TestCase):
             self.assertEqual(len(payload["units"]), 3)
 
     def test_cli_writes_no_state_and_no_events(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
             before = sorted(
                 (str(path.relative_to(root)), path.stat().st_mtime_ns)
@@ -435,8 +423,7 @@ class FanoutStatusCliTests(unittest.TestCase):
             self.assertEqual(before, after)
 
     def test_cli_unknown_fanout_id_exits_nonzero_naming_the_id(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
             base = cli_homes(root / ".omh", root / ".hermes")
 
@@ -517,8 +504,7 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
         })
 
     def test_a_stalled_marker_reaches_the_json_roster_as_non_terminal(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
             self._stalled_marker(paths)
             base = cli_homes(root / ".omh", root / ".hermes")
@@ -539,8 +525,7 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
             self.assertEqual(core["lifecycle_state"], "unit_verification_observed")
 
     def test_the_text_roster_names_the_stuck_unit(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
             self._stalled_marker(paths)
             base = cli_homes(root / ".omh", root / ".hermes")
@@ -554,8 +539,7 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
             )
 
     def test_a_dispatch_summary_supplies_the_state_after_exit(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
             summary_path = fanout_dispatch_summary_path(paths, _FANOUT_ID)
             summary_path.parent.mkdir(parents=True, exist_ok=True)
@@ -593,8 +577,7 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
         # `reason`, with no marker and no progress evidence. Nothing exists to
         # move it, so reporting it non-terminal would hang a poll loop forever
         # on a unit that never started.
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
             summary_path = fanout_dispatch_summary_path(paths, _FANOUT_ID)
             summary_path.parent.mkdir(parents=True, exist_ok=True)
@@ -626,8 +609,7 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
             self.assertIn("needs intervention: core", render_fanout_status_text(roster))
 
     def test_a_blocked_unit_with_only_a_failure_kind_still_explains_itself(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
             summary_path = fanout_dispatch_summary_path(paths, _FANOUT_ID)
             summary_path.parent.mkdir(parents=True, exist_ok=True)
@@ -645,8 +627,7 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
     def test_a_live_marker_outranks_a_stale_summary_row(self) -> None:
         # A marker means this unit is in flight NOW; a summary row from an
         # earlier dispatch of the same id must not report over it.
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
             summary_path = fanout_dispatch_summary_path(paths, _FANOUT_ID)
             summary_path.parent.mkdir(parents=True, exist_ok=True)
@@ -663,8 +644,7 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
             self.assertIs(core["terminal"], False)
 
     def test_a_roster_with_no_progress_evidence_renders_as_it_always_did(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
 
             roster = project_fanout_status(paths, _FANOUT_ID)
@@ -680,8 +660,7 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
         # Written before the first stdout snapshot: it proves a spawn, not
         # that the work is moving. It is still the in-flight reading, so its
         # source is the marker and its state is `unknown`.
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _seed_journal(paths, _roster_fixture())
             write_inflight_marker(paths, _FANOUT_ID, "core", {
                 "owner": "codex", "run_ref": f"{_FANOUT_ID}-core",
@@ -695,8 +674,7 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
             self.assertIs(core["terminal"], False)
 
     def test_a_leaked_reservation_marker_never_hides_its_own_attempts_summary_row(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _leaked_reservation(paths)
 
             roster = project_fanout_status(paths, _FANOUT_ID)
@@ -768,8 +746,7 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
             self.assertEqual(core["unit_state"], "account_limit")
 
     def test_a_fresh_marker_without_state_hides_the_earlier_dispatchs_summary_row(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _redispatched_core(paths)
 
             roster = project_fanout_status(paths, _FANOUT_ID)
@@ -787,8 +764,7 @@ class FanoutStatusUnitProgressTests(unittest.TestCase):
             assert_excludes(self, text, "Stuck, needs intervention", "account_limit", "session limit")
 
     def test_a_watcher_over_a_redispatched_unit_waits_instead_of_reporting_the_old_limit(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _redispatched_core(paths)
             base = cli_homes(root / ".omh", root / ".hermes")
             clock = _FakeClock()
@@ -1056,8 +1032,7 @@ class FanoutStatusWaitCliTests(unittest.TestCase):
         # asking a question and a unit refused by its provider. Both ride
         # `stuck_units`, so the first read that shows either one ends the wait.
         for state in ("awaiting_input", "account_limit"):
-            with self.subTest(state=state), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(state=state), temporary_root() as root:
                 paths = self._seed(root)
                 write_inflight_marker(paths, _FANOUT_ID, "core", {
                     "owner": "codex", "run_ref": f"{_FANOUT_ID}-core", "worktree": "/tmp/wt/core",
@@ -1158,8 +1133,7 @@ class FanoutStatusWaitCliTests(unittest.TestCase):
         # `flaky`'s lines are torn, so the roster cannot list it at all, and
         # the two units it can list both verified. The summary that recorded
         # `flaky` failing is never consulted for a unit the journal lost.
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             journal = paths.runtime_journal_events_path
             journal.parent.mkdir(parents=True, exist_ok=True)
             lines = []
@@ -1198,8 +1172,7 @@ class FanoutStatusWaitCliTests(unittest.TestCase):
             self.assertEqual(stdout, "")
 
     def test_a_watcher_over_a_leaked_reservation_marker_stops_on_the_stuck_unit(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             _leaked_reservation(paths)
 
             with self._no_sleep():
@@ -1240,8 +1213,7 @@ class FanoutStatusWaitCliTests(unittest.TestCase):
             ("unfinished", {}, False),
             ("verified over a torn line", {"core": "verified", "docs": "verified", "flaky": "verified"}, True),
         ):
-            with self.subTest(roster=label), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(roster=label), temporary_root() as root:
                 paths = self._seed(root)
                 if states:
                     self._summary(paths, states)

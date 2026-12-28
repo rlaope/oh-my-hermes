@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.executor_progress import compact_suppressed_observation
 
@@ -57,8 +57,7 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
         return json.loads(stdout)
 
     def test_a_suppressed_observation_returns_a_binding_reference(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._bound_run(base)
 
@@ -86,8 +85,7 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
 
     def test_the_reporting_contract_keys_survive_compaction(self) -> None:
         """Existing callers read these three; compaction must not disturb them."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._bound_run(base)
             self._observe(base, run_id)
@@ -101,8 +99,7 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
             self.assertIn("not result", repeated["claim_boundary"])
 
     def test_full_returns_the_complete_binding(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._bound_run(base)
             self._observe(base, run_id)
@@ -115,8 +112,7 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
 
     def test_a_reported_observation_is_never_compacted(self) -> None:
         """Only silence is cheap; an actual report keeps its full shape."""
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             base = self._base(root)
             run_id = self._bound_run(base)
 

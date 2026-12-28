@@ -23,7 +23,7 @@ import unittest
 from unittest import mock
 
 from _assertions import assert_contains, assert_excludes_at, assert_fields
-from _test_temp_root import temporary_omh_paths, temporary_root
+from _test_temp_root import temporary_omh_paths, temporary_profile_workspace
 import _load_local_omh  # noqa: F401
 
 from omh.coding.action_gate import (  # noqa: E402
@@ -1327,8 +1327,7 @@ class DispatchBoundaryRecheckTests(unittest.TestCase):
         return repo, sha
 
     def test_dispatch_refuses_a_drifted_safety_profile_before_spawning_anything(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, sha = self._repo(root)
             contract = build_fanout_contract(self._GOAL, self._UNITS)
             contract["safety_profile_revision"] = "rev-frozen"
@@ -1362,8 +1361,7 @@ class DispatchBoundaryRecheckTests(unittest.TestCase):
             self.assertFalse((paths.omh_home / "coding").exists())
 
     def test_dispatch_proceeds_when_the_revision_still_matches(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, sha = self._repo(root)
             contract = build_fanout_contract(self._GOAL, self._UNITS)
             contract["safety_profile_revision"] = "rev-frozen"
@@ -1405,8 +1403,7 @@ class DispatchBoundaryRecheckTests(unittest.TestCase):
 
     def test_a_contract_built_today_refuses_a_drifted_profile_before_anything_runs(self) -> None:
         """Same shape as the goal-digest guard: nothing spawns, probes, or writes."""
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, sha = self._repo(root)
             contract = build_fanout_contract(self._GOAL, self._UNITS)
             spawned: list[list[str]] = []
@@ -1443,8 +1440,7 @@ class DispatchBoundaryRecheckTests(unittest.TestCase):
         A contract frozen before this field must keep dispatching rather than
         turning into a hard failure the operator cannot clear.
         """
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, sha = self._repo(root)
             contract = build_fanout_contract(self._GOAL, self._UNITS)
             del contract["safety_profile_revision"]

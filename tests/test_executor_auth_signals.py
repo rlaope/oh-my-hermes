@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_profile_workspace, temporary_root
 import _load_local_omh  # noqa: F401
 
 from omh.coding.executor_auth_signals import (  # noqa: E402
@@ -101,13 +101,11 @@ class AuthSignalMarkerTests(unittest.TestCase):
 
 class LimitSignalReadTests(unittest.TestCase):
     def test_missing_state_reads_as_empty(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             self.assertEqual(last_limit_signal_for_profile(paths, "codex"), {})
 
     def test_recorded_signal_round_trips(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             atomic_write_json(
                 paths.executor_limit_signals_path,
                 {
@@ -122,8 +120,7 @@ class LimitSignalReadTests(unittest.TestCase):
 
 class ReadinessAdvisoryFreshnessTests(unittest.TestCase):
     def test_advisories_refresh_while_probe_stays_cached(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             # Seed a cached observed_once probe result so no subprocess runs.
             # `updated_at` and `readiness_binding` are part of the fixture as of
             # #837: `observed_once` alone no longer keeps a decision usable, so
@@ -165,8 +162,7 @@ class ReadinessAdvisoryFreshnessTests(unittest.TestCase):
             self.assertEqual(second["last_limit_signal"]["pattern_label"], "quota")
 
     def test_advisories_are_not_persisted_into_the_cache(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             probe_executor_readiness(paths, "omx-runtime", force=True)
             stored = json.loads(paths.executor_readiness_path.read_text(encoding="utf-8"))
             profile_entry = stored["profiles"]["omx-runtime"]
@@ -176,8 +172,7 @@ class ReadinessAdvisoryFreshnessTests(unittest.TestCase):
 
 class ExecutorChoiceContextTests(unittest.TestCase):
     def test_choice_context_lists_every_cli_candidate_without_probing(self) -> None:
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             context = executor_choice_context(paths)
             profiles = [entry["profile"] for entry in context["candidates"]]
             # Ranking may reorder by live local login markers; membership and
@@ -194,8 +189,7 @@ class ExecutorChoiceContextTests(unittest.TestCase):
         actually has: the compact inventory hint rides the context, and the
         full report stays behind the named command. Structure-only assertions
         — hint content varies with the local machine by design."""
-        with temporary_root() as root:
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             hint = executor_choice_context(paths)["model_inventory_hint"]
         self.assertEqual(hint["full_report_command"], "omh coding model-inventory")
         self.assertIsInstance(hint["families_present"], list)

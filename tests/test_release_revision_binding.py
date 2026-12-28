@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_omh_workspace, temporary_path, temporary_profile_paths, temporary_root
 from _cli_harness import assert_cli_ok, cli_homes, run_cli
 
 from omh.maintenance.release import release_evidence_bundle
@@ -93,8 +93,7 @@ def _bundle_args(action: str, repository: str, *options: str) -> list[str]:
 
 class ReleaseRevisionBindingContractTests(unittest.TestCase):
     def test_evidence_bundle_is_v2_and_records_source_identity(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
 
             payload = release_evidence_bundle(version="v1.0.1", omh_command="/tmp/omh command", paths=paths)
 
@@ -102,8 +101,7 @@ class ReleaseRevisionBindingContractTests(unittest.TestCase):
         self.assertIn("source_identity", payload)
 
     def test_v2_identity_records_full_hashes_for_a_clean_git_checkout(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
 
             payload = release_evidence_bundle(
                 version="v1.0.1",
@@ -135,8 +133,7 @@ class ReleaseRevisionBindingContractTests(unittest.TestCase):
         )
 
     def test_verify_matching_on_unchanged_inputs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
             bundle = recorded_bundle(paths)
 
             verdict = verify_release_evidence_bundle(bundle, repo_root="/repo", paths=paths, runner=fake_git_runner())
@@ -146,8 +143,7 @@ class ReleaseRevisionBindingContractTests(unittest.TestCase):
         self.assertEqual(verdict["reasons"], [])
 
     def test_dirty_tree_verifies_dirty_and_dominates_stale(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
             bundle = recorded_bundle(paths)
             dirty_runner = fake_git_runner(tree=OTHER_TREE, porcelain=" M README.md\n?? scratch.txt\n")
 
@@ -156,8 +152,7 @@ class ReleaseRevisionBindingContractTests(unittest.TestCase):
         self.assertEqual(verdict["verification"], "dirty")
 
     def test_different_head_commit_is_mismatched_revision(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
             bundle = recorded_bundle(paths)
 
             verdict = verify_release_evidence_bundle(
@@ -171,8 +166,7 @@ class ReleaseRevisionBindingContractTests(unittest.TestCase):
 
     def test_v1_bundle_gets_explicit_legacy_verdict_and_never_matches(self) -> None:
         legacy = {"schema_version": "omh_release_evidence_bundle/v1", "version": "1.0.1", "status": "ready"}
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(omh_home=Path(tmp) / ".omh", hermes_home=Path(tmp) / ".hermes")
+        with temporary_profile_paths(OmhPaths) as paths:
 
             verdict = verify_release_evidence_bundle(legacy, repo_root="/repo", paths=paths, runner=fake_git_runner())
 
@@ -218,8 +212,7 @@ class ReleaseRevisionBindingContractTests(unittest.TestCase):
         )
 
     def test_probe_ignores_configured_fsmonitor_and_untracked_visibility(self) -> None:
-        with TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "repo"
+        with temporary_path("repo") as repo:
             repo.mkdir()
             init_git_repo(repo)
             sentinel = repo / ".fsmonitor-ran"
@@ -467,8 +460,7 @@ class ReleaseRevisionBindingCliContractTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout)["verification"], "legacy_schema")
 
     def test_cli_write_without_source_identity_is_not_publication_ready(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             previous_cwd = Path.cwd()
             try:

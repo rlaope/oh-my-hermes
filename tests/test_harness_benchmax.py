@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_homes, temporary_root
 import _load_local_omh  # noqa: F401
 
 from omh.plugin_bundle.omh import consistency_trigger as ct  # noqa: E402
@@ -529,9 +529,7 @@ class ReadOnlyShellFastPathTests(unittest.TestCase):
 
 class MemoryStandingDigestTests(unittest.TestCase):
     def test_unchanged_system_blocks_omitted_on_subsequent_turns_and_reemitted_after_edit_or_compaction(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             omh_home.mkdir()
             hermes_home.mkdir()
             write_memory_block(omh_home, approve_memory_block(build_memory_block("facts", "standing fact alpha")))
@@ -560,9 +558,7 @@ class MemoryStandingDigestTests(unittest.TestCase):
 
     def test_new_session_rotation_in_prefetch_rerenders_omitted_standing_blocks(self) -> None:
         """B2: `/new` session rotation after `on_turn_start` omitted blocks must re-render them for the new session."""
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             omh_home.mkdir()
             hermes_home.mkdir()
             write_memory_block(omh_home, approve_memory_block(build_memory_block("facts", "standing fact rotation")))
@@ -582,9 +578,7 @@ class MemoryStandingDigestTests(unittest.TestCase):
 
     def test_large_reference_index_deduplicates_using_pack_index_cap(self) -> None:
         """H3: reference indexes larger than `REFERENCE_INDEX_PACK_MAX_CHARS` (600) must still deduplicate on Turn 2+."""
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             omh_home.mkdir()
             hermes_home.mkdir()
             for i in range(15):

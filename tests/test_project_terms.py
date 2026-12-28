@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from domain_store_snapshot_support import (
     domain_store_snapshot,
@@ -167,8 +168,7 @@ class ProjectTermsCharacterizationTests(unittest.TestCase):
 
     def test_reviewed_mapping_resolution_remains_advisory_and_project_bound(self) -> None:
         # Given
-        with TemporaryDirectory() as temporary:
-            project_root = Path(temporary).resolve()
+        with temporary_root(resolve=True) as project_root:
             seed_project_identity(project_root)
             profile = {
                 "scope": {
@@ -346,8 +346,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             self.assertEqual(list((candidate_dir.parent / "profiles").glob("*.json")), [])
 
     def test_file_path_and_mixed_mode_refusals_leave_store_bytes_unchanged(self) -> None:
-        with TemporaryDirectory() as temporary:
-            base = Path(temporary)
+        with temporary_root() as base:
             root = _repository(base / "refusal-repo")
             alternate = root / "TERMS.md"
             alternate.write_bytes(_VALID_DOCUMENT)
@@ -389,8 +388,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     self.assertEqual(_tree_snapshot(root), before)
 
     def test_repository_root_source_symlink_is_refused_without_store_mutation(self) -> None:
-        with TemporaryDirectory() as temporary:
-            base = Path(temporary)
+        with temporary_root() as base:
             root = _repository(base / "symlink-repo")
             target = base / "outside-project-terms.md"
             target.write_bytes(_VALID_DOCUMENT)
@@ -642,8 +640,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                 self.assertEqual(len(candidates), 2 if stage else 0)
 
     def test_identity_checked_fallback_refuses_root_and_source_symlinks(self) -> None:
-        with TemporaryDirectory() as temporary:
-            base = Path(temporary)
+        with temporary_root() as base:
             root = _repository(base / "real-repo")
             linked_root = base / "linked-repo"
             linked_root.symlink_to(root, target_is_directory=True)
@@ -750,8 +747,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             self.assertTrue(swapped)
 
     def test_identity_checked_fallback_refuses_repository_root_replacement(self) -> None:
-        with TemporaryDirectory() as temporary:
-            base = Path(temporary)
+        with temporary_root() as base:
             root = _repository(base / "root-race-repo")
             original = base / "root-race-original"
             real_stat = os.stat

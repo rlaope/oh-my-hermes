@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Literal, assert_never
 
+from _test_temp_root import temporary_homes
 from _fixture_files import write_json_fixture
 from _cli_harness import run_cli
 
@@ -14,10 +14,7 @@ UnsafeProviderLabel = Literal["traversal", "absolute", "secret_like"]
 
 class HermesRetainedContextCliTests(unittest.TestCase):
     def test_reports_hermes_and_omh_retained_context_channels(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             _write_retained_context_fixture(omh_home, hermes_home)
 
             status, stdout, stderr = run_cli(
@@ -60,10 +57,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
         self.assertIn("opaque Hermes internal memory", payload["claim_boundary"])
 
     def test_empty_environment_reports_missing_setup_without_memory_claims(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
 
             status, stdout, stderr = run_cli(
                 ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "retained-context"],
@@ -83,10 +77,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
         self.assertTrue({"run_hermes_setup", "configure_memory_provider"} <= action_ids)
 
     def test_accepts_quoted_commented_dotted_provider_id(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             _write_retained_context_fixture(
                 omh_home,
                 hermes_home,
@@ -110,10 +101,7 @@ class HermesRetainedContextCliTests(unittest.TestCase):
     def test_rejects_unsafe_provider_values_without_echoing_them(self) -> None:
         unsafe_labels: tuple[UnsafeProviderLabel, ...] = ("traversal", "absolute", "secret_like")
         for unsafe_label in unsafe_labels:
-            with self.subTest(unsafe_label=unsafe_label), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                omh_home = root / ".omh"
-                hermes_home = root / ".hermes"
+            with self.subTest(unsafe_label=unsafe_label), temporary_homes() as (root, omh_home, hermes_home):
                 outside_root = root / "outside"
                 (outside_root / "plugin.yaml").parent.mkdir(parents=True)
                 (outside_root / "plugin.yaml").write_text("name: unsafe\n", encoding="utf-8")

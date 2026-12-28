@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _test_temp_root import temporary_omh_paths, temporary_root
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import cli_homes, run_cli
 from _platform_support import requires_domain_intelligence_store
 from _domain_candidates import capture_payment_org, capture_sales_project, capture_user_sales, capture_user_support
@@ -64,8 +63,7 @@ def _domain_args(action: str, kind: str, reference: str, domain: str, *options: 
 class DomainIntelligenceTests(unittest.TestCase):
     @requires_domain_intelligence_store
     def test_capture_review_approve_list_and_retire_lifecycle(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             captured = capture_domain_candidate(
                 paths,
@@ -127,8 +125,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_retired_profile_can_be_reactivated_by_a_reviewed_candidate(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             first = _capture_project_candidate(paths, "repo-reactivation", "capture")
             approve_domain_candidate(paths, str(first["candidate_id"]))
             retire_domain_profile(
@@ -150,8 +147,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_reactivated_profile_rejects_tampered_retired_predecessor(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             first = _capture_project_candidate(paths, "repo-retired-chain", "capture")
             approve_domain_candidate(paths, str(first["candidate_id"]))
             retire_domain_profile(
@@ -180,8 +176,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_profile_queries_read_each_artifact_at_most_once(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             for revision in range(1, 9):
                 candidate = _capture_project_candidate(
                     paths, "repo-query-complexity", f"term{revision}"
@@ -206,8 +201,7 @@ class DomainIntelligenceTests(unittest.TestCase):
                 self.assertLessEqual(bounded_read.call_count, artifact_count)
 
     def test_validation_blocks_bad_inputs_before_writing(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             invalid_cases = [
                 {"scope_kind": "team", "scope_ref": "ok", "domain_id": "sales", "mappings": [("x", "y")]},
                 {"scope_kind": "user", "scope_ref": "../bad", "domain_id": "sales", "mappings": [("x", "y")]},
@@ -226,8 +220,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_stale_candidates_and_replacement_history(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             first = capture_domain_candidate(
                 paths,
                 scope_kind="project",
@@ -262,8 +255,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_invalid_current_profile_blocks_capture_and_approve_without_archiving(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             first = capture_sales_project(paths, "repo-av1", "pipeline")["candidate"]
             approve_domain_candidate(paths, str(first["candidate_id"]))
             second = capture_sales_project(paths, "repo-av1", "forecast")["candidate"]
@@ -281,9 +273,7 @@ class DomainIntelligenceTests(unittest.TestCase):
     @requires_domain_intelligence_store
     def test_tampered_current_review_metadata_blocks_writes_and_archiving(self) -> None:
         for field, value in (("reviewer_claim", "operator-2"), ("reason_code", "duplicate")):
-            with self.subTest(field=field), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = resolve_paths(root / ".omh", root / ".hermes")
+            with self.subTest(field=field), temporary_omh_workspace(resolve_paths) as (root, paths):
                 first = capture_sales_project(paths, f"repo-review-{field}", "pipeline")["candidate"]
                 approved = approve_domain_candidate(paths, str(first["candidate_id"]), approved_by="operator-1")
                 self.assertEqual(approved["review"]["reason_code"], "operator_request")
@@ -304,8 +294,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_boolean_candidate_base_revision_is_rejected(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             candidate = capture_user_sales(paths, "user-bool-revision")["candidate"]
             candidate_path = _json_files(root, "candidates")[0]
             write_json_fixture(candidate_path, {**candidate, "base_profile_revision": True})
@@ -318,8 +307,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_none_profile_base_revision_is_bounded_reader_diagnostic(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             candidate = capture_payment_org(paths, "org-none-revision", "capture")["candidate"]
             approved = approve_domain_candidate(paths, str(candidate["candidate_id"]))
             profile_path = _json_files(root, "profiles")[0]
@@ -334,8 +322,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_malformed_nested_metadata_reports_diagnostics_without_traceback(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             candidate = capture_user_support(paths, "user-av2")["candidate"]
             candidate_path = _json_files(root, "candidates")[0]
             malformed = dict(candidate)
@@ -357,8 +344,7 @@ class DomainIntelligenceTests(unittest.TestCase):
             self.assertEqual(status["diagnostics"][0]["reason"], "invalid_source_ref")
 
     def test_nan_and_infinite_confidence_are_rejected_without_writes(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             for value in (float("nan"), float("inf"), float("-inf")):
                 with self.subTest(value=value):
                     with self.assertRaisesRegex(ValueError, "confidence_out_of_range"):
@@ -385,8 +371,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_fail_closed_for_malformed_and_review_mismatched_profiles(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             candidate = capture_domain_candidate(
                 paths,
                 scope_kind="user",
@@ -427,8 +412,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_review_decision_must_match_profile_status(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             candidate = capture_domain_candidate(
                 paths,
                 scope_kind="organization",
@@ -448,8 +432,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_status_counts_only_valid_review_artifacts(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             candidate = capture_domain_candidate(
                 paths,
                 scope_kind="project",
@@ -484,8 +467,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_noncanonical_confidence_and_provenance_tampering_fail_closed(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             candidate = capture_domain_candidate(
                 paths,
                 scope_kind="user",
@@ -516,8 +498,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_tampered_candidate_profile_identity_cannot_approve(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             candidate = capture_sales_project(paths, "repo", "pipeline")["candidate"]
             candidate_path = _json_files(root, "candidates")[0]
             tampered = dict(candidate)
@@ -548,8 +529,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_reviewer_reason_and_source_refs_are_strict_metadata(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             with self.assertRaisesRegex(ValueError, "unsafe_source_ref"):
                 capture_domain_candidate(
                     paths,
@@ -644,8 +624,7 @@ class DomainIntelligenceTests(unittest.TestCase):
 
     @requires_domain_intelligence_store
     def test_cli_capture_review_approve_list_retire_and_reject(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             status, stdout, stderr = run_cli(
                 base + _domain_args(
                     "domain-capture", "organization", "org-cli", "sales",

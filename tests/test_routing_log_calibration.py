@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_path, temporary_root
 from _cli_harness import run_cli
 
 from omh.quality.routing_log_calibration import (  # noqa: E402
@@ -88,8 +88,7 @@ class ParseCoverageTests(unittest.TestCase):
                     self.assertEqual((runs / "b" / "routing.json").read_bytes(), data)
 
     def test_every_skipped_record_is_counted_under_a_named_reason(self) -> None:
-        with TemporaryDirectory() as tmp:
-            runs = Path(tmp) / "runs"
+        with temporary_path("runs") as runs:
             _write_runs(
                 runs,
                 {
@@ -153,8 +152,7 @@ class NormalizedMedianTests(unittest.TestCase):
         records["quiet-a"] = _record("quiet-a", updated_at="2026-08-02T01:00:00Z", margin=40, stage="recommendation", action="dispatch")
         records["quiet-b"] = _record("quiet-b", updated_at="2026-08-03T01:00:00Z", margin=50, stage="recommendation", action="dispatch")
 
-        with TemporaryDirectory() as tmp:
-            runs = Path(tmp) / "runs"
+        with temporary_path("runs") as runs:
             _write_runs(runs, records)
             payload = build_routing_log_calibration(runs, since="")
 
@@ -166,8 +164,7 @@ class NormalizedMedianTests(unittest.TestCase):
         self.assertIn("no session id", str(margin["normalization_note"]))
 
     def test_decisions_without_a_margin_are_excluded_from_the_margin_denominator(self) -> None:
-        with TemporaryDirectory() as tmp:
-            runs = Path(tmp) / "runs"
+        with temporary_path("runs") as runs:
             _write_runs(
                 runs,
                 {
@@ -217,8 +214,7 @@ class SinceWindowTests(unittest.TestCase):
         default_since = router_source_mtime()
         self.assertTrue(default_since.endswith("Z"), default_since)
 
-        with TemporaryDirectory() as tmp:
-            runs = Path(tmp) / "runs"
+        with temporary_path("runs") as runs:
             _write_runs(
                 runs,
                 {
@@ -232,8 +228,7 @@ class SinceWindowTests(unittest.TestCase):
         self.assertEqual(payload["observed"]["decision_count"], 0)
 
     def test_an_explicit_empty_since_reads_every_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            runs = Path(tmp) / "runs"
+        with temporary_path("runs") as runs:
             _write_runs(
                 runs,
                 {"old": _record("old", updated_at="2000-01-01T00:00:00Z", margin=3, stage="recommendation", action="dispatch")},
@@ -253,8 +248,7 @@ class BoundaryTests(unittest.TestCase):
         self.assertIn("operator's own message", str(payload["corpus"]["note"]))
 
     def test_the_text_report_leads_with_parse_coverage(self) -> None:
-        with TemporaryDirectory() as tmp:
-            runs = Path(tmp) / "runs"
+        with temporary_path("runs") as runs:
             _write_runs(
                 runs,
                 {"ok": _record("ok", updated_at="2026-08-01T01:00:00Z", margin=4, stage="recommendation", action="dispatch")},

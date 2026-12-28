@@ -25,7 +25,7 @@ import unittest
 from unittest import mock
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_path, temporary_root
 import _load_local_omh  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -156,8 +156,7 @@ class LaneBootstrapTests(unittest.TestCase):
     def test_running_this_lane_leaves_the_sibling_lane_byte_identical(self) -> None:
         sibling = SHARED_LIB.parent
         before = lane.tree_digest(sibling)
-        with TemporaryDirectory() as root:
-            records = Path(root) / "runs.jsonl"
+        with temporary_path("runs.jsonl") as records:
             records.write_text(
                 json.dumps(
                     _record("hermes", "PR-1", passed=True, claim="complete", cost=0.1, seconds=1, tokens=1),
@@ -1604,8 +1603,7 @@ class ArmTests(unittest.TestCase):
         against, and a dropped key summed to zero downstream.
         """
 
-        with TemporaryDirectory() as root:
-            path = Path(root) / "usage.json"
+        with temporary_path("usage.json") as path:
             path.write_text(json.dumps({"input_tokens": 10, "output_tokens": 2}), encoding="utf-8")
             usage = arms._read_usage(path)
         self.assertEqual(usage["input_tokens"], 10)
@@ -1841,8 +1839,7 @@ class ReportTests(unittest.TestCase):
 
     def test_jsonl_keeps_unicode_separators_and_physical_line_numbers(self) -> None:
         row = dict(self.records[0], task_id="a\u0085b\u2028c\u2029d")
-        with TemporaryDirectory() as root:
-            path = Path(root) / "runs.jsonl"
+        with temporary_path("runs.jsonl") as path:
             data = json.dumps(row, ensure_ascii=False).encode() + b"\r\n\r"
             path.write_bytes(data)
             self.assertEqual(report.read_records(path), [row])
@@ -2260,8 +2257,7 @@ class CommandLineTests(unittest.TestCase):
     def test_doctor_refuses_an_execution_path_the_lane_does_not_implement(self) -> None:
         manifest = lane.load_object(LANE / "manifest.json")
         manifest["execution"] = dict(manifest["execution"]) | {"path": "omh_hermes_child"}
-        with TemporaryDirectory() as root:
-            path = Path(root) / "manifest.json"
+        with temporary_path("manifest.json") as path:
             path.write_text(json.dumps(manifest), encoding="utf-8")
             completed = self._bench("doctor", "--manifest", str(path))
         self.assertEqual(completed.returncode, 1)

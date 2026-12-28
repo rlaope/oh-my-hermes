@@ -3,10 +3,9 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains, assert_fields
-from _test_temp_root import temporary_omh_paths, temporary_root
+from _test_temp_root import temporary_homes, temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import cli_homes, run_cli
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
 from omh.conformance.checker import check_runtime_run
@@ -82,8 +81,7 @@ class ConformanceTests(unittest.TestCase):
             self.assertIn("summarize_delegated_coding_status", _evidence_sources(report))
 
     def test_validation_failure_caps_safe_claims(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             run_id = _prepared_delegation_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
             write_wrapper_contract(
@@ -216,8 +214,7 @@ class ConformanceTests(unittest.TestCase):
 
     def test_malformed_run_owned_records_are_reported_as_validation_failure(self) -> None:
         for record_name in ("coding_delegation.json", "ci.json"):
-            with self.subTest(record_name=record_name), TemporaryDirectory() as tmp:
-                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            with self.subTest(record_name=record_name), temporary_omh_paths(resolve_paths) as paths:
                 run_id = _prepared_delegation_run(paths)
                 run_dir = paths.runtime_runs_dir / run_id
                 if record_name == "ci.json":
@@ -242,9 +239,7 @@ class ConformanceTests(unittest.TestCase):
             self.assertEqual(_runtime_snapshot(paths.runtime_runs_dir), before)
 
     def test_conformance_cli_json_and_human_outputs(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             base = cli_homes(omh_home, hermes_home)
             status, stdout, stderr = run_cli(base + ["coding", "lifecycle", "start", "--record", "risky", "refactor"])
             self.assertEqual(stderr, "")

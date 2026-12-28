@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from _assertions import assert_excludes, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_project_from_name, temporary_root
 from _cli_harness import run_cli
 
 from omh.coding.executor_skill_discovery import (
@@ -109,8 +109,7 @@ class DiscoveryShapeTests(unittest.TestCase):
         assert_fields(self, payload, sources={}, skills=[])
 
     def test_discovery_is_deterministic_across_calls(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _claude_home(tmp)
+        with temporary_project_from_name(_claude_home) as home:
             first = discovered_executor_skills("claude-code", home)
             second = discovered_executor_skills("claude-code", home)
         first.pop("observed_at")
@@ -345,8 +344,7 @@ class PluginCacheLayoutTests(unittest.TestCase):
         self.assertEqual(payload["skills"], [])
 
     def test_cache_layout_is_preferred_over_the_legacy_marketplace_probe(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _claude_home(tmp)
+        with temporary_project_from_name(_claude_home) as home:
             _write_cache_plugin(home)
             payload = discovered_executor_skills("claude-code", home)
         invocations = {entry["invocation"] for entry in payload["skills"]}
@@ -743,8 +741,7 @@ class ExecutorSkillsCommandTests(unittest.TestCase):
             return run_cli(["coding", "executor-skills", *args])
 
     def test_claude_code_profile_returns_the_shaped_payload_with_the_claim_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _claude_home(tmp)
+        with temporary_project_from_name(_claude_home) as home:
             status, stdout, _stderr = self._run_with_home(home, ["--profile", "claude-code"])
             self.assertEqual(status, 0)
             payload = json.loads(stdout)
@@ -791,8 +788,7 @@ class ExecutorSkillsCommandTests(unittest.TestCase):
             self.assertNotIn(sentinel, stdout)
 
     def test_unit_role_adds_a_suggested_sequence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = _claude_home(tmp)
+        with temporary_project_from_name(_claude_home) as home:
             status, stdout, _stderr = self._run_with_home(
                 home, ["--profile", "claude-code", "--unit-role", "implementation"]
             )

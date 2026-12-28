@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
-from _test_temp_root import temporary_project_from_name
+from _test_temp_root import temporary_path, temporary_project_from_name
 from _local_package import load_local_package
 from _platform_support import requires_enforced_file_lock, requires_symlinks
 
@@ -78,8 +78,7 @@ class MemoryOperationTests(unittest.TestCase):
             "rk_" + "live_" + "a" * 32,
         )
         for unsafe in unsafe_values:
-            with self.subTest(unsafe=unsafe[:8]), TemporaryDirectory() as tmp:
-                paths = _paths(tmp)
+            with self.subTest(unsafe=unsafe[:8]), temporary_project_from_name(_paths) as paths:
                 safe_step = {
                     "name": "write_safe",
                     "action": "write_json",
@@ -133,8 +132,7 @@ class MemoryOperationTests(unittest.TestCase):
     def test_copy_and_move_reject_credential_material_in_source_objects(self) -> None:
         unsafe = "QwertyuiopaAsdfghjklmObservationContext"
         for action in ("copy", "move"):
-            with self.subTest(action=action), TemporaryDirectory() as tmp:
-                paths = _paths(tmp)
+            with self.subTest(action=action), temporary_project_from_name(_paths) as paths:
                 source = paths.memory_dir / "records" / "source.json"
                 atomic_write_json(source, {"summary": unsafe}, private=True)
 
@@ -424,8 +422,7 @@ class MemoryOperationTests(unittest.TestCase):
             "move": ({"name": "move", "action": "move", "source": "staging/move.json", "target": "records/moved.json"}, "already_present"),
         }
         for action, (step, expected_outcome) in cases.items():
-            with self.subTest(action=action), TemporaryDirectory() as tmp:
-                paths = _paths(tmp)
+            with self.subTest(action=action), temporary_project_from_name(_paths) as paths:
                 if action == "delete":
                     atomic_write_json(paths.memory_dir / "records/remove.json", {"remove": True}, private=True)
                 if action == "move":
@@ -642,8 +639,7 @@ class MemoryPathContainmentTests(unittest.TestCase):
                 return Path(str(resolved).replace("literal", canonical))
             return resolved
 
-        with TemporaryDirectory() as tmp:
-            base = Path(tmp) / "literal"
+        with temporary_path("literal") as base:
             paths = OmhPaths(base / "omh", base / "hermes")
             ensure_dir(paths.memory_dir, private=True)
             with patch.object(Path, "resolve", existence_dependent_resolve):

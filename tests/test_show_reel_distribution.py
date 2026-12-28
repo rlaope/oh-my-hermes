@@ -7,12 +7,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
 
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_path, temporary_root
 from _installer_home import InstallerNeedsItsOwnHome, own_home
 from _distribution_helpers import build_wheel
 from _local_package import load_local_package
@@ -125,8 +124,7 @@ class DistributionParityTests(unittest.TestCase):
 
     def test_clone_adapters_preserve_edited_and_foreign_support(self):
         for host in ("cursor", "claude", "codex", "opencode", "openclaw", "pi", "antigravity"):
-            with self.subTest(host=host), tempfile.TemporaryDirectory() as td:
-                base = Path(td)
+            with self.subTest(host=host), temporary_root() as base:
                 target = base / (".claude/skills" if host == "claude" else ".agents/skills")
                 support = target / "omh-show-reel/toolkit/scripts/timeline.py"
                 support.parent.mkdir(parents=True)
@@ -182,8 +180,7 @@ class DistributionParityTests(unittest.TestCase):
 
     def test_portable_edited_support_refuses_before_any_write(self):
         from omh.install.agent_skills_projection import install_agent_skills, MANIFEST_NAME
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td) / "portable"
+        with temporary_path("portable") as root:
             install_agent_skills(root)
             support = root / "omh-show-reel/toolkit/scripts/timeline.py"
             support.write_text("user edit", encoding="utf-8", newline="\n")
@@ -198,8 +195,7 @@ class DistributionParityTests(unittest.TestCase):
         from omh.install.agent_skills_projection import install_agent_skills, MANIFEST_NAME
         from omh.hashutil import sha256_text
         from omh.local_store import atomic_write_json
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td) / "portable"
+        with temporary_path("portable") as root:
             install_agent_skills(root)
             manifest = json.loads((root / MANIFEST_NAME).read_text(encoding="utf-8"))
             unchanged = "omh-show-reel/toolkit/scripts/retired.py"

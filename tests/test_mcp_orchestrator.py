@@ -4,11 +4,10 @@ import json
 import tomllib
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains_at, assert_excludes, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_omh_workspace, temporary_project, temporary_root
 from _cli_harness import cli_homes, run_cli
 from omh.cli import build_parser
 from omh.mcp.bridge import (
@@ -91,8 +90,7 @@ def _mcp_install_args(host: str, *options: str) -> list[str]:
 
 class McpOrchestratorToolsTests(unittest.TestCase):
     def test_tools_list_exposes_all_allowlisted_tools(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _make_paths(Path(tmp))
+        with temporary_project(_make_paths) as paths:
             response = handle_mcp_request(
                 paths,
                 {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
@@ -106,8 +104,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
                 self.assertIs(tool["inputSchema"]["additionalProperties"], False)
 
     def test_omh_dag_plan_returns_structured_acyclic_multi_lane_plan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _make_paths(Path(tmp))
+        with temporary_project(_make_paths) as paths:
             goal = "Research and build a new backend billing API and frontend dashboard with code review and tests"
 
             for max_lanes in range(1, 9):
@@ -247,8 +244,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             assert_fields(self, payload, state="idle", active_count=0, total_runs=0, runs=[], errors=[])
 
     def test_omh_dag_plan_rejects_invalid_inputs(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _make_paths(Path(tmp))
+        with temporary_project(_make_paths) as paths:
             bad_cases = [
                 {},
                 {"goal": "   "},
@@ -265,8 +261,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
                     self.assertEqual(response["result"]["structuredContent"]["status"], "tool_error")
 
     def test_omh_dag_status_idle_and_active_runs_via_stdio(self) -> None:
-        with temporary_root() as root:
-            paths = _make_paths(root)
+        with temporary_project(_make_paths) as paths:
             base = cli_homes(paths.omh_home, paths.hermes_home)
 
             # Empty / idle state first
@@ -361,8 +356,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             assert_excludes(self, stdout, "SECRET_PROMPT_SHOULD_NOT_APPEAR", "PRIVATE_IMPL_PROMPT")
 
     def test_omh_worktree_list_reads_ledger_and_errors(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _make_paths(Path(tmp))
+        with temporary_project(_make_paths) as paths:
 
             empty = _rpc_call(paths, 1, "omh_worktree_list", {})
             self.assertFalse(empty["result"]["isError"])
@@ -389,8 +383,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             self.assertTrue(bad["result"]["isError"])
 
     def test_omh_evidence_summary_reports_verified_and_unverified_stages(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _make_paths(Path(tmp))
+        with temporary_project(_make_paths) as paths:
 
             empty = _rpc_call(paths, 1, "omh_evidence_summary", {})
             self.assertFalse(empty["result"]["isError"])
@@ -439,8 +432,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             self.assertIn("verification", by_id["run-002"]["unverified_stages"])
 
     def test_strict_schema_validation_rejects_unknown_fields_and_invalid_bounds(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _make_paths(Path(tmp))
+        with temporary_project(_make_paths) as paths:
             invalid_calls = [
                 ("omh_status", {"unknown": 1}),
                 ("omh_status", {"limit": 99}),
@@ -489,8 +481,7 @@ class McpInstallCliTests(unittest.TestCase):
             self.assertIn(subcommand, help_text)
 
     def test_mcp_install_cursor_dry_run_and_write_idempotent(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             config_file = root / "cursor" / "mcp.json"
 
             # Dry run previews without writing
@@ -547,8 +538,7 @@ class McpInstallCliTests(unittest.TestCase):
             self.assertFalse(again["written"])
 
     def test_mcp_install_supports_claude_code_codex_and_opencode(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             # claude-code
             claude_path = root / ".mcp.json"

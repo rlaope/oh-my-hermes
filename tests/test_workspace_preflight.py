@@ -11,10 +11,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
 import unittest
 
-from _test_temp_root import temporary_project
+from _test_temp_root import temporary_path, temporary_project, temporary_root
 from _fanout_fixtures import _git, _make_repo
 import _load_local_omh  # noqa: F401
 
@@ -95,8 +94,7 @@ class WorkspacePreflightPassTests(unittest.TestCase):
 
 class WorkspacePreflightFileWriteTests(unittest.TestCase):
     def test_a_worktree_that_does_not_exist_blocks_on_file_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            missing = Path(tmp) / "no-such-worktree"
+        with temporary_path("no-such-worktree") as missing:
 
             report = probe_workspace(missing, base_ref=None, target_ref=None)
 
@@ -127,8 +125,7 @@ class WorkspacePreflightFileWriteTests(unittest.TestCase):
 
 class WorkspacePreflightIndexWriteTests(unittest.TestCase):
     def test_a_path_that_is_not_a_repository_blocks_on_index_write(self) -> None:
-        with TemporaryDirectory() as tmp:
-            plain = Path(tmp) / "plain"
+        with temporary_path("plain") as plain:
             plain.mkdir()
 
             report = probe_workspace(plain, base_ref=None, target_ref=None)
@@ -169,8 +166,7 @@ class WorkspacePreflightIndexWriteTests(unittest.TestCase):
         # it is git's own work, which the unit's fence confines on a reused
         # worktree. Observed at every git call, because a scratch file the
         # probe removes again leaves nothing to find afterwards.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             worktree = root / "unit"
             _git(repo, "worktree", "add", "-q", "-b", "agent/unit", str(worktree))
@@ -281,8 +277,7 @@ class WorkspacePreflightObjectsTests(unittest.TestCase):
             self.assertIn("base_ref", str(_by_name(report)[CHECK_OBJECTS_PRESENT]["detail"]))
 
     def test_two_histories_with_no_merge_base_block_as_data_missing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             repo, sha = _make_repo(root)
             # An orphan branch shares no commit with the base, which is the
             # same answer the incident's missing merge-base produced.

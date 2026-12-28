@@ -25,7 +25,7 @@ import unittest
 from unittest.mock import patch
 
 from _assertions import assert_excludes, assert_fields
-from _test_temp_root import temporary_project, temporary_root
+from _test_temp_root import temporary_path, temporary_project, temporary_root
 from _cli_harness import run_cli
 from _platform_support import requires_posix, requires_symlinks
 
@@ -827,8 +827,7 @@ class PostureTests(unittest.TestCase):
 
 class EnvKeyNameSeamTests(unittest.TestCase):
     def test_the_default_call_is_unchanged(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _write(home / ".env", f"GLM_API_KEY={SECRET_VALUE}\nTYPESAFE_API_KEY={SECRET_VALUE}\n")
 
             # The registry table decides when nothing is passed, exactly as
@@ -844,8 +843,7 @@ class EnvKeyNameSeamTests(unittest.TestCase):
             )
 
     def test_the_allowed_parameter_scopes_both_scans(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "hermes"
+        with temporary_path("hermes") as home:
             _write(home / ".env", f"GLM_API_KEY={SECRET_VALUE}\nTYPESAFE_API_KEY={SECRET_VALUE}\n")
 
             names = env_key_names(
@@ -1131,8 +1129,7 @@ def _group_member_names(paths: OmhPaths, group_name: str) -> list[str]:
 
 class DoctorJsonTests(unittest.TestCase):
     def test_the_posture_reaches_the_json_report_under_detail(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(Path(tmp))
+        with temporary_project(_installed_paths) as paths:
             _install_plugin(paths, "jev", "name: jev\nprovides_tools:\n  - jev_evaluate\nprovides_hooks:\n")
             _enable(paths, "jev")
             _write(paths.hermes_home / ".env", f"TYPESAFE_API_KEY={SECRET_VALUE}\n")
@@ -1152,8 +1149,7 @@ class DoctorJsonTests(unittest.TestCase):
             self.assertNotIn(SECRET_VALUE, stdout)
 
     def test_a_check_with_no_structured_finding_carries_none(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _installed_paths(Path(tmp))
+        with temporary_project(_installed_paths) as paths:
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
 
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):

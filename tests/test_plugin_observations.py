@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest import mock
 
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_omh_workspace
 from _cli_harness import cli_homes, run_cli
 from omh.plugin_bundle.omh import host_observation
 from omh.plugin_bundle.omh.host_observation import observe_plugin_hook_call
@@ -149,8 +149,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(result["runtime_readiness"], "not_observed")
 
     def test_plugin_observations_accepts_json_flag_for_operator_smoke_checks(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             self.assertEqual(
                 _observe_host(base, "session-json-smoke", "tool_call",
@@ -169,8 +168,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(payload["observations"][0]["tool"], "omh_status")
 
     def test_plugin_host_observation_records_runtime_load_without_execution_claims(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
 
             status, stdout, stderr = _observe_host(base, "session-123", "plugin_load")
@@ -238,8 +236,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertIn("session-123", checks["plugin_runtime_observed"]["message"])
 
     def test_plugin_host_not_observed_records_do_not_claim_native_ready(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
 
             status, stdout, stderr = _observe_host(base, "session-124", "plugin_load",
@@ -267,8 +264,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(state["last_plugin_runtime_readiness"], "not_observed")
 
     def test_latest_not_observed_record_stops_stale_plugin_ready_claim(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
             self.assertEqual(
                 _observe_host(base, "session-128", "plugin_load", "--evidence-ref", "host-log:plugin-loaded")[0],
@@ -306,8 +302,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(state["last_plugin_runtime_readiness"], "not_observed")
 
     def test_latest_blocked_record_stops_stale_plugin_ready_claim(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
             self.assertEqual(
                 _observe_host(base, "session-129", "plugin_load", "--evidence-ref", "host-log:plugin-loaded")[0],
@@ -336,8 +331,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(state["last_plugin_runtime_readiness"], "blocked")
 
     def test_plugin_host_observation_rejects_sensitive_or_unbounded_metadata(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             status, stdout, stderr = _observe_host(base, "session-130", "plugin_load",
                 "--evidence-ref", "host-log:plugin-loaded",
@@ -363,8 +357,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertIn("280 characters or fewer", stderr)
 
     def test_plugin_unload_observation_is_runtime_evidence_not_native_ready(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
 
             status, stdout, stderr = _observe_host(base, "session-127", "plugin_unload",
@@ -392,8 +385,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(state["last_plugin_runtime_readiness"], "historical_runtime_observed")
 
     def test_plugin_host_tool_and_hook_observations_require_names(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             status, stdout, stderr = _observe_host(base, "session-125", "tool_call",
                 "--evidence-ref", "host-log:tool",

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import temporary_path
 from _assertions import assert_contains, assert_excludes, assert_fields
 import _load_local_omh  # noqa: F401
 
@@ -611,8 +612,7 @@ class RoutingQuestionAnswerSourceTests(unittest.TestCase):
 
     def test_jsonl_keeps_unicode_separators_inside_answers(self) -> None:
         row = _answer_row("neg-1", "model", "a\u0085b\u2028c\u2029d", {})
-        with TemporaryDirectory() as root:
-            path = Path(root) / "answers.jsonl"
+        with temporary_path("answers.jsonl") as path:
             path.write_bytes((json.dumps(row, ensure_ascii=False) + "\r\n\rbroken\n").encode())
             valid, broken = read_answer_source(path)
         self.assertEqual(valid.answers, row["answers"])
@@ -620,8 +620,7 @@ class RoutingQuestionAnswerSourceTests(unittest.TestCase):
         self.assertIn("line is not JSON", broken.error)
 
     def test_a_jsonl_file_names_the_line_that_could_not_be_read(self) -> None:
-        with TemporaryDirectory() as root:
-            path = Path(root) / "answers.jsonl"
+        with temporary_path("answers.jsonl") as path:
             path.write_text(
                 "\n".join(
                     [
@@ -644,8 +643,7 @@ class RoutingQuestionAnswerSourceTests(unittest.TestCase):
         before = _answer_row("neg-1", "model", NO_WORKFLOW_OPTION, {})
         after = _answer_row("int-dispatch", "model", "plan", {})
         decoder = SimpleNamespace(loads=_loads_with_limits, JSONDecodeError=json.JSONDecodeError)
-        with TemporaryDirectory() as root:
-            path = Path(root) / "answers.jsonl"
+        with temporary_path("answers.jsonl") as path:
             lines = [json.dumps(before), "", '"integer-limit"', "?", '"nesting-limit"', json.dumps(after)]
             path.write_text("\n".join(lines), encoding="utf-8")
             with patch.object(corpus_reader, "json", decoder):
@@ -690,8 +688,7 @@ class RoutingQuestionAnswerSourceTests(unittest.TestCase):
             "answer": row,
         }
         stray = dict(record, question_digest="digest-nothing")
-        with TemporaryDirectory() as root:
-            directory = Path(root) / "route-questions"
+        with temporary_path("route-questions") as directory:
             directory.mkdir()
             (directory / "one.json").write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
             (directory / "two.json").write_text(json.dumps(stray, sort_keys=True), encoding="utf-8")
@@ -773,8 +770,7 @@ class RoutingQuestionAnswerSourceTests(unittest.TestCase):
                 "answers": {ROUTE_CHOICE_KEY: {"choice": skill}},
             },
         }
-        with TemporaryDirectory() as root:
-            directory = Path(root) / "records"
+        with temporary_path("records") as directory:
             directory.mkdir()
             (directory / "one.json").write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
             score = score_routing_question_answers(corpus, read_answer_source(directory))

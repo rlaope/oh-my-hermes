@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_homes, temporary_omh_workspace, temporary_root
 from _cli_harness import cli_homes, run_cli
 
 
@@ -76,8 +76,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertFalse(payload["native_integration_claim_ready"])
 
     def test_probe_roadmap_separates_product_setup_from_runtime_evidence(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             status, stdout, stderr = run_cli(base + ["probe", "--roadmap", "--json"])
 
@@ -109,9 +108,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertIn("operator_instruction", actions["record_wrapper_usage"])
 
     def test_probe_reports_available_local_evidence_after_install_and_wrapper_record(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
 
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "install"])[0], 0)
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "apply"])[0], 0)
@@ -153,9 +150,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertEqual(payload["target_topology"]["mode"], "single_agent_target")
 
     def test_probe_counts_wrapper_sessions_as_wrapper_metadata(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             base = cli_homes(omh_home, hermes_home)
 
             self.assertEqual(run_cli(base + ["setup"])[0], 0)
@@ -179,9 +174,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertNotIn("record_wrapper_usage", actions)
 
     def test_probe_separates_mcp_preference_from_host_config(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
 
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-mcp"])[0], 0)
 
@@ -214,9 +207,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertNotIn("mcp", {capability["name"] for capability in json.loads(stdout)["capabilities"]})
 
     def test_probe_reports_plugin_distribution_without_native_runtime_claim(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
 
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup", "--with-plugin"])[0], 0)
 
@@ -236,9 +227,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertFalse(payload["native_integration_claim_ready"])
 
     def test_probe_roadmap_points_to_repair_for_broken_plugin_bridge(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             base = cli_homes(omh_home, hermes_home)
 
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)

@@ -32,7 +32,7 @@ import json
 import unittest
 from pathlib import Path
 
-from _test_temp_root import temporary_omh_paths, temporary_root
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import assert_cli_json, cli_homes, run_cli
 
 from omh.paths import resolve_paths
@@ -525,8 +525,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             self.assertEqual(validate_wrapper_session_record(result["session"]), [])
 
     def test_unsafe_ref_fails_before_session_directory_creation(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             with self.assertRaises(PlatformContextError):
                 create_or_resume_wrapper_session(
@@ -539,8 +538,7 @@ class WrapperSessionPlatformContextTests(unittest.TestCase):
             self.assertFalse(paths.runtime_wrapper_sessions_dir.exists())
 
     def test_unknown_source_fails_before_session_directory_creation(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             with self.assertRaises(ValueError):
                 create_or_resume_wrapper_session(
@@ -558,8 +556,7 @@ def paths_sessions_created(root: Path) -> bool:
 
 class CliPlatformContextTests(unittest.TestCase):
     def test_cli_interact_accepts_platform_and_context_json(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             payload = assert_cli_json(self, run_cli(
                 base
                 + [
@@ -585,8 +582,7 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertEqual(payload["thread_key"], _whatsapp_key())
 
     def test_cli_interact_context_json_may_carry_platform_key(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             payload = assert_cli_json(self, run_cli(
                 base + _platform_chat_args("generic", json.dumps(_WHATSAPP_CONTEXT), _MESSAGE),
                 output_json=False,
@@ -595,8 +591,7 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertEqual(payload["thread_key"], _whatsapp_key())
 
     def test_cli_session_start_persists_compact_platform(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             payload = assert_cli_json(self, run_cli(
                 base
                 + [
@@ -623,8 +618,7 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertEqual(validate_wrapper_session_record(payload["session"]), [])
 
     def test_cli_interact_rejects_whatsapp_source(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             # argparse --source choices stay the five CHAT_SOURCES, so an
             # unsupported source fails closed at parse time with exit code 2.
             with self.assertRaises(SystemExit) as raised:
@@ -637,8 +631,7 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertFalse(paths_sessions_created(root))
 
     def test_cli_interact_rejects_conflicting_platform_flags(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             status, _, stderr = run_cli(
                 base
                 + [
@@ -660,8 +653,7 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertFalse(paths_sessions_created(root))
 
     def test_cli_interact_rejects_non_object_context_json(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             status, _, stderr = run_cli(
                 base + _platform_chat_args("generic", '["whatsapp"]', _MESSAGE),
                 output_json=False,
@@ -670,8 +662,7 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertNotEqual(status, 0)
 
     def test_cli_interact_raw_phone_ref_fails_before_any_session_write(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             status, _, stderr = run_cli(
                 base + _platform_chat_args(
                     "generic", json.dumps({**_WHATSAPP_CONTEXT, "user_ref": "+1 (555) 010-2030"}), _MESSAGE,
@@ -683,8 +674,7 @@ class CliPlatformContextTests(unittest.TestCase):
             self.assertFalse(paths_sessions_created(root))
 
     def test_cli_interact_without_platform_flags_is_byte_identical(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             argv = base + [
                 "chat",
                 "interact",

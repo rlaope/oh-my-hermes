@@ -757,8 +757,7 @@ class ModelSetupFlowTests(unittest.TestCase):
     def test_missing_hermes_config_is_a_classified_status_not_a_traceback(self) -> None:
         # Given: a fresh Hermes home; a dry run never creates its config.yaml.
         for label, flags in (("dry_run", ["--dry-run"]), ("skip_apply", ["--skip-apply"])):
-            with self.subTest(run=label), TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
+            with self.subTest(run=label), temporary_root(resolve=True) as root:
                 target = root / ".hermes"
                 bin_dir, call_log = self._recording_hermes(root)
                 environment = {
@@ -805,8 +804,7 @@ class ModelSetupFlowTests(unittest.TestCase):
             "raise SystemExit(0)\n"
         )
         for mode in ("nonzero", "hang"):
-            with self.subTest(mode=mode), TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
+            with self.subTest(mode=mode), temporary_root(resolve=True) as root:
                 bin_dir = root / "bin"
                 bin_dir.mkdir()
                 hermes = bin_dir / "hermes"
@@ -931,8 +929,7 @@ class ModelSetupFlowTests(unittest.TestCase):
             ("scripted", ["--no-interactive", "--json"]),
             ("interactive", ["--interactive"]),
         ):
-            with self.subTest(path=label), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(path=label), temporary_root() as root:
                 empty_bin = root / "bin"
                 empty_bin.mkdir()
                 # The run_cli stdin is a StringIO; the interactive subtest
@@ -989,8 +986,7 @@ class ModelSetupFlowTests(unittest.TestCase):
     def test_an_unreadable_config_is_not_reported_as_missing(self) -> None:
         # Given: one home with no config.yaml, one whose config.yaml exists but cannot be read.
         for case in ("missing", "unreadable"):
-            with self.subTest(case=case), TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
+            with self.subTest(case=case), temporary_root(resolve=True) as root:
                 target = root / ".hermes"
                 target.mkdir()
                 if case == "unreadable":

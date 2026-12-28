@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_root
 from _cli_harness import run_cli
 
 from omh.local_store import atomic_write_json
@@ -288,8 +288,7 @@ class MemoryProviderPostureBoundaryTests(unittest.TestCase):
             parse_memory_provider_posture_input(unsupported)
 
     def test_write_uses_the_operations_memory_provider_store(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
 
             artifact = write_memory_provider_posture(paths, _posture())
 
@@ -299,9 +298,7 @@ class MemoryProviderPostureBoundaryTests(unittest.TestCase):
             self.assertTrue(artifact["posture_id"].startswith("memory_provider_"))
 
     def test_write_rejects_storage_resolving_outside_omh_home(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             paths.omh_home.mkdir()
             outside = root / "outside"
             outside.mkdir()
@@ -311,8 +308,7 @@ class MemoryProviderPostureBoundaryTests(unittest.TestCase):
                 write_memory_provider_posture(paths, _posture())
 
     def test_ops_cli_prepares_a_posture_without_contacting_the_provider(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             input_path = root / "provider.json"
             atomic_write_json(input_path, _input_payload())
 

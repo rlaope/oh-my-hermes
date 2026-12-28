@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains
 from _test_temp_root import temporary_omh_paths
@@ -83,8 +82,7 @@ class PreparedRuntimeRunExecutorMatrixTests(unittest.TestCase):
 
     def test_prepared_run_accepts_every_run_backed_executor_profile(self) -> None:
         for profile in CODING_EXECUTOR_HANDOFF_TARGETS:
-            with self.subTest(profile=profile), TemporaryDirectory() as tmp:
-                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            with self.subTest(profile=profile), temporary_omh_paths(resolve_paths) as paths:
                 run_id = _store_delegation_as_prepared_run(paths, profile)
 
                 result = validate_runtime(paths, run_id)
@@ -97,8 +95,7 @@ class PreparedRuntimeRunExecutorMatrixTests(unittest.TestCase):
         rejected = [profile for profile in EXECUTOR_PROFILES if profile not in CODING_EXECUTOR_HANDOFF_TARGETS]
         self.assertTrue(rejected)
         for profile in rejected:
-            with self.subTest(profile=profile), TemporaryDirectory() as tmp:
-                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            with self.subTest(profile=profile), temporary_omh_paths(resolve_paths) as paths:
                 run_id = _store_delegation_as_prepared_run(paths, profile)
 
                 result = validate_runtime(paths, run_id)
@@ -137,8 +134,7 @@ class PreparedRuntimeRunExecutorMatrixTests(unittest.TestCase):
             },
         }
         for profile, (lane_message, mode) in expectations.items():
-            with self.subTest(profile=profile), TemporaryDirectory() as tmp:
-                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            with self.subTest(profile=profile), temporary_omh_paths(resolve_paths) as paths:
                 run_id = _store_delegation_as_prepared_run(paths, profile)
 
                 errors = "\n".join(validate_runtime(paths, run_id)["runs"][0]["errors"])
@@ -148,8 +144,7 @@ class PreparedRuntimeRunExecutorMatrixTests(unittest.TestCase):
 
     def test_wrapper_session_handoff_creates_a_run_only_for_run_backed_profiles(self) -> None:
         for profile in EXECUTOR_PROFILES:
-            with self.subTest(profile=profile), TemporaryDirectory() as tmp:
-                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            with self.subTest(profile=profile), temporary_omh_paths(resolve_paths) as paths:
                 started = create_or_resume_wrapper_session(paths, MESSAGE, source="discord")
                 session_id = str(started["session"]["session_id"])
                 record_plan_decision(paths, session_id, "accept")

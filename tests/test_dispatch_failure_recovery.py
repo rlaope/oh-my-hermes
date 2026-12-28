@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _test_temp_root import temporary_project_from_name
+from _test_temp_root import temporary_profile_workspace, temporary_project_from_name
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 import _load_local_omh  # noqa: F401
@@ -270,9 +270,7 @@ class ReadinessSurfaceTests(unittest.TestCase):
         # into the observed-once probe cache.
         from omh.coding.executor_readiness import probe_executor_readiness
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             record_auth_failure_signal(
                 paths, "codex", run_ref="r", unit_id="core", pattern_label="http_401"
             )
@@ -1330,9 +1328,7 @@ class CredentialHiddenByFenceTests(unittest.TestCase):
         self.assertNotIn("reauthenticate_owner", [step["id"] for step in steps])
 
     def test_a_dispatch_records_no_auth_cooldown_for_a_hidden_credential(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, list(_UNITS)))
             with mock.patch("omh.coding.fanout_dispatch._fence_hides_user_bus", return_value=True), mock.patch(

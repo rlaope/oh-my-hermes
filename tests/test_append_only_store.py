@@ -22,9 +22,9 @@ import threading
 import unittest
 from json import JSONDecodeError
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _test_temp_root import temporary_path
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 import _load_local_omh  # noqa: F401
 from omh.system.append_only_store import (
@@ -83,15 +83,13 @@ def _writers_that_landed(path: Path) -> tuple[list[int], int]:
 class ReadJsonlTests(unittest.TestCase):
     def test_mixed_physical_line_endings_preserve_unicode_in_json_values(self) -> None:
         rows = [{"text": "start" + sep + "end"} for sep in ("\u0085", "\u2028", "\u2029")]
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "mixed.jsonl"
+        with temporary_path("mixed.jsonl") as path:
             path.write_bytes(b"".join(json.dumps(row, ensure_ascii=False).encode("utf-8") + eol
                                       for row, eol in zip(rows, (b"\r", b"\r\n", b"\n"), strict=True)))
             self.assertEqual(read_jsonl_objects(path), (rows, []))
 
     def test_unicode_line_breaks_in_strings_preserve_physical_rows(self) -> None:
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "store.jsonl"
+        with temporary_path("store.jsonl") as path:
             path.write_bytes(
                 '{"id":"a\u0085b\u2028c\u2029d"}\r\n\n{bad}\n{"id":"after"}'.encode("utf-8")
             )
@@ -106,8 +104,7 @@ class TornTailTests(unittest.TestCase):
     """A short write must cost exactly one line, never the next record."""
 
     def test_an_append_onto_an_unterminated_tail_starts_its_own_line(self) -> None:
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "store.jsonl"
+        with temporary_path("store.jsonl") as path:
             append_store_line(path, {"id": "a"})
             # A short write: the process died mid-line, so there is no newline.
             with path.open("r+b") as handle:
@@ -126,8 +123,7 @@ class TornTailTests(unittest.TestCase):
             self.assertEqual(json.loads(lines[2]), {"id": "c"})
 
     def test_an_unterminated_tail_is_one_store_error_and_later_records_still_parse(self) -> None:
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "store.jsonl"
+        with temporary_path("store.jsonl") as path:
             append_store_line(path, _record("r-1"))
             with path.open("r+b") as handle:
                 handle.seek(0, 2)
@@ -148,8 +144,7 @@ class TornTailTests(unittest.TestCase):
 
     def test_a_torn_tail_is_the_stores_fault_and_never_a_scoped_runs(self) -> None:
         """A line that does not parse has no `run_id`, so it faults no run."""
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "store.jsonl"
+        with temporary_path("store.jsonl") as path:
             append_store_line(path, _record("r-1", run_id="run-1"))
             with path.open("r+b") as handle:
                 handle.seek(0, 2)
@@ -164,8 +159,7 @@ class TornTailTests(unittest.TestCase):
             self.assertEqual(errors, [])
 
     def test_every_line_is_written_binary_with_sorted_keys_and_no_carriage_return(self) -> None:
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "store.jsonl"
+        with temporary_path("store.jsonl") as path:
             append_store_line(path, {"z": 1, "a": 2, "m": 3})
 
             raw = path.read_bytes()
@@ -180,8 +174,7 @@ class ConcurrentAppendTests(unittest.TestCase):
         Unlocked, two appends that start together land on top of each other and
         the store loses exactly the lines it exists to keep.
         """
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "store.jsonl"
+        with temporary_path("store.jsonl") as path:
             writers = 16
             barrier = threading.Barrier(writers)
             raised: list[Exception] = []
@@ -223,8 +216,7 @@ class ConcurrentAppendTests(unittest.TestCase):
         and the count comes back short with no way to tell that apart from a
         lock that failed to hold.
         """
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "store.jsonl"
+        with temporary_path("store.jsonl") as path:
             writers = 16
             barrier = threading.Barrier(writers)
             raised: list[Exception] = []
@@ -268,8 +260,7 @@ class ConcurrentAppendTests(unittest.TestCase):
 class SidecarTests(unittest.TestCase):
     def test_the_sidecar_lands_when_the_store_beside_it_cannot_be_written(self) -> None:
         """The failure log is the record that has to survive the store's outage."""
-        with TemporaryDirectory() as tmp:
-            store_path = Path(tmp) / "store.jsonl"
+        with temporary_path("store.jsonl") as store_path:
             # An unwritable store: the path is a directory, so the append fails.
             store_path.mkdir()
             with self.assertRaises(OSError):
@@ -284,8 +275,7 @@ class SidecarTests(unittest.TestCase):
 
     def test_an_unwritable_sidecar_is_swallowed_rather_than_raised(self) -> None:
         """There is nothing further to try, and the caller already holds the result."""
-        with TemporaryDirectory() as tmp:
-            sidecar_path = Path(tmp) / "failures.jsonl"
+        with temporary_path("failures.jsonl") as sidecar_path:
             sidecar_path.mkdir()
 
             self.assertIsNone(append_sidecar_line(sidecar_path, {"outcome": "refused"}))

@@ -27,6 +27,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import temporary_root
 from _module_patch import patch_modules
 from test_hermes_gateway_health import INSTALLED_AT, NOW, STARTED, state_record, write_home
 from omh.commands import bare_launch, update_gateway
@@ -460,31 +461,27 @@ class RelaunchTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "fixture executable uses a POSIX shebang")
     def test_the_exit_and_the_marker_together_ask_for_the_relaunch(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             code, relaunch = self.run_terminal(root, code=launch.RELAUNCH_EXIT, marker=True, installer=root / "omh-root")
             self.assertEqual((code, relaunch), (launch.RELAUNCH_EXIT, [(root / "omh-root", launch.UPDATED_PLAIN)]))
             self.assertTrue(json.loads((root / "env.json").read_text()).endswith("relaunch"))
 
     @unittest.skipIf(os.name == "nt", "fixture executable uses a POSIX shebang")
     def test_what_the_marker_holds_goes_on_to_the_relaunch(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             _code, relaunch = self.run_terminal(root, code=launch.RELAUNCH_EXIT, marker=True, installer=root,
                                                 holds=launch.UPDATED_PLAN)
             self.assertEqual(relaunch, [(root, launch.UPDATED_PLAN)])
 
     @unittest.skipIf(os.name == "nt", "fixture executable uses a POSIX shebang")
     def test_a_78_without_the_marker_is_an_exit_code(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self.assertEqual(self.run_terminal(root, code=launch.RELAUNCH_EXIT, marker=False, installer=root),
                              (launch.RELAUNCH_EXIT, []))
 
     @unittest.skipIf(os.name == "nt", "fixture executable uses a POSIX shebang")
     def test_off_an_installer_generation_no_marker_is_named(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             self.assertEqual(self.run_terminal(root, code=0, marker=False, installer=None), (0, []))
             self.assertIsNone(json.loads((root / "env.json").read_text()))
 
@@ -603,8 +600,7 @@ class RelaunchTests(unittest.TestCase):
     def test_the_waiting_omh_holds_its_own_generation_not_the_one_current_names(self) -> None:
         from omh.install.generation_hold import held_generations
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             old = root / "generations" / "old"
             (old / "venv").mkdir(parents=True)
             during: list[set[str]] = []

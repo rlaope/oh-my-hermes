@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from _assertions import assert_contains, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_homes
 from _cli_harness import run_cli
 
 from omh.workflows.hermes_readiness import _path_registered
@@ -38,9 +38,7 @@ class SkillDirRegistrationTests(unittest.TestCase):
 
 class HermesReadinessCliTests(unittest.TestCase):
     def test_reports_native_surfaces_and_omh_reinforcement(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             _write_ready_fixture(omh_home, hermes_home)
 
             status, stdout, stderr = run_cli(
@@ -75,9 +73,7 @@ class HermesReadinessCliTests(unittest.TestCase):
         )
 
     def test_reinforcement_covers_memory_learning_loop_wiki_runtime_and_subagents(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             _write_ready_fixture(omh_home, hermes_home)
 
             status, stdout, stderr = run_cli(
@@ -106,9 +102,7 @@ class HermesReadinessCliTests(unittest.TestCase):
             self.assertNotIn("status", item)
 
     def test_handles_empty_target_home_as_setup_gap(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
 
             status, stdout, stderr = run_cli(
                 ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "hermes", "readiness"],

@@ -27,7 +27,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _test_temp_root import temporary_project_from_name
+from _test_temp_root import temporary_path, temporary_profile_workspace, temporary_project_from_name, temporary_root
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 import _load_local_omh  # noqa: F401
 
@@ -299,8 +299,7 @@ class JournalRoundTripTests(unittest.TestCase):
             self.assertEqual(journal["merge_order"], ["core", "docs", "tests"])
 
     def test_reading_refuses_every_unusable_journal_with_a_reason_code(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             cases = [
                 (root / "absent.json", None, JOURNAL_MISSING),
                 (root / "garbage.json", "{not json", JOURNAL_CORRUPT),
@@ -341,8 +340,7 @@ class JournalCrashConsistencyTests(unittest.TestCase):
     def test_a_write_that_dies_before_the_rename_leaves_the_prior_journal_intact(self) -> None:
         first = build_fanout_run_journal(_summary(_succeeded("core"), _failed("docs")))
         second = build_fanout_run_journal(_summary(_succeeded("core"), _succeeded("docs")))
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "run_journal.json"
+        with temporary_path("run_journal.json") as path:
             write_fanout_run_journal(path, first)
             before = path.read_bytes()
             with mock.patch.object(Path, "replace", side_effect=OSError("crash mid-write")):
@@ -670,9 +668,7 @@ class ResumeCliTests(unittest.TestCase):
     def test_an_unreadable_journal_is_refused_with_its_reason_code(self) -> None:
         from _cli_harness import run_cli
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, _sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, _UNITS))
             goal_file = root / "goal.txt"

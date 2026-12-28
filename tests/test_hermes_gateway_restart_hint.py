@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_path, temporary_root
 from _cli_harness import assert_cli_ok, run_cli, turn_omh_on
 
 from omh.maintenance.hermes_gateway import gateway_restart_hint, gateway_restart_hints, recorded_gateway_starts
@@ -62,8 +62,7 @@ def _record(home: Path, **overrides: object) -> dict[str, object]:
 
 class GatewayRestartHintTests(unittest.TestCase):
     def test_a_gateway_started_before_the_bundle_was_installed_is_named(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "mbot"
+        with temporary_path("mbot") as home:
             _write_home(home, starts=[1789456697.382985, 1789551415.168149, 1789810555.531535], pid_record=_record(home))
 
             hint = gateway_restart_hint(home, label="profile mbot", restart_command="hermes --profile mbot gateway restart")
@@ -76,8 +75,7 @@ class GatewayRestartHintTests(unittest.TestCase):
             )
 
     def test_a_gateway_started_after_the_install_needs_no_restart(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "mbot"
+        with temporary_path("mbot") as home:
             _write_home(home, starts=[1789810555.531535, _INSTALLED_EPOCH + 60], pid_record=_record(home))
             self.assertIsNone(gateway_restart_hint(home, label="x", restart_command="y"))
 
@@ -92,8 +90,7 @@ class GatewayRestartHintTests(unittest.TestCase):
             self.assertIsNone(gateway_restart_hint(fresh, label="x", restart_command="y"))
 
     def test_no_pid_record_means_no_running_gateway_to_name(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "primary"
+        with temporary_path("primary") as home:
             _write_home(home, starts=[_INSTALLED_EPOCH - 3600], pid_record=None)
             self.assertIsNone(gateway_restart_hint(home, label="x", restart_command="y"))
 
@@ -105,8 +102,7 @@ class GatewayRestartHintTests(unittest.TestCase):
             self.assertIsNone(gateway_restart_hint(home, label="x", restart_command="y"))
 
     def test_a_legacy_record_without_a_home_is_read_as_this_home_s(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / "primary"
+        with temporary_path("primary") as home:
             record = _record(home)
             del record["hermes_home"]
             _write_home(home, starts=[_INSTALLED_EPOCH - 3600], pid_record=record)
@@ -231,8 +227,7 @@ class GatewayRestartHintTests(unittest.TestCase):
             )
 
     def test_recorded_starts_cover_the_primary_home_and_profiles_on_the_hint_s_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            hermes_home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as hermes_home:
             _write_home(hermes_home, starts=[_INSTALLED_EPOCH - 3600, _INSTALLED_EPOCH - 7200], pid_record=_record(hermes_home))
             for name, pid_record in (("mbot", True), ("stopped", False)):
                 profile = hermes_home / "profiles" / name

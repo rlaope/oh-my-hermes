@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 import _fanout_health_journal_cases as _journal_cases
+from _test_temp_root import temporary_path, temporary_profile_workspace, temporary_project, temporary_root
 from _fanout_health_event_support import (
     Clock as _Clock,
     SHA as _SHA,
@@ -79,9 +78,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
         )
 
     def test_diamond_events_reconcile_through_the_real_projector(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             contract = write_fanout_contract(
                 paths,
                 build_fanout_contract(
@@ -160,8 +157,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
         self.assertEqual([event.revision for event in observed[3:]], [integrated_revision] * 3)
 
     def test_enabled_dispatch_writes_private_events_consumed_by_the_projector(self) -> None:
-        with TemporaryDirectory() as directory:
-            paths, repo, sha, contract = _dispatch_fixture(Path(directory))
+        with temporary_project(_dispatch_fixture) as (paths, repo, sha, contract):
 
             summary = dispatch_fanout(
                 paths,
@@ -197,14 +193,12 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
         limit = sys.get_int_max_str_digits()
         if not limit or limit > 16000:
             self.skipTest("integer limit outside the event line budget")
-        with TemporaryDirectory() as directory:
-            journal = Path(directory) / "events.jsonl"
+        with temporary_path("events.jsonl") as journal:
             journal.write_text('{"at_ms":' + "9" * (limit + 1) + "}\n", encoding="utf-8")
             self.assertEqual(_read_bounded_event_records(journal), ([], "health_event_journal_invalid"))
 
     def test_malformed_direct_journal_is_a_gap_not_a_legacy_timing_fallback(self) -> None:
-        with TemporaryDirectory() as directory:
-            paths, repo, sha, contract = _dispatch_fixture(Path(directory))
+        with temporary_project(_dispatch_fixture) as (paths, repo, sha, contract):
             fanout_id = str(contract["fanout_id"])
             dispatch_fanout(
                 paths,
@@ -225,8 +219,7 @@ class FanoutHealthEventTests(_journal_cases.FanoutHealthJournalBoundsTests):
             self.assertIn(("", "health_event_journal_invalid"), projected.evidence_gaps)
 
     def test_dispatch_write_failure_preserves_unit_status_and_readiness(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
+        with temporary_root() as root:
             baseline_paths, baseline_repo, baseline_sha, baseline_contract = _dispatch_fixture(root / "baseline")
             failed_paths, failed_repo, failed_sha, failed_contract = _dispatch_fixture(root / "failed")
             baseline = dispatch_fanout(

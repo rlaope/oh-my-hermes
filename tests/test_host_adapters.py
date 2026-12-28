@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _installer_home import InstallerNeedsItsOwnHome
 
@@ -394,8 +395,7 @@ class HostAdapterTests(unittest.TestCase):
             self.assertEqual(manifest["source"], "agent-skills" if host != "claude" else ".claude/agent-skills")
             self.assertEqual(manifest["evidence"], "docs/AGENT-SKILLS.md#host-support-matrix")
             for scope in ("repo", "user"):
-                with self.subTest(host=host, scope=scope), tempfile.TemporaryDirectory() as tmp:
-                    root = Path(tmp).resolve()
+                with self.subTest(host=host, scope=scope), temporary_root(resolve=True) as root:
                     home, repo = root / "home", root / "project"
                     home.mkdir()
                     repo.mkdir()
@@ -438,8 +438,7 @@ class HostAdapterTests(unittest.TestCase):
         self.assertEqual(rejected.exception.code, 2)
 
     def test_gate_catches_every_adapter_missing_stale_and_crlf_preserves_claude(self):
-        with cli_pack_is_small(), tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with cli_pack_is_small(), temporary_root() as root:
             custom = root / ".claude/skills/triage-sweep/SKILL.md"
             custom.parent.mkdir(parents=True)
             custom.write_bytes(b"custom skill\n")
@@ -603,8 +602,7 @@ class HostAdapterTests(unittest.TestCase):
 
     def test_cli_warns_when_both_pack_roots_hold_the_pack(self):
         from contextlib import chdir
-        with cli_pack_is_small(), tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with cli_pack_is_small(), temporary_root(resolve=True) as root:
             home, repo, other = root / "home", root / "project", root / "other"
             for path in (home, repo, other):
                 path.mkdir()
@@ -633,8 +631,7 @@ class HostAdapterTests(unittest.TestCase):
     def test_edited_toolkit_recovery_is_move_aside_not_rerun(self):
         from contextlib import chdir
         relative = "omh-show-reel/toolkit/scripts/timeline.py"
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with temporary_root(resolve=True) as root:
             home, repo = root / "home", root / "project"
             home.mkdir()
             repo.mkdir()
@@ -668,8 +665,7 @@ class HostAdapterTests(unittest.TestCase):
         for hasher in ("sha256sum", "shasum"):
             if not shutil.which(hasher):
                 continue  # Only the installed platform checksum utilities can be exercised.
-            with self.subTest(hasher=hasher), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
+            with self.subTest(hasher=hasher), temporary_root(resolve=True) as root:
                 binaries, repo = root / "bin", root / "project"
                 binaries.mkdir()
                 repo.mkdir()

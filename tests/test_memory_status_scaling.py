@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import temporary_omh_paths, temporary_path, temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_secure_dir_io, requires_symlinks
 
@@ -19,8 +18,7 @@ from omh.workflows.memory import build_project_memory_status
 
 class MemoryStatusScalingTests(unittest.TestCase):
     def test_one_review_scan_per_status_and_refresh_on_next_request(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = OmhPaths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(OmhPaths) as paths:
             records = paths.memory_dir / "records"
             reviews = paths.memory_dir / "reviews"
             records.mkdir(parents=True)
@@ -44,8 +42,7 @@ class MemoryStatusScalingTests(unittest.TestCase):
                 self.assertEqual(scan.call_count, 2)
 
     def test_portable_and_native_scans_have_identical_order_and_corruption_handling(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as home:
             directory = home / "memory" / "records"
             directory.mkdir(parents=True)
             for name, data in (("z.json", "{}"), ("c.json", "[]"), ("a.json", "{"), ("other.txt", "{}")):
@@ -62,8 +59,7 @@ class MemoryStatusScalingTests(unittest.TestCase):
     @requires_secure_dir_io
     @requires_symlinks
     def test_directory_swap_and_late_leaf_link_cannot_redirect_an_active_scan(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             home = root / ".omh"
             directory = home / "memory" / "reviews"
             directory.mkdir(parents=True)
@@ -84,8 +80,7 @@ class MemoryStatusScalingTests(unittest.TestCase):
                 memory_store_io.read_project_memory_reviews(home)
 
     def test_bridge_tokenizes_each_summary_and_hermes_entry_once(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             memory = root / ".hermes" / "memories" / "MEMORY.md"
             memory.parent.mkdir(parents=True)
             entries = ["alpha guide", "beta guide", "beta guide", "pin release"]

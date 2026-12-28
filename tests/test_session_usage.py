@@ -16,6 +16,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_path
 from _assertions import assert_contains, assert_fields
 from _cli_harness import run_cli
 from omh.quality.session_usage import (
@@ -105,8 +106,7 @@ def _append_tool_row(path: Path, row: tuple) -> None:
 
 class SessionUsageCountTests(unittest.TestCase):
     def test_rows_and_totals_are_the_hand_counts_per_source(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home)
 
             payload = build_session_usage(home)
@@ -118,8 +118,7 @@ class SessionUsageCountTests(unittest.TestCase):
         self.assertEqual(set(TOTALS), set(COUNT_KEYS))
 
     def test_an_archived_hidden_session_counts_in_its_source_row(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             path = _write_state_db(home)
             connection = sqlite3.connect(path)
             flags = connection.execute(
@@ -136,8 +135,7 @@ class SessionUsageCountTests(unittest.TestCase):
 
     def test_a_re_persisted_tool_call_id_counts_once(self) -> None:
         # Rows 9 and 10 share tool_call_id c1 (a compaction re-persists the row).
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home)
 
             payload = build_session_usage(home, source="tui")
@@ -146,8 +144,7 @@ class SessionUsageCountTests(unittest.TestCase):
         self.assertEqual(payload["rows"][0]["omh_tool_calls"], 2)
 
     def test_a_row_without_a_tool_call_id_counts_by_its_own_row(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             path = _write_state_db(home)
             before = build_session_usage(home, source="tui")["rows"][0]["tool_calls"]
 
@@ -161,8 +158,7 @@ class SessionUsageCountTests(unittest.TestCase):
         self.assertEqual((before, after_null, after_empty), (7, 8, 9))
 
     def test_the_first_row_by_id_decides_a_re_persisted_skill_view(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             path = _write_state_db(home)
             _append_tool_row(path, (30, "20260923_150513_4286a5", OTHER_SKILL_VIEW, "skill_view", "c20"))
             _append_tool_row(path, (31, "20260923_150513_4286a5", "[skill_view] name=omh-plan (1 chars)", "skill_view", "c20"))
@@ -180,8 +176,7 @@ class SessionUsageCountTests(unittest.TestCase):
     def test_a_catalog_label_decides_with_or_without_the_description_prefix(self) -> None:
         with_prefix = "[omh] Reviewing a diff: bug-first findings."
         without_prefix = "Reviewing a diff: bug-first findings."
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             path = _write_state_db(home)
             results = [
                 {"name": "omh-code-review", "description": with_prefix},  # a body installed before the prefix went
@@ -216,8 +211,7 @@ class SessionUsageCountTests(unittest.TestCase):
         # keeps the prefix until its next update, a current one never has it.
         self.assertTrue(json.loads(OMH_PLAN_SKILL_VIEW)["description"].startswith("[omh] "))
         self.assertNotIn("[omh]", json.loads(ULW_WORK_SKILL_VIEW)["description"])
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home)
 
             tui = build_session_usage(home, source="tui")["rows"][0]
@@ -225,8 +219,7 @@ class SessionUsageCountTests(unittest.TestCase):
         self.assertEqual(tui["omh_skill_names"], {"omh-plan": 2, "ulw-work": 1})
 
     def test_a_prefixed_description_still_counts_under_a_name_the_catalog_does_not_render(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             path = _write_state_db(home)
             results = [
                 {"name": "omh-imported-notes", "description": "[omh] Hermes workflow skill for imported-notes."},
@@ -246,8 +239,7 @@ class SessionUsageCountTests(unittest.TestCase):
         self.assertEqual(desktop["omh_skill_names"], {"(unparsed)": 2, "omh-imported-notes": 1, "omh-routing": 1})
 
     def test_non_json_content_counts_by_its_frontmatter_name_then_by_the_marker(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             path = _write_state_db(home)
             raw_skill = '---\nname: "ulw-work"\ndescription: "Carry a goal to done."\n---\n\n# Work\n'
             other_skill = "---\nname: reviewer\ndescription: Review code.\n---\n"
@@ -263,8 +255,7 @@ class SessionUsageCountTests(unittest.TestCase):
         self.assertEqual(desktop["omh_skill_names"], {"(unparsed)": 1, "omh-routing": 1, "ulw-work": 1})
 
     def test_a_name_only_result_counts_when_the_name_is_a_catalog_skill(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             path = _write_state_db(home)
             _append_tool_row(path, (30, "desk", json.dumps({"name": "reviewer", "file": "references/x.md"}), "skill_view", "c20"))
             _append_tool_row(path, (31, "desk", "[skill_view] name=reviewer (5 chars)", "skill_view", "c21"))
@@ -285,8 +276,7 @@ class SessionUsageCountTests(unittest.TestCase):
         )
 
     def test_since_accepts_iso_or_epoch_and_drops_older_sessions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home)
 
             by_epoch = build_session_usage(home, since="3")
@@ -302,8 +292,7 @@ class SessionUsageCountTests(unittest.TestCase):
         self.assertEqual([row["source"] for row in past_desktop["rows"]], ["tui"])
 
     def test_source_filter_keeps_one_surface_and_an_unknown_one_is_an_empty_observation(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home)
 
             only_cli = build_session_usage(home, source="cli")
@@ -341,8 +330,7 @@ class SessionUsageCountTests(unittest.TestCase):
                 build_session_usage(older)
 
     def test_payload_is_deterministic_read_only_and_carries_the_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             path = _write_state_db(home)
             before = path.read_bytes()
 
@@ -362,8 +350,7 @@ class SessionUsageCountTests(unittest.TestCase):
         self.assertIn("not execution, review, CI, or merge evidence", first["claim_boundary"])
 
     def test_summary_lists_each_source_the_totals_and_the_boundary(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home)
             payload = build_session_usage(home, since="3", source="tui")
 

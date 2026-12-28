@@ -45,7 +45,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_path, temporary_root
 from _cli_harness import run_cli
 from omh.commands.main import _launch_hermes_tui, build_parser
 from omh.tui.launch import omh_tui_blocker
@@ -278,8 +278,7 @@ class SessionSelectionTests(unittest.TestCase):
     """Which session, if any, the launch names after the child exits."""
 
     def test_the_one_session_that_ended_in_the_window_is_named(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-alpha", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 12)])
 
             self.assertEqual(
@@ -288,8 +287,7 @@ class SessionSelectionTests(unittest.TestCase):
             )
 
     def test_an_empty_table_names_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [])
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
@@ -298,16 +296,14 @@ class SessionSelectionTests(unittest.TestCase):
         # Inside the child's lifetime, so the window keeps it, but nowhere
         # near the exit: some earlier terminal in the same minute.
         stale = CHILD_ENDED_AT - RESUME_END_PROXIMITY_SECONDS - 1.0
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-stale", "tui", CHILD_STARTED_AT + 1, stale, 12)])
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
 
     def test_two_sessions_ending_together_name_nothing(self) -> None:
         # Two TUIs closed at once. Either could be the child's, so neither is.
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(
                 db,
                 [
@@ -322,8 +318,7 @@ class SessionSelectionTests(unittest.TestCase):
         # The positive control for the rule above: a second session is only
         # an ambiguity while it is close enough to be confused with the first.
         far = CHILD_ENDED_AT - RESUME_END_PROXIMITY_SECONDS - 0.5
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(
                 db,
                 [
@@ -338,15 +333,13 @@ class SessionSelectionTests(unittest.TestCase):
             )
 
     def test_a_session_with_no_messages_names_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-empty", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 0)])
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
 
     def test_a_session_from_another_source_is_not_a_candidate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-kanban", "kanban", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 12)])
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
@@ -354,15 +347,13 @@ class SessionSelectionTests(unittest.TestCase):
     def test_a_session_that_never_ended_is_not_a_candidate(self) -> None:
         # Still running, or gateway-owned: the gateway deliberately never ends
         # a session another backend holds, so `ended_at` stays NULL.
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-live", "tui", CHILD_STARTED_AT + 1, None, 12)])
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
 
     def test_a_session_that_ended_before_the_child_started_is_not_a_candidate(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(
                 db,
                 [("sess-yesterday", "tui", CHILD_STARTED_AT - 500, CHILD_STARTED_AT - 1, 12)],
@@ -378,8 +369,7 @@ class SessionSelectionTests(unittest.TestCase):
         # of its exit -- only the window keeps it out.
         started = CHILD_STARTED_AT
         ended = started + 1.0
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-previous", "tui", started - 60, started - 2.0, 12)])
 
             self.assertIsNone(resumable_session_id(db, started, ended))
@@ -388,8 +378,7 @@ class SessionSelectionTests(unittest.TestCase):
         # Another terminal closing a fraction of a second later. It is the
         # newest ended session and it is well inside the tolerance, so only
         # the window's upper bound keeps it from being named.
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-later", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT + 0.5, 12)])
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
@@ -398,8 +387,7 @@ class SessionSelectionTests(unittest.TestCase):
         # The gateway-owned case from the other side: a session nothing ended
         # is not a candidate at all, so it cannot make the closing one
         # ambiguous.
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(
                 db,
                 [
@@ -420,15 +408,13 @@ class SessionSelectionTests(unittest.TestCase):
             )
 
     def test_a_corrupt_database_names_nothing_and_raises_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             db.write_bytes(b"this is not a database, it is a note about one\n" * 64)
 
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
 
     def test_a_foreign_schema_names_nothing_and_raises_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             connection = sqlite3.connect(db)
             try:
                 connection.execute("CREATE TABLE notes (id TEXT)")
@@ -439,8 +425,7 @@ class SessionSelectionTests(unittest.TestCase):
             self.assertIsNone(resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT))
 
     def test_a_locked_database_names_nothing_and_raises_nothing(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-alpha", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 12)])
             holder = sqlite3.connect(db, isolation_level=None)
             try:
@@ -454,8 +439,7 @@ class SessionSelectionTests(unittest.TestCase):
         self.assertIsNone(resumable_session_id(None, CHILD_STARTED_AT, CHILD_ENDED_AT))
 
     def test_the_selection_reads_neither_the_title_nor_the_working_directory(self) -> None:
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-alpha", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 12)])
 
             named = resumable_session_id(db, CHILD_STARTED_AT, CHILD_ENDED_AT)
@@ -468,8 +452,7 @@ class SessionSelectionTests(unittest.TestCase):
         # `hermes --resume` restores the session's own cwd, so a resumed
         # session legitimately ended somewhere other than the launch
         # directory. Filtering on cwd would lose exactly the resumed case.
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_sessions(db, [("sess-moved", "tui", CHILD_STARTED_AT + 1, CHILD_ENDED_AT - 0.2, 4)])
 
             self.assertEqual(
@@ -1036,8 +1019,7 @@ class ExitCardTests(unittest.TestCase):
         from omh.maintenance.hermes_resume import exit_card_lines
 
         for title, others in (("-p work", []), ("Reply with ok", ["Reply with ok #2"]), ('Say "hi" for $5', [])):
-            with self.subTest(title=title), TemporaryDirectory() as tmp:
-                db = Path(tmp) / "state.db"
+            with self.subTest(title=title), temporary_path("state.db") as db:
                 write_card_session(db, "sess-alpha", title=title)
                 for index, other in enumerate(others):
                     write_card_session(db, f"sess-other-{index}", title=other, started_at=CHILD_STARTED_AT + 5 + index)
@@ -1050,8 +1032,7 @@ class ExitCardTests(unittest.TestCase):
 
         long_id = "local-" + "b3c800dd" * 8
         self.assertEqual(len(long_id), 70)
-        with TemporaryDirectory() as tmp:
-            db = Path(tmp) / "state.db"
+        with temporary_path("state.db") as db:
             write_card_session(db, long_id)
             with patch.dict(os.environ, {"COLUMNS": "40"}):
                 lines = exit_card_lines(db, long_id)

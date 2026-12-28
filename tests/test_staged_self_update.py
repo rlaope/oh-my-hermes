@@ -378,8 +378,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_venv_and_pip_failures_delete_candidates_without_moving_the_pair(self):
         for failure in ("venv", "pip"):
-            with self.subTest(failure), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(failure), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 before = (root / "current").resolve()
                 result = self._run(root, args, plan, self._runner(failure=failure))
@@ -391,8 +390,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_import_version_and_pack_smokes_never_touch_the_real_pair(self):
         for failure, version in (("import", ""), ("version", "1.0.6"), ("pack", "")):
-            with self.subTest(failure), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(failure), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 home_before = (root / "omh" / "skills").stat().st_mtime_ns
                 config_before = (root / "hermes" / "config.yaml").read_bytes()
@@ -473,8 +471,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_nonzero_and_timeout_post_activation_roll_back_and_reenter_previous(self):
         for failure, restore_ok in (("post", False), ("timeout", False), ("post", True), ("timeout", True)):
-            with self.subTest(failure=failure, restore_ok=restore_ok), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(failure=failure, restore_ok=restore_ok), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 previous = (root / "current").resolve()
                 calls: list[list[str]] = []
@@ -610,8 +607,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # candidate, which the rollback deletes; the restored generation may
         # predate that refresh, so the outer transaction refreshes after its switch.
         for restore_ok in (True, False):
-            with self.subTest(restore_ok=restore_ok), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(restore_ok=restore_ok), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 previous = (root / "current").resolve()
                 aged = self._age_config(root)
@@ -637,8 +633,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_known_good_recovery_refreshes_hermes_skills_after_its_last_switch(self):
         for reentry_ok in (True, False):
-            with self.subTest(reentry_ok=reentry_ok), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(reentry_ok=reentry_ok), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 self.assertTrue(self._run(root, args, plan, self._runner())["ok"])
                 active = (root / "current").resolve()
@@ -670,8 +665,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_interrupted_markers_reconcile_candidate_and_previous_deterministically(self):
         for at_candidate in (True, False):
-            with self.subTest(at_candidate=at_candidate), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(at_candidate=at_candidate), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 previous = (root / "current").resolve()
                 candidate = root / "generations" / "interrupted"
@@ -694,8 +688,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_interrupted_rollback_reports_the_recovery_phase(self):
         for restore_ok in (False, True):
-            with self.subTest(restore_ok=restore_ok), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(restore_ok=restore_ok), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 previous = root / "generations" / "bootstrap-legacy"
                 candidate = root / "generations" / "interrupted"
@@ -735,8 +728,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_corrupt_and_newer_state_refuse_without_overwriting(self):
         for contents in ("not json", json.dumps({"schema_version": "self_update_state/v99"})):
-            with self.subTest(contents=contents), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(contents=contents), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 state_path = root / "self-update.json"
                 _ = state_path.write_text(contents)
@@ -751,8 +743,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             ("absolute", "{outside}"),
             ("symlink", "{link}"),
         ):
-            with self.subTest(name), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(name), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 previous = (root / "current").resolve()
                 outside = root / "outside"
@@ -830,8 +821,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             ),
         )
         for name, mutate in mutations:
-            with self.subTest(name), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(name), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 outside = root / "outside"
                 (outside / "venv" / "bin").mkdir(parents=True)
@@ -1570,8 +1560,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_json_and_human_results_never_claim_success_before_post_activation(self):
         for failure in ("venv", "pip", "import", "pack", "post", "timeout"):
-            with self.subTest(failure), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(failure), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 result = self._run(root, args, plan, self._runner(failure=failure))
                 self.assertFalse(result["ok"])
@@ -1651,8 +1640,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             ("same release wheel", "4.0.6", "$Format:%H$", "4.0.6", "$Format:%H$", "unrecorded", False),
         )
         for label, old_version, old_commit, new_version, new_commit, status, version_changed in cases:
-            with self.subTest(label), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(label), temporary_root() as root:
                 legacy, args, plan = self._fixture(root, pointer=True)
                 self._install_package(legacy, version=old_version, commit=old_commit)
 
@@ -1672,8 +1660,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
 
     def test_a_failed_update_claims_no_identity_change(self):
         for failure in ("pip", "pack", "post"):
-            with self.subTest(failure), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(failure), temporary_root() as root:
                 legacy, args, plan = self._fixture(root, pointer=True)
                 self._install_package(legacy, version="4.0.6", commit=COMMIT_A)
                 result = self._run(root, args, plan, self._runner(failure=failure))
@@ -1781,8 +1768,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
         # Before the fix every run took the recovery branch, retried the restore
         # and returned, so an open marker meant no update ever staged again.
         for restore in (0, self_update.PROFILE_REPAIR_EXIT_CODE):
-            with self.subTest(restore=restore), TemporaryDirectory() as temporary:
-                root = Path(temporary)
+            with self.subTest(restore=restore), temporary_root() as root:
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 previous, failed = self._pending_restore(root)
                 result = self._run(root, args, plan, self._reentry_codes(restore=restore))

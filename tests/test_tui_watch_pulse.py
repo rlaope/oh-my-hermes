@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 
+from _test_temp_root import temporary_path, temporary_root
 from _tui_lines import line_text
 from omh.skin_pack import default_theme
 from omh.tui.frame import MODE_ACCEPT, MODE_NORMAL, badge_forms, branch_forms
@@ -83,8 +84,7 @@ class WatchPulseTests(unittest.TestCase):
         self.assertEqual(many[0].style, theme.warn)
 
     def test_read_watch_pulse_is_stat_fingerprint_gated(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             home.mkdir()
             calls = 0
 
@@ -172,8 +172,7 @@ class WatchPulseTests(unittest.TestCase):
             self.assertEqual(after.needs_action, 1)
 
     def test_poller_wakes_on_alert_change_and_stops_cleanly(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             woke = threading.Event()
             reads = 0
             states = [
@@ -259,8 +258,7 @@ class WatchPulseTests(unittest.TestCase):
         self.assertIn("! 2 watches · Ctrl+S", line_text(accept_wide))
 
     def test_watch_fingerprint_tracks_monitor_output_and_skips_symlinks(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             cron_dir = home / "cron"
             out_dir = cron_dir / "output" / "job1"
             out_dir.mkdir(parents=True)
@@ -288,8 +286,7 @@ class WatchPulseTests(unittest.TestCase):
         class Started(Exception):
             """The app got as far as starting its readers."""
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "hermes"
+        with temporary_path("hermes") as root:
             work = root / "profiles" / "work"
 
             def record(home: Path, status: str) -> None:
@@ -392,8 +389,7 @@ class WatchPulseTests(unittest.TestCase):
         self.assertEqual(combined[0].style, theme.warn)
 
     def test_poller_survives_transient_read_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
+        with temporary_root() as home:
             woke = threading.Event()
             calls = 0
 

@@ -76,6 +76,35 @@ def temporary_root(*, resolve: bool = False) -> Iterator[Path]:
 
 
 @contextmanager
+def temporary_path(name: str, *, resolve: bool = False) -> Iterator[Path]:
+    """Yield an uncreated child inside a fresh standard temporary directory."""
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / name
+        yield path.resolve() if resolve else path
+
+
+@contextmanager
+def temporary_profile_workspace(build: Callable[..., _Project]) -> Iterator[tuple[Path, _Project]]:
+    """Keep the root next to a profile built with explicitly named homes."""
+    with temporary_root() as root:
+        yield root, build(omh_home=root / ".omh", hermes_home=root / ".hermes")
+
+
+@contextmanager
+def temporary_profile_paths(build: Callable[..., _Project]) -> Iterator[_Project]:
+    """Construct a profile by keyword without resolving either home."""
+    with temporary_root() as root:
+        yield build(omh_home=root / ".omh", hermes_home=root / ".hermes")
+
+
+@contextmanager
+def temporary_homes() -> Iterator[tuple[Path, Path, Path]]:
+    """Provide a fresh directory and its two uncreated home paths."""
+    with temporary_root() as root:
+        yield root, root / ".omh", root / ".hermes"
+
+
+@contextmanager
 def temporary_project(build: Callable[[Path], _Project]) -> Iterator[_Project]:
     """Build a test's own fixture in a fresh directory and keep it alive through the check."""
     with temporary_root() as root:

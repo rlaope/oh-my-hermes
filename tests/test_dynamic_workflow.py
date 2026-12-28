@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_path
 from _cli_harness import run_cli
 from _platform_support import requires_posix_permissions
 
@@ -31,8 +31,7 @@ from omh.coding.pi_family_interop import PI_DISTRIBUTION_HOST, PI_FORK_HOST
 
 class DynamicWorkflowTests(unittest.TestCase):
     def test_persisted_matching_snapshot_is_bound_to_dynamic_stage(self) -> None:
-        with TemporaryDirectory() as tmp:
-            directory = Path(tmp) / "snapshots"
+        with temporary_path("snapshots") as directory:
             snapshot = build_executor_capability_snapshot(
                 executor="codex",
                 capabilities={"parallel_agents": {"status": "host_observed", "scope": {"surface": "local"}, "evidence_ref": "probe:codex", "observed_at": "2026-07-15T00:00:00Z"}},
@@ -208,8 +207,7 @@ class DynamicWorkflowTests(unittest.TestCase):
             render_dynamic_workflow_svg(workflow)
 
     def test_cli_writes_workflow_json_and_svg_image_artifact(self) -> None:
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             status, stdout, stderr = run_cli(
                 [
@@ -250,8 +248,7 @@ class DynamicWorkflowTests(unittest.TestCase):
             self.assertIn("<svg ", chart_path.read_text(encoding="utf-8"))
 
     def test_cli_source_metadata_partitions_persisted_workflow_paths(self) -> None:
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
             base_args = [
                 "--omh-home",
                 str(omh_home),
@@ -300,8 +297,7 @@ class DynamicWorkflowTests(unittest.TestCase):
             assert_excludes(self, serialized, "raw_message", "sk-live-secret", "hunter2")
 
     def test_cli_stdout_and_persisted_artifacts_redact_secret_like_goal(self) -> None:
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
             secret_goal = "Deploy with token sk-test-secret-123, password hunter2, and private email user@example.com"
 
             status, stdout, stderr = run_cli(
@@ -397,9 +393,7 @@ class DynamicWorkflowTests(unittest.TestCase):
             (".workflow-chart.svg.tmp", "outside-chart.svg"),
             (".workflow.json.tmp", "outside-workflow.json"),
         ):
-            with self.subTest(filename=filename), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = resolve_paths(root / ".omh", root / ".hermes")
+            with self.subTest(filename=filename), temporary_omh_workspace(resolve_paths) as (root, paths):
                 workflow = build_dynamic_coding_workflow("Prepare a dynamic workflow safely")
                 workflow_dir = paths.dynamic_coding_workflows_dir / str(workflow["workflow_id"])
                 outside = root / outside_name

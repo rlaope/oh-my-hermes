@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from _test_temp_root import temporary_profile_workspace
 from _fixture_files import write_json_fixture
 import _load_local_omh  # noqa: F401
 
@@ -65,9 +66,7 @@ def _reason(paths: OmhPaths) -> str:
 
 class SubagentGraphReaderAdversarialTests(unittest.TestCase):
     def test_dispatch_summary_identity_roster_and_status_fail_closed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             contract, summary_path = _record(paths)
             valid = _summary(contract)
             cases: list[dict[str, object]] = []
@@ -96,9 +95,7 @@ class SubagentGraphReaderAdversarialTests(unittest.TestCase):
                     self.assertEqual(_reason(paths), "invalid_fanout_status")
 
     def test_invalid_or_unreadable_inflight_markers_fail_closed(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             contract, summary_path = _record(paths)
             summary_path.write_text(json.dumps(_summary(contract)), encoding="utf-8")
             fanout_dir = summary_path.parent
@@ -148,9 +145,7 @@ class SubagentGraphReaderAdversarialTests(unittest.TestCase):
             self.assertEqual(_reason(paths), "unreadable_fanout_status")
 
     def test_managed_fanout_filter_precedes_deterministic_limit(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             contract, summary_path = _record(paths)
             summary_path.write_text(json.dumps(_summary(contract)), encoding="utf-8")
             fanout_root = summary_path.parent.parent
@@ -176,9 +171,7 @@ class SubagentGraphReaderAdversarialTests(unittest.TestCase):
             self.assertEqual(payload["graph"]["status"], "active")
 
     def test_symlinked_fanout_root_is_an_explicit_read_failure(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             outside = root / "outside"
             outside.mkdir()
             paths.omh_home.mkdir(parents=True)

@@ -19,6 +19,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_omh_workspace
 from _cli_harness import run_cli
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
 from omh.memory import (
@@ -139,9 +140,7 @@ class AttentionTierPreviewTests(unittest.TestCase):
             )
 
     def test_cli_previews_before_it_applies(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
-            paths = resolve_paths(home / ".omh", home / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (home, paths):
             record = _approve(paths, "Deploys go through staging first")
             before_digest = _store_digest(paths)
 
@@ -419,9 +418,7 @@ class AttentionTierLifecycleTests(unittest.TestCase):
     """
 
     def test_tier_survives_capture_approve_correct_reapprove(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
-            paths = resolve_paths(home / ".omh", home / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (home, paths):
             record = _approve(paths, "Deploys go through staging first", record_type="decision")
             apply_memory_attention_change(paths, record["record_id"], tier="reference", reason="background context", now=_NOW)
 
@@ -437,9 +434,7 @@ class AttentionTierLifecycleTests(unittest.TestCase):
             self.assertEqual(live["attention"]["previous_tier"], "active")
 
     def test_tier_survives_retire_restore_reapprove(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
-            paths = resolve_paths(home / ".omh", home / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (home, paths):
             record = _approve(paths, "Deploys once used a shared runner", record_type="episode", ttl_days=1)
             apply_memory_attention_change(paths, record["record_id"], tier="reference", reason="background context", now=_NOW)
 

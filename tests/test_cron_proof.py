@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from _test_temp_root import temporary_path
 from _local_package import load_local_package
 from _watch_fixtures import _write_jobs
 
@@ -131,8 +132,7 @@ class CronProofTests(unittest.TestCase):
         self.assertEqual(found & forbidden, set())
 
     def test_multi_profile_discovery_and_missing_deliveries_db(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as root:
             root.mkdir()
             _write_jobs(
                 root,
@@ -207,8 +207,7 @@ class CronProofTests(unittest.TestCase):
             self.assertEqual(jobs["job_paused"]["health_state"], "paused")
 
     def test_wal_live_reads_without_immutable_and_wal_error_unreadable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as root:
             root.mkdir()
             _write_jobs(root, [{"id": "wal_job", "enabled": True, "last_status": "ok"}])
             exec_conn = _create_executions_db(root / "cron" / "executions.db", wal=True)
@@ -233,8 +232,7 @@ class CronProofTests(unittest.TestCase):
             self.assertEqual(bad["profiles"][0]["state"], "unreadable")
 
     def test_old_schema_degrades_without_operational_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as root:
             root.mkdir()
             _write_jobs(root, [{"id": "old_job", "enabled": True, "last_status": "ok"}])
             exec_conn = _create_executions_db(root / "cron" / "executions.db", old_schema=True)
@@ -285,8 +283,7 @@ class CronProofTests(unittest.TestCase):
             self.assertEqual(profiles["sidecarbot"]["state"], "refused")
 
     def test_tick2_silent_green_detection_and_retrying_transient(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as root:
             root.mkdir()
             _write_jobs(
                 root,
@@ -389,8 +386,7 @@ class CronProofTests(unittest.TestCase):
             self.assertEqual(cron_proof_module._classify_health_state({"enabled": True}, [], [], signal, "none"), "needs_action")
 
     def test_redaction_and_never_reads_dotenv(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as root:
             root.mkdir()
             (root / ".env").write_text("DISCORD_BOT_TOKEN=secret_should_never_be_read\n", encoding="utf-8")
             _write_jobs(
@@ -481,8 +477,7 @@ class CronProofTests(unittest.TestCase):
             self.assertTrue(parsed["proof_boundary"]["read_only"])
 
     def test_detected_incident_and_unreachable_retry_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as root:
             root.mkdir()
             _write_jobs(
                 root,

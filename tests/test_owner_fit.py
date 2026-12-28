@@ -35,9 +35,9 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 
+from _test_temp_root import temporary_project, temporary_root
 from _assertions import assert_fields
 import _load_local_omh  # noqa: F401
 from omh.coding.coding_delegation import build_coding_delegation_payload  # noqa: E402
@@ -272,8 +272,7 @@ class KnownUnmetCapabilityTests(unittest.TestCase):
     def test_the_built_delegation_payload_never_recommends_a_blocked_owner(self) -> None:
         # The surface Hermes reads, not the raw function: a real delegation
         # build with a real snapshot on disk.
-        with TemporaryDirectory() as tmp:
-            directory = _snapshot_directory(Path(tmp))
+        with temporary_project(_snapshot_directory) as directory:
             _write_snapshot(directory, _team_blocked("codex", recorded_at=RECORDED_NOW))
             _write_snapshot(directory, _team_capable("claude-code", recorded_at=RECORDED_NOW))
             payload = build_coding_delegation_payload(
@@ -290,8 +289,7 @@ class KnownUnmetCapabilityTests(unittest.TestCase):
     def test_the_choose_executor_card_never_ranks_a_blocked_owner_first(self) -> None:
         # The other recommendation surface: whatever the login marker says, an
         # owner that cannot do the work must not head the card.
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             paths = _paths(root)
             _write_snapshot(paths.executor_capability_snapshots_dir, _team_blocked("codex"))
             _write_snapshot(paths.executor_capability_snapshots_dir, _team_capable("claude-code"))
@@ -307,8 +305,7 @@ class KnownUnmetCapabilityTests(unittest.TestCase):
     def test_a_card_built_without_a_plan_keeps_its_pre_810_shape(self) -> None:
         # The negative case: no plan means nothing derived what the work needs,
         # so no verdict is invented and the existing ordering is untouched.
-        with TemporaryDirectory() as tmp:
-            paths = _paths(Path(tmp))
+        with temporary_project(_paths) as paths:
             context = executor_choice_context(paths, now=WITHIN_WINDOW)
         self.assertEqual(
             context["ranked_by"],
@@ -580,8 +577,7 @@ class NamedOwnerGuardTests(unittest.TestCase):
         self.assertNotIn("codex", report["recommended_owners"])
 
     def test_the_delegation_payload_keeps_a_named_unfit_owner_and_states_the_gap(self) -> None:
-        with TemporaryDirectory() as tmp:
-            directory = _snapshot_directory(Path(tmp))
+        with temporary_project(_snapshot_directory) as directory:
             _write_snapshot(directory, _team_blocked("codex", recorded_at=RECORDED_NOW))
             payload = build_coding_delegation_payload(
                 TEAM_MESSAGE,
@@ -598,8 +594,7 @@ class NamedOwnerGuardTests(unittest.TestCase):
         self.assertEqual(payload["selected_executor_profile"], "codex")
 
     def test_a_named_owner_outside_the_default_candidates_is_still_reported(self) -> None:
-        with TemporaryDirectory() as tmp:
-            directory = _snapshot_directory(Path(tmp))
+        with temporary_project(_snapshot_directory) as directory:
             payload = build_coding_delegation_payload(
                 TEAM_MESSAGE,
                 executor_target="omx-runtime",
@@ -654,16 +649,14 @@ class EvidenceReadingTests(unittest.TestCase):
         )
 
     def test_a_snapshot_recorded_for_another_owner_is_not_read_as_evidence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            directory = _snapshot_directory(Path(tmp))
+        with temporary_project(_snapshot_directory) as directory:
             _write_snapshot(directory, _team_capable("codex"))
             paired = dict(owner_capability_snapshots(directory, ("codex", "claude-code")))
         self.assertIsNotNone(paired["codex"])
         self.assertIsNone(paired["claude-code"])
 
     def test_an_unsafe_owner_id_reads_as_no_snapshot_rather_than_escaping_the_directory(self) -> None:
-        with TemporaryDirectory() as tmp:
-            directory = _snapshot_directory(Path(tmp))
+        with temporary_project(_snapshot_directory) as directory:
             paired = dict(owner_capability_snapshots(directory, ("../codex",)))
         self.assertIsNone(paired["../codex"])
 

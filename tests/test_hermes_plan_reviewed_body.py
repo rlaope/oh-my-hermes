@@ -4,7 +4,6 @@ import json
 import re
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains, assert_excludes
 from _test_temp_root import temporary_root
@@ -227,8 +226,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             " ".join(f"src/a{i}/m{i}.py" for i in range(60)),
         ]
         for row in rows:
-            with self.subTest(row=row[:40]), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(row=row[:40]), temporary_root() as root:
                 body = root / "b.md"
                 body.write_text("## Plan\n" + row + "\n", encoding="utf-8")
                 _, payload, _ = self._run(root, "hermes", "plan", "--record", "--plan-file", str(body), "Add a session store")
@@ -274,8 +272,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
         ]
         for task in tasks:
             for with_body in (False, True):
-                with self.subTest(task=task[:30], with_body=with_body), TemporaryDirectory() as tmp:
-                    root = Path(tmp)
+                with self.subTest(task=task[:30], with_body=with_body), temporary_root() as root:
                     path = self._accepted_plan(root, task, with_body)
                     self.assertFalse(self._delegate(root, str(path))["dispatchable"])
 
@@ -297,8 +294,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             for with_body in (False, True):
                 if name == "scaffold_goal" and with_body:
                     continue
-                with self.subTest(case=name, with_body=with_body), TemporaryDirectory() as tmp:
-                    root = Path(tmp)
+                with self.subTest(case=name, with_body=with_body), temporary_root() as root:
                     path = self._accepted_plan(root, "Edit /etc/hosts to add a host", with_body)
                     path.write_text(path.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8")
                     self.assertFalse(self._delegate(root, str(path))["dispatchable"])

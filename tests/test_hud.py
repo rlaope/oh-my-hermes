@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_homes, temporary_path, temporary_root
 from _cli_harness import cli_homes, run_cli
 from _platform_support import requires_posix_permissions
 
@@ -481,9 +481,7 @@ class HudCliTests(unittest.TestCase):
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
         sentinel = "EXTERNAL_HUD_SECRET"
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             external_runtime = root / "external-runtime"
             external_plugin = root / "external-plugin"
             external_achievements = root / "external-achievements"
@@ -878,9 +876,7 @@ class HudCliTests(unittest.TestCase):
         # rewrites that record.
         from omh.plugin_bundle.omh.runtime_reader import read_omh_hud
 
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             (omh_home / "runtime").mkdir(parents=True, exist_ok=True)
             write_json_fixture(
                 omh_home / "runtime" / "state.json",
@@ -900,9 +896,7 @@ class HudCliTests(unittest.TestCase):
             self.assertEqual(widget_payload["version"], "0.0.1")
 
     def test_hud_shows_recorded_executor_preference_without_a_run(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             self.assertEqual(
                 run_cli(
                     [
@@ -930,9 +924,7 @@ class HudCliTests(unittest.TestCase):
             self.assertNotIn("coding-agent:not-selected", payload["display"]["line"])
 
     def test_hud_reports_setup_plugin_target_and_prepared_runtime_boundary(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             self.assertEqual(run_cli([*cli_homes(omh_home, hermes_home), "setup"])[0], 0)
             status, stdout, stderr = run_cli(
                 [
@@ -980,9 +972,7 @@ class HudCliTests(unittest.TestCase):
             self.assertIn("Prepared handoffs are not execution", payload["evidence_boundary"])
 
     def test_hud_does_not_treat_non_coding_runtime_as_busy_coding_agent(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             run_dir = omh_home / "runtime" / "runs" / "20260630T000000Z-loop"
             run_dir.mkdir(parents=True)
             write_json_fixture(run_dir / "run.json", {
@@ -1009,9 +999,7 @@ class HudCliTests(unittest.TestCase):
             self.assertNotIn("coding-agent:runtime(ask)", payload["display"]["line"])
 
     def test_hud_marks_older_plugin_bundle_as_stale(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             plugin_dir = hermes_home / "plugins" / "omh"
             tools_dir = plugin_dir / "tools"
             tools_dir.mkdir(parents=True)
@@ -1045,9 +1033,7 @@ class HudCliTests(unittest.TestCase):
             self.assertIn("plugin:update-needed", payload["display"]["line"])
 
     def test_hud_marks_legacy_complete_plugin_without_capabilities_tool_as_stale(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             plugin_dir = hermes_home / "plugins" / "omh"
             tools_dir = plugin_dir / "tools"
             refs_dir = plugin_dir / "references"
@@ -1230,8 +1216,7 @@ class TodoHudTests(unittest.TestCase):
         )
 
         for items, full_rows in scenarios:
-            with self.subTest(items=items), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(items=items), temporary_root() as root:
                 self._write_todo(root / ".omh", self._record(items=items))
 
                 focused = read_omh_hud(root / ".omh", root / ".hermes")
@@ -1467,8 +1452,7 @@ class TodoHudTests(unittest.TestCase):
     def test_todo_plugin_tool_rejects_omh_home_override_for_mutations(self) -> None:
         from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler
 
-        with TemporaryDirectory() as tmp:
-            target = Path(tmp) / "victim"
+        with temporary_path("victim") as target:
             for action, extra in (("set", {"items": [{"text": "x"}]}), ("clear", {})):
                 payload = json.loads(
                     omh_todo_handler({"action": action, "omh_home": str(target), **extra})
@@ -1483,8 +1467,7 @@ class TodoHudTests(unittest.TestCase):
 
         from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler
 
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as home:
             with patch.dict(os.environ, {"OMH_HOME": str(home)}):
                 payload = json.loads(
                     omh_todo_handler({"action": "set", "items": [{"text": "x", "state": "later"}]})
@@ -1550,8 +1533,7 @@ class TodoHudTests(unittest.TestCase):
     def test_todo_store_reports_unwritable_home_as_store_error(self) -> None:
         from omh.plugin_bundle.omh.todo_store import TodoStoreError, build_todo_record, write_todo
 
-        with TemporaryDirectory() as tmp:
-            sealed_home = Path(tmp) / "sealed"
+        with temporary_path("sealed") as sealed_home:
             sealed_home.mkdir(mode=0o500)
             try:
                 with self.assertRaises(TodoStoreError):
@@ -2625,9 +2607,7 @@ class HudRepeatRowTests(unittest.TestCase):
 
 class HudGraphInactiveExplanationTests(unittest.TestCase):
     def test_compact_default_unchanged_and_graph_explains_inactive_states(self) -> None:
-        with temporary_root() as root:
-            omh_home = root / ".omh"
-            hermes_home = root / ".hermes"
+        with temporary_homes() as (root, omh_home, hermes_home):
             hermes_home.mkdir(parents=True, exist_ok=True)
             base = cli_homes(omh_home, hermes_home)
 

@@ -25,7 +25,7 @@ from typing import Any
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _test_temp_root import temporary_omh_paths, temporary_root
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import cli_homes, run_cli
 from omh.adapter_quality import (
     build_adapter_quality_delivery_card,
@@ -491,8 +491,7 @@ class SuccessClaimsCiteReceiptsTests(unittest.TestCase):
 
     def test_ci_requires_a_nonblank_string_receipt_id(self) -> None:
         for invalid in (None, False, ["private-marker"], "", " \t "):
-            with self.subTest(invalid=invalid), TemporaryDirectory() as tmp:
-                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            with self.subTest(invalid=invalid), temporary_omh_paths(resolve_paths) as paths:
                 run_id = _merge_ready_run(paths)
                 effect_id = external_effect_id("ci", run_id)
                 _replace_receipts(paths, {effect_id: {"receipt_id": "opaque-ci-42"}})
@@ -1349,8 +1348,7 @@ class ReceiptStoreScopeTests(unittest.TestCase):
         """DEFECT 5: O(runs x receipts) is what made a full store unusable."""
         reads: list[int] = []
         for run_count in (2, 6):
-            with self.subTest(run_count=run_count), TemporaryDirectory() as tmp:
-                paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+            with self.subTest(run_count=run_count), temporary_omh_paths(resolve_paths) as paths:
                 for _ in range(run_count):
                     run_id = _prepared_run(paths)
                     write_ci_record(
@@ -1689,8 +1687,7 @@ class ReceiptIdempotencyTests(unittest.TestCase):
 
 class ReceiptCliTests(unittest.TestCase):
     def test_receipts_view_is_read_only_plain_text_by_default(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             base = cli_homes(paths.omh_home, paths.hermes_home)
             run_id = _prepared_run(paths)
             run_dir = paths.runtime_runs_dir / run_id
@@ -1723,8 +1720,7 @@ class ReceiptCliTests(unittest.TestCase):
         never reach either, so this view printed `requested 0` while
         `omh runtime delegation-status` printed `requested 1` for the same run.
         """
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             base = cli_homes(paths.omh_home, paths.hermes_home)
             run_id = _executed_run(paths)
 
@@ -1743,8 +1739,7 @@ class ReceiptCliTests(unittest.TestCase):
             self.assertIn("Effects: requested 1, attempted 0, succeeded 1, failed 0, unknown 0", text)
 
     def test_the_receipts_view_still_answers_for_a_run_with_no_records(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             base = cli_homes(paths.omh_home, paths.hermes_home)
 
             status, stdout, stderr = run_cli(base + ["runtime", "receipts", "--run", "run-that-never-existed", "--json"])
@@ -1756,8 +1751,7 @@ class ReceiptCliTests(unittest.TestCase):
             self.assertEqual(payload["receipts"], [])
 
     def test_no_cli_surface_can_mint_a_receipt(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             base = cli_homes(paths.omh_home, paths.hermes_home)
 
             for attempt in (

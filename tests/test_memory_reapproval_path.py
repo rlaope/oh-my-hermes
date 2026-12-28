@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import run_cli
 from omh.memory import (
     LifecycleCandidateError,
@@ -26,9 +26,7 @@ class CorrectionInterviewPathTests(unittest.TestCase):
     """The 'is this memory right? no, fix it' interview must survive the CLI."""
 
     def test_plain_approval_fails_closed_on_lifecycle_candidates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
-            paths = resolve_paths(home / ".omh", home / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (home, paths):
             captured = capture_project_memory_candidate(paths, "Deploys go through staging first", record_type="decision")
             record = approve_project_memory_candidate(paths, captured["candidate"]["candidate_id"])["record"]
             _cli(home, "memory", "correct", record["record_id"], "Deploys go through staging, then canary", "--revision", "1", "--apply")
@@ -46,9 +44,7 @@ class CorrectionInterviewPathTests(unittest.TestCase):
             )
 
     def test_cli_approve_routes_corrections_through_reapproval(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp)
-            paths = resolve_paths(home / ".omh", home / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (home, paths):
             captured = capture_project_memory_candidate(
                 paths, "Deploys go through staging first", record_type="decision", observed="codex"
             )
@@ -72,8 +68,7 @@ class CorrectionInterviewPathTests(unittest.TestCase):
             self.assertIn(record["record_id"], {item["record_id"] for item in pack["included_records"]})
 
     def test_include_stale_surfaces_revalidation_stale_records_for_inspection(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             captured = capture_project_memory_candidate(paths, "CI runner uses ubuntu", stale_after_days=1)
             record = approve_project_memory_candidate(paths, captured["candidate"]["candidate_id"])["record"]
             from omh.plugin_bundle.omh.memory_governance import canonical_payload_digest
@@ -103,8 +98,7 @@ class CorrectionInterviewPathTests(unittest.TestCase):
             self.assertFalse(item["replay_evaluation"]["eligible"], "stale inclusion never launders replay eligibility")
 
     def test_include_stale_never_resurrects_expired_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             captured = capture_project_memory_candidate(paths, "volatile borrow note", retention_class="volatile", ttl_days=1)
             record = approve_project_memory_candidate(paths, captured["candidate"]["candidate_id"])["record"]
             from datetime import datetime, timedelta, timezone
@@ -114,8 +108,7 @@ class CorrectionInterviewPathTests(unittest.TestCase):
             self.assertNotIn(record["record_id"], {i["record_id"] for i in pack["included_records"]})
 
     def test_review_card_says_when_the_memory_was_captured(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
+        with temporary_omh_paths(resolve_paths) as paths:
             capture_project_memory_candidate(paths, "pending interview subject")
             [card] = build_project_memory_review(paths)["cards"]
             self.assertTrue(card.get("created_at"), "the interview needs 'when was this remembered'")

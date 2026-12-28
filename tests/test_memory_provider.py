@@ -28,7 +28,7 @@ from typing import Any
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_path, temporary_root
 from _cli_harness import assert_cli_ok, cli_homes, run_cli
 from _platform_support import requires_posix
 from omh.install.config_adapter import (
@@ -719,8 +719,7 @@ class LossPreventionTests(unittest.TestCase):
 
     def test_a_short_session_raises_no_brief_at_shutdown_or_session_end(self) -> None:
         for hook in ("shutdown", "on_session_end"):
-            with self.subTest(hook=hook), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(hook=hook), temporary_root() as root:
                 provider = self._provider(root)
                 for turn in range(1, DEFAULT_TURN_INTERVAL):
                     provider.on_turn_start(turn, "hi")
@@ -886,8 +885,7 @@ class CompactionCaptureTests(unittest.TestCase):
         # on. Both are background runs on whatever platform, so the operator's
         # blocks are not handed to their summaries either.
         for platform, agent_context in (("cron", "cron"), ("subagent", "subagent"), ("cli", "subagent")):
-            with self.subTest(platform=platform, agent_context=agent_context), TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(platform=platform, agent_context=agent_context), temporary_root() as root:
                 write_memory_block(root / ".omh", approve_memory_block(build_memory_block("facts", "kept")))
                 preserved = self._provider(root, platform=platform, agent_context=agent_context).on_pre_compress([{"role": "user"}])
                 self.assertIsNone(self._latest(root))
@@ -2261,8 +2259,7 @@ class ExpiryClassifierTests(unittest.TestCase):
             _time.tzset()
 
     def test_count_record_expiry_counts_only_expiry_states(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as home:
             _write_expiry_record(home, "mem_expired", "2026-07-28T00:00:00Z")
             _write_expiry_record(home, "mem_soon", "2026-07-30T00:00:00Z")
             _write_expiry_record(home, "mem_fresh", "2026-09-01T00:00:00Z")
@@ -2525,8 +2522,7 @@ class BundleReplayAdmissionTests(unittest.TestCase):
             ),
         )
         for name, expected_reason, block in cases:
-            with self.subTest(name=name), TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
+            with self.subTest(name=name), temporary_root(resolve=True) as root:
                 state = empty_dreaming_state()
                 state["last_reasons"] = [expected_reason]
                 write_dreaming_state(root / ".omh", root / ".hermes", state)

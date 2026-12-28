@@ -370,9 +370,7 @@ class PortableManagedJsonWriteTests(unittest.TestCase):
             ("size", lambda original: original + b"attacker"),
         )
         for name, mutate in mutations:
-            with self.subTest(name=name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = resolve_paths(root / ".omh", root / ".hermes")
+            with self.subTest(name=name), temporary_omh_workspace(resolve_paths) as (root, paths):
                 directory = paths.memory_dir / "domain-intelligence" / "operations"
                 directory.mkdir(parents=True)
                 target = directory / "portable.json"
@@ -447,9 +445,7 @@ class PosixManagedJsonWriteTests(unittest.TestCase):
             ("size", lambda original: original + b"attacker"),
         )
         for name, mutate in mutations:
-            with self.subTest(name=name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = resolve_paths(root / ".omh", root / ".hermes")
+            with self.subTest(name=name), temporary_omh_workspace(resolve_paths) as (root, paths):
                 directory = paths.memory_dir / "domain-intelligence" / "operations"
                 directory.mkdir(parents=True)
                 target = directory / "posix.json"
@@ -771,9 +767,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             ),
         )
         for managed_name, write in cases:
-            with self.subTest(managed_name=managed_name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = resolve_paths(root / ".omh", root / ".hermes")
+            with self.subTest(managed_name=managed_name), temporary_omh_workspace(resolve_paths) as (root, paths):
                 managed = (
                     paths.memory_dir / "domain-intelligence" / managed_name
                 )
@@ -871,9 +865,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             reader,
             expected_error,
         ) in cases:
-            with self.subTest(name=name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = resolve_paths(root / ".omh", root / ".hermes")
+            with self.subTest(name=name), temporary_omh_workspace(resolve_paths) as (root, paths):
                 directory = directory_fn(paths)
                 artifact = {identity_field: artifact_id}
                 write_json_fixture(directory / f"{artifact_id}.json", artifact)
@@ -1169,9 +1161,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
             ),
         )
         for name, directory_fn, writer in cases:
-            with self.subTest(name=name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = resolve_paths(root / ".omh", root / ".hermes")
+            with self.subTest(name=name), temporary_omh_workspace(resolve_paths) as (root, paths):
                 directory = directory_fn(paths)
                 for index in range(2):
                     (directory / f"occupied-{index}.json").write_text(
@@ -1212,9 +1202,7 @@ class DomainIntelligenceStoreSecurityTests(unittest.TestCase):
         )
         real_capacity_check = store.ensure_new_artifact_capacity
         for managed_name, writer in cases:
-            with self.subTest(managed_name=managed_name), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = resolve_paths(root / ".omh", root / ".hermes")
+            with self.subTest(managed_name=managed_name), temporary_omh_workspace(resolve_paths) as (root, paths):
                 outside = root / "outside"
                 outside.mkdir(mode=0o755)
                 before_mode = outside.stat().st_mode & 0o777

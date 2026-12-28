@@ -6,6 +6,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_path, temporary_project_from_name, temporary_root
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from omh.chat_router import route_chat_message
 from omh.hermes_ops import build_scheduled_ops_blueprint, validate_hermes_ops_blueprint
@@ -557,8 +558,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
 
 class RecurringIntentStoreTests(unittest.TestCase):
     def test_store_round_trips_updates_and_validates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             intent = build_recurring_intent(
                 REQUEST,
                 owner="demo",
@@ -596,16 +596,14 @@ class RecurringIntentStoreTests(unittest.TestCase):
             self.assertEqual(index["intents"][0]["lifecycle_state"], "activated")
 
     def test_update_requires_an_existing_record(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
 
             with self.assertRaises(FileNotFoundError):
                 update_recurring_intent(paths, intent)
 
     def test_show_rejects_path_traversal_intent_ids(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
 
             for unsafe_id in ("../outside", "/tmp/outside", " unsafe"):
                 with self.subTest(unsafe_id=unsafe_id):
@@ -613,8 +611,7 @@ class RecurringIntentStoreTests(unittest.TestCase):
                         show_recurring_intent(paths, unsafe_id)
 
     def test_store_validation_reports_malformed_records(self) -> None:
-        with TemporaryDirectory() as tmp:
-            paths = _paths_from_tmp(tmp)
+        with temporary_project_from_name(_paths_from_tmp) as paths:
             intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
             write_recurring_intent(paths, intent)
             broken = paths.recurring_intents_dir / f"{intent['intent_id']}.json"
@@ -630,8 +627,7 @@ class RecurringIntentStoreTests(unittest.TestCase):
 
 class RecurringIntentCliTests(unittest.TestCase):
     def test_cli_previews_saves_activates_and_links_one_occurrence(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with temporary_root() as root:
             omh_home = root / ".omh"
             base = ["--omh-home", str(omh_home), "ops"]
 
@@ -742,8 +738,7 @@ class RecurringIntentCliTests(unittest.TestCase):
             self.assertEqual(validation["recurring_intents"]["intent_count"], 1)
 
     def test_cli_defaults_to_plain_text_for_people(self) -> None:
-        with TemporaryDirectory() as tmp:
-            omh_home = Path(tmp) / ".omh"
+        with temporary_path(".omh") as omh_home:
             base = ["--omh-home", str(omh_home), "ops"]
 
             stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent", REQUEST, "--dry-run"], output_json=False))

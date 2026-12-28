@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _assertions import assert_excludes, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_omh_workspace, temporary_root
 import _load_local_omh  # noqa: F401
 
 from _cli_harness import cli_homes, run_cli  # noqa: E402
@@ -110,8 +110,7 @@ class ModelRoutingStatusTests(unittest.TestCase):
         self.assertTrue(payload["next_action"])
 
     def test_missing_and_corrupt_inputs_are_explicit(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             missing = build_model_routing_status(paths, discovery_home=root / "empty-home")
             self.assertEqual(missing["hermes"]["status"], "missing")
             self.assertEqual(missing["owner_learning"]["status"], "missing")
@@ -123,8 +122,7 @@ class ModelRoutingStatusTests(unittest.TestCase):
             self.assertIn("repair", corrupt["next_action"].lower())
 
     def test_nested_hermes_aliases_are_not_reported_corrupt(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             _write(
                 paths.hermes_config_path,
                 "model:\n  aliases:\n    main:\n      model: kimi-coding/kimi-k3.1-pro\n    cheap:\n      model: zai/glm-5.2\n",
@@ -134,8 +132,7 @@ class ModelRoutingStatusTests(unittest.TestCase):
         assert_fields(self, status, "hermes", "aliases", main="kimi-coding/kimi-k3.1-pro", cheap="zai/glm-5.2")
 
     def test_top_level_model_aliases_form_is_accepted(self) -> None:
-        with temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             _write(
                 paths.hermes_config_path,
                 "model_aliases:\n  a:\n    model: x/y\n  b: z/w\n",
@@ -149,8 +146,7 @@ class ModelRoutingStatusTests(unittest.TestCase):
             "model:\n  aliases:\n    main:\n      model: safe\n        model: secret\n",
         ]
         for text in cases:
-            with temporary_root() as root:
-                paths = resolve_paths(root / ".omh", root / ".hermes")
+            with temporary_omh_workspace(resolve_paths) as (root, paths):
                 _write(paths.hermes_config_path, text)
                 status = build_model_routing_status(paths, discovery_home=root / "empty-home")
             self.assertEqual(status["hermes"]["status"], "corrupt", text)

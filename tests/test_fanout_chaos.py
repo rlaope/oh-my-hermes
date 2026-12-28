@@ -16,9 +16,8 @@ import random
 import subprocess
 import threading
 import unittest
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
+from _test_temp_root import temporary_profile_workspace
 from _fanout_fixtures import _FakeCompleted, _make_repo, _ready
 from omh.coding.fanout import build_fanout_contract
 from omh.coding.fanout_artifacts import write_fanout_contract
@@ -58,9 +57,7 @@ class FanoutChaosTests(unittest.TestCase):
         for iteration in range(_ITERATIONS):
             rng = random.Random(f"{_SEED}:{iteration}")
             label = f"SEED={_SEED} iteration={iteration}"
-            with self.subTest(label), TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+            with self.subTest(label), temporary_profile_workspace(OmhPaths) as (root, paths):
                 repo, sha = _make_repo(root)
                 units = _random_units(rng)
                 units_by_id = {str(unit["unit_id"]): unit for unit in units}
@@ -177,9 +174,7 @@ class FanoutChaosTests(unittest.TestCase):
             {"unit_id": "u0", "title": "Fast base", "owner": "codex", "file_scope": ["src/u0/"]},
             {"unit_id": "u1", "title": "Dependent", "owner": "codex", "file_scope": ["src/u1/"], "depends_on": ["u0"]},
         ]
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            paths = OmhPaths(omh_home=root / ".omh", hermes_home=root / ".hermes")
+        with temporary_profile_workspace(OmhPaths) as (root, paths):
             repo, sha = _make_repo(root)
             contract = write_fanout_contract(paths, build_fanout_contract(_GOAL, units))
             slow_done = _threading.Event()

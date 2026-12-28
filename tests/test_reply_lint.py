@@ -16,6 +16,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
+from _test_temp_root import temporary_path
 from _assertions import assert_contains, assert_excludes, assert_fields
 from _cli_harness import run_cli
 from omh.quality import reply_lint
@@ -692,8 +693,7 @@ def _write_state_db(home: Path, *, session_id: str = "20260923_150513_4286a5") -
 
 class HermesSessionSourceTests(unittest.TestCase):
     def test_replies_pair_with_the_user_message_and_skip_prior_context_and_duplicates(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home)
 
             read = hermes_session_replies(home, "20260923_150513_4286a5", last=5)
@@ -705,8 +705,7 @@ class HermesSessionSourceTests(unittest.TestCase):
         )
 
     def test_latest_resolves_to_the_most_recently_active_session_and_last_bounds_the_tail(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home)
 
             read = hermes_session_replies(home, "latest", last=1)
@@ -715,8 +714,7 @@ class HermesSessionSourceTests(unittest.TestCase):
         self.assertEqual([item["message_id"] for item in read["replies"]], [6])
 
     def test_missing_database_unknown_session_and_bad_last_are_named_errors(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             with self.assertRaisesRegex(ReplySourceError, "no Hermes state database"):
                 hermes_session_replies(home, "latest")
             _write_state_db(home)
@@ -726,8 +724,7 @@ class HermesSessionSourceTests(unittest.TestCase):
                 hermes_session_replies(home, "latest", last=0)
 
     def test_the_database_is_not_written(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             path = _write_state_db(home)
             before = path.read_bytes()
 
@@ -736,8 +733,7 @@ class HermesSessionSourceTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), before)
 
     def test_source_scopes_latest_to_that_surface_and_checks_an_explicit_id(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             _write_state_db(home)
 
             scoped = hermes_session_replies(home, "latest", source="cli")
@@ -752,8 +748,7 @@ class HermesSessionSourceTests(unittest.TestCase):
         self.assertEqual(explicit["session_id"], "20260923_150513_4286a5")
 
     def test_source_none_selects_untagged_sessions_and_an_orphan_id_cannot_be_checked(self) -> None:
-        with TemporaryDirectory() as tmp:
-            home = Path(tmp) / ".hermes"
+        with temporary_path(".hermes") as home:
             path = _write_state_db(home)
             connection = sqlite3.connect(path)
             with connection:
@@ -781,8 +776,7 @@ class HermesSessionSourceTests(unittest.TestCase):
 
 class ReplyLintCliTests(unittest.TestCase):
     def test_text_file_json_payload_and_a_finding_exits_one(self) -> None:
-        with TemporaryDirectory() as tmp:
-            reply = Path(tmp) / "reply.txt"
+        with temporary_path("reply.txt") as reply:
             reply.write_text(OWNER_REFUSAL_REPLY, encoding="utf-8")
 
             status, stdout, stderr = run_cli(["quality-evidence", "reply-lint", "--text-file", str(reply)])
@@ -795,8 +789,7 @@ class ReplyLintCliTests(unittest.TestCase):
         self.assertFalse(payload["ok"])
 
     def test_stdin_with_the_user_text_carve_out_exits_zero_when_clean(self) -> None:
-        with TemporaryDirectory() as tmp:
-            asked = Path(tmp) / "user.txt"
+        with temporary_path("user.txt") as asked:
             asked.write_text("what does prepared_not_observed mean?", encoding="utf-8")
 
             status, stdout, stderr = run_cli(

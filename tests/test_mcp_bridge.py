@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_contains_at, assert_fields
-from _test_temp_root import temporary_root
+from _test_temp_root import temporary_omh_workspace, temporary_root
 from _cli_harness import cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from project_identity_fixture import seed_project_identity
@@ -53,8 +53,7 @@ def _host_event_args(event: str, *options: str) -> list[str]:
 
 class McpBridgeTests(unittest.TestCase):
     def test_mcp_manifest_exposes_stdio_server_and_allowlisted_tools(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             status, stdout, stderr = run_cli(base + ["mcp", "manifest", "--command", "/tmp/omh"], output_json=False)
 
@@ -72,8 +71,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertIn("allowlisted local status", payload["claim_boundary"])
 
     def test_mcp_config_recipe_outputs_host_specific_snippets(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             status, stdout, stderr = run_cli(
                 base + ["mcp", "config-recipe", "--host", "claude_code", "--command", "/tmp/omh"]
@@ -126,8 +124,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertTrue(cursor["target_notes"])
 
     def test_mcp_config_recipe_rejects_unknown_host(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             status, stdout, stderr = run_cli(base + ["mcp", "config-recipe", "--host", "not-a-host"])
 
@@ -136,8 +133,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertIn("mcp config recipe host must be one of", stderr)
 
     def test_mcp_stdio_server_lists_and_calls_tools_without_stdout_noise(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             requests = [
                 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
@@ -197,8 +193,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertIn("tool call", caps["mcp_bridge_runtime"]["message"])
 
     def test_mcp_unknown_tool_returns_tool_error_result(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
             request = {
                 "jsonrpc": "2.0",
                 "id": 10,
@@ -223,8 +218,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertNotIn("whoami", json.dumps(structured["failure_decision"]))
 
     def test_mcp_host_observation_records_host_session_evidence(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             status, stdout, stderr = run_cli(base + _host_event_args("host_load"))
 
@@ -267,8 +261,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertEqual(payload["parity_matrix"]["probe_alignment"]["mcp_host_session"], "available")
 
     def test_mcp_host_tool_call_observation_requires_tool_name(self) -> None:
-        with temporary_root() as root:
-            base = cli_homes(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(cli_homes) as (root, base):
 
             status, stdout, stderr = run_cli(base + _host_event_args("tool_call", "--evidence-ref", "host-log:tool"))
 
