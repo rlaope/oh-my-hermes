@@ -258,7 +258,9 @@ def _json_reads(source: str) -> tuple[int, list[tuple[int, str, str]]]:
     """Count and check the same calls, retaining the tree only while scanning this file."""
     tree = ast.parse(source)
     nodes = list(policy_nodes(tree))
-    names = _FileNames(tree, nodes)
+    # Imports, assignments, classes and named functions are statements.
+    # Lambda defaults can bind loader aliases too.
+    names = _FileNames(tree, [node for node in nodes if isinstance(node, (ast.stmt, ast.Lambda))])
     reads = [node for node in nodes if isinstance(node, ast.Call) and names.is_json_read(node)]
     if not reads:
         return 0, []

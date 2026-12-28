@@ -19,5 +19,12 @@ def policy_nodes(tree: ast.Module, *, statements_only: bool = False) -> Iterator
         node = pending.popleft()
         if not node._fields or isinstance(node, prune):
             continue
-        pending.extend(ast.iter_child_nodes(node))
+        for name in node._fields:
+            value = getattr(node, name, None)
+            if isinstance(value, ast.AST):
+                pending.append(value)
+            elif isinstance(value, list):
+                for child in value:
+                    if isinstance(child, ast.AST):
+                        pending.append(child)
         yield node
