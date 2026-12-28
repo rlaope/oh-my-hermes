@@ -4,7 +4,7 @@ import json
 import math
 import unittest
 
-from _assertions import assert_each_field, assert_fields
+from _assertions import IS_NONE, assert_each_field, assert_field_checks, assert_fields
 import _load_local_omh  # noqa: F401
 
 from omh.quality.agreement_stats import agreement_stats  # noqa: E402
@@ -31,8 +31,7 @@ class AgreementStatsTests(unittest.TestCase):
     def test_empty_input_is_unmeasured_never_zero(self) -> None:
         stats = agreement_stats([])
         self.assertEqual(stats["table"]["n"], 0)
-        self.assertIsNone(stats["observed_agreement"]["percent"])
-        self.assertEqual(stats["observed_agreement"]["basis"], "no_observations")
+        assert_field_checks(self, stats, "observed_agreement", percent=IS_NONE, basis="no_observations")
         assert_each_field(self.assertIsNone, stats, "cohen_kappa", "pabak")
         assert_fields(self, stats, kappa_undefined_reason="no_observations", prevalence_note="")
         self.assertEqual(reported_rate_shape_errors(stats["observed_agreement"]), ())

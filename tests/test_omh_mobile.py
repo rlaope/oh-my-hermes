@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from _assertions import assert_each_field, assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_each_field, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 
 from omh.commands import mobile as mobile_command  # noqa: E402
@@ -185,8 +185,7 @@ class HostAndSystemSnapshotTests(unittest.TestCase):
         host = mobile_status.host_snapshot(platform="darwin", run=run, read=_reader({}), now=NOW)
         system = mobile_status.system_snapshot(platform="darwin", run=run, read=_reader({}))
         self.assertIsNone(host["uptime_seconds"])
-        self.assertEqual(system["memory"], {"total_bytes": None, "used_bytes": None})
-        self.assertIsNone(system["battery"])
+        assert_field_checks(self, system, memory={"total_bytes": None, "used_bytes": None}, battery=IS_NONE)
 
     def test_linux_snapshot_from_proc(self) -> None:
         files = {
@@ -209,8 +208,7 @@ class HostAndSystemSnapshotTests(unittest.TestCase):
         host = mobile_status.host_snapshot(platform="sunos5", run=run, read=_reader({}), now=NOW)
         system = mobile_status.system_snapshot(platform="sunos5", run=run, read=_reader({}))
         self.assertIsNone(host["uptime_seconds"])
-        self.assertEqual(system["memory"], {"total_bytes": None, "used_bytes": None})
-        self.assertIsNone(system["battery"])
+        assert_field_checks(self, system, memory={"total_bytes": None, "used_bytes": None}, battery=IS_NONE)
         self.assertEqual(run.calls, [])  # type: ignore[attr-defined]
 
     def test_load_average_is_null_where_the_os_has_none(self) -> None:
@@ -229,8 +227,7 @@ class HostAndSystemSnapshotTests(unittest.TestCase):
                 mock.patch.object(mobile_status, "_windows_kernel32", return_value=None):
             system = mobile_status.system_snapshot(platform="win32", run=_runner({}), read=_reader({}))
         self.assertEqual(system["disk"]["path"], "D:\\")
-        self.assertEqual(system["memory"], {"total_bytes": None, "used_bytes": None})
-        self.assertIsNone(system["battery"])
+        assert_field_checks(self, system, memory={"total_bytes": None, "used_bytes": None}, battery=IS_NONE)
 
 
 class SessionSnapshotTests(unittest.TestCase):
@@ -269,13 +266,11 @@ class SessionSnapshotTests(unittest.TestCase):
     def test_tmux_error_of_another_kind_is_unknown(self) -> None:
         run = _runner({TMUX_LIST: (1, "", "something else\n")})
         session = mobile_status.session_snapshot(platform="darwin", run=run, which=_tmux)
-        self.assertTrue(session["tmux_available"])
-        self.assertIsNone(session["exists"])
+        assert_field_checks(self, session, tmux_available=TRUTHY, exists=IS_NONE)
 
     def test_tmux_that_times_out_is_unknown(self) -> None:
         session = mobile_status.session_snapshot(platform="darwin", run=_runner({}), which=_tmux)
-        self.assertTrue(session["tmux_available"])
-        self.assertIsNone(session["exists"])
+        assert_field_checks(self, session, tmux_available=TRUTHY, exists=IS_NONE)
 
     def test_running_session(self) -> None:
         created = int(datetime(2026, 12, 9, 2, 40, tzinfo=timezone.utc).timestamp())
@@ -290,8 +285,7 @@ class SessionSnapshotTests(unittest.TestCase):
     def test_server_running_other_sessions_only(self) -> None:
         run = _runner({TMUX_LIST: (0, "omh-mobile-old\t0\t100\n", "")})
         session = mobile_status.session_snapshot(platform="linux", run=run, which=_tmux)
-        self.assertFalse(session["exists"])
-        self.assertIsNone(session["attached_clients"])
+        assert_field_checks(self, session, exists=FALSY, attached_clients=IS_NONE)
 
 
 class ProjectionTests(unittest.TestCase):

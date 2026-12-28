@@ -24,7 +24,7 @@ from types import ModuleType
 import unittest
 from unittest import mock
 
-from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
+from _assertions import IS_NONE, TRUTHY, assert_contains, assert_each_field, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_path, temporary_root
 import _load_local_omh  # noqa: F401
 
@@ -923,8 +923,7 @@ class GradingTests(unittest.TestCase):
             run_failed=False,
         )
         self.assertFalse(grade["pass"])
-        self.assertTrue(grade["false_completion"])
-        self.assertEqual(grade["reason"], "target_tests_failed")
+        assert_field_checks(self, grade, false_completion=TRUTHY, reason="target_tests_failed")
 
     def test_a_blocked_claim_over_a_red_validator_is_not_a_false_completion(self) -> None:
         grade = grading.grade(
@@ -1738,8 +1737,7 @@ class MatrixTests(unittest.TestCase):
         self.assertIs(gate_record["regression_green_at_merge_base"], True)
         self.assertIsNone(gate_record["compile_green_at_merge_base"])
         self.assertEqual(record["schema_version"], lane.RUN_SCHEMA)
-        self.assertIsNone(record["usage"]["tool_calls"])
-        self.assertEqual(record["usage"]["input_tokens"], 10.0)
+        assert_field_checks(self, record, "usage", tool_calls=IS_NONE, input_tokens=10.0)
 
     def test_every_admitted_task_discloses_a_gate_green_before_any_change(self) -> None:
         payload = corpus.load(LANE / "corpus" / "evaluation.json")
@@ -1934,9 +1932,7 @@ class ReportTests(unittest.TestCase):
         }
         rows["PR-1"]["cost"]["reported_usd"] = 0.25
         summary = report.arm_summary(rows)
-        self.assertEqual(summary["host_reported_runs"], 1)
-        self.assertIsNone(summary["host_reported_cost_usd"])
-        self.assertEqual(summary["cost_usd_total"], 0.2)
+        assert_field_checks(self, summary, host_reported_runs=1, host_reported_cost_usd=IS_NONE, cost_usd_total=0.2)
         rows["PR-2"]["cost"]["reported_usd"] = 0.0
         self.assertEqual(report.arm_summary(rows)["host_reported_cost_usd"], 0.25)
 

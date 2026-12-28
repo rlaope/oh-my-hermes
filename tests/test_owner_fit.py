@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from _test_temp_root import temporary_project, temporary_root
-from _assertions import assert_fields
+from _assertions import FALSY, TRUTHY, assert_field_checks, assert_fields
 import _load_local_omh  # noqa: F401
 from omh.coding.coding_delegation import build_coding_delegation_payload  # noqa: E402
 from omh.coding.executor_capability_snapshots import (  # noqa: E402
@@ -255,8 +255,7 @@ class KnownUnmetCapabilityTests(unittest.TestCase):
 
     def test_the_matcher_blocks_an_owner_whose_capability_is_observed_unavailable(self) -> None:
         fit = _fit("codex", _team_blocked("codex"))
-        self.assertEqual(fit["verdict"], "blocked")
-        self.assertFalse(fit["recommendable"])
+        assert_field_checks(self, fit, verdict="blocked", recommendable=FALSY)
         assert_fields(self, fit, unmet=["worktree_isolation"], met=["parallel_agents", "background_work"])
 
     def test_the_report_never_recommends_a_blocked_owner(self) -> None:
@@ -564,8 +563,7 @@ class NamedOwnerGuardTests(unittest.TestCase):
             named_owner="codex",
             now=WITHIN_WINDOW,
         )
-        self.assertEqual(report["named_owner"], "codex")
-        self.assertTrue(report["named_owner_honoured"])
+        assert_field_checks(self, report, named_owner="codex", named_owner_honoured=TRUTHY)
         self.assertIn("worktree_isolation", str(report["named_owner_gap"]))
         self.assertEqual(report["next_action"], "confirm_named_owner_despite_capability_gap")
         # Honoured is not the same as recommended: the owner is present, and
@@ -583,8 +581,7 @@ class NamedOwnerGuardTests(unittest.TestCase):
             )
         report = payload["coding_owner_fit"]
         self.assertEqual(validate_owner_fit_report(report), [])
-        self.assertEqual(report["named_owner"], "codex")
-        self.assertTrue(report["named_owner_honoured"])
+        assert_field_checks(self, report, named_owner="codex", named_owner_honoured=TRUTHY)
         self.assertTrue(str(report["named_owner_gap"]).strip())
         self.assertNotIn("codex", report["recommended_owners"])
         # The route decision is untouched: naming an owner still selects it.

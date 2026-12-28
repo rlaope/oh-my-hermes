@@ -30,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.etree import ElementTree
 
-from _assertions import assert_each_field, assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_each_field, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
 import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
@@ -548,9 +548,7 @@ class OpenAnswerTests(unittest.TestCase):
             self.assertEqual(memory_workflow._record_staleness(stored, now=datetime.now(timezone.utc))["review_due_at"], "")
             result = confirm_project_memory_record(paths, record["record_id"])
             self.assertEqual((result["applied"], result["reason_code"], result["was_open"]), (True, "confirmed", True))
-            self.assertEqual(result["review_due_at"], "")
-            self.assertIsNone(result["stale_after_days"])
-            self.assertFalse(result["shortened"])
+            assert_field_checks(self, result, review_due_at="", stale_after_days=IS_NONE, shortened=FALSY)
             self.assertIn("no review deadline", result["next_action"])
             resolved = _stored(paths, record["record_id"])
             self.assertEqual(resolved["staleness"]["resolution"], "resolved")
@@ -568,8 +566,7 @@ class OpenAnswerTests(unittest.TestCase):
                 staleness={key: value for key, value in other["staleness"].items() if key not in {"stale_after", "review_due_at", "stale_after_days"}},
             )
             dated = confirm_project_memory_record(paths, other["record_id"], stale_after_days=30)
-            self.assertTrue(dated["applied"])
-            self.assertEqual(dated["stale_after_days"], 30)
+            assert_field_checks(self, dated, applied=TRUTHY, stale_after_days=30)
             self.assertEqual(_stored(paths, other["record_id"])["revalidation"]["deadline"], dated["review_due_at"])
 
             settled = _approved(paths, "a durable settled fact", retention_class="durable")

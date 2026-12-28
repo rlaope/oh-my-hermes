@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_excludes, assert_field_checks, assert_fields
 import _load_local_omh  # noqa: F401
 from omh.paths import OmhPaths
 from omh.surfaces.hermes_sessions import HERMES_SESSION_SCHEMA_VERSION, LIVE_WINDOW_SECONDS, observe_hermes_sessions
@@ -80,8 +80,7 @@ class HermesSessionObservationTests(unittest.TestCase):
             self.assertTrue(all("title" not in statement.lower() for statement in statements))
             self.assertTrue(all("token" not in statement.lower() for statement in statements))
             self.assertEqual(payload["schema_version"], HERMES_SESSION_SCHEMA_VERSION)
-            self.assertTrue(payload["observed"])
-            self.assertEqual(payload["reason"], "")
+            assert_field_checks(self, payload, observed=TRUTHY, reason="")
             # Two rows are open, but only the one touched within the live
             # window counts as live; the other is open and idle.
             assert_fields(self, payload, live=1, open=2, stale=1)
@@ -121,8 +120,7 @@ class HermesSessionObservationTests(unittest.TestCase):
 
             payload = observe_hermes_sessions(paths)
 
-            self.assertFalse(payload["observed"])
-            self.assertEqual(payload["reason"], "state_db_unreadable")
+            assert_field_checks(self, payload, observed=FALSY, reason="state_db_unreadable")
             self.assertFalse(payload["current_model"]["observed"])
 
     def test_special_characters_in_hermes_home_use_a_uri_safe_readonly_path(self) -> None:

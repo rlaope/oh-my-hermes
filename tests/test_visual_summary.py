@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from _assertions import assert_excludes, assert_excludes_at, assert_fields
+from _assertions import FALSY, TRUTHY, assert_excludes, assert_excludes_at, assert_field_checks, assert_fields
 from copy import deepcopy
 import json
 import unittest
@@ -217,8 +217,7 @@ class VisualSummaryTests(unittest.TestCase):
         self.assertIn("generate_visual_image", card["available_actions"])
         self.assertEqual(card["capability_detection"]["state"], "connected")
         self.assertEqual(card["capability_setup"]["schema_version"], "image_generation_setup/v1")
-        self.assertFalse(card["capability_setup"]["required"])
-        self.assertEqual(card["capability_setup"]["next_action"], "generate_visual_image")
+        assert_field_checks(self, card, "capability_setup", required=FALSY, next_action="generate_visual_image")
         self.assertIn("Do not invent facts", card["negative_prompt"])
         self.assertIn("PR review infographic", card["generation_prompt"])
         self.assertIn("hard rules between scopes", card["generation_prompt"])
@@ -251,8 +250,7 @@ class VisualSummaryTests(unittest.TestCase):
                 )
 
                 self.assertEqual(card["source_kind"], kind)
-                self.assertEqual(card["copy_mode"], "extractive_draft")
-                self.assertTrue(card["requires_human_or_hermes_review"])
+                assert_field_checks(self, card, copy_mode="extractive_draft", requires_human_or_hermes_review=TRUTHY)
                 self.assertGreaterEqual(len(card["sections"]), 3)
                 self.assertIn("missing_structured_inputs", card)
 
@@ -494,8 +492,7 @@ class VisualSummaryTests(unittest.TestCase):
         self.assertNotIn("choose_image_generator", visual_wrapper_actions("connected"))
 
         setup = image_generation_setup_fallback("unknown")
-        self.assertEqual(setup["schema_version"], "image_generation_setup/v1")
-        self.assertTrue(setup["required"])
+        assert_field_checks(self, setup, schema_version="image_generation_setup/v1", required=TRUTHY)
         assert_fields(self, setup, recommended_option="gpt-image", next_action="choose_image_generator")
         self.assertIn("GPT image tool", {option["label"] for option in setup["options"]})
         self.assertIn("not generated image", setup["setup_boundary"])

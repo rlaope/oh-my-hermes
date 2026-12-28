@@ -17,7 +17,7 @@ import json
 import unittest
 from unittest import mock
 
-from _assertions import assert_each_field, assert_fields
+from _assertions import FALSY, TRUTHY, assert_each_field, assert_field_checks, assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 import _load_local_omh  # noqa: F401
 
@@ -298,8 +298,7 @@ class EnforcementFactsTests(unittest.TestCase):
         for entry in self.facts()["limits"]:
             with self.subTest(limit=entry["limit"]):
                 if entry["enforced_here"]:
-                    self.assertTrue(entry["enforced_by"])
-                    self.assertEqual(entry["blocked_by"], "")
+                    assert_field_checks(self, entry, enforced_by=TRUTHY, blocked_by="")
                 else:
                     self.assertEqual(entry["enforced_by"], [])
                     self.assertTrue(str(entry["blocked_by"]).strip())
@@ -398,10 +397,9 @@ class EnforcementFactsTests(unittest.TestCase):
                 unsupported = module.data_boundary_enforcement_facts()
                 selected = backend("auto")
             self.assertEqual(selected, "unsupported")
-            self.assertEqual(unsupported["host_confinement_backend"], "unsupported")
-            self.assertFalse(unsupported["host_confinement_available"])
-            self.assertEqual(
-                unsupported["host_confinement_unavailable_reason"], "no_os_confinement_backend_on_this_platform"
+            assert_field_checks(self, unsupported,
+                host_confinement_backend="unsupported", host_confinement_available=FALSY,
+                host_confinement_unavailable_reason="no_os_confinement_backend_on_this_platform",
             )
             for entry in unsupported["limits"]:
                 if entry["enforcement_kind"] == "host_confinement":
@@ -411,19 +409,16 @@ class EnforcementFactsTests(unittest.TestCase):
 
         with mock.patch("sys.platform", "linux"), mock.patch.object(module, "_trusted_bwrap_present", lambda: False):
             untrusted = module.data_boundary_enforcement_facts()
-        self.assertEqual(untrusted["host_confinement_backend"], "bwrap")
-        self.assertFalse(untrusted["host_confinement_available"])
+        assert_field_checks(self, untrusted, host_confinement_backend="bwrap", host_confinement_available=FALSY)
         self.assertEqual(untrusted["host_confinement_unavailable_reason"], "bwrap_absent_or_untrusted")
 
         with mock.patch("sys.platform", "linux"), mock.patch.object(module, "_trusted_bwrap_present", lambda: True):
             trusted = module.data_boundary_enforcement_facts()
-        self.assertTrue(trusted["host_confinement_available"])
-        self.assertEqual(trusted["host_confinement_unavailable_reason"], "")
+        assert_field_checks(self, trusted, host_confinement_available=TRUTHY, host_confinement_unavailable_reason="")
 
         with mock.patch("sys.platform", "darwin"), mock.patch("os.path.exists", return_value=False):
             missing = module.data_boundary_enforcement_facts()
-        self.assertEqual(missing["host_confinement_backend"], "sandbox-exec")
-        self.assertFalse(missing["host_confinement_available"])
+        assert_field_checks(self, missing, host_confinement_backend="sandbox-exec", host_confinement_available=FALSY)
         self.assertEqual(missing["host_confinement_unavailable_reason"], "sandbox_exec_absent")
 
     def test_no_platform_answer_moves_the_pinned_revision(self) -> None:

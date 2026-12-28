@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from _assertions import assert_fields
+from _assertions import FALSY, assert_field_checks, assert_fields
 import io
 import json
 from contextlib import redirect_stdout
@@ -50,9 +50,7 @@ class TrackerContentNormalizationTests(unittest.TestCase):
         changed = normalize_tracker_content(_event(body="changed"), host_context=_host(replay_digest=accepted["canonical_digest"]))
 
         # Then: exact replay is inert, changed bytes fail closed, and ids were not normalized.
-        self.assertEqual(accepted["repository_id"], "repo-e\u0301")
-        self.assertFalse(accepted["truncated"])
-        self.assertEqual(accepted["normalization"], "none")
+        assert_field_checks(self, accepted, repository_id="repo-e\u0301", truncated=FALSY, normalization="none")
         self.assertEqual(replayed["state"], "already_seen")
         assert_fields(self, changed, state="blocked", block_reason="delivery_conflict")
 

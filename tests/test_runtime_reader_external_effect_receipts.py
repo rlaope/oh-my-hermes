@@ -25,7 +25,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_each_field
+from _assertions import FALSY, assert_each_field, assert_field_checks
 from _test_temp_root import temporary_omh_paths
 import _load_local_omh  # noqa: F401
 
@@ -129,8 +129,7 @@ class VendoredReaderReceiptRuleTests(unittest.TestCase):
 
             summary = _run_summary(paths, run_id)
 
-            self.assertFalse(summary["ci_observed"])
-            self.assertEqual(summary["ci_status"], "passed")
+            assert_field_checks(self, summary, ci_observed=FALSY, ci_status="passed")
             self.assertEqual(summary["external_effect_claims"]["unreceipted"], ["ci", "merge"])
 
     def test_a_superseding_failure_withdraws_the_earlier_success_claim(self) -> None:
@@ -161,8 +160,7 @@ class VendoredReaderReceiptRuleTests(unittest.TestCase):
 
             summary = _run_summary(paths, bare)
 
-            self.assertEqual(summary["ci_status"], "passed")
-            self.assertFalse(summary["ci_observed"])
+            assert_field_checks(self, summary, ci_status="passed", ci_observed=FALSY)
 
 
 class VendoredReaderParityTests(unittest.TestCase):

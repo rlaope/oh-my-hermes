@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes
+from _assertions import IS_NONE, assert_contains, assert_excludes, assert_field_checks
 from _test_temp_root import temporary_root
 import _load_local_omh  # noqa: F401
 
@@ -329,9 +329,7 @@ class OmhLiveAdapterTests(unittest.TestCase):
             "dispatch_id": None,
         }
         metrics = module.observation_metrics(observation)
-        self.assertEqual(metrics["tools"], 3)
-        self.assertIsNone(metrics["tokens"])
-        self.assertIsNone(metrics["cost_usd"])
+        assert_field_checks(self, metrics, tools=3, tokens=IS_NONE, cost_usd=IS_NONE)
 
     def test_manifest_declares_omh_harness_without_pi_family(self) -> None:
         manifest = json.loads((BASE / "manifest.json").read_text())

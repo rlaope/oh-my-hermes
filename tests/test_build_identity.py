@@ -21,7 +21,7 @@ import unittest
 import zipfile
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
+from _assertions import IS_NONE, assert_contains, assert_each_field, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
 
@@ -296,8 +296,7 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
                 identity = _probe(package_root)
 
                 self.assertEqual(identity["identity_status"], "unavailable")
-                self.assertIsNone(identity["commit_sha"])
-                self.assertEqual(identity["reason"], "malformed_stamped_identity")
+                assert_field_checks(self, identity, commit_sha=IS_NONE, reason="malformed_stamped_identity")
 
     def _archive_build(self, root: Path, *, commit: str, url: str) -> Path:
         """What pip leaves after installing one of this repository's GitHub archives."""
@@ -341,8 +340,7 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
             identity = _probe(package_root)
 
             self.assertEqual(identity["identity_status"], "unavailable")
-            self.assertIsNone(identity["ref"])
-            self.assertEqual(identity["reason"], "no_stamped_identity")
+            assert_field_checks(self, identity, ref=IS_NONE, reason="no_stamped_identity")
 
     def test_a_packager_stamp_wins_over_the_archive_commit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -387,8 +385,7 @@ class InstalledArtifactIdentityTests(unittest.TestCase):
             identity = _probe(package_root)
 
             assert_fields(self, identity, install_kind="unknown", identity_status="unavailable")
-            self.assertIsNone(identity["commit_sha"])
-            self.assertEqual(identity["reason"], "no_source_identity")
+            assert_field_checks(self, identity, commit_sha=IS_NONE, reason="no_source_identity")
             self.assertIn("unknown install", identity["summary"])
 
     @NEEDS_GIT
@@ -425,8 +422,7 @@ class GitUnavailableIdentityTests(unittest.TestCase):
             self.assertEqual(identity["install_kind"], "source_checkout")
             assert_fields(self, identity, identity_status="verified", identity_source="git_refs")
             self.assertEqual(identity["commit_sha"], _SHA_A)
-            self.assertIsNone(identity["dirty"])
-            self.assertEqual(identity["dirty_status"], "unknown")
+            assert_field_checks(self, identity, dirty=IS_NONE, dirty_status="unknown")
             self.assertEqual(
                 identity["summary"],
                 f"omh {__version__} (source {_SHA_A[:8]}, dirty state unknown)",
@@ -463,8 +459,7 @@ class GitUnavailableIdentityTests(unittest.TestCase):
             identity = _probe(package_root, which=lambda name: None)
 
             assert_fields(self, identity, install_kind="source_checkout", identity_status="unavailable")
-            self.assertIsNone(identity["commit_sha"])
-            self.assertEqual(identity["reason"], "git_unavailable")
+            assert_field_checks(self, identity, commit_sha=IS_NONE, reason="git_unavailable")
             self.assertIn("git not available", identity["summary"])
 
     def test_a_git_timeout_never_becomes_a_revision(self) -> None:
@@ -482,8 +477,7 @@ class GitUnavailableIdentityTests(unittest.TestCase):
             )
 
             self.assertEqual(identity["identity_status"], "unavailable")
-            self.assertIsNone(identity["commit_sha"])
-            self.assertEqual(identity["reason"], "git_probe_failed")
+            assert_field_checks(self, identity, commit_sha=IS_NONE, reason="git_probe_failed")
 
     def test_a_confirmed_work_tree_with_an_unreadable_head_stays_unavailable(self) -> None:
         with temporary_root(resolve=True) as root:

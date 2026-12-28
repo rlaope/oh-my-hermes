@@ -3,7 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 import unittest
 
-from _assertions import assert_fields
+from _assertions import FALSY, TRUTHY, assert_field_checks, assert_fields
 import _load_local_omh  # noqa: F401
 from omh.workflows.lifecycle_growth_contracts import (
     build_analysis_cancellation,
@@ -177,8 +177,7 @@ class AnalysisRunSelectionTests(unittest.TestCase):
 
         self.assertEqual(mixed["reason_codes"], ["analysis run record 1 is invalid"])
         self.assertEqual(mixed["selected_run_ref"], "analysis_run_01")
-        self.assertTrue(oversized["reason_codes"])
-        self.assertEqual(oversized["selection_state"], "none")
+        assert_field_checks(self, oversized, reason_codes=TRUTHY, selection_state="none")
 
     def test_given_an_in_flight_run_when_another_is_requested_then_it_holds_until_reconciled(self) -> None:
         pending = route_lifecycle_analysis_request(self._runs(), reconciliation_state="pending")
@@ -274,8 +273,7 @@ class AnalysisReadinessTests(unittest.TestCase):
                 artifacts["readout"] = _readout(analysis_status=_status_input_for(state))
                 readiness = prepare_lifecycle_growth(artifacts)
 
-                self.assertEqual(readiness["verdict"], "HOLD")
-                self.assertFalse(readiness["launch_ready"])
+                assert_field_checks(self, readiness, verdict="HOLD", launch_ready=FALSY)
                 self.assertIn("the latest analysis run is still in flight; reconcile it before preparing another", readiness["hold_reasons"])
 
     def test_given_a_completed_analysis_on_a_shipping_readout_when_prepared_then_launch_stays_ready(self) -> None:

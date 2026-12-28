@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_excludes, assert_field_checks, assert_fields
 import _load_local_omh  # noqa: F401
 
 from _delegation_state import PARENT, homes, stop  # noqa: E402
@@ -280,8 +280,7 @@ class ExtendedProducerRepairTests(unittest.TestCase):
                 self.assertEqual(len(saved["repairs"]["api"]), 3)
                 writer, reader = saved["nodes"][-2:]
                 self.assertEqual(writer["write_scope"], ["api.py"])
-                self.assertTrue(reader["read_only"])
-                self.assertEqual(reader["write_scope"], [])
+                assert_field_checks(self, reader, read_only=TRUTHY, write_scope=[])
 
     def test_synchronous_exit_without_stop_is_observed(self):
         with homes() as home:
@@ -680,8 +679,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
         with homes() as home:
             stopped = _exhaust_verifier(home, run="cont", with_criteria=True, with_independent_sibling=True)
             assert_fields(self, stopped, state="stopped", verdict="verify_failed")
-            self.assertTrue(stopped["continuation"]["available"])
-            self.assertEqual(stopped["continuation"]["remaining"], 1)
+            assert_field_checks(self, stopped, "continuation", available=TRUTHY, remaining=1)
 
             # Exhausted root remains terminal (#3241): repair refused and ready never re-offers verify.
             reopen = call(action="repair", run="cont", node="verify", nodes=[node("vfix", prompt=_prompt("try again"))])
@@ -744,8 +742,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             self.assertEqual(node_states["verify"], "failed")
             self.assertEqual(node_states["blocked-after"], "held")
             self.assertEqual(node_states["indep-docs"], "accepted")
-            self.assertFalse(after["continuation"]["available"])
-            self.assertEqual(after["continuation"]["reason"], "continuation_limit_reached")
+            assert_field_checks(self, after, "continuation", available=FALSY, reason="continuation_limit_reached")
 
             # A second continuation round is refused with an actionable reason.
             second = call(
@@ -797,8 +794,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             reset_open_run_nudge()
             status = call(action="status", run="paused-run")
             self.assertEqual(status["state"], "paused")
-            self.assertFalse(status["continuation"]["available"])
-            self.assertEqual(status["continuation"]["reason"], "run_paused")
+            assert_field_checks(self, status, "continuation", available=FALSY, reason="run_paused")
             refused = call(action="extend", run="paused-run", nodes=[node("indep", scope=("docs/a.md",), prompt=_prompt("x"))])
             self.assertEqual((refused["status"], refused["reason"]), ("refused", "run_paused"))
             self.assertIsNone(waiting_run(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes)))
@@ -819,8 +815,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             reset_open_run_nudge()
             status = call(action="status", run="cancelled-run")
             self.assertEqual(status["state"], "cancelled")
-            self.assertFalse(status["continuation"]["available"])
-            self.assertEqual(status["continuation"]["reason"], "run_cancelled")
+            assert_field_checks(self, status, "continuation", available=FALSY, reason="run_cancelled")
             refused = call(action="extend", run="cancelled-run", nodes=[node("indep", scope=("docs/a.md",), prompt=_prompt("x"))])
             self.assertEqual((refused["status"], refused["reason"]), ("refused", "run_cancelled"))
             self.assertIsNone(waiting_run(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes)))
@@ -832,8 +827,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             exhausted_budget = {"limit": 4, "spent": 4, "remaining": 0}
             with patch.object(dag_tool, "oneshot_budget", return_value=exhausted_budget):
                 status = call(action="status", run="oneshot-run")
-                self.assertFalse(status["continuation"]["available"])
-                self.assertEqual(status["continuation"]["reason"], "oneshot_budget_exhausted")
+                assert_field_checks(self, status, "continuation", available=FALSY, reason="oneshot_budget_exhausted")
                 refused = call(action="extend", run="oneshot-run", nodes=[node("indep", scope=("docs/a.md",), prompt=_prompt("x"))])
                 self.assertEqual((refused["status"], refused["reason"]), ("refused", "oneshot_budget_exhausted"))
 
@@ -846,8 +840,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
                           "cache_read": 0, "cache_write": 0, "cost_usd": 0.75}
             with patch.object(dag_tool, "closing_usage", return_value=fake_usage):
                 status = call(action="status", run="usd-run")
-                self.assertFalse(status["continuation"]["available"])
-                self.assertEqual(status["continuation"]["reason"], "spend_limit_reached")
+                assert_field_checks(self, status, "continuation", available=FALSY, reason="spend_limit_reached")
                 self.assertIn("spend_limit_reached", status["say"])
                 refused = call(action="extend", run="usd-run", nodes=[node("indep", scope=("docs/a.md",), prompt=_prompt("x"))])
                 self.assertEqual((refused["status"], refused["reason"]), ("refused", "spend_limit_reached"))

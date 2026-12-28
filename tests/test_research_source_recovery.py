@@ -10,7 +10,7 @@ and live-page and historical-capture evidence kept apart.
 
 from __future__ import annotations
 
-from _assertions import assert_fields
+from _assertions import IS_NONE, assert_field_checks, assert_fields
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -78,8 +78,7 @@ class FailureClassHandoffFixtureTests(unittest.TestCase):
         for failure_class in RECOVERABLE_FAILURE_CLASSES:
             with self.subTest(failure_class=failure_class):
                 plan = _plan(failure_class=failure_class, freshness_constraint="published after 2026-01-01")
-                self.assertEqual(plan["action"], "handoff")
-                self.assertIsNone(plan["record"])
+                assert_field_checks(self, plan, action="handoff", record=IS_NONE)
                 handoff = plan["handoff"]
                 self.assertEqual(tuple(sorted(handoff)), HANDOFF_KEYS)
                 self.assertEqual(handoff["capability"], RECOVERY_CAPABILITY)
@@ -104,8 +103,7 @@ class FailureClassHandoffFixtureTests(unittest.TestCase):
         for overrides, reason in cases:
             with self.subTest(overrides=overrides):
                 plan = _plan(**overrides)
-                self.assertEqual(plan["action"], "unresolved_gap")
-                self.assertIsNone(plan["handoff"])
+                assert_field_checks(self, plan, action="unresolved_gap", handoff=IS_NONE)
                 record = plan["record"]
                 self.assertEqual(validate_research_source_recovery(record), [])
                 self.assertEqual(record["outcome"], "unresolved_gap")

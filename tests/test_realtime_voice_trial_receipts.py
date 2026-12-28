@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_contains_at, assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_contains, assert_contains_at, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 from omh.quality.routing_precision import ROUTING_INTERVENTION_CASES, ROUTING_PRECISION_CASES
@@ -171,8 +171,7 @@ class LatencyEligibilityTests(unittest.TestCase):
     def test_latency_needs_one_timing_reference(self) -> None:
         untimed = _turn(timing_reference="unavailable", milestones=dict.fromkeys(TURN_MILESTONES, None))
         reading = turn_latency(untimed)
-        self.assertFalse(reading["eligible"])
-        self.assertEqual(reading["basis"], "no_declared_timing_reference")
+        assert_field_checks(self, reading, eligible=FALSY, basis="no_declared_timing_reference")
         self.assertIsNone(reading["first_audible_output_ms"])
         # Milestones without a reference are refused outright, not merely ignored.
         with self.assertRaises(RealtimeVoiceTrialError) as mixed:
@@ -182,8 +181,7 @@ class LatencyEligibilityTests(unittest.TestCase):
     def test_latency_needs_a_complete_milestone_sequence(self) -> None:
         partial = _turn(milestones={**_CLEAN_MILESTONES, "final_transcript": None, "first_output_audio": None})
         reading = turn_latency(partial)
-        self.assertFalse(reading["eligible"])
-        self.assertEqual(reading["basis"], "incomplete_milestone_sequence")
+        assert_field_checks(self, reading, eligible=FALSY, basis="incomplete_milestone_sequence")
 
     def test_latency_needs_an_unsplit_turn(self) -> None:
         split = _turn(integrity={**_CLEAN_INTEGRITY, "segmentation": "premature_split"})
@@ -205,8 +203,7 @@ class LatencyEligibilityTests(unittest.TestCase):
         answer = answer_realtime_voice_readiness(
             _receipt(turns=(_turn(timing_reference="unavailable", milestones=dict.fromkeys(TURN_MILESTONES, None)),))
         )
-        self.assertEqual(answer["latency"]["eligible_turn_count"], 0)
-        self.assertIsNone(answer["latency"]["first_audible_output_ms_max"])
+        assert_field_checks(self, answer, "latency", eligible_turn_count=0, first_audible_output_ms_max=IS_NONE)
         self.assertEqual(answer["latency"]["basis"], "no_turn_earned_a_latency_reading")
         self.assertEqual(answer["dimensions"]["latency"]["state"], "hold")
 
@@ -642,12 +639,9 @@ class SeparatedStateTests(unittest.TestCase):
             )
         )
         self.assertEqual(sorted(answer["states"]), sorted(READINESS_STATE_KEYS))
-        self.assertTrue(answer["states"]["connector_configured"])
-        self.assertTrue(answer["states"]["synthetic_trial_passed"])
-        self.assertFalse(answer["states"]["actual_environment_trial_passed"])
-        self.assertTrue(answer["states"]["voice_turn_observed"])
-        self.assertFalse(answer["states"]["tool_action_observed"])
-        self.assertTrue(answer["states"]["session_completed"])
+        assert_field_checks(self, answer, "states", connector_configured=TRUTHY, synthetic_trial_passed=TRUTHY)
+        assert_field_checks(self, answer, "states", actual_environment_trial_passed=FALSY, voice_turn_observed=TRUTHY)
+        assert_field_checks(self, answer, "states", tool_action_observed=FALSY, session_completed=TRUTHY)
 
     def test_a_prepared_voice_connector_card_observes_nothing(self) -> None:
         payload = build_chat_interaction_payload(

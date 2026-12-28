@@ -17,7 +17,7 @@ the moment it is written down, whether or not anything has imported it yet.
 
 from __future__ import annotations
 
-from _assertions import assert_contains_at, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains_at, assert_excludes, assert_field_checks, assert_fields
 import ast
 import re
 import unittest
@@ -127,8 +127,7 @@ class RowPermissionBlockedTests(unittest.TestCase):
                 "workspace_preflight": {"ok": True},
             }
         )
-        self.assertTrue(plan["allowed_rerun"])
-        self.assertEqual(plan["resume_unit_id"], "core")
+        assert_field_checks(self, plan, allowed_rerun=TRUTHY, resume_unit_id="core")
 
     def test_a_failing_preflight_is_not_a_pass(self) -> None:
         plan = recovery_plan(
@@ -262,8 +261,7 @@ class RowDataMissingTests(unittest.TestCase):
         plan = recovery_plan(
             {"unit_id": "core", "unit_state": "data_missing", "objects_present": True}
         )
-        self.assertTrue(plan["allowed_rerun"])
-        self.assertEqual(plan["resume_unit_id"], "core")
+        assert_field_checks(self, plan, allowed_rerun=TRUTHY, resume_unit_id="core")
 
     def test_a_workspace_preflight_blocking_on_objects_takes_the_objects_row(self) -> None:
         plan = recovery_plan(
@@ -325,9 +323,7 @@ class RowAwaitingInputTests(unittest.TestCase):
         plan = recovery_plan({"unit_id": "core", "unit_state": "awaiting_input"})
         self.assertEqual(plan["cause"], CAUSE_AWAITING_INPUT)
         self.assertEqual(plan["action"], ACTION_ANSWER_OR_CANCEL)
-        self.assertEqual(plan["requires"], [])
-        self.assertFalse(plan["allowed_rerun"])
-        self.assertEqual(plan["resume_unit_id"], "")
+        assert_field_checks(self, plan, requires=[], allowed_rerun=FALSY, resume_unit_id="")
 
 
 class RowMappedThroughTests(unittest.TestCase):
@@ -337,9 +333,7 @@ class RowMappedThroughTests(unittest.TestCase):
                 plan = recovery_plan({"unit_id": "core", "failure_kind": kind})
                 self.assertEqual(plan["cause"], cause)
                 self.assertEqual(plan["action"], ACTION_REPORT_OR_CHOOSE_RECOVERY)
-                self.assertEqual(plan["requires"], [])
-                self.assertTrue(plan["allowed_rerun"])
-                self.assertFalse(plan["blocks_new_worker"])
+                assert_field_checks(self, plan, requires=[], allowed_rerun=TRUTHY, blocks_new_worker=FALSY)
 
     def test_auth_requires_the_credential_to_be_repaired_first(self) -> None:
         plan = recovery_plan({"unit_id": "core", "failure_kind": "auth_shaped"})
@@ -370,8 +364,7 @@ class RowMappedThroughTests(unittest.TestCase):
         recorded = recovery_plan(
             {"unit_id": "media", "failure_kind": "capability_gate", "capability_evidence_recorded": True}
         )
-        self.assertTrue(recorded["allowed_rerun"])
-        self.assertEqual(recorded["unmet"], [])
+        assert_field_checks(self, recorded, allowed_rerun=TRUTHY, unmet=[])
 
     def test_nothing_recorded_claims_no_cause_specific_repair(self) -> None:
         plan = recovery_plan({"unit_id": "core"})

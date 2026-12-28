@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from _assertions import assert_contains, assert_each_field, assert_fields
+from _assertions import FALSY, assert_contains, assert_each_field, assert_field_checks, assert_fields
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -123,8 +123,7 @@ class AgentReaderTests(unittest.TestCase):
 
     def test_a_human_only_wiki_carries_no_agent_rules(self) -> None:
         blueprint = _blueprint(text="a wiki for my teammates", audience_scale="team")
-        self.assertFalse(blueprint["agent_readers"])
-        self.assertEqual(blueprint["agent_reader_rules"], [])
+        assert_field_checks(self, blueprint, agent_readers=FALSY, agent_reader_rules=[])
 
     def test_agent_readers_get_the_requirements_a_person_does_not_need(self) -> None:
         blueprint = _blueprint(text="the agent reads this too", audience_scale="team")
@@ -234,8 +233,7 @@ class BlueprintTests(unittest.TestCase):
 
     def test_unowned_wiki_is_recorded_rather_than_assumed(self) -> None:
         blueprint = _blueprint(text="a wiki for myself", audience_scale="personal")
-        self.assertEqual(blueprint["maintenance"]["owner"], "unmaintained")
-        self.assertFalse(blueprint["maintenance"]["owner_known"])
+        assert_field_checks(self, blueprint, "maintenance", owner="unmaintained", owner_known=FALSY)
 
     def test_answered_interview_leaves_no_open_questions(self) -> None:
         blueprint = _blueprint(

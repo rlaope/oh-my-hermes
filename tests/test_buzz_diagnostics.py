@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from _assertions import assert_each_field, assert_excludes, assert_fields
+from _assertions import FALSY, IS_NONE, assert_each_field, assert_excludes, assert_field_checks, assert_fields
 import json
 import os
 from pathlib import Path
@@ -70,8 +70,7 @@ class BuzzDiagnosticsTests(unittest.TestCase):
             assert_fields(self, payload, status="unverified", reason_code="buzz_cli_present_not_executed")
             self.assertTrue(payload["installed"])
             self.assertEqual(payload["executable"], str(executable.resolve()))
-            self.assertIsNone(payload["version"])
-            self.assertFalse(payload["observed"])
+            assert_field_checks(self, payload, version=IS_NONE, observed=FALSY)
             self.assertNotIn("nsec-secret-do-not-print", json.dumps(payload))
 
     def test_probe_never_discovers_buzz_from_ambient_path(self) -> None:
@@ -116,8 +115,7 @@ class BuzzDiagnosticsTests(unittest.TestCase):
             payload = probe_buzz(paths, environ={"HOME": str(root), "PATH": ""})
 
             assert_each_field(self.assertTrue, payload, "configured", "credential_present")
-            self.assertEqual(payload["status"], "missing")
-            self.assertIsNone(payload["executable"])
+            assert_field_checks(self, payload, status="missing", executable=IS_NONE)
 
 
 if __name__ == "__main__":

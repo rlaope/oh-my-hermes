@@ -30,7 +30,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import FALSY, assert_contains, assert_excludes, assert_field_checks, assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID, AWS_TEMPORARY_ACCESS_KEY_ID
 import _load_local_omh  # noqa: F401
 
@@ -949,8 +949,7 @@ class AccountAuthorizationTests(unittest.TestCase):
             selected_executor_profile=None,
             dispatch_policy="prepare_only",
         )["account_authorization"]
-        self.assertFalse(block["required"])
-        self.assertEqual(block["accounts"], [])
+        assert_field_checks(self, block, required=FALSY, accounts=[])
 
     def test_the_four_states_are_derived_from_signals_the_caller_already_read(self) -> None:
         envelope = _envelope()
@@ -1136,8 +1135,7 @@ class ContractTests(unittest.TestCase):
                 safety_profile_revision="rev-frozen",
                 confirmation_ladder="risky_action",
             )
-        self.assertFalse(result["minted"])
-        self.assertEqual(result["outcome"], "refused")
+        assert_field_checks(self, result, minted=FALSY, outcome="refused")
         self.assertIn("run_id is required", result["error"])
 
     def test_the_data_boundary_rows_come_from_the_801_facts_and_not_a_second_label_set(self) -> None:

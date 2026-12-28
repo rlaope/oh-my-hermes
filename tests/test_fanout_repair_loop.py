@@ -22,7 +22,7 @@ from typing import Any
 import unittest
 from unittest import mock
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import TRUTHY, assert_excludes, assert_field_checks, assert_fields
 from _fanout_fixtures import _git, _prompted_sidecar as _sidecar, _ready, _write
 import _load_local_omh  # noqa: F401
 
@@ -210,8 +210,7 @@ class RepairReachesVerifiedTests(unittest.TestCase):
         core = _unit(summary)
 
         self.assertEqual(len(harness.prompts), 2)
-        self.assertEqual(core["unit_state"], "verified")
-        self.assertTrue(core["integration_ready"])
+        assert_field_checks(self, core, unit_state="verified", integration_ready=TRUTHY)
         self.assertEqual(summary["integration_ready_units"], ["core"])
         repair = core["repair"]
         self.assertEqual(repair["schema_version"], FANOUT_UNIT_REPAIR_SCHEMA_VERSION)
@@ -305,8 +304,7 @@ class RepairStopsBlockedTests(unittest.TestCase):
         self.assertEqual(repair["stop_reason"], REPAIR_BUDGET_EXHAUSTED)
         self.assertEqual(repair["blocked_reason"], REPAIR_BUDGET_EXHAUSTED)
         self.assertEqual(repair["last_failing_check"]["command"], _CHECK)
-        self.assertEqual(repair["last_failing_check"]["exit_code"], 1)
-        self.assertTrue(repair["last_failing_check"]["observed_at"])
+        assert_field_checks(self, repair, "last_failing_check", exit_code=1, observed_at=TRUTHY)
         self.assertEqual([attempt["attempt"] for attempt in repair["attempts"]], [1, 2])
         self.assertEqual(core["unit_state"], "failed")
         self.assertEqual(core["unit_state_reason"], REPAIR_BUDGET_EXHAUSTED)

@@ -23,6 +23,34 @@ def assert_fields(
             raise
 
 
+TRUTHY = object()
+FALSY = object()
+IS_NONE = object()
+IS_NOT_NONE = object()
+
+
+def assert_field_checks(
+    case: TestCase, record: Mapping[str, Any] | Sequence[Any], /, *path: str | int, **checks: object,
+) -> None:
+    """Compare literal fields and apply explicit truth or identity checks in order."""
+    for key, check in checks.items():
+        target: Any = _lookup(record, path)
+        try:
+            if check is TRUTHY:
+                case.assertTrue(target[key])
+            elif check is FALSY:
+                case.assertFalse(target[key])
+            elif check is IS_NONE:
+                case.assertIsNone(target[key])
+            elif check is IS_NOT_NONE:
+                case.assertIsNotNone(target[key])
+            else:
+                case.assertEqual(target[key], check)
+        except case.failureException as error:
+            error.add_note(f"Field {key!r}")
+            raise
+
+
 def assert_attributes(case: TestCase, record: object, /, **expected: object) -> None:
     """Read and compare each attribute independently, in the specified order."""
     for name, value in expected.items():

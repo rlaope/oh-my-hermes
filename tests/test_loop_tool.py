@@ -36,7 +36,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_each_field, assert_excludes, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 from _module_patch import patch_modules
 from _standalone_bundle import run_in_no_package_host
@@ -374,8 +374,7 @@ class ToolCliParityTests(_LoopHome):
             loop_id=_TOOL_LOOP,
         )
         self.assert_card_parity(cli_started, tool_started)
-        self.assertEqual(tool_started["record_revision"], 1)
-        self.assertTrue(tool_started["mutation_applied"])
+        assert_field_checks(self, tool_started, record_revision=1, mutation_applied=TRUTHY)
 
     def test_start_records_the_tool_as_the_origin(self) -> None:
         self.start_both()
@@ -1501,8 +1500,7 @@ class SkewedPackageHostTests(unittest.TestCase):
                         _SKEWED_HOST_CALLS.replace("@FINDER@", finder), cwd=root, extra_paths=(site,)
                     )
                 loop = observed["loop"]
-                self.assertEqual(loop["error"], "service_unavailable")
-                self.assertFalse(loop["mutation_applied"])
+                assert_field_checks(self, loop, error="service_unavailable", mutation_applied=FALSY)
                 backend = loop["package_backend"]
                 self.assertEqual(backend["status"], status)
                 self.assertNotEqual(backend["status"], "absent")
@@ -1644,8 +1642,7 @@ class InterpreterSiteOffPathTests(unittest.TestCase):
             observed = self._host(root, installed=True)
             self.assertEqual(list((root / ".omh").rglob("cycle.json")), [])
         # The reporter's own check: the interpreter alone imports it.
-        self.assertTrue(observed["importable_alone"])
-        self.assertFalse(observed["omh_spec"])
+        assert_field_checks(self, observed, importable_alone=TRUTHY, omh_spec=FALSY)
         own_site = observed["own_site"]
         loop = observed["loop"]
         self.assertEqual(loop["error"], "service_unavailable")
@@ -1768,8 +1765,7 @@ class RegistrationMirrorTests(unittest.TestCase):
             if entry["name"] == "omh_loop"
         )
         self.assertTrue(row["supported_by_cli_backend"])
-        self.assertEqual(row["cli_backend_surface"], "omh loop")
-        self.assertFalse(row["observed_in_this_environment"])
+        assert_field_checks(self, row, cli_backend_surface="omh loop", observed_in_this_environment=FALSY)
 
     def test_the_handler_signature_matches_the_neighbours(self) -> None:
         source = ast.parse((_BUNDLE / "tools" / "loop_tool.py").read_text(encoding="utf-8"))

@@ -25,7 +25,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
+from _assertions import TRUTHY, assert_contains_at, assert_excludes, assert_excludes_at, assert_field_checks, assert_fields
 from _local_package import load_local_package
 from _module_patch import patch_modules
 
@@ -801,8 +801,7 @@ class IdentityNodeTests(unittest.TestCase):
         self.assertNotIn("identity", calls["c"])
         # Same category, different selection: grouped by identity as well.
         attempts = {item["id"]: item["attempts"][-1] for item in record["nodes"]}
-        self.assertEqual(attempts["a"]["identity"], "custom:qa")
-        self.assertTrue(attempts["a"]["identity_digest"])
+        assert_field_checks(self, attempts, "a", identity="custom:qa", identity_digest=TRUTHY)
         self.assertEqual(attempts["b"]["identity"], "builtin:builder")
         self.assertNotIn("identity", attempts["c"])
         rows = {row["id"]: row for row in status["nodes"]}
@@ -2337,8 +2336,7 @@ class ClosingUsageTests(unittest.TestCase):
             self._finish(home, "api")
             self._counted(home, "child-verify", 400, 0, 0, 50)
             partial = self._finish(home, "verify")
-        self.assertEqual(partial["usage"]["cost_usd"], 0.02)
-        self.assertTrue(partial["usage"]["cost_partial"])
+        assert_field_checks(self, partial, "usage", cost_usd=0.02, cost_partial=TRUTHY)
         self.assertEqual(partial["usage_line"], "DAG feat · 2 children · 1.6k tokens · cache 0.0% · ≥$0.0200 (1/2 priced)")
         with homes() as home:
             self._run(home)

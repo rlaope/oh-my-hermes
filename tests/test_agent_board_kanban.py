@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack, runtime_checkable
 if TYPE_CHECKING:
     from omh.workflows.agent_board import AgentBoard, AgentBoardRequest, HostIdentity, NativeAction
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import IS_NONE, TRUTHY, assert_excludes, assert_field_checks, assert_fields
 from _cli_harness import cli_homes, run_cli
 
 # Preserve helper exports while sharing the exact fixture with component QA.
@@ -419,8 +419,7 @@ class AgentBoardFoundation(unittest.TestCase):
         _ = schemas["kanban_create"]["properties"].pop("skills")
         result = self.prepare(self.board(), request("create", "lane-1", lane), schemas=schemas)
         self.assertEqual((result["state"], result["reason"]), ("unavailable", "missing_capability"))
-        self.assertEqual(result["missing_capabilities"], ["schema:kanban_create"])
-        self.assertIsNone(result["native_action"])
+        assert_field_checks(self, result, missing_capabilities=["schema:kanban_create"], native_action=IS_NONE)
         # The same host still admits a create that does not name the missing field.
         plain = self.prepare(self.board(), request("create", "lane-2", {"title": "t", "assignee": "worker-profile"}),
                              schemas=schemas)
@@ -474,8 +473,7 @@ class AgentBoardFoundation(unittest.TestCase):
                                             profile="second-profile"))
         self.assertEqual(retry["argument_digest"], prepared["argument_digest"])
         self.assertEqual(retry["request_ref"], prepared["request_ref"])
-        self.assertEqual(retry["state"], "observed")
-        self.assertIsNone(retry["native_action"])
+        assert_field_checks(self, retry, state="observed", native_action=IS_NONE)
         self.assertEqual(retry["observed_receipts"][0]["task_id"], "T-native")
         changed = request(arguments={"title": "changed", "assignee": "qa-profile"})
         refused = self.prepare(board, changed)
@@ -562,8 +560,7 @@ class AgentBoardFoundation(unittest.TestCase):
                 _ = self.begin(board, prepared)
                 receipt = self.observe(board, prepared, result)
                 assert receipt is not None
-                self.assertEqual(receipt["state"], "failed")
-                self.assertTrue(receipt["requires_reconciliation"])
+                assert_field_checks(self, receipt, state="failed", requires_reconciliation=TRUTHY)
                 self.assertNotIn("task_id", receipt)
                 self.assertNotIn("private", json.dumps(board.snapshot()))
 
@@ -725,8 +722,7 @@ class AgentBoardFoundation(unittest.TestCase):
             _ = self.observe(board, prepared, {"ok": True, "task_id": "T1"}, f"call-{i}")
         snapshot = board.snapshot()
         self.assertEqual(len(snapshot["operation_facts"]), 32)
-        self.assertTrue(snapshot["truncated"])
-        self.assertEqual(snapshot["observation_ref"], "observation:34")
+        assert_field_checks(self, snapshot, truncated=TRUTHY, observation_ref="observation:34")
         for i in range(34, 200):
             result = self.prepare(board, request("heartbeat", f"beat-{i}", {}, task_id="T1"))
             self.assertEqual(result["state"], "prepared")
@@ -885,8 +881,7 @@ class AgentBoardFoundation(unittest.TestCase):
             assert_fields(self, result, "cleanup", errors=[], terminated_processes=[])
             self.assertEqual(result["observations"]["native_calls"], 0)
             if case != "K7":
-                self.assertTrue(result["observations"]["component_pass"])
-                self.assertTrue(result["observations"]["decisive_assertions"])
+                assert_field_checks(self, result, "observations", component_pass=TRUTHY, decisive_assertions=TRUTHY)
                 self.assertTrue(result["cleanup"]["removed_paths"])
             else:
                 checks = result["observations"]["checks"]

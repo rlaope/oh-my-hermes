@@ -37,7 +37,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import TRUTHY, assert_contains, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 
@@ -430,8 +430,7 @@ class WatchRecoveryCliTests(unittest.TestCase):
             self.assertEqual(last_check["schema_version"], "omh_update_check_cache/v2")
             self.assertEqual(last_check["ancestry"], "cursor_unreachable")
             assert_fields(self, last_check, watched_branch="main", branch_generation=0)
-            self.assertEqual(last_check["gap"]["status"], "open")
-            self.assertTrue(last_check["gap"]["since"])
+            assert_field_checks(self, last_check, "gap", status="open", since=TRUTHY)
             self.assertTrue(last_check["recovery_attempts"])
 
     def test_status_human_output_names_the_open_gap(self) -> None:
@@ -480,8 +479,7 @@ class WatchRecoveryCliTests(unittest.TestCase):
             status, stdout, stderr = run_cli(_base(root) + ["update-check", "accept-gap", "--json"])
             self.assertEqual((status, stderr), (0, ""))
             payload = json.loads(stdout)
-            self.assertEqual(payload["schema_version"], "omh_update_check_status/v1")
-            self.assertTrue(payload["accepted"])
+            assert_field_checks(self, payload, schema_version="omh_update_check_status/v1", accepted=TRUTHY)
             self.assertEqual(payload["gap"]["status"], "accepted")
 
 

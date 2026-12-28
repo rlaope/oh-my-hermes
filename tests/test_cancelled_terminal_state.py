@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_each_field, assert_fields
+from _assertions import FALSY, TRUTHY, assert_each_field, assert_field_checks, assert_fields
 from _test_temp_root import temporary_project_from_name
 import _load_local_omh  # noqa: F401
 from omh.coding.executor_progress import (  # noqa: E402
@@ -147,8 +147,7 @@ class CancelledLifecycleTests(unittest.TestCase):
             run_id = self._cancelled_run(paths)
 
             delegation = json.loads((paths.runtime_runs_dir / run_id / "delegation.json").read_text())
-            self.assertEqual(delegation["result"], "cancelled")
-            self.assertTrue(delegation["observed"])
+            assert_field_checks(self, delegation, result="cancelled", observed=TRUTHY)
 
     def test_the_status_surfaces_cancellation_apart_from_a_blocker(self) -> None:
         with temporary_project_from_name(_paths) as paths:
@@ -161,8 +160,7 @@ class CancelledLifecycleTests(unittest.TestCase):
             self.assertNotIn("blocked", status["safe_summary"])
 
             reported = report_codex_delegation_lifecycle(paths, run_id)
-            self.assertEqual(reported["lifecycle_status"], "cancelled")
-            self.assertFalse(reported["can_report_completion"])
+            assert_field_checks(self, reported, lifecycle_status="cancelled", can_report_completion=FALSY)
             self.assertIn("re-dispatched or resumed", reported["blocking_reason"])
 
     def test_a_cancelled_run_cannot_record_verification(self) -> None:

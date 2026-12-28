@@ -20,7 +20,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_contains, assert_field_checks, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import assert_cli_json, run_cli
 from omh.paths import resolve_paths  # noqa: E402
@@ -198,8 +198,7 @@ class ShadowPayloadIsTheRoutersPayloadTests(unittest.TestCase):
         self.assertEqual(len(observations), 1)
         observation = observations[0]
         assert_fields(self, observation, "route_question", mode="off", mode_source="omh_config")
-        self.assertTrue(observation["route_question"]["built"])
-        self.assertFalse(observation["route_question"]["asked"])
+        assert_field_checks(self, observation, "route_question", built=TRUTHY, asked=FALSY)
         self.assertEqual(observation["message_sha256"], message_digest(UNDECIDABLE_MESSAGE))
         shadow["route"].pop("route_question")
         self.assertEqual(self._emitted(off), self._emitted(shadow))
@@ -234,8 +233,7 @@ class ShadowPayloadIsTheRoutersPayloadTests(unittest.TestCase):
             paths = resolve_paths(omh_home=root / "omh", hermes_home=root / "hermes")
             hint = build_chat_route_hint_payload(UNDECIDABLE_MESSAGE, source="discord", paths=paths)
             unset = build_chat_route_hint_payload(UNDECIDABLE_MESSAGE, source="discord", paths=None)
-        self.assertIsNone(hint["route_question"])
-        self.assertEqual(hint["route_question_answerers"], [])
+        assert_field_checks(self, hint, route_question=IS_NONE, route_question_answerers=[])
         self.assertIsInstance(unset["route_question"], dict)
 
 
@@ -540,8 +538,7 @@ class ShadowReportTests(unittest.TestCase):
                 root / ".omh" / "runtime" / "route-questions", root / ".omh" / "runtime" / "runs", since=""
             )
         self.assertEqual(report["answers"]["unjoined"], 1)
-        self.assertEqual(report["rates"]["agreement_rate"]["denominator"], 0)
-        self.assertIsNone(report["rates"]["agreement_rate"]["percent"])
+        assert_field_checks(self, report, "rates", "agreement_rate", denominator=0, percent=IS_NONE)
 
     def test_wrapper_routes_and_answers_share_an_inclusive_window(self) -> None:
         with temporary_root() as root:
@@ -622,8 +619,7 @@ class ShadowReportTests(unittest.TestCase):
         for rate in report["rates"].values():
             self.assertEqual(reported_rate_shape_errors(rate), ())
             self.assertIsNone(rate["percent"])
-        self.assertIsNone(report["cost"]["per_turn_usd"])
-        self.assertEqual(report["cost"]["basis"], "no_model_named")
+        assert_field_checks(self, report, "cost", per_turn_usd=IS_NONE, basis="no_model_named")
         self.assertIn("unmeasured", format_route_question_shadow_report(report))
 
     def test_off_is_recorded_as_built_but_not_asked(self) -> None:
@@ -636,9 +632,7 @@ class ShadowReportTests(unittest.TestCase):
             (routing_path,) = (root / ".omh" / "runtime" / "runs").glob("*/routing.json")
             routing = json.loads(routing_path.read_text(encoding="utf-8"))
         self.assertNotIn("route_question", payload["route"])
-        self.assertEqual(routing["route_question"]["mode"], "off")
-        self.assertTrue(routing["route_question"]["built"])
-        self.assertFalse(routing["route_question"]["asked"])
+        assert_field_checks(self, routing, "route_question", mode="off", built=TRUTHY, asked=FALSY)
         self.assertEqual(routing["message_sha256"], message_digest(UNDECIDABLE_MESSAGE))
 
 

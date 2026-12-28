@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_contains_at, assert_excludes_at, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_contains_at, assert_excludes_at, assert_field_checks, assert_fields
 from _test_temp_root import temporary_path, temporary_project_from_name, temporary_root
 from _cli_harness import assert_cli_clean_json, assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 from omh.chat_router import route_chat_message
@@ -194,8 +194,7 @@ class RecurringIntentPreparationTests(unittest.TestCase):
 
         preview = preview_recurring_intent(intent)
 
-        self.assertTrue(preview["preview_only"])
-        self.assertFalse(preview["saved"])
+        assert_field_checks(self, preview, preview_only=TRUTHY, saved=FALSY)
         self.assertFalse(preview["save"]["requires_user_command"])
         self.assertEqual(preview["save"]["user_action"], "confirm_or_correct_the_summary")
         self.assertEqual(preview["save"]["entry_action"], "prepare_scheduled_ops_blueprint")
@@ -233,8 +232,7 @@ class RecurringIntentPausedByDefaultTests(unittest.TestCase):
 
         assert_fields(self, intent, "lifecycle", state="paused", transitions=[])
         self.assertEqual(intent["occurrences"], [])
-        self.assertFalse(intent["required_approval"]["granted"])
-        self.assertTrue(intent["required_approval"]["required"])
+        assert_field_checks(self, intent, "required_approval", granted=FALSY, required=TRUTHY)
         self.assertTrue(intent["claim_boundary"]["omh_runs_no_scheduler"])
         self.assertEqual(summarize_recurring_intent(intent)["occurrence_count"], 0)
         self.assertEqual(validate_recurring_intent(intent), [])
@@ -356,8 +354,7 @@ class RecurringIntentPausedByDefaultTests(unittest.TestCase):
     def test_overlap_posture_must_be_explicit_before_activation(self) -> None:
         intent = build_recurring_intent(REQUEST, created_at="2026-06-16T00:00:00Z")
 
-        self.assertEqual(intent["overlap_posture"]["posture"], "unspecified")
-        self.assertFalse(intent["overlap_posture"]["explicit"])
+        assert_field_checks(self, intent, "overlap_posture", posture="unspecified", explicit=FALSY)
         with self.assertRaises(ValueError) as caught:
             activate_recurring_intent(
                 intent,
@@ -451,8 +448,7 @@ class RecurringIntentRevisionLinkageTests(unittest.TestCase):
 
         self.assertEqual(revised["lifecycle"]["state"], "paused")
         self.assertEqual(revised["lifecycle"]["transitions"][-1]["transition"], "paused_by_revision")
-        self.assertFalse(revised["required_approval"]["granted"])
-        self.assertEqual(revised["required_approval"]["approval_ref"], "")
+        assert_field_checks(self, revised, "required_approval", granted=FALSY, approval_ref="")
         with self.assertRaises(ValueError):
             _record_hermes_occurrence(revised, runtime_run_ref="run-43")
 
@@ -580,8 +576,7 @@ class RecurringIntentStoreTests(unittest.TestCase):
             self.assertEqual(show_recurring_intent(paths, activated["intent_id"])["lifecycle"]["state"], "activated")
             self.assertEqual(len(list_recurring_intents(paths)), 1)
             validation = validate_recurring_intent_store(paths)
-            self.assertTrue(validation["ok"])
-            self.assertEqual(validation["intent_count"], 1)
+            assert_field_checks(self, validation, ok=TRUTHY, intent_count=1)
             index = json.loads(paths.recurring_intents_index_path.read_text(encoding="utf-8"))
             self.assertEqual(index["authority"], "cache_only")
             self.assertEqual(index["intents"][0]["lifecycle_state"], "activated")
@@ -624,8 +619,7 @@ class RecurringIntentCliTests(unittest.TestCase):
 
             preview = assert_cli_clean_json(self, run_cli(base + ["recurring-intent", REQUEST, "--dry-run"]))
             self.assertEqual(preview["schema_version"], "hermes_recurring_intent_preview/v1")
-            self.assertTrue(preview["preview_only"])
-            self.assertFalse(preview["saved"])
+            assert_field_checks(self, preview, preview_only=TRUTHY, saved=FALSY)
             self.assertFalse(preview["save"]["requires_user_command"])
             self.assertFalse(preview["store"]["written"])
             self.assertFalse((omh_home / "hermes-ops").exists())

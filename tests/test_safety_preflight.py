@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_each_field, assert_fields
+from _assertions import FALSY, TRUTHY, assert_each_field, assert_field_checks, assert_fields
 from _test_temp_root import temporary_project, temporary_root
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 import _load_local_omh  # noqa: F401
@@ -875,8 +875,7 @@ class OrgLevelTests(unittest.TestCase):
                 verdict = evaluate_safety_preflight(request(), org_rule_source=self.available(**rules))
                 self.assertEqual(verdict["status"], "deny")
                 self.assertEqual(verdict["rule_id"], RULE_ORG_RULE_SOURCE)
-                self.assertEqual(verdict["reason_code"], "org_rule_unknown_value")
-                self.assertTrue(verdict["field"])
+                assert_field_checks(self, verdict, reason_code="org_rule_unknown_value", field=TRUTHY)
 
     def test_the_org_level_narrows_and_names_the_offending_field(self) -> None:
         verdict = evaluate_safety_preflight(
@@ -1076,8 +1075,7 @@ class OrgRuleSourceOptInTests(unittest.TestCase):
     def test_the_opt_in_defaults_to_off(self) -> None:
         policy = build_org_rule_source_policy()
         self.assertEqual(policy["schema_version"], ORG_RULE_SOURCE_POLICY_SCHEMA_VERSION)
-        self.assertFalse(policy["enabled"])
-        self.assertEqual(policy["source_path"], "")
+        assert_field_checks(self, policy, enabled=FALSY, source_path="")
         self.assertFalse(org_rule_source_enabled(policy))
         self.assertEqual(org_rule_source_path(policy), "")
 
@@ -1133,12 +1131,10 @@ class OrgRuleSourceOptInTests(unittest.TestCase):
     def test_the_capability_policy_report_shows_the_opt_in_state(self) -> None:
         with temporary_project(self.paths) as paths:
             report = _policy_report(paths)
-            self.assertFalse(report["org_rule_source_enabled"])
-            self.assertEqual(report["org_rule_source_path"], "")
+            assert_field_checks(self, report, org_rule_source_enabled=FALSY, org_rule_source_path="")
             write_org_rule_source_policy(paths, enabled=True, source_path="/org/rules.json")
             report = _policy_report(paths)
-            self.assertTrue(report["org_rule_source_enabled"])
-            self.assertEqual(report["org_rule_source_path"], "/org/rules.json")
+            assert_field_checks(self, report, org_rule_source_enabled=TRUTHY, org_rule_source_path="/org/rules.json")
             self.assertEqual(
                 report["org_rule_source_policy"]["schema_version"], ORG_RULE_SOURCE_POLICY_SCHEMA_VERSION
             )

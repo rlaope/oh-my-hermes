@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 from _test_temp_root import temporary_omh_paths
 import _load_local_omh  # noqa: F401
 from omh.coding.executor_capability_snapshots import (
@@ -89,18 +90,14 @@ class RuntimeLifecycleInvariantTests(unittest.TestCase):
 
             run_id = str(prepared["session"]["current_run_id"])
             status = summarize_delegated_coding_status(paths, run_id)
-            self.assertTrue(status["prepared"]["available"])
-            self.assertEqual(status["prepared"]["status"], "prepared_not_observed")
+            assert_field_checks(self, status, "prepared", available=TRUTHY, status="prepared_not_observed")
             self.assertFalse(status["wrapper"]["prompt_dispatched"])
             self.assertFalse(status["execution"]["observed"])
-            self.assertFalse(status["verification"]["observed"])
-            self.assertEqual(status["verification"]["status"], "not_observed")
-            self.assertFalse(status["verification"]["satisfied"])
+            assert_field_checks(self, status, "verification", observed=FALSY, status="not_observed", satisfied=FALSY)
             self.assertEqual(status["next_action"], "dispatch_to_executor")
             policy = status["progress_reporting_policy"]
             self.assertTrue(policy["metadata_only"])
-            self.assertFalse(policy["raw_content_included"])
-            self.assertTrue(policy["final_only_silence_rejected"])
+            assert_field_checks(self, policy, raw_content_included=FALSY, final_only_silence_rejected=TRUTHY)
             self.assertIn("raw_log_dumping", policy["forbidden_patterns"])
             self.assertTrue(validate_runtime(paths, run_id)["ok"])
             self.assertNotIn(message, json.dumps(prepared))
@@ -174,9 +171,7 @@ class RuntimeLifecycleInvariantTests(unittest.TestCase):
             status = summarize_delegated_coding_status(paths, run_id)
             self.assertEqual(status["next_action"], "report_completion_with_evidence")
             self.assertTrue(status["execution"]["observed"])
-            self.assertTrue(status["verification"]["observed"])
-            self.assertEqual(status["verification"]["status"], "passed")
-            self.assertTrue(status["verification"]["satisfied"])
+            assert_field_checks(self, status, "verification", observed=TRUTHY, status="passed", satisfied=TRUTHY)
             self.assertTrue(validate_runtime(paths, run_id)["ok"])
 
 

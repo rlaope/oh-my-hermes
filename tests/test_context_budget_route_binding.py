@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, TypedDict
 
-from _assertions import assert_fields
+from _assertions import FALSY, IS_NONE, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 from omh.coding.model_routing import resolve_model_route
 from omh.plugin_bundle.omh.hooks.llm_hooks import pre_llm_call
@@ -134,8 +134,7 @@ class RouteBoundBudgetTests(unittest.TestCase):
         # Then capacity equality preserves the plan, not the old route identity.
         self.assertEqual(after["plan_id"], before["plan_id"])
         self.assertEqual(after["must_keep_pack"], before["must_keep_pack"])
-        self.assertFalse(after["stale"])
-        self.assertEqual(after["invalidation"], {"reason": "none", "action": "continue"})
+        assert_field_checks(self, after, stale=FALSY, invalidation={"reason": "none", "action": "continue"})
         self.assertEqual(after["route_capacity"]["route_identity"]["wire_model"], "model-x")
         self.assertEqual(after["route_history"][-1], before["route_capacity"]["route_identity_digest"])
         self.assertEqual(self.hook("model-x")["omh_context_budget"]["plan_id"], before["plan_id"])
@@ -174,8 +173,7 @@ class RouteBoundBudgetTests(unittest.TestCase):
         for result in (before, after, self.hook("model-b")["omh_context_budget"]):
             self.assertEqual(result["provider_usage_observed"], "not_observed")
             assert_fields(self, result, compaction_observed="not_observed", billing_observed="not_observed")
-            self.assertIsNone(result["observation_clocks"]["provider_usage"])
-            self.assertIsNone(result["observation_clocks"]["compaction"])
+            assert_field_checks(self, result, "observation_clocks", provider_usage=IS_NONE, compaction=IS_NONE)
         self.assertEqual(after["local_token_estimate"]["class"], "assumed")
 
     def test_routing_and_cache_regression(self) -> None:

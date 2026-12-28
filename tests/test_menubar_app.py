@@ -11,7 +11,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_workspace, temporary_root
 from _cli_harness import cli_homes, run_cli
 import omh.menubar_app as menubar_app_module
@@ -223,8 +223,7 @@ class MenubarAppTests(unittest.TestCase):
             payload = setup_menubar_app(paths, platform_name="Linux", dry_run=True)
 
             self.assertEqual(payload["schema_version"], MENUBAR_APP_SCHEMA_VERSION)
-            self.assertEqual(payload["status"], "skipped")
-            self.assertFalse(payload["supported"])
+            assert_field_checks(self, payload, status="skipped", supported=FALSY)
             self.assertFalse((root / ".omh" / "menubar").exists())
 
     def test_setup_menubar_app_darwin_dry_run_reports_install_plan(self) -> None:
@@ -239,9 +238,7 @@ class MenubarAppTests(unittest.TestCase):
                 )
 
             self.assertEqual(payload["schema_version"], MENUBAR_APP_SCHEMA_VERSION)
-            self.assertEqual(payload["status"], "dry_run")
-            self.assertTrue(payload["supported"])
-            self.assertFalse(payload["installed"])
+            assert_field_checks(self, payload, status="dry_run", supported=TRUTHY, installed=FALSY)
             assert_fields(self, payload, swiftc="/usr/bin/swiftc", omh_command="/usr/local/bin/omh")
             self.assertFalse((root / ".omh" / "menubar").exists())
 

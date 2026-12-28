@@ -17,7 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _assertions import assert_contains, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 
 from omh.skin_pack import THEME_STORE_SCHEMA, theme_names, theme_store_path
@@ -100,15 +100,13 @@ class ThemeCommandTests(unittest.TestCase):
             homes = self._homes(tmp)
             run_cli([*homes, "theme", "use", "amber"])
             payload = json.loads(run_cli([*homes, "theme", "use", "amber"])[1])
-            self.assertTrue(payload["already_active"])
-            self.assertFalse(payload["changed"])
+            assert_field_checks(self, payload, already_active=TRUTHY, changed=FALSY)
 
     def test_dry_run_saves_nothing(self) -> None:
         with TemporaryDirectory() as tmp:
             homes = self._homes(tmp)
             payload = json.loads(run_cli([*homes, "theme", "use", "crimson", "--dry-run"])[1])
-            self.assertTrue(payload["dry_run"])
-            self.assertFalse(payload["changed"])
+            assert_field_checks(self, payload, dry_run=TRUTHY, changed=FALSY)
             self.assertFalse(self._store(tmp).exists())
             self.assertEqual(self._hermes_home_entries(tmp), [])
 
@@ -220,9 +218,7 @@ class ThemeCommandTests(unittest.TestCase):
             status, out, _err = run_cli([*homes, "theme", "repair", "--json"])
             self.assertEqual(status, 0)
             payload = json.loads(out)
-            self.assertEqual(payload["schema_version"], "omh_theme_repair/v2")
-            self.assertTrue(payload["retired"])
-            self.assertFalse(payload["changed"])
+            assert_field_checks(self, payload, schema_version="omh_theme_repair/v2", retired=TRUTHY, changed=FALSY)
             self.assertEqual(self._hermes_home_entries(tmp), [])
 
     def test_an_invalid_name_fails_and_names_the_valid_ones(self) -> None:

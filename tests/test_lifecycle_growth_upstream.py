@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Protocol, TypeGuard, runtime_checkable
 import unittest
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import TRUTHY, assert_excludes, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 from omh.workflows import lifecycle_growth_contracts as contracts
 from omh.workflows.lifecycle_growth_values import ARTIFACT_KEYS, PREPARED_STATUS
@@ -480,8 +480,7 @@ class LifecycleGrowthPublicTests(unittest.TestCase):
                 assert_fields(self, result, "provenance", scope="surface", kind="local")
                 self.assertFalse(result["provenance"]["native_available"])
                 self.assertTrue(result["commands"])
-                self.assertTrue(result["cleanup"]["verified_absent"])
-                self.assertEqual(result["cleanup"]["errors"], [])
+                assert_field_checks(self, result, "cleanup", verified_absent=TRUTHY, errors=[])
                 for path in result["cleanup"]["owned_resources"]:
                     self.assertFalse(Path(path).exists())
 

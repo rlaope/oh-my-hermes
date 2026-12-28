@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_fields
+from _assertions import TRUTHY, assert_contains, assert_field_checks, assert_fields
 from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 
@@ -264,9 +264,7 @@ class PaperLearningCliTests(unittest.TestCase):
             })
 
             limited = assert_cli_json(self, run_cli(base + ["list", "--limit", "1", "--json"], output_json=False))
-            self.assertEqual(limited["count"], 1)
-            self.assertTrue(limited["truncated"])
-            self.assertEqual(limited["limit"], 1)
+            assert_field_checks(self, limited, count=1, truncated=TRUTHY, limit=1)
 
             stdout = assert_cli_ok(self, run_cli(base + ["list", "--all"]))
             self.assertEqual(json.loads(stdout)["limit"], "all")
@@ -295,8 +293,7 @@ class PaperLearningCliTests(unittest.TestCase):
             stdout = assert_cli_ok(self, run_cli(base + ["progress", paper_id, "--covered", "Abstract"]))
 
             result = assert_cli_json(self, run_cli(base + ["validate"]))
-            self.assertEqual(result["schema_version"], "omh_paper_learning_validation/v1")
-            self.assertTrue(result["ok"])
+            assert_field_checks(self, result, schema_version="omh_paper_learning_validation/v1", ok=TRUTHY)
             assert_fields(self, result, paper_count=1, index_authority="cache_only")
 
             ledger_path = store / paper_id / "ledger.jsonl"

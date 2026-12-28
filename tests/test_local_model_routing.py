@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from _assertions import assert_each_field, assert_fields
+from _assertions import FALSY, IS_NONE, assert_each_field, assert_field_checks, assert_fields
 import os
 import sys
 import unittest
@@ -38,11 +38,8 @@ class Qwen3InstructProfileTests(unittest.TestCase):
         ):
             with self.subTest(model=model):
                 profile = local_model_profile(model)
-                self.assertEqual(profile["family"], "qwen")
-                self.assertFalse(profile["supports_reasoning_effort"])
-                self.assertEqual(profile["allowed_efforts"], ())
-                self.assertFalse(profile["preserve_thinking"])
-                self.assertIsNone(profile["preserve_thinking_kwarg"])
+                assert_field_checks(self, profile, family="qwen", supports_reasoning_effort=FALSY, allowed_efforts=())
+                assert_field_checks(self, profile, preserve_thinking=FALSY, preserve_thinking_kwarg=IS_NONE)
                 self.assertEqual(profile["recommended_sampling"], {
                     "non_thinking": {"temperature": 0.7, "top_p": 0.8, "top_k": 20},
                 })

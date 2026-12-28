@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _test_temp_root import temporary_project_from_name
-from _assertions import assert_fields
+from _assertions import FALSY, assert_field_checks, assert_fields
 import _load_local_omh  # noqa: F401
 
 from omh.goal_ledger import (  # noqa: E402
@@ -336,8 +336,7 @@ class StopLadderNegativeTests(unittest.TestCase):
             ticked = tick_loop_runtime(paths, cycle["loop_id"], home=home)
 
         ladder = ticked["runtime"]["stop_ladder"]
-        self.assertFalse(ladder["stop"])
-        self.assertEqual(ladder["planned_action"], "planning")
+        assert_field_checks(self, ladder, stop=FALSY, planned_action="planning")
         self.assertEqual(ladder["rungs"][2]["state"], "not_applicable")
         self.assertEqual(len(ticked["runtime"]["queue"]), 1)
 
@@ -353,8 +352,7 @@ class StopLadderNegativeTests(unittest.TestCase):
             ticked = tick_loop_runtime(paths, cycle["loop_id"], home=home)
 
         ladder = ticked["runtime"]["stop_ladder"]
-        self.assertEqual(ladder["planned_action"], "executor_dispatch")
-        self.assertFalse(ladder["stop"])
+        assert_field_checks(self, ladder, planned_action="executor_dispatch", stop=FALSY)
         self.assertEqual(ladder["rungs"][2]["state"], "clear")
         self.assertEqual(ticked["runtime"]["heartbeat_count"], 4)
 
@@ -440,8 +438,7 @@ class StopLadderRunOnceTests(unittest.TestCase):
             result = run_loop_once_result(paths, cycle["loop_id"])["run_once"]
 
         assert_fields(self, result, outcome="stopped_by_ladder", stop_reason="rate_limit_signal")
-        self.assertFalse(result["advanced"])
-        self.assertEqual(result["created_queue_count"], 0)
+        assert_field_checks(self, result, advanced=FALSY, created_queue_count=0)
 
     def test_run_once_still_reports_a_created_tick_when_no_rung_fires(self) -> None:
         with temporary_project_from_name(_paths) as paths:

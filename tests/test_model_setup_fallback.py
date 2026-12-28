@@ -11,6 +11,7 @@ from pathlib import Path
 import textwrap
 import unittest
 
+from _assertions import IS_NONE, TRUTHY, assert_field_checks
 from _local_package import load_local_package
 from _test_temp_root import make_test_tempdir
 
@@ -280,8 +281,7 @@ class FallbackModelTests(unittest.TestCase):
             dependencies=self.dependencies(),
         )
 
-        self.assertIsNone(result["preview"]["fallback_model"])
-        self.assertEqual(result["preview"]["changes"], {"main": "alpha/main-1"})
+        assert_field_checks(self, result, "preview", fallback_model=IS_NONE, changes={"main": "alpha/main-1"})
 
     def test_provider_without_auth_is_refused_with_the_alias_remedy_text(self) -> None:
         inspection = self.inspect()
@@ -313,8 +313,7 @@ class FallbackModelTests(unittest.TestCase):
         )
 
         fallback = result["preview"]["fallback_model"]
-        self.assertTrue(fallback["replaces_chain"])
-        self.assertEqual(fallback["before"], ["alpha/old-1", "alpha/old-2"])
+        assert_field_checks(self, fallback, replaces_chain=TRUTHY, before=["alpha/old-1", "alpha/old-2"])
         shown = io.StringIO()
         with redirect_stdout(shown):
             print_model_preview_review(
@@ -552,8 +551,7 @@ class FallbackModelTests(unittest.TestCase):
             dependencies=self.dependencies(),
         )
 
-        self.assertEqual(preview["before"], ["alpha/old-1", "alpha/old-2"])
-        self.assertTrue(preview["replaces_chain"])
+        assert_field_checks(self, preview, before=["alpha/old-1", "alpha/old-2"], replaces_chain=TRUTHY)
         self.assertEqual(result["status"], "verified")
         state = self.state()
         self.assertEqual(state["fallback_providers"], _BACKUP)

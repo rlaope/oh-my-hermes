@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import FALSY, assert_excludes, assert_field_checks, assert_fields
 import hashlib
 import json
 import unittest
@@ -172,8 +172,7 @@ class AdapterPayloadTests(unittest.TestCase):
             payload["actions"],
             {"response_actions": actions, "button_support": True, "form_support": False},
         )
-        self.assertEqual(payload["delivery"]["state"], "prepared_not_delivered")
-        self.assertFalse(payload["delivery"]["observed"])
+        assert_field_checks(self, payload, "delivery", state="prepared_not_delivered", observed=FALSY)
         self.assertEqual(
             payload["delivery"]["adapter_owned_responsibilities"],
             ["auth", "network", "encryption", "media_transfer", "posting", "delivery"],

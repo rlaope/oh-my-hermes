@@ -21,7 +21,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_contains_at, assert_fields
+from _assertions import TRUTHY, assert_contains_at, assert_field_checks, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_posix
 
@@ -110,9 +110,7 @@ class PathResolutionReportTests(unittest.TestCase):
             _fake_binary(only, "codex", "0.145.0")
             result = self._probe(only)
 
-            self.assertEqual(result["status"], "ready")
-            self.assertTrue(result["available"])
-            self.assertEqual(result["observed"], "binary_version_only")
+            assert_field_checks(self, result, status="ready", available=TRUTHY, observed="binary_version_only")
             assert_contains_at(self, result, ("summary",), "workspace not yet probed", "workspace_preflight")
             self.assertIn("workspace_preflight", result["claim_boundary"])
             self.assertIn("is not a claim that the work can be done", result["claim_boundary"])

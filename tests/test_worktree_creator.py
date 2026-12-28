@@ -5,6 +5,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 from _test_temp_root import temporary_root
 from _cli_harness import assert_cli_clean, run_cli
 
@@ -92,8 +93,7 @@ class WorktreeObservationTests(unittest.TestCase):
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "omh_worktree_observations/v1")
             records = payload["records"]
-            self.assertEqual(records[0]["schema_version"], "omh_worktree_observation/v1")
-            self.assertTrue(records[0]["created"])
+            assert_field_checks(self, records, 0, schema_version="omh_worktree_observation/v1", created=TRUTHY)
             self.assertEqual(records[0]["worktree_path"], str(target.resolve()))
 
     def test_worktree_bind_builds_codex_launch_recipe_for_observed_worktree(self) -> None:
@@ -158,8 +158,7 @@ class WorktreeObservationTests(unittest.TestCase):
 
             stdout = assert_cli_clean(self, run_cli(_bind_args(str(home), str(target), "omx-runtime", "session-3")))
             payload = json.loads(stdout)["binding"]
-            self.assertEqual(payload["executor"]["profile"], "omx-runtime")
-            self.assertFalse(payload["executor"]["terminal_launch_available"])
+            assert_field_checks(self, payload, "executor", profile="omx-runtime", terminal_launch_available=FALSY)
             self.assertEqual(payload["session_binding"]["runtime_profile"], "omx-runtime")
             actions = {action["id"]: action for action in payload["wrapper_actions"]}
             self.assertIn("record_worktree_runtime_observation", actions)
@@ -232,8 +231,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
 
             result = _ensure_core_worktree(paths, repo, sha, run_ref="run-core")
 
-            self.assertEqual(result["status"], "created")
-            self.assertTrue(result["created"])
+            assert_field_checks(self, result, status="created", created=TRUTHY)
             self.assertTrue(Path(result["worktree_path"]).is_dir())
             self.assertEqual(_git(repo, "rev-parse", "agent/core"), sha)
             cleanup = [event for event in _journal_events(paths) if event["event"] == "worktree_cleanup"]
@@ -263,8 +261,7 @@ class FanoutUnitWorktreeInvariantTests(unittest.TestCase):
             result = _ensure_core_worktree(paths, repo, sha, run_ref="run-core")
 
             self.assertEqual(result["status"], "failed")
-            self.assertFalse(result["created"])
-            self.assertEqual(result["refusal"], "base_sha_drifted_from_source_ref")
+            assert_field_checks(self, result, created=FALSY, refusal="base_sha_drifted_from_source_ref")
             self.assertIn("main", result["reason"])
             self.assertFalse((repo.parent / "repo-fanout-core").exists())
             cleanup = [event for event in _journal_events(paths) if event["event"] == "worktree_cleanup"]

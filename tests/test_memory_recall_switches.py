@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 from _cli_harness import cli_homes, run_cli
 
 from omh.install.config_adapter import memory_provider_selection, set_plugin_setting  # noqa: E402
@@ -725,8 +726,7 @@ class RecallGlyphSettingsAndCliTests(_Switches):
                     newline="\n",
                 )
                 read = read_recall_glyph_setting(self.hermes, "discord")
-                self.assertEqual(read["value"], "◫")
-                self.assertFalse(read["recognized"])
+                assert_field_checks(self, read, value="◫", recognized=FALSY)
                 self.assertEqual(read["issue"], RECALL_SETTING_UNRECOGNIZED)
                 self.assertEqual(read["reason"], "config_unreadable")
 
@@ -737,8 +737,7 @@ class RecallGlyphSettingsAndCliTests(_Switches):
             newline="\n",
         )
         quoted_read = read_recall_glyph_setting(self.hermes, "discord")
-        self.assertTrue(quoted_read["recognized"])
-        self.assertEqual(quoted_read["value"], "{default: x}")
+        assert_field_checks(self, quoted_read, recognized=TRUTHY, value="{default: x}")
 
         # settings.recall_glyph: null does not fall through to legacy config or block mapping
         (self.hermes / "config.yaml").write_text(
@@ -747,9 +746,7 @@ class RecallGlyphSettingsAndCliTests(_Switches):
             newline="\n",
         )
         null_read = read_recall_glyph_setting(self.hermes, "discord")
-        self.assertTrue(null_read["recognized"])
-        self.assertEqual(null_read["value"], "◫")
-        self.assertEqual(null_read["source"], "builtin")
+        assert_field_checks(self, null_read, recognized=TRUTHY, value="◫", source="builtin")
 
         # CLI --set '{foo}' round-trips cleanly without corrupting config.yaml
         (self.hermes / "config.yaml").unlink(missing_ok=True)

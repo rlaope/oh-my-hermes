@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from _test_temp_root import temporary_path
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_excludes, assert_field_checks, assert_fields
 import _load_local_omh  # noqa: F401
 
 from omh.quality import routing_question_corpus as corpus_reader  # noqa: E402
@@ -281,8 +281,7 @@ class RoutingQuestionCorpusTests(unittest.TestCase):
                 reasons=[str(reason) for reason in handoff.get("reasons", [])],
             )
             item = by_id[case.id]
-            self.assertEqual(item["question_source"], "candidate_handoff")
-            self.assertTrue(item["live_joinable"])
+            assert_field_checks(self, item, question_source="candidate_handoff", live_joinable=TRUTHY)
             self.assertEqual(item["question"], live)
             self.assertEqual(build_route_question_for_candidate_handoff(handoff, message=case.message), live)
             checked += 1
@@ -742,8 +741,7 @@ class RoutingQuestionAnswerSourceTests(unittest.TestCase):
         assert_fields(self, score, unmatched=[], ambiguous=[])
         joined = score["matched"][0]
         self.assertEqual(joined["case_id"], item["case_id"])
-        self.assertEqual(joined["joined_by"], "message_sha256")
-        self.assertFalse(joined["digest_match"])
+        assert_field_checks(self, joined, joined_by="message_sha256", digest_match=FALSY)
         self.assertIn("different shortlist cut", format_routing_question_score(score))
         # And: the same record carrying the corpus's own digest reports a match,
         # so `digest_match` tracks the shortlist and not the join.

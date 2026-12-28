@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from _assertions import assert_fields
+from _assertions import FALSY, assert_field_checks, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.executor_progress import compact_suppressed_observation
@@ -67,8 +67,7 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
             self.assertIn("binding", first)
 
             repeated = self._observe(base, run_id)
-            self.assertFalse(repeated["reported"])
-            self.assertEqual(repeated["suppressed_reason"], "duplicate_transition")
+            assert_field_checks(self, repeated, reported=FALSY, suppressed_reason="duplicate_transition")
             self.assertNotIn("binding", repeated)
             self.assertEqual(repeated["binding_ref"]["state"], "active")
             # The reference must still carry what the caller needs to correlate
@@ -92,8 +91,7 @@ class SuppressedObservationEmissionTests(unittest.TestCase):
             self._observe(base, run_id)
 
             repeated = self._observe(base, run_id)
-            self.assertFalse(repeated["reported"])
-            self.assertEqual(repeated["reporting_action"], "suppress")
+            assert_field_checks(self, repeated, reported=FALSY, reporting_action="suppress")
             assert_fields(self, repeated, suppressed_reason="duplicate_transition", event={}, report={})
             self.assertIn("not result", repeated["claim_boundary"])
 

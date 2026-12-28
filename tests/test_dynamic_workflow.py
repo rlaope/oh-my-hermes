@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import FALSY, assert_contains, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_path
 from _cli_harness import run_cli
 from _platform_support import requires_posix_permissions
@@ -75,8 +75,7 @@ class DynamicWorkflowTests(unittest.TestCase):
         self.assertIn("model selection", " ".join(workflow["prepared_is_not"]))
         self.assertIn("target_selection_observed", workflow["observed_evidence_required"])
         self.assertIn("runtime_dispatch_observed", workflow["observed_evidence_required"])
-        self.assertEqual(workflow["goal"]["summary_kind"], "digest_reference")
-        self.assertFalse(workflow["goal"]["raw_prompt_stored"])
+        assert_field_checks(self, workflow, "goal", summary_kind="digest_reference", raw_prompt_stored=FALSY)
         self.assertEqual(workflow["target_selection"]["selection_unit"], "typed_orchestration_target")
 
         for stage in workflow["stages"]:
@@ -101,8 +100,7 @@ class DynamicWorkflowTests(unittest.TestCase):
 
         assert_excludes(self, serialized, "sk-test-secret-123", "hunter2", "user@example.com")
         self.assertIn("sha256:", workflow["goal"]["summary"])
-        self.assertEqual(workflow["goal"]["summary_kind"], "digest_reference")
-        self.assertFalse(workflow["goal"]["raw_prompt_stored"])
+        assert_field_checks(self, workflow, "goal", summary_kind="digest_reference", raw_prompt_stored=FALSY)
         self.assertFalse(workflow["goal"]["content_preview_stored"])
         self.assertEqual(
             workflow["goal"]["input_chars"],

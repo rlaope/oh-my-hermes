@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_fields
+from _assertions import TRUTHY, assert_field_checks, assert_fields
 from _hermes_session_rows import compacted, row, within_seconds as _within_seconds, write_sessions
 
 from omh.plugin_bundle.omh.awareness_delivery import _awareness_delivery_lock
@@ -693,8 +693,7 @@ class HookWiringTest(RouteRestoreTestCase):
         ) as row:
             payload = on_session_end(session_id="s", task_id="t", **self.homes())
 
-        self.assertEqual(payload["route_restore"]["status"], "no_baseline_recorded")
-        self.assertTrue(payload["route_restore"]["fast_path"])
+        assert_field_checks(self, payload, "route_restore", status="no_baseline_recorded", fast_path=TRUTHY)
         lock.assert_not_called()
         row.assert_not_called()
 
@@ -1141,8 +1140,7 @@ class SharedOmhHomeTest(RouteRestoreTestCase):
                 self.other_home, omh_home=self.omh_home, trigger="turn_end"
             )
 
-        self.assertEqual(other["status"], "foreign_config")
-        self.assertTrue(other["fast_path"])
+        assert_field_checks(self, other, status="foreign_config", fast_path=TRUTHY)
         lock.assert_not_called()
 
     def test_identical_values_in_two_profiles_do_not_cross(self) -> None:

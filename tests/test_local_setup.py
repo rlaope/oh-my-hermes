@@ -23,7 +23,7 @@ _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from _assertions import assert_contains, assert_contains_at, assert_fields
+from _assertions import IS_NONE, assert_contains, assert_contains_at, assert_field_checks, assert_fields
 from _local_package import load_local_package  # noqa: E402
 
 load_local_package()
@@ -125,8 +125,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertTrue(qwen["lean_tool_surface"])
 
         assert_fields(self, by_engine, "llamacpp", params_b=31.0, base_url="http://127.0.0.1:8080/v1")
-        self.assertEqual(by_engine["lmstudio"]["params_b"], 3.0)
-        self.assertIsNone(by_engine["lmstudio"]["num_ctx"])
+        assert_field_checks(self, by_engine, "lmstudio", params_b=3.0, num_ctx=IS_NONE)
         assert_fields(self, by_engine, "vllm_mlx", num_ctx=65536, family="gpt-oss")
         self.assertTrue(all(timeout == 0.8 for _, timeout, _ in fake.calls))
 
@@ -376,8 +375,7 @@ class CommandTests(unittest.TestCase):
                 code, out, _ = _run(argv, FakeHttp(self.ROUTES, self.SHOWS), omh_home, hermes_home)
                 self.assertEqual(code, 0)
                 payload = json.loads(out)
-                self.assertEqual(payload["mode"], "dry_run")
-                self.assertIsNone(payload["applied"])
+                assert_field_checks(self, payload, mode="dry_run", applied=IS_NONE)
                 self.assertEqual(payload["plan"]["preset"], "local-only")
                 self.assertEqual(payload["plan"]["selection"]["model_basis"], "largest_estimated_params")
                 self.assertEqual(payload["plan"]["selection"]["preset_basis"], "estimated_params")

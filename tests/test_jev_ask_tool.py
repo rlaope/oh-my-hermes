@@ -17,7 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_excludes, assert_field_checks, assert_fields
 from _credential_fixtures import AWS_ACCESS_KEY_ID
 import _load_local_omh  # noqa: F401
 from omh.coding.model_contracts import (  # noqa: E402
@@ -135,9 +135,7 @@ class ConsentGateTests(unittest.TestCase):
         transport = _Recorder(TransportReply(200, {}, _answered_body()))
         with TemporaryDirectory() as tmp:
             result = _Home(tmp, {"TYPESAFE_API_KEY": SENTINEL}).call({"state": STATE, "questions": QUESTION}, transport)
-        self.assertEqual(result["status"], "consent_not_observed")
-        self.assertFalse(result["ok"])
-        self.assertIsNone(result["answers"])
+        assert_field_checks(self, result, status="consent_not_observed", ok=FALSY, answers=IS_NONE)
         self.assertEqual(transport.requests, [])
 
     def test_a_second_copy_of_the_module_reads_the_same_consent(self) -> None:
@@ -713,8 +711,7 @@ class StatusTableTests(_ConsentedCase):
                 home = _Home(tmp, {"TYPESAFE_API_KEY": SENTINEL})
                 result = home.call({"state": STATE, "questions": QUESTION}, _Recorder(reply))
                 self.assertEqual(result["status"], expected)
-                self.assertFalse(result["ok"])
-                self.assertIsNone(result["answers"])
+                assert_field_checks(self, result, ok=FALSY, answers=IS_NONE)
                 self.assertNotIn(SENTINEL, json.dumps(result))
                 self.assertNotIn(SENTINEL, home.every_written_byte())
                 self.assertEqual(result["ledger"], "written")
@@ -724,8 +721,7 @@ class StatusTableTests(_ConsentedCase):
             home = _Home(tmp, {"TYPESAFE_API_KEY": SENTINEL})
             transport = _Recorder(TransportReply(200, {}, _answered_body()))
             result = home.call({"state": STATE, "questions": QUESTION, "purpose": "readme check"}, transport)
-            self.assertEqual(result["status"], "answered")
-            self.assertTrue(result["ok"])
+            assert_field_checks(self, result, status="answered", ok=TRUTHY)
             self.assertEqual(result["answers"]["q"]["noul"], 0.82)
             self.assertEqual(result["usage"]["cost_source"], "estimated_from_list_price")
             self.assertEqual(result["contract_model_id"], "jev-1.13.0")
@@ -781,8 +777,7 @@ class StatusTableTests(_ConsentedCase):
             result = home.call({"state": STATE, "questions": QUESTION}, transport)
             self.assertEqual(result["status"], "answered")
             self.assertEqual(transport.requests[0].full_url, "https://gateway.example/v1/systemone")
-            self.assertEqual(result["usage"]["cost_source"], "unknown")
-            self.assertIsNone(result["usage"]["cost_usd"])
+            assert_field_checks(self, result, "usage", cost_source="unknown", cost_usd=IS_NONE)
 
     def test_invalid_custom_endpoint_is_reported_without_opening_transport(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -1279,8 +1274,7 @@ class ValidationTests(_ConsentedCase):
         for args in bad:
             with self.subTest(args=json.dumps(args)[:80]):
                 result, transport = self._call(args)
-                self.assertEqual(result["status"], "invalid_request")
-                self.assertIsNone(result["answers"])
+                assert_field_checks(self, result, status="invalid_request", answers=IS_NONE)
                 self.assertEqual(transport.requests, [])
 
     def test_any_configured_route_key_is_refused_in_any_spelling(self) -> None:
@@ -1329,8 +1323,7 @@ class ValidationTests(_ConsentedCase):
                 home = _Home(tmp, {"TYPESAFE_API_KEY": SENTINEL})
                 transport = _Recorder(TransportReply(200, {}, _answered_body()))
                 result = home.call(args, transport)
-                self.assertEqual(result["status"], "invalid_request")
-                self.assertFalse(result["ok"])
+                assert_field_checks(self, result, status="invalid_request", ok=FALSY)
                 self.assertEqual(transport.requests, [])
                 self.assertEqual(result["ledger"], "written")
                 self.assertNotIn("policy_result", result)
@@ -1367,8 +1360,7 @@ class ValidationTests(_ConsentedCase):
         for body in replies:
             with self.subTest(body=body[:80]):
                 result, _ = self._call({"state": STATE, "questions": QUESTION}, TransportReply(200, {}, body))
-                self.assertEqual(result["status"], "malformed_response")
-                self.assertIsNone(result["answers"])
+                assert_field_checks(self, result, status="malformed_response", answers=IS_NONE)
 
     def test_a_choice_outside_the_sent_options_is_malformed(self) -> None:
         questions = {"c": {"type": "choice", "instructions": "pick", "criteria": {"a": None, "b": None}}}

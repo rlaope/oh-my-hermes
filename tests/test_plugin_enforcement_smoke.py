@@ -15,6 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import _load_local_omh  # noqa: F401
+from _assertions import FALSY, TRUTHY, assert_field_checks
 from _installed_home import InstalledHomeTests
 
 from omh.install.plugin_pack import (  # noqa: E402
@@ -76,8 +77,7 @@ class EnforcementSmokeTierTests(InstalledHomeTests):
 
     def test_a_healthy_installed_bundle_reports_the_decision_it_returned(self) -> None:
         report = self._inspect()
-        self.assertTrue(report["plugin_enforcement_smoke"])
-        self.assertEqual(report["plugin_enforcement_status"], "enforced")
+        assert_field_checks(self, report, plugin_enforcement_smoke=TRUTHY, plugin_enforcement_status="enforced")
         # The decision, not "the call completed".
         self.assertEqual(report["plugin_enforcement_decision"], "scoped=block unscoped=proceed")
 
@@ -85,8 +85,7 @@ class EnforcementSmokeTierTests(InstalledHomeTests):
         report = self._inspect("\n\ndef toolcall_rule_directive(**_kwargs):\n    return None\n")
         self.assertTrue(report["plugin_import_smoke"], "the load tier must still pass")
         self.assertTrue(report["plugin_register_smoke"], "the register tier must still pass")
-        self.assertFalse(report["plugin_enforcement_smoke"])
-        self.assertEqual(report["plugin_enforcement_status"], "no_decision")
+        assert_field_checks(self, report, plugin_enforcement_smoke=FALSY, plugin_enforcement_status="no_decision")
         self.assertEqual(report["plugin_enforcement_decision"], "scoped=proceed unscoped=proceed")
 
     def test_a_bundle_that_blocks_indiscriminately_also_fails(self) -> None:
@@ -107,8 +106,7 @@ class EnforcementSmokeTierTests(InstalledHomeTests):
         # the enforcement tier would never be reached.
         report = self._inspect("\n\ntoolcall_rule_directive = None\n")
         self.assertTrue(report["plugin_import_smoke"], "the load tier must still pass")
-        self.assertFalse(report["plugin_enforcement_smoke"])
-        self.assertEqual(report["plugin_enforcement_status"], "unknown")
+        assert_field_checks(self, report, plugin_enforcement_smoke=FALSY, plugin_enforcement_status="unknown")
         self.assertIn("toolcall_rule_directive", str(report["plugin_enforcement_detail"]))
 
     def test_an_uninstalled_bundle_reports_unknown_not_a_pass(self) -> None:
@@ -116,16 +114,14 @@ class EnforcementSmokeTierTests(InstalledHomeTests):
             paths = resolve_paths(f"{tmp}/omh", f"{tmp}/hermes")
             report = inspect_plugin_bundle(paths)
         self.assertFalse(report["plugin_import_smoke"])
-        self.assertFalse(report["plugin_enforcement_smoke"])
-        self.assertEqual(report["plugin_enforcement_status"], "unknown")
+        assert_field_checks(self, report, plugin_enforcement_smoke=FALSY, plugin_enforcement_status="unknown")
 
     def test_skipping_enforcement_does_not_claim_import_smoke_failed(self) -> None:
         with self.fresh_root() as root:
             bundle = InstalledBundle(str(root), self)
             report = inspect_plugin_bundle(bundle.paths, include_enforcement=False)
         self.assertTrue(report["plugin_import_smoke"])
-        self.assertTrue(report["plugin_register_smoke"])
-        self.assertEqual(report["plugin_enforcement_status"], "unknown")
+        assert_field_checks(self, report, plugin_register_smoke=TRUTHY, plugin_enforcement_status="unknown")
         self.assertIn("skipped", str(report["plugin_enforcement_detail"]))
         self.assertNotIn("has not passed local import smoke", str(report["plugin_enforcement_detail"]))
 

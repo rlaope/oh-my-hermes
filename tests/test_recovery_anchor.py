@@ -27,7 +27,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_excludes, assert_field_checks, assert_fields
 import _load_local_omh  # noqa: F401
 from omh.workflows.recovery_anchor import (  # noqa: E402
     ANCHOR_STATES,
@@ -178,8 +178,7 @@ class WorkspaceMismatchTests(unittest.TestCase):
 
     def test_a_mismatched_workspace_is_refused_with_a_readable_reason(self) -> None:
         guidance = build_recovery_guidance(_observed(), workspace_path=_OTHER_WORKSPACE)
-        self.assertEqual(guidance["status"], "workspace_mismatch")
-        self.assertFalse(guidance["recoverable"])
+        assert_field_checks(self, guidance, status="workspace_mismatch", recoverable=FALSY)
         assert_fields(self, guidance, steps=[], base_revision="")
         self.assertIn("different workspace", str(guidance["reason"]))
         self.assertIn("cannot describe this one", str(guidance["reason"]))
@@ -195,13 +194,11 @@ class WorkspaceMismatchTests(unittest.TestCase):
 
     def test_an_empty_workspace_question_is_a_mismatch_not_an_answer(self) -> None:
         guidance = build_recovery_guidance(_observed(), workspace_path="")
-        self.assertEqual(guidance["status"], "workspace_mismatch")
-        self.assertFalse(guidance["recoverable"])
+        assert_field_checks(self, guidance, status="workspace_mismatch", recoverable=FALSY)
 
     def test_the_matching_workspace_is_answered_with_the_baseline_and_the_recipe(self) -> None:
         guidance = build_recovery_guidance(_observed(), workspace_path=_WORKSPACE)
-        self.assertEqual(guidance["status"], "baseline_available")
-        self.assertTrue(guidance["recoverable"])
+        assert_field_checks(self, guidance, status="baseline_available", recoverable=TRUTHY)
         self.assertEqual(guidance["base_revision"], _BASE_REVISION)
         self.assertEqual(guidance["steps"], _observed()["recovery_recipe"])
         self.assertEqual(set(guidance), set(RECOVERY_GUIDANCE_KEYS))
@@ -227,8 +224,7 @@ class NoRecoverabilityWithoutAnObservedBaselineTests(unittest.TestCase):
         for anchor in (None, {}):
             with self.subTest(anchor=anchor):
                 guidance = build_recovery_guidance(anchor, workspace_path=_WORKSPACE)
-                self.assertEqual(guidance["status"], "anchor_absent")
-                self.assertFalse(guidance["recoverable"])
+                assert_field_checks(self, guidance, status="anchor_absent", recoverable=FALSY)
                 assert_fields(self, guidance, steps=[], base_revision="")
                 self.assertIn("nothing to return to", str(guidance["reason"]))
                 self.assertEqual(validate_recovery_guidance(guidance), [])
@@ -237,8 +233,7 @@ class NoRecoverabilityWithoutAnObservedBaselineTests(unittest.TestCase):
         anchor = _prepared()
         self.assertEqual(anchor["anchor_state"], "prepared")
         guidance = build_recovery_guidance(anchor, workspace_path=_WORKSPACE)
-        self.assertEqual(guidance["status"], "baseline_not_observed")
-        self.assertFalse(guidance["recoverable"])
+        assert_field_checks(self, guidance, status="baseline_not_observed", recoverable=FALSY)
         assert_fields(self, guidance, steps=[], base_revision="")
         self.assertIn("not a recoverable baseline", str(guidance["reason"]))
         self.assertEqual(validate_recovery_guidance(guidance), [])
@@ -309,9 +304,7 @@ class NoRecoverabilityWithoutAnObservedBaselineTests(unittest.TestCase):
 
     def test_an_invalid_anchor_is_refused_rather_than_read(self) -> None:
         guidance = build_recovery_guidance({**_observed(), "anchor_state": "definitely_fine"}, workspace_path=_WORKSPACE)
-        self.assertEqual(guidance["status"], "anchor_invalid")
-        self.assertFalse(guidance["recoverable"])
-        self.assertEqual(guidance["steps"], [])
+        assert_field_checks(self, guidance, status="anchor_invalid", recoverable=FALSY, steps=[])
         self.assertEqual(validate_recovery_guidance(guidance), [])
 
 
@@ -379,8 +372,7 @@ class BoundedDirtyStateTests(unittest.TestCase):
         self.assertEqual(unobserved, not_observed_dirty_state())
         self.assertEqual(unobserved["digest"], "")
         clean = build_dirty_state_digest(observed=True)
-        self.assertEqual(clean["state"], "clean")
-        self.assertTrue(clean["digest"])
+        assert_field_checks(self, clean, state="clean", digest=TRUTHY)
         # The recipe reads the difference: an unobserved workspace is told to
         # save work first, a clean one is told there is nothing to save.
         unobserved_recipe = _observed(dirty_state=unobserved)["recovery_recipe"]

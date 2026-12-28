@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from _assertions import assert_attributes, assert_each_field, assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_attributes, assert_each_field, assert_field_checks, assert_fields
 import unittest
 from unittest import mock
 
@@ -30,8 +30,7 @@ def _which_absent(name: str) -> str | None:
 class StructuralSearchDetectionTests(unittest.TestCase):
     def test_present_branch(self) -> None:
         inspection = inspect_structural_search(which=_which_present)
-        self.assertEqual(inspection["tool"], "ast-grep")
-        self.assertTrue(inspection["found"])
+        assert_field_checks(self, inspection, tool="ast-grep", found=TRUTHY)
         self.assertEqual(inspection["path"], _FAKE_PATH)
         assert_each_field(self.assertTrue, inspection, "observed", "read_only")
         self.assertEqual(inspection["reason_code"], "ast_grep_present_not_executed")
@@ -52,9 +51,7 @@ class StructuralSearchDetectionTests(unittest.TestCase):
 
     def test_absent_branch_is_not_a_warning(self) -> None:
         inspection = inspect_structural_search(which=_which_absent)
-        self.assertFalse(inspection["found"])
-        self.assertIsNone(inspection["path"])
-        self.assertEqual(inspection["reason_code"], "ast_grep_missing")
+        assert_field_checks(self, inspection, found=FALSY, path=IS_NONE, reason_code="ast_grep_missing")
 
         check = _structural_search_check(which=_which_absent)
         self.assertTrue(check.ok)

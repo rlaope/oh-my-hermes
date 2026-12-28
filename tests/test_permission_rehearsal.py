@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _assertions import assert_fields
+from _assertions import FALSY, TRUTHY, assert_field_checks, assert_fields
 from _cli_harness import cli_homes, run_cli
 
 from omh.commands.permission_rehearsal import _permission_rehearsal_exit_code
@@ -155,8 +155,7 @@ class UnknownTierTest(RehearsalTestCase):
     def test_with_no_rules_file_every_call_is_unknown(self) -> None:
         payload = self.rehearse(LEAKING_CALL, PLAIN_CALL)
         self.assertEqual([row["verdict"] for row in payload["calls"]], ["unknown", "unknown"])
-        self.assertFalse(payload["rules"]["present"])
-        self.assertEqual(payload["rules"]["defect_count"], 0)
+        assert_field_checks(self, payload, "rules", present=FALSY, defect_count=0)
 
 
 class ApprovalBypassTest(RehearsalTestCase):
@@ -164,8 +163,7 @@ class ApprovalBypassTest(RehearsalTestCase):
         self.write_config("approvals:\n  mode: off\n")
         payload = self.rehearse(PLAIN_CALL)
         self.assertTrue(payload["summary"]["approval_bypass_active"])
-        self.assertTrue(payload["approval_bypass"]["enabled"])
-        self.assertEqual(payload["approval_bypass"]["status"], "observed")
+        assert_field_checks(self, payload, "approval_bypass", enabled=TRUTHY, status="observed")
 
     def test_a_manual_approvals_mode_is_not_a_bypass(self) -> None:
         self.write_config("approvals:\n  mode: manual\n")
@@ -190,8 +188,7 @@ class DefectiveRulesTest(RehearsalTestCase):
     def test_a_present_file_with_a_defect_reports_the_defect_count(self) -> None:
         self.write_rules([BOX_LEAK_RULE, {"name": "broken", "pattern": "(", "message": "m"}])
         payload = self.rehearse(LEAKING_CALL)
-        self.assertTrue(payload["rules"]["present"])
-        self.assertEqual(payload["rules"]["loaded"], 1)
+        assert_field_checks(self, payload, "rules", present=TRUTHY, loaded=1)
         self.assertGreater(payload["rules"]["defect_count"], 0)
 
     def test_a_file_the_loader_drops_whole_counts_as_a_defect(self) -> None:

@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 from _test_temp_root import temporary_project
 from _local_package import load_local_package
 
@@ -133,12 +134,11 @@ class RejectedDecisionRecallTests(unittest.TestCase):
             self.assertEqual(payload["schema_version"], "rejected_decision_recall/v1")
             self.assertEqual(len(payload["matches"]), 1)
             match = payload["matches"][0]
-            self.assertEqual(match["candidate_id"], "decision-rejected")
-            self.assertEqual(match["summary"], "Reject SQLite storage for decision history.")
-            self.assertFalse(match["approved_memory"])
-            self.assertEqual(match["admission_mode"], "rejected_review")
-            self.assertEqual(match["surface_kind"], "reviewed_negative_decision")
-            self.assertFalse(match["renderable_as_instruction"])
+            assert_field_checks(self, match,
+                candidate_id="decision-rejected", summary="Reject SQLite storage for decision history.",
+                approved_memory=FALSY, admission_mode="rejected_review",
+                surface_kind="reviewed_negative_decision", renderable_as_instruction=FALSY,
+            )
             boundary = str(payload["claim_boundary"]).lower()
             self.assertIn("reviewed-decision surface only", boundary)
             self.assertIn("separate from approved-memory recall", boundary)
@@ -152,9 +152,7 @@ class RejectedDecisionRecallTests(unittest.TestCase):
 
             self.assertEqual(len(payload["matches"]), 1)
             match = payload["matches"][0]
-            self.assertTrue(match["legacy"])
-            self.assertFalse(match["authoritative"])
-            self.assertFalse(match["approved_memory"])
+            assert_field_checks(self, match, legacy=TRUTHY, authoritative=FALSY, approved_memory=FALSY)
             self.assertEqual(match["admission_mode"], "legacy_rejected_snapshot")
             self.assertEqual(match["eligibility_reason"], "eligible_legacy_read_only")
 

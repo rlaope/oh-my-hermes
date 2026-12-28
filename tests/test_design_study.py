@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from _assertions import assert_contains, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 from omh.catalogs.design_craft import CAPABILITIES, INTERACTION_TRIALS, STUDIES, prepare_design_study
 from omh.skills.catalog_portable import PORTABILITY_HERMES_ONLY
@@ -28,18 +28,15 @@ class DesignStudyTests(unittest.TestCase):
                 self.assertEqual(equipped["status"], text["status"])
                 for missing, available in zip(text["checks"], equipped["checks"], strict=True):
                     self.assertEqual(missing["check"], available["check"])
-                    self.assertEqual(missing["next_step"], "obtain_evidence")
-                    self.assertTrue(missing["missing_evidence_request"])
-                    self.assertEqual(available["next_step"], "inspect")
-                    self.assertFalse(available["missing_evidence_request"])
+                    assert_field_checks(self, missing, next_step="obtain_evidence", missing_evidence_request=TRUTHY)
+                    assert_field_checks(self, available, next_step="inspect", missing_evidence_request=FALSY)
 
     def test_no_restyling_for_fidelity_edits_or_review(self):
         for intent in ("match", "repair", "verify"):
             for surface in STUDIES:
                 with self.subTest(surface=surface, intent=intent):
                     plan = prepare_design_study(surface, intent, ("pixels",))
-                    self.assertEqual(plan["techniques"], [])
-                    self.assertTrue(plan["checks"])
+                    assert_field_checks(self, plan, techniques=[], checks=TRUTHY)
 
     def test_a_minimal_brief_removes_examples_without_weakening_the_checks(self):
         for surface in STUDIES:
@@ -80,8 +77,7 @@ class DesignStudyTests(unittest.TestCase):
         status, stdout, _ = run_cli([*args, "--json"])
         self.assertEqual(status, 0)
         card = json.loads(stdout)
-        self.assertTrue(card["requires_human_or_hermes_review"])
-        self.assertEqual(card["copy_mode"], "extractive_draft")
+        assert_field_checks(self, card, requires_human_or_hermes_review=TRUTHY, copy_mode="extractive_draft")
         self.assertNotIn(card["poster_archetype_profile"]["label"], card["generation_prompt"])
         self.assertIn("Night opening pending", card["generation_prompt"])
 

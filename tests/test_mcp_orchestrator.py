@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_contains_at, assert_each_field, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains_at, assert_each_field, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_workspace, temporary_project, temporary_root
 from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from omh.cli import build_parser
@@ -343,9 +343,7 @@ class McpOrchestratorToolsTests(unittest.TestCase):
             assert_fields(self, payload, state="active", active_count=1, total_runs=2)
             self.assertEqual(len(payload["runs"]), 2)
             # Active run sorts ahead of newer completed run
-            self.assertEqual(payload["runs"][0]["run_id"], "run-live")
-            self.assertTrue(payload["runs"][0]["active"])
-            self.assertEqual(payload["runs"][0]["state"], "running")
+            assert_field_checks(self, payload, "runs", 0, run_id="run-live", active=TRUTHY, state="running")
             lane_states = {lane["id"]: lane["state"] for lane in payload["runs"][0]["lanes"]}
             self.assertEqual(lane_states, {"plan": "accepted", "impl": "ready", "verify": "waiting"})
             assert_fields(self, payload, "runs", 1, run_id="run-done", state="done")
@@ -486,8 +484,7 @@ class McpInstallCliTests(unittest.TestCase):
             ))
             self.assertEqual(dry["schema_version"], "omh_mcp_host_config_install/v1")
             assert_fields(self, dry, host="cursor", status="dry_run_would_write")
-            self.assertTrue(dry["dry_run"])
-            self.assertFalse(dry["written"])
+            assert_field_checks(self, dry, dry_run=TRUTHY, written=FALSY)
             self.assertEqual(dry["tools"], ALL_ALLOWLISTED_TOOLS)
             self.assertFalse(config_file.exists())
 
@@ -500,9 +497,7 @@ class McpInstallCliTests(unittest.TestCase):
                     "--scope", "project",
                 ),
             ))
-            self.assertEqual(written["status"], "updated")
-            self.assertTrue(written["written"])
-            self.assertEqual(written["scope"], "project")
+            assert_field_checks(self, written, status="updated", written=TRUTHY, scope="project")
             self.assertTrue(config_file.exists())
 
             saved = json.loads(config_file.read_text(encoding="utf-8"))
@@ -519,8 +514,7 @@ class McpInstallCliTests(unittest.TestCase):
                     "--scope", "project",
                 ),
             ))
-            self.assertEqual(again["status"], "unchanged")
-            self.assertFalse(again["written"])
+            assert_field_checks(self, again, status="unchanged", written=FALSY)
 
     def test_mcp_install_supports_claude_code_codex_and_opencode(self) -> None:
         with temporary_omh_workspace(cli_homes) as (root, base):
@@ -581,8 +575,7 @@ class McpInstallCliTests(unittest.TestCase):
             )
             self.assertEqual((status, stderr), (0, ""))
             claude_payload = json.loads(stdout)
-            self.assertTrue(claude_payload["portable"])
-            self.assertEqual(claude_payload["server_args"], ["mcp", "serve"])
+            assert_field_checks(self, claude_payload, portable=TRUTHY, server_args=["mcp", "serve"])
             claude_text = claude_project.read_text(encoding="utf-8")
             self.assertNotIn(str(paths.omh_home), claude_text)
             self.assertNotIn(str(paths.hermes_home), claude_text)
@@ -594,8 +587,7 @@ class McpInstallCliTests(unittest.TestCase):
             )
             self.assertEqual((status, stderr), (0, ""))
             codex_payload = json.loads(stdout)
-            self.assertTrue(codex_payload["portable"])
-            self.assertEqual(codex_payload["server_args"], ["mcp", "serve"])
+            assert_field_checks(self, codex_payload, portable=TRUTHY, server_args=["mcp", "serve"])
             codex_text = codex_project.read_text(encoding="utf-8")
             self.assertNotIn(str(paths.omh_home), codex_text)
             self.assertNotIn("--omh-home", codex_text)
@@ -613,8 +605,7 @@ class McpInstallCliTests(unittest.TestCase):
             )
             self.assertEqual((status, stderr), (0, ""))
             user_portable_payload = json.loads(stdout)
-            self.assertTrue(user_portable_payload["portable"])
-            self.assertEqual(user_portable_payload["server_args"], ["mcp", "serve"])
+            assert_field_checks(self, user_portable_payload, portable=TRUTHY, server_args=["mcp", "serve"])
 
             # Project scope with explicit --no-portable opts back into absolute homes
             project_non_portable = root / "project-non-portable.json"

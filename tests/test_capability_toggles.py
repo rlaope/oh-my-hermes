@@ -32,6 +32,7 @@ from omh.profiles.setup import write_setup_profile
 from omh.routing.chat import route_chat_message
 from omh.skills.catalog import CORE_SKILLS, installable_skill_names
 from omh.workflows.memory import read_project_memory_policy
+from _assertions import FALSY, TRUTHY, assert_field_checks
 from _test_temp_root import temporary_project
 from _route_owner import route_owner
 
@@ -177,14 +178,11 @@ class MemoryFamilyEnforcementTests(_PathsMixin, unittest.TestCase):
         with temporary_project(self._paths) as paths:
             write_setup_profile(paths)
             enabled = read_project_memory_policy(paths)
-            self.assertTrue(enabled["capture_enabled"])
-            self.assertTrue(enabled["recall_enabled"])
+            assert_field_checks(self, enabled, capture_enabled=TRUTHY, recall_enabled=TRUTHY)
 
             write_capability_policy(paths, ["retain_knowledge"])
             disabled = read_project_memory_policy(paths)
-            self.assertEqual(disabled["mode"], "off")
-            self.assertFalse(disabled["capture_enabled"])
-            self.assertFalse(disabled["recall_enabled"])
+            assert_field_checks(self, disabled, mode="off", capture_enabled=FALSY, recall_enabled=FALSY)
 
     def test_re_enabling_restores_the_previous_behaviour(self) -> None:
         with temporary_project(self._paths) as paths:
@@ -193,8 +191,7 @@ class MemoryFamilyEnforcementTests(_PathsMixin, unittest.TestCase):
             write_capability_policy(paths, [])
             restored = read_project_memory_policy(paths)
             # The profile named no mode, so re-enabling returns to the default.
-            self.assertEqual(restored["mode"], "auto-safe")
-            self.assertTrue(restored["capture_enabled"])
+            assert_field_checks(self, restored, mode="auto-safe", capture_enabled=TRUTHY)
 
     def test_disabling_a_different_family_leaves_memory_alone(self) -> None:
         with temporary_project(self._paths) as paths:

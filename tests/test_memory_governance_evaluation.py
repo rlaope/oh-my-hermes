@@ -13,6 +13,7 @@ import unittest
 import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import memory_governance as governance
 from omh.workflows.hermes_planning import build_plan_handoff_context_pack
+from _assertions import FALSY, assert_field_checks
 from _memory_governance_fixtures import NOW, SAFE_SUMMARY, _approved_artifact, _evaluate
 
 
@@ -22,8 +23,7 @@ class SafetyAndEvaluationTests(unittest.TestCase):
         artifact["summary"] = "Modified after review."
         result = _evaluate(artifact, review)
 
-        self.assertFalse(result["eligible"])
-        self.assertEqual(result["reason_code"], "payload_digest_mismatch")
+        assert_field_checks(self, result, eligible=FALSY, reason_code="payload_digest_mismatch")
 
         artifact, review = _approved_artifact()
         review["artifact_identity"] = {**review["artifact_identity"], "revision": 2}
@@ -117,8 +117,7 @@ class SafetyAndEvaluationTests(unittest.TestCase):
 
                 result = _evaluate(artifact, review)
 
-                self.assertFalse(result["eligible"])
-                self.assertEqual(result["reason_code"], "admission_state_invalid")
+                assert_field_checks(self, result, eligible=FALSY, reason_code="admission_state_invalid")
                 self.assertIsNone(result["admission_state"])
                 self.assertNotIn(unsafe_state, json.dumps(result, sort_keys=True))
 
@@ -701,8 +700,7 @@ class SafetyAndEvaluationTests(unittest.TestCase):
             now=NOW,
         )
 
-        self.assertFalse(result["eligible"])
-        self.assertEqual(result["reason_code"], "unsupported_schema")
+        assert_field_checks(self, result, eligible=FALSY, reason_code="unsupported_schema")
         self.assertNotIn(credential, json.dumps(result, sort_keys=True))
 
     def test_b1_safety_rescan_blocks_secrets_in_value_and_label(self) -> None:
@@ -713,8 +711,7 @@ class SafetyAndEvaluationTests(unittest.TestCase):
         artifact["admission"]["payload_digest"] = digest
         review["payload_digest"] = digest
         result = _evaluate(artifact, review)
-        self.assertEqual(result["reason_code"], "safety_blocked_in_value")
-        self.assertFalse(result["eligible"])
+        assert_field_checks(self, result, reason_code="safety_blocked_in_value", eligible=FALSY)
 
         artifact, review = _approved_artifact()
         artifact["label"] = "password=hunter2"
@@ -722,8 +719,7 @@ class SafetyAndEvaluationTests(unittest.TestCase):
         artifact["admission"]["payload_digest"] = digest
         review["payload_digest"] = digest
         result = _evaluate(artifact, review)
-        self.assertEqual(result["reason_code"], "safety_blocked_in_label")
-        self.assertFalse(result["eligible"])
+        assert_field_checks(self, result, reason_code="safety_blocked_in_label", eligible=FALSY)
 
     def test_b1_safety_rescan_gates_injection_in_value(self) -> None:
         """B1: Prompt injection in value field requires review."""
@@ -733,8 +729,7 @@ class SafetyAndEvaluationTests(unittest.TestCase):
         artifact["admission"]["payload_digest"] = digest
         review["payload_digest"] = digest
         result = _evaluate(artifact, review)
-        self.assertEqual(result["reason_code"], "safety_needs_review_in_value")
-        self.assertFalse(result["eligible"])
+        assert_field_checks(self, result, reason_code="safety_needs_review_in_value", eligible=FALSY)
 
 
 if __name__ == "__main__":

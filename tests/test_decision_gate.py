@@ -35,7 +35,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from _assertions import assert_fields
+from _assertions import FALSY, TRUTHY, assert_field_checks, assert_fields
 from _test_temp_root import temporary_project, temporary_root
 import _load_local_omh  # noqa: F401
 from omh.catalogs.playbooks import inspect_playbook, list_playbooks  # noqa: E402
@@ -183,9 +183,7 @@ class ABlockedWorkflowIdentifiesOneOpenGateAndCheckpoint(unittest.TestCase):
 
             view = blocked_decision_gate(paths, run_id=_RUN, now=_SOON)
 
-            self.assertTrue(view["ok"])
-            self.assertTrue(view["blocked"])
-            self.assertEqual(view["open_gate_count"], 1)
+            assert_field_checks(self, view, ok=TRUTHY, blocked=TRUTHY, open_gate_count=1)
             self.assertEqual(view["gate"]["gate_id"], gate["gate_id"])
             self.assertEqual(view["checkpoint_ref"], "checkpoint-0004")
             self.assertEqual(view["blocked_transition"], "executor_dispatch_observed")
@@ -206,8 +204,7 @@ class ABlockedWorkflowIdentifiesOneOpenGateAndCheckpoint(unittest.TestCase):
         with temporary_project(_paths) as paths:
             view = blocked_decision_gate(paths, run_id=_RUN, now=_SOON)
 
-            self.assertTrue(view["ok"])
-            self.assertFalse(view["blocked"])
+            assert_field_checks(self, view, ok=TRUTHY, blocked=FALSY)
             assert_fields(self, view, open_gate_count=0, gate={}, checkpoint_ref="")
 
     def test_answering_the_gate_leaves_the_run_unblocked(self) -> None:
@@ -216,8 +213,7 @@ class ABlockedWorkflowIdentifiesOneOpenGateAndCheckpoint(unittest.TestCase):
 
             view = blocked_decision_gate(paths, run_id=_RUN, now=_SOON)
 
-            self.assertFalse(view["blocked"])
-            self.assertEqual(view["open_gate_count"], 0)
+            assert_field_checks(self, view, blocked=FALSY, open_gate_count=0)
 
     def test_a_second_open_gate_for_the_same_subject_is_refused(self) -> None:
         with temporary_project(_paths) as paths:
@@ -259,8 +255,7 @@ class ABlockedWorkflowIdentifiesOneOpenGateAndCheckpoint(unittest.TestCase):
 
             self.assertEqual(view["open_gate_count"], 2)
             # Two subjects is legal; naming one of them as *the* question is not.
-            self.assertFalse(view["ok"])
-            self.assertEqual(view["gate"], {})
+            assert_field_checks(self, view, ok=FALSY, gate={})
 
     def test_a_store_already_holding_two_open_gates_for_one_subject_is_a_fault(self) -> None:
         # `open_decision_gate` refuses to write the second one, so reaching this
@@ -633,8 +628,7 @@ class TheGateAndItsAnswerSurviveARestart(unittest.TestCase):
             self.assertEqual(reread[1]["actor"], _APPROVER)
             self.assertEqual(reread[1]["answered_choice"], "approve")
             self.assertEqual(reread[1]["decided_at"], _DECIDED)
-            self.assertTrue(verdict["released"])
-            self.assertEqual(verdict["reason_code"], "")
+            assert_field_checks(self, verdict, released=TRUTHY, reason_code="")
 
     def test_a_restart_between_the_question_and_the_answer_loses_nothing(self) -> None:
         with temporary_root() as root:
@@ -905,9 +899,7 @@ class TheRecordCarriesMetadataAndNeverContent(unittest.TestCase):
         record = _answered()
         rendered = compact_decision_gate(record, now=_SOON)
         assert_fields(self, rendered, state="answered", answered_choice="approve")
-        self.assertTrue(rendered["releases_transition"])
-        self.assertEqual(rendered["age_seconds"], 60)
-        self.assertFalse(rendered["expired"])
+        assert_field_checks(self, rendered, releases_transition=TRUTHY, age_seconds=60, expired=FALSY)
         # A value outside its vocabulary is not a new state, it is a value with
         # no meaning, so it renders empty.
         broken = compact_decision_gate({**record, "risk_class": "catastrophic", "state": "maybe"}, now=_SOON)

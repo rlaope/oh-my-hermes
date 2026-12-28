@@ -26,7 +26,7 @@ import json
 from pathlib import Path
 import unittest
 
-from _assertions import assert_contains, assert_excludes, assert_excludes_at, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_excludes, assert_excludes_at, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_workspace
 from _cli_harness import assert_cli_clean_json, cli_homes, run_cli
 from omh.capabilities import projection as projection_module
@@ -330,10 +330,8 @@ class ApprovedAuthorityTests(unittest.TestCase):
         unchanged = authority_change_report(authority.digest, authority)
         changed = authority_change_report("stale-digest", authority)
 
-        self.assertTrue(unchanged["unchanged"])
-        self.assertEqual(unchanged["next_action"], "reuse_projection")
-        self.assertFalse(changed["unchanged"])
-        self.assertEqual(changed["next_action"], "re_approve_capability_authority")
+        assert_field_checks(self, unchanged, unchanged=TRUTHY, next_action="reuse_projection")
+        assert_field_checks(self, changed, unchanged=FALSY, next_action="re_approve_capability_authority")
         self.assertEqual(changed["current_digest"], authority.digest)
         # A digest is all the caller held, so the refusal points at the policy
         # surface instead of re-emitting the grant it is protecting.
@@ -350,8 +348,7 @@ class ApprovedAuthorityTests(unittest.TestCase):
             self.assertEqual(status, 2)
             payload = json.loads(stdout)
             self.assertEqual(payload["schema_version"], "omh_capability_authority_change/v1")
-            self.assertFalse(payload["unchanged"])
-            self.assertEqual(payload["approved_digest"], "stale-digest")
+            assert_field_checks(self, payload, unchanged=FALSY, approved_digest="stale-digest")
 
     def test_the_grant_digest_moves_only_when_the_grant_moves(self) -> None:
         offered = sorted(installable_skill_names())
@@ -471,8 +468,7 @@ class ExpansionGuardTests(unittest.TestCase):
             CODING_REQUEST, authority=_full_authority(), budget=_budget(200_000)
         ).to_dict()
 
-        self.assertFalse(payload["expansion"]["automatic"])
-        self.assertEqual(payload["expansion"]["policy"], "explicit_request_only")
+        assert_field_checks(self, payload, "expansion", automatic=FALSY, policy="explicit_request_only")
         self.assertEqual(sorted(payload["expansion"]["expandable"]), sorted(payload["expansion"]["expandable"]))
         for entry in payload["included"]:
             for detail_only in ("triggers", "quality_bar", "safety_rules", "expected_outputs"):
@@ -491,8 +487,7 @@ class ExpansionGuardTests(unittest.TestCase):
 
         self.assertEqual(expanded["schema_version"], CAPABILITY_EXPANSION_SCHEMA_VERSION)
         self.assertEqual(expanded["capability"], target)
-        self.assertTrue(expanded["requested"])
-        self.assertFalse(expanded["automatic"])
+        assert_field_checks(self, expanded, requested=TRUTHY, automatic=FALSY)
         self.assertEqual(expanded["detail"]["id"], target)
         self.assertEqual(expanded["authority_digest"], projection.authority.digest)
         self.assertIn("triggers", expanded["detail"])

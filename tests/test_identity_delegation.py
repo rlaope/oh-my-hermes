@@ -31,7 +31,7 @@ import unittest
 from pathlib import Path
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_contains, assert_fields
+from _assertions import IS_NONE, TRUTHY, assert_contains, assert_field_checks, assert_fields
 from _hermes_session_rows import row, write_sessions
 import _load_local_omh  # noqa: F401
 
@@ -195,8 +195,7 @@ class BundleChainReaderTest(unittest.TestCase):
 
     def test_absent_document_reads_empty(self):
         result = read_identity_chains(self.homes.omh)
-        self.assertEqual(result["identities"], {})
-        self.assertIsNone(result["fingerprint"])
+        assert_field_checks(self, result, identities={}, fingerprint=IS_NONE)
 
     def test_valid_document_gives_chains_and_fingerprint(self):
         self.homes.write_identities()
@@ -205,8 +204,7 @@ class BundleChainReaderTest(unittest.TestCase):
             result["identities"]["script-coding"],
             (("deepseek-flash", "low"), ("glm-5.3-flash", "low")),
         )
-        self.assertEqual(result["fingerprint"]["source"], "identities.json")
-        self.assertTrue(result["fingerprint"]["digest"])
+        assert_field_checks(self, result, "fingerprint", source="identities.json", digest=TRUTHY)
 
     def test_fingerprint_matches_canonical_loader(self):
         self.homes.write_identities()
@@ -499,8 +497,7 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
     def test_set_identity_routes_chain_head_and_records_metadata(self):
         result = self._call(session="S", task="t1", action="set", identity="alpha")
         self.assertEqual(result["status"], "routed", result)
-        self.assertEqual(result["identity"], "alpha")
-        self.assertTrue(result["identity_digest"])
+        assert_field_checks(self, result, identity="alpha", identity_digest=TRUTHY)
         keys = read_delegation_route(self.homes.hermes)
         assert_fields(self, keys, model="alpha-head", reasoning_effort="high")
         provenance = load_delegation_route_provenance(self.homes.omh)[-1]
@@ -629,8 +626,7 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
         routed = self._call(session="S", task="t1", action="set",
                             identity="builtin:reviewer", category="quick")
         self.assertEqual(routed["status"], "routed", routed)
-        self.assertEqual(routed["identity"], "builtin:reviewer")
-        self.assertTrue(routed["identity_digest"])
+        assert_field_checks(self, routed, identity="builtin:reviewer", identity_digest=TRUTHY)
         provenance = load_delegation_route_provenance(self.homes.omh)[-1]
         self.assertEqual(provenance["identity"], "builtin:reviewer")
 

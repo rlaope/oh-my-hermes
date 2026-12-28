@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_root
 import _load_local_omh  # noqa: F401
 
@@ -365,8 +365,7 @@ class InstallerSkillProfileTests(unittest.TestCase):
             # ...but the recorded profile must no longer imply the core footprint.
             state = result["skill_profile_state"]
             assert_fields(self, state, requested_profile="core", effective_profile="full")
-            self.assertFalse(state["matches_requested_profile"])
-            self.assertTrue(state["retained_exception"])
+            assert_field_checks(self, state, matches_requested_profile=FALSY, retained_exception=TRUTHY)
             self.assertEqual(set(state["full_only_installed_skills"]), full_only_names)
             self.assertEqual(state["next_action"], "omh skill-profile reconcile --to core")
             self.assertIn("context weight", state["context_cost_note"])
@@ -546,8 +545,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
             self.assertEqual(state["schema_version"], "omh_skill_profile_state/v1")
             assert_fields(self, state, requested_profile="core", effective_profile="core")
             self.assertTrue(state["matches_requested_profile"])
-            self.assertFalse(state["retained_exception"])
-            self.assertEqual(state["full_only_installed_skills"], [])
+            assert_field_checks(self, state, retained_exception=FALSY, full_only_installed_skills=[])
             self.assertEqual(state["installed_catalog_skill_count"], len(CORE_PROFILE_SKILLS))
             assert_fields(self, state, unmanaged_skill_count=0, next_action="")
 
@@ -562,8 +560,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
 
             state = manifest["skill_profile_state"]
             assert_fields(self, state, requested_profile="full", effective_profile="full")
-            self.assertTrue(state["matches_requested_profile"])
-            self.assertFalse(state["retained_exception"])
+            assert_field_checks(self, state, matches_requested_profile=TRUTHY, retained_exception=FALSY)
             self.assertEqual(state["installed_catalog_skill_count"], len(builtin_skill_templates()))
 
             # Inspecting a full install is read-only and never removes anything.
@@ -579,8 +576,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
 
             result = reconcile_skill_profile(paths)
 
-            self.assertEqual(result["schema_version"], "omh_skill_profile_reconcile/v1")
-            self.assertFalse(result["dry_run"])
+            assert_field_checks(self, result, schema_version="omh_skill_profile_reconcile/v1", dry_run=FALSY)
             self.assertEqual(set(result["removed_skills"]), full_only_names)
             self.assertEqual(result["retained_skills"], [])
             self.assertEqual(result["profile_state_before"]["effective_profile"], "full")

@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_attributes, assert_contains, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_attributes, assert_contains, assert_excludes, assert_field_checks, assert_fields
 from _cli_harness import cli_entry, cli_homes, run_cli
 from _work_artifact_shape_payloads import WorkArtifactShapeSessionPayloads
 
@@ -177,9 +177,7 @@ class PairedRunDispatchCliTests(unittest.TestCase):
         status, stdout, stderr = self._dispatch("--dry-run", "--json")
         self.assertEqual(status, 0, stderr)
         payload = json.loads(stdout)
-        self.assertTrue(payload["dry_run"])
-        self.assertFalse(payload["launch_authorized"])
-        self.assertEqual(payload["approval"], "required")
+        assert_field_checks(self, payload, dry_run=TRUTHY, launch_authorized=FALSY, approval="required")
         self.assertEqual(
             payload["budgets"],
             {

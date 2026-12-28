@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _assertions import assert_contains, assert_each_field, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_each_field, assert_field_checks, assert_fields
 import _load_local_omh  # noqa: F401
 from omh.coding.context_safety import (  # noqa: E402
     build_coding_progress_reporting_policy,
@@ -61,8 +61,7 @@ class WaitMechanismSelectionTests(unittest.TestCase):
         )
 
         self.assertEqual(selection["mechanism"], "foreground_bounded_call")
-        self.assertEqual(selection["observation_mode"], "single_foreground_return")
-        self.assertFalse(selection["capability_degraded"])
+        assert_field_checks(self, selection, observation_mode="single_foreground_return", capability_degraded=FALSY)
 
     def test_long_command_never_selects_a_foreground_call(self) -> None:
         for duration in ("minutes", "long_running", "unknown"):
@@ -168,8 +167,7 @@ class WaitStrategyPayloadTests(unittest.TestCase):
         strategy = _strategy()
 
         self.assertEqual(strategy["schema_version"], EXECUTION_WAIT_STRATEGY_SCHEMA_VERSION)
-        self.assertEqual(strategy["binding_state"], "armed")
-        self.assertFalse(strategy["raw_content_included"])
+        assert_field_checks(self, strategy, binding_state="armed", raw_content_included=FALSY)
         self.assertFalse(strategy["handle"]["raw_content_included"])
         self.assertEqual(list(strategy["terminal_states"]), list(WAIT_TERMINAL_STATES))
         self.assertEqual(validate_execution_wait_strategy(strategy), [])
@@ -228,8 +226,7 @@ class TerminalStateTests(unittest.TestCase):
     def test_completion_notification_closes_the_binding_once(self) -> None:
         binding = arm_wait_binding(_strategy())
         self.assertEqual(binding["schema_version"], EXECUTION_WAIT_BINDING_SCHEMA_VERSION)
-        self.assertEqual(binding["binding_state"], "armed")
-        self.assertFalse(binding["completion_consumed"])
+        assert_field_checks(self, binding, binding_state="armed", completion_consumed=FALSY)
 
         closed = consume_wait_completion(
             binding,
@@ -238,8 +235,7 @@ class TerminalStateTests(unittest.TestCase):
             evidence_refs=("run-1",),
         )
 
-        self.assertEqual(closed["binding_state"], "completed")
-        self.assertTrue(closed["completion_consumed"])
+        assert_field_checks(self, closed, binding_state="completed", completion_consumed=TRUTHY)
         self.assertEqual(closed["terminal_evidence"]["evidence_refs"], ["run-1"])
         self.assertEqual(closed["observation_mode"], "event_triggered_completion")
         self.assertEqual(closed["handle"]["reference"], "bg-1")
@@ -249,8 +245,7 @@ class TerminalStateTests(unittest.TestCase):
 
         again = consume_wait_completion(closed, outcome="failed", summary="late duplicate")
 
-        self.assertEqual(again["binding_state"], "completed")
-        self.assertTrue(again["duplicate_completion_ignored"])
+        assert_field_checks(self, again, binding_state="completed", duplicate_completion_ignored=TRUTHY)
         self.assertNotIn("late duplicate", str(again["terminal_evidence"]))
 
     def test_every_terminal_state_carries_bounded_evidence_and_a_recovery_action(self) -> None:
@@ -258,8 +253,7 @@ class TerminalStateTests(unittest.TestCase):
             with self.subTest(outcome=outcome):
                 closed = consume_wait_completion(arm_wait_binding(_strategy()), outcome=outcome)
                 self.assertEqual(closed["binding_state"], outcome)
-                self.assertTrue(closed["terminal_evidence"]["summary"])
-                self.assertTrue(closed["terminal_evidence"]["recovery_action"])
+                assert_field_checks(self, closed, "terminal_evidence", summary=TRUTHY, recovery_action=TRUTHY)
                 self.assertFalse(closed["terminal_evidence"]["raw_content_included"])
 
     def test_lost_handle_recovers_by_re_observing_rather_than_re_running(self) -> None:
@@ -325,8 +319,7 @@ class NoPollTraceTests(unittest.TestCase):
             [{"call": "launch"}, {"call": "agent_status_read"}, {"call": "completion_event"}]
         )
 
-        self.assertFalse(trace["no_poll"])
-        self.assertEqual(trace["violations"], ["non_decision_changing_peek"])
+        assert_field_checks(self, trace, no_poll=FALSY, violations=["non_decision_changing_peek"])
 
     def test_user_requested_status_reads_are_always_allowed(self) -> None:
         trace = evaluate_wait_trace(
@@ -369,8 +362,7 @@ class NoPollTraceTests(unittest.TestCase):
     def test_a_non_sequence_trace_is_reported_not_treated_as_clean(self) -> None:
         trace = evaluate_wait_trace(None)  # type: ignore[arg-type]
 
-        self.assertFalse(trace["no_poll"])
-        self.assertEqual(trace["violations"], ["trace_is_not_a_recorded_call_sequence"])
+        assert_field_checks(self, trace, no_poll=FALSY, violations=["trace_is_not_a_recorded_call_sequence"])
 
 
 class ProgressPolicyWiringTests(unittest.TestCase):

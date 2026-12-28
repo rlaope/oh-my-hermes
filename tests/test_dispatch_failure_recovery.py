@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from _test_temp_root import temporary_profile_workspace, temporary_project_from_name
-from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_contains_at, assert_excludes, assert_field_checks, assert_fields
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 import _load_local_omh  # noqa: F401
 
@@ -475,8 +475,7 @@ class DispatchFailureRecoveryEngineTests(_RecoveryDispatchCase):
             )
             core = summary["units"][0]
             self.assertEqual(core["failure_kind"], FAILURE_KIND_AUTH_SHAPED)
-            self.assertTrue(core["auth_shaped"])
-            self.assertEqual(core["auth_pattern"], "invalid_api_key")
+            assert_field_checks(self, core, auth_shaped=TRUTHY, auth_pattern="invalid_api_key")
             self.assertEqual(core["repair_card"]["repair_steps"][0]["command"], "codex login")
             self.assertEqual(last_auth_failure_signal(paths, "codex")["pattern_label"], "invalid_api_key")
             # Auth takes the persisted signal; no limit record is fabricated.
@@ -604,8 +603,7 @@ class DispatchRecoveryChoiceTests(_RecoveryDispatchCase):
             lines: list[str] = []
             summary = self._limited(paths, repo, sha, contract, write_line=lines.append)
             recovery = summary["failure_recovery"]
-            self.assertEqual(recovery["mode"], "report")
-            self.assertFalse(recovery["interactive"])
+            assert_field_checks(self, recovery, mode="report", interactive=FALSY)
             decision = recovery["decisions"][0]
             self.assertEqual(decision["choice"], CHOICE_REPORT)
             self.assertEqual(decision["failure_kind"], FAILURE_KIND_LIMIT_SHAPED)

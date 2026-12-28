@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_excludes, assert_field_checks, assert_fields
 import _load_local_omh  # noqa: F401
 from omh.coding.unit_telemetry import (  # noqa: E402
     UNIT_TELEMETRY_CLAIM_BOUNDARY,
@@ -203,8 +203,7 @@ class UnstructuredOwnerTests(unittest.TestCase):
         for owner in ("pi-family-runtime", "pi", PI_DISTRIBUTION_HOST, "opencode", "hermes", "omx-runtime", "omc-runtime", "generic", ""):
             with self.subTest(owner=owner):
                 payload = parse_unit_telemetry(owner, stdout_text)
-                self.assertFalse(payload["parsed"])
-                self.assertEqual(payload["source"], "none")
+                assert_field_checks(self, payload, parsed=FALSY, source="none")
                 self.assertEqual(payload["owner"], owner)
                 for key in UNIT_TELEMETRY_VALUE_KEYS:
                     self.assertNotIn(key, payload)
@@ -221,8 +220,7 @@ class PartialAndMissingObservationTests(unittest.TestCase):
     def test_session_without_usage_reports_only_the_session(self) -> None:
         payload = parse_unit_telemetry("codex", jsonl(CODEX_SESSION_CONFIGURED_EVENT))
 
-        self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["session_ref"], "0199f0aa-1b2c-4d5e-8f90-abcdef123456")
+        assert_field_checks(self, payload, parsed=TRUTHY, session_ref="0199f0aa-1b2c-4d5e-8f90-abcdef123456")
         for key in ("tokens_total", "input_tokens", "output_tokens"):
             self.assertNotIn(key, payload)
 
@@ -247,22 +245,19 @@ class MalformedStreamTests(unittest.TestCase):
         for stdout_text in ("", "\n", "   \n\t\n"):
             with self.subTest(stdout_text=repr(stdout_text)):
                 payload = parse_unit_telemetry("codex", stdout_text)
-                self.assertFalse(payload["parsed"])
-                self.assertEqual(payload["source"], "none")
+                assert_field_checks(self, payload, parsed=FALSY, source="none")
 
     def test_stream_truncated_mid_line_does_not_raise_and_reports_absence(self) -> None:
         truncated = json.dumps(CODEX_TOKEN_COUNT_EVENT)[:120]
         payload = parse_unit_telemetry("codex", truncated)
 
-        self.assertFalse(payload["parsed"])
-        self.assertEqual(payload["source"], "none")
+        assert_field_checks(self, payload, parsed=FALSY, source="none")
 
     def test_complete_event_before_a_truncated_tail_is_still_read(self) -> None:
         stdout_text = json.dumps(CODEX_TOKEN_COUNT_EVENT) + "\n" + json.dumps(CODEX_SESSION_CONFIGURED_EVENT)[:40]
         payload = parse_unit_telemetry("codex", stdout_text)
 
-        self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["tokens_total"], 5050)
+        assert_field_checks(self, payload, parsed=TRUTHY, tokens_total=5050)
         self.assertNotIn("session_ref", payload)
 
     def test_non_json_noise_interleaved_with_a_valid_event_is_ignored(self) -> None:
@@ -304,15 +299,13 @@ class MalformedStreamTests(unittest.TestCase):
         padded = {**CLAUDE_RESULT_EVENT, "result": "z" * 200000}
         payload = parse_unit_telemetry("claude-code", json.dumps(padded) + "\n")
 
-        self.assertTrue(payload["parsed"])
-        self.assertEqual(payload["input_tokens"], 912)
+        assert_field_checks(self, payload, parsed=TRUTHY, input_tokens=912)
 
     def test_line_and_document_beyond_the_work_caps_are_skipped(self) -> None:
         padded = {**CLAUDE_RESULT_EVENT, "result": "z" * 2500000}
         payload = parse_unit_telemetry("claude-code", json.dumps(padded) + "\n")
 
-        self.assertFalse(payload["parsed"])
-        self.assertEqual(payload["source"], "none")
+        assert_field_checks(self, payload, parsed=FALSY, source="none")
 
 
 class ValueValidationTests(unittest.TestCase):

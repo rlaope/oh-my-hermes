@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _fixture_files import canonical_json_bytes as _canonical_bytes
-from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
+from _assertions import TRUTHY, assert_contains, assert_each_field, assert_excludes, assert_field_checks, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
 
@@ -295,8 +295,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             if "expected_deep_interview" in item:
                 interview = item["expected_deep_interview"]
                 self.assertEqual(interview["schema_version"], "deep_interview_contract/v1")
-                self.assertTrue(interview["required"])
-                self.assertEqual(interview["question_style"], "one_question")
+                assert_field_checks(self, interview, required=TRUTHY, question_style="one_question")
 
     def test_discord_and_slack_examples_share_platform_neutral_action_ids(self) -> None:
         payload = json.loads(Path("examples/wrapper-golden/status-ladder.json").read_text(encoding="utf-8"))
@@ -474,8 +473,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
                 self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
                 self.assertEqual(payload["source"], source)
                 self.assertEqual(payload["redaction_policy"], "metadata_only")
-                self.assertEqual(payload["response"]["kind"], "plan")
-                self.assertTrue(payload["response"]["headline"])
+                assert_field_checks(self, payload, "response", kind="plan", headline=TRUTHY)
                 self.assertTrue(payload["response"]["headline"].startswith("[omh] "))
                 self.assertEqual(payload["usage_trace"]["schema_version"], "omh_usage_trace/v1")
                 self.assertEqual(payload["messenger_rendering"]["schema_version"], "omh_messenger_rendering/v1")
@@ -727,8 +725,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
             if "expected_deep_interview" in item:
                 interview = item["expected_deep_interview"]
                 self.assertEqual(interview["schema_version"], "deep_interview_contract/v1")
-                self.assertTrue(interview["required"])
-                self.assertEqual(interview["question_style"], "one_question")
+                assert_field_checks(self, interview, required=TRUTHY, question_style="one_question")
 
     def test_telegram_hermes_surface_shims_render_fixture_events(self) -> None:
         cases = (
@@ -751,8 +748,7 @@ class WrapperGoldenExampleTests(unittest.TestCase):
                 payload = self._shim_payload(result)
                 self.assertEqual(payload["schema_version"], "wrapper_adapter_shim/v1")
                 assert_fields(self, payload, source="telegram", redaction_policy="metadata_only")
-                self.assertEqual(payload["response"]["kind"], "plan")
-                self.assertTrue(payload["response"]["headline"])
+                assert_field_checks(self, payload, "response", kind="plan", headline=TRUTHY)
                 self.assertTrue(payload["response"]["headline"].startswith("[omh] "))
                 self.assertEqual(payload["usage_trace"]["schema_version"], "omh_usage_trace/v1")
                 self.assertEqual(payload["messenger_rendering"]["schema_version"], "omh_messenger_rendering/v1")

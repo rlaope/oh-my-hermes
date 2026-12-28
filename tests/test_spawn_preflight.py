@@ -13,6 +13,7 @@ import os
 from tempfile import TemporaryDirectory
 import unittest
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 from _test_temp_root import temporary_path
 import _load_local_omh  # noqa: F401
 
@@ -37,8 +38,7 @@ class ExecutablePresenceTests(unittest.TestCase):
             script.chmod(0o755)
             result = check_executable_present(str(script))
         self.assertEqual(result["check"], CHECK_EXECUTABLE_PRESENCE)
-        self.assertTrue(result["passed"])
-        self.assertEqual(result["remedy"], "")
+        assert_field_checks(self, result, passed=TRUTHY, remedy="")
 
     def test_absolute_path_that_does_not_exist_fails_with_remedy(self) -> None:
         result = check_executable_present("/no/such/path/tool-xyz")
@@ -154,9 +154,7 @@ class RunSpawnPreflightTests(unittest.TestCase):
             [check_working_directory(None), check_credential_file_present(None)]
         )
         self.assertEqual(verdict["schema_version"], SPAWN_PREFLIGHT_SCHEMA_VERSION)
-        self.assertEqual(verdict["status"], "ready")
-        self.assertTrue(verdict["ready"])
-        self.assertEqual(verdict["failed_checks"], [])
+        assert_field_checks(self, verdict, status="ready", ready=TRUTHY, failed_checks=[])
         self.assertEqual(len(verdict["checks"]), 2)
         self.assertTrue(verdict["claim_boundary"])
 
@@ -165,8 +163,7 @@ class RunSpawnPreflightTests(unittest.TestCase):
             verdict = run_spawn_preflight(
                 [check_working_directory(None), check_working_directory(missing)]
             )
-        self.assertEqual(verdict["status"], "blocked")
-        self.assertFalse(verdict["ready"])
+        assert_field_checks(self, verdict, status="blocked", ready=FALSY)
         self.assertEqual(len(verdict["checks"]), 2)
         self.assertEqual(len(verdict["failed_checks"]), 1)
         self.assertEqual(verdict["failed_checks"][0]["check"], CHECK_WORKING_DIRECTORY)
@@ -174,8 +171,7 @@ class RunSpawnPreflightTests(unittest.TestCase):
 
     def test_empty_checks_yields_ready_verdict(self) -> None:
         verdict = run_spawn_preflight([])
-        self.assertTrue(verdict["ready"])
-        self.assertEqual(verdict["checks"], [])
+        assert_field_checks(self, verdict, ready=TRUTHY, checks=[])
 
 
 if __name__ == "__main__":

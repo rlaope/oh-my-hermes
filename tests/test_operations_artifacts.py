@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from _test_temp_root import temporary_project_from_name
-from _assertions import assert_contains, assert_contains_at, assert_fields
+from _assertions import TRUTHY, assert_contains, assert_contains_at, assert_field_checks, assert_fields
 import json
 import unittest
 from pathlib import Path
@@ -81,8 +81,7 @@ class OperationsArtifactTests(unittest.TestCase):
             with self.subTest(request=request):
                 blueprint = build_scheduled_ops_blueprint(request, created_at="2026-06-16T00:00:00Z")
 
-                self.assertEqual(blueprint["schedule_intent"]["time_hint"], "")
-                self.assertTrue(blueprint["schedule_intent"]["requires_confirmation"])
+                assert_field_checks(self, blueprint, "schedule_intent", time_hint="", requires_confirmation=TRUTHY)
 
         for request, expected in (
             ("daily check services at 9am", "at 9am"),
@@ -108,8 +107,7 @@ class OperationsArtifactTests(unittest.TestCase):
             self.assertEqual(len(list_hermes_ops_blueprints(paths)), 1)
             self.assertTrue(paths.hermes_ops_index_path.exists())
             validation = validate_hermes_ops_store(paths)
-            self.assertTrue(validation["ok"])
-            self.assertEqual(validation["blueprint_count"], 1)
+            assert_field_checks(self, validation, ok=TRUTHY, blueprint_count=1)
 
             with self.assertRaises(ValueError):
                 write_hermes_ops_blueprint(paths, blueprint)
@@ -219,8 +217,7 @@ class OperationsArtifactTests(unittest.TestCase):
             self.assertEqual(len(list_research_department_plans(paths)), 1)
             self.assertTrue(paths.research_department_index_path.exists())
             validation = validate_research_department_store(paths)
-            self.assertTrue(validation["ok"])
-            self.assertEqual(validation["plan_count"], 1)
+            assert_field_checks(self, validation, ok=TRUTHY, plan_count=1)
 
             with self.assertRaises(ValueError):
                 write_research_department_plan(paths, plan)
@@ -557,8 +554,7 @@ class OperationsArtifactTests(unittest.TestCase):
             shown = show_operation_artifact(paths, record["artifact_id"])
             self.assertEqual(shown["artifact_id"], record["artifact_id"])
             validation = validate_operations_store(paths)
-            self.assertTrue(validation["ok"])
-            self.assertEqual(validation["index_authority"], "cache_only")
+            assert_field_checks(self, validation, ok=TRUTHY, index_authority="cache_only")
 
     def test_validate_store_reports_malformed_artifacts(self) -> None:
         with temporary_project_from_name(_paths_from_tmp) as paths:

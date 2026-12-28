@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from _assertions import assert_contains, assert_each_field, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_each_field, assert_field_checks, assert_fields
 import sys
 import threading
 import unittest
@@ -46,8 +46,7 @@ class RepeatLoopTests(LongHorizonTestBase):
         first = _read()
         second = _read()
         self.assertFalse(first["loop_detected"])
-        self.assertFalse(second["loop_detected"])
-        self.assertEqual(second["repeat_count"], 2)
+        assert_field_checks(self, second, loop_detected=FALSY, repeat_count=2)
         self.assertIsNone(lh.build_long_horizon_guidance(SID))
         third = _read()
         self.assertTrue(third["loop_detected"])
@@ -66,8 +65,7 @@ class RepeatLoopTests(LongHorizonTestBase):
     def test_distinct_args_do_not_trigger(self) -> None:
         for path in ("a.py", "b.py", "c.py", "d.py"):
             state = _read(path=path)
-            self.assertFalse(state["loop_detected"])
-            self.assertEqual(state["repeat_count"], 1)
+            assert_field_checks(self, state, loop_detected=FALSY, repeat_count=1)
         self.assertIsNone(lh.build_long_horizon_guidance(SID))
 
     def test_same_args_different_tool_do_not_trigger(self) -> None:
@@ -81,8 +79,7 @@ class RepeatLoopTests(LongHorizonTestBase):
         _read()
         self.assertTrue(_read()["loop_detected"])
         reset = _patch()
-        self.assertFalse(reset["loop_detected"])
-        self.assertEqual(reset["repeat_count"], 0)
+        assert_field_checks(self, reset, loop_detected=FALSY, repeat_count=0)
         self.assertIsNone(lh.build_long_horizon_guidance(SID))
         self.assertEqual(_read()["repeat_count"], 1)
 
@@ -105,8 +102,7 @@ class RepeatLoopTests(LongHorizonTestBase):
 class TestFailureTrackingTests(LongHorizonTestBase):
     def test_pytest_failure_sets_state_and_guidance(self) -> None:
         state = _test()
-        self.assertTrue(state["last_test_failed"])
-        self.assertFalse(state["edited_since_last_test"])
+        assert_field_checks(self, state, last_test_failed=TRUTHY, edited_since_last_test=FALSY)
         guidance = lh.build_long_horizon_guidance(SID)
         self.assertIn("last test run failed", guidance)
 

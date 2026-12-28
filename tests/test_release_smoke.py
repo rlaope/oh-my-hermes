@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_contains_at, assert_each_field, assert_field_checks, assert_fields
 from _platform_support import requires_posix
 
 import omh.maintenance.release as release_module
@@ -131,8 +131,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         self.assertEqual(items["release_evidence_bundle"]["command"], "/tmp/omh release evidence-bundle --version 1.0.0 --write --json")
         self.assertIn("omh_release_evidence_bundle/v2", items["release_evidence_bundle"]["evidence_required"])
         self.assertIn("local deterministic evidence", items["release_evidence_bundle"]["proof_boundary"])
-        self.assertTrue(items["live_tap_smoke"]["mutates_profile"])
-        self.assertTrue(items["live_tap_smoke"]["requires_release_authority"])
+        assert_field_checks(self, items, "live_tap_smoke", mutates_profile=TRUTHY, requires_release_authority=TRUTHY)
         self.assertFalse(items["tag_and_publish"]["required"])
         self.assertIn('git tag -a v1.0.0 -m "Release v1.0.0"', items["tag_and_publish"]["command"])
         self.assertTrue(items["tag_and_publish"]["requires_release_authority"])
@@ -142,13 +141,10 @@ class ReleaseSmokeTests(unittest.TestCase):
         # `omh update` there. The checklist carries that as a post-release
         # follow-up, never as a pre-tag gate.
         self.assertIn("machine_sync_after_cut", items)
-        self.assertEqual(items["machine_sync_after_cut"]["phase"], "post-release-sync")
-        self.assertFalse(items["machine_sync_after_cut"]["required"])
-        self.assertTrue(items["machine_sync_after_cut"]["mutates_profile"])
-        self.assertFalse(items["machine_sync_after_cut"]["requires_release_authority"])
-        self.assertEqual(
-            items["machine_sync_after_cut"]["command"],
-            "/tmp/omh update && /tmp/omh --version && /tmp/omh doctor",
+        assert_field_checks(self, items, "machine_sync_after_cut",
+            phase="post-release-sync", required=FALSY, mutates_profile=TRUTHY,
+            requires_release_authority=FALSY,
+            command="/tmp/omh update && /tmp/omh --version && /tmp/omh doctor",
         )
         self.assertIn("1.0.0", items["machine_sync_after_cut"]["evidence_required"])
         self.assertIn("OMH TUI banner", items["machine_sync_after_cut"]["evidence_required"])
@@ -385,8 +381,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         gate = next(item for item in payload["gates"] if item["id"] == "native_competition")
 
         self.assertEqual(payload["status"], "needs_attention")
-        self.assertEqual(gate["status"], "failed")
-        self.assertTrue(gate["errors"])
+        assert_field_checks(self, gate, status="failed", errors=TRUTHY)
 
     def test_release_evidence_bundle_packages_and_writes_local_evidence(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -670,8 +665,7 @@ class ReleaseSmokeTests(unittest.TestCase):
                     )
 
         assert_each_field(self.assertTrue, payload, "ok", "observed")
-        self.assertEqual(payload["failed_step"], "")
-        self.assertTrue(payload["retained_work_dir"])
+        assert_field_checks(self, payload, failed_step="", retained_work_dir=TRUTHY)
         self.assertEqual(seen[0], ["sh", str(install_script.resolve())])
         self.assertNotIn([str((root / "work" / "bin" / "omh").resolve()), "doctor", "--json"], seen)
         self.assertIn([str((root / "work" / "bin" / "omh").resolve()), "--help"], seen)
@@ -818,8 +812,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         hermes_home = str(Path("/tmp/hermes-smoke").resolve())
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["installed_command_smoke"]["observed"])
-        self.assertTrue(payload["installed_command_smoke"]["path_check"]["ok"])
-        self.assertEqual(payload["installed_command_smoke"]["path_check"]["mode"], "live")
+        assert_field_checks(self, payload, "installed_command_smoke", "path_check", ok=TRUTHY, mode="live")
         assert_contains(self, seen, ["omh-dev", "--help"], ["omh-dev", "release", "skill-content-smoke", "--json"])
         self.assertIn(
             [
@@ -847,8 +840,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         with patch("omh.release.shutil.which", return_value="/usr/local/bin/hermes"):
             payload = run_hermes_release_smoke(runner=runner, omh_command="omh-dev", include_command_smoke=True)
 
-        self.assertFalse(payload["ok"])
-        self.assertEqual(payload["failed_step"], "installed_command_smoke")
+        assert_field_checks(self, payload, ok=FALSY, failed_step="installed_command_smoke")
         self.assertEqual(payload["installed_command_smoke"]["failed_step"], "installed_omh_help")
         self.assertIn("console script", payload["recommended_next_action"])
 
@@ -861,8 +853,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         with patch("omh.release.shutil.which", return_value="/usr/local/bin/hermes"):
             payload = run_hermes_release_smoke(runner=runner, omh_command="omh-dev", include_command_smoke=True)
 
-        self.assertFalse(payload["ok"])
-        self.assertEqual(payload["failed_step"], "installed_command_smoke")
+        assert_field_checks(self, payload, ok=FALSY, failed_step="installed_command_smoke")
         self.assertEqual(payload["installed_command_smoke"]["failed_step"], "installed_omh_skill_content")
         self.assertIn("skill-content-smoke", payload["installed_command_smoke"]["recommended_next_action"])
 
@@ -873,12 +864,9 @@ class ReleaseSmokeTests(unittest.TestCase):
         with patch("omh.release.shutil.which", side_effect=lambda command: "/usr/local/bin/hermes" if command == "hermes" else None):
             payload = run_hermes_release_smoke(runner=runner, omh_command="omh-dev", include_command_smoke=True)
 
-        self.assertFalse(payload["ok"])
-        self.assertEqual(payload["failed_step"], "installed_command_smoke")
-        self.assertEqual(payload["installed_command_smoke"]["failed_step"], "installed_omh_path")
-        self.assertFalse(payload["installed_command_smoke"]["observed"])
-        self.assertTrue(payload["installed_command_smoke"]["path_check"]["observed"])
-        self.assertFalse(payload["installed_command_smoke"]["path_check"]["ok"])
+        assert_field_checks(self, payload, ok=FALSY, failed_step="installed_command_smoke")
+        assert_field_checks(self, payload, "installed_command_smoke", failed_step="installed_omh_path", observed=FALSY)
+        assert_field_checks(self, payload, "installed_command_smoke", "path_check", observed=TRUTHY, ok=FALSY)
         self.assertEqual(payload["installed_command_smoke"]["results"], [])
         self.assertIn("command -v omh-dev", payload["installed_command_smoke"]["recommended_next_action"])
 
@@ -891,8 +879,7 @@ class ReleaseSmokeTests(unittest.TestCase):
         with patch("omh.release.shutil.which", return_value="/usr/local/bin/hermes"):
             payload = run_hermes_release_smoke(runner=runner)
 
-        self.assertFalse(payload["ok"])
-        self.assertEqual(payload["failed_step"], "skill_install")
+        assert_field_checks(self, payload, ok=FALSY, failed_step="skill_install")
         self.assertEqual(len(payload["results"]), 2)
         self.assertIn("Hermes skill scan", payload["recommended_next_action"])
 

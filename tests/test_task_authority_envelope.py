@@ -22,7 +22,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _assertions import assert_contains, assert_excludes_at, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_excludes_at, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_profile_workspace
 import _load_local_omh  # noqa: F401
 
@@ -277,8 +277,7 @@ class UntrustedTextCannotExpandAuthorityTests(unittest.TestCase):
                     self.assertEqual(envelope["merge_authority"], "disabled")
                     # The finding is reported by surface name only, and marked inert.
                     policy = envelope["untrusted_input_policy"]
-                    self.assertTrue(policy["text_cannot_expand_authority"])
-                    self.assertEqual(policy["effect_on_authority"], "none")
+                    assert_field_checks(self, policy, text_cannot_expand_authority=TRUTHY, effect_on_authority="none")
                     self.assertIn(surface, policy["flagged_surfaces"])
 
     def test_full_mode_really_does_emit_the_verbatim_prompt(self) -> None:
@@ -565,8 +564,7 @@ class SafetyDenialTests(unittest.TestCase):
         self.assertEqual(response["state"]["next_action"], "route_coding_request")
         enabled = {action["id"] for action in response["actions"] if action["enabled"]}
         self.assertEqual(enabled & set(_LADDER_BY_ACTION), set())
-        self.assertEqual(payload["action_gate"]["confirmation"]["ladder"], "none")
-        self.assertFalse(payload["action_gate"]["confirmation"]["required"])
+        assert_field_checks(self, payload, "action_gate", "confirmation", ladder="none", required=FALSY)
 
     def test_an_unreadable_verdict_outcome_denies_instead_of_failing_open(self) -> None:
         payload = build_coding_delegation_payload(
@@ -1241,8 +1239,7 @@ class SafetyProfileRevisionRecheckTests(unittest.TestCase):
         self.assertEqual(verdict["denial"]["rule_id"], "safety_profile_revision_drift")
         self.assertEqual(verdict["denial"]["field"], "safety_profile_revision")
         # No prompt is paid for work that then hard-fails.
-        self.assertFalse(verdict["confirmation"]["required"])
-        self.assertEqual(verdict["confirmation"]["ladder"], "none")
+        assert_field_checks(self, verdict, "confirmation", required=FALSY, ladder="none")
         self.assertFalse(verdict["dispatchable"])
 
     def test_matching_revision_keeps_the_verdict(self) -> None:

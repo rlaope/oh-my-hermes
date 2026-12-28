@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_fields
+from _assertions import TRUTHY, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 
 from omh.maintenance.doctor import doctor_ok, run_doctor  # noqa: E402
@@ -179,12 +179,11 @@ class PromptCacheRouteReportTests(unittest.TestCase):
             home = _home(Path(tmp), _PROXY_ROUTE, _LOG)
             report = prompt_cache_route_report(home, now=NOW)
             warmer = report["warmer"]
-            self.assertTrue(warmer["read"])
-            self.assertEqual(
-                warmer["counts"],
-                {"cache economics unavailable": 2, "the parent agent keeps this prefix warm": 1},
+            assert_field_checks(self, warmer,
+                read=TRUTHY,
+                counts={"cache economics unavailable": 2, "the parent agent keeps this prefix warm": 1},
+                latest="cache economics unavailable",
             )
-            self.assertEqual(warmer["latest"], "cache economics unavailable")
             text = "\n".join(report["lines"])
             self.assertIn("2x cache economics unavailable -- the route has no cache prices", text)
             self.assertIn("no quota is spent", text)

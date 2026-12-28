@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest import mock
 
-from _assertions import assert_contains_at, assert_each_field, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains_at, assert_each_field, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_workspace
 from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from omh.plugin_bundle.omh import host_observation
@@ -183,8 +183,7 @@ class PluginHostObservationTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertEqual(status, 0)
             observation = json.loads(stdout)["observation"]
-            self.assertEqual(observation["schema_version"], "omh_plugin_host_observation/v1")
-            self.assertTrue(observation["observed"])
+            assert_field_checks(self, observation, schema_version="omh_plugin_host_observation/v1", observed=TRUTHY)
             assert_fields(self, observation,
                 host="hermes-agent", session_id="session-123", event="plugin_load",
                 evidence_refs=["host-log:plugin-loaded"], runtime_readiness="active_runtime_observed",
@@ -269,9 +268,7 @@ class PluginHostObservationTests(unittest.TestCase):
 
             stdout = assert_cli_clean(self, run_cli(base + ["doctor", "--json"], output_json=False))
             checks = {check["name"]: check for check in json.loads(stdout)["checks"]}
-            self.assertTrue(checks["plugin_runtime_observed"]["ok"])
-            self.assertFalse(checks["plugin_runtime_observed"]["observed"])
-            self.assertEqual(checks["plugin_runtime_observed"]["severity"], "warning")
+            assert_field_checks(self, checks, "plugin_runtime_observed", ok=TRUTHY, observed=FALSY, severity="warning")
             self.assertIn("not_observed", checks["plugin_runtime_observed"]["message"])
             state = json.loads((root / ".omh" / "runtime" / "state.json").read_text(encoding="utf-8"))
             self.assertIsNone(state["last_plugin_runtime_observed"])
@@ -344,8 +341,7 @@ class PluginHostObservationTests(unittest.TestCase):
             payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--json"], output_json=False))
             caps = {capability["name"]: capability for capability in payload["capabilities"]}
             self.assertTrue(payload["plugin_runtime_observed"])
-            self.assertFalse(payload["plugin_runtime_active"])
-            self.assertFalse(payload["native_integration_claim_ready"])
+            assert_field_checks(self, payload, plugin_runtime_active=FALSY, native_integration_claim_ready=FALSY)
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "available")
             assert_contains_at(self, caps, ("plugin_runtime_observed", "message"), "plugin_unload", "historical")
             state = json.loads((root / ".omh" / "runtime" / "state.json").read_text(encoding="utf-8"))

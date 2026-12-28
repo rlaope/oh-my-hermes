@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 import json
 from datetime import datetime, timedelta, timezone
 import unittest
@@ -46,9 +47,7 @@ class EpisodeRollupTests(unittest.TestCase):
 
             _approve_capture(paths, "lonely deploy fact", tags=["deploy"])
             report = build_memory_rollup(paths, tag="deploy")
-            self.assertFalse(report["eligible"])
-            self.assertEqual(report["reason_code"], "not_enough_members")
-            self.assertFalse(report["applied"])
+            assert_field_checks(self, report, eligible=FALSY, reason_code="not_enough_members", applied=FALSY)
 
     def test_rollup_report_is_additive_and_apply_stages_a_reviewable_episode(self) -> None:
         with temporary_memory_paths() as paths:
@@ -114,9 +113,7 @@ class RollupConfinementTests(unittest.TestCase):
             _approve_capture(paths, "unscoped deploy fact", tags=["deploy"])
 
             mixed = build_memory_rollup(paths, tag="deploy", apply=True)
-            self.assertFalse(mixed["eligible"])
-            self.assertEqual(mixed["reason_code"], "mixed_perspective")
-            self.assertFalse(mixed["applied"])
+            assert_field_checks(self, mixed, eligible=FALSY, reason_code="mixed_perspective", applied=FALSY)
 
             _approve_capture(paths, "codex deploy lesson two", tags=["codexonly"], observed="codex")
             _approve_capture(paths, "codex deploy lesson three", tags=["codexonly"], observed="codex")
@@ -156,8 +153,7 @@ class RollupConfinementTests(unittest.TestCase):
 
             report = build_memory_rollup(paths, tag="deploy", apply=True)
 
-            self.assertTrue(report["applied"])
-            self.assertEqual(report["candidate_status"], "pending_review")
+            assert_field_checks(self, report, applied=TRUTHY, candidate_status="pending_review")
             self.assertFalse(report["capture"]["auto_approved"], "a derived aggregate never auto-approves")
 
             rerun = build_memory_rollup(paths, tag="deploy", apply=True)

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from _assertions import assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_field_checks, assert_fields
 from _test_temp_root import temporary_root
 import importlib
 import importlib.util
@@ -364,8 +364,7 @@ class DocumentationClaimsTests(unittest.TestCase):
         audit = self.evaluator()
         report = audit.documentation_claims_report(root=ROOT, claim_ids=("release.checklist-symbol",))
         self.assertEqual(report["claims"][0]["evidence_class"], "documentation_claim")
-        self.assertEqual(report["generated_artifact_drift"]["state"], "not_run")
-        self.assertFalse(report["generated_artifact_drift"]["observed"])
+        assert_field_checks(self, report, "generated_artifact_drift", state="not_run", observed=FALSY)
 
     def test_captured_output_cap_counts_utf8_bytes(self):
         from omh.maintenance.documentation_claims_worker import _BoundedOutput, OUTPUT_BYTE_CAP
@@ -382,10 +381,8 @@ class DocumentationClaimsTests(unittest.TestCase):
             model_adapter=self.adapter(supported_adapter),
         )
         row = report["claims"][0]
-        self.assertEqual(row["state"], "supported")
-        self.assertTrue(row["advisory"])
-        self.assertIsNone(row["model_run"]["cost_usd"])
-        self.assertEqual(row["model_run"]["cost_status"], "unknown")
+        assert_field_checks(self, row, state="supported", advisory=TRUTHY)
+        assert_field_checks(self, row, "model_run", cost_usd=IS_NONE, cost_status="unknown")
 
     def test_model_invalid_binding_and_cost_are_unresolved(self):
         for evaluate in (invalid_binding_adapter, invalid_cost_adapter):

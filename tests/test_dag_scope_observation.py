@@ -1,4 +1,5 @@
 """Workspace windows on the native DAG lane, offline with real delegation hooks."""
+from _assertions import TRUTHY, assert_field_checks
 import hashlib
 import os
 from pathlib import Path
@@ -122,8 +123,7 @@ class WorkspaceTests(unittest.TestCase):
                           settles=[dict(node=n, outcome="accepted") for n in ("a", "b")])
             self.assertEqual(result["status"], "ok", result)
             for row in result["nodes"][:2]:
-                self.assertEqual(row["workspace"]["paths"], ["c/y"])
-                self.assertTrue(row["workspace"]["overlap"])
+                assert_field_checks(self, row, "workspace", paths=["c/y"], overlap=TRUTHY)
             self.assertIn("c/y", result["calls"][0]["tasks"][0]["context"])
             record = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "window"))
             self.assertIn("workspace_changes_unverified", dag_run.goal_verdict(record, dag_run.derive(record, [], 0))[1])
@@ -502,9 +502,7 @@ class WorkspaceTests(unittest.TestCase):
                 done = call(action="settle", run="window", node="b", outcome="accepted")
                 self.assertEqual(done["status"], "ok", done)
                 workspace = next(n["workspace"] for n in done["nodes"] if n["id"] == "b")
-                self.assertEqual(workspace["paths"], [])
-                self.assertEqual(workspace["state"], "clean")
-                self.assertTrue(workspace["overlap"])
+                assert_field_checks(self, workspace, paths=[], state="clean", overlap=TRUTHY)
 
     def test_exhausted_budget_parent_verify_brief(self):
         with homes() as home, patch.object(dag_tool, "_single_query_session", return_value=True):

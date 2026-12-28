@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from _assertions import assert_contains, assert_contains_at, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_contains_at, assert_field_checks, assert_fields
 from _test_temp_root import temporary_homes, temporary_omh_paths, temporary_omh_workspace
 from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
@@ -29,8 +29,7 @@ class ConformanceTests(unittest.TestCase):
 
             report = check_runtime_run(paths, run_id)
 
-            self.assertTrue(report["ok"])
-            self.assertEqual(report["schema_version"], "omh_conformance_report/v1")
+            assert_field_checks(self, report, ok=TRUTHY, schema_version="omh_conformance_report/v1")
             self.assertEqual(report["subject"], {"type": "runtime_run", "id": run_id})
             self.assertEqual(report["claim_state"], "handoff_prepared")
             self.assertIn("handoff_prepared", report["allowed_claims"])
@@ -160,8 +159,7 @@ class ConformanceTests(unittest.TestCase):
 
                 report = check_runtime_run(paths, run_id)
 
-                self.assertFalse(report["ok"])
-                self.assertEqual(report["claim_state"], "metadata_available")
+                assert_field_checks(self, report, ok=FALSY, claim_state="metadata_available")
                 self.assertEqual(report["allowed_claims"], ["metadata_available"])
                 self.assertEqual(report["next_action"], "fix_validation_violations")
                 self.assertTrue(any(record_name in violation for violation in report["violations"]))

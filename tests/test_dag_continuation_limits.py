@@ -1,6 +1,6 @@
 """A delayed continuation has to earn each new handout under current limits."""
 
-from _assertions import assert_contains_at, assert_excludes_at, assert_fields
+from _assertions import FALSY, assert_contains_at, assert_excludes_at, assert_field_checks, assert_fields
 import unittest
 from unittest.mock import patch
 
@@ -98,8 +98,7 @@ class ContinuationLimitsTests(unittest.TestCase):
             nodes = [{k: item[k] for k in fields if k in item} for item in record["nodes"][:2]]
             reused = call(action="define", run="feat", nodes=nodes, criteria=record["criteria"], goal=record["goal"])
             self.assertTrue(reused["reused"])
-            self.assertFalse(reused["continuation"]["available"])
-            self.assertEqual(reused["continuation"]["reason"], "spend_limit_reached")
+            assert_field_checks(self, reused, "continuation", available=FALSY, reason="spend_limit_reached")
             assert_contains_at(self, reused, ("say",), "already defined", "spend_limit_reached")
             self.assertNotIn("action=extend", reused["say"])
             self.assertEqual(record_of(home), record)

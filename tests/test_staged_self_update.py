@@ -13,7 +13,7 @@ from typing import Callable, Literal, Protocol, TypeAlias, TypedDict
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_fields
+from _assertions import FALSY, assert_contains, assert_field_checks, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import cli_homes, run_cli
 
@@ -383,8 +383,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 _legacy, args, plan = self._fixture(root, pointer=True)
                 before = (root / "current").resolve()
                 result = self._run(root, args, plan, self._runner(failure=failure))
-                self.assertFalse(result["ok"])
-                self.assertEqual(result["phase"], "staging")
+                assert_field_checks(self, result, ok=FALSY, phase="staging")
                 self.assertEqual((root / "current").resolve(), before)
                 self.assertFalse(Path(result["candidate"]["path"]).exists())
                 self._assert_pair(root, before)
@@ -396,8 +395,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 home_before = (root / "omh" / "skills").stat().st_mtime_ns
                 config_before = (root / "hermes" / "config.yaml").read_bytes()
                 result = self._run(root, args, plan, self._runner(failure=failure, version=version))
-                self.assertFalse(result["ok"])
-                self.assertEqual(result["phase"], "verification")
+                assert_field_checks(self, result, ok=FALSY, phase="verification")
                 self.assertFalse(Path(result["candidate"]["path"]).exists())
                 self.assertEqual((root / "omh" / "skills").stat().st_mtime_ns, home_before)
                 self.assertEqual((root / "hermes" / "config.yaml").read_bytes(), config_before)
@@ -493,8 +491,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                     )
 
                 result = self._run(root, args, plan, recording_runner)
-                self.assertFalse(result["ok"])
-                self.assertEqual(result["phase"], "post_activation")
+                assert_field_checks(self, result, ok=FALSY, phase="post_activation")
                 self.assertTrue(result["rollback"]["performed"])
                 # The re-entered update's stderr is the only place the cause
                 # is written; it has to reach the result, not just the terminal.
@@ -700,8 +697,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
                 }
                 atomic_write_json(root / "self-update.json", state, private=True)
                 result = self._run(root, args, plan, self._runner(failure="post", restore_ok=restore_ok))
-                self.assertFalse(result["ok"])
-                self.assertEqual(result["phase"], "recovery")
+                assert_field_checks(self, result, ok=FALSY, phase="recovery")
                 self.assertTrue(result["rollback"]["performed"])
                 self.assertEqual((root / "current").resolve(), previous.resolve())
                 self._assert_pair(root, previous)
@@ -2023,8 +2019,7 @@ class StagedSelfUpdateTests(unittest.TestCase):
             ):
                 result = self._run(root, args, plan, run)
             self.assertEqual(len(diverged), 1)
-            self.assertFalse(result["ok"])
-            self.assertEqual(result["phase"], "post_activation")
+            assert_field_checks(self, result, ok=FALSY, phase="post_activation")
             self.assertIn("local modifications detected", result["post_activation"].get("reason", ""))
             self.assertIn(first_rel, result["post_activation"].get("reason", ""))
             self.assertTrue(result["rollback"]["performed"])

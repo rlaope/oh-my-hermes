@@ -20,7 +20,7 @@ import unittest
 from _fanout_fixtures import _commit_all, _git, _prompted_sidecar as _sidecar, _ready, _write
 import _load_local_omh  # noqa: F401
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import IS_NONE, assert_excludes, assert_field_checks, assert_fields
 from _verification_python import verification_python  # noqa: E402
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
@@ -173,8 +173,7 @@ class HoldStaysClosedTests(unittest.TestCase):
         units = harness.dispatch(dry_run=True, run_verification=True)
 
         self.assertEqual(units["repro"]["status"], "dry_run_planned")
-        self.assertEqual(units["repro"]["reproduction"]["status"], "not_observed")
-        self.assertIsNone(units["repro"]["reproduction"]["observed_by"])
+        assert_field_checks(self, units, "repro", "reproduction", status="not_observed", observed_by=IS_NONE)
         self._assert_held(units)
         self.assertEqual(harness.calls, [])
 
@@ -210,9 +209,7 @@ class HoldStaysClosedTests(unittest.TestCase):
         units = harness.dispatch(run_verification=True)
 
         receipt = units["repro"]["reproduction"]
-        self.assertEqual(receipt["status"], "not_observed")
-        self.assertIsNone(receipt["exit_code"])
-        self.assertEqual(receipt["reason"], "command_missing_binary")
+        assert_field_checks(self, receipt, status="not_observed", exit_code=IS_NONE, reason="command_missing_binary")
         self._assert_held(units)
         self.assertEqual(harness.reproduction_events(), [])
 

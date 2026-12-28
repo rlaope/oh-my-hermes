@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from _assertions import assert_fields
+from _assertions import FALSY, TRUTHY, assert_field_checks, assert_fields
 from _local_package import load_local_package
 from test_product_discovery_validation import DISCOVERY_ID, _ledger, _prepared_artifacts
 
@@ -41,14 +41,12 @@ class DiscoveryAudienceGateTests(unittest.TestCase):
 
                 # Then: evidence work continues while every build output stays blocked.
                 self.assertEqual(artifacts["plan"]["status"], "prepared_not_observed")
-                self.assertEqual(gate["audience_gate"], "audience_undefined")
-                self.assertTrue(gate["evidence_work_permitted"])
-                self.assertFalse(gate["solution_work_permitted"])
-                self.assertEqual(
-                    gate["blocked_outputs"], ["product-brief", "decision-prototype", "coding-handoff"]
+                assert_field_checks(self, gate,
+                    audience_gate="audience_undefined", evidence_work_permitted=TRUTHY,
+                    solution_work_permitted=FALSY,
+                    blocked_outputs=["product-brief", "decision-prototype", "coding-handoff"],
+                    missing_audience_evidence_refs=TRUTHY, next_route="product-discovery-validation",
                 )
-                self.assertTrue(gate["missing_audience_evidence_refs"])
-                self.assertEqual(gate["next_route"], "product-discovery-validation")
 
     def test_defined_audience_names_no_missing_audience_evidence(self) -> None:
         # Given: a recruitable segment and a behaviorally observed segment.

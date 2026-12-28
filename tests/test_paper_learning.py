@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _assertions import assert_fields
+from _assertions import FALSY, TRUTHY, assert_field_checks, assert_fields
 from _test_temp_root import temporary_path, temporary_profile_paths, temporary_profile_workspace
 import _load_local_omh  # noqa: F401
 
@@ -291,8 +291,7 @@ class PaperLearningStoreTests(unittest.TestCase):
                 record_paper_progress(paths, paper_id, covered=["Abstract"])
             self.assertEqual(corrupt_progress.exception.reason_code, "record_corrupt")
             result = validate_paper_learning_store(paths)
-            self.assertFalse(result["ok"])
-            self.assertEqual(result["unreadable_count"], 1)
+            assert_field_checks(self, result, ok=FALSY, unreadable_count=1)
             corrupt_lines = [error for error in result["errors"] if error.startswith(f"{paper_id}: record_corrupt: ")]
             self.assertEqual(len(corrupt_lines), 1, result["errors"])
             self.assertIn("card must be an object", corrupt_lines[0])
@@ -400,8 +399,7 @@ class PaperLearningStoreTests(unittest.TestCase):
         with temporary_profile_paths(OmhPaths) as paths:
             self.assertEqual(list_paper_learning_records(paths), [])
             result = validate_paper_learning_store(paths)
-            self.assertTrue(result["ok"])
-            self.assertEqual(result["paper_count"], 0)
+            assert_field_checks(self, result, ok=TRUTHY, paper_count=0)
 
 
 if __name__ == "__main__":

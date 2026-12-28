@@ -1,5 +1,5 @@
 """Pure offline benchmark tests; no product bootstrap or provider imports."""
-from _assertions import assert_fields
+from _assertions import FALSY, assert_field_checks, assert_fields
 import copy
 import importlib.util
 import json
@@ -63,8 +63,7 @@ class ReceiptTests(unittest.TestCase):
                 self.assertEqual(metric["arm"], arm)
                 self.assertEqual(metric["corpus"], self.corpus["corpus_id"])
                 self.assertIn("selection", metric)
-        self.assertEqual(report["paired_cases"], 1)
-        self.assertFalse(report["live_improvement_claimed"])
+        assert_field_checks(self, report, paired_cases=1, live_improvement_claimed=FALSY)
 
     def test_missing_and_unpriced_measurements_stay_null(self):
         envelope = copy.deepcopy(self.receipts)
@@ -150,8 +149,7 @@ class ReceiptTests(unittest.TestCase):
         self.assertTrue(all(gate["status"] == "unmeasured" for gate in report["quality_gates"].values()))
         report = self.report(self.completed_fixture())
         self.assertTrue(all(gate["status"] == "unmeasured" for gate in report["quality_gates"].values()))
-        self.assertFalse(report["live_improvement_claimed"])
-        self.assertEqual(report["rule_version"], "search_quality_decision/v1")
+        assert_field_checks(self, report, live_improvement_claimed=FALSY, rule_version="search_quality_decision/v1")
 
     def test_mixed_success_and_unavailable_pair_retains_both_statuses(self):
         envelope = self.completed_fixture()

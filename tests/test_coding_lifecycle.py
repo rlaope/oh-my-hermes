@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains_at, assert_each_field, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains_at, assert_each_field, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_paths
 import _load_local_omh  # noqa: F401
 from omh.coding_lifecycle import (
@@ -164,8 +164,7 @@ class CodingLifecycleTests(unittest.TestCase):
             evaluation = item["replay_evaluation"]
 
             self.assertEqual(evaluation["schema_version"], "omh_memory_replay_evaluation/v1")
-            self.assertTrue(evaluation["eligible"])
-            self.assertEqual(evaluation["reason_code"], "eligible")
+            assert_field_checks(self, evaluation, eligible=TRUTHY, reason_code="eligible")
             assert_fields(self, item, revision=1, admission_mode="approved_auto_safe", source_class="omh_local")
             self.assertEqual(item["retention_class"], "standard")
             self.assertNotIn("observed", evaluation)
@@ -214,8 +213,7 @@ class CodingLifecycleTests(unittest.TestCase):
 
             self.assertTrue(payload["wrapper"]["prompt_dispatched"])
             self.assertEqual(payload["status"]["next_action"], "wait_for_executor_evidence")
-            self.assertEqual(payload["status"]["lifecycle_status"], "dispatched")
-            self.assertFalse(payload["status"]["can_report_completion"])
+            assert_field_checks(self, payload, "status", lifecycle_status="dispatched", can_report_completion=FALSY)
 
     def test_record_codex_result_requires_dispatch_first(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -233,8 +231,7 @@ class CodingLifecycleTests(unittest.TestCase):
             payload = record_codex_result(paths, run_id, result="blocked", evidence_refs=["codex-log"])
 
             self.assertEqual(payload["status"]["next_action"], "surface_executor_blocker")
-            self.assertEqual(payload["status"]["lifecycle_status"], "blocked")
-            self.assertFalse(payload["status"]["can_report_completion"])
+            assert_field_checks(self, payload, "status", lifecycle_status="blocked", can_report_completion=FALSY)
 
     def test_review_required_blocks_completion_even_after_verification(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -258,8 +255,7 @@ class CodingLifecycleTests(unittest.TestCase):
             record_codex_result(paths, run_id, result="completed", evidence_refs=["codex-log"])
 
             before = report_codex_delegation_lifecycle(paths, run_id)
-            self.assertEqual(before["next_action"], "record_verification_evidence")
-            self.assertFalse(before["can_report_completion"])
+            assert_field_checks(self, before, next_action="record_verification_evidence", can_report_completion=FALSY)
 
             after = record_codex_verification(paths, run_id)
             self.assertEqual(after["status"]["next_action"], "report_completion_with_evidence")
@@ -274,10 +270,8 @@ class CodingLifecycleTests(unittest.TestCase):
 
             payload = record_codex_verification(paths, run_id, completion_status="failed", gaps=["tests failed"])
 
-            self.assertFalse(payload["wrapper"]["verification_observed"])
-            self.assertEqual(payload["wrapper"]["completion_status"], "failed")
-            self.assertEqual(payload["status"]["verification"]["status"], "failed")
-            self.assertFalse(payload["status"]["verification"]["satisfied"])
+            assert_field_checks(self, payload, "wrapper", verification_observed=FALSY, completion_status="failed")
+            assert_field_checks(self, payload, "status", "verification", status="failed", satisfied=FALSY)
             self.assertEqual(payload["status"]["next_action"], "record_verification_evidence")
             self.assertFalse(payload["status"]["can_report_completion"])
             self.assertIn("tests failed", payload["status"]["wrapper"]["unobserved_gaps"])

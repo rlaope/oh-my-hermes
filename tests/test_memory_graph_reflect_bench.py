@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_field_checks, assert_fields
 from _fixture_files import write_json_fixture
 from _cli_harness import assert_cli_error, assert_cli_json, run_cli
 from _platform_support import requires_posix_permissions, requires_symlinks
@@ -676,8 +676,7 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
             self.paths, dry_run=True, apply_graph=True, now=now, scope_keys=explicit_scopes
         )
         self.assertEqual(dry_report["schema_version"], REFLECT_REPORT_SCHEMA_VERSION)
-        self.assertTrue(dry_report["dry_run"])
-        self.assertFalse(dry_report["written"])
+        assert_field_checks(self, dry_report, dry_run=TRUTHY, written=FALSY)
         self.assertFalse(dry_report["graph"]["applied"])
         self.assertFalse(reflect_report_path(self.omh_home, self.hermes_home).exists())
 
@@ -700,8 +699,7 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
         applied = run_memory_reflect(
             self.paths, dry_run=False, apply_graph=True, now=now, scope_keys=explicit_scopes
         )
-        self.assertFalse(applied["dry_run"])
-        self.assertTrue(applied["written"])
+        assert_field_checks(self, applied, dry_run=FALSY, written=TRUTHY)
         self.assertTrue(applied["graph"]["applied"])
         self.assertTrue(graph_db_path(self.paths.memory_dir).is_file())
         report_file = reflect_report_path(self.omh_home, self.hermes_home)
@@ -737,12 +735,10 @@ class MemoryReflectAndBackgroundDreamingTests(unittest.TestCase):
         homes = ["--omh-home", str(self.omh_home), "--hermes-home", str(self.hermes_home)]
         payload = assert_cli_json(self, run_cli([*homes, "memory", "reflect", "--json"]))
         self.assertEqual(payload["schema_version"], REFLECT_REPORT_SCHEMA_VERSION)
-        self.assertTrue(payload["dry_run"])
-        self.assertFalse(payload["written"])
+        assert_field_checks(self, payload, dry_run=TRUTHY, written=FALSY)
 
         payload2 = assert_cli_json(self, run_cli([*homes, "memory", "reflect", "--apply", "--json"]))
-        self.assertFalse(payload2["dry_run"])
-        self.assertTrue(payload2["written"])
+        assert_field_checks(self, payload2, dry_run=FALSY, written=TRUTHY)
         self.assertTrue(reflect_report_path(self.omh_home, self.hermes_home).is_file())
 
         # Locked SQLite error in cmd_memory_reflect becomes clean OmhError (exit != 0, no traceback).

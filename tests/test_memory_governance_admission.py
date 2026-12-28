@@ -12,6 +12,7 @@ import unittest
 import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh import memory_governance as governance
 from omh.plugin_bundle.omh.hermes_memory import classify_record_expiry
+from _assertions import FALSY, TRUTHY, assert_field_checks
 from _memory_governance_fixtures import NOW, _approved_artifact, _evaluate, _iso
 
 
@@ -32,8 +33,7 @@ class AdmissionAndReplayTests(unittest.TestCase):
             with self.subTest(schema_version=schema_version):
                 artifact, review = _approved_artifact(schema_version=schema_version)
                 result = _evaluate(artifact, review)
-                self.assertTrue(result["eligible"])
-                self.assertEqual(result["reason_code"], "eligible")
+                assert_field_checks(self, result, eligible=TRUTHY, reason_code="eligible")
 
     def test_stale_override_requires_exact_identity_run_deadline_and_is_bounded(self) -> None:
         deadline = _iso(NOW - timedelta(minutes=1))
@@ -119,8 +119,7 @@ class AdmissionAndReplayTests(unittest.TestCase):
         artifact, review = _approved_artifact()
         artifact["source_class"] = "omh_local"
         result = _evaluate(artifact, review)
-        self.assertTrue(result["eligible"])
-        self.assertEqual(result["source_class"], "omh_local")
+        assert_field_checks(self, result, eligible=TRUTHY, source_class="omh_local")
         
         artifact2, review2 = _approved_artifact()
         artifact2["source_class"] = "provider"
@@ -138,14 +137,12 @@ class AdmissionAndReplayTests(unittest.TestCase):
         artifact, review = _approved_artifact()
         artifact["revision"] = True
         result = _evaluate(artifact, review)
-        self.assertEqual(result["reason_code"], "invalid_revision")
-        self.assertFalse(result["eligible"])
+        assert_field_checks(self, result, reason_code="invalid_revision", eligible=FALSY)
         
         artifact2, review2 = _approved_artifact()
         artifact2["revision"] = False
         result2 = _evaluate(artifact2, review2)
-        self.assertEqual(result2["reason_code"], "invalid_revision")
-        self.assertFalse(result2["eligible"])
+        assert_field_checks(self, result2, reason_code="invalid_revision", eligible=FALSY)
         
         artifact3, review3 = _approved_artifact()
         artifact3["revision"] = 1
@@ -162,8 +159,7 @@ class AdmissionAndReplayTests(unittest.TestCase):
             requested_scope={"kind": "project", "ref": "default"},
             review_resolver=None,
         )
-        self.assertFalse(without_resolver["eligible"])
-        self.assertEqual(without_resolver["reason_code"], "review_not_found")
+        assert_field_checks(self, without_resolver, eligible=FALSY, reason_code="review_not_found")
 
         empty_resolver = governance.evaluate_memory_replay(
             artifact,
@@ -171,12 +167,10 @@ class AdmissionAndReplayTests(unittest.TestCase):
             requested_scope={"kind": "project", "ref": "default"},
             review_resolver={},
         )
-        self.assertFalse(empty_resolver["eligible"])
-        self.assertEqual(empty_resolver["reason_code"], "review_not_found")
+        assert_field_checks(self, empty_resolver, eligible=FALSY, reason_code="review_not_found")
 
         with_matching_resolver = _evaluate(artifact, review)
-        self.assertTrue(with_matching_resolver["eligible"])
-        self.assertEqual(with_matching_resolver["reason_code"], "eligible")
+        assert_field_checks(self, with_matching_resolver, eligible=TRUTHY, reason_code="eligible")
 
     def test_r4_naive_timestamp_treated_as_utc_at_boundary(self) -> None:
         """R4: Naive timestamps without tzinfo are treated as UTC."""

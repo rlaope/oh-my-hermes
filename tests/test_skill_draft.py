@@ -4,7 +4,7 @@ import copy
 import json
 import unittest
 
-from _assertions import assert_contains_at, assert_each_field, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains_at, assert_each_field, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from omh.paths import resolve_paths
@@ -89,8 +89,7 @@ class SkillDraftExplicitRequestTests(unittest.TestCase):
 
             self.assertEqual(status, 1, stderr)
             payload = json.loads(stdout)
-            self.assertEqual(payload["status"], "no_explicit_learning_signal")
-            self.assertFalse(payload["recorded"])
+            assert_field_checks(self, payload, status="no_explicit_learning_signal", recorded=FALSY)
             self.assertEqual(list_skill_drafts(resolve_paths(str(root / ".omh"), str(root / ".hermes"))), [])
 
     def test_draft_records_the_signal_that_authorized_it(self) -> None:
@@ -387,8 +386,7 @@ class SkillDraftInactiveByConstructionTests(unittest.TestCase):
                 self.assertNotIn("name", record)
                 assert_fields(self, record, record_type="skill_draft", status="prepared_not_observed")
                 self.assertFalse(record["lifecycle"]["installed"])
-                self.assertFalse(record["lifecycle"]["catalog_registered"])
-                self.assertEqual(record["lifecycle"]["generated_skill_path"], "")
+                assert_field_checks(self, record, "lifecycle", catalog_registered=FALSY, generated_skill_path="")
                 self.assertNotIn(record["proposed_skill_name"], catalog_names)
                 self.assertNotIn(record["proposed_skill_name"], installable_skill_names())
                 assert_contains_at(self, record, ("claim_boundary",), "skills/", "prepared_not_observed")
@@ -436,15 +434,13 @@ class SkillDraftCliTests(unittest.TestCase):
 
             created = assert_cli_json(self, run_cli(base + _new_command(EXPLICIT_TEACH_REQUEST)))
             draft_id = created["draft"]["draft_id"]
-            self.assertEqual(created["status"], "drafted")
-            self.assertTrue(created["recorded"])
+            assert_field_checks(self, created, status="drafted", recorded=TRUTHY)
             self.assertTrue(created["generated_output_check"]["ok"])
             self.assertEqual(created["draft"]["lifecycle"]["state"], SKILL_DRAFT_INACTIVE_STATE)
             self.assertEqual(created["skill_draft_ref"], f"omh-skill-draft:{draft_id}")
 
             shown = assert_cli_json(self, run_cli(base + ["learning", "skill-draft", "show", draft_id]))
-            self.assertFalse(shown["active"])
-            self.assertEqual(shown["activation_blockers"], [])
+            assert_field_checks(self, shown, active=FALSY, activation_blockers=[])
 
             stdout = assert_cli_ok(self, run_cli(base + ["learning", "skill-draft", "list"]))
             listed = json.loads(stdout)["drafts"]

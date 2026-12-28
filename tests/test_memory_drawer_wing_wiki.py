@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_contains, assert_excludes, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID, AWS_TEMPORARY_ACCESS_KEY_ID
 from _platform_support import requires_posix_permissions, requires_symlinks
@@ -338,8 +338,7 @@ class WingRoomAndToolIntegrationTests(unittest.TestCase):
         # Record without drawer returns drawer=None when verbatim=True.
         cap_no_drawer = self.call("capture", summary="Frontend uses Vite for bundling.", wing="frontend", room="build")
         read_none = self.call("read", record_id=str(cap_no_drawer["record_id"]), verbatim=True)
-        self.assertEqual(read_none["status"], "found")
-        self.assertIsNone(read_none["drawer"])
+        assert_field_checks(self, read_none, status="found", drawer=IS_NONE)
 
         # 2. Expired (ineligible) record MUST withhold drawer even if drawer file exists.
         cap_exp = self.call(
@@ -489,9 +488,7 @@ class WingRoomAndToolIntegrationTests(unittest.TestCase):
     def test_read_record_returns_structured_error_when_locate_raises(self) -> None:
         with patch("omh.plugin_bundle.omh.tools.memory_tool._locate_in_session", side_effect=OSError("disk fault")):
             res = self.call("read", record_id="mem_any123", verbatim=True)
-        self.assertEqual(res["status"], "error")
-        self.assertFalse(res["found"])
-        self.assertEqual(res["reason"], "OSError")
+        assert_field_checks(self, res, status="error", found=FALSY, reason="OSError")
         self.assertNotIn("disk fault", json.dumps(res))
 
 
@@ -583,16 +580,14 @@ class MemoryWikiExportTests(unittest.TestCase):
         dry_out = self.root / "dry-vault"
         dry = export_memory_wiki(self.paths, dry_out, repo_root=self.repo, include_drawers=True, dry_run=True)
         self.assertEqual(dry["schema_version"], MEMORY_WIKI_EXPORT_SCHEMA_VERSION)
-        self.assertFalse(dry["exported"])
-        self.assertTrue(dry["dry_run"])
+        assert_field_checks(self, dry, exported=FALSY, dry_run=TRUTHY)
         assert_fields(self, dry, record_count=2, excluded_count=3, drawer_count=1)
         self.assertFalse(dry_out.exists())
 
         # Real export without drawers.
         out_no_drawer = self.root / "vault-plain"
         res_plain = export_memory_wiki(self.paths, out_no_drawer, repo_root=self.repo, include_drawers=False)
-        self.assertTrue(res_plain["exported"])
-        self.assertEqual(res_plain["drawer_count"], 0)
+        assert_field_checks(self, res_plain, exported=TRUTHY, drawer_count=0)
         self.assertEqual(
             res_plain["files"],
             [

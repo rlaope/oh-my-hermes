@@ -1,7 +1,7 @@
 """Installed loop bridge tests. Host schemas/results below are attributed fixtures."""
 from __future__ import annotations
 
-from _assertions import assert_each_field, assert_fields
+from _assertions import IS_NONE, TRUTHY, assert_each_field, assert_field_checks, assert_fields
 from collections.abc import Mapping
 import importlib
 import importlib.util
@@ -110,8 +110,7 @@ class AgentBoardIntegration(unittest.TestCase):
                 result = bridge.prepare(request(), host=host(), schemas=schemas, hooks=hooks)
                 self.assertEqual(result["state"], "unavailable")
                 self.assertIn(missing, result["missing_capabilities"])
-                self.assertIsNone(result["native_action"])
-                self.assertEqual(result["observed_receipts"], [])
+                assert_field_checks(self, result, native_action=IS_NONE, observed_receipts=[])
 
     def test_k3_bridge_routes_without_substitution(self) -> None:
         from five_issue_cases.kanban import request, supplied_schemas
@@ -129,8 +128,7 @@ class AgentBoardIntegration(unittest.TestCase):
                 self.assertIsNotNone(prepared["native_action"])
                 absent = bridge.prepare(request(operation, operation, args, coordination=coordination),
                                         host=host(), schemas={}, hooks=HOOKS)
-                self.assertEqual(absent["state"], "unavailable")
-                self.assertIsNone(absent["native_action"])
+                assert_field_checks(self, absent, state="unavailable", native_action=IS_NONE)
 
     def test_k4_bridge_restart_and_cross_process_single_admission(self) -> None:
         from five_issue_cases.kanban import request, supplied_schemas
@@ -145,8 +143,7 @@ class AgentBoardIntegration(unittest.TestCase):
             bridge = module.AgentBoardBridge(Path(tmp), root_identity="fixture-root")
             interrupted = bridge.prepare(request(), host=host(), schemas=supplied_schemas(), hooks=HOOKS)
             self.assertTrue(interrupted["in_flight"])
-            self.assertIsNone(interrupted["native_action"])
-            self.assertTrue(interrupted["requires_reconciliation"])
+            assert_field_checks(self, interrupted, native_action=IS_NONE, requires_reconciliation=TRUTHY)
         with TemporaryDirectory() as tmp:
             bridge = module.AgentBoardBridge(Path(tmp), root_identity="fixture-root")
             action = native_action(bridge.prepare(request(), host=host(), schemas=supplied_schemas(), hooks=HOOKS))
@@ -226,8 +223,7 @@ class AgentBoardIntegration(unittest.TestCase):
             assert receipt is not None
             self.assertEqual(receipt["state"], "failed")
             retry = bridge.prepare(request(), host=host(), schemas=supplied_schemas(), hooks=HOOKS)
-            self.assertIsNone(retry["native_action"])
-            self.assertTrue(retry["requires_reconciliation"])
+            assert_field_checks(self, retry, native_action=IS_NONE, requires_reconciliation=TRUTHY)
 
 
     def test_k2_installed_qa_exercises_absent_surface(self) -> None:
@@ -298,8 +294,7 @@ class AgentBoardIntegration(unittest.TestCase):
             restarted = module.AgentBoardBridge(Path(tmp), root_identity="fixture-root")
             result = restarted.prepare(request(profile="second-profile"), host=HostIdentity("new-session", "new-task", "new-call"),
                                        schemas=supplied_schemas(), hooks=HOOKS)
-            self.assertEqual(result["state"], "observed")
-            self.assertIsNone(result["native_action"])
+            assert_field_checks(self, result, state="observed", native_action=IS_NONE)
             self.assertEqual(result["observed_receipts"][0]["task_id"], "T1")
 
 

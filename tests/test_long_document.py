@@ -25,7 +25,7 @@ from omh.workflows.long_document import (
     validate_long_document_card,
 )
 from omh.wrapper.contract import build_chat_interaction_payload
-from _assertions import assert_fields
+from _assertions import FALSY, assert_field_checks, assert_fields
 from _route_owner import route_owner
 
 # Rows re-pinned to a clarify by shortlist-first routing (dispatch only on
@@ -141,8 +141,7 @@ class LongDocumentContractTests(unittest.TestCase):
         self.assertEqual(card["schema_version"], LONG_DOCUMENT_CARD_SCHEMA_VERSION)
         self.assertEqual(card["document_identity"]["document_kind"], "contract")
         self.assertEqual(card["read_budget"]["pages_per_range"], DEFAULT_PAGES_PER_RANGE)
-        self.assertEqual(card["read_budget"]["estimated_read_calls"], 5)
-        self.assertFalse(card["read_budget"]["single_read_fits"])
+        assert_field_checks(self, card, "read_budget", estimated_read_calls=5, single_read_fits=FALSY)
         self.assertEqual(card["delegation_policy"]["mode"], "delegate_ranges")
         self.assertEqual(card["delegation_policy"]["threshold_ranges"], DELEGATION_RANGE_THRESHOLD)
         self.assertIn("{pages}", card["delegation_policy"]["per_range_brief"])

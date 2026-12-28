@@ -29,7 +29,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_project
 import _load_local_omh  # noqa: F401
 from omh.coding.executor_capability_snapshots import (  # noqa: E402
@@ -158,8 +158,7 @@ class PreparedAndStaleEvidenceTests(unittest.TestCase):
     def test_the_control_case_is_usable(self) -> None:
         # Without this the AC1 cases below could pass for the wrong reason.
         verdict = evaluate_pre_handoff_readiness(**self._fresh_verdict_inputs())
-        self.assertTrue(verdict["usable"])
-        self.assertEqual(verdict["state"], "fresh")
+        assert_field_checks(self, verdict, usable=TRUTHY, state="fresh")
 
     def test_prepared_only_capability_evidence_is_never_usable(self) -> None:
         verdict = evaluate_pre_handoff_readiness(
@@ -168,8 +167,7 @@ class PreparedAndStaleEvidenceTests(unittest.TestCase):
                 {"worktree_isolation": {"status": "prepared"}, "parallel_agents": {"status": "unknown"}}
             ),
         )
-        self.assertFalse(verdict["usable"])
-        self.assertEqual(verdict["state"], "evidence_prepared_only")
+        assert_field_checks(self, verdict, usable=FALSY, state="evidence_prepared_only")
         self.assertEqual(verdict["reason_code"], "capability_evidence_prepared_only")
         self.assertIn("prepared evidence only", verdict["reason"])
 
@@ -189,8 +187,7 @@ class PreparedAndStaleEvidenceTests(unittest.TestCase):
                 }
             ),
         )
-        self.assertFalse(verdict["usable"])
-        self.assertEqual(verdict["state"], "evidence_expired")
+        assert_field_checks(self, verdict, usable=FALSY, state="evidence_expired")
         self.assertGreater(verdict["age_seconds"], CAPABILITY_EVIDENCE_STALE_AFTER_SECONDS)
 
     def test_host_observed_capability_evidence_inside_the_window_stays_usable(self) -> None:
@@ -218,9 +215,7 @@ class PreparedAndStaleEvidenceTests(unittest.TestCase):
             )
             result = probe_executor_readiness(paths, "codex", now=PAST_WINDOW)
         self.assertNotEqual(result["status"], "ready")
-        self.assertEqual(result["status"], "stale")
-        self.assertFalse(result["available"])
-        self.assertEqual(result["cache_status"], "invalidated")
+        assert_field_checks(self, result, status="stale", available=FALSY, cache_status="invalidated")
         self.assertEqual(result["pre_handoff_readiness"]["state"], "expired")
         self.assertGreater(result["pre_handoff_readiness"]["age_seconds"], READINESS_STALE_AFTER_SECONDS)
         self.assertEqual(result["repair_card"]["reason_code"], "readiness_expired")
@@ -501,8 +496,7 @@ class ReProbeGuardTests(unittest.TestCase):
 
         self.assertNotIn("repair_card", forced)
         entry = stored["profiles"]["omx-runtime"]
-        self.assertTrue(entry["observed_once"])
-        self.assertTrue(entry["updated_at"])
+        assert_field_checks(self, entry, observed_once=TRUTHY, updated_at=TRUTHY)
         self.assertEqual(sorted(entry["readiness_binding"]["axes"]), sorted(READINESS_BINDING_AXES))
 
     def test_a_forced_probe_rebinds_a_legacy_entry(self) -> None:

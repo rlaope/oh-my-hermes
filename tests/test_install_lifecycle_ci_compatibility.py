@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from _assertions import IS_NONE, TRUTHY, assert_field_checks
 from _cli_harness import assert_cli_ok, run_cli, turn_omh_on
 from _installed_home import InstalledHomeTests
 from omh.install.plugin_pack import PLUGIN_MANAGED_MANIFEST
@@ -100,9 +101,7 @@ class ProtectedUpdatePlanTests(InstalledHomeTests):
                     code, payload, stderr = self.update("--dry-run")
                 self.assertTrue(reads, "metadata fault must actually fire")
                 self.assertEqual(code, 1, (payload, stderr))
-                self.assertEqual(payload["status"], "partial")
-                self.assertTrue(payload["failures"])
-                self.assertIsNone(payload["plugin_bundle"])
+                assert_field_checks(self, payload, status="partial", failures=TRUTHY, plugin_bundle=IS_NONE)
                 self.assertIn(str(error), stderr)
                 self.assertEqual(self.tree(), before)
 
@@ -143,8 +142,7 @@ class ProtectedUpdatePlanTests(InstalledHomeTests):
             code, payload, stderr = self.update("--dry-run")
         self.assertTrue(reads)
         self.assertEqual(code, 1, (payload, stderr))
-        self.assertEqual(payload["status"], "partial")
-        self.assertIsNone(payload["plugin_bundle"])
+        assert_field_checks(self, payload, status="partial", plugin_bundle=IS_NONE)
         self.assertIn("CI_TYPED_INSPECTION_DENIED", stderr)
         self.assertEqual(self.tree(), before)
 

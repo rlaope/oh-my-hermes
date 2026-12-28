@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from _assertions import assert_each_field, assert_fields
+from _assertions import TRUTHY, assert_each_field, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 from omh.plugin_bundle.omh.cost_receipt import build_cost_receipt
 from omh.plugin_bundle.omh.tools.run_summary_tool import omh_run_summary_handler
@@ -379,12 +379,10 @@ class CostReceiptTest(unittest.TestCase):
         self.assertEqual(self._receipt()["truncated_sources"], [])
         with mock.patch("omh.plugin_bundle.omh.cost_receipt._MAX_FANOUT_SUMMARIES", 0):
             receipt = self._receipt()
-        self.assertTrue(receipt["truncated"])
-        self.assertEqual(receipt["truncated_sources"], ["fanout_units"])
+        assert_field_checks(self, receipt, truncated=TRUTHY, truncated_sources=["fanout_units"])
         with mock.patch("omh.plugin_bundle.omh.cost_receipt._MAX_SESSIONS", 1):
             receipt = self._receipt()
-        self.assertTrue(receipt["truncated"])
-        self.assertEqual(receipt["truncated_sources"], ["delegated_children"])
+        assert_field_checks(self, receipt, truncated=TRUTHY, truncated_sources=["delegated_children"])
 
     def test_a_conversation_with_only_unpriced_usage_reports_no_cost(self) -> None:
         connection = sqlite3.connect(self.hermes_home / "state.db")

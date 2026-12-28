@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_fields
+from _assertions import FALSY, TRUTHY, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_root
 from _cli_harness import assert_cli_clean, assert_cli_clean_json, run_cli
 from omh.paths import resolve_paths
@@ -42,8 +42,7 @@ class RunContextBudgetTests(unittest.TestCase):
 
             budget = run_context_budget(paths, "run-1", surface="runtime_show")
 
-            self.assertFalse(budget["exhausted"])
-            self.assertEqual(budget["emitted_bytes"], 0)
+            assert_field_checks(self, budget, exhausted=FALSY, emitted_bytes=0)
             self.assertEqual(budget["remaining_bytes"], RUN_CONTEXT_BUDGET_BYTES)
             self.assertEqual(budget["observe_call_count"], 0)
 
@@ -103,8 +102,7 @@ class RunContextBudgetTests(unittest.TestCase):
                 ledger_path.write_bytes(payload)
 
                 budget = run_context_budget(paths, "run-1", surface="runtime_show")
-                self.assertFalse(budget["exhausted"])
-                self.assertEqual(budget["emitted_bytes"], 0)
+                assert_field_checks(self, budget, exhausted=FALSY, emitted_bytes=0)
                 self.assertEqual(budget["remaining_bytes"], RUN_CONTEXT_BUDGET_BYTES)
                 assert_fields(self, budget, observe_call_count=0, surfaces={})
 
@@ -172,8 +170,7 @@ class RunContextBudgetCliTests(unittest.TestCase):
             record_context_emission(paths, run_id, surface="runtime_show", byte_count=RUN_CONTEXT_BUDGET_BYTES)
 
             degraded = assert_cli_clean_json(self, run_cli(base + ["runtime", "show", run_id]))
-            self.assertTrue(degraded["degraded"])
-            self.assertEqual(degraded["degraded_reason"], "run_context_budget_exhausted")
+            assert_field_checks(self, degraded, degraded=TRUTHY, degraded_reason="run_context_budget_exhausted")
             self.assertNotIn("events", degraded)
             self.assertIn("lifecycle", degraded)
 

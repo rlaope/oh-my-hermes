@@ -5,7 +5,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_each_field, assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_contains, assert_each_field, assert_field_checks, assert_fields
 from _test_temp_root import temporary_homes, temporary_omh_workspace, temporary_root
 from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 
@@ -41,8 +41,7 @@ class ProbeCliTests(unittest.TestCase):
             assert_each_field(self.assertTrue, buzz, "read_only", "configured", "installed")
             assert_fields(self, buzz, status="unverified", reason_code="buzz_cli_present_not_executed")
             self.assertEqual(buzz["executable"], str(executable.resolve()))
-            self.assertIsNone(buzz["version"])
-            self.assertFalse(buzz["observed"])
+            assert_field_checks(self, buzz, version=IS_NONE, observed=FALSY)
             capability = next(
                 item for item in json.loads(stdout)["capabilities"] if item["name"] == "buzz_platform_diagnostics"
             )
@@ -63,11 +62,9 @@ class ProbeCliTests(unittest.TestCase):
             self.assertEqual(caps["target_registry"]["status"], "missing")
             self.assertEqual(caps["buzz_platform_diagnostics"]["status"], "missing")
             self.assertEqual(payload["buzz"]["schema_version"], "omh_buzz_probe/v1")
-            self.assertEqual(payload["buzz"]["reason_code"], "buzz_cli_missing")
-            self.assertTrue(payload["buzz"]["read_only"])
+            assert_field_checks(self, payload, "buzz", reason_code="buzz_cli_missing", read_only=TRUTHY)
             self.assertEqual(payload["target_topology"]["mode"], "unknown")
-            self.assertFalse(payload["plugin_distribution_ready"])
-            self.assertFalse(payload["native_integration_claim_ready"])
+            assert_field_checks(self, payload, plugin_distribution_ready=FALSY, native_integration_claim_ready=FALSY)
 
     def test_probe_roadmap_separates_product_setup_from_runtime_evidence(self) -> None:
         with temporary_omh_workspace(cli_homes) as (root, base):
@@ -84,8 +81,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
             payload = assert_cli_clean_json(self, run_cli(base + ["probe", "--parity", "--json"]))
             roadmap = payload["capability_gap_roadmap"]
-            self.assertTrue(roadmap["summary"]["baseline_ready"])
-            self.assertEqual(roadmap["summary"]["baseline_product_gaps"], 0)
+            assert_field_checks(self, roadmap, "summary", baseline_ready=TRUTHY, baseline_product_gaps=0)
             self.assertGreaterEqual(roadmap["summary"]["evidence_gaps"], 1)
             self.assertIn("parity_matrix", payload)
             actions = {action["id"]: action for action in roadmap["next_actions"]}
@@ -186,8 +182,7 @@ class ProbeCliTests(unittest.TestCase):
             self.assertEqual(caps["plugin_import_smoke"]["status"], "available")
             self.assertEqual(caps["plugin_register_smoke"]["status"], "available")
             self.assertEqual(caps["plugin_runtime_observed"]["status"], "unverified")
-            self.assertTrue(payload["plugin_distribution_ready"])
-            self.assertFalse(payload["native_integration_claim_ready"])
+            assert_field_checks(self, payload, plugin_distribution_ready=TRUTHY, native_integration_claim_ready=FALSY)
 
     def test_probe_roadmap_points_to_repair_for_broken_plugin_bridge(self) -> None:
         with temporary_homes() as (root, omh_home, hermes_home):

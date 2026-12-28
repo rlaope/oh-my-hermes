@@ -19,7 +19,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _assertions import assert_each_field, assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_each_field, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_workspace
 import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
@@ -458,8 +458,7 @@ class RetentionDayBoundsTests(unittest.TestCase):
             self.assertEqual(candidate["ttl"], {"ttl_days": None, "expires_at": ""})
             # An episode keeps its 30-day default rather than inheriting None.
             episode = capture_project_memory_candidate(paths, "episode bound probe", record_type="episode")
-            self.assertEqual(episode["candidate"]["ttl"]["ttl_days"], 30)
-            self.assertTrue(episode["candidate"]["ttl"]["expires_at"])
+            assert_field_checks(self, episode, "candidate", "ttl", ttl_days=30, expires_at=TRUTHY)
 
     def test_a_candidate_and_its_approved_record_state_the_same_deadline(self) -> None:
         # `ttl_days=0` used to produce a candidate reading `expires_at: ""`
@@ -569,8 +568,7 @@ class ReviewDueSoonWarningTests(unittest.TestCase):
             warnings = pack["freshness_warnings"]
             self.assertEqual(len(warnings), 1)
             self.assertEqual(warnings[0]["record_id"], record["record_id"])
-            self.assertEqual(warnings[0]["reason_code"], "review_due_soon")
-            self.assertTrue(warnings[0]["delivered"])
+            assert_field_checks(self, warnings, 0, reason_code="review_due_soon", delivered=TRUTHY)
             self.assertIn("omh memory confirm", warnings[0]["next_action"])
 
     def test_outside_the_window_and_undelivered_records_stay_silent(self) -> None:
@@ -721,8 +719,7 @@ class AbsoluteDeadlineTests(unittest.TestCase):
             pinned = memory_workflow.confirm_project_memory_record(paths, record["record_id"], stale_after=later)
             self.assertTrue(pinned["applied"])
             self.assertEqual(pinned["review_due_at"], f"{later}T00:00:00Z")
-            self.assertIsNone(pinned["stale_after_days"])
-            self.assertFalse(pinned["cadence_reset"])
+            assert_field_checks(self, pinned, stale_after_days=IS_NONE, cadence_reset=FALSY)
             # A flagless confirm on a date-pinned record has no day count to
             # honour; it re-anchors relative and must say so out loud.
             reset = memory_workflow.confirm_project_memory_record(paths, record["record_id"])
@@ -971,8 +968,7 @@ class CadencePolicyTests(unittest.TestCase):
             record = _approved(paths, "captured on a yearly cadence", stale_after_days=365)
             self.assertEqual(record["staleness"]["stale_after_days"], 365)
             result = memory_workflow.confirm_project_memory_record(paths, record["record_id"])
-            self.assertEqual(result["stale_after_days"], 365)
-            self.assertFalse(result["shortened"])
+            assert_field_checks(self, result, stale_after_days=365, shortened=FALSY)
 
 
 class DurablePromotionTests(unittest.TestCase):

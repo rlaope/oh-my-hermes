@@ -8,7 +8,7 @@ from unittest import mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import TRUTHY, assert_contains, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from omh.codegraph.selection import _resolve_changed_path
@@ -307,8 +307,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("excluded directory", by_path[".venv/excluded.py"]["reason"])
         self.assertNotIn("symlink", by_path[".venv/excluded.py"]["reason"])
         self.assertEqual(by_path["tests/test_leaf.py"]["status"], "scanned")
-        self.assertTrue(by_path["tests/test_leaf.py"]["is_test_module"])
-        self.assertEqual(by_path["tests/test_leaf.py"]["selected_test_count"], 1)
+        assert_field_checks(self, by_path, "tests/test_leaf.py", is_test_module=TRUTHY, selected_test_count=1)
         assert_fields(self, payload,
             unscanned_paths=[".venv/excluded.py", "docs/notes.md", "src/pkg", "src/pkg/gone.py"],
             selected_tests=[{"path": "tests/test_leaf.py", "distance": 0, "changed_paths": ["tests/test_leaf.py"]}],

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -264,9 +265,7 @@ class CompletionIntegrityVerdictShapeTests(unittest.TestCase):
         )
 
         self.assertEqual(verdict["schema_version"], COMPLETION_INTEGRITY_SCHEMA_VERSION)
-        self.assertFalse(verdict["refused"])
-        self.assertEqual(verdict["refusals"], [])
-        self.assertEqual(verdict["categories"], [])
+        assert_field_checks(self, verdict, refused=FALSY, refusals=[], categories=[])
         self.assertIn("not observed execution evidence", verdict["claim_boundary"])
 
     def test_every_shipped_category_is_declared(self) -> None:
@@ -510,8 +509,7 @@ class CompletionGateIntegrityIntegrationTests(unittest.TestCase):
 
             gate = build_goal_completion_gate(paths, "goal-clean")
 
-            self.assertTrue(gate["ready"])
-            self.assertEqual(gate["integrity_refusals"], [])
+            assert_field_checks(self, gate, ready=TRUTHY, integrity_refusals=[])
             completed = complete_goal_ledger(
                 paths, "goal-clean", evidence_refs=["uv run python -m unittest tests/test_retry.py"]
             )

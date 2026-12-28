@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import TRUTHY, assert_excludes, assert_field_checks, assert_fields
 import _load_local_omh  # noqa: F401
 
 from omh.coding.coding_delegation import (  # noqa: E402
@@ -208,8 +208,7 @@ class ExplicitOwnerChoiceOverrideTests(unittest.TestCase):
         payload = _explicit_owner(self._RESEARCH_BRIEF, executor_target="codex")
         delegation = payload["delegation"]
         self.assertEqual(delegation["action"], "delegate")
-        self.assertEqual(payload["work_owner_mode"], "external_executor")
-        self.assertTrue(payload["dispatchable"])
+        assert_field_checks(self, payload, work_owner_mode="external_executor", dispatchable=TRUTHY)
 
     def test_implicit_research_brief_still_clarifies(self) -> None:
         """Negative control: no owner named, same brief -- unchanged refusal."""
@@ -465,8 +464,7 @@ class DelegationContinuityBlockTests(unittest.TestCase):
         self.assertEqual(block["schema_version"], "omh_delegation_continuity/v1")
         assert_fields(self, block, obligation="merge", overall_outcome_state="open")
         self.assertIs(block["subtask_is_not_goal"], True)
-        self.assertEqual(block["durable_record"]["kind"], "goal_ledger")
-        self.assertTrue(block["durable_record"]["goal_id"])
+        assert_field_checks(self, block, "durable_record", kind="goal_ledger", goal_id=TRUTHY)
         self.assertIn(RUNTIME_HOME, block["write_location_policy"]["forbidden_targets"])
         self.assertIn(".omx", block["write_location_policy"]["forbidden_targets"])
 

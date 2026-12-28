@@ -21,7 +21,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import IS_NONE, IS_NOT_NONE, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_root
 import _load_local_omh  # noqa: F401
 from omh.plugin_bundle.omh.awareness import (  # noqa: E402
@@ -158,16 +158,14 @@ class RouteHintSurfaceTests(unittest.TestCase):
     def test_a_decidable_message_carries_the_key_as_none(self) -> None:
         payload = build_chat_route_hint_payload(DECIDABLE_MESSAGE, source="discord")
 
-        self.assertIsNone(payload["route_question"])
-        self.assertEqual(payload["route_question_answerers"], [])
+        assert_field_checks(self, payload, route_question=IS_NONE, route_question_answerers=[])
 
     def test_without_homes_the_ladder_is_empty_rather_than_absent(self) -> None:
         """No homes means nothing was read, which is not the same claim as
         "this machine has no answerer"; the question still stands."""
         payload = build_chat_route_hint_payload(UNDECIDABLE_MESSAGE, source="discord")
 
-        self.assertIsNotNone(payload["route_question"])
-        self.assertEqual(payload["route_question_answerers"], [])
+        assert_field_checks(self, payload, route_question=IS_NOT_NONE, route_question_answerers=[])
 
     def test_with_homes_the_ladder_names_the_model_and_the_unanswered_option(self) -> None:
         with temporary_root(resolve=True) as root:

@@ -19,7 +19,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _assertions import assert_fields
+from _assertions import FALSY, TRUTHY, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_workspace
 from _cli_harness import run_cli
 from omh.plugin_bundle.omh.memory_session_lens import SURFACE_OPERATOR_CONSOLE  # noqa: E402
@@ -91,8 +91,7 @@ class AttentionTierPreviewTests(unittest.TestCase):
                 paths, first["record_id"], tier="archive", reason="superseded by the canary policy", query="deploys", now=_NOW
             )
 
-            self.assertTrue(preview["eligible"])
-            self.assertFalse(preview["applied"])
+            assert_field_checks(self, preview, eligible=TRUTHY, applied=FALSY)
             assert_fields(self, preview, reason_code="planned", current_tier="active", requested_tier="archive")
             self.assertEqual(preview["leaving_working_context"], [first["record_id"]])
             self.assertEqual(preview["working_context_after"]["record_ids"], [second["record_id"]])
@@ -108,8 +107,7 @@ class AttentionTierPreviewTests(unittest.TestCase):
 
             applied = apply_memory_attention_change(paths, first["record_id"], tier="archive", query="deploys", now=_NOW)
 
-            self.assertTrue(applied["applied"])
-            self.assertEqual(applied["reason_code"], "applied")
+            assert_field_checks(self, applied, applied=TRUTHY, reason_code="applied")
             self.assertNotEqual(_store_digest(paths), before_digest, "apply is the step that writes")
             pack = build_project_memory_recall_pack(paths, "deploys", now=_NOW)
             self.assertEqual(
@@ -277,8 +275,7 @@ class ArchiveTierTests(unittest.TestCase):
             self.assertEqual(record_attention_tier(stored), "archive")
             explicit = build_project_memory_recall_pack(paths, "deploys", now=_NOW, include_archived=True)
             self.assertEqual(_included_ids(explicit), [record["record_id"]])
-            self.assertEqual(explicit["attention"]["archived_included"], 1)
-            self.assertTrue(explicit["attention"]["include_archived"])
+            assert_field_checks(self, explicit, "attention", archived_included=1, include_archived=TRUTHY)
 
     def test_a_handoff_pack_stops_carrying_an_archived_record(self) -> None:
         """The point of the tier: what an executor receives actually shrinks."""
@@ -367,8 +364,7 @@ class AttentionTierGuardTests(unittest.TestCase):
 
             report = build_memory_attention_change(paths, "mem_00000000000000ee", tier="archive", now=_NOW)
 
-            self.assertFalse(report["eligible"])
-            self.assertEqual(report["reason_code"], "record_not_found")
+            assert_field_checks(self, report, eligible=FALSY, reason_code="record_not_found")
             self.assertEqual(report["detail"], "No approved OMH memory record carries that id, so there is no attention tier to change.")
             with self.assertRaises(ValueError) as raised:
                 apply_memory_attention_change(paths, "mem_00000000000000ee", tier="archive", now=_NOW)

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_contains, assert_contains_at, assert_each_field, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_workspace, temporary_root
 from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID
@@ -197,8 +197,7 @@ class McpBridgeTests(unittest.TestCase):
                 ),
             ))
             observation = json.loads(stdout)["observation"]
-            self.assertEqual(observation["schema_version"], "omh_mcp_host_session/v1")
-            self.assertTrue(observation["observed"])
+            assert_field_checks(self, observation, schema_version="omh_mcp_host_session/v1", observed=TRUTHY)
             assert_fields(self, observation, host="hermes-agent", evidence_refs=["host-log:abc123"])
             self.assertIn("host-load/session evidence only", observation["claim_boundary"])
 
@@ -280,8 +279,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             )
             self.assertFalse(dup["result"]["isError"])
             dup_payload = dup["result"]["structuredContent"]["payload"]
-            self.assertEqual(dup_payload["capture_status"], "already_remembered")
-            self.assertFalse(dup_payload["auto_approved"])
+            assert_field_checks(self, dup_payload, capture_status="already_remembered", auto_approved=FALSY)
             self.assertEqual(dup_payload["duplicate_of"], first_id)
 
             # Credential-like material is strictly blocked and never echoed or approved.
@@ -295,9 +293,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             self.assertFalse(blocked["result"]["isError"])
             blocked_payload = blocked["result"]["structuredContent"]["payload"]
             self.assertEqual(blocked_payload["capture_status"], "blocked")
-            self.assertFalse(blocked_payload["auto_approved"])
-            self.assertEqual(blocked_payload["safety_status"], "blocked")
-            self.assertIsNone(blocked_payload["record_id"])
+            assert_field_checks(self, blocked_payload, auto_approved=FALSY, safety_status="blocked", record_id=IS_NONE)
             self.assertEqual(blocked_payload["review_reason"], "unsafe_content")
             self.assertNotIn(AWS_ACCESS_KEY_ID, json.dumps(blocked))
 
@@ -311,8 +307,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             self.assertFalse(instr["result"]["isError"])
             instr_payload = instr["result"]["structuredContent"]["payload"]
             assert_fields(self, instr_payload, capture_status="refused", reason="instruction_shaped_summary")
-            self.assertFalse(instr_payload["auto_approved"])
-            self.assertIsNone(instr_payload["record_id"])
+            assert_field_checks(self, instr_payload, auto_approved=FALSY, record_id=IS_NONE)
 
             # Size cap (>500 chars) and tag cap (>8 tags) return tool errors.
             too_long = _capture_memory(paths, "x" * 501, repo_root=str(repo_root))
@@ -334,12 +329,9 @@ class McpMemoryToolsTests(unittest.TestCase):
             )
             self.assertFalse(pending["result"]["isError"])
             pending_payload = pending["result"]["structuredContent"]["payload"]
-            self.assertEqual(pending_payload["capture_status"], "pending_review")
-            self.assertTrue(pending_payload["captured"])
-            self.assertFalse(pending_payload["auto_approved"])
-            self.assertEqual(pending_payload["admission_mode"], "review-first")
-            self.assertIsNone(pending_payload["record_id"])
-            self.assertTrue(pending_payload["candidate_id"])
+            assert_field_checks(self, pending_payload, capture_status="pending_review", captured=TRUTHY)
+            assert_field_checks(self, pending_payload, auto_approved=FALSY, admission_mode="review-first")
+            assert_field_checks(self, pending_payload, record_id=IS_NONE, candidate_id=TRUTHY)
 
     def test_memory_capture_replaces_moves_old_revision_to_history_and_read_surfaces_it(self) -> None:
         with temporary_root(resolve=True) as root:
@@ -392,8 +384,7 @@ class McpMemoryToolsTests(unittest.TestCase):
                 include_history=True,
                 repo_root=str(repo_root),
             )
-            self.assertFalse(read_old["found"])
-            self.assertEqual(read_old["history_count"], 1)
+            assert_field_checks(self, read_old, found=FALSY, history_count=1)
 
     def test_memory_recall_supports_query_scope_intent_archived_origin_and_is_read_only(self) -> None:
         with temporary_root(resolve=True) as root:
@@ -562,18 +553,15 @@ class McpMemoryToolsTests(unittest.TestCase):
 
             # 5. omh_memory_read enforces repo_root scope and principal_recall_decision.
             read_no_repo = _tool_payload(paths, "omh_memory_read", record_id=rec_a)
-            self.assertFalse(read_no_repo["found"])
-            self.assertEqual(read_no_repo["reason"], "record_not_in_scope")
+            assert_field_checks(self, read_no_repo, found=FALSY, reason="record_not_in_scope")
             self.assertNotIn("CockroachDB", json.dumps(read_no_repo))
 
             read_wrong_repo = _tool_payload(paths, "omh_memory_read", record_id=rec_a, repo_root=str(repo_b))
-            self.assertFalse(read_wrong_repo["found"])
-            self.assertEqual(read_wrong_repo["reason"], "record_not_in_scope")
+            assert_field_checks(self, read_wrong_repo, found=FALSY, reason="record_not_in_scope")
             self.assertNotIn("CockroachDB", json.dumps(read_wrong_repo))
 
             read_v3 = _tool_payload(paths, "omh_memory_read", record_id=rec_v3, repo_root=str(repo_a))
-            self.assertFalse(read_v3["found"])
-            self.assertEqual(read_v3["reason"], "record_not_in_scope")
+            assert_field_checks(self, read_v3, found=FALSY, reason="record_not_in_scope")
             self.assertNotIn("Alice", json.dumps(read_v3))
 
             # 6. Tampered/ineligible record withholds summary on omh_memory_read.
@@ -582,8 +570,7 @@ class McpMemoryToolsTests(unittest.TestCase):
             tampered["summary"] = "TAMPERED_SECRET_PAYLOAD_SHOULD_NOT_LEAK"
             rec_a_path.write_text(json.dumps(tampered, sort_keys=True), encoding="utf-8")
             read_tampered = _tool_payload(paths, "omh_memory_read", record_id=rec_a, repo_root=str(repo_a))
-            self.assertTrue(read_tampered["found"])
-            self.assertFalse(read_tampered["eligible"])
+            assert_field_checks(self, read_tampered, found=TRUTHY, eligible=FALSY)
             self.assertTrue(read_tampered["record"]["summary_withheld"])
             self.assertNotIn("summary", read_tampered["record"])
             self.assertNotIn("TAMPERED_SECRET_PAYLOAD_SHOULD_NOT_LEAK", json.dumps(read_tampered))
@@ -680,14 +667,12 @@ class McpMemoryToolsTests(unittest.TestCase):
 
             # Ineligible block withholds value.
             read_ineligible = _tool_payload(paths, "omh_memory_read", block_label="draft_notes")
-            self.assertTrue(read_ineligible["found"])
-            self.assertFalse(read_ineligible["eligible"])
+            assert_field_checks(self, read_ineligible, found=TRUTHY, eligible=FALSY)
             self.assertNotIn("Secret draft value", json.dumps(read_ineligible))
 
             # Missing block returns found=False.
             read_missing = _tool_payload(paths, "omh_memory_read", block_label="no_such_block")
-            self.assertFalse(read_missing["found"])
-            self.assertEqual(read_missing["reason"], "unknown_label")
+            assert_field_checks(self, read_missing, found=FALSY, reason="unknown_label")
 
             # Seed one approved record and one archived record, then check omh_memory_status.
             rec1 = capture_project_memory_candidate(paths, "Service listens on port 8080.")["record"]

@@ -26,7 +26,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from _assertions import assert_excludes, assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_paths
 from _cli_harness import run_cli
 from omh.paths import resolve_paths  # noqa: E402
@@ -194,8 +194,7 @@ class APartialReceiptIsNeverATerminalResult(unittest.TestCase):
     def test_a_final_receipt_projects_as_final(self) -> None:
         receipt = admit_session_activity_receipt(_payload())["receipt"]
         evidence = session_activity_evidence(receipt, "agent-ops-review")
-        self.assertTrue(evidence["terminal"])
-        self.assertEqual(evidence["session_outcome"], "final")
+        assert_field_checks(self, evidence, terminal=TRUTHY, session_outcome="final")
 
 
 class AProducerLoadedMidSessionReportsAFloor(unittest.TestCase):
@@ -214,8 +213,7 @@ class AProducerLoadedMidSessionReportsAFloor(unittest.TestCase):
         admission = admit_session_activity_receipt(payload)
         self.assertEqual(admission["outcome"], "accepted", admission["errors"])
         evidence = session_activity_evidence(admission["receipt"], "run-efficiency")
-        self.assertTrue(evidence["observation_floor"])
-        self.assertEqual(evidence["coverage"], "from_producer_load")
+        assert_field_checks(self, evidence, observation_floor=TRUTHY, coverage="from_producer_load")
         self.assertEqual(evidence["metrics"]["tool_calls"]["measurement"], "floor")
         exposure = skill_exposure_summary(admission["receipt"])
         self.assertEqual(exposure["derivation"], "names")
@@ -274,8 +272,7 @@ class ExposureAndActivationAreSeparate(unittest.TestCase):
         payload["skills"]["exposed_names"] = []
         receipt = admit_session_activity_receipt(payload)["receipt"]
         exposure = skill_exposure_summary(receipt)
-        self.assertEqual(exposure["derivation"], "unavailable")
-        self.assertIsNone(exposure["exposed_unused_count"])
+        assert_field_checks(self, exposure, derivation="unavailable", exposed_unused_count=IS_NONE)
         self.assertIn("both be observed", exposure["reason"])
         self.assertEqual(exposure["skills_activated"]["value"], 1)
 
@@ -361,8 +358,7 @@ class HostileInputIsBoundedWithoutRetainingRawMaterial(unittest.TestCase):
 
     def test_a_non_object_payload_is_rejected_by_name(self) -> None:
         admission = admit_session_activity_receipt("not a receipt")  # type: ignore[arg-type]
-        self.assertEqual(admission["outcome"], "rejected")
-        self.assertIsNone(admission["receipt"])
+        assert_field_checks(self, admission, outcome="rejected", receipt=IS_NONE)
 
 
 class IngestionIsIdempotentAndQuarantinesWhatItMustNotKeep(unittest.TestCase):
@@ -447,8 +443,7 @@ class IngestionIsIdempotentAndQuarantinesWhatItMustNotKeep(unittest.TestCase):
             with paths.runtime_session_activity_receipts_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(edited, sort_keys=True) + "\n")
             report = validate_session_activity_receipt_store(paths.runtime_session_activity_receipts_path)
-            self.assertFalse(report["ok"])
-            self.assertEqual(report["receipt_count"], 2)
+            assert_field_checks(self, report, ok=FALSY, receipt_count=2)
             self.assertTrue(any("different observation" in error for error in report["errors"]))
 
 
@@ -550,8 +545,7 @@ class TheCommandLineValidatesWhatItIsHandedAndCollectsNothing(unittest.TestCase)
             code, out, _ = run_cli(base + ["ingest", "--input", str(input_path), "--dry-run", "--consumer", "skill-health"])
             self.assertEqual(code, 0, out)
             result = json.loads(out)
-            self.assertEqual(result["outcome"], "accepted")
-            self.assertFalse(result["written"])
+            assert_field_checks(self, result, outcome="accepted", written=FALSY)
             self.assertEqual(result["evidence"]["skill-health"]["consumer"], "skill-health")
             self.assertFalse((omh_home / "runtime" / "session_activity_receipts.jsonl").exists())
 
@@ -571,8 +565,7 @@ class TheCommandLineValidatesWhatItIsHandedAndCollectsNothing(unittest.TestCase)
             )
             self.assertEqual(code, 0, out)
             result = json.loads(out)
-            self.assertEqual(result["outcome"], "rejected")
-            self.assertTrue(result["errors"])
+            assert_field_checks(self, result, outcome="rejected", errors=TRUTHY)
             self.assertNotIn("user: hello", out)
 
 

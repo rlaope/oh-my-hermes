@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from _assertions import assert_contains, assert_fields
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_contains, assert_field_checks, assert_fields
 import json
 import unittest
 from copy import deepcopy
@@ -271,8 +271,7 @@ class VisualGenerationReceiptContractTests(unittest.TestCase):
             artifact={},
         )
         self.assertEqual(failed["failure_stage"], "authorization")
-        self.assertEqual(failed["artifact"]["content_sha256"], "")
-        self.assertIsNone(failed["artifact"]["byte_size"])
+        assert_field_checks(self, failed, "artifact", content_sha256="", byte_size=IS_NONE)
         with self.assertRaisesRegex(VisualGenerationReceiptError, "must name the stage it stopped at"):
             _receipt(card, outcome="failed", attempt_id="att-x", artifact={})
         with self.assertRaisesRegex(VisualGenerationReceiptError, "succeeded must carry failure_stage none"):
@@ -512,8 +511,7 @@ class VisualGenerationReceiptStoreTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{not json}\n", encoding="utf-8")
             report = validate_visual_generation_receipt_store(path)
-            self.assertFalse(report["ok"])
-            self.assertTrue(report["errors"])
+            assert_field_checks(self, report, ok=FALSY, errors=TRUTHY)
 
     def test_store_reports_duplicate_receipt_ids_and_forked_chains(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -566,8 +564,7 @@ class VisualObservationBindingTests(unittest.TestCase):
         observation = self._observation(card)
         self.assertEqual(observation["generation_receipt"], {})
         self.assertIn("generation_route_attested", observation["does_not_prove"])
-        self.assertEqual(observation["artifact"]["content_sha256"], "")
-        self.assertIsNone(observation["artifact"]["byte_size"])
+        assert_field_checks(self, observation, "artifact", content_sha256="", byte_size=IS_NONE)
         self.assertEqual(validate_visual_observation(observation), [])
 
     def test_binding_a_succeeded_receipt_carries_attempt_and_digest_but_not_route(self) -> None:

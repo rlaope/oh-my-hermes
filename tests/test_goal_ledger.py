@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _assertions import assert_each_field, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_each_field, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_omh_paths
 from _cli_harness import run_cli
 from omh.goal_ledger import (
@@ -179,8 +179,7 @@ class GoalLedgerTests(unittest.TestCase):
             gate = build_goal_completion_gate(paths, "goal-gate")
 
             self.assertEqual(gate["schema_version"], GOAL_COMPLETION_GATE_SCHEMA)
-            self.assertFalse(gate["ready"])
-            self.assertEqual(gate["next_action"], "record_checkpoint")
+            assert_field_checks(self, gate, ready=FALSY, next_action="record_checkpoint")
             self.assertNotIn(raw_objective, json.dumps(gate))
             self.assertNotIn("SECRET-GATE", json.dumps(gate))
 
@@ -212,8 +211,7 @@ class GoalLedgerTests(unittest.TestCase):
 
             gate = build_goal_completion_gate(paths, "goal-tampered")
 
-            self.assertFalse(gate["ready"])
-            self.assertEqual(gate["next_action"], "record_checkpoint")
+            assert_field_checks(self, gate, ready=FALSY, next_action="record_checkpoint")
 
     def test_completion_gate_requires_evidence_for_satisfied_criteria(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -271,8 +269,7 @@ class GoalLedgerTests(unittest.TestCase):
 
             gate = build_goal_completion_gate(paths, "goal-runtime")
 
-            self.assertFalse(gate["ready"])
-            self.assertEqual(gate["next_action"], "show_status")
+            assert_field_checks(self, gate, ready=FALSY, next_action="show_status")
             self.assertEqual(gate["linked_runtime_checks"][0]["schema_version"], "goal_runtime_evidence_check/v1")
             self.assertEqual(gate["linked_runtime_checks"][0]["next_action"], "record_runtime_evidence")
 
@@ -377,8 +374,7 @@ class GoalLedgerTests(unittest.TestCase):
             )
 
             gate = build_goal_completion_gate(paths, "goal-render")
-            self.assertFalse(gate["ready"])
-            self.assertEqual(gate["next_action"], "show_status")
+            assert_field_checks(self, gate, ready=FALSY, next_action="show_status")
             self.assertIn("goal status is failed", gate["summary"])
 
             card = build_goal_status_card(paths, "goal-render")
@@ -780,10 +776,8 @@ class GoalLedgerDuplicateItemIdValidationTests(unittest.TestCase):
                 paths, "goal-duplicate", evidence_refs=["observed:suite-green"], mutation_id="turn-2"
             )
 
-            self.assertFalse(collided["completed"])
-            self.assertTrue(collided["replayed"])
-            self.assertTrue(distinct["completed"])
-            self.assertFalse(distinct["replayed"])
+            assert_field_checks(self, collided, completed=FALSY, replayed=TRUTHY)
+            assert_field_checks(self, distinct, completed=TRUTHY, replayed=FALSY)
             stored = read_goal_ledger(paths, "goal-duplicate")
             self.assertEqual([item["quality_gate_id"] for item in stored["quality_gates"]], ["turn-1", "turn-2"])
             self.assertEqual(validate_goal_ledger(stored), {"ok": True, "errors": []})
@@ -842,8 +836,7 @@ class MergeObligationCriterionTests(unittest.TestCase):
                 status="done",
             )
             gate = build_goal_completion_gate(paths, "goal-hand")
-            self.assertFalse(gate["ready"])
-            self.assertTrue(gate["integrity_refusals"])
+            assert_field_checks(self, gate, ready=FALSY, integrity_refusals=TRUTHY)
 
     def test_an_observed_receipt_ref_satisfies_the_obligation(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -863,8 +856,7 @@ class MergeObligationCriterionTests(unittest.TestCase):
                 status="done",
             )
             gate = build_goal_completion_gate(paths, "goal-recv")
-            self.assertTrue(gate["ready"])
-            self.assertEqual(gate["integrity_refusals"], [])
+            assert_field_checks(self, gate, ready=TRUTHY, integrity_refusals=[])
 
 
 if __name__ == "__main__":

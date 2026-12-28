@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_each_field, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_each_field, assert_field_checks, assert_fields
 from _test_temp_root import temporary_project, temporary_root
 from _cli_harness import assert_cli_ok, run_cli
 from omh.goal_ledger import (
@@ -171,14 +171,12 @@ class GoalJourneyProjectionTests(unittest.TestCase):
 
             criterion = _criterion(journey, "AC001")
             assert_fields(self, criterion, ledger_status="satisfied", journey_status="pending")
-            self.assertFalse(criterion["evidence_accepted"])
-            self.assertEqual(criterion["satisfied_by_checkpoints"], [])
+            assert_field_checks(self, criterion, evidence_accepted=FALSY, satisfied_by_checkpoints=[])
             # The ledger gate is ready and the journey still is not: the
             # projection may be stricter than the ledger, never looser.
             self.assertTrue(build_goal_completion_gate(paths, "goal-forged")["ready"])
             self.assertTrue(journey["completion"]["ledger_gate_ready"])
-            self.assertFalse(journey["completion"]["ready"])
-            self.assertEqual(journey["completion"]["blocking_gate_ids"], ["criterion:AC001"])
+            assert_field_checks(self, journey, "completion", ready=FALSY, blocking_gate_ids=["criterion:AC001"])
             self.assertEqual(validate_goal_journey(journey), [])
 
     def test_completion_stays_blocked_while_a_required_gate_lacks_evidence(self) -> None:
@@ -241,8 +239,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
 
             self.assertEqual(_criterion(journey, "AC001")["journey_status"], "satisfied")
             self.assertEqual(_criterion(journey, "AC002")["journey_status"], "pending")
-            self.assertEqual(journey["completion"]["blocking_gate_ids"], ["criterion:AC002"])
-            self.assertFalse(journey["completion"]["ready"])
+            assert_field_checks(self, journey, "completion", blocking_gate_ids=["criterion:AC002"], ready=FALSY)
 
     def test_a_complete_ledger_with_an_unproven_criterion_reads_as_blocked(self) -> None:
         with temporary_project(_paths) as paths:
@@ -292,8 +289,7 @@ class GoalJourneyProjectionTests(unittest.TestCase):
             complete_goal_ledger(paths, "goal-done", evidence_refs=["unit"])
             finished = build_goal_journey(paths, "goal-done", now=PINNED_NOW)
             self.assertEqual(finished["stage"], "verified_complete")
-            self.assertTrue(finished["completion"]["ready"])
-            self.assertEqual(finished["completion"]["blocking_gate_ids"], [])
+            assert_field_checks(self, finished, "completion", ready=TRUTHY, blocking_gate_ids=[])
 
     def test_building_the_journey_writes_nothing_to_the_local_store(self) -> None:
         with temporary_project(_paths) as paths:

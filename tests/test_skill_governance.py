@@ -1,4 +1,4 @@
-from _assertions import assert_fields
+from _assertions import FALSY, assert_field_checks, assert_fields
 import json
 import tempfile
 import unittest
@@ -72,8 +72,7 @@ class SkillGovernanceTests(unittest.TestCase):
         result = resolve_skill_governance(build_skill_governance_policy(
             project={"runtime_priority": "project"}, builtin_omh={"runtime_priority": "builtin", "omh_observed_record": record}, source=source,
         ))
-        self.assertEqual(result["status"], "fail_closed")
-        self.assertFalse(result["runtime_priority_observed"])
+        assert_field_checks(self, result, status="fail_closed", runtime_priority_observed=FALSY)
 
     def test_policy_applied_record_requires_source_executor_and_priority(self) -> None:
         source = {"repository_id": "repo", "commit_sha": "commit", "tree_sha": "tree"}
@@ -84,8 +83,7 @@ class SkillGovernanceTests(unittest.TestCase):
             result = resolve_skill_governance(build_skill_governance_policy(
                 builtin_omh={"omh_observed_record": record}, source=source,
             ))
-            self.assertEqual(result["status"], "fail_closed")
-            self.assertFalse(result["runtime_priority_observed"])
+            assert_field_checks(self, result, status="fail_closed", runtime_priority_observed=FALSY)
 
     def test_local_omh_record_is_required_for_observation(self) -> None:
         source = {"repository_id": "repo", "commit_sha": "commit", "tree_sha": "tree"}
@@ -113,8 +111,7 @@ class SkillGovernanceTests(unittest.TestCase):
             {"provenance": "omh_observed_record", "ref": "x", "extra": True},
         ):
             result = resolve_skill_governance(build_skill_governance_policy(builtin_omh={"omh_observed_record": record}))
-            self.assertEqual(result["status"], "fail_closed")
-            self.assertFalse(result["runtime_priority_observed"])
+            assert_field_checks(self, result, status="fail_closed", runtime_priority_observed=FALSY)
 
     def test_skills_are_nonempty_unique_strings(self) -> None:
         result = resolve_skill_governance(build_skill_governance_policy(project={"skills": ["same", "same"]}))

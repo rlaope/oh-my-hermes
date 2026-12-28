@@ -14,7 +14,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from _assertions import assert_fields
+from _assertions import TRUTHY, assert_field_checks, assert_fields
 from _test_temp_root import temporary_project_from_name, temporary_root
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 from _local_package import load_local_package
@@ -74,8 +74,7 @@ class SharedArtifactAllowlistTests(unittest.TestCase):
 
     def test_allowlist_entries_carry_a_rationale(self) -> None:
         for entry in SHAREABLE_ARTIFACT_ALLOWLIST:
-            self.assertTrue(entry["name"])
-            self.assertTrue(entry["rationale"])
+            assert_field_checks(self, entry, name=TRUTHY, rationale=TRUTHY)
 
     @requires_symlinks
     def test_links_an_allowlisted_gitignored_directory(self) -> None:
@@ -308,8 +307,7 @@ class FanoutDispatchSharedArtifactsIntegrationTests(unittest.TestCase):
                 )
 
             core = {entry["unit_id"]: entry for entry in summary["units"]}["core"]
-            self.assertTrue(core["shared_artifacts"]["opted_out"])
-            self.assertEqual(core["shared_artifacts"]["linked"], [])
+            assert_field_checks(self, core, "shared_artifacts", opted_out=TRUTHY, linked=[])
             worktree = Path(core["worktree_path"])
             self.assertFalse((worktree / "node_modules").exists())
 

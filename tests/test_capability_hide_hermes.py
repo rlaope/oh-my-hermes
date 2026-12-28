@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from _assertions import assert_each_field
+from _assertions import FALSY, TRUTHY, assert_each_field, assert_field_checks
 import io
 import json
 import os
@@ -175,8 +175,7 @@ class CapabilityPolicyHideInHermesTests(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             dry_payload = json.loads(dry_out)
-            self.assertTrue(dry_payload["hermes_skills_sync"]["changed"])
-            self.assertFalse(dry_payload["hermes_skills_sync"]["written"])
+            assert_field_checks(self, dry_payload, "hermes_skills_sync", changed=TRUTHY, written=FALSY)
             self.assertEqual(disabled_skills(read_config(config_path)), ["user-kept-skill"])
 
             # Real disable + hide syncs skills.disabled without deleting files or core skills.
@@ -269,9 +268,7 @@ class ReconcileSavingsHintTests(unittest.TestCase):
             omh_home, hermes_home = self._make_home(tmp, profile="full")
             paths = resolve_paths(omh_home, hermes_home)
             hint = skill_footprint_reconcile_hint(paths)
-            self.assertEqual(hint["status"], "ok")
-            self.assertFalse(hint["needs_hint"])
-            self.assertEqual(hint["hint"], "")
+            assert_field_checks(self, hint, status="ok", needs_hint=FALSY, hint="")
             entry = check_skill_profile_reconcile_hint(hermes_home, omh_home=omh_home, skills_dir=paths.skills_dir)
             self.assertEqual(entry.status, "ok")
 
@@ -313,8 +310,7 @@ class ReconcileSavingsHintTests(unittest.TestCase):
             # After reconciling, the hint clears cleanly.
             reconcile_skill_profile(paths, target_profile="core", packs=("jev",))
             after = skill_footprint_reconcile_hint(paths)
-            self.assertEqual(after["status"], "ok")
-            self.assertFalse(after["needs_hint"])
+            assert_field_checks(self, after, status="ok", needs_hint=FALSY)
 
     def test_hint_fires_for_disabled_family_until_hidden_in_hermes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -343,8 +339,7 @@ class ReconcileSavingsHintTests(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             cleared = skill_footprint_reconcile_hint(paths)
-            self.assertEqual(cleared["status"], "ok")
-            self.assertFalse(cleared["needs_hint"])
+            assert_field_checks(self, cleared, status="ok", needs_hint=FALSY)
 
 
 if __name__ == "__main__":

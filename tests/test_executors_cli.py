@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from _assertions import assert_contains, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_field_checks, assert_fields
 from _fixture_files import write_json_fixture
 import _load_local_omh  # noqa: F401
 
@@ -92,16 +92,13 @@ class ExecutorsCliTests(unittest.TestCase):
     def test_add_devin_then_list_shows_it_unvalidated(self) -> None:
         status, added = self.cli("executors", "add", "devin")
         self.assertEqual(status, 0)
-        self.assertEqual(added["id"], "devin")
-        self.assertFalse(added["validated"])
+        assert_field_checks(self, added, id="devin", validated=FALSY)
 
         status, listing = self.cli("executors", "list", "--json")
         self.assertEqual(status, 0)
         enabled = {entry["id"]: entry for entry in listing["enabled"]}
         self.assertIn("devin", enabled)
-        self.assertFalse(enabled["devin"]["validated"])
-        self.assertEqual(enabled["devin"]["preset"], "devin")
-        self.assertFalse(enabled["devin"]["remote_pr"])
+        assert_field_checks(self, enabled, "devin", validated=FALSY, preset="devin", remote_pr=FALSY)
         self.assertIn("claude-code", listing["builtin"])
         self.assertFalse(listing["probed"])
         self.assertNotIn("devin", {entry["id"] for entry in listing["available_presets"]})
@@ -244,8 +241,7 @@ class ExecutorsCliTests(unittest.TestCase):
         )
         status, contract = self.cli("executor-readiness", "--executor", "my-agent", "--dry-run")
         self.assertEqual(status, 0)
-        self.assertEqual(contract["profile"], "my-agent")
-        self.assertTrue(contract["user_executor"])
+        assert_field_checks(self, contract, profile="my-agent", user_executor=TRUTHY)
 
     def test_explicit_hermes_home_selects_the_same_registry_on_all_surfaces(self) -> None:
         from omh.coding.fanout_dispatch import _dispatch_executor_entries

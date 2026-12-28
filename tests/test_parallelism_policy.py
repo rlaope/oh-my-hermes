@@ -10,7 +10,7 @@ flag-vs-policy resolution the fanout dispatch command runs.
 from __future__ import annotations
 
 from _test_temp_root import temporary_project_from_name
-from _assertions import assert_contains_at, assert_fields
+from _assertions import TRUTHY, assert_contains_at, assert_field_checks, assert_fields
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -127,9 +127,7 @@ class FanoutConcurrencyResolutionTests(unittest.TestCase):
 
     def test_a_flag_above_the_ceiling_is_clamped_and_disclosed(self) -> None:
         resolution = resolve_fanout_concurrency(build_parallelism_policy(), 20)
-        self.assertEqual(resolution["applied"], 8)
-        self.assertTrue(resolution["clamped"])
-        self.assertEqual(resolution["requested"], 20)
+        assert_field_checks(self, resolution, applied=8, clamped=TRUTHY, requested=20)
 
     def test_a_sub_one_flag_floors_at_one(self) -> None:
         resolution = resolve_fanout_concurrency(build_parallelism_policy(), 0)

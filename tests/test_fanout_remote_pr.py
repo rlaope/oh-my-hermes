@@ -29,7 +29,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _assertions import assert_attributes, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_attributes, assert_excludes, assert_field_checks, assert_fields
 from _test_temp_root import temporary_root
 from _fanout_fixtures import _git, _make_repo
 import _load_local_omh  # noqa: F401
@@ -501,8 +501,7 @@ class DispatchRefusalTests(unittest.TestCase):
         self.assertTrue(summary["refused"], summary)
         self.assertEqual(summary["refusal_reason"], REFUSAL_REMOTE_PR_NOT_AVAILABLE)
         self.assertEqual(summary["units"], [], "nothing ran, so nothing is reported as run")
-        self.assertEqual(summary["remote_pr"]["declared_unit_ids"], ["core"])
-        self.assertFalse(summary["remote_pr"]["allow_remote_pr"])
+        assert_field_checks(self, summary, "remote_pr", declared_unit_ids=["core"], allow_remote_pr=FALSY)
         self.assertIn("not implemented pending a policy decision", summary["remote_pr"]["claim_boundary"])
         self.assertFalse(worktree.exists(), "a refused unit never allocates a worktree")
 
@@ -525,8 +524,7 @@ class DispatchRefusalTests(unittest.TestCase):
             with _no_process():
                 summary = self._run(paths, contract, repo, sha, allow_remote_pr=True)
         self.assertTrue(summary["refused"], summary)
-        self.assertTrue(summary["remote_pr"]["allow_remote_pr"])
-        self.assertEqual(summary["remote_pr"]["declared_unit_ids"], ["core"])
+        assert_field_checks(self, summary, "remote_pr", allow_remote_pr=TRUTHY, declared_unit_ids=["core"])
         self.assertIn("no cloud executor was launched", summary["reason"])
         # No stdout, no transcript, no URL: a refusal carries none of them.
         assert_excludes(self, summary, "stdout", "output")
@@ -539,8 +537,7 @@ class DispatchRefusalTests(unittest.TestCase):
             with _no_process():
                 summary = self._run(paths, contract, repo, sha, dry_run=True)
         self.assertTrue(summary["refused"], summary)
-        self.assertTrue(summary["dry_run"])
-        self.assertEqual(summary["units"], [])
+        assert_field_checks(self, summary, dry_run=TRUTHY, units=[])
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_an_unselected_remote_unit_does_not_refuse_the_batch(self) -> None:

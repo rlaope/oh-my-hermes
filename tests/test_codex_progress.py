@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_excludes, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_excludes, assert_field_checks, assert_fields
 import _load_local_omh  # noqa: F401
 from omh.codex_progress import (
     build_codex_prompt_handling_contract,
@@ -267,8 +267,7 @@ class CodexProgressTests(unittest.TestCase):
 
         rendered = json.dumps(summary)
         event_types = [event["event_type"] for event in summary["progress_events"]]
-        self.assertEqual(summary["progress_reporting"]["mode"], "event_triggered")
-        self.assertFalse(summary["progress_reporting"]["timed_polling_required"])
+        assert_field_checks(self, summary, "progress_reporting", mode="event_triggered", timed_polling_required=FALSY)
         assert_contains(self, event_types,
             "bug_discovered", "root_cause_identified", "fix_strategy_selected", "targeted_tests_passed",
         )
@@ -335,8 +334,7 @@ class CodexProgressTests(unittest.TestCase):
             first = observe_executor_progress(paths, binding, inspect_signal, observed_at="2026-06-25T00:00:10Z")
             repeated = observe_executor_progress(paths, first["binding"], inspect_signal, observed_at="2026-06-25T00:00:20Z")
 
-            self.assertTrue(first["reported"])
-            self.assertEqual(first["reporting_action"], "send_report")
+            assert_field_checks(self, first, reported=TRUTHY, reporting_action="send_report")
             self.assertEqual(first["event"]["event_type"], "repo_exploration")
             self.assertIn("inspecting", first["chat_report"])
             self.assertFalse(repeated["reported"])
@@ -461,8 +459,7 @@ class CodexProgressTests(unittest.TestCase):
 
         self.assertTrue(observation["observed"])
         assert_fields(self, observation, session_ref="", thread_ref="codex-thread-only")
-        self.assertFalse(observation["resume"]["available"])
-        self.assertEqual(observation["resume"]["argv_template"], [])
+        assert_field_checks(self, observation, "resume", available=FALSY, argv_template=[])
 
     def test_followup_contract_recommends_append_only_for_same_observed_session(self) -> None:
         progress = summarize_codex_jsonl_text(
@@ -482,8 +479,7 @@ class CodexProgressTests(unittest.TestCase):
         self.assertEqual(append["resume"]["argv_template"], ["codex", "exec", "resume", "session-1"])
         self.assertEqual(append["new_prompt"]["raw_prompt_stored"], False)
         self.assertNotIn("continue the same PR", json.dumps(append))
-        self.assertFalse(append["adapter_contract"]["raw_logs_exposed"])
-        self.assertFalse(append["adapter_contract"]["hidden_reasoning_exposed"])
+        assert_field_checks(self, append, "adapter_contract", raw_logs_exposed=FALSY, hidden_reasoning_exposed=FALSY)
 
         clarify = build_codex_prompt_handling_contract(
             new_prompt="maybe a separate task",
@@ -519,15 +515,11 @@ class CodexProgressTests(unittest.TestCase):
             evidence_refs=["codex-review-summary"],
         )
 
-        self.assertEqual(review["schema_version"], "codex_review_summary/v1")
-        self.assertTrue(review["observed"])
-        self.assertEqual(review["status"], "changes_requested")
-        self.assertTrue(review["requires_fixes"])
-        self.assertEqual(review["finding_count"], 2)
+        assert_field_checks(self, review, schema_version="codex_review_summary/v1", observed=TRUTHY)
+        assert_field_checks(self, review, status="changes_requested", requires_fixes=TRUTHY, finding_count=2)
         self.assertEqual(review["handback"]["recommended_action"], "resume_codex_for_review_fixes")
         self.assertEqual(review["handback"]["resume"]["argv_template"], ["codex", "exec", "resume", "codex-session-1"])
-        self.assertFalse(review["adapter_contract"]["raw_logs_exposed"])
-        self.assertFalse(review["adapter_contract"]["hidden_reasoning_exposed"])
+        assert_field_checks(self, review, "adapter_contract", raw_logs_exposed=FALSY, hidden_reasoning_exposed=FALSY)
         rendered = json.dumps(review)
         self.assertIn("Codex review found two bounded issues", rendered)
         self.assertNotIn("hidden review thought", rendered)
@@ -537,8 +529,7 @@ class CodexProgressTests(unittest.TestCase):
             summary="Review needs fixes.",
             external_session_ref="codex-thread-only",
         )
-        self.assertFalse(thread_only["handback"]["can_resume_for_fixes"])
-        self.assertEqual(thread_only["handback"]["resume"], {})
+        assert_field_checks(self, thread_only, "handback", can_resume_for_fixes=FALSY, resume={})
 
 
 if __name__ == "__main__":

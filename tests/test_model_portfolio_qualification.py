@@ -7,7 +7,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from _assertions import assert_contains, assert_each_field, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_each_field, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 
 from omh.coding.model_portfolio_qualification import (  # noqa: E402
@@ -88,8 +88,7 @@ class PortfolioTests(unittest.TestCase):
                 self.assertIn(row["calibration_coverage"], {"exact", "family", "generic", "missing", "intentional_exclusion"})
                 self.assertIn(row["evidence_state"], {"observed_role_evaluation", "editorial_not_measured", "unmeasured"})
                 self.assertTrue(row["reason"])
-                self.assertEqual(row["inventory_read_date"], "2026-09-13")
-                self.assertTrue(row["model_version_boundary"])
+                assert_field_checks(self, row, inventory_read_date="2026-09-13", model_version_boundary=TRUTHY)
                 self.assertEqual(set(row["evidence"]), {"quality", "tool_reliability", "latency", "cost"})
 
     def test_recognition_does_not_claim_unknown_is_recognized(self):
@@ -176,8 +175,7 @@ class PortfolioTests(unittest.TestCase):
         self.assertTrue(tiers)
         for row in tiers:
             self.assertEqual(row["evidence"]["cost"]["state"], "documented_list")
-            self.assertEqual(row["disposition"], "unmeasured")
-            self.assertFalse(row["recommendation_eligibility"])
+            assert_field_checks(self, row, disposition="unmeasured", recommendation_eligibility=FALSY)
 
     def test_retirements_carry_successor_and_date_and_a_scoped_row_stays_recommended(self):
         successors = {

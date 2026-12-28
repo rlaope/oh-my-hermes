@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 import unittest
 
 import _load_local_omh  # noqa: F401
@@ -29,8 +30,7 @@ class ObservationJournalUnitStatusTests(unittest.TestCase):
         projection = project_run_lifecycle([event], run_id="run-core")
 
         self.assertIn("unit_verification_observed", CANONICAL_OBSERVATION_EVENTS)
-        self.assertTrue(projection["unit_verification_observed"])
-        self.assertFalse(projection["verification_observed"])
+        assert_field_checks(self, projection, unit_verification_observed=TRUTHY, verification_observed=FALSY)
 
     def test_unit_result_failure_receipts_are_canonical_but_not_lifecycle_rungs(self) -> None:
         for event_name in ("unit_result_missing", "unit_result_invalid"):
@@ -50,8 +50,7 @@ class ObservationJournalUnitStatusTests(unittest.TestCase):
 
                 self.assertIn(event_name, CANONICAL_OBSERVATION_EVENTS)
                 self.assertFalse(projection["execution_observed"])
-                self.assertFalse(projection["unit_verification_observed"])
-                self.assertEqual(projection["observation_status"], "unknown")
+                assert_field_checks(self, projection, unit_verification_observed=FALSY, observation_status="unknown")
 
     def test_merge_lifecycle_projection_preserves_legacy_run_verification(self) -> None:
         merged = merge_lifecycle_projection(
@@ -60,8 +59,7 @@ class ObservationJournalUnitStatusTests(unittest.TestCase):
         )
 
         self.assertTrue(merged["verification_observed"])
-        self.assertFalse(merged["unit_verification_observed"])
-        self.assertEqual(merged["observation_status"], "verification_observed")
+        assert_field_checks(self, merged, unit_verification_observed=FALSY, observation_status="verification_observed")
 
 
 if __name__ == "__main__":

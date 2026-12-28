@@ -27,6 +27,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from _assertions import FALSY, TRUTHY, assert_field_checks
 from _test_temp_root import temporary_project_from_name
 from _cli_harness import assert_cli_json, run_cli
 from omh.coding.action_gate import CONFIRMATION_LADDERS as GATE_CONFIRMATION_LADDERS
@@ -125,8 +126,7 @@ class ApprovalReceiptShapeTests(unittest.TestCase):
         rendered = compact_approval_receipt(record, now=T_PLUS_10S)
         expected = set(APPROVAL_RECEIPT_KEYS) - set(APPROVAL_RECEIPT_CONSTANT_KEYS)
         self.assertTrue(expected <= set(rendered), sorted(expected - set(rendered)))
-        self.assertEqual(rendered["age_seconds"], 10)
-        self.assertFalse(rendered["expired"])
+        assert_field_checks(self, rendered, age_seconds=10, expired=FALSY)
 
     def test_closed_vocabularies_are_enforced_at_build_and_at_render(self) -> None:
         for field, value in (
@@ -218,8 +218,7 @@ class ApprovalScopeRefusalTests(unittest.TestCase):
 
     def test_the_exact_request_is_satisfied(self) -> None:
         decision = self._refusal()
-        self.assertTrue(decision["satisfied"])
-        self.assertEqual(decision["reason_code"], "")
+        assert_field_checks(self, decision, satisfied=TRUTHY, reason_code="")
         self.assertEqual(decision["schema_version"], APPROVAL_DECISION_SCHEMA_VERSION)
         self.assertEqual(decision["expires_after_seconds"], APPROVAL_TTL_SECONDS)
         self.assertTrue(decision["receipt_id"])
@@ -462,11 +461,9 @@ class ApprovalMintTests(unittest.TestCase):
             third = mint_approval_receipt(paths, now=T_PLUS_10S, **GRANT)
 
             self.assertEqual(first["schema_version"], APPROVAL_MINT_RESULT_SCHEMA_VERSION)
-            self.assertEqual(first["outcome"], "recorded")
-            self.assertTrue(first["minted"])
+            assert_field_checks(self, first, outcome="recorded", minted=TRUTHY)
             for repeat in (again, third):
-                self.assertEqual(repeat["outcome"], "already_recorded")
-                self.assertFalse(repeat["minted"])
+                assert_field_checks(self, repeat, outcome="already_recorded", minted=FALSY)
                 self.assertEqual(repeat["receipt_id"], first["receipt_id"])
             self.assertEqual(len(read_approval_receipts(paths)), 1)
 
@@ -490,10 +487,7 @@ class ApprovalMintTests(unittest.TestCase):
             failed = mint_approval_receipt(paths, now=T0, **GRANT)
 
             self.assertEqual(failed["schema_version"], APPROVAL_MINT_RESULT_SCHEMA_VERSION)
-            self.assertFalse(failed["minted"])
-            self.assertEqual(failed["outcome"], "not_written")
-            self.assertTrue(failed["error"])
-            self.assertEqual(failed["receipt_id"], "")
+            assert_field_checks(self, failed, minted=FALSY, outcome="not_written", error=TRUTHY, receipt_id="")
             failures = read_approval_mint_failures(store_path)
             self.assertEqual(len(failures), 1)
             self.assertEqual(failures[0]["outcome"], "not_written")
@@ -503,8 +497,7 @@ class ApprovalMintTests(unittest.TestCase):
     def test_a_refused_mint_is_returned_not_raised(self) -> None:
         with temporary_project_from_name(_paths) as paths:
             refused = mint_approval_receipt(paths, now=T0, **{**GRANT, "approved_action": "research"})
-            self.assertEqual(refused["outcome"], "refused")
-            self.assertFalse(refused["minted"])
+            assert_field_checks(self, refused, outcome="refused", minted=FALSY)
             self.assertEqual(read_approval_receipts(paths), [])
             self.assertEqual(read_approval_mint_failures(paths.runtime_approval_receipts_path)[0]["outcome"], "refused")
 
@@ -618,8 +611,7 @@ class ApprovalCliTests(unittest.TestCase):
 
             payload = assert_cli_json(self, run_cli(base + ["runtime", "approvals", "--json"]))
             self.assertEqual(payload["schema_version"], "runtime_approval_receipts_view/v1")
-            self.assertEqual(payload["receipt_count"], 1)
-            self.assertTrue(payload["store_ok"])
+            assert_field_checks(self, payload, receipt_count=1, store_ok=TRUTHY)
             self.assertEqual(payload["expires_after_seconds"], APPROVAL_TTL_SECONDS)
             self.assertEqual(payload["receipts"][0]["scope_ref"], GRANT["scope_ref"])
             self.assertEqual(payload["claim_boundary"], CLAIM_BOUNDARY)

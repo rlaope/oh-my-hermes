@@ -32,6 +32,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from _assertions import FALSY, IS_NONE, TRUTHY, assert_field_checks
 from _cli_harness import run_cli
 
 from omh.commands.research import _receipts_verify_exit_code  # noqa: E402
@@ -128,8 +129,7 @@ class CitationStatusTests(_ReceiptTree):
         self.assertEqual(payload["schema_version"], CITATION_RECEIPT_CHECK_SCHEMA_VERSION)
         self.assertEqual(self.statuses(payload), {1: "fetched", 2: "missing"})
         self.assertEqual(payload["citations"][0]["sessions"], [PARENT])
-        self.assertEqual(payload["delegation_ledger"], "read")
-        self.assertFalse(payload["all_fetched"])
+        assert_field_checks(self, payload, delegation_ledger="read", all_fetched=FALSY)
         self.assertEqual((payload["coverage"]["numerator"], payload["coverage"]["denominator"]), (1, 2))
         self.assertEqual(payload["coverage"]["percent"], 50.0)
         self.assertEqual(_receipts_verify_exit_code(payload), 1)
@@ -188,8 +188,7 @@ class CitationStatusTests(_ReceiptTree):
         self.fetch(URL_ONE)
         payload = self.check(FIXTURES / "draft_no_citations.md")
         self.assertEqual(payload["citations"], [])
-        self.assertIsNone(payload["coverage"]["percent"])
-        self.assertEqual(payload["coverage"]["basis"], "no_observations")
+        assert_field_checks(self, payload, "coverage", percent=IS_NONE, basis="no_observations")
         self.assertFalse(payload["all_fetched"])
         self.assertEqual(_receipts_verify_exit_code(payload), 1)
 
@@ -201,8 +200,7 @@ class CitationStatusTests(_ReceiptTree):
                 coverage = self.check(FIXTURES / draft)["coverage"]
                 self.assertEqual(reported_rate_shape_errors(coverage), ())
                 self.assertEqual(coverage["numerator_of"], ["fetched"])
-                self.assertEqual(coverage["denominator_of"], "cited_sources")
-                self.assertTrue(coverage["excluded"])
+                assert_field_checks(self, coverage, denominator_of="cited_sources", excluded=TRUTHY)
 
     def test_f_a_search_listed_url_only_is_search_only(self) -> None:
         self.delegation_ledger()

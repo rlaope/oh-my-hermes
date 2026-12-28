@@ -14,7 +14,7 @@ none of them may spawn a real process or reach a real socket.
 
 from __future__ import annotations
 
-from _assertions import assert_contains, assert_each_field, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_each_field, assert_field_checks, assert_fields
 from _test_temp_root import temporary_project
 import json
 import subprocess
@@ -319,9 +319,7 @@ class EvaluateUpdateCheckTests(unittest.TestCase):
             assert_each_field(self.assertTrue, first, "checked", "should_auto_update")
 
             second = evaluate_update_check(paths, runner=_refusing_runner())
-            self.assertFalse(second["checked"])
-            self.assertEqual(second["outcome"], "behind")
-            self.assertFalse(second["should_auto_update"])
+            assert_field_checks(self, second, checked=FALSY, outcome="behind", should_auto_update=FALSY)
 
             third = evaluate_update_check(paths, runner=_refusing_runner())
             assert_each_field(self.assertFalse, third, "checked", "should_auto_update")
@@ -336,8 +334,7 @@ class EvaluateUpdateCheckTests(unittest.TestCase):
             second = evaluate_update_check(
                 paths, force=True, runner=_raising_runner(subprocess.TimeoutExpired(cmd=["curl"], timeout=1.5))
             )
-            self.assertEqual(second["outcome"], "behind")
-            self.assertTrue(second["checked"])
+            assert_field_checks(self, second, outcome="behind", checked=TRUTHY)
             cache = read_update_check_cache(paths)
             self.assertEqual(cache["outcome"], "behind")
 
@@ -349,8 +346,7 @@ class EvaluateUpdateCheckTests(unittest.TestCase):
             self.assertTrue(first["checked"])
 
             second = evaluate_update_check(paths, runner=_refusing_runner())
-            self.assertFalse(second["checked"])
-            self.assertEqual(second["outcome"], "behind")
+            assert_field_checks(self, second, checked=FALSY, outcome="behind")
 
     def test_elapsed_interval_triggers_a_fresh_probe(self) -> None:
         with temporary_project(_paths) as paths:

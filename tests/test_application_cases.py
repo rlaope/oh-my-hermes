@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _assertions import assert_contains, assert_fields
+from _assertions import FALSY, TRUTHY, assert_contains, assert_field_checks, assert_fields
 from _cli_harness import run_cli
 
 
@@ -46,9 +46,7 @@ class ApplicationCaseArtifactTests(unittest.TestCase):
             ]
 
             for case in cases:
-                self.assertEqual(case["delegation"]["result"], "not_observed")
-                self.assertTrue(case["delegation"]["requested"])
-                self.assertFalse(case["delegation"]["observed"])
+                assert_field_checks(self, case, "delegation", result="not_observed", requested=TRUTHY, observed=FALSY)
                 self.assertIn("run_recorded", {event["event"] for event in case["events"]})
                 self.assertTrue((omh_home / "runtime" / "runs" / case["run"]["run_id"] / "run.json").exists())
 
@@ -157,8 +155,7 @@ class ApplicationCaseArtifactTests(unittest.TestCase):
             self.assertEqual(gates["demo_cards"]["status"], "passed")
             self.assertEqual(gates["artifact_bundle"]["status"], "passed")
             self.assertEqual(gates["replay"]["status"], "passed")
-            self.assertFalse(gates["local_artifact_store"]["blocking"])
-            self.assertEqual(gates["local_artifact_store"]["status"], "not_written")
+            assert_field_checks(self, gates, "local_artifact_store", blocking=FALSY, status="not_written")
             self.assertIn("not evidence", readiness["boundary"])
 
             code, _, stderr = run_cli(["--omh-home", str(omh_home), "cases", "artifact", "--all", "--write", "--json"], output_json=False)
