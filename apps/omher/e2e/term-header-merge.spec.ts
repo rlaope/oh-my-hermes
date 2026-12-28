@@ -218,8 +218,7 @@ test("the header's x on a lone terminal closes it as ⌘W does: undoable while i
   const [a, b] = await sessions(page, ["/w/a", "/w/a"]);
   // named for the session it closes, as the split's x is
   const title = (await page.getByTestId("session-title").textContent())!;
-  await expect(headX(page)).toHaveAttribute("aria-label", `Close ${title}`);
-  await expect(headX(page)).toHaveAttribute("title", `Close ${title}`);
+  for (const attr of ["aria-label", "title"]) await expect(headX(page)).toHaveAttribute(attr, `Close ${title}`);
   // a press on the x carried onto the terminal is no drag, and letting go there closes nothing
   const xb = (await headX(page).boundingBox())!;
   await page.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2);

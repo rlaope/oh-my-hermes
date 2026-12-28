@@ -70,8 +70,7 @@ async function sides(chat: Locator) {
 
 test("a Hermes subagent node opens as a chat: parent right, child left with Hermes + model marks, steps in order", async ({ page }) => {
   const chat = await openNode(page, "contrast");
-  await expect(chat).toHaveAttribute("data-kind", "hermes");
-  await expect(chat).toHaveAttribute("data-harness", "hermes");
+  for (const attr of ["data-kind", "data-harness"]) await expect(chat).toHaveAttribute(attr, "hermes");
   // the order of the chat: prompt, child's words, 2 steps, a steer, the delegate step, the grandchild, a step, answer
   expect(await sides(chat)).toEqual(["R", "L", "S2", "R", "S1", "C", "S1", "L"]);
   // the parent's bubbles are the person's own bubble look, right-aligned, labelled with the parent's name
@@ -127,8 +126,7 @@ test("a Hermes subagent node opens as a chat: parent right, child left with Herm
 
 test("a Codex fanout node opens as a chat with Codex's mark: prompt, commands in order, answer", async ({ page }) => {
   const chat = await openNode(page, "code-colors");
-  await expect(chat).toHaveAttribute("data-kind", "codex");
-  await expect(chat).toHaveAttribute("data-harness", "codex");
+  for (const attr of ["data-kind", "data-harness"]) await expect(chat).toHaveAttribute(attr, "codex");
   expect(await sides(chat)).toEqual(["R", "S5", "L"]);
   await expect(chat.getByTestId("bubble-user")).toContainText("give code blocks a dark palette");
   await expect(chat.getByTestId("harness-face").first()).toHaveAttribute("data-harness", "codex");

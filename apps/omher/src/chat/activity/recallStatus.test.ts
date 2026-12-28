@@ -45,9 +45,8 @@ describe("OMH recall book icon rendering across Desktop surfaces", () => {
     const html = renderToStaticMarkup(
       createElement(Activity, { bot: "kami", item: { kind: "activity", id: "a1", ts: 1, turn }, live: true }),
     );
-    expect(html).toContain('data-testid="omh-recall-status"');
-    expect(html).toContain('class="omh-recall-ic"');
-    expect(html).toContain("OMH — recalled 3 memories");
+    for (const fragment of ['data-testid="omh-recall-status"', 'class="omh-recall-ic"', "OMH — recalled 3 memories"])
+      expect(html).toContain(fragment);
     expect(html).not.toContain("🧠");
     expect(html).not.toContain("◫");
   });

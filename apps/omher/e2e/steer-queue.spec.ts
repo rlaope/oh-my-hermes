@@ -69,10 +69,8 @@ test("steer refused: it waits with queue actions and no text line under it, then
   await say(page, "and add a test for it");
   const b = held(page, "and add a test for it");
   await expect(b).toBeVisible();
-  await expect(b.getByTestId("queue-acts")).toBeVisible();
-  await expect(b.getByTestId("queue-send")).toBeVisible();
-  await expect(b.getByTestId("queue-edit")).toBeVisible();
-  await expect(b.getByTestId("queue-drop")).toBeVisible();
+  for (const id of ["queue-acts", "queue-send", "queue-edit", "queue-drop"])
+    await expect(b.getByTestId(id)).toBeVisible();
   await expect(b.getByTestId("queue-mark")).toHaveCount(0);
   await expect(b.locator(".msg-wait")).toHaveCount(0);
   await expect(b.getByTestId("bubble-read")).toHaveCount(0);

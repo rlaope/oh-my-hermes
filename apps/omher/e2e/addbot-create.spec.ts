@@ -169,8 +169,7 @@ test.describe("B1/B2: New bot first, one centred dialog", () => {
     await expect(page.getByTestId("addbot-faces").locator(".nb-face")).toHaveCount(15);
     // Upload is a tile like the faces, with an icon and a name, not a bare glyph
     const up = page.getByTestId("addbot-upload");
-    await expect(up).toHaveAttribute("aria-label", "Upload a picture");
-    await expect(up).toHaveAttribute("title", "Upload a picture");
+    for (const attr of ["aria-label", "title"]) await expect(up).toHaveAttribute(attr, "Upload a picture");
     await expect(up.locator("svg")).toHaveCount(1);
     const tile = await page.getByTestId("addbot-face-blob").boundingBox();
     const upBox = await up.boundingBox();

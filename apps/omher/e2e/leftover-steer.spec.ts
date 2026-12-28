@@ -46,10 +46,8 @@ for (const thread of [false, true]) {
     ] });
     await expect.poll(async () => (await calls("chat.send")).filter((c) => c.params.text === incident).map((c) => c.params)).toEqual([{ ...target, text: incident, queued: true }]);
     await expect(row).toHaveCount(1);
-    await expect(row.getByTestId("queue-acts")).toHaveCount(0);
-    await expect(row.getByTestId("queue-mark")).toHaveCount(0);
-    await expect(row.getByTestId("bubble-held-why")).toHaveCount(0);
-    await expect(row.getByTestId("bubble-steer-unknown")).toHaveCount(0);
+    for (const id of ["queue-acts", "queue-mark", "bubble-held-why", "bubble-steer-unknown"])
+      await expect(row.getByTestId(id)).toHaveCount(0);
   });
 
   test(`${thread ? "thread" : "main"}: an unreadable receipt shows a retry and never resends by itself`, async ({ page }) => {

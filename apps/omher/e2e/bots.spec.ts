@@ -110,11 +110,8 @@ test("bot page: what the bot has done (sessions per place, skills, routines)", a
   await open(page);
   await botPage(page);
   const facts = page.getByTestId("bot-facts");
-  await expect(facts).toContainText("141");
-  await expect(facts).toContainText("sessions elsewhere");
-  await expect(facts).toContainText("134");
-  await expect(facts).toContainText("skills");
-  await expect(facts).toContainText("2routines");
+  for (const text of ["141", "sessions elsewhere", "134", "skills", "2routines"])
+    await expect(facts).toContainText(text);
   const places = page.getByTestId("bot-places");
   for (const text of ["Slack78", "Discord48", "Cron15", "since"]) await expect(places).toContainText(text);
   await page.getByTestId("bot-open-chat").click();

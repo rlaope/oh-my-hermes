@@ -39,8 +39,7 @@ test.skip("U10: the Terminal toggle is a 24px icon button named Open in Terminal
   await start(page, "claude", "/home/you/code/web-app");
   const toggle = page.getByTestId("session-terminal-toggle");
   await expect(toggle).toHaveText("");
-  await expect(toggle).toHaveAttribute("aria-label", "Open in Terminal");
-  await expect(toggle).toHaveAttribute("title", "Open in Terminal");
+  for (const attr of ["aria-label", "title"]) await expect(toggle).toHaveAttribute(attr, "Open in Terminal");
   await expect(toggle.locator("svg")).toHaveCount(1);
   const box = (await toggle.boundingBox())!;
   expect([box.width, box.height]).toEqual([24, 24]);

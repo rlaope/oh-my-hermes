@@ -13,6 +13,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const mock = mockReply(mockPort(), "x1", "checked-result");
+const emit = (events: Record<string, unknown>[]) => mock("mock.emit", { events });
 const SHOTS = process.env.OMHER_SHOTS || "";
 
 type Call = { op: string; params: Record<string, any> };
@@ -49,19 +50,17 @@ async function seed(page: Page) {
   const ids = threads as string[];
   const [notes, nightly, slack, docs, og] = ids;
   // running: a turn starts on the 502 thread; needs you: the docs thread asks; done / failed: turns ended
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.start", bot: "kami", session: og },
-      { event: "tool.start", bot: "kami", session: og, tool_id: "t1", name: "terminal", detail: "rg 502 gateway.log" },
-      { event: "turn.start", bot: "kami", session: docs },
-      { event: "approval.request", bot: "kami", session: docs, request_id: "ap-docs", title: "Run shell command", command: "pnpm build:docs", choices: ["once", "deny"] },
-      { event: "turn.start", bot: "kami", session: slack },
-      { event: "message", bot: "kami", session: slack, id: "m-slack", text: "알림 문구를 세 가지로 다듬었어요." },
-      { event: "turn.end", bot: "kami", session: slack, outcome: "done" },
-      { event: "turn.start", bot: "kami", session: nightly },
-      { event: "turn.end", bot: "kami", session: nightly, outcome: "error", error: "gateway timeout" },
-    ],
-  });
+  await emit([
+    { event: "turn.start", bot: "kami", session: og },
+    { event: "tool.start", bot: "kami", session: og, tool_id: "t1", name: "terminal", detail: "rg 502 gateway.log" },
+    { event: "turn.start", bot: "kami", session: docs },
+    { event: "approval.request", bot: "kami", session: docs, request_id: "ap-docs", title: "Run shell command", command: "pnpm build:docs", choices: ["once", "deny"] },
+    { event: "turn.start", bot: "kami", session: slack },
+    { event: "message", bot: "kami", session: slack, id: "m-slack", text: "알림 문구를 세 가지로 다듬었어요." },
+    { event: "turn.end", bot: "kami", session: slack, outcome: "done" },
+    { event: "turn.start", bot: "kami", session: nightly },
+    { event: "turn.end", bot: "kami", session: nightly, outcome: "error", error: "gateway timeout" },
+  ]);
   return { notes, nightly, slack, docs, og };
 }
 
@@ -90,17 +89,15 @@ test.describe("shots", () => {
     await setup(page, "light");
     // the reloaded app has read its threads before the events come
     await expect(page.getByTestId(`thread-row-${ids.nightly}`)).toBeVisible();
-    await mock("mock.emit", {
-      events: [
-        { event: "turn.start", bot: "kami", session: ids.og },
-        { event: "turn.start", bot: "kami", session: ids.docs },
-        { event: "approval.request", bot: "kami", session: ids.docs, request_id: "ap-docs2", title: "Run shell command", command: "pnpm build:docs", choices: ["once", "deny"] },
-        { event: "turn.start", bot: "kami", session: ids.slack },
-        { event: "turn.end", bot: "kami", session: ids.slack, outcome: "done" },
-        { event: "turn.start", bot: "kami", session: ids.nightly },
-        { event: "turn.end", bot: "kami", session: ids.nightly, outcome: "interrupted" },
-      ],
-    });
+    await emit([
+      { event: "turn.start", bot: "kami", session: ids.og },
+      { event: "turn.start", bot: "kami", session: ids.docs },
+      { event: "approval.request", bot: "kami", session: ids.docs, request_id: "ap-docs2", title: "Run shell command", command: "pnpm build:docs", choices: ["once", "deny"] },
+      { event: "turn.start", bot: "kami", session: ids.slack },
+      { event: "turn.end", bot: "kami", session: ids.slack, outcome: "done" },
+      { event: "turn.start", bot: "kami", session: ids.nightly },
+      { event: "turn.end", bot: "kami", session: ids.nightly, outcome: "interrupted" },
+    ]);
     await expect(page.getByTestId(`thread-row-${ids.nightly}`)).toHaveAttribute("data-state", "failed");
     await page.mouse.move(900, 600);
     await shot(page, "states-light");
@@ -433,12 +430,10 @@ test("a thread row's ask and its bridge preview show plain text, no markdown mar
   const [ask, said] = threads as string[];
   await expect(page.getByTestId(`thread-row-${said}`).getByTestId("thread-sub")).toHaveText("You: Draft the release notes from CHANGELOG.md");
   await mock("mock.manual", { bot: "kami" });
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.start", bot: "kami", session: ask },
-      { event: "approval.request", bot: "kami", session: ask, request_id: "fix5-ask", title: "Allow `pnpm build:docs`?", command: "pnpm build:docs", choices: ["once", "deny"] },
-    ],
-  });
+  await emit([
+    { event: "turn.start", bot: "kami", session: ask },
+    { event: "approval.request", bot: "kami", session: ask, request_id: "fix5-ask", title: "Allow `pnpm build:docs`?", command: "pnpm build:docs", choices: ["once", "deny"] },
+  ]);
   await expect(page.getByTestId(`thread-row-${ask}`)).toHaveAttribute("data-state", "needs_you");
   await expect(page.getByTestId(`thread-row-${ask}`).getByTestId("thread-sub")).toHaveText("Allow pnpm build:docs?");
 });
@@ -466,15 +461,13 @@ test("a thread waiting on a background process shows waiting instead of a done c
   // A live turn ending with bg_waiting: 1 enters waiting and suppresses the done check
   await mock("mock.manual", { bot: "kami" });
   const liveRow = page.getByTestId(`thread-row-${live}`);
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.start", bot: "kami", session: live },
-      { event: "tool.start", bot: "kami", session: live, tool_id: "bg1", name: "terminal", detail: "watch ci" },
-      { event: "tool.end", bot: "kami", session: live, tool_id: "bg1", name: "terminal", ok: true, ms: 4000 },
-      { event: "message", bot: "kami", session: live, id: "m-wait", text: "Watching CI in background." },
-      { event: "turn.end", bot: "kami", session: live, outcome: "done", bg_waiting: 1 },
-    ],
-  });
+  await emit([
+    { event: "turn.start", bot: "kami", session: live },
+    { event: "tool.start", bot: "kami", session: live, tool_id: "bg1", name: "terminal", detail: "watch ci" },
+    { event: "tool.end", bot: "kami", session: live, tool_id: "bg1", name: "terminal", ok: true, ms: 4000 },
+    { event: "message", bot: "kami", session: live, id: "m-wait", text: "Watching CI in background." },
+    { event: "turn.end", bot: "kami", session: live, outcome: "done", bg_waiting: 1 },
+  ]);
   await expect(liveRow).toHaveAttribute("data-state", "waiting");
   await expect(liveRow.getByTestId("thread-glyph")).toHaveAttribute("data-state", "waiting");
   await expect(liveRow.getByTestId("thread-done")).toHaveCount(0);
@@ -487,15 +480,13 @@ test("a thread waiting on a background process shows waiting instead of a done c
   await expect(liveRow.getByTestId("thread-glyph")).toHaveAttribute("data-state", "done");
 
   // A follow-up turn finishing with bg_waiting: 0 then records the green done mark
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.start", bot: "kami", session: live },
-      { event: "tool.start", bot: "kami", session: live, tool_id: "bg2", name: "terminal", detail: "merge pr" },
-      { event: "tool.end", bot: "kami", session: live, tool_id: "bg2", name: "terminal", ok: true, ms: 4000 },
-      { event: "message", bot: "kami", session: live, id: "m-done", text: "Merged and cleaned up." },
-      { event: "turn.end", bot: "kami", session: live, outcome: "done", bg_waiting: 0 },
-    ],
-  });
+  await emit([
+    { event: "turn.start", bot: "kami", session: live },
+    { event: "tool.start", bot: "kami", session: live, tool_id: "bg2", name: "terminal", detail: "merge pr" },
+    { event: "tool.end", bot: "kami", session: live, tool_id: "bg2", name: "terminal", ok: true, ms: 4000 },
+    { event: "message", bot: "kami", session: live, id: "m-done", text: "Merged and cleaned up." },
+    { event: "turn.end", bot: "kami", session: live, outcome: "done", bg_waiting: 0 },
+  ]);
   await expect(liveRow).toHaveAttribute("data-state", "done");
   await expect(liveRow.getByTestId("thread-glyph")).toHaveAttribute("data-state", "done");
   await expect(liveRow.getByTestId("thread-done")).toHaveCount(1);

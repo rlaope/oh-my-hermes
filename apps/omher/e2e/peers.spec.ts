@@ -246,8 +246,7 @@ test("connecting a computer without Hermes saves it as an SSH-only terminal peer
   // Available in the New terminal device picker as an SSH-only machine
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await page.getByTestId("session-device-trigger").click();
-  await expect(page.getByTestId("session-device-lab-mac")).toContainText("Lab Mac");
-  await expect(page.getByTestId("session-device-lab-mac")).toContainText("SSH");
+  for (const text of ["Lab Mac", "SSH"]) await expect(page.getByTestId("session-device-lab-mac")).toContainText(text);
 });
 
 test("a remote bot: folder chats and Restart refuse it; Settings removes the computer after asking once", async ({ page }) => {

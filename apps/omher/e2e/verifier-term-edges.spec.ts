@@ -27,8 +27,7 @@ test('Codex in a shell shows thread title without substituting a Claude model or
   await page.getByTestId('panel-button').click();
   await expect(page.getByTestId('session-details')).toHaveAttribute('data-harness','codex');
   await expect(page.getByTestId('session-details-title')).toHaveText('Codex recorded thread',{timeout:15000});
-  await expect(page.getByTestId('session-details-model')).toHaveCount(0);
-  await expect(page.getByTestId('run-graph-box')).toHaveCount(0);
+  for (const id of ['session-details-model', 'run-graph-box']) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
 test('focused terminal opens the right panel with the advertised shortcut', async ({page}) => {

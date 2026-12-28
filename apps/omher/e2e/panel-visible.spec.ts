@@ -9,6 +9,7 @@ import { mockReply, mockPort, mockResetHook, trackRequests } from "./bridge-clie
 import { motionDone } from "./motion";
 
 const mock = mockReply(mockPort(), "pv1", "checked-result");
+const emit = (events: Record<string, unknown>[]) => mock("mock.emit", { events });
 const LIVE = "dag:20261102_235818_fcfb1bdd/codex-coexist-live";
 
 const isOpen = async (page: Page) => /\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "");
@@ -140,12 +141,10 @@ test("a delegate_task opens the panel on Plans once per turn, and a close during
   await page.setViewportSize({ width: 1280, height: 820 });
   await load(page, "friren");
   expect(await isOpen(page)).toBe(false);
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.start", bot: "friren" },
-      { event: "tool.start", bot: "friren", tool_id: "d1", name: "delegate_task", detail: "Two lookups", dag: [{ run: "codex-coexist-live", node: "t3-doctor" }] },
-    ],
-  });
+  await emit([
+    { event: "turn.start", bot: "friren" },
+    { event: "tool.start", bot: "friren", tool_id: "d1", name: "delegate_task", detail: "Two lookups", dag: [{ run: "codex-coexist-live", node: "t3-doctor" }] },
+  ]);
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
   await expect(page.getByTestId("panel-tab-runs")).toHaveAttribute("aria-selected", "true");
   // the auto-open slides the button left with the panel's edge: a press sent as the slide starts was released on the
@@ -154,34 +153,28 @@ test("a delegate_task opens the panel on Plans once per turn, and a close during
   await page.getByTestId("panel-button").click();
   await expect(page.getByTestId("window")).not.toHaveClass(/\bpanel-open\b/);
   // a second fan-out in the same turn leaves it closed
-  await mock("mock.emit", {
-    events: [
-      { event: "tool.end", bot: "friren", tool_id: "d1", name: "delegate_task", ok: true, ms: 10 },
-      { event: "tool.start", bot: "friren", tool_id: "d2", name: "delegate_task", detail: "Again", dag: [{ run: "codex-coexist-live", node: "t5-verify" }] },
-    ],
-  });
+  await emit([
+    { event: "tool.end", bot: "friren", tool_id: "d1", name: "delegate_task", ok: true, ms: 10 },
+    { event: "tool.start", bot: "friren", tool_id: "d2", name: "delegate_task", detail: "Again", dag: [{ run: "codex-coexist-live", node: "t5-verify" }] },
+  ]);
   await page.waitForTimeout(500);
   expect(await isOpen(page)).toBe(false);
   // the next turn opens it again
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.end", bot: "friren", outcome: "done" },
-      { event: "turn.start", bot: "friren" },
-      { event: "tool.start", bot: "friren", tool_id: "d3", name: "delegate_task", detail: "Once more", dag: [{ run: "codex-coexist-live", node: "t5-verify" }] },
-    ],
-  });
+  await emit([
+    { event: "turn.end", bot: "friren", outcome: "done" },
+    { event: "turn.start", bot: "friren" },
+    { event: "tool.start", bot: "friren", tool_id: "d3", name: "delegate_task", detail: "Once more", dag: [{ run: "codex-coexist-live", node: "t5-verify" }] },
+  ]);
   await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
 });
 
 test("narrower than 1100px a delegate_task leaves the panel closed (it would cover the chat)", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 760 });
   await load(page, "friren");
-  await mock("mock.emit", {
-    events: [
-      { event: "turn.start", bot: "friren" },
-      { event: "tool.start", bot: "friren", tool_id: "d1", name: "delegate_task", detail: "Two lookups", dag: [{ run: "codex-coexist-live", node: "t3-doctor" }] },
-    ],
-  });
+  await emit([
+    { event: "turn.start", bot: "friren" },
+    { event: "tool.start", bot: "friren", tool_id: "d1", name: "delegate_task", detail: "Two lookups", dag: [{ run: "codex-coexist-live", node: "t3-doctor" }] },
+  ]);
   await expect(page.getByTestId("activity")).toHaveCount(1);
   await page.waitForTimeout(500);
   expect(await isOpen(page)).toBe(false);

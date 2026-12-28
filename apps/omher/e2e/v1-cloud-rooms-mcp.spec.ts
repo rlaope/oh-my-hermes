@@ -329,27 +329,11 @@ test("1B-origin-none: with no record of made rooms every room lists as before an
 
 test("1B-cleanup: quiet rooms show days idle and multi-select disband requires confirmation", async ({ page }) => {
   const nowSec = Math.floor(Date.now() / 1000);
-  await mock("mock.roomSeed", {
-    room_id: "room-active",
-    name: "Active Room",
-    members: ["kami", "friren"],
-    origin: "omher",
-    updated_at: nowSec - 3600,
-  });
-  await mock("mock.roomSeed", {
-    room_id: "room-quiet-1",
-    name: "Old Triage",
-    members: ["kami", "friren"],
-    origin: "omher",
-    updated_at: nowSec - 10 * 86_400,
-  });
-  await mock("mock.roomSeed", {
-    room_id: "room-quiet-2",
-    name: "Old Script Room",
-    members: ["kami", "friren"],
-    origin: "elsewhere",
-    updated_at: nowSec - 15 * 86_400,
-  });
+  const seedRoom = (room_id: string, name: string, origin: "omher" | "elsewhere", updated_at: number) =>
+    mock("mock.roomSeed", { room_id, name, members: ["kami", "friren"], origin, updated_at });
+  await seedRoom("room-active", "Active Room", "omher", nowSec - 3600);
+  await seedRoom("room-quiet-1", "Old Triage", "omher", nowSec - 10 * 86_400);
+  await seedRoom("room-quiet-2", "Old Script Room", "elsewhere", nowSec - 15 * 86_400);
   await page.goto("/");
 
   await expect(page.getByTestId("side-room-room-active")).toBeVisible();
@@ -469,10 +453,8 @@ test("1C: Unified live MCP management shows live badges, probes tools with safet
   await page.getByTestId("mcp-test-custom-db").click();
   const probeBox = page.getByTestId("mcp-probe-custom-db");
   await expect(probeBox).toBeVisible();
-  await expect(probeBox).toContainText("query_readonly");
-  await expect(probeBox).toContainText("read-only");
-  await expect(probeBox).toContainText("drop_temp_table");
-  await expect(probeBox).toContainText("destructive");
+  for (const text of ["query_readonly", "read-only", "drop_temp_table", "destructive"])
+    await expect(probeBox).toContainText(text);
 
   // Reload MCP triggers reload.mcp and renders status confirmation
   await page.getByTestId("apps-mcp-reload").click();

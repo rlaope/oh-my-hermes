@@ -51,9 +51,8 @@ describe("the terminal link chip's state", () => {
 describe("terminal links in messages", () => {
   it("a bare link in bot markdown is an omher chip; one not on this computer says so", () => {
     const out = html("Look at omher://terminal/abcdefgh23 please.");
-    expect(out).toContain('data-testid="term-link-chip"');
-    expect(out).toContain('data-state="gone"');
-    expect(out).toContain("Terminal not on this computer");
+    for (const fragment of ['data-testid="term-link-chip"', 'data-state="gone"', "Terminal not on this computer"])
+      expect(out).toContain(fragment);
     expect(out).not.toContain(">omher://terminal/abcdefgh23<");
   });
 
@@ -78,9 +77,8 @@ describe("terminal links in messages", () => {
     const link = ss.linkOf(id)!;
     const out = html(`see ${link}`);
     expect(out).toContain(`data-session="${id}"`);
-    expect(out).toContain("checkout build");
-    expect(out).toContain('data-testid="term-row-mark"');
-    expect(out).toContain('data-agent="claude"');
+    for (const fragment of ["checkout build", 'data-testid="term-row-mark"', 'data-agent="claude"'])
+      expect(out).toContain(fragment);
     expect(out).toMatch(/data-state="(working|waiting)"/);
     expect(out).toContain(link);
   });

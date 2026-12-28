@@ -79,9 +79,8 @@ test("Where to reply: Assign leads, then the host's routes to the bot with the a
   await expect(routes).toHaveCount(2);
   // a Slack route through Kami's own app (a named transport owner, not default), the channel named as the bot's own
   // sessions name it
-  await expect(routes.nth(0)).toContainText("Slack");
-  await expect(routes.nth(0)).toContainText("#lab");
-  await expect(routes.nth(0)).toContainText("replies appear as Kami's app");
+  for (const text of ["Slack", "#lab", "replies appear as Kami's app"])
+    await expect(routes.nth(0)).toContainText(text);
   // a Discord route through the main bot's app (shown by its display name); the same place also routes to OMH TUI:
   // said, never hidden (Friren's route there is turned off, so it is not named)
   for (const text of ["#cron", "replies appear as Hermes's app"]) await expect(routes.nth(1)).toContainText(text);
@@ -123,9 +122,8 @@ test("Where to reply: assign a channel seen before, through the connected app, S
   // Restart is never pressed for the person: Restart now opens a confirm naming every bot on that gateway
   expect(await calls("bots.restart")).toEqual([]);
   await page.getByTestId("wr-restart-ask").click();
-  await expect(page.getByTestId("wr-restart-confirm")).toContainText("These bots restart with it");
-  await expect(page.getByTestId("wr-restart-confirm")).toContainText("Kami");
-  await expect(page.getByTestId("wr-restart-confirm")).toContainText("Friren");
+  for (const text of ["These bots restart with it", "Kami", "Friren"])
+    await expect(page.getByTestId("wr-restart-confirm")).toContainText(text);
   expect(await calls("bots.restart")).toEqual([]);
   // the new route is listed, and only it offers Remove
   const removes = page.locator("[data-testid^=wr-remove-]");

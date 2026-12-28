@@ -445,8 +445,7 @@ test("the preview is a real terminal that shows the pick: sample output, all 16 
   await open(page);
   await settings(page);
   const pv = page.getByTestId("term-preview");
-  await expect(pv.locator(".xterm-rows")).toContainText("git status --short");
-  await expect(pv.locator(".xterm-rows")).toContainText("42 passed");
+  for (const text of ["git status --short", "42 passed"]) await expect(pv.locator(".xterm-rows")).toContainText(text);
   await expect(pv).toHaveAttribute("data-theme-id", "omher-dark");
   const read = () =>
     page.evaluate(() => {

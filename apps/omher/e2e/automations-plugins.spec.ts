@@ -182,10 +182,8 @@ test("an automation the bot made in chat leaves a card there: run, open, undo", 
   await mock("mock.botMade", { bot: "kami", kind: "routine" });
   const card = page.getByTestId("routine-added-card");
   await expect(card).toBeVisible();
-  await expect(card).toContainText("CI watch on my PRs");
-  await expect(card).toContainText("New automation");
-  await expect(card).toContainText("every 15 min");
-  await expect(card).toContainText("Kami chat (omher)");
+  for (const text of ["CI watch on my PRs", "New automation", "every 15 min", "Kami chat (omher)"])
+    await expect(card).toContainText(text);
   await expect(page.getByTestId("nav-automations")).toContainText("7");
   // Run once is the quiet last action: a click asks first, Run sends the run message to the bot
   const run = card.getByTestId("card-run");
@@ -269,10 +267,8 @@ test("Install: inspect, see what it adds and for which bot, then install that pi
   await openPlugins(page);
   for (const id of ["plug-tab-browse", "plug-install-babysit"]) await page.getByTestId(id).click();
   const sheet = page.getByTestId("install-sheet");
-  await expect(sheet.getByTestId("sheet-facts")).toContainText("babysit-dev/babysit");
-  await expect(sheet.getByTestId("sheet-facts")).toContainText("3 tools · 1 hook");
-  await expect(sheet.getByTestId("sheet-facts")).toContainText("watch_log, stop_watch, list_watches");
-  await expect(sheet.getByTestId("sheet-facts")).toContainText("Kami only");
+  for (const text of ["babysit-dev/babysit", "3 tools · 1 hook", "watch_log, stop_watch, list_watches", "Kami only"])
+    await expect(sheet.getByTestId("sheet-facts")).toContainText(text);
   // nothing installed by looking
   expect((await calls("plugins.install")).length).toBe(0);
   const ink = await sheet.getByTestId("sheet-install").evaluate((el) => getComputedStyle(el).backgroundImage);

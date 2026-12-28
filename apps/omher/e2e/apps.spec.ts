@@ -196,9 +196,8 @@ test("two servers whose names read alike: Remove names the config entry and what
   const ask = page.getByRole("alertdialog");
   await remove.focus();
   await page.keyboard.press("Enter");
-  await expect(ask).toContainText("Remove team_wiki from Kami?");
-  await expect(ask).toContainText("omher cannot bring the entry back");
-  await expect(ask).toContainText("stays in the bot's .env");
+  for (const text of ["Remove team_wiki from Kami?", "omher cannot bring the entry back", "stays in the bot's .env"])
+    await expect(ask).toContainText(text);
   await page.screenshot({ path: test.info().outputPath("remove-own.png") });
   // Cancel has the focus, so Enter never removes; closing gives the focus back to Remove
   await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();

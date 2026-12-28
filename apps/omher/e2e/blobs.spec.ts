@@ -361,8 +361,7 @@ test("the plan's end: seen finishing, the blobs gather and hop once together; op
   await page.getByTestId("panel-tab-runs").click();
   await expect(scene(page)).toHaveAttribute("data-lights", "2");
   await page.waitForTimeout(3000);
-  await expect(scene(page)).toHaveAttribute("data-ending", "");
-  await expect(scene(page)).toHaveAttribute("data-swell", "");
+  for (const attr of ["data-ending", "data-swell"]) await expect(scene(page)).toHaveAttribute(attr, "");
   await expect(scene(page)).not.toHaveAttribute("data-acts", /cheer|gather/);
 });
 

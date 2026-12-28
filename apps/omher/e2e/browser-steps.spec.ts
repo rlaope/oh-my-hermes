@@ -84,8 +84,7 @@ test("an open lightbox stays open when newer screenshots elsewhere push its thum
     }
   }
   await mock("mock.emit", { events });
-  await expect(steps.nth(0).getByTestId("activity-step-shot")).toHaveCount(0);
-  await expect(steps.nth(5).getByTestId("activity-step-shot")).toHaveCount(0);
+  for (const index of [0, 5]) await expect(steps.nth(index).getByTestId("activity-step-shot")).toHaveCount(0);
   // the image it opened with is still there until the person closes it
   await expect(box).toBeVisible();
   await expect(box.locator("img")).toHaveAttribute("src", src!);

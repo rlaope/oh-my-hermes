@@ -550,9 +550,8 @@ test("folders: Collapse all / Expand all, the header menu, drag reorder persists
   // right-click a header: Collapse others leaves only that folder open
   const target = page.locator(`[data-testid=term-group][data-cwd="${API}"]`);
   await target.getByTestId("term-group-head").click({ button: "right" });
-  await expect(page.getByTestId("term-folder-menu")).toBeVisible();
-  await expect(page.getByTestId("term-folder-new")).toBeVisible();
-  await expect(page.getByTestId("term-folder-reveal")).toBeVisible();
+  for (const id of ["term-folder-menu", "term-folder-new", "term-folder-reveal"])
+    await expect(page.getByTestId(id)).toBeVisible();
   await page.getByTestId("term-folder-others").click();
   await expect(page.locator('[data-testid=term-group][data-collapsed="true"]')).toHaveCount(2);
   await expect(target).not.toHaveAttribute("data-collapsed", "true");

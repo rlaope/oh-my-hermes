@@ -108,9 +108,8 @@ test("composer design chips attach, focus, remove via button & Backspace, send f
   await expect(chip).toHaveAttribute("aria-expanded", "true");
   const details = userBubble.getByTestId("bubble-design-details");
   await expect(details).toHaveCount(1);
-  await expect(details).toContainText("#hero-cta");
-  await expect(details).toContainText("160×44 @ (48, 312)");
-  await expect(details).toContainText("background-color: #ec4899");
+  for (const text of ["#hero-cta", "160×44 @ (48, 312)", "background-color: #ec4899"])
+    await expect(details).toContainText(text);
 
   // Clicking again collapses it cleanly.
   await chip.click();

@@ -213,9 +213,8 @@ describe("the list", () => {
     const one = renderToStaticMarkup(
       <ServiceView s={all.find((s) => s.id === "notion")!} botName={(b) => b} link={null} busy={false} onAgain={() => {}} onBack={() => {}} />,
     );
-    expect(one).toContain("The bot is connected to it now.");
-    expect(one).toContain("The bot is off.");
-    expect(one).toContain("Checked ");
+    for (const fragment of ["The bot is connected to it now.", "The bot is off.", "Checked "])
+      expect(one).toContain(fragment);
     const weather = answer("kami", "plugins", [{ id: "weather", enabled: true, saved: 1, missing: [], missing_n: 0, optional: ["B_KEY"], optional_n: 1 }]);
     const [plug] = services(reads([weather]), ["kami"]);
     expect(groups([plug]).map((g) => g.id)).toEqual(["plugins"]);

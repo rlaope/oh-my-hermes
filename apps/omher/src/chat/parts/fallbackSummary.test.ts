@@ -94,16 +94,14 @@ describe("FallbackNotice", () => {
       'aria-label="Hermes switched to a backup model: claude-opus-5-5 → gpt-6.1-sol, rate limit"',
       "claude-opus-5-5", "gpt-6.1-sol",
     ]) expect(html).toContain(fragment);
-    expect(html).not.toContain('data-testid="system-detail"');
-    expect(html).not.toContain("22701");
-    expect(html).not.toContain("recovery is not guaranteed");
+    for (const fragment of ['data-testid="system-detail"', "22701", "recovery is not guaranteed"])
+      expect(html).not.toContain(fragment);
   });
 
   it("renders a localized static pill when detail is empty", () => {
     const html = renderToStaticMarkup(createElement(FallbackNotice, { detail: "" }));
-    expect(html).toContain('data-testid="backup-notice"');
-    expect(html).toContain("fb-pill-static");
-    expect(html).toContain("Hermes switched to a backup model");
+    for (const fragment of ['data-testid="backup-notice"', "fb-pill-static", "Hermes switched to a backup model"])
+      expect(html).toContain(fragment);
     expect(html).not.toContain("aria-expanded");
     expect(html).not.toContain("title=");
   });

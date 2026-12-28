@@ -515,8 +515,7 @@ test("a node is its title, one mark with what ran it, and a status icon with a w
   }
   await expect(box.locator(".hermes-ic, [data-agent=hermes]")).toHaveCount(0);
   // a category OMH left unnamed is not shown, and no model is named by its id
-  await expect(box.getByTestId("run-canvas")).not.toContainText("unspecified");
-  await expect(box.getByTestId("run-canvas")).not.toContainText("opus-5-5");
+  for (const text of ["unspecified", "opus-5-5"]) await expect(box.getByTestId("run-canvas")).not.toContainText(text);
   // line 3: an icon and a word, then the time
   expect(by["t2-status-update"]).toMatchObject({ status: expect.stringMatching(/^Done \d+m$/), icon: "check" });
   // (a failure its repairs fixed says so before it says how long it took, where the box holds only one of the two)

@@ -10,6 +10,10 @@ const NOW = Math.floor(Date.now() / 1000);
 
 const mock = mockReply(MOCK, "kr1", "checked-result");
 
+function seedRoom(room_id: string, name: string, driver_status: "idle" | "working", updated_at: number, members = ["kami", "friren"]) {
+  return mock("mock.roomSeed", { room_id, name, members, driver_status, updated_at });
+}
+
 async function openKanban(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toBeVisible();
@@ -35,13 +39,7 @@ async function expectRoomCountClearOfAvatars(card: Locator) {
 
 test.beforeEach(async () => {
   await mock("mock.reset");
-  await mock("mock.roomSeed", {
-    room_id: "room-work",
-    name: "Release Triage",
-    members: ["kami", "friren"],
-    driver_status: "working",
-    updated_at: NOW - 60,
-  });
+  await seedRoom("room-work", "Release Triage", "working", NOW - 60);
   await mock("mock.roomSeed", {
     room_id: "room-need",
     name: "Docs Review",
@@ -60,30 +58,12 @@ test.beforeEach(async () => {
       },
     ],
   });
-  await mock("mock.roomSeed", {
-    room_id: "room-idle",
-    name: "Quiet Room",
-    members: ["kami", "friren"],
-    driver_status: "idle",
-    updated_at: NOW - 600,
-  });
-  await mock("mock.roomSeed", {
-    room_id: "room-old",
-    name: "Old Chatter",
-    members: ["kami", "friren"],
-    driver_status: "idle",
-    updated_at: NOW - 48 * 3600,
-  });
+  await seedRoom("room-idle", "Quiet Room", "idle", NOW - 600);
+  await seedRoom("room-old", "Old Chatter", "idle", NOW - 48 * 3600);
 });
 
 test("a room card stacks up to three member avatars and counts the rest", async ({ page }) => {
-  await mock("mock.roomSeed", {
-    room_id: "room-many",
-    name: "Big Review",
-    members: ["kami", "friren", "default", "omh-tui", "hermes"],
-    driver_status: "idle",
-    updated_at: NOW - 180,
-  });
+  await seedRoom("room-many", "Big Review", "idle", NOW - 180, ["kami", "friren", "default", "omh-tui", "hermes"]);
   await openKanban(page);
   const card = page.getByTestId("kanban-card-room:room-many");
   await expect(card).toBeVisible();
@@ -210,13 +190,7 @@ for (const approval of [true, false]) {
 
 test("board search finds rooms by member profiles and display names", async ({ page }) => {
   // The default profile is called Hermes. The OMH TUI display name belongs to omh-tui.
-  await mock("mock.roomSeed", {
-    room_id: "room-aliases",
-    name: "Weekly Sync",
-    members: ["DEFAULT", "OMH TUI"],
-    driver_status: "idle",
-    updated_at: NOW - 180,
-  });
+  await seedRoom("room-aliases", "Weekly Sync", "idle", NOW - 180, ["DEFAULT", "OMH TUI"]);
   await openKanban(page);
   const work = page.getByTestId("kanban-card-room:room-work");
   const aliases = page.getByTestId("kanban-card-room:room-aliases");

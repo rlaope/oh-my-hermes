@@ -119,9 +119,8 @@ describe("the composer shows it as ghost text in the empty box only", () => {
   it("draws it in the mirror, with its key, in place of the placeholder", () => {
     offer();
     const html = render();
-    expect(html).toContain('data-testid="composer-suggestion"');
-    expect(html).toContain("Run the linter next");
-    expect(html).toContain('placeholder=""');
+    for (const fragment of ['data-testid="composer-suggestion"', "Run the linter next", 'placeholder=""'])
+      expect(html).toContain(fragment);
     // the box is described by a visually hidden node (aria-describedby), not aria-description
     const said = /<span id="([^"]+)" class="cm-ghost-say"/.exec(html);
     expect(said).not.toBeNull();

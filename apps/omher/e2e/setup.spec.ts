@@ -202,9 +202,8 @@ test("any other bridge failure keeps the plain Retry screen", async ({ page }) =
   });
   await page.goto("/");
   await expect(page.getByTestId("bridge-error")).toContainText("ImportError");
-  await expect(page.getByTestId("welcome-screen")).toHaveCount(0);
-  await expect(page.getByTestId("setup-screen")).toHaveCount(0);
-  await expect(page.getByTestId("setup-install")).toHaveCount(0);
+  for (const id of ["welcome-screen", "setup-screen", "setup-install"])
+    await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
 test("a bot with no model yet says where to pick one in the first chat screen", async ({ page }) => {

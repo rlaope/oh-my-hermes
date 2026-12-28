@@ -189,8 +189,7 @@ describe("deferred model decisions", () => {
     if (session) await store.actions.threadSetModel("kami", session, target);
     else await store.actions.setModel(target);
     expect(chat().model).toBe(OPTIONS.current.model);
-    expect(picker(store.getState(), session)).toContain("Pending");
-    expect(picker(store.getState(), session)).toContain("GPT-6 Sol");
+    for (const fragment of ["Pending", "GPT-6 Sol"]) expect(picker(store.getState(), session)).toContain(fragment);
     expect(picker(store.getState(), other)).not.toContain("model-decision");
 
     f.emit({ ...applied("mine"), session: other });

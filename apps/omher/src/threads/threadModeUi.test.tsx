@@ -67,9 +67,8 @@ describe("ThreadLinkLine inline answer preview button", () => {
     expect(s.chats[threadKey("kami", "th-1")]?.items.some((i) => i.kind === "assistant")).toBe(true);
     current = s;
     const htmlDone = renderToStaticMarkup(<ThreadLinkLine item={linkItem} />);
-    expect(htmlDone).toContain('data-testid="thread-link"');
-    expect(htmlDone).toContain('data-testid="thread-link-preview-btn"');
-    expect(htmlDone).toContain("Preview answer");
+    for (const fragment of ['data-testid="thread-link"', 'data-testid="thread-link-preview-btn"', "Preview answer"])
+      expect(htmlDone).toContain(fragment);
   });
 
   it("offers Reply only while the thread is still listed", () => {
@@ -82,8 +81,7 @@ describe("ThreadLinkLine inline answer preview button", () => {
       threads: [{ thread: "th-1", title: "Audit", cwd: "", started_at: 0, running: false, needs: false, message_count: 1, last: 0 }],
     } as Action);
     const html = renderToStaticMarkup(<ThreadLinkLine item={linkItem} />);
-    expect(html).toContain('data-testid="thread-link-reply-btn"');
-    expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain("Reply");
+    for (const fragment of ['data-testid="thread-link-reply-btn"', 'aria-expanded="false"', "Reply"])
+      expect(html).toContain(fragment);
   });
 });

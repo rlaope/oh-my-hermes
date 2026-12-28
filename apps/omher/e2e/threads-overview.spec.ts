@@ -157,10 +157,8 @@ test("multi-bot threads overview supports hover peek, detail inspection, filters
   if (SHOTS_DIR) mkdirSync(SHOTS_DIR, { recursive: true });
 
   const { k0, k1, d0 } = await seedScene(page, "dark");
-  await expect(page.getByTestId("threads-ov-bot-kami")).toBeVisible();
-  await expect(page.getByTestId("threads-ov-bot-default")).toBeVisible();
-  await expect(page.getByTestId("threads-ov-bot-friren")).toBeVisible();
-  await expect(page.getByTestId("threads-ov-idle-bots")).toBeVisible();
+  for (const id of ["threads-ov-bot-kami", "threads-ov-bot-default", "threads-ov-bot-friren", "threads-ov-idle-bots"])
+    await expect(page.getByTestId(id)).toBeVisible();
 
   if (SHOTS_DIR) await page.screenshot({ path: join(SHOTS_DIR, `${TAG}-dark-board.png`) });
 

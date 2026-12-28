@@ -102,8 +102,7 @@ test("API key… opens Settings › Providers, whose Add key is the --type api-k
   await mock("mock.ready", { bot: "kami", ok: false });
   await open(page);
   await page.getByTestId("connect-key").click();
-  await expect(page.getByTestId("settings-page-providers")).toBeVisible();
-  await expect(page.getByTestId("providers-add-key")).toBeVisible();
+  for (const id of ["settings-page-providers", "providers-add-key"]) await expect(page.getByTestId(id)).toBeVisible();
 });
 
 test("with no desktop shell the block names the command to run", async ({ page }) => {

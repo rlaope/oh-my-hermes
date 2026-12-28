@@ -198,9 +198,8 @@ test("only the tabs 전체 and 내 리뷰 요청; GitHub's list: Open count, CI 
   await expect(pill).toHaveText("bug");
   expect(await pill.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(215, 58, 74, 0.18)");
   // the second line: #number · when · author · review state
-  await expect(page.getByTestId(`dash-pr-${WEB}#212`).locator(".tk-dash-pr-l2")).toContainText("#212");
-  await expect(page.getByTestId(`dash-pr-${WEB}#212`).locator(".tk-dash-pr-l2")).toContainText("contributor-b");
-  await expect(page.getByTestId(`dash-pr-${WEB}#212`).locator(".tk-dash-pr-l2")).toContainText("승인됨");
+  for (const text of ["#212", "contributor-b", "승인됨"])
+    await expect(page.getByTestId(`dash-pr-${WEB}#212`).locator(".tk-dash-pr-l2")).toContainText(text);
   await expect(page.getByTestId(`dash-asked-${WEB}#209`)).toBeVisible();
   // the review tab
   await page.getByTestId("dash-tab-asked").click();

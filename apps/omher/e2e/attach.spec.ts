@@ -363,8 +363,7 @@ test("messenger-style dragged images (extensionless MIME or .jfif) attach as ima
   ]);
   const chips = page.getByTestId("attach-chip");
   await expect(chips).toHaveCount(2);
-  await expect(chips.nth(0)).toHaveAttribute("data-tile", "true");
-  await expect(chips.nth(1)).toHaveAttribute("data-tile", "true");
+  for (const index of [0, 1]) await expect(chips.nth(index)).toHaveAttribute("data-tile", "true");
   await page.getByTestId("send").click();
   await expect(chips).toHaveCount(0);
   const ops = await sendOps();

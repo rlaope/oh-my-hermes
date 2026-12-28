@@ -109,9 +109,8 @@ test("a plain shell's panel shows its folder, program and running time, and no h
   await expect(page.getByTestId("session-details-folder")).toHaveText("~/code/notes");
   await expect(page.getByTestId("session-details-program")).not.toBeEmpty();
   await expect(page.getByTestId("session-details-time")).toHaveText(/^\d+s$/);
-  await expect(page.getByTestId("session-details-model")).toHaveCount(0);
-  await expect(page.getByTestId("session-details-title")).toHaveCount(0);
-  await expect(page.getByTestId("split-map")).toHaveCount(0);
+  for (const id of ["session-details-model", "session-details-title", "split-map"])
+    await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("plans-empty")).toHaveText("No subagents in this session yet.");
 });
 
