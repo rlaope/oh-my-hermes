@@ -1121,7 +1121,7 @@ def resume_stopped(record: dict[str, Any], path: Path, children: Sequence[Mappin
     """The person's resume of one run (`dag_run.resume`), written; returns what it did. An older OMH can send the next attempt out."""
     result = dag_run.resume(record, children, now)
     for node in record["nodes"]:
-        if node["id"] in result["redo"] and not (record.get("handoff_root") or record.get("backend") or "report" in node["attempts"][-1]):
+        if node["id"] in result["redo"]:
             dag_run.own_name(record, node, node["attempts"][-1], omh_home)
     dag_run.write_run(path, record)
     return result

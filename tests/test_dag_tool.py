@@ -3603,6 +3603,27 @@ class ExportTests(unittest.TestCase):
                     if end == "failed":
                         break
 
+    def test_a_remote_runs_reports_move_no_file_of_this_host(self) -> None:
+        """Mutations: leave the terminal out of `own_name` or `publish_report`: its paths can name files here."""
+        for fields in ({}, {"backend": "ssh"}, {"backend": "docker", "handoff_root": "root"}):
+            with self.subTest(**fields), homes() as home:
+                slots_table(home)
+                call(action="define", run="feat", nodes=[node("api", scope=("src/api.py",)), node("check", role="verify", depends_on=("api",))])
+                record = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
+                record.update({key: str(home.omh / value) if key == "handoff_root" else value for key, value in fields.items()})
+                api = record["nodes"][0]
+                first = {"n": 1, "outcome": "interrupted"}
+                api["attempts"] = [first, {"n": 2, "report": 2, "outcome": "accepted"}]
+                old, new = (Path(dag_run.node_handoff(record, home.omh, "api", attempt)) for attempt in api["attempts"])
+                old.parent.mkdir(parents=True, exist_ok=True)
+                old.write_text("first", encoding="utf-8")
+                new.write_text("second", encoding="utf-8")
+                dag_run.own_name(record, api, first, home.omh)
+                self.assertEqual((old.exists(), first.get("report")), (True, None) if fields else (False, 1))
+                old.write_text("first", encoding="utf-8")
+                dag_run.publish_report(record, api, home.omh)
+                self.assertEqual((old.read_text(encoding="utf-8"), new.read_text(encoding="utf-8")), ("first" if fields else "second", "second"))
+
     def test_an_exported_node_is_never_handed_to_delegate_task(self) -> None:
         with homes() as home:
             choose(home, "codex")

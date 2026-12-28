@@ -4523,7 +4523,8 @@ class Runs(unittest.TestCase):
 
     def test_a_node_shows_the_report_of_its_newest_attempt(self):
         # an attempt stored before each had its own file has no `report` number and keeps `<node>.md`, as a damaged one
-        for fields, name, text in (({"report": 2}, "verify.2.md", "second"), ({}, "verify.md", "first"),
+        # (one the person stopped gets its number when they resume)
+        for fields, name, text in (({"report": 2}, "verify.2.md", "second"), ({"report": 1}, "verify.1.md", "stopped"), ({}, "verify.md", "first"),
                                    *(({"report": bad}, "verify.md", "first") for bad in (False, True, "2", 0, 2.0))):
             with self.subTest(**fields), tempfile.TemporaryDirectory() as d:
                 prof, dag = _runs_profile(Path(d), ["20261028_093610_1b12a114"])
@@ -4531,7 +4532,7 @@ class Runs(unittest.TestCase):
                 record = json.loads(path.read_text(encoding="utf-8"))
                 record["nodes"][1]["attempts"].append({"n": 2, "handed_out_at": 1.0, "outcome": "", **fields})
                 path.write_text(json.dumps(record), encoding="utf-8")
-                for file, words in (("verify.md", "first"), ("verify.2.md", "second")):
+                for file, words in (("verify.md", "first"), ("verify.1.md", "stopped"), ("verify.2.md", "second")):
                     (path.with_suffix("") / file).write_text(words, encoding="utf-8")
                 got = ob.DagRuns().get("kami", prof, "dag:20261028_093610_1b12a114/route-hint-dedup")
                 self.assertEqual((got["run"]["nodes"][1]["handoff"], got["handoffs"]["verify"]), (name, text))
