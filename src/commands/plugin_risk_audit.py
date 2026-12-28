@@ -3,21 +3,18 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from ..installer import OmhError
 from ..workflows.plugin_hook_contract import observe_host_version
 from ..workflows.plugin_risk_audit import audit_plugin_risk
-from .common import _print_json
+from .common import _print_json, command_errors
 
 
 def cmd_ops_plugin_risk_audit(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(OSError, ValueError):
         host_version = observe_host_version(
             declared_version=args.hermes_version,
             install_dir=Path(args.hermes_install) if args.hermes_install else None,
         )
         payload = audit_plugin_risk(Path(args.path), host_version=host_version)
-    except (OSError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(payload)
     return 0
 

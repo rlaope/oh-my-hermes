@@ -16,7 +16,7 @@ from ..tui.style import NO_COLOR, color_depth
 from ..tui.terminal import background_from_colorfgbg, colorfgbg_names_dark
 from ..tui.theme import build_theme
 from ..tui.width import line_width
-from .common import _paths, _print_json, _terminal_columns, _wants_json, _wrap_plain
+from .common import _paths, _print_json, _terminal_columns, _wants_json, _wrap_plain, add_flag
 
 # Every glyph and line character the Unicode drawing can use: an output that cannot encode them gets ASCII.
 DELEGATION_VIEW_PROBE = "┌┐└┘╭╮╰╯─│╎┬┴├┤┼▼▽◆●◌○◇✓✗▪·…!←→↻↓"
@@ -154,14 +154,10 @@ def _add_hud_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--input-tokens", type=float, default=None, help="Optional host-provided input token metadata.")
     parser.add_argument("--output-tokens", type=float, default=None, help="Optional host-provided output token metadata.")
     parser.add_argument("--context-remaining-percent", type=float, default=None, help="Optional host-provided context remaining percentage.")
-    parser.add_argument("--watch", action="store_true", help="Keep printing the HUD line until interrupted.")
+    add_flag(parser, "--watch", "Keep printing the HUD line until interrupted.")
     parser.add_argument("--interval", type=float, default=2.0, help="Seconds between --watch refreshes.")
-    parser.add_argument(
-        "--graph",
-        action="store_true",
-        help="Print the delegation graph under the HUD line: recorded delegations, team parts or a fanout.",
-    )
-    parser.add_argument("--json", action="store_true", help="Print the full machine-readable HUD payload.")
+    add_flag(parser, "--graph", "Print the delegation graph under the HUD line: recorded delegations, team parts or a fanout.")
+    add_flag(parser, "--json", "Print the full machine-readable HUD payload.")
     parser.set_defaults(func=cmd_hud)
 
 

@@ -54,13 +54,13 @@ from ..quality.memory_evidence import (
     format_memory_evidence_summary,
 )
 from ..quality.session_usage import SessionUsageError, build_session_usage, format_session_usage_summary
-from .common import _has_generic_failure_signal, _paths, _print_json, _wants_json
+from .common import _has_generic_failure_signal, _paths, _print_json, _wants_json, add_flag, command_errors
 from .self_check import add_self_check
 
 
 def cmd_quality_evidence_prepare(args: argparse.Namespace) -> int:
     """Prepare QA, review, and claim requirements without executing them."""
-    try:
+    with command_errors(OSError, TypeError, ValueError):
         package = build_quality_evidence_package(
             repository_id=args.repository,
             commit_sha=args.commit,
@@ -72,15 +72,13 @@ def cmd_quality_evidence_prepare(args: argparse.Namespace) -> int:
             claim_requirements=_json_list(args.claims_json, args.claims_file, "claim requirements"),
             self_critique_questions=_json_strings(args.self_critique_json, args.self_critique_file, "self-critique questions"),
         )
-    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(package)
     return 0
 
 
 def cmd_quality_evidence_assess(args: argparse.Namespace) -> int:
     """Assess a package and optional observations; never execute external work."""
-    try:
+    with command_errors(OSError, TypeError, ValueError):
         package = _json_object(args.package)
         observations = _json_list(args.observations_json, args.observations_file, "observations")
         assessment = assess_quality_evidence(
@@ -89,8 +87,6 @@ def cmd_quality_evidence_assess(args: argparse.Namespace) -> int:
             omh_home=_paths(args).omh_home,
             current_fingerprint=working_tree_content_fingerprint(),
         )
-    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     _print_json(assessment)
     return 0
 
@@ -537,7 +533,7 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
     _add_json_input(language, "introduced", "introduced diagnostics")
     _add_json_input(language, "resolved", "resolved diagnostics")
     language.add_argument("--evidence-refs-json", "--evidence-refs", dest="evidence_refs_json", help="Inline bounded evidence reference JSON array.")
-    language.add_argument("--json", action="store_true", help="Print the machine-readable record and claim support.")
+    add_flag(language, "--json", "Print the machine-readable record and claim support.")
     language.set_defaults(func=cmd_quality_evidence_language_diagnostics)
 
     reply_lint = commands.add_parser(
@@ -552,7 +548,7 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
     )
     reply_source = reply_lint.add_mutually_exclusive_group(required=True)
     reply_source.add_argument("--text-file", help="Path to the reply text.")
-    reply_source.add_argument("--stdin", action="store_true", help="Read the reply text from stdin.")
+    add_flag(reply_source, "--stdin", "Read the reply text from stdin.")
     reply_source.add_argument(
         "--hermes-session",
         help=f"Hermes session id, or `{HERMES_LATEST_SESSION}` for the most recently active session.",
@@ -570,7 +566,7 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
         "--user-text-file",
         help="Path to the user message the reply answers; a term it names is explained, not leaked.",
     )
-    reply_lint.add_argument("--json", action="store_true", help="Print the machine-readable reply_lint/v1 payload.")
+    add_flag(reply_lint, "--json", "Print the machine-readable reply_lint/v1 payload.")
     reply_lint.set_defaults(func=cmd_quality_evidence_reply_lint)
 
     usage = commands.add_parser(
@@ -596,7 +592,7 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
             f"`{NO_SOURCE_LABEL}` keeps the untagged ones."
         ),
     )
-    usage.add_argument("--json", action="store_true", help="Print the machine-readable session_usage/v1 payload.")
+    add_flag(usage, "--json", "Print the machine-readable session_usage/v1 payload.")
     usage.set_defaults(func=cmd_quality_evidence_session_usage)
 
     memory = commands.add_parser(
@@ -623,7 +619,7 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
         default=None,
         help="ISO-8601 timestamp or epoch seconds; records and calls older than this are excluded.",
     )
-    memory.add_argument("--json", action="store_true", help="Print the machine-readable memory_evidence/v1 payload.")
+    add_flag(memory, "--json", "Print the machine-readable memory_evidence/v1 payload.")
     memory.set_defaults(func=cmd_quality_evidence_memory)
 
     activity = commands.add_parser(
@@ -653,7 +649,7 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
         default=DEFAULT_MAX_FILES,
         help=f"Most files to list (default {DEFAULT_MAX_FILES}); the payload reports truncation.",
     )
-    activity.add_argument("--json", action="store_true", help="Print the machine-readable session_file_activity/v1 payload.")
+    add_flag(activity, "--json", "Print the machine-readable session_file_activity/v1 payload.")
     activity.set_defaults(func=cmd_quality_evidence_file_activity)
 
     agent_debug = commands.add_parser(
@@ -701,7 +697,7 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
         action="append",
         help="A fanout dispatch_summary.json to bind as evidence; units that do not bind session, run, unit, configuration and freshness are refused.",
     )
-    agent_debug.add_argument("--json", action="store_true", help="Print the machine-readable agent_debug_report/v1 payload with its incident.")
+    add_flag(agent_debug, "--json", "Print the machine-readable agent_debug_report/v1 payload with its incident.")
     agent_debug.set_defaults(func=cmd_quality_evidence_agent_debug)
 
     export = commands.add_parser(
@@ -717,8 +713,8 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
     export.add_argument("--report", required=True, help="The saved `agent-debug --json` payload the user reviewed.")
     export.add_argument("--session-record", help="The session record the payload cites, when it was read from one.")
     export.add_argument("--output", required=True, help="New file to write the package to; never overwritten.")
-    export.add_argument("--confirm-export", action="store_true", help="Write the package after the user reviewed it.")
-    export.add_argument("--json", action="store_true", help="Print the package and whether it was written as JSON.")
+    add_flag(export, "--confirm-export", "Write the package after the user reviewed it.")
+    add_flag(export, "--json", "Print the package and whether it was written as JSON.")
     export.set_defaults(func=cmd_quality_evidence_agent_debug_export)
 
     receipt = commands.add_parser(
@@ -732,7 +728,7 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
         ),
     )
     receipt.add_argument("--session", required=True, help="Any Hermes session id of the conversation.")
-    receipt.add_argument("--json", action="store_true", help="Print the machine-readable omh_cost_receipt/v1 payload.")
+    add_flag(receipt, "--json", "Print the machine-readable omh_cost_receipt/v1 payload.")
     receipt.set_defaults(func=cmd_quality_evidence_cost_receipt)
 
     agent_skills = commands.add_parser(
@@ -778,9 +774,7 @@ def _add_quality_evidence_commands(sub: argparse._SubParsersAction[argparse.Argu
         default=None,
         help="Earlier `--json` output: report how its receipts compare with the current pack and host versions instead of reading scan paths.",
     )
-    agent_skills.add_argument(
-        "--json", action="store_true", help="Print the machine-readable omh_agent_skills_evidence/v1 payload."
-    )
+    add_flag(agent_skills, "--json", "Print the machine-readable omh_agent_skills_evidence/v1 payload.")
     agent_skills.set_defaults(func=cmd_quality_evidence_agent_skills)
 
 

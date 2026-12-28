@@ -22,22 +22,18 @@ from ..runtime.context_budget import (
     record_context_emission,
     run_context_budget,
 )
-from .common import _paths, _print_json, _print_wrapped, _terminal_columns, _wants_json
+from .common import _paths, _print_json, _print_wrapped, _terminal_columns, _wants_json, add_command, add_flag, command_errors
 
 
 def cmd_capabilities_export(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         _print_json(filtered_capability_snapshot(args.section))
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     return 0
 
 
 def cmd_capabilities_list(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         payload = list_capabilities(args.section)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json(payload)
         return 0
@@ -133,10 +129,8 @@ def cmd_capabilities_summary(args: argparse.Namespace) -> int:
 
 
 def cmd_capabilities_inspect(args: argparse.Namespace) -> int:
-    try:
+    with command_errors(ValueError):
         payload = inspect_capability(args.identifier, section=args.section)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json(payload)
         return 0
@@ -271,35 +265,33 @@ def _print_capability_expansion(payload: dict[str, object]) -> None:
 
 
 def _add_capabilities_commands(sub) -> None:
-    capabilities = sub.add_parser("capabilities", help="Inspect OMH capability manifests for Hermes/plugin/wrapper use.")
-    capabilities.add_argument("--json", action="store_true", help="Print the default machine-readable capability summary.")
-    capabilities.set_defaults(func=cmd_capabilities_summary)
+    capabilities = add_command(
+        sub, "capabilities", cmd_capabilities_summary,
+        "Inspect OMH capability manifests for Hermes/plugin/wrapper use.",
+    )
+    add_flag(capabilities, "--json", "Print the default machine-readable capability summary.")
     capabilities_sub = capabilities.add_subparsers(dest="capabilities_command")
 
-    export = capabilities_sub.add_parser("export", help="Export the deterministic OMH capability manifest.")
+    export = add_command(capabilities_sub, "export", cmd_capabilities_export, "Export the deterministic OMH capability manifest.")
     export.add_argument("--section", choices=CAPABILITY_SECTION_CHOICES, default=None)
-    export.add_argument("--json", action="store_true", help="Accepted for consistency; export is always machine-readable JSON.")
-    export.set_defaults(func=cmd_capabilities_export)
+    add_flag(export, "--json", "Accepted for consistency; export is always machine-readable JSON.")
 
-    list_cmd = capabilities_sub.add_parser("list", help="List capability ids by section.")
+    list_cmd = add_command(capabilities_sub, "list", cmd_capabilities_list, "List capability ids by section.")
     list_cmd.add_argument("--section", choices=CAPABILITY_SECTION_CHOICES, default=None)
-    list_cmd.add_argument("--json", action="store_true", help="Print machine-readable capability id lists.")
-    list_cmd.set_defaults(func=cmd_capabilities_list)
+    add_flag(list_cmd, "--json", "Print machine-readable capability id lists.")
 
-    summary = capabilities_sub.add_parser("summary", help="Summarize OMH lanes, representative skills, and playbooks.")
-    summary.add_argument("--json", action="store_true", help="Print machine-readable capability summary.")
-    summary.set_defaults(func=cmd_capabilities_summary)
+    summary = add_command(capabilities_sub, "summary", cmd_capabilities_summary, "Summarize OMH lanes, representative skills, and playbooks.")
+    add_flag(summary, "--json", "Print machine-readable capability summary.")
 
-    impact = capabilities_sub.add_parser(
-        "impact",
-        help="Separate proven routing impact from host, provider, verification, and outcome claims.",
+    impact = add_command(
+        capabilities_sub, "impact", cmd_capabilities_impact,
+        "Separate proven routing impact from host, provider, verification, and outcome claims.",
     )
-    impact.add_argument("--json", action="store_true", help="Print the machine-readable impact report.")
-    impact.set_defaults(func=cmd_capabilities_impact)
+    add_flag(impact, "--json", "Print the machine-readable impact report.")
 
-    project = capabilities_sub.add_parser(
-        "project",
-        help="Project only the capabilities one request needs, inside the declared context budget.",
+    project = add_command(
+        capabilities_sub, "project", cmd_capabilities_project,
+        "Project only the capabilities one request needs, inside the declared context budget.",
     )
     project.add_argument("request", nargs="?", default="", help="The outcome the user asked for.")
     project.add_argument("--limit", type=int, default=DEFAULT_PROJECTION_LIMIT, help="Maximum capabilities to include.")
@@ -310,11 +302,9 @@ def _add_capabilities_commands(sub) -> None:
         default="",
         help="Refuse the projection when the re-derived authority no longer matches this approved digest.",
     )
-    project.add_argument("--json", action="store_true", help="Print the machine-readable projection payload.")
-    project.set_defaults(func=cmd_capabilities_project)
+    add_flag(project, "--json", "Print the machine-readable projection payload.")
 
-    inspect = capabilities_sub.add_parser("inspect", help="Inspect one capability by id.")
+    inspect = add_command(capabilities_sub, "inspect", cmd_capabilities_inspect, "Inspect one capability by id.")
     inspect.add_argument("identifier")
     inspect.add_argument("--section", choices=CAPABILITY_SECTION_CHOICES, default=None)
-    inspect.add_argument("--json", action="store_true", help="Print the full machine-readable capability.")
-    inspect.set_defaults(func=cmd_capabilities_inspect)
+    add_flag(inspect, "--json", "Print the full machine-readable capability.")

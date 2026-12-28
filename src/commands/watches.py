@@ -16,7 +16,7 @@ from ..workflows.watch_remediation import (
     format_watch_remediation_text,
     remediate_watch,
 )
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _wants_json, add_command, add_flag
 
 
 def cmd_watches(args: argparse.Namespace) -> int:
@@ -103,10 +103,7 @@ def cmd_watch_action(args: argparse.Namespace) -> int:
 
 
 def _add_watches_commands(sub) -> None:
-    watches = sub.add_parser(
-        "watches",
-        help="Show 4-state watch and cron health across Hermes profiles (read-only).",
-    )
+    watches = add_command(sub, "watches", cmd_watches, "Show 4-state watch and cron health across Hermes profiles (read-only).")
     watches.add_argument(
         "--profile",
         default=None,
@@ -130,7 +127,6 @@ def _add_watches_commands(sub) -> None:
         default=False,
         help="Print machine-readable JSON output.",
     )
-    watches.set_defaults(func=cmd_watches)
     actions = watches.add_subparsers(dest="watch_action", metavar="ACTION")
     for verb, target_help in (
         ("pause", "[PROFILE:]JOB_ID"), ("resume", "[PROFILE:]JOB_ID"),
@@ -142,12 +138,12 @@ def _add_watches_commands(sub) -> None:
         command.add_argument("--profile", default=argparse.SUPPRESS, help="Profile for an unqualified ID.")
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
         if verb == "run":
-            command.add_argument("--foreground", action="store_true", help="Wait for Hermes in this terminal.")
+            add_flag(command, "--foreground", "Wait for Hermes in this terminal.")
         command.set_defaults(func=cmd_watch_action)
 
-    remediate = actions.add_parser(
-        "remediate",
-        help="Prepare watch remediation locally and optionally create a Kanban worktree triage ticket.",
+    remediate = add_command(
+        actions, "remediate", cmd_watches_remediate,
+        "Prepare watch remediation locally and optionally create a Kanban worktree triage ticket.",
     )
     remediate.add_argument(
         "target",
@@ -187,4 +183,3 @@ def _add_watches_commands(sub) -> None:
         default=False,
         help="Print machine-readable JSON output.",
     )
-    remediate.set_defaults(func=cmd_watches_remediate)

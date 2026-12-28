@@ -32,7 +32,7 @@ from ..coding.paired_run_local_models import (
 from ..installer import OmhError
 from ..quality.paired_run_decision import parse_paired_run_decision
 from ..quality.paired_run_model import ArmRole, PairedRunDecision, PairedRunValidationError
-from .common import _paths, _print_json
+from .common import _paths, _print_json, add_command, add_flag
 
 PairedRunRunnerBoundary = Callable[[PairedRunDispatchPlan], PairedRunExecutionReport]
 
@@ -207,17 +207,13 @@ def add_coding_paired_run_command(coding_sub: argparse._SubParsersAction[argpars
         help="Operator/agent surface: explicitly inspect or dispatch a committed paired-run decision; normal users stay in Hermes chat.",
     )
     paired_sub = paired_run.add_subparsers(dest="paired_run_command", required=True)
-    dispatch = paired_sub.add_parser(
-        "dispatch",
-        help="Dispatch through the sanctioned Hermes adapter or a caller-injected extension; --dry-run launches nothing.",
+    dispatch = add_command(
+        paired_sub, "dispatch", cmd_coding_paired_run_dispatch,
+        "Dispatch through the sanctioned Hermes adapter or a caller-injected extension; --dry-run launches nothing.",
     )
     dispatch.add_argument("--decision", required=True, help="Path to a paired_run_decision/v2 (or v1) document.")
-    dispatch.add_argument("--dry-run", action="store_true", help="Build and print the inert plan without launching any runner.")
-    dispatch.add_argument(
-        "--confirm-dispatch",
-        action="store_true",
-        help="Explicitly authorize the configured local runner adapter.",
-    )
+    add_flag(dispatch, "--dry-run", "Build and print the inert plan without launching any runner.")
+    add_flag(dispatch, "--confirm-dispatch", "Explicitly authorize the configured local runner adapter.")
     dispatch.add_argument(
         "--task-file",
         action="append",
@@ -276,5 +272,4 @@ def add_coding_paired_run_command(coding_sub: argparse._SubParsersAction[argpars
         default=900.0,
         help="Per-cell timeout, capped by the frozen decision.",
     )
-    dispatch.add_argument("--json", action="store_true", help="Emit the machine payload.")
-    dispatch.set_defaults(func=cmd_coding_paired_run_dispatch)
+    add_flag(dispatch, "--json", "Emit the machine payload.")

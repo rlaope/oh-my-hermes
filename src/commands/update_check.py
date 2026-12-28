@@ -21,7 +21,7 @@ from ..maintenance.update_check import (
     update_check_cache_path,
     write_update_check_policy,
 )
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _wants_json, add_command, add_flag
 
 
 def _status_payload(paths) -> dict[str, object]:
@@ -132,11 +132,10 @@ def _add_update_check_commands(sub) -> None:
     )
     group_sub = group.add_subparsers(dest="update_check_command", required=True)
 
-    status = group_sub.add_parser("status", help="Show the update-check mode, interval, and last known outcome.")
-    status.add_argument("--json", action="store_true", help="Print the machine-readable status payload.")
-    status.set_defaults(func=cmd_update_check_status)
+    status = add_command(group_sub, "status", cmd_update_check_status, "Show the update-check mode, interval, and last known outcome.")
+    add_flag(status, "--json", "Print the machine-readable status payload.")
 
-    set_cmd = group_sub.add_parser("set", help="Change the update-check mode and/or interval.")
+    set_cmd = add_command(group_sub, "set", cmd_update_check_set, "Change the update-check mode and/or interval.")
     set_cmd.add_argument("--mode", choices=UPDATE_CHECK_MODES, default=None, help="off (shipped default), notify, or auto.")
     set_cmd.add_argument(
         "--interval-hours",
@@ -144,12 +143,10 @@ def _add_update_check_commands(sub) -> None:
         default=None,
         help="Minimum hours between network checks (default 24).",
     )
-    set_cmd.add_argument("--json", action="store_true", help="Print the machine-readable status payload.")
-    set_cmd.set_defaults(func=cmd_update_check_set)
+    add_flag(set_cmd, "--json", "Print the machine-readable status payload.")
 
-    accept_gap = group_sub.add_parser(
-        "accept-gap",
-        help="Accept an open coverage gap after reviewing rewritten upstream history.",
+    accept_gap = add_command(
+        group_sub, "accept-gap", cmd_update_check_accept_gap,
+        "Accept an open coverage gap after reviewing rewritten upstream history.",
     )
-    accept_gap.add_argument("--json", action="store_true", help="Print the machine-readable status payload.")
-    accept_gap.set_defaults(func=cmd_update_check_accept_gap)
+    add_flag(accept_gap, "--json", "Print the machine-readable status payload.")

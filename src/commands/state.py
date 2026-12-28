@@ -4,7 +4,7 @@ import argparse
 
 from ..installer import OmhError
 from ..workflow_state import LIFECYCLE_OUTCOMES, WorkflowStateError, clear_workflow_state, finish_workflow_state, list_workflow_states, start_workflow_state
-from .common import _paths, _print_json
+from .common import _paths, _print_json, add_command
 
 
 def cmd_state_status(args: argparse.Namespace) -> int:
@@ -60,24 +60,20 @@ def _add_state_commands(sub) -> None:
     state = sub.add_parser("state", help="Inspect or update lightweight workflow lifecycle state.")
     state_sub = state.add_subparsers(dest="state_command", required=True)
 
-    state_status = state_sub.add_parser("status")
+    state_status = add_command(state_sub, "status", cmd_state_status)
     state_status.add_argument("--workflow", default=None)
-    state_status.set_defaults(func=cmd_state_status)
 
-    state_start = state_sub.add_parser("start")
+    state_start = add_command(state_sub, "start", cmd_state_start)
     state_start.add_argument("--workflow", required=True)
     state_start.add_argument("--note", default="")
     state_start.add_argument("--session-ref", default="", help="Host session owning this workflow; stored as a digest.")
-    state_start.set_defaults(func=cmd_state_start)
 
-    state_finish = state_sub.add_parser("finish")
+    state_finish = add_command(state_sub, "finish", cmd_state_finish)
     state_finish.add_argument("--workflow", required=True)
     state_finish.add_argument("--outcome", choices=LIFECYCLE_OUTCOMES, default="finished")
     state_finish.add_argument("--note", default="")
     state_finish.add_argument("--session-ref", default="", help="Required for session-bound workflow state.")
-    state_finish.set_defaults(func=cmd_state_finish)
 
-    state_clear = state_sub.add_parser("clear")
+    state_clear = add_command(state_sub, "clear", cmd_state_clear)
     state_clear.add_argument("--workflow", required=True)
     state_clear.add_argument("--session-ref", default="", help="Required for session-bound workflow state.")
-    state_clear.set_defaults(func=cmd_state_clear)

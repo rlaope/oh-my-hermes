@@ -22,6 +22,7 @@ from ..quality.cross_harness_benchmark_input import (
     decode_benchmark_bytes,
 )
 from ..quality.cross_harness_benchmark_values import JsonValue
+from .common import add_flag
 
 
 INPUT_SCHEMA: Final = "cross_harness_benchmark_cli_input/v1"
@@ -266,9 +267,5 @@ def _add_benchmark_command(
     command.add_argument(
         "--input", dest="input_file", help="Path to one benchmark JSON envelope."
     )
-    command.add_argument(
-        "--stdin",
-        action="store_true",
-        help="Read one benchmark JSON envelope from standard input.",
-    )
+    add_flag(command, "--stdin", "Read one benchmark JSON envelope from standard input.")
     command.set_defaults(func=handler)

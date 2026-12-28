@@ -27,7 +27,7 @@ from ..maintenance.auto_resume_state import (
 )
 from ..system.stdin_probe import stdin_is_tty
 from ..tui import shell_hook
-from .common import _print_json, _wants_json
+from .common import _print_json, _wants_json, add_command, add_flag
 
 STATUS_SCHEMA = "omh_auto_resume_status/v1"
 # Set inside a Hermes or OMH TUI session, or on CI: a shell there is not a terminal the person reopened.
@@ -174,22 +174,18 @@ def _add_auto_resume_commands(sub) -> None:
     )
     group_sub = group.add_subparsers(dest="auto_resume_command", required=True)
 
-    status = group_sub.add_parser("status", help="Show the mode, the shell hooks and the dropped sessions waiting.")
-    status.add_argument("--json", action="store_true", help="Print the machine-readable status payload.")
-    status.set_defaults(func=cmd_auto_resume_status)
+    status = add_command(group_sub, "status", cmd_auto_resume_status, "Show the mode, the shell hooks and the dropped sessions waiting.")
+    add_flag(status, "--json", "Print the machine-readable status payload.")
 
-    set_cmd = group_sub.add_parser("set", help="Turn reopening a dropped session on a bare `omh` on or off.")
+    set_cmd = add_command(group_sub, "set", cmd_auto_resume_set, "Turn reopening a dropped session on a bare `omh` on or off.")
     set_cmd.add_argument("--mode", choices=AUTO_RESUME_MODES, required=True, help="on (default) or off.")
-    set_cmd.add_argument("--json", action="store_true", help="Print the machine-readable result.")
-    set_cmd.set_defaults(func=cmd_auto_resume_set)
+    add_flag(set_cmd, "--json", "Print the machine-readable result.")
 
-    shell = group_sub.add_parser("shell", help="Add or remove the shell-rc block that reopens it in a new terminal.")
+    shell = add_command(group_sub, "shell", cmd_auto_resume_shell, "Add or remove the shell-rc block that reopens it in a new terminal.")
     shell.add_argument("shell_action", choices=("install", "remove"), help="install or remove the block.")
     shell.add_argument("--shell", choices=shell_hook.SHELLS, default=None,
                        help="The shell whose rc to change (default: the one $SHELL names; PowerShell on Windows).")
-    shell.add_argument("--dry-run", action="store_true", help="Say what would change and write nothing.")
-    shell.add_argument("--json", action="store_true", help="Print the machine-readable result.")
-    shell.set_defaults(func=cmd_auto_resume_shell)
+    add_flag(shell, "--dry-run", "Say what would change and write nothing.")
+    add_flag(shell, "--json", "Print the machine-readable result.")
 
-    start = group_sub.add_parser("shell-start", help="Run by the shell hook: reopen this terminal's dropped session.")
-    start.set_defaults(func=cmd_auto_resume_shell_start)
+    add_command(group_sub, "shell-start", cmd_auto_resume_shell_start, "Run by the shell hook: reopen this terminal's dropped session.")

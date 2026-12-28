@@ -15,7 +15,7 @@ from ..workflows.session_activity_receipts import (
     read_session_activity_receipts,
     session_activity_evidence,
 )
-from .common import _paths, _print_json
+from .common import _paths, _print_json, add_command, add_flag
 
 
 def cmd_runtime_session_receipt_ingest(args: argparse.Namespace) -> int:
@@ -78,9 +78,9 @@ def add_runtime_session_receipt_commands(runtime_sub: argparse._SubParsersAction
     )
     receipt_sub = receipt.add_subparsers(dest="session_receipt_command", required=True)
 
-    ingest = receipt_sub.add_parser(
-        "ingest",
-        help="Validate one supplied receipt payload, record it once, and project consumer evidence.",
+    ingest = add_command(
+        receipt_sub, "ingest", cmd_runtime_session_receipt_ingest,
+        "Validate one supplied receipt payload, record it once, and project consumer evidence.",
     )
     ingest.add_argument("--input", required=True, help="Path to a session_activity_receipt/v1 JSON payload.")
     ingest.add_argument(
@@ -94,22 +94,16 @@ def add_runtime_session_receipt_commands(runtime_sub: argparse._SubParsersAction
         default=None,
         help="Quarantine a receipt whose observed interval ended more than this many seconds ago.",
     )
-    ingest.add_argument(
-        "--redact-skill-names",
-        action="store_true",
-        help="Store skill names as digest handles instead of plain labels.",
-    )
+    add_flag(ingest, "--redact-skill-names", "Store skill names as digest handles instead of plain labels.")
     ingest.add_argument(
         "--consumer",
         action="append",
         choices=sorted(SESSION_ACTIVITY_CONSUMERS),
         help="Project the admitted receipt as evidence for this workflow; repeatable.",
     )
-    ingest.add_argument("--dry-run", action="store_true", help="Admit without writing anything.")
-    ingest.set_defaults(func=cmd_runtime_session_receipt_ingest)
+    add_flag(ingest, "--dry-run", "Admit without writing anything.")
 
-    listing = receipt_sub.add_parser("list", help="List recorded receipts and quarantined payload handles.")
+    listing = add_command(receipt_sub, "list", cmd_runtime_session_receipt_list, "List recorded receipts and quarantined payload handles.")
     listing.add_argument("--session", default=None, help="Only receipts for this session ref.")
     listing.add_argument("--limit", type=int, default=20)
-    listing.add_argument("--json", action="store_true", help="Emit JSON (the default).")
-    listing.set_defaults(func=cmd_runtime_session_receipt_list)
+    add_flag(listing, "--json", "Emit JSON (the default).")

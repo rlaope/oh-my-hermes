@@ -179,8 +179,11 @@ from .common import (
     _print_wrapped,
     _terminal_columns,
     _wants_json,
+    add_command,
+    add_flag,
+    command_errors,
 )
-from .language import LANGUAGE_CODES, MESSAGES, language_from_env, normalize_language, tr
+from .language import LANGUAGE_CODES, MESSAGES, _messages, language_from_env, normalize_language, tr
 from .profile_isolation import add_doctor_profile_isolation_argument
 from .model_setup_flow import (
     ModelSetupFlowDependencies,
@@ -515,10 +518,8 @@ def _install_result(args: argparse.Namespace) -> dict[str, object]:
     paths = _paths(args)
     language = _resolve_language(args)
     operation = _install_operation(args)
-    try:
+    with command_errors(ValueError):
         release = _requested_release(args)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     if args.channel == "local" and not (args.from_skills_dir or args.source):
         raise OmhError("local channel requires --from-skills-dir or --source")
     source_dir = Path(args.from_skills_dir or args.source).expanduser().resolve() if (args.from_skills_dir or args.source) else None
@@ -3730,12 +3731,10 @@ def _apply_result(
             plugin_omh_home.text,
         )
 
-    try:
+    with command_errors(ValueError):
         update_config(
             paths.hermes_config_path, _apply, omh_home=paths.omh_home, dry_run=bool(args.dry_run)
         )
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     change = applied["external_dir"]
     registration = "migrated" if retired_external_dirs else "added" if change.changed else "unchanged"
     compression = applied["compression"]
@@ -3866,7 +3865,7 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
         reversal_rows = rows
         return change
 
-    try:
+    with command_errors(OSError, ValueError):
         # `config_message` stays the registration message it has always
         # been: the summary line reads "Hermes registration: {message}" and
         # is mapped to a translation key by its exact text. Everything the
@@ -3886,8 +3885,6 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
                 paths.hermes_config_path, _unregister, omh_home=paths.omh_home, dry_run=bool(args.dry_run)
             )
         )
-    except (OSError, UnicodeError, ValueError) as exc:
-        raise OmhError(str(exc)) from exc
     config_changed = update.changed
     menubar_result = (
         uninstall_menubar_app(paths, dry_run=bool(args.dry_run))
@@ -4871,10 +4868,8 @@ def _uninstall_should_remove_menubar(args: argparse.Namespace) -> bool:
 
 def _resolve_language(args: argparse.Namespace) -> str:
     raw = getattr(args, "language", None)
-    try:
+    with command_errors(ValueError):
         return normalize_language(raw) if raw else language_from_env()
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
 
 
 def _setup_language(args: argparse.Namespace) -> str:
@@ -6610,164 +6605,64 @@ def _config_change_label(language: str, message: str) -> str:
     return tr(language, key) if key in MESSAGES["en"] else message
 
 
+# Each status has one row in English, Korean, Japanese and Chinese.
+_EXECUTOR_LABELS = _messages((
+    ("choose", "Ask every time", "매번 물어보기", "毎回確認", "每次询问"),
+    ("codex", "Codex", "Codex", "Codex", "Codex"),
+    ("claude-code", "Claude Code", "Claude Code", "Claude Code", "Claude Code"),
+    ("generic", "Other coding agent", "기타 코딩 에이전트", "その他のコーディングエージェント", "其他编码代理"),
+    ("hermes", "Hermes", "Hermes", "Hermes", "Hermes"),
+    ("omx-runtime", "Oh-my runtime", "Oh-my 런타임", "Oh-my ランタイム", "Oh-my 运行时"),
+    ("pi-family-runtime", "Oh-my runtime", "Oh-my 런타임", "Oh-my ランタイム", "Oh-my 运行时"),
+    ("omc-runtime", "Oh-my runtime", "Oh-my 런타임", "Oh-my ランタイム", "Oh-my 运行时"),
+))
+_PLUGIN_LABELS = _messages((
+    ("installed", "ready", "준비됨", "準備完了", "已就绪"),
+    ("would_install", "would be installed", "설치 예정", "インストール予定", "将安装"),
+    ("unchanged", "ready", "준비됨", "準備完了", "已就绪"),
+    ("updated", "updated", "업데이트됨", "更新済み", "已更新"),
+    ("host_managed",
+        "managed by Hermes; update with `hermes plugins update omh`",
+        "Hermes가 관리함; `hermes plugins update omh`로 업데이트",
+        "Hermes が管理; `hermes plugins update omh` で更新",
+        "由 Hermes 管理; 使用 `hermes plugins update omh` 更新"),
+))
+_MENUBAR_LABELS = _messages((
+    ("running", "started", "시작됨", "起動済み", "已启动"),
+    ("installed", "installed", "설치됨", "インストール済み", "已安装"),
+    ("installed_start_failed", "installed; start failed", "설치됨; 시작 실패", "インストール済み; 起動失敗", "已安装；启动失败"),
+    ("dry_run", "would install", "설치 예정", "インストール予定", "将安装"),
+    ("skipped", "skipped", "건너뜀", "スキップ", "已跳过"),
+    ("failed", "failed", "실패", "失敗", "失败"),
+    ("not_requested", "not started", "시작 안 함", "未起動", "未启动"),
+))
+_MCP_LABELS = _messages((
+    ("bridge_requested", "preference recorded", "선호 기록됨", "設定を記録済み", "偏好已记录"),
+    ("host_config_written", "host config written", "호스트 설정 작성됨", "ホスト設定を書き込み済み", "已写入 host 配置"),
+    ("host_config_unchanged", "host config already ready", "호스트 설정 이미 준비됨", "ホスト設定は準備済み", "host 配置已就绪"),
+    ("host_config_planned", "host config planned", "호스트 설정 예정", "ホスト設定を予定", "将写入 host 配置"),
+    ("not_requested", "not enabled", "사용 안 함", "無効", "未启用"),
+))
+
+
 def _executor_summary(language: str, executor: str) -> str:
-    labels = {
-        "en": {
-            "choose": "Ask every time",
-            "codex": "Codex",
-            "claude-code": "Claude Code",
-            "generic": "Other coding agent",
-            "hermes": "Hermes",
-            "omx-runtime": "Oh-my runtime",
-            "pi-family-runtime": "Oh-my runtime",
-            "omc-runtime": "Oh-my runtime",
-        },
-        "ko": {
-            "choose": "매번 물어보기",
-            "codex": "Codex",
-            "claude-code": "Claude Code",
-            "generic": "기타 코딩 에이전트",
-            "hermes": "Hermes",
-            "omx-runtime": "Oh-my 런타임",
-            "pi-family-runtime": "Oh-my 런타임",
-            "omc-runtime": "Oh-my 런타임",
-        },
-        "ja": {
-            "choose": "毎回確認",
-            "codex": "Codex",
-            "claude-code": "Claude Code",
-            "generic": "その他のコーディングエージェント",
-            "hermes": "Hermes",
-            "omx-runtime": "Oh-my ランタイム",
-            "pi-family-runtime": "Oh-my ランタイム",
-            "omc-runtime": "Oh-my ランタイム",
-        },
-        "zh": {
-            "choose": "每次询问",
-            "codex": "Codex",
-            "claude-code": "Claude Code",
-            "generic": "其他编码代理",
-            "hermes": "Hermes",
-            "omx-runtime": "Oh-my 运行时",
-            "pi-family-runtime": "Oh-my 运行时",
-            "omc-runtime": "Oh-my 运行时",
-        },
-    }
-    code = normalize_language(language)
-    return labels.get(code, labels["en"]).get(executor, labels.get(code, labels["en"])["choose"])
+    labels = _EXECUTOR_LABELS.get(normalize_language(language), _EXECUTOR_LABELS["en"])
+    return labels.get(executor, labels["choose"])
 
 
 def _plugin_status_label(language: str, status: str) -> str:
-    code = normalize_language(language)
-    labels = {
-        "en": {
-            "installed": "ready",
-            "would_install": "would be installed",
-            "unchanged": "ready",
-            "updated": "updated",
-            "host_managed": "managed by Hermes; update with `hermes plugins update omh`",
-        },
-        "ko": {
-            "installed": "준비됨",
-            "would_install": "설치 예정",
-            "unchanged": "준비됨",
-            "updated": "업데이트됨",
-            "host_managed": "Hermes가 관리함; `hermes plugins update omh`로 업데이트",
-        },
-        "ja": {
-            "installed": "準備完了",
-            "would_install": "インストール予定",
-            "unchanged": "準備完了",
-            "updated": "更新済み",
-            "host_managed": "Hermes が管理; `hermes plugins update omh` で更新",
-        },
-        "zh": {
-            "installed": "已就绪",
-            "would_install": "将安装",
-            "unchanged": "已就绪",
-            "updated": "已更新",
-            "host_managed": "由 Hermes 管理; 使用 `hermes plugins update omh` 更新",
-        },
-    }
-    return labels.get(code, labels["en"]).get(status, status)
+    labels = _PLUGIN_LABELS.get(normalize_language(language), _PLUGIN_LABELS["en"])
+    return labels.get(status, status)
 
 
 def _menubar_status_label(language: str, status: str) -> str:
-    code = normalize_language(language)
-    labels = {
-        "en": {
-            "running": "started",
-            "installed": "installed",
-            "installed_start_failed": "installed; start failed",
-            "dry_run": "would install",
-            "skipped": "skipped",
-            "failed": "failed",
-            "not_requested": "not started",
-        },
-        "ko": {
-            "running": "시작됨",
-            "installed": "설치됨",
-            "installed_start_failed": "설치됨; 시작 실패",
-            "dry_run": "설치 예정",
-            "skipped": "건너뜀",
-            "failed": "실패",
-            "not_requested": "시작 안 함",
-        },
-        "ja": {
-            "running": "起動済み",
-            "installed": "インストール済み",
-            "installed_start_failed": "インストール済み; 起動失敗",
-            "dry_run": "インストール予定",
-            "skipped": "スキップ",
-            "failed": "失敗",
-            "not_requested": "未起動",
-        },
-        "zh": {
-            "running": "已启动",
-            "installed": "已安装",
-            "installed_start_failed": "已安装；启动失败",
-            "dry_run": "将安装",
-            "skipped": "已跳过",
-            "failed": "失败",
-            "not_requested": "未启动",
-        },
-    }
-    return labels.get(code, labels["en"]).get(status, status)
+    labels = _MENUBAR_LABELS.get(normalize_language(language), _MENUBAR_LABELS["en"])
+    return labels.get(status, status)
 
 
 def _mcp_status_label(language: str, status: str) -> str:
-    code = normalize_language(language)
-    labels = {
-        "en": {
-            "bridge_requested": "preference recorded",
-            "host_config_written": "host config written",
-            "host_config_unchanged": "host config already ready",
-            "host_config_planned": "host config planned",
-            "not_requested": "not enabled",
-        },
-        "ko": {
-            "bridge_requested": "선호 기록됨",
-            "host_config_written": "호스트 설정 작성됨",
-            "host_config_unchanged": "호스트 설정 이미 준비됨",
-            "host_config_planned": "호스트 설정 예정",
-            "not_requested": "사용 안 함",
-        },
-        "ja": {
-            "bridge_requested": "設定を記録済み",
-            "host_config_written": "ホスト設定を書き込み済み",
-            "host_config_unchanged": "ホスト設定は準備済み",
-            "host_config_planned": "ホスト設定を予定",
-            "not_requested": "無効",
-        },
-        "zh": {
-            "bridge_requested": "偏好已记录",
-            "host_config_written": "已写入 host 配置",
-            "host_config_unchanged": "host 配置已就绪",
-            "host_config_planned": "将写入 host 配置",
-            "not_requested": "未启用",
-        },
-    }
-    return labels.get(code, labels["en"]).get(status, status)
+    labels = _MCP_LABELS.get(normalize_language(language), _MCP_LABELS["en"])
+    return labels.get(status, status)
 
 
 def _print_memory_provider_summary(steps: dict[str, object], language: str) -> None:
@@ -7118,8 +7013,8 @@ def _add_common_install_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--source-ref", default="", help="Release source ref metadata such as main, main@sha, or v1.0.1.")
     p.add_argument("--command-package-updated", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--language", default=None, help=f"Human output language for setup/install/update ({', '.join(LANGUAGE_CODES)}).")
-    p.add_argument("--force", action="store_true")
-    p.add_argument("--dry-run", action="store_true")
+    add_flag(p, "--force")
+    add_flag(p, "--dry-run")
     p.add_argument(
         "--full",
         action="store_true",
@@ -7153,7 +7048,7 @@ def _add_common_install_options(p: argparse.ArgumentParser) -> None:
 
 
 def _add_top_level_commands(sub) -> None:
-    setup = sub.add_parser("setup", help="Connect OMH workflows to the target Hermes profile.")
+    setup = add_command(sub, "setup", cmd_setup, "Connect OMH workflows to the target Hermes profile.")
     _add_common_install_options(setup)
     setup.add_argument(
         "--scope",
@@ -7161,10 +7056,10 @@ def _add_top_level_commands(sub) -> None:
         default=argparse.SUPPRESS,
         help="Install to user-wide ~/.omh/~/.hermes or project-local ./.omh/./.hermes paths.",
     )
-    setup.add_argument("--json", action="store_true", help="Print the full machine-readable setup payload.")
-    setup.add_argument("--yes", action="store_true", help="Use default setup choices without interactive prompts.")
-    setup.add_argument("--interactive", action="store_true", help="Ask which tool to connect with `--with-mcp`; setup asks nothing else.")
-    setup.add_argument("--no-interactive", action="store_true", help="Ask nothing, not even which tool to connect with `--with-mcp`.")
+    add_flag(setup, "--json", "Print the full machine-readable setup payload.")
+    add_flag(setup, "--yes", "Use default setup choices without interactive prompts.")
+    add_flag(setup, "--interactive", "Ask which tool to connect with `--with-mcp`; setup asks nothing else.")
+    add_flag(setup, "--no-interactive", "Ask nothing, not even which tool to connect with `--with-mcp`.")
     setup.add_argument(
         "--no-omh-tui",
         action="store_true",
@@ -7173,22 +7068,10 @@ def _add_top_level_commands(sub) -> None:
             "and this run still takes back any an earlier version wrote."
         ),
     )
-    setup.add_argument("--skip-apply", action="store_true", help="Install skills without registering them in Hermes config.")
-    setup.add_argument(
-        "--skip-test",
-        action="store_true",
-        help="Do not send your agent the one test message setup ends with (one model call).",
-    )
-    setup.add_argument(
-        "--model-setup",
-        action="store_true",
-        help="Inspect local model metadata and guide explicit Hermes model-alias activation.",
-    )
-    setup.add_argument(
-        "--import-category-overrides",
-        action="store_true",
-        help="Import category model preferences from the pi-family runtime's home config.",
-    )
+    add_flag(setup, "--skip-apply", "Install skills without registering them in Hermes config.")
+    add_flag(setup, "--skip-test", "Do not send your agent the one test message setup ends with (one model call).")
+    add_flag(setup, "--model-setup", "Inspect local model metadata and guide explicit Hermes model-alias activation.")
+    add_flag(setup, "--import-category-overrides", "Import category model preferences from the pi-family runtime's home config.")
     # The flag's old spelling, for scripts written against an older release.
     setup.add_argument(
         f"--import-{RUNTIME_SHORT_NAME}-category-overrides",
@@ -7231,12 +7114,8 @@ def _add_top_level_commands(sub) -> None:
         default="",
         help="The preview's approval_digest: it names the Hermes config file and the exact previewed change.",
     )
-    setup.add_argument(
-        "--allow-model-alias-collision",
-        action="store_true",
-        help="Explicitly allow replacing an existing Hermes model alias in the preview.",
-    )
-    setup.add_argument("--star", action="store_true", help="Star the oh-my-hermes GitHub repo via gh after setup (opt-in; never prompted).")
+    add_flag(setup, "--allow-model-alias-collision", "Explicitly allow replacing an existing Hermes model alias in the preview.")
+    add_flag(setup, "--star", "Star the oh-my-hermes GitHub repo via gh after setup (opt-in; never prompted).")
     setup.add_argument(
         "--profile",
         action="append",
@@ -7267,21 +7146,9 @@ def _add_top_level_commands(sub) -> None:
         action="store_true",
         help=argparse.SUPPRESS,
     )
-    setup.add_argument(
-        "--with-menubar",
-        action="store_true",
-        help="Install and start the native macOS OMH menu bar helper when supported.",
-    )
-    setup.add_argument(
-        "--no-menubar",
-        action="store_true",
-        help="Do not start the native macOS OMH menu bar helper during setup.",
-    )
-    setup.add_argument(
-        "--with-mcp",
-        action="store_true",
-        help="Prepare the optional OMH MCP bridge. Use --mcp-host to also write a supported host config.",
-    )
+    add_flag(setup, "--with-menubar", "Install and start the native macOS OMH menu bar helper when supported.")
+    add_flag(setup, "--no-menubar", "Do not start the native macOS OMH menu bar helper during setup.")
+    add_flag(setup, "--with-mcp", "Prepare the optional OMH MCP bridge. Use --mcp-host to also write a supported host config.")
     setup.add_argument(
         "--mcp-host",
         choices=MCP_HOST_CONFIG_RECIPE_HOSTS,
@@ -7304,30 +7171,28 @@ def _add_top_level_commands(sub) -> None:
         default=[],
         help="Advanced: install optional visible Hermes role/profile files such as startup-delivery, engineering-delivery, research-strategy, or cto-loop.",
     )
-    setup.set_defaults(func=cmd_setup)
 
-    install = sub.add_parser("install", help="Refresh the managed OMH skill pack without changing Hermes registration.")
+    install = add_command(sub, "install", cmd_install, "Refresh the managed OMH skill pack without changing Hermes registration.")
     _add_common_install_options(install)
     install.add_argument("--target", choices=("hermes", "agents"), default="hermes", help="Generate managed Hermes skills or the portable Agent Skills projection.")
     from ..skills.host_adapters import HOST_ADAPTERS
 
     install.add_argument("--host", choices=tuple(adapter.host for adapter in HOST_ADAPTERS), help="Install only this host's catalog target; defaults to repo scope in the current project directory.")
     install.add_argument("--scope", dest="agents_scope", choices=("repo", "user"), help="Agent Skills scope. With --host: current directory or user home. Without: git-root or user-home .agents/skills plus a .claude/skills copy.")
-    install.add_argument("--status", action="store_true", help="Inspect Agent Skills freshness and local modifications without writing.")
-    install.add_argument("--json", action="store_true", help="Print the full machine-readable install payload.")
-    install.set_defaults(func=cmd_install)
+    add_flag(install, "--status", "Inspect Agent Skills freshness and local modifications without writing.")
+    add_flag(install, "--json", "Print the full machine-readable install payload.")
 
-    update = sub.add_parser("update", help="Refresh OMH from a preview, stable, local, or explicit package source.")
+    update = add_command(sub, "update", cmd_update, "Refresh OMH from a preview, stable, local, or explicit package source.")
     _add_common_install_options(update)
     update.add_argument(
         "--set-channel", type=normalize_release_channel, choices=("stable", "preview"),
         metavar="{release,stable,main,preview}",
         help="Save the channel for this installer-managed command and exit. Run `omh update` to install it.",
     )
-    update.add_argument("--json", action="store_true", help="Print the full machine-readable update payload.")
-    update.add_argument("--yes", action="store_true", help="Ask nothing, the gateway restart question included.")
-    update.add_argument("--interactive", action="store_true", help="Accepted for compatibility.")
-    update.add_argument("--no-interactive", action="store_true", help="Ask nothing, the gateway restart question included.")
+    add_flag(update, "--json", "Print the full machine-readable update payload.")
+    add_flag(update, "--yes", "Ask nothing, the gateway restart question included.")
+    add_flag(update, "--interactive", "Accepted for compatibility.")
+    add_flag(update, "--no-interactive", "Ask nothing, the gateway restart question included.")
     restart = update.add_mutually_exclusive_group()
     restart.add_argument(
         "--restart-gateway",
@@ -7346,7 +7211,7 @@ def _add_top_level_commands(sub) -> None:
         default=None,
         help="After the update, neither ask about nor restart a Hermes gateway.",
     )
-    update.add_argument("--recover-known-good", action="store_true", help="Atomically restore the retained known-good installer generation.")
+    add_flag(update, "--recover-known-good", "Atomically restore the retained known-good installer generation.")
     update.add_argument(
         "--no-omh-tui",
         action="store_true",
@@ -7355,16 +7220,14 @@ def _add_top_level_commands(sub) -> None:
             "and this run still takes back any an earlier version wrote."
         ),
     )
-    update.set_defaults(func=cmd_update)
 
-    convert = sub.add_parser("convert", help="Import a local skills directory into the managed OMH skill pack.")
+    convert = add_command(sub, "convert", cmd_convert, "Import a local skills directory into the managed OMH skill pack.")
     convert.add_argument("--from-skills-dir", required=True)
-    convert.add_argument("--force", action="store_true")
-    convert.add_argument("--dry-run", action="store_true")
-    convert.add_argument("--json", action="store_true", help="Print the full machine-readable convert payload.")
-    convert.set_defaults(func=cmd_convert)
+    add_flag(convert, "--force")
+    add_flag(convert, "--dry-run")
+    add_flag(convert, "--json", "Print the full machine-readable convert payload.")
 
-    apply = sub.add_parser("apply", help="Register the managed OMH skills directory in Hermes config.")
+    apply = add_command(sub, "apply", cmd_apply, "Register the managed OMH skills directory in Hermes config.")
     apply.add_argument(
         "--profile",
         dest="bot_profile",
@@ -7378,46 +7241,44 @@ def _add_top_level_commands(sub) -> None:
             "docs/INSTALLATION.md (Bot Profiles) lists the keys."
         ),
     )
-    apply.add_argument("--dry-run", action="store_true")
-    apply.add_argument("--json", action="store_true", help="Print the machine-readable apply payload.")
-    apply.set_defaults(func=cmd_apply)
+    add_flag(apply, "--dry-run")
+    add_flag(apply, "--json", "Print the machine-readable apply payload.")
 
-    handover = sub.add_parser("handover", help="Let the chat give project work to a worker and bring back one checked result, or stop that.")
+    handover = add_command(
+        sub, "handover", cmd_handover,
+        "Let the chat give project work to a worker and bring back one checked result, or stop that.",
+    )
     handover.add_argument("state", choices=("on", "off"))
     handover.add_argument("--profile", dest="bot_profile", default=None, metavar="NAME", help="This Hermes bot profile instead of the main one.")
-    handover.add_argument("--dry-run", action="store_true")
-    handover.add_argument("--json", action="store_true", help="Print the machine-readable result.")
-    handover.set_defaults(func=cmd_handover)
+    add_flag(handover, "--dry-run")
+    add_flag(handover, "--json", "Print the machine-readable result.")
 
-    uninstall = sub.add_parser("uninstall", help="Remove OMH-managed registration, local files, and optional command package.")
-    uninstall.add_argument("--registration-only", action="store_true", help="Only remove the OMH skills.external_dirs registration from Hermes config.")
-    uninstall.add_argument("--remove-files", action="store_true", help="Legacy mode: remove Hermes registration and the managed OMH home directory.")
-    uninstall.add_argument("--all", action="store_true", help="Remove all OMH-managed local state, plugin bundle, and generated team role files.")
-    uninstall.add_argument("--purge", action="store_true", help="Alias for --all.")
-    uninstall.add_argument("--keep-command", action="store_true", help="Keep the installer-managed omh command venv/shim during full cleanup.")
-    uninstall.add_argument("--force", action="store_true", help="Also remove an unmanaged ~/.hermes/plugins/omh directory when using --all.")
-    uninstall.add_argument("--dry-run", action="store_true")
-    uninstall.add_argument("--json", action="store_true", help="Print the machine-readable uninstall payload.")
+    uninstall = add_command(sub, "uninstall", cmd_uninstall, "Remove OMH-managed registration, local files, and optional command package.")
+    add_flag(uninstall, "--registration-only", "Only remove the OMH skills.external_dirs registration from Hermes config.")
+    add_flag(uninstall, "--remove-files", "Legacy mode: remove Hermes registration and the managed OMH home directory.")
+    add_flag(uninstall, "--all", "Remove all OMH-managed local state, plugin bundle, and generated team role files.")
+    add_flag(uninstall, "--purge", "Alias for --all.")
+    add_flag(uninstall, "--keep-command", "Keep the installer-managed omh command venv/shim during full cleanup.")
+    add_flag(uninstall, "--force", "Also remove an unmanaged ~/.hermes/plugins/omh directory when using --all.")
+    add_flag(uninstall, "--dry-run")
+    add_flag(uninstall, "--json", "Print the machine-readable uninstall payload.")
     uninstall.add_argument("--language", default=None, help=f"Human output language ({', '.join(LANGUAGE_CODES)}).")
-    uninstall.set_defaults(func=cmd_uninstall)
 
-    list_cmd = sub.add_parser("list", help="Show the installed managed skill manifest.")
-    list_cmd.add_argument("--json", action="store_true", help="Print the full machine-readable manifest.")
-    list_cmd.set_defaults(func=cmd_list)
+    list_cmd = add_command(sub, "list", cmd_list, "Show the installed managed skill manifest.")
+    add_flag(list_cmd, "--json", "Print the full machine-readable manifest.")
 
     skill_profile = sub.add_parser(
         "skill-profile",
         help="Inspect or explicitly reconcile the installed core/full skill profile.",
     )
     skill_profile_sub = skill_profile.add_subparsers(dest="skill_profile_command", required=True)
-    skill_profile_status = skill_profile_sub.add_parser(
-        "status",
-        help="Show the requested profile, the effective installed profile, and retained exceptions.",
+    skill_profile_status = add_command(
+        skill_profile_sub, "status", cmd_skill_profile_status,
+        "Show the requested profile, the effective installed profile, and retained exceptions.",
     )
-    skill_profile_status.add_argument("--json", action="store_true", help="Print the full machine-readable profile state.")
-    skill_profile_status.set_defaults(func=cmd_skill_profile_status)
-    skill_profile_reconcile = skill_profile_sub.add_parser(
-        "reconcile",
+    add_flag(skill_profile_status, "--json", "Print the full machine-readable profile state.")
+    skill_profile_reconcile = add_command(
+        skill_profile_sub, "reconcile", cmd_skill_profile_reconcile,
         help=(
             "Explicitly shrink an existing install to the core profile by removing unmodified "
             "managed full-only skills. setup/install/update never do this."
@@ -7439,13 +7300,8 @@ def _add_top_level_commands(sub) -> None:
             f"({', '.join(SKILL_PACK_NAMES)}). Repeat for multiple packs."
         ),
     )
-    skill_profile_reconcile.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Preview the removals and retained exceptions without deleting anything.",
-    )
-    skill_profile_reconcile.add_argument("--json", action="store_true", help="Print the full machine-readable reconcile payload.")
-    skill_profile_reconcile.set_defaults(func=cmd_skill_profile_reconcile)
+    add_flag(skill_profile_reconcile, "--dry-run", "Preview the removals and retained exceptions without deleting anything.")
+    add_flag(skill_profile_reconcile, "--json", "Print the full machine-readable reconcile payload.")
 
     # Same deferred-import reason as `capability_policy` below.
     from .setup_profile_pack import add_setup_profile_commands
@@ -7467,15 +7323,14 @@ def _add_top_level_commands(sub) -> None:
         help="Show or change which OMH capability families this install offers.",
     )
     capability_policy_sub = capability_policy.add_subparsers(dest="capability_policy_command", required=True)
-    capability_policy_status = capability_policy_sub.add_parser(
-        "status",
-        help="Show each capability family, whether it is offered, and the command that flips it.",
+    capability_policy_status = add_command(
+        capability_policy_sub, "status", cmd_capability_policy_status,
+        "Show each capability family, whether it is offered, and the command that flips it.",
     )
-    capability_policy_status.add_argument("--json", action="store_true", help="Print the full machine-readable policy report.")
-    capability_policy_status.set_defaults(func=cmd_capability_policy_status)
-    capability_policy_disable = capability_policy_sub.add_parser(
-        "disable",
-        help="Stop offering one capability family. Core skills are never removed and the change is reversible.",
+    add_flag(capability_policy_status, "--json", "Print the full machine-readable policy report.")
+    capability_policy_disable = add_command(
+        capability_policy_sub, "disable", cmd_capability_policy_disable,
+        "Stop offering one capability family. Core skills are never removed and the change is reversible.",
     )
     capability_policy_disable.add_argument("family", help="Capability family id, label, or short alias (for example memory).")
     capability_policy_disable.add_argument(
@@ -7483,33 +7338,20 @@ def _add_top_level_commands(sub) -> None:
         action="store_true",
         help="Also add this family's non-core skill names to Hermes config.yaml skills.disabled (non-destructive, update-safe).",
     )
-    capability_policy_disable.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Preview the affected workflows without writing the policy.",
-    )
-    capability_policy_disable.add_argument("--json", action="store_true", help="Print the full machine-readable change payload.")
-    capability_policy_disable.set_defaults(func=cmd_capability_policy_disable)
-    capability_policy_enable = capability_policy_sub.add_parser(
-        "enable",
-        help="Offer one capability family again.",
-    )
+    add_flag(capability_policy_disable, "--dry-run", "Preview the affected workflows without writing the policy.")
+    add_flag(capability_policy_disable, "--json", "Print the full machine-readable change payload.")
+    capability_policy_enable = add_command(capability_policy_sub, "enable", cmd_capability_policy_enable, "Offer one capability family again.")
     capability_policy_enable.add_argument("family", help="Capability family id, label, or short alias (for example memory).")
     capability_policy_enable.add_argument(
         "--unhide-in-hermes",
         action="store_true",
         help="Also remove this family's skill names from Hermes config.yaml skills.disabled.",
     )
-    capability_policy_enable.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Preview the affected workflows without writing the policy.",
-    )
-    capability_policy_enable.add_argument("--json", action="store_true", help="Print the full machine-readable change payload.")
-    capability_policy_enable.set_defaults(func=cmd_capability_policy_enable)
-    capability_policy_default_owner = capability_policy_sub.add_parser(
-        "default-build-owner",
-        help="Show, set, or clear the standing default coding owner for dag-ulw build nodes.",
+    add_flag(capability_policy_enable, "--dry-run", "Preview the affected workflows without writing the policy.")
+    add_flag(capability_policy_enable, "--json", "Print the full machine-readable change payload.")
+    capability_policy_default_owner = add_command(
+        capability_policy_sub, "default-build-owner", cmd_capability_policy_default_build_owner,
+        "Show, set, or clear the standing default coding owner for dag-ulw build nodes.",
     )
     capability_policy_default_owner.add_argument(
         "owner",
@@ -7517,23 +7359,14 @@ def _add_top_level_commands(sub) -> None:
         default=None,
         help="Built-in external owner (codex, claude-code), a configured executor id, or `off` to clear.",
     )
-    capability_policy_default_owner.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Preview the policy change without writing setup-profile.json.",
-    )
-    capability_policy_default_owner.add_argument(
-        "--json",
-        action="store_true",
-        help="Print the machine-readable policy status or change payload.",
-    )
-    capability_policy_default_owner.set_defaults(func=cmd_capability_policy_default_build_owner)
+    add_flag(capability_policy_default_owner, "--dry-run", "Preview the policy change without writing setup-profile.json.")
+    add_flag(capability_policy_default_owner, "--json", "Print the machine-readable policy status or change payload.")
     from .pr_delivery import add_pr_delivery_commands
 
     add_pr_delivery_commands(capability_policy_sub)
 
-    doctor = sub.add_parser("doctor", help="Check local OMH install health and Hermes skill registration.")
-    doctor.add_argument("--json", action="store_true", help="Print the full machine-readable doctor payload.")
+    doctor = add_command(sub, "doctor", cmd_doctor, "Check local OMH install health and Hermes skill registration.")
+    add_flag(doctor, "--json", "Print the full machine-readable doctor payload.")
     doctor.add_argument("--language", default=None, help=f"Human output language ({', '.join(LANGUAGE_CODES)}).")
     doctor.add_argument(
         "--no-personal-files",
@@ -7552,46 +7385,32 @@ def _add_top_level_commands(sub) -> None:
         ),
     )
     add_doctor_profile_isolation_argument(doctor)
-    doctor.set_defaults(func=cmd_doctor)
 
-    recommend = sub.add_parser("recommend", help="Map a task description to likely OMH workflow skills.")
+    recommend = add_command(sub, "recommend", cmd_recommend, "Map a task description to likely OMH workflow skills.")
     recommend.add_argument("task", nargs="+", help="Task description to map to OMH workflow skills.")
     recommend.add_argument("--limit", type=int, default=5, help="Maximum recommendations to return.")
-    recommend.add_argument("--json", action="store_true", help="Print the full machine-readable recommendation payload.")
-    recommend.set_defaults(func=cmd_recommend)
+    add_flag(recommend, "--json", "Print the full machine-readable recommendation payload.")
 
-    snippet = sub.add_parser("snippet", help="Print or write the workspace guidance snippet for agents.")
-    snippet.add_argument("--dry-run", action="store_true")
+    snippet = add_command(sub, "snippet", cmd_snippet, "Print or write the workspace guidance snippet for agents.")
+    add_flag(snippet, "--dry-run")
     snippet.add_argument("--output", default=None)
-    snippet.add_argument("--json", action="store_true", help="Print machine-readable output when writing to --output.")
-    snippet.set_defaults(func=cmd_snippet)
+    add_flag(snippet, "--json", "Print machine-readable output when writing to --output.")
 
-    probe = sub.add_parser("probe", help="Inspect observable OMH/Hermes capability surfaces.")
-    probe.add_argument(
-        "--parity",
-        action="store_true",
-        help="Include the OMH parity matrix for common oh-my agent runtime capability axes.",
-    )
-    probe.add_argument(
-        "--roadmap",
-        action="store_true",
-        help="Include next actions that separate product setup gaps from missing host/runtime evidence.",
-    )
-    probe.add_argument("--json", action="store_true", help="Print the full machine-readable capability payload.")
-    probe.set_defaults(func=cmd_probe)
+    probe = add_command(sub, "probe", cmd_probe, "Inspect observable OMH/Hermes capability surfaces.")
+    add_flag(probe, "--parity", "Include the OMH parity matrix for common oh-my agent runtime capability axes.")
+    add_flag(probe, "--roadmap", "Include next actions that separate product setup gaps from missing host/runtime evidence.")
+    add_flag(probe, "--json", "Print the full machine-readable capability payload.")
 
     profile = sub.add_parser("profile", help="List or inspect optional visible team role/profile packs.")
     profile_sub = profile.add_subparsers(dest="profile_command", required=True)
-    profile_list = profile_sub.add_parser("list")
-    profile_list.add_argument("--json", action="store_true", help="Print the full machine-readable profile pack catalog.")
-    profile_list.set_defaults(func=cmd_profile_list)
-    profile_inspect = profile_sub.add_parser("inspect")
+    profile_list = add_command(profile_sub, "list", cmd_profile_list)
+    add_flag(profile_list, "--json", "Print the full machine-readable profile pack catalog.")
+    profile_inspect = add_command(profile_sub, "inspect", cmd_profile_inspect)
     profile_inspect.add_argument("id")
-    profile_inspect.add_argument("--json", action="store_true", help="Print the full machine-readable profile pack payload.")
-    profile_inspect.set_defaults(func=cmd_profile_inspect)
-    profile_templates = profile_sub.add_parser(
-        "bot-templates", help="List the bot templates a new Hermes bot can be set up from (read only)."
+    add_flag(profile_inspect, "--json", "Print the full machine-readable profile pack payload.")
+    profile_templates = add_command(
+        profile_sub, "bot-templates", cmd_profile_bot_templates,
+        "List the bot templates a new Hermes bot can be set up from (read only).",
     )
     profile_templates.add_argument("id", nargs="?", default=None, help="Print one template by id.")
-    profile_templates.add_argument("--json", action="store_true", help="Print bot_template_catalog/v1 (or one bot_template/v1).")
-    profile_templates.set_defaults(func=cmd_profile_bot_templates)
+    add_flag(profile_templates, "--json", "Print bot_template_catalog/v1 (or one bot_template/v1).")

@@ -12,23 +12,20 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from ..installer import OmhError
 from ..maintenance.profile_isolation import (
     VERDICT_ISOLATED,
     compare_profile_isolation,
     parse_profile_ref,
 )
-from .common import _has_generic_failure_signal, _print_json
+from .common import _has_generic_failure_signal, _print_json, command_errors
 
 
 def run_profile_isolation(args: argparse.Namespace) -> int:
     """Compare the two supplied profile references and print the report."""
     first_text, second_text = args.profile_isolation
-    try:
+    with command_errors(ValueError):
         first = parse_profile_ref(first_text)
         second = parse_profile_ref(second_text)
-    except ValueError as exc:
-        raise OmhError(str(exc)) from exc
     report = compare_profile_isolation(first, second)
     if getattr(args, "json", False):
         _print_json(report)
