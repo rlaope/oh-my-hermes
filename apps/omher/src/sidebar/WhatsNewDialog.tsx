@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { useBackLayer } from "../app/backLayers";
 import { useNarrow } from "../app/narrow";
 import { useRestoreAsk } from "../app/restoreAsk";
-import { t } from "../i18n";
+import { lang, t } from "../i18n";
 import { openExternal } from "../lib/openExternal";
 import { isTopDialog } from "../lib/topDialog";
 import { releaseUrl } from "./updateFlow";
@@ -26,7 +26,7 @@ export function WhatsNewContent({
   boxRef?: React.RefObject<HTMLDivElement | null>;
   primaryRef?: React.RefObject<HTMLButtonElement | null>;
 }) {
-  const items = whatsNewItems(version);
+  const items = whatsNewItems(version, lang());
   return (
     <div className="upd-veil" data-testid="whats-new-veil" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
