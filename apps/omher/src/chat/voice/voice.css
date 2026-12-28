@@ -450,11 +450,11 @@
   align-items: center;
   gap: 6px;
 }
-.voice-call-act {
+.voice-call-act,
+.voice-call-end {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
   height: 26px;
   border-radius: var(--r-sm);
   border: 1px solid var(--line);
@@ -465,39 +465,25 @@
     background var(--dur-focus) var(--ease-out-quint),
     border-color var(--dur-focus) var(--ease-out-quint),
     color var(--dur-focus) var(--ease-out-quint);
+}
+.voice-call-act {
+  width: 26px;
 }
 .voice-call-act:hover {
   background: var(--active-row);
   border-color: var(--line-strong);
   color: var(--ink);
 }
-.voice-call-act.on {
+.voice-call-act.on,
+.voice-call-end:hover {
   border-color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, var(--raise));
   color: var(--danger);
 }
 .voice-call-end {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 26px;
   padding: 0 10px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--line);
-  background: var(--raise);
-  color: var(--body);
   font-size: 11.5px;
   font-weight: 500;
-  cursor: pointer;
-  transition:
-    background var(--dur-focus) var(--ease-out-quint),
-    border-color var(--dur-focus) var(--ease-out-quint),
-    color var(--dur-focus) var(--ease-out-quint);
-}
-.voice-call-end:hover {
-  border-color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, var(--raise));
-  color: var(--danger);
 }
 
 /* Live waveform strip, silence auto-pause state, interim preview, and code-preserving tidy chip */

@@ -222,25 +222,19 @@
     display: inline-flex;
   }
   .rm-board-toggle-btn,
-  .rm-ws-splitter {
+  .rm-ws-splitter,
+  .rm-row-avatars,
+  .rm-ws.split.narrow-board .rm-ws-chat,
+  .rm-ws.split.narrow-chat .rm-ws-right {
     display: none;
   }
   .rm-top-meta {
     min-width: 96px;
   }
-  .rm-row-avatars {
-    display: none;
-  }
   .rm-ws.split .rm-ws-chat {
     flex: 1 1 auto;
     max-width: none;
     border-right: 0;
-  }
-  .rm-ws.split.narrow-board .rm-ws-chat {
-    display: none;
-  }
-  .rm-ws.split.narrow-chat .rm-ws-right {
-    display: none;
   }
 }
 
@@ -254,7 +248,8 @@
   flex-shrink: 0;
 }
 
-.rmm-head {
+.rmm-head,
+.rmm-head-btn {
   display: flex;
   align-items: center;
   background: transparent;
@@ -265,10 +260,7 @@
   min-height: 30px;
   padding: 6px 10px;
   border: 0;
-  background: transparent;
   color: var(--ink);
-  display: flex;
-  align-items: center;
   gap: 7px;
   cursor: pointer;
   text-align: left;
@@ -748,10 +740,7 @@
   color: var(--ok-text);
 }
 
-.rmb-col.attn .rmb-col-h {
-  color: var(--needs-text);
-}
-
+.rmb-col.attn .rmb-col-h,
 .rmb-col.attn .rmb-col-ic {
   color: var(--needs-text);
 }
@@ -906,13 +895,17 @@
   color: var(--needs-text);
 }
 
-.rmb-step {
+.rmb-step,
+.rmb-ev {
   display: flex;
-  align-items: center;
   gap: 5px;
   font-size: 11px;
   color: var(--muted);
   line-height: 1.35;
+}
+
+.rmb-step {
+  align-items: center;
   word-break: break-word;
 }
 
@@ -926,12 +919,7 @@
 }
 
 .rmb-ev {
-  display: flex;
   align-items: flex-start;
-  gap: 5px;
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--muted);
 }
 
 .rmb-ev.ok {
@@ -1307,12 +1295,16 @@
   flex-shrink: 0;
 }
 
-.rmw-live-step {
-  font-size: 10px;
-  color: var(--muted);
+.rmw-live-step,
+.rmw-tile-model span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.rmw-live-step {
+  font-size: 10px;
+  color: var(--muted);
 }
 
 .rmw-tile-foot {
@@ -1338,12 +1330,6 @@
   color: var(--muted);
   min-width: 0;
   overflow: hidden;
-}
-
-.rmw-tile-model span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .rmw-tile-dot {

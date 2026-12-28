@@ -13,7 +13,8 @@
 .tk-bar:hover {
   background: var(--hover);
 }
-.tk-bar.on {
+.tk-bar.on,
+.tk-bar-ic.on {
   background: var(--raise2);
 }
 .tk-bar-main {
@@ -59,9 +60,6 @@
   color: var(--ink);
   opacity: 1;
   outline: 0;
-}
-.tk-bar-ic.on {
-  background: var(--raise2);
 }
 .tk-bar-threads {
   position: relative;
@@ -179,18 +177,21 @@
   gap: 6px;
   padding: 8px;
 }
-.tk-repo-in {
-  flex: 1;
-  min-width: 0;
+.tk-repo-in,
+.tk-repo-list button {
   height: 26px;
   padding: 0 8px;
   border-radius: var(--r-sm);
+  font-size: 12px;
+  font-family: var(--mono);
+}
+.tk-repo-in {
+  flex: 1;
+  min-width: 0;
   background: var(--raise2);
   border: 0;
   outline: 0;
   color: var(--ink);
-  font-size: 12px;
-  font-family: var(--mono);
 }
 .tk-repo-in:focus {
   box-shadow: inset 0 0 0 1px var(--muted);
@@ -204,11 +205,6 @@
 }
 .tk-repo-list button {
   text-align: left;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: var(--r-sm);
-  font-size: 12px;
-  font-family: var(--mono);
   color: var(--body);
 }
 .tk-repo-list button:hover,

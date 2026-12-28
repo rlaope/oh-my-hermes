@@ -179,17 +179,20 @@
   gap: 4px;
   flex-wrap: wrap;
 }
-.ops-bar-link {
-  display: inline-flex;
-  align-items: center;
+.ops-bar-link,
+.ops-bar-reset {
   height: 22px;
   padding: 0 8px;
   border-radius: var(--r-sm);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ops-bar-link {
+  display: inline-flex;
+  align-items: center;
   border: 1px solid var(--line-soft);
   background: var(--bg);
   color: var(--body);
-  font-size: 11px;
-  white-space: nowrap;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
 .ops-bar-link:hover {
@@ -208,14 +211,9 @@
   flex: none;
 }
 .ops-bar-reset {
-  height: 22px;
-  padding: 0 8px;
-  border-radius: var(--r-sm);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
-  white-space: nowrap;
 }
 .ops-bar-reset:hover {
   background: var(--raise2);
@@ -418,12 +416,16 @@
   flex: none;
   font-variant-numeric: tabular-nums;
 }
-.kb-card-sub {
-  font-size: 11.5px;
-  color: var(--muted);
+.kb-card-sub,
+.kb-card-bot,
+.kb-card-folder {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.kb-card-sub {
+  font-size: 11.5px;
+  color: var(--muted);
   line-height: 1.38;
 }
 .kb-card-sub.ask {
@@ -458,19 +460,11 @@
   color: var(--quiet);
   font-variant-numeric: tabular-nums;
 }
-.kb-card-bot {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .kb-card-folder {
   margin-left: auto;
   font-family: var(--mono);
   font-size: 10.5px;
   max-width: 110px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ---- Settings Appearance: Workspace layout actions ---- */

@@ -217,7 +217,10 @@
   transition: background 110ms ease, color 110ms ease;
 }
 .ov-kebab:hover,
-.ov-kebab.on {
+.ov-kebab.on,
+.ov-menu-item:hover,
+.ov-menu-item.on,
+.ov-drawer-close:hover {
   background: var(--hover);
   color: var(--ink);
 }
@@ -252,11 +255,6 @@
   text-align: left;
   cursor: pointer;
 }
-.ov-menu-item:hover,
-.ov-menu-item.on {
-  background: var(--hover);
-  color: var(--ink);
-}
 .ov-menu-chk {
   font-size: 11px;
   color: var(--muted);
@@ -287,10 +285,6 @@
   color: var(--muted);
   cursor: pointer;
 }
-.ov-drawer-close:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
 .ov-drawer .pn-card {
   border: 0;
   background: transparent;
@@ -313,43 +307,32 @@
 .ov-list-gap {
   margin-top: 6px;
 }
-.ov-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 32px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--body);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-  min-width: 0;
-  transition: background 110ms ease, color 110ms ease;
-}
-.ov-row:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
+.ov-row,
 .ov-item {
   display: flex;
   align-items: center;
-  gap: 8px;
   width: 100%;
-  min-height: 28px;
-  padding: 3px 6px;
   border: 0;
-  border-radius: 6px;
   background: transparent;
   color: var(--body);
-  font-size: 12.5px;
   text-align: left;
   cursor: pointer;
   min-width: 0;
   transition: background 110ms ease, color 110ms ease;
+}
+.ov-row {
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 6px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.ov-item {
+  gap: 8px;
+  min-height: 28px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 12.5px;
 }
 .ov-row:hover,
 .ov-item:hover {
@@ -362,7 +345,8 @@
   color: var(--muted);
 }
 .ov-row:hover svg,
-.ov-item:hover svg {
+.ov-item:hover svg,
+.ov-item:hover .ov-item-t {
   color: var(--ink);
 }
 .ov-label {
@@ -413,9 +397,6 @@
   text-overflow: ellipsis;
   color: var(--muted);
   font-size: 12.5px;
-}
-.ov-item:hover .ov-item-t {
-  color: var(--ink);
 }
 .ov-task-ic {
   flex: none;

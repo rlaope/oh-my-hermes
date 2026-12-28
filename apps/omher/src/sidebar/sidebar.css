@@ -1616,7 +1616,8 @@ body.row-dragging .bot-w .bot-new {
   display: flex;
   flex-direction: column;
 }
-.row-mi.row-mi-new {
+.row-mi.row-mi-new,
+.row-mi.row-mi-check {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1629,12 +1630,6 @@ body.row-dragging .bot-w .bot-new {
 .row-mi-new:hover .nt-ic,
 .row-mi-new:focus-visible .nt-ic {
   color: var(--ink);
-}
-.row-mi.row-mi-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
 }
 .row-mi-chk {
   width: 14px;
@@ -2048,25 +2043,28 @@ body.row-dragging .bot-w .bot-new {
   box-shadow: none;
   flex: none;
 }
+.side-mode-btn,
+.side-rail-btn {
+  height: 20px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background var(--dur-focus) var(--ease-out-quint),
+    color var(--dur-focus) var(--ease-out-quint);
+}
 .side-mode-btn {
   flex: 1 1 0;
   min-width: 0;
-  height: 20px;
   line-height: 20px;
   padding: 0 6px;
-  border: 0;
   border-radius: 5px;
-  background: transparent;
   color: var(--muted);
   font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  cursor: pointer;
-  transition:
-    background var(--dur-focus) var(--ease-out-quint),
-    color var(--dur-focus) var(--ease-out-quint);
 }
 .side-mode-btn:hover {
   color: var(--ink);
@@ -2092,18 +2090,11 @@ body.row-dragging .bot-w .bot-new {
 .side-rail-btn {
   flex: none;
   width: 20px;
-  height: 20px;
   margin-left: 2px;
   display: grid;
   place-items: center;
-  border: 0;
   border-radius: var(--r-sm);
-  background: transparent;
   color: var(--quiet);
-  cursor: pointer;
-  transition:
-    background var(--dur-focus) var(--ease-out-quint),
-    color var(--dur-focus) var(--ease-out-quint);
 }
 .side-rail-btn:hover {
   background: var(--hover);
@@ -2359,6 +2350,17 @@ body.row-dragging .bot-w .bot-new {
 .sr-item[data-tone="5"] .sr-badge {
   --sp-tone: var(--sp-5);
 }
+.sr-num,
+.sr-count {
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 /* Shortcut index appears cleanly on hover/focus as a micro pill, never colliding with the badge glyph at rest */
 .sr-num {
   position: absolute;
@@ -2370,14 +2372,6 @@ body.row-dragging .bot-w .bot-new {
   border-radius: var(--r-sm);
   background: var(--page);
   box-shadow: inset 0 0 0 1px var(--line);
-  display: grid;
-  place-items: center;
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--dur-focus) var(--ease-out-quint);
@@ -2417,14 +2411,6 @@ body.row-dragging .bot-w .bot-new {
   box-shadow:
     0 0 0 1.5px var(--page),
     inset 0 0 0 1px var(--line);
-  display: grid;
-  place-items: center;
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 .sr-add {
@@ -2505,7 +2491,8 @@ body.row-dragging .bot-w .bot-new {
   color: inherit;
   cursor: pointer;
 }
-.side-rooms-title:hover {
+.side-rooms-title:hover,
+.side-rooms-title:hover .side-rooms-chev {
   color: var(--ink);
 }
 .side-rooms-chev {
@@ -2515,9 +2502,6 @@ body.row-dragging .bot-w .bot-new {
   height: 12px;
   color: var(--quiet);
   transition: color 0.12s;
-}
-.side-rooms-title:hover .side-rooms-chev {
-  color: var(--ink);
 }
 .side-rooms-count {
   font-size: 10px;
