@@ -443,21 +443,19 @@ describe("server hardening regressions", () => {
     for (const [way, r, origin, access = null] of cases) expect(wayIn(r, origin, access), `${origin} ${JSON.stringify(r.headers)}`).toBe(way);
   });
 
-  it("lets a bot wait for a phone only at an address where a phone may answer", async () => {
+  it("tells the bridge the best way a phone can have at its address, and decides nothing by it", async () => {
     const ecdh = crypto.createECDH("prime256v1");
     const p256dh = ecdh.generateKeys().toString("base64url"), auth = crypto.randomBytes(16).toString("base64url");
     const access = { verify: async () => ({ email: "a@b.example" }) };
-    for (const [accepted, opts] of [
-      [true, { origin: "https://mac.tail1234.ts.net" }], [true, { origin: "http://127.0.0.1:8797" }],
-      [false, { origin: ORIGIN }], [false, { origin: "https://mac.tail1234.ts.net", access }],
+    for (const [way, opts] of [
+      ["tailscale", { origin: "https://mac.tail1234.ts.net" }], ["local", { origin: "http://127.0.0.1:8797" }],
+      ["unknown", { origin: ORIGIN }], ["cloudflare", { origin: "https://mac.tail1234.ts.net", access }],
     ]) {
-      const posts = [], calls = [];
-      const { push } = await serve({ ...opts, pushOpts: { askDelayMs: 0, transport: async (url) => (posts.push(url), { status: 201 }) } });
+      const bridge = await fakeBridge();
+      const { push } = await serve({ ...opts, watchPush: true, bridgeOf: async () => bridge.url });
       expect(push.subscribe({ endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh, auth } }).ok).toBe(true);
-      push.setBridgeCaller(async (op, params) => calls.push([op, params.accepted]));
-      push.handleBridgeEvent({ event: "secure.waiting", bot: "kami", request_id: "r", kind: "vault.code", left_s: 60 });
-      await vi.waitFor(() => expect(calls, opts.origin).toEqual([["secure.hold", accepted]]));
-      expect(posts).toHaveLength(accepted ? 1 : 0);
+      await vi.waitFor(() => expect(bridge.seen, opts.origin).toHaveLength(1));
+      expect(bridge.seen[0]).toMatchObject({ client: "phone", push: "1", way });
     }
   });
 

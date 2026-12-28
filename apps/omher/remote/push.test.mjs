@@ -722,7 +722,7 @@ describe("push privacy and durability", () => {
     function waiting({ status = 201, lang = "en", details = true, prefs, ...options } = {}) {
       vi.useFakeTimers();
       const phone = makeSubscriberKeys(), notes = [], calls = [];
-      const svc = service({ askDelayMs: 0, takesLogins: true, ...options, transport: async (_url, { body }) => {
+      const svc = service({ askDelayMs: 0, ...options, transport: async (_url, { body }) => {
         notes.push(JSON.parse(decryptWebPushPayload(body, phone.privateKey, phone.auth)));
         return { status: typeof status === "function" ? status() : status };
       } });
@@ -774,13 +774,6 @@ describe("push privacy and durability", () => {
         expect(w.notes).toEqual([]);
         expect(w.calls).toEqual([held(false)]);
       });
-
-    it.each([{ takesLogins: false }, { takesLogins: undefined }])("tells nobody and holds nobody where no phone may answer (%o)", async (options) => {
-      const w = waiting(options);
-      w.svc.handleBridgeEvent(ASK);
-      await w.tick();
-      expect([w.notes, w.calls]).toEqual([[], [held(false)]]);
-    });
 
     it("says nothing of a manager's password, a key or the sudo password", async () => {
       const w = waiting();

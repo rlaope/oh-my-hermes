@@ -6,7 +6,7 @@ import "./secure.css";
 import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import type { SecureKind } from "../../lib/protocol";
 import { phonePage, serverLabel, useServerMode } from "../../app/remote";
-import { askOpen, botShown, secureTitle, useStore, type SecureAnswer, type SecureFail, type SecureItem, type SecureWay } from "../../state/store";
+import { askOpen, botShown, secureTitle, useStore, type SecureAnswer, type SecureFail, type SecureItem } from "../../state/store";
 import { composing } from "../../lib/ime";
 import { t, type Key } from "../../i18n";
 import { useAskGate } from "./askGate";
@@ -28,9 +28,6 @@ export const DONE: Record<NonNullable<SecureItem["outcome"]>, { icon: string; te
   declined: { icon: "✕", text: "secure.declined" },
   unconfirmed: { icon: "–", text: "secure.unconfirmed" },
 };
-
-/** Why a login or a code cannot be typed on this phone. One place, with the bridge's SECURE_WAYS behind it. */
-const WAY: Record<SecureWay, Key> = { cloudflare: "secure.wayCloudflare", unknown: "secure.wayUnknown", insecure: "secure.insecure" };
 
 /** Why a card closed without an answer from here. One that ran out says what to do next. */
 export const closed = (why: SecureItem["expired"]): Key => (why === "timeout" ? "secure.timedOut" : EXPIRED_LABEL[why ?? "cancelled"]);
@@ -59,7 +56,7 @@ export function SecureCard({ bot, item }: { bot: string; item: SecureItem }) {
   const left = useLeft(item.until, open);
   const phoneOnly = item.waiting || (ask.computer_only && phonePage());
   const phoneKind = ask.kind === "vault.save_login" || ask.kind === "vault.code";
-  const elsewhere = item.waiting && phoneKind ? (s.secureWay ? WAY[s.secureWay] : "secure.notNow") : phoneOnly ? "secure.phone" : globalThis.isSecureContext ? null : "secure.insecure";
+  const elsewhere = item.waiting && phoneKind ? (s.secureWay ? "secure.phoneSoon" : "secure.notNow") : phoneOnly ? "secure.phone" : globalThis.isSecureContext ? null : "secure.insecure";
   const [filled, setFilled] = useState(false);
   const [err, setErr] = useState<Key | null>(() => (cleared.has(item.id) ? "secure.cleared" : null));
   const [shown, setShown] = useState(false);

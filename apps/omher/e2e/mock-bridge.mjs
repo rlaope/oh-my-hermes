@@ -2385,7 +2385,8 @@ const OPS = {
     endTurn(b.name, "done");
     return { status: p.decline ? "declined" : "taken" };
   },
-  /** From now on a phone is told only that a bot waits, as the bridge does on a way others can read. */
+  /** From now on a phone is told only that a bot waits, as the bridge does on every way that is not in its SECURE_WAYS.
+   *  Without it the mock takes a phone's login, which the shipped bridge does not yet. */
   "mock.secure_way": (p) => {
     secureWay = p.way ?? null;
     return {};
