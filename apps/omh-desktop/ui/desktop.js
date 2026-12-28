@@ -1,3 +1,4 @@
+import { openGateway, gatewayOpen, gatewayShortcut } from "./gateway.js"
 import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway } from "./updates.js"
 import { filterShop, shopAction } from "./shop.js"
 import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts } from "./recovery.js"
@@ -356,7 +357,7 @@ function filter() {
 }
 
 function visibleChat() {
-  return s.connected && !s.page && document.hasFocus() && !document.hidden ? s.c.stored : ""
+  return !gatewayOpen() && s.connected && !s.page && document.hasFocus() && !document.hidden ? s.c.stored : ""
 }
 function markRead() {
   const id = visibleChat()
@@ -1161,7 +1162,7 @@ function updateDraft(c) {
 function filesAdded(paths) {
   const c = s.c
   if (!paths?.length) return
-  if (!s.connected || s.restoring || s.updating || s.page || s.modal || viewing() || c.readOnly || c.pending || c.gap || s.busy) {
+  if (gatewayOpen() || !s.connected || s.restoring || s.updating || s.page || s.modal || viewing() || c.readOnly || c.pending || c.gap || s.busy) {
     releaseFiles(s, paths)
     return
   }
@@ -1622,6 +1623,10 @@ async function act(element) {
       return
     case "older":
       return refresh(true)
+    case "gateway":
+      render()
+      return openGateway(s, {rpc, invoke: window.__TAURI__.core.invoke, notify, refresh,
+        done: () => { markRead(); render() }})
     case "search":
       return palette()
     case "commands":
@@ -1916,6 +1921,7 @@ app.addEventListener("compositionend", () => {
   if ($(".micLive") || $(".decision")?.dataset.key !== s.c.decisions[0]?.request_id) render()
 })
 function dispatchShortcut(name) {
+  if (gatewayOpen()) return gatewayShortcut(name)
   if (viewing()) {
     if (name === "closeTab") closeViewer()
     return
@@ -1927,6 +1933,11 @@ function dispatchShortcut(name) {
 }
 
 document.addEventListener("keydown", (e) => {
+  if (gatewayOpen()) {
+    const key = shortcutFor(e)
+    if (key) { e.preventDefault(); gatewayShortcut(key) }
+    return
+  }
   if (s.restoring || s.updating || viewing() || e.isComposing || composing || e.keyCode === 229) return
   const key = e.key.toLowerCase()
   const command = e.metaKey || e.ctrlKey
@@ -2065,7 +2076,7 @@ followPointer()
 render()
 action(async () => {
   await listen(event, onDisconnect, filesAdded, active => {
-    const ready = active && s.connected && !s.restoring && !s.updating && !s.busy && !s.page && !s.modal && !viewing() &&
+    const ready = active && !gatewayOpen() && s.connected && !s.restoring && !s.updating && !s.busy && !s.page && !s.modal && !viewing() &&
       !s.c.readOnly && !s.c.pending && !s.c.gap
     document.documentElement.classList?.toggle("droppingFiles", ready)
   })

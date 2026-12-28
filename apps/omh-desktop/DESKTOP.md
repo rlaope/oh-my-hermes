@@ -66,6 +66,33 @@ For an unavailable gateway, **Browse local history** uses the local read-only in
 It shows up to 500 eligible conversations and a bounded transcript. Choose **Reconnect to
 Hermes** for live work. No prompts are queued offline or replayed after an ambiguous reply.
 
+## Gateway on this Mac
+
+Open **Gateway** in the top bar or press **⌘⇧G**. Escape returns to the
+previous view. Chat drafts and the selected Hermes profile stay in place.
+
+- **Conversations** groups locally saved messenger sessions by Hermes route,
+  newest first. Search titles, channels and previews, or filter by platform
+  and bot. Select a row to read it. The platform icon opens the recorded
+  Slack, Discord or Telegram destination when there is enough information
+  to build it. Reading here never sends a message or marks a thread read.
+- **Bots** lists local profiles and their verified gateway host, model and
+  platform status. Select a document to read SOUL.md, USER.md, MEMORY.md
+  or AGENTS.md when present. **Restart gateway** previews the affected
+  profiles and checks for active work. Recovery requires a replacement
+  process, its profiles and previously connected platforms to return.
+- **Graph** connects verified hosts to their bots and platforms. Click a
+  platform to filter the archive. Saved history can outlive its gateway.
+- **Usage** groups all locally recorded model counters by provider and model,
+  including background calls. Expand a model for the profile breakdown,
+  cache and reasoning tokens. Estimates and recorded costs may overlap.
+
+The archive reads local SQLite stores without joining or resuming a chat.
+It checks for changes about every 2.5 seconds while focused, uses bounded
+previews and reads one conversation at a time. It can show up to 1,500
+conversations from the latest 2,500 messenger sessions per profile.
+Closing the view releases its cache. Desktop does not import remote history.
+
 ## Suggestions, web links and active agents
 
 **Settings → General** controls the gray next prompt in an empty composer.

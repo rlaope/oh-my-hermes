@@ -40,6 +40,7 @@ class Peer:
                 {"id": "allowed", "title": "CLI", "source": "cli"},
                 {"id": "held", "title": "CLI", "source": "cli", "owner_runtime": "other"},
                 {"id": "remote", "source": "telegram", "resumable": True},
+                {"id": "moved", "source": "local", "created_source": "slack"},
                 {"id": "no", "source": "tui", "resumable": False},
             ]}
         if method == "session.active_list":
@@ -177,9 +178,10 @@ class TestBridge(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("session.resume", session_id="allowed")
         items = self.call("session.list")["sessions"]
-        self.assertEqual([True, False, False, False], [item["resumable"] for item in items])
+        self.assertEqual(["allowed", "held", "no"], [item["id"] for item in items])
+        self.assertEqual([True, False, False], [item["resumable"] for item in items])
         self.assertTrue(items[0]["needs_you"])
-        for name in ("held", "remote", "no", "invented"):
+        for name in ("held", "remote", "moved", "no", "invented"):
             with self.assertRaises(ValueError):
                 self.call("session.resume", session_id=name)
         self.assertEqual(self.call("session.transcript", session_id="held")["history"][0]["content"], "read me")

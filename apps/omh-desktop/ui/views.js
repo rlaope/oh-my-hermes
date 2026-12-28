@@ -45,6 +45,7 @@ export const commands = [
   ["review", "review", "Review changes"],
   ["terminal", "term", "Terminal activity"],
   ["browser", "globe", "Browser"],
+  ["gateway", "gateway", "Gateway conversations and bots", keys.gateway],
   ["agentWork", "agents", "Agent activity"],
   ["btw", "chat", "Ask a side question"],
   ["models", "box", "Switch model"],
@@ -137,6 +138,7 @@ function topbar(s) {
         )
       : "") +
     (c.id && !s.page && !c.readOnly ? ic("fork", "branch", "Fork conversation") : "") +
+    ic("gateway", "gateway", "Gateway (" + keys.gateway + ")") +
     ic("search", "search", "Find actions and work (" + keys.search + ")") +
     (s.offline
       ? '<small class="tag">Local history · Read only</small>'

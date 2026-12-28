@@ -7,7 +7,7 @@ const shift = mac ? "⇧" : "Shift+"
 const alt = mac ? "⌥" : "Alt+"
 export const keys = {
   new: mod + "N", newTab: mod + "T", closeTab: mod + "W", reopenTab: mod + shift + "T",
-  attention: mod + shift + "I", nextTab: "Ctrl+Tab", previousTab: "Ctrl+Shift+Tab",
+  gateway: mod + shift + "G", attention: mod + shift + "I", nextTab: "Ctrl+Tab", previousTab: "Ctrl+Shift+Tab",
   project: mod + "O", files: mod + "P", commands: mod + shift + "P", search: mod + "K",
   collapse: mod + "B", overview: mod + alt + "O", settings: mod + ",", shortcuts: mod + "/",
 }
@@ -16,7 +16,7 @@ const codes = {
   KeyN: "new", KeyT: "newTab", KeyW: "closeTab", KeyO: "project", KeyP: "files",
   KeyK: "search", KeyB: "collapse", KeyF: "findMemory", Comma: "settings", Slash: "shortcuts",
 }
-const shifted = { KeyI: "attention", KeyT: "reopenTab", KeyP: "commands", BracketLeft: "previousTab", BracketRight: "nextTab" }
+const shifted = { KeyG: "gateway", KeyI: "attention", KeyT: "reopenTab", KeyP: "commands", BracketLeft: "previousTab", BracketRight: "nextTab" }
 
 // Resolve non-Latin layouts by physical key. Keep macOS Control text bindings,
 // AltGr, composition, and unrelated combinations in the native editor.
@@ -37,7 +37,7 @@ export function shortcutAllowed(s, action) {
   if (typeof action !== "string" || (!Object.hasOwn(keys, action) && !/^tabNumber:[1-9]$/.test(action))) return false
   if (action === "closeTab") return true
   if (!s.connected || s.busy || s.modal) return false
-  if (s.offline && !["search", "settings", "collapse", "shortcuts"].includes(action)) return false
+  if (s.offline && !["search", "settings", "collapse", "shortcuts", "gateway"].includes(action)) return false
   return !s.page || !["files", "overview"].includes(action)
 }
 
@@ -56,7 +56,7 @@ export function shortcutSheet(offline = false) {
       ["Find in memory entries", mod + "F"],
     ]],
     ["Navigation", [
-      ["Search", keys.search], ["Toggle sidebar", keys.collapse],
+      ["Search", keys.search], ["Gateway", keys.gateway], ["Toggle sidebar", keys.collapse],
       ["Settings", keys.settings], ["Keyboard shortcuts", keys.shortcuts],
       ["Dismiss or go back", "Esc"],
     ]],

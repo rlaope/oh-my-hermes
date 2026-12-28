@@ -158,14 +158,18 @@ def session_list(call, profile, page=""):
                 for k in ("id", "session_key") if isinstance(row.get(k), str)}
     raw = {row["id"]: row for row in rows(answer.get("sessions")) if isinstance(row.get("id"), str)}
     sessions = []
+    local = ("", "cli", "tui", "desktop", "local")
     for row in session_rows(answer):
+        origin = str(raw[row.id].get("created_source") or "").lower()
+        if row.source.lower() not in local or origin not in local:
+            continue
         status = statuses.get(row.id, "working" if row.running else "idle")
         sessions.append({
             "id": row.id, "title": row.title, "preview": row.preview, "updated": row.activity_at,
             "message_count": row.message_count, "cwd": raw[row.id].get("cwd", ""),
             "source": row.source, "status": status, "active": status in ("working", "starting", "waiting"),
             "running": status in ("working", "starting"), "needs_you": status == "waiting",
-            "resumable": not row.read_only and row.source.lower() in ("", "cli", "tui", "desktop", "local"),
+            "resumable": not row.read_only,
         })
     return {"sessions": sessions, "next_page": answer.get("next_page")}
 

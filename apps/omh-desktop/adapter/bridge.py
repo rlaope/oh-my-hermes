@@ -16,6 +16,7 @@ from omh.tui.gateway import Event, GatewayCallError, GatewayExited, GatewayTimeo
 # Finder launches this entry with -I. Only add packaged siblings, never the selected project.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import Environment, files, preview, project_directory, project_fields, project_kind, workspace  # noqa: E402
+from gateway_monitor import GatewayMonitor, MONITOR_READS  # noqa: E402
 from offline import LocalHistory, stored_folders  # noqa: E402
 from chat_media import Media  # noqa: E402
 import protocol as rpc  # noqa: E402
@@ -430,6 +431,7 @@ def _still_starting(error):
 class Bridge:
     def __init__(self, emit, environment=Environment, client=rpc.DesktopClient):
         self.emit, self.environment, self.client = emit, environment, client
+        self.monitor = GatewayMonitor(environment)
         self.connection = None
 
     def close(self):
@@ -516,12 +518,13 @@ def main():
 
     bridge = Bridge(emit)
     readers = ThreadPoolExecutor(max_workers=4)
+    archive = ThreadPoolExecutor(max_workers=1)
     threading.Thread(target=receive, daemon=True).start()
 
     def query(connection, request_id, method, params):
         try:
             answer = connection.read(method, params)
-            if connection is not bridge.connection:
+            if connection is not bridge.monitor and connection is not bridge.connection:
                 raise ValueError("This profile has been disconnected.")
             write({"id": request_id, "result": answer})
         except Exception as exc:
@@ -555,7 +558,9 @@ def main():
                     raise ValueError("Expected a JSON request.")
                 request_id = frame.get("id")
                 method, params = rpc.text(frame.get("method"), 64), frame.get("params", {})
-                if method in READS and bridge.connection:
+                if method in MONITOR_READS:
+                    archive.submit(query, bridge.monitor, request_id, method, params)
+                elif method in READS and bridge.connection:
                     readers.submit(query, bridge.connection, request_id, method, params)
                 else:
                     write({"id": request_id, "result": bridge.handle(method, params)})
@@ -564,6 +569,7 @@ def main():
     finally:
         bridge.close()
         readers.shutdown(wait=False, cancel_futures=True)
+        archive.shutdown(wait=False, cancel_futures=True)
 
 
 if __name__ == "__main__":

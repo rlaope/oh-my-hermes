@@ -15,7 +15,7 @@ function activeChat(c) {
 }
 
 function updateBlock(s) {
-  if (s.restarting) return "A restart is already in progress."
+  if (s.restarting || s.gatewayRestarting) return "A restart is already in progress."
   if (s.updating) return "An update is already in progress."
   if (s.restoring) return "Wait for Desktop to reconnect before updating."
   if (!s.connected) return "Open a profile before updating."

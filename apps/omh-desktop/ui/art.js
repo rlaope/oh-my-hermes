@@ -1,5 +1,6 @@
 const $ = (x) => document.querySelector(x)
 const paths = {
+  gateway: "M9 6a3 3 0 1 1 6 0 3 3 0 1 1-6 0ZM2 18a3 3 0 1 1 6 0 3 3 0 1 1-6 0Zm14 0a3 3 0 1 1 6 0 3 3 0 1 1-6 0ZM10.5 9l-4 6m7-6 4 6M8 18h8",
   inbox: "M3 13l3-9h12l3 9v7H3zM3 13h5l2 3h4l2-3h5",
   keyboard: "M3 5h18v14H3zM6 9h.5M10 9h.5M14 9h.5M18 9h.5M6 12h.5M10 12h.5M14 12h.5M18 12h.5M9 15h6",
   todo: "M3 6l1.7 1.7L8 4.4M3 13l1.7 1.7L8 11.4M4 20h1M11 6h10M11 13h10M11 20h10",
