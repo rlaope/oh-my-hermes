@@ -119,8 +119,8 @@ jobs:
           # index -- always empty after checkout, so it would always pass.
           fetch-depth: 0
           # Keep all base blobs for the PR diff. Other shards need the full
-          # tree and small historical locale sources, but no old media.
-          filter: ${{ (github.event_name != 'pull_request' || matrix.shard != 0) && 'blob:limit=1m' || '' }}
+          # tree and the pinned locale sources (currently under 180 KiB).
+          filter: ${{ (github.event_name != 'pull_request' || matrix.shard != 0) && 'blob:limit=256k' || '' }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         id: interpreter
         with:
@@ -284,7 +284,7 @@ jobs:
         with:
           # Locale review tests authenticate source blobs pinned to earlier commits.
           fetch-depth: 0
-          filter: blob:limit=1m
+          filter: blob:limit=256k
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         id: interpreter
         with:

@@ -1147,10 +1147,10 @@ class EventLaneAggregateTests(AggregateFixture):
         self.assertNotIn("sparse-checkout:", tests)
         linux_checkout, windows_job = tests.split("\n  test-windows:\n", 1)
         self.assertIn(
-            "filter: ${{ (github.event_name != 'pull_request' || matrix.shard != 0) && 'blob:limit=1m' || '' }}",
+            "filter: ${{ (github.event_name != 'pull_request' || matrix.shard != 0) && 'blob:limit=256k' || '' }}",
             linux_checkout,
         )
-        self.assertIn("fetch-depth: 0\n          filter: blob:limit=1m", windows_job)
+        self.assertIn("fetch-depth: 0\n          filter: blob:limit=256k", windows_job)
         self.assertIn("sparse-checkout: tools/test_sharding", aggregate.split("\n  distribution:", 1)[0])
         header = workflow.split("\n\n")[1]
         self.assertTrue(header.startswith("on:\n"), header)
