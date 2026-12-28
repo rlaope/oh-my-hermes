@@ -13,6 +13,13 @@ to run, what to report, and what is still unobserved after install.
 
 ## Standalone Desktop installation
 
+Use the [OMH Desktop downloads](https://omher.app/#desktop) for Apple Silicon
+and Intel Macs, Windows x64 or Linux x64 (.deb or AppImage). On Windows and
+Linux, install Hermes Agent and OMH first and run `omh setup`. The downloads
+include SHA256 checksums. Mac archives use ad hoc signing and the Windows
+installer is unsigned. See the [desktop guide](../apps/omh-desktop/DESKTOP.md)
+for setup and feature availability.
+
 To install the standalone Oh-My-Hermes Desktop app on macOS, run
 
 ```sh

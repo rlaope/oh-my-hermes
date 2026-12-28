@@ -1,8 +1,16 @@
+// The native picker returns drive, UNC or extended-length paths on Windows.
+// Preserve the original selection for Hermes. The adapter validates the directory.
+export function isProjectPath(path) {
+  if (typeof path !== "string" || path.includes("\0")) return false
+  return path.startsWith("/") || /^(?:\\\\\?\\)?[a-z]:[\\/]/i.test(path) ||
+    /^\\\\(?:\?\\UNC\\)?[^?./\\][^\\/]*[\\/][^\\/]+/i.test(path)
+}
+
 // A fresh draft never inherits a directory from the launching process or a previous chat.
 export function projectArgs(c) {
   if (c.info.project === "none") return { project: "none" }
   const cwd = c.info.cwd
-  if (c.info.project === "folder" && typeof cwd === "string" && cwd.startsWith("/"))
+  if (c.info.project === "folder" && isProjectPath(cwd))
     return { project: "folder", cwd }
   return null
 }
@@ -26,7 +34,7 @@ export function recentProjects(profile, storage, folder = "") {
     // Choosing a folder still works when preference storage is unavailable.
   }
   const paths = [
-    ...new Set([folder, ...list].filter((x) => typeof x === "string" && x.startsWith("/"))),
+    ...new Set([folder, ...list].filter(isProjectPath)),
   ].slice(0, 8)
   if (folder) {
     try {

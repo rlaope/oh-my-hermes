@@ -1,4 +1,5 @@
 import { updateNotice } from "./updates.js"
+import { isProjectPath } from "./project.js"
 import { liveWorking, sessionGroup } from "./inbox.js"
 import { keys } from "./shortcuts.js"
 import { attentionItems } from "./attention.js"
@@ -30,8 +31,10 @@ export function grouping(profile, mode, storage = globalThis.localStorage) {
 export function sessionProject(session, live) {
   const row = live?.info?.project || live?.info?.cwd ? live.info : session
   if (row.project === "none") return "none"
-  if (typeof row.cwd === "string" && row.cwd.startsWith("/")) return row.cwd.replace(/\/+$/, "") || "/"
-  return "unknown"
+  if (!isProjectPath(row.cwd)) return "unknown"
+  if (row.cwd.startsWith("/")) return row.cwd.replace(/\/+$/, "") || "/"
+  const key = row.cwd.replaceAll("/", "\\").replace(/\\+$/, "")
+  return key.endsWith(":") ? key + "\\" : key
 }
 
 const statuses = ["Needs you", "Working", "Unread", "Idle"]
@@ -52,9 +55,10 @@ export function sessionGroups(s) {
     groups.get(key).rows.push({ session, i, live, status })
   })
   if (!projects) return statuses.filter((k) => groups.has(k)).map((k) => ({ ...groups.get(k), label: k }))
-  const folders = [...groups.keys()].filter((k) => k.startsWith("/"))
+  const folders = [...groups.keys()].filter(isProjectPath)
   // Shortest unique path suffix keeps similarly named checkouts distinguishable.
-  const paths = folders.map((path) => path.split("/").filter(Boolean))
+  const separator = path => path.startsWith("/") ? "/" : "\\"
+  const paths = folders.map((path) => path.split(separator(path)).filter(Boolean))
   const root = new Map()
   const counts = paths.map((parts) => {
     let node = root
@@ -71,7 +75,7 @@ export function sessionGroups(s) {
   })
   folders.forEach((key, i) => {
     const length = counts[i].findIndex((entry) => entry.count === 1) + 1
-    const label = length ? paths[i].slice(-length).join("/") : key
+    const label = length ? paths[i].slice(-length).join(separator(key)) : key
     groups.get(key).label = ["No project", "Unknown folder"].includes(label) ? key : label
   })
   if (groups.has("none")) groups.get("none").label = "No project"
@@ -105,7 +109,7 @@ function thread(s, { session, i, live, status }) {
 function groupView(s, { key, label, rows }) {
   const projects = s.groupBy === "projects"
   const folded = s.folded?.has(key)
-  const folder = key.startsWith("/")
+  const folder = isProjectPath(key)
   const tooltip = folder ? key : label
   const symbol = folder ? "folder" : key === "none" ? "chat" : "stack"
   const waiting = rows.filter(row => row.status === "Needs you").length

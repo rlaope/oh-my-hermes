@@ -30,7 +30,7 @@ function outcome(row, result) {
 
 function describe(name, args, result, phase, cwd) {
   const file = first(args.path, args.file_path, args.filename, name === "vision_analyze" && args.image_url)
-  const display = file && cwd && file.startsWith(cwd + "/") ? file.slice(cwd.length + 1) :
+  const display = file && cwd && (file.startsWith(cwd + "/") || file.startsWith(cwd + "\\")) ? file.slice(cwd.length + 1) :
     file.replace(/^.*[\\/]/, "")
   // Only shorten a redundant cd into this very workspace, and only in the summary.
   const command = first(args.command, args.cmd)

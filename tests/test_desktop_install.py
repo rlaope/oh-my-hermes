@@ -20,6 +20,17 @@ from omh.commands.main import build_parser
 
 
 class DesktopInstallLockTests(unittest.TestCase):
+    def test_other_hosts_get_the_download_page_without_a_false_mac_installation_status(self):
+        for system in ("Linux", "Windows"):
+            with self.subTest(system=system), patch.object(desktop.platform, "system", return_value=system):
+                result = desktop.status()
+                self.assertFalse(result["supported"])
+                self.assertIsNone(result["installed"])
+                self.assertNotIn("path", result)
+                self.assertEqual(result["downloads"], "https://omher.app/#desktop")
+                with self.assertRaisesRegex(desktop.DesktopInstallError, "omher.app/#desktop"):
+                    desktop.release_url()
+
     def test_install_lock_is_mac_only_exclusive_and_rejects_linked_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -19,6 +19,7 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Requ
 import zipfile
 
 APP_NAME = "Oh-My-Hermes.app"
+DOWNLOAD_PAGE = "https://omher.app/#desktop"
 BUNDLE_ID = "dev.ohmyhermes.desktop"
 RELEASE_ROOT = "https://github.com/rlaope/oh-my-hermes/releases/download/omh-desktop-latest/"
 RELEASE_HOSTS = frozenset({"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
@@ -45,7 +46,10 @@ class _ReleaseRedirect(HTTPRedirectHandler):
 def release_url() -> str:
     architecture = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86_64", "amd64": "x86_64"}.get(platform.machine().lower())
     if platform.system() != "Darwin" or architecture is None:
-        raise DesktopInstallError("Desktop installation currently supports Apple Silicon and Intel Macs.")
+        raise DesktopInstallError(
+            "The CLI installer supports Apple Silicon and Intel Macs. "
+            f"For Windows and Linux packages, visit {DOWNLOAD_PAGE}"
+        )
     return RELEASE_ROOT + f"Oh-My-Hermes-macos-{architecture}.zip"
 
 
@@ -177,6 +181,9 @@ def _validate(app: Path) -> dict:
 
 
 def status(*, home: Path | None = None) -> dict:
+    if platform.system() != "Darwin":
+        return {"schema_version": "omh_desktop_install/v1", "installed": None,
+                "supported": False, "downloads": DOWNLOAD_PAGE}
     app = (home or Path.home()) / "Applications" / APP_NAME
     base = {"schema_version": "omh_desktop_install/v1", "installed": False, "path": str(app)}
     if app.exists() or app.is_symlink():

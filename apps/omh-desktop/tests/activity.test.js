@@ -158,6 +158,35 @@ test("Image calls stay together and visible before a long terminal run, with all
   assert.doesNotMatch(html, /earlier steps/)
 })
 
+test("restoring out-of-order and reused tool IDs preserves the original call positions", () => {
+  const { messages } = conversation({ history: [
+    { role: "assistant", tool_calls: [
+      { id: "a", name: "first", args: "original" }, { id: "b", name: "second" }, { name: "no id" },
+    ] },
+    { role: "assistant", content: "Continued", tool_calls: [{ call_id: "a", name: "third" }] },
+    { role: "function", tool_id: "a", content: "latest" },
+    { role: "tool", tool_call_id: "b", content: "parallel" },
+    { role: "tool", tool_call_id: "a", content: "earliest", args: "fallback" },
+    { role: "tool", tool_call_id: "a", name: "extra", content: "standalone" },
+    { role: "tool", name: "no id", content: "unnamed" },
+  ] })
+  assert.deepEqual(messages.map(m => [m.name, m.text]), [
+    ["first", "earliest"], ["second", "parallel"], ["no id", ""], [undefined, "Continued"],
+    ["third", "latest"], ["extra", "standalone"], ["no id", "unnamed"],
+  ])
+  assert.equal(messages[0].args, "original")
+  assert.equal(messages[2].missing, true)
+})
+
+test("compact tool-only histories retain every result in chronological order", () => {
+  const history = Array.from({ length: 5000 }, (_, i) => ({
+    role: "tool", name: "read_file", tool_call_id: "id-" + i, content: "result " + i,
+  }))
+  const { messages } = conversation({ history })
+  assert.deepEqual(messages.map(m => m.text), history.map(m => m.content))
+  assert.ok(messages.every(m => m.finished && !m.missing))
+})
+
 test("Only successful tool images get a completion label, even through a history wrapper", () => {
   const history = [
     { role: "assistant", tool_calls: [{ id: "a", function: { name: "tool_call",

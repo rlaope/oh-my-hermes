@@ -16,6 +16,8 @@ def cmd_desktop(args) -> int:
         raise OmhError(str(exc)) from exc
     if args.json:
         print(json.dumps(result))
+    elif result.get("supported") is False:
+        print(f"Desktop status is available on macOS. Download Windows and Linux packages at {result['downloads']}")
     elif result.get("installed"):
         print(f"Oh-My-Hermes Desktop {result['version']}\n{result['path']}")
         if args.desktop_command == "install":

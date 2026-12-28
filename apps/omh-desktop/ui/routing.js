@@ -122,7 +122,7 @@ function folderTarget(c) {
 
 function scope(s, r) {
   if (!folderTarget(s.c)) return ""
-  const name = r?.project?.name || s.c.info.cwd.split("/").filter(Boolean).pop() || "/"
+  const name = r?.project?.name || s.c.info.cwd.split(/[\\/]/).filter(Boolean).pop() || "/"
   const local = !!r?.target
   return '<div class="row routingScopes"><div class="row routeSwitch" role="group" aria-label="Routing scope">' +
     btn("routeProfile", "Profile", "", "Edit profile defaults", r?.pending, !local) +

@@ -46,6 +46,9 @@ export const textOf = (content) =>
 
 function historyRows(history = []) {
   const rows = []
+  // A compact history can contain thousands of tool results with no call row.
+  // Index only unmatched calls, preserving newest-first matching for reused IDs.
+  const pending = new Map()
   for (const m of history) {
     const images = imageList(m.images)
     const parts = m.content ?? m.text
@@ -53,7 +56,9 @@ function historyRows(history = []) {
       ? parts.filter(p => !p?.type?.includes("image")) : parts)
     if (m.role === "tool" || m.role === "function") {
       const key = m.tool_call_id || m.tool_id
-      const old = key && rows.findLast(r => r.call === key && r.missing)
+      const calls = pending.get(key)
+      const old = calls?.pop()
+      if (calls?.length === 0) pending.delete(key)
       const args = old?.args?.trim() && old.args !== "{}" ? old.args : textOf(m.args ?? "")
       const result = { text, args, images, viewed: m.image_viewed === true, context: m.context, duration: m.duration_s, missing: false,
         projected: !text.trim(), status: m.status }
@@ -68,7 +73,7 @@ function historyRows(history = []) {
         role: m.role, text, history: true, ...(images.length && { images }), ...(documents.length && { documents }),
       })
       for (const call of Array.isArray(m.tool_calls) ? m.tool_calls : []) {
-        rows.push({
+        const row = {
           role: "tool",
           call: call.id || call.call_id,
           missing: true,
@@ -76,7 +81,12 @@ function historyRows(history = []) {
           args: textOf(call.function?.arguments ?? call.args),
           text: "",
           finished: true,
-        })
+        }
+        rows.push(row)
+        if (row.call) {
+          if (!pending.has(row.call)) pending.set(row.call, [])
+          pending.get(row.call).push(row)
+        }
       }
     }
   }
