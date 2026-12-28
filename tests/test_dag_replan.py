@@ -33,8 +33,7 @@ class DagReplanTests(unittest.TestCase):
         self.assertIn("Exhausted nodes stay failed", reference)
 
     def test_only_last_default_repair_carries_failure_evidence_and_new_approach_instruction(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             original = call(action="define", run="feat", nodes=[node("api")])
             self.assertNotIn("Re-plan:", calls_by_node(original)["api"]["context"])
             call(action="settle", run="feat", node="api", outcome="failed", reason="test_api: schema mismatch")
@@ -62,8 +61,7 @@ class DagReplanTests(unittest.TestCase):
                 self.assertLessEqual(len("Re-plan:" + block), 1200)
 
     def test_last_repair_say_names_root_and_replan(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=[node("api")])
             call(action="settle", run="feat", node="api", outcome="failed")
             first = call(action="repair", run="feat", node="api", nodes=[node("fix")])
@@ -75,8 +73,7 @@ class DagReplanTests(unittest.TestCase):
             self.assertIn("briefed to re-plan", last.get("say", ""))
 
     def test_provider_flags_and_interrupted_child_remain_evidence_not_plan_failures(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api"), node("unrelated")])
             call(action="settle", run="feat", node="unrelated", outcome="failed", reason="unrelated failure")
             retry = call(action="settle", run="feat", node="api", outcome="failed", provider_error=True,
@@ -100,8 +97,7 @@ class DagReplanTests(unittest.TestCase):
             self.assertIn("retrying the same approach is right; say so in the handoff", block)
 
     def test_failure_lines_are_latest_six_in_settle_order_and_block_is_bounded(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="feat", nodes=[node("api")])
             call(action="settle", run="feat", node="api", outcome="failed", reason="old root reason")
             ids = [f"repair-{index}-" + "x" * 23 for index in range(7)]
@@ -123,8 +119,7 @@ class DagReplanTests(unittest.TestCase):
             self.assertLessEqual(len(block), 1200)
 
     def test_long_strategy_fits_beside_six_provider_failures_in_an_extended_run(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             root = "a" * 32
             ids = [f"fail-{i}-" + "z" * 25 for i in range(6)]
             call(action="define", run="feat", nodes=[node(root)], max_repair_cycles=10)
@@ -154,8 +149,7 @@ class DagReplanTests(unittest.TestCase):
             self.assertIn("retrying the same approach is right", block)
 
     def test_verification_root_still_reruns_after_last_repair_without_replan(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("verify", role="verify"),
                                                      node("after", depends_on=("verify",))])
             call(action="settle", run="feat", node="verify", outcome="failed", reason="test_output: first failure")
@@ -180,8 +174,7 @@ class DagReplanTests(unittest.TestCase):
 
     def test_last_repair_note_keeps_the_export_instruction_for_a_chosen_coding_owner(self) -> None:
         # Mutation: hand the re-plan sentence to _ready as `say` again; it then replaces the export instruction.
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             choose(home, "codex")
             call(action="define", run="feat", goal="g", nodes=[node("api", scope=("src/api.py",), owner="codex")])
             call(action="export", run="feat", owner="codex")
@@ -195,8 +188,7 @@ class DagReplanTests(unittest.TestCase):
             self.assertLess(last["say"].index("action=export"), last["say"].index("last repair cycle"))
 
     def test_last_repair_note_keeps_the_no_free_slot_instruction(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api")])
             call(action="settle", run="feat", node="api", outcome="failed", reason="r1")
             call(action="repair", run="feat", node="api", nodes=[node("fix")])

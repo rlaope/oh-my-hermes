@@ -106,8 +106,7 @@ class NamedSituationTests(NudgeTestCase):
 
     def test_a_node_past_the_stuck_mark_names_status(self) -> None:
         moment = time.time()
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(moment, action="define", run="feat", nodes=[node("api")])
             child_started(home, "feat", "api", now=moment + 5)
             below = line(home, moment + HOUR - 1)
@@ -458,8 +457,7 @@ class SilentTests(NudgeTestCase):
 
     def test_a_finished_run_gets_nothing(self) -> None:
         moment = time.time()
-        with self.subTest(state="done"), homes() as home:
-            slots_table(home)
+        with self.subTest(state="done"), homes(with_slots=True) as home:
             at(moment, action="define", run="feat", nodes=[node("a")])
             child_started(home, "feat", "a", now=moment + 1)
             stop(home, "child-a", now=moment + 2)

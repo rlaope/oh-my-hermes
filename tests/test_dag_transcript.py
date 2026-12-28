@@ -90,8 +90,7 @@ class MomentTests(unittest.TestCase):
         from omh.tui.panels import dag_run_summary
 
         self.assertEqual(dag_block.VERDICTS, dag_run.VERDICTS)
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="export", name="export feature", nodes=NODES[:2])
             for node_id in ("api", "ui"):
                 handoff(home, "export", node_id)
@@ -110,8 +109,7 @@ class MomentTests(unittest.TestCase):
 class BlockTests(unittest.TestCase):
     def _graphs(self) -> tuple[dict, dict]:
         """The plan (two producers fanning in to a verification) and the same run after a repair."""
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="export", name="export feature", nodes=NODES)
             plan = build_delegation_graph(home.omh, home.hermes, PARENT)
             call(action="settle", run="export", node="ui", outcome="failed")
@@ -166,8 +164,7 @@ class BlockTests(unittest.TestCase):
                  node("docs", label="Export docs", prompt="TASK: Add the CSV endpoint to the API. Keep the JSON one."),
                  node("cli", label="Export CLI", prompt="Document the flag VERIFY: run `omh --help`"),
                  node("move", label="Move callers", prompt=f"TASK: {long_task}\nSTOP WHEN: green")]
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="export", name="export feature", nodes=nodes)
             built = build_delegation_graph(home.omh, home.hermes, PARENT)
         summaries = {item["dag_node"]: item.get("summary") for item in built["nodes"] if item.get("dag_node")}
@@ -437,8 +434,7 @@ class ToolRowTests(unittest.TestCase):
 
 class PagerTests(unittest.TestCase):
     def test_dag_closes_a_runs_graph_with_its_critical_path_and_bottlenecks(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="export", name="export feature", nodes=NODES)
             graph = build_delegation_graph(home.omh, home.hermes, PARENT)
         app, _client = make_app(rows=30, cols=120)

@@ -42,8 +42,7 @@ class OpenForTests(unittest.TestCase):
 
     def test_an_open_node_says_how_long_it_has_been_open_and_others_do_not(self) -> None:
         moment = time.time()
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(moment, action="define", run="feat", nodes=[node("api"), node("docs", depends_on=("api",))])
             child_started(home, "feat", "api", now=moment + 5)
             status = at(moment + 125, action="status", run="feat")
@@ -57,8 +56,7 @@ class OpenForTests(unittest.TestCase):
 
     def test_a_returned_node_counts_until_it_is_settled(self) -> None:
         moment = time.time()
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(moment, action="define", run="feat", nodes=[node("api")])
             child_started(home, "feat", "api", now=moment + 5)
             stop(home, "child-api", now=moment + 60)
@@ -67,8 +65,7 @@ class OpenForTests(unittest.TestCase):
 
     def test_offering_a_node_again_does_not_reset_its_age(self) -> None:
         moment = time.time()
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(moment, action="define", run="feat", nodes=[node("api")])
             again = moment + dag_run.HANDOUT_STALE_SECONDS + 1
             reoffered = at(again, action="ready", run="feat")
@@ -84,8 +81,7 @@ class StuckWarningTests(unittest.TestCase):
 
     def test_a_running_node_past_the_mark_is_named_with_its_age_and_what_to_check(self) -> None:
         moment = time.time()
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(moment, action="define", run="feat",
                nodes=[node("api", label="Build the API"), node("docs", depends_on=("api",))])
             child_started(home, "feat", "api", now=moment + 5)
@@ -103,8 +99,7 @@ class StuckWarningTests(unittest.TestCase):
 
     def test_each_open_state_gets_the_sentence_for_what_to_check(self) -> None:
         moment = time.time()
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(moment, action="define", run="feat", nodes=[node("a"), node("b"), node("c")])
             child_started(home, "feat", "b", now=moment + 5)
             child_started(home, "feat", "c", now=moment + 5)
@@ -126,8 +121,7 @@ class StuckWarningTests(unittest.TestCase):
 
     def test_the_warning_is_added_to_what_else_the_reply_says(self) -> None:
         moment = time.time()
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(moment, action="define", run="feat", nodes=[node("api"), node("ui")])
             child_started(home, "feat", "api", now=moment + 5)
             child_started(home, "feat", "ui", now=moment + 5)
@@ -139,8 +133,7 @@ class StuckWarningTests(unittest.TestCase):
 
     def test_a_node_lost_to_a_restart_or_given_to_the_parent_is_not_called_stuck(self) -> None:
         moment = time.time()
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(moment, action="define", run="feat", nodes=[node("api"), node("ui")])
             record_path = dag_run.record_path(home.omh, PARENT, "feat")
             record = dag_run.read_run(record_path)
@@ -170,8 +163,7 @@ class LimitSettingTests(unittest.TestCase):
     def test_the_stuck_mark_moves_and_zero_turns_the_warning_off(self) -> None:
         moment = time.time()
         for mark, warned in ((600, True), (0, False), (7200, False)):
-            with self.subTest(mark=mark), homes() as home:
-                slots_table(home)
+            with self.subTest(mark=mark), homes(with_slots=True) as home:
                 settings(home, dag_stuck_after_s=mark)
                 at(moment, action="define", run="feat", nodes=[node("api")])
                 child_started(home, "feat", "api", now=moment + 5)
@@ -184,15 +176,13 @@ class LimitSettingTests(unittest.TestCase):
 
     def test_the_reoffer_wait_and_the_restart_bound_move(self) -> None:
         moment = time.time()
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             settings(home, dag_stale_after_s=120, dag_max_lost_reoffers=1)
             at(moment, action="define", run="feat", nodes=[node("api")])
             early = at(moment + 121, action="ready", run="feat")
             self.assertEqual(dag_tool.dag_limits(home.hermes)[0].max_lost_reoffers, 1)
         self.assertEqual([c["nodes"] for c in early["calls"]], [["api"]])
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             at(moment, action="define", run="feat", nodes=[node("api")])
             default = at(moment + 121, action="ready", run="feat")
         self.assertEqual(default["calls"], [])

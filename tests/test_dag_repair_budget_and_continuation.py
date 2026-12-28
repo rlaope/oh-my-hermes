@@ -307,8 +307,7 @@ class BoundedRepairBudgetTests(unittest.TestCase):
         self.addCleanup(reset_open_run_nudge)
 
     def test_legacy_default_stops_at_two_repairs_and_keeps_digest_unchanged(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             nodes = [node("api", scope=("src/api.py",))]
             defined_default = call(action="define", run="legacy", nodes=nodes)
             defined_explicit_two = call(action="define", run="explicit2", max_repair_cycles=2, nodes=nodes)
@@ -331,8 +330,7 @@ class BoundedRepairBudgetTests(unittest.TestCase):
         self.assertEqual((third["status"], third["reason"]), ("refused", "repair_limit_reached"))
 
     def test_invalid_max_repair_cycles_rejected_and_digest_differs_on_opt_in(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             nodes = [node("api", scope=("src/api.py",))]
             for bad in (0, 1, 11, True, False, 2.5, "7"):
                 refused = call(action="define", run="bad", max_repair_cycles=bad, nodes=nodes)
@@ -342,8 +340,7 @@ class BoundedRepairBudgetTests(unittest.TestCase):
         self.assertEqual((mismatch["status"], mismatch["reason"]), ("refused", "run_exists"))
 
     def test_explicit_seven_survives_reload_keeps_early_replan_and_refuses_eighth(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             defined = call(
                 action="define",
                 run="longjob",
@@ -413,8 +410,7 @@ class BoundedRepairBudgetTests(unittest.TestCase):
 
     def test_inline_repair_cap_never_silently_becomes_two(self) -> None:
         for value in (7, 99):
-            with self.subTest(value=value), homes() as home:
-                slots_table(home)
+            with self.subTest(value=value), homes(with_slots=True) as home:
                 (home.hermes / "config.yaml").write_text(
                     "plugins:\n  entries:\n    omh:\n"
                     f"      settings: {{dag_default_max_repair_cycles: {value}}}\n", encoding="utf-8")
@@ -426,8 +422,7 @@ class BoundedRepairBudgetTests(unittest.TestCase):
                 self.assertEqual(explicit["max_repair_cycles"], 6)
 
     def test_profile_default_repair_cap_applies_when_define_omits_parameter(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             nodes = [node("api", scope=("src/api.py",))]
             call(action="define", run="unset", nodes=nodes)
             _write_settings(home, dag_default_max_repair_cycles=2)
@@ -488,8 +483,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_VERIFY_HANDOFF_SECRET_882", raw_json)
 
     def test_unchanged_strategy_without_progress_refused_and_changed_strategy_preserves_evidence(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(
                 action="define",
                 run="strat",
@@ -549,8 +543,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             self.assertEqual(fix1_node["attempts"][-1]["outcome"], "failed")
 
     def test_invalid_repair_edges_are_refused_before_strategy_comparison(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="edges", max_repair_cycles=5, nodes=[node("api")])
             call(action="settle", run="edges", node="api", outcome="failed")
             before = record_of(home, "edges")
@@ -563,8 +556,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             return [node(first, depends_on=(parent,), prompt=_prompt("prepare input")),
                     node(second, depends_on=(first,), prompt=_prompt("transform input"))]
 
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="chain", max_repair_cycles=5,
                  nodes=[node("left"), node("right"), node("api", depends_on=("left", "right"))])
             for parent in ("left", "right"):
@@ -585,8 +577,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             self.assertIn("a2", calls_by_node(changed))
 
     def test_reworded_failure_cannot_substitute_for_progress(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="words", max_repair_cycles=5, nodes=[node("api")])
             call(action="settle", run="words", node="api", outcome="failed", reason="timeout")
             call(action="repair", run="words", node="api", nodes=[node("fix1")])
@@ -597,8 +588,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             self.assertEqual(record_of(home, "words")["repairs"]["api"], [["fix1"]])
 
     def test_newly_met_criterion_counts_as_progress_at_the_first_replan(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="progress", max_repair_cycles=5,
                  nodes=[node("verify", role="verify")],
                  criteria=[{"id": "one", "text": "alpha"}, {"id": "two", "text": "beta"}])
@@ -615,8 +605,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
                     call(action="settle", run="progress", node="fix1", outcome="accepted")
 
     def test_observed_interruption_permits_retrying_same_approach(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="cut", max_repair_cycles=5, nodes=[node("api")])
             call(action="settle", run="cut", node="api", outcome="failed")
             call(action="repair", run="cut", node="api", nodes=[node("fix1")])
@@ -627,8 +616,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             self.assertIn("fix2", calls_by_node(second), second)
 
     def test_provider_cut_does_not_mask_a_failed_peer_in_the_same_group(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="mixed", max_repair_cycles=5, nodes=[node("api")])
             call(action="settle", run="mixed", node="api", outcome="failed")
             call(action="repair", run="mixed", node="api", nodes=[node("a"), node("b")])
@@ -639,8 +627,7 @@ class StrategyChangeAndStallDiagnosticsTests(unittest.TestCase):
             self.assertEqual(result.get("reason"), "unchanged_repair_strategy", result)
 
     def test_provider_error_infrastructure_cut_still_permits_retrying_same_approach(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True):
             call(action="define", run="infra", max_repair_cycles=5, nodes=[node("api", prompt=_prompt("build api"))])
             call(action="settle", run="infra", node="api", outcome="failed", provider_error=True, reason="HTTP 400")
             call(action="settle", run="infra", node="api", outcome="failed", provider_error=True, reason="HTTP 400 again")
@@ -819,8 +806,7 @@ class PostExhaustionContinuationTests(unittest.TestCase):
             self.assertIsNone(waiting_run(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes)))
 
         # 2. Pause via real dag_pause.pause_run while active blocks later extend across restart.
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="p2", nodes=[node("a", scope=("src/a.py",))])
             paused = dag_pause.pause_run(home.omh, home.hermes, PARENT, "p2", now=time.time())
             self.assertEqual(paused["status"], "paused")

@@ -42,8 +42,7 @@ def context_of(record: dict, node_id: str, home) -> str:
 
 class ContractFieldTests(unittest.TestCase):
     def test_define_stores_both_lists_and_contract_2(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             result = call(action="define", run="feat", nodes=[contracted(
                 node("api", scope=("src/api.py",)),
                 forbidden=["  run the full test suite  ", "touch\n files outside src/api.py"],
@@ -190,8 +189,7 @@ class LifecycleStageTests(unittest.TestCase):
         self.assertEqual(derived["api"]["stage"], "defined")
         self.assertEqual(derived["ui"]["stage"], "defined")
 
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
                                                      node("ui", depends_on=("api",), scope=("b.py",))])
             defined = call(action="status", run="feat")
@@ -381,8 +379,7 @@ class VerifyToolHistoryTests(unittest.TestCase):
         self.assertNotIn("tools", verify_child["stop"])
 
     def test_non_verify_node_is_not_refused_for_read_write_tools(self) -> None:
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             home.hermes.joinpath("config.yaml").write_text("delegation:\n  max_concurrent_children: 10\n")
             call(action="define", run="feat", nodes=FEATURE)
             now = time.time()

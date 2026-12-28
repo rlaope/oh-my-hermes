@@ -98,8 +98,7 @@ class DagStopTests(unittest.TestCase):
 
     def test_accepted_production_work_needs_a_real_check_but_read_only_work_does_not(self):
         for scope in (("src/actual.py",), ()):
-            with self.subTest(scope=scope), homes() as home:
-                slots_table(home)
+            with self.subTest(scope=scope), homes(with_slots=True) as home:
                 call(action="define", run="feat", nodes=[node("work", scope=scope)])
                 result = accept_handoff(home, "work")
                 self.assertEqual(result["state"], "done")
@@ -134,15 +133,13 @@ class DagStopTests(unittest.TestCase):
             record["paused_at"] = 123.0
             dag_run.write_run(path, record)
             self.assertIsNone(verify(home))
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(action="define", run="feat", nodes=[node("a"), node("b")])
             accept_handoff(home, "a")
             self.assertIsNone(verify(home))
 
     def test_fast_parent_verify_handed_to_parent_follows_up_with_zero_slots_and_stops_when_done(self):
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(
                 action="define",
                 run="feat",
@@ -191,8 +188,7 @@ class DagStopTests(unittest.TestCase):
             self.assertIsNone(verify(home, attempt=2))
 
     def test_fast_parent_verify_ready_idle_allows_zero_slots_unless_other_run_holds_parent_lane(self):
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             # Run 1 holds the parent lane right away.
             call(action="define", run="first", fast=True, nodes=[node("check1", role="verify", label="Verify first")])
             # Run 2's build settles accepted while run 1 holds the parent lane, leaving verify2 `ready`.
@@ -224,8 +220,7 @@ class DagStopTests(unittest.TestCase):
 
     def test_fast_parent_verify_negative_controls_worker_pause_cancel_and_budget(self):
         # 1. Real outstanding non-fast verify worker: negative control returns None.
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(
                 action="define",
                 run="nonfast",
@@ -244,8 +239,7 @@ class DagStopTests(unittest.TestCase):
             self.assertIsNone(verify(home, coding=False, changed_paths=[]))
 
         # 2. Fast run with another real child worker still handed_out alongside parent verify -> None.
-        with homes() as home:
-            slots_table(home)
+        with homes(with_slots=True) as home:
             call(
                 action="define",
                 run="mixed",
