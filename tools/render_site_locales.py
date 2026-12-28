@@ -321,15 +321,22 @@ def apply_patches(source, patches, count, *, expected_source=None, reference_sou
 
 class JSData:
     """A data-only subset: quoted strings, objects and arrays; never JS execution."""
+
+    _space = re.compile(r'\s+|//[^\n]*(?:\n|$)|/\*[\s\S]*?\*/')
+    _key = re.compile(r'[A-Za-z_][\w-]*')
+
     def __init__(self, source, position=0):
         self.source, self.pos = source, position
         self.strings, self.keys = [], []
 
+    def _match(self, pattern):
+        # Avoid a copy of the entire remaining source at every token.
+        if self.pos < 0:
+            return pattern.match(self.source[self.pos:])
+        return pattern.match(self.source, self.pos)
+
     def space(self):
-        while self.pos < len(self.source):
-            match = re.match(r'\s+|//[^\n]*(?:\n|$)|/\*[\s\S]*?\*/', self.source[self.pos:])
-            if not match:
-                return
+        while self.pos < len(self.source) and (match := self._match(self._space)):
             self.pos += len(match[0])
 
     def string(self):
@@ -377,7 +384,7 @@ class JSData:
                 if quoted:
                     key = self.string()
                 else:
-                    match = re.match(r'[A-Za-z_][\w-]*', self.source[self.pos:])
+                    match = self._match(self._key)
                     require(match is not None, "unsupported JS object key")
                     key = match[0]
                     self.pos += len(key)

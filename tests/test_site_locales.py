@@ -292,6 +292,15 @@ class DataBoundaryTests(unittest.TestCase):
         with self.assertRaises(mod.LocaleError):
             mod.bake_i18n(html, {"x": {"en": "Hello"}}, "ko")
 
+    def test_data_positions_include_the_prefix_and_comments(self):
+        mod = renderer()
+        source = '안녕 /* a */ // b\n{an_id-1: "a\\\"b"} trailing'
+        parser = mod.JSData(source, len("안녕 "))
+        self.assertEqual(parser.value(), {"an_id-1": 'a"b'})
+        self.assertEqual(parser.pos, source.index(" trailing"))
+        start, end, value = parser.strings[0]
+        self.assertEqual((source[start:end], value), ('"a\\\"b"', 'a"b'))
+
     def test_home_runtime_extracts_explicit_labels_but_not_models_or_tokens(self):
         mod = renderer()
         source = '<script>const N = {physics:{x:1,t:\'Physics core\',c:\'deep\',m:\'Model One\'}};\nconst E = [];\nconst LANES = [[\'Physics core\',\'deep\',\'Model One\',\'high\']];\nsstep.textContent = p < .2 ? \'scroll\' : demo ? \'the real run\' : \'what OMH does\';\nlayerEl.textContent = LY <= 4 ? `Layer ${LY} of 4` : LY === 5 ? \'Every lane accepted\' : \'Replaying\';\npalHost.innerHTML = \'<ul aria-label="Workflows"></ul>\';\ndet.innerHTML = `<span class="caps">Just say</span>`;</script>'
