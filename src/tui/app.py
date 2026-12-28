@@ -2911,7 +2911,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         # The running turn is one this TUI submitted (a prompt was out at its `message.start`): only such a turn goes on
         # by itself. Another client's Stop on a shared gateway, or Hermes' voice barge-in, ends one the TUI never sent.
         self.turn_ours = False
-        self.turn_id = ""  # Hermes' own of the last turn that started; an older Hermes gives none
+        self.turn_id = ""  # Hermes' own of the turn last seen; "" when attached to one, or with an older Hermes
         self.submission: _Submission | None = None
         self.auto_continue_out = False  # the TUI's own `continue` went to be sent and its turn has not started yet
         self.lifecycle_seen = 0  # the live session's `message.start` and `message.complete` events, counted
@@ -3765,6 +3765,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._invalidate_diff_pager("session changed")
         self.transcript.cwd = cwd or str(self._create_params().get("cwd", ""))
         self.turn_pending = resumed_running(result)
+        self.turn_id = ""  # Hermes' answer does not name the turn that runs
         self.authority_epoch = result.get("authority_epoch")
         self.interrupting = self.queue_held = self.stop_asked = self.command_cut_in = False  # about the session left
         self.sent_now = []  # steers into the session being left: theirs to settle
@@ -4747,7 +4748,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
 
         Hermes subscribes the new view before it answers, so the turn's own events can arrive ahead of the answer:
         the answer's `running` is then older than they are, and they decide (`lifecycle_seen`)."""
-        sid, seen = self.sid, self.lifecycle_seen
+        sid, seen, self.turn_id = self.sid, self.lifecycle_seen, ""  # another turn may run by now
         queue, pending = self.pending_queue, self.pending_queue.rows
         queue.listed = []
         queue.current = False  # an old list cannot authorize edits across a gap
@@ -5561,6 +5562,9 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         else:
             if event.type in ("message.start", "message.complete"):
                 self.lifecycle_seen += 1
+            named = as_text(payload.get("turn_id")) if isinstance(payload, Mapping) else ""
+            if named or event.type == "message.start":  # the text names its turn too: one attached to showed no start
+                self.turn_id = named
             steer_next = False
             if event.type == "message.complete":  # before the reply closes: a steer row goes where it went before
                 status = as_text(payload.get("status")) if isinstance(payload, Mapping) else ""
@@ -5607,7 +5611,6 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.auto_dag = None
                 if not self.turn_ours or self.goal is not None:
                     self.turn_dag_run = None
-                self.turn_id = as_text(payload.get("turn_id")) if isinstance(payload, Mapping) else ""
                 self._note_turn(TURN_OPEN)  # its end, once seen, says how it ended (`turn_ends`)
                 if not self.turn_pending:  # a turn this TUI did not start (a resumed one, a server queue)
                     self.busy_since = self.clock()

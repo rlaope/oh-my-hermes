@@ -225,22 +225,27 @@ def create_prepared_coding_delegation_run(paths: OmhPaths, metadata: dict[str, A
 
 
 @contextmanager
-def locked_run(paths: OmhPaths, run_id: str, *, proof: bool = False) -> Iterator[Path]:
+def locked_run(paths: OmhPaths, run_id: str, *, proof: tuple[str, str, object] | None = None) -> Iterator[Path]:
     """The run's folder, held from the check of its records to the write. The writers below do not lock it themselves.
 
-    A ``proof`` is of the result that stood when it was handed in: one that waited while another was saved is refused.
+    A ``proof`` names its record, the field that decides there and what it says. It is refused when another result was
+    saved while it waited, or a newer word in its own record that is not the same. A failure outlasts either word.
     """
     run_dir = paths.runtime_runs_dir / run_id
     (run_dir / RUN_FILE).stat()  # a wrong id leaves no lock file
 
-    def result() -> object:
-        stamp = stamps(run_dir, (DELEGATION_FILE,))
-        return stamp if (read_runtime_record(run_dir / DELEGATION_FILE) or {}).get("observed") else None
+    file, field, word = proof or (DELEGATION_FILE, "", False)
 
-    seen = proof and result()
+    def seen() -> tuple[object, object]:
+        result, own = stamps(run_dir, (DELEGATION_FILE, file))
+        return result if (read_runtime_record(run_dir / DELEGATION_FILE) or {}).get("observed") else None, own
+
+    before = proof and seen()
     with file_lock(run_dir / RUN_FILE, private=True):
-        if proof and result() != seen:
-            raise ValueError("the result of the run changed meanwhile and nothing was saved: check the result it has now")
+        now = proof and seen()
+        if now != before and (now[0] != before[0] or word not in (False, "failed", "blocked", "not_ready")
+                              and (read_runtime_record(run_dir / file) or {}).get(field) != word):
+            raise ValueError("the run changed meanwhile and nothing was saved: look at its result and checks, then say it again")
         yield run_dir
 
 

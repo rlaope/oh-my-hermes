@@ -470,6 +470,65 @@ class TurnEndRecordTests(Home):
                     other._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
                     self.assertEqual(read_turn_end(self.home, STORED), TURN_DONE)
 
+    @requires_enforced_file_lock
+    def test_a_stop_of_a_turn_this_tui_only_attached_to_knows_the_turn(self) -> None:
+        """Mutations: keep the id of the turn seen before; take none from the text; take none from the record."""
+        start, later = (Event("message.start", SID, {"turn_id": turn}) for turn in ("turn-1", "turn-2"))
+
+        def launch(running: bool = True) -> App:
+            return launched(self.home, running=running)[0]
+
+        def switch() -> App:
+            app, client, _now = self.app()
+            app.stored_id = "stored-before"
+            app._on_event(Event("message.start", SID, {"turn_id": "turn-0"}))
+            app._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
+            type_text(app, f"/sessions {STORED}")
+            app._on_input(Key(ENTER))
+            answer(app, client, {**answered(running=True), "session_id": "live-3"})
+            return app
+
+        def respawn() -> App:
+            app = launch(False)
+            app._on_event(Event("message.start", SID, {"turn_id": "turn-0"}))
+            app._adopt_session(answered(running=True))  # what a reconnect and a respawn do with the answer
+            return app
+
+        def gap() -> App:
+            app, client, _now = self.app()
+            app._on_event(Event("message.start", SID, {"turn_id": "turn-0"}))
+            app._on_event(Event("session.replay_gap", SID, {}))
+            answer(app, client, answered(running=True))
+            return app
+
+        def queued() -> App:  # Hermes' own queue: the start itself is seen
+            app = launch(False)
+            app._on_event(start)
+            return app
+
+        for way in (launch, switch, respawn, gap, queued):
+            for told in ("record", "text"):  # another window wrote the start down, or the reply names its turn
+                for beside in (False, True):
+                    with (self.subTest(way=way.__name__, told=told, beside=beside),
+                          mock.patch.object(self, "home", self.home / f"{way.__name__}{told}{beside}")):
+                        (other, _client, _now), (hung, _client, _now) = self.app(), self.app()
+                        app = way()
+                        if told == "record":
+                            other._on_event(start)
+                        else:
+                            app._on_event(Event("message.delta", app.sid, {"text": "so far", "turn_id": "turn-1"}))
+                        with file_lock(turn_ends_path(self.home)) if beside else nullcontext():
+                            app._on_input(Key(ESCAPE))
+                        hung._on_event(start)  # told late
+                        app._on_event(Event("message.complete", app.sid, dict(HERMES_STOPPED)))
+                        hung._on_event(start)
+                        self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
+                        resumed, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
+                        wait_out(resumed, now)
+                        self.assertEqual(sent(client), [])
+                        hung._on_event(later)
+                        self.assertEqual(read_turn_end(self.home, STORED), TURN_OPEN)
+
     def test_a_disk_that_fails_may_hold_a_stop(self) -> None:
         """Mutation: ask `exists()` first: another session's save starts from nothing, and the stop is gone."""
         record_turn_end(self.home, STORED, TURN_STOPPED, 1.0)

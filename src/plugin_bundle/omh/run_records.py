@@ -20,13 +20,14 @@ _Read = TypeVar("_Read")
 
 
 def stamps(folder: Path, names: Iterable[str]) -> list[tuple[int, int, int] | None]:
-    """Which files stand under these names: every write is a new file moved into place."""
+    """Which files stand under these names: every write is a new file moved into place. Only a missing one is None; one
+    that cannot be asked about raises, for it is neither missing nor the same."""
     found: list[tuple[int, int, int] | None] = []
     for name in names:
         try:
             at = (folder / name).stat()
             found.append((at.st_ino, at.st_mtime_ns, at.st_size))
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError):
             found.append(None)
     return found
 

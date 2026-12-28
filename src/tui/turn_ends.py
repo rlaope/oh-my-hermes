@@ -22,7 +22,8 @@ the file: when it is busy or broken, the stop is kept in a file of its own
 (`_own_stops`), with its time and turn in the name. A stop gives way only to a
 later stop or the start of a later turn, in the record and beside it. How the
 stopped turn ended is no news, and neither is its start told late by another
-window: where Hermes names its turns, that is the same turn.
+window: where Hermes names its turns, that is the same turn. Only a start brings
+a new turn: any other end that names none is of the turn the record has.
 """
 
 from __future__ import annotations
@@ -67,6 +68,10 @@ def _entries(record: dict[str, Any] | None) -> list[dict[str, Any]]:
     return [entry for entry in sessions if isinstance(entry, dict) and isinstance(entry.get("id"), str)]
 
 
+def _entry(record: dict[str, Any] | None, stored_id: str) -> dict[str, Any]:
+    return next((entry for entry in reversed(_entries(record)) if entry["id"] == stored_id), {})
+
+
 def read_turn_end(omh_home: Path, stored_id: str) -> str | None:
     """How `stored_id`'s last turn ended (one of `TURN_ENDS`); None when no TUI of this home wrote it.
 
@@ -82,7 +87,7 @@ def read_turn_end(omh_home: Path, stored_id: str) -> str | None:
     record, error = read_json_object_result(turn_ends_path(omh_home))
     if error is not None:
         return TURN_STOPPED
-    end = next((entry.get("end") for entry in reversed(_entries(record)) if entry["id"] == stored_id), None)
+    end = _entry(record, stored_id).get("end")
     return end if end in TURN_ENDS else None
 
 
@@ -96,13 +101,15 @@ def record_turn_end(omh_home: Path, stored_id: str, end: str, at: float, turn: s
     def ends_stop(stopped_at: float, stopped: str) -> bool:
         return stopped_at < at and (end == TURN_STOPPED or end == TURN_OPEN and not (turn and turn in stopped))
 
+    def of(record: dict[str, Any] | None) -> str:
+        return turn if turn or end == TURN_OPEN else str(_entry(record, stored_id).get("turn") or "")
+
     def change(record: dict[str, Any]) -> dict[str, Any]:
-        entries = _entries(record)
-        new = next((entry for entry in entries if entry["id"] == stored_id and entry.get("end") == TURN_STOPPED
-                    and isinstance(entry.get("at"), (int, float)) and not ends_stop(entry["at"], str(entry.get("turn")))),
-                   {"id": stored_id, "end": end, "at": at, "turn": turn})
+        new = _entry(record, stored_id)
+        if new.get("end") != TURN_STOPPED or not isinstance(new.get("at"), (int, float)) or ends_stop(new["at"], str(new.get("turn"))):
+            new = {"id": stored_id, "end": end, "at": at, "turn": of(record)}
         return {"schema_version": TURN_ENDS_SCHEMA,
-                "sessions": [*(entry for entry in entries if entry["id"] != stored_id), new][-MAX_SESSIONS:]}
+                "sessions": [*(entry for entry in _entries(record) if entry["id"] != stored_id), new][-MAX_SESSIONS:]}
 
     try:
         stops = _own_stops(omh_home, stored_id)
@@ -113,8 +120,10 @@ def record_turn_end(omh_home: Path, stored_id: str, end: str, at: float, turn: s
     except OSError:
         if end != TURN_STOPPED:
             return False
+        path = turn_ends_path(omh_home)
+        stop = f"stopped-{sha256_text(stored_id)}-at{at}-{of(read_json_object_result(path)[0])}-{secrets.token_hex(6)}"
         try:
-            turn_ends_path(omh_home).with_name(f"stopped-{sha256_text(stored_id)}-at{at}-{turn}-{secrets.token_hex(6)}").touch()
+            path.with_name(stop).touch()
         except OSError:
             return False
     return True

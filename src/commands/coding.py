@@ -76,7 +76,6 @@ from ..workflows.role_context_packs import validate_accepted_role_context, write
 from ..routing.coding_route_actions import named_executor_owners
 from ..wrapper.contract import executor_target_named_in_message, profile_owner_conflict
 from ..wrapper.lifecycle import (
-    CodingLifecycleError,
     record_codex_dispatch,
     record_codex_result,
     record_codex_verification,
@@ -999,7 +998,7 @@ def cmd_coding_lifecycle_dispatch(args: argparse.Namespace) -> int:
         _print_json(record_codex_dispatch(_paths(args), args.run_id))
     except FileNotFoundError as exc:
         raise OmhError(f"runtime run not found: {args.run_id}") from exc
-    except CodingLifecycleError as exc:
+    except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
     return 0
 
@@ -1018,7 +1017,7 @@ def cmd_coding_lifecycle_result(args: argparse.Namespace) -> int:
         )
     except FileNotFoundError as exc:
         raise OmhError(f"runtime run not found: {args.run_id}") from exc
-    except CodingLifecycleError as exc:
+    except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
     return 0
 
@@ -1036,7 +1035,7 @@ def cmd_coding_lifecycle_verify(args: argparse.Namespace) -> int:
         )
     except FileNotFoundError as exc:
         raise OmhError(f"runtime run not found: {args.run_id}") from exc
-    except (CodingLifecycleError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
     return 0
 

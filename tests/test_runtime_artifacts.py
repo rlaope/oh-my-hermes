@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from copy import deepcopy
+import errno
 import io
 import json
 import os
@@ -56,6 +57,7 @@ from omh.runtime_artifacts import (
     write_runtime_observation,
     write_wrapper_contract,
 )
+from omh.plugin_bundle.omh.runtime_reader import read_omh_status
 from omh.runtime import artifacts, records as runtime_records
 from omh.wrapper import lifecycle
 from omh.runtime.records import (
@@ -135,7 +137,8 @@ class RunGateTests(unittest.TestCase):
         return run_id
 
     def gate(self, gate: str, run_id: str, status: str) -> int:
-        return self.runtime(gate, run_id, "--status", status, *(("--check", f"unit:{status}") if gate == "ci" else ()))
+        more = ("--check", f"unit:{status}") if gate == "ci" else ("--merge-commit", "abc1234") if status == "merged" else ()
+        return self.runtime(gate, run_id, "--status", status, *more)
 
     def wrapper(self, run_id: str) -> dict:
         return show_run(self.paths, run_id)["wrapper"]
@@ -167,8 +170,12 @@ class RunGateTests(unittest.TestCase):
                 self.assertEqual(shown["events"][-1]["message"], f"{failing} failed")
                 self.assertEqual(self.next_action(run_id), blocker)
 
-    def test_a_check_that_waited_while_another_result_was_saved_is_refused(self) -> None:
-        """Mutations: compare nothing under the lock; hand one of the five commands in without `proof`."""
+    def verify(self, run_id: str, *args: str) -> int:
+        return main(["--omh-home", str(self.paths.omh_home), "--hermes-home", str(self.home / ".hermes"),
+                     "coding", "lifecycle", "verify", "--run", run_id, *args])
+
+    def waiting(self) -> list:
+        """What is put in runs while the next command waits for the run's lock."""
         real, waiting = artifacts.file_lock, []
 
         @contextmanager
@@ -178,15 +185,115 @@ class RunGateTests(unittest.TestCase):
             with real(path, **options) as held:
                 yield held
 
-        homes = ["--omh-home", str(self.paths.omh_home), "--hermes-home", str(self.home / ".hermes")]
+        self.enterContext(mock.patch.object(artifacts, "file_lock", lock))
+        return waiting
+
+    def test_a_check_that_waited_behind_a_newer_word_on_the_same_result_is_refused(self) -> None:
+        """Mutations: compare the result alone; refuse a failure too; refuse the same word said twice."""
+        waiting = self.waiting()
+        passed, failed = ("--postcondition-exit", "tests=0"), ("--postcondition-exit", "tests=1")
+        flag = "--verification-observed", "--completion-status", "completed"
+
+        def gate(name: str, status: str):
+            return lambda run_id: self.gate(name, run_id, status)
+
+        def verify(*args: str):
+            return lambda run_id: self.verify(run_id, *args)
+
+        def wrapper(*args: str):
+            return lambda run_id: self.runtime("wrapper", run_id, *args)
+
+        def contract(run_id: str) -> bool:
+            return summarize_delegated_coding_status(self.paths, run_id)["verification"]["observed"]
+
+        def status(name: str):
+            return lambda run_id: show_run(self.paths, run_id)[name]["status"]
+
+        def ready() -> str:
+            run_id = both()
+            self.assertEqual(self.gate("merge", run_id, "ready"), 0)
+            return run_id
+
+        plain, both = self.verified_run, lambda: self.verified_run("review", "ci")
+        cases = {  # the run, the check that waits, the word it finds, the exit code, what is stored then
+            "exit 0 behind exit 1": (self.contract_run, verify(*passed), verify(*failed), 2, contract, False),
+            "exit 0 behind started": (self.contract_run, verify(*passed), wrapper("--completion-status", "started"), 2, contract, False),
+            "exit 0 twice": (self.contract_run, verify(*passed), verify(*passed), 0, contract, True),
+            "exit 1 behind exit 0": (self.contract_run, verify(*failed), verify(*passed), 0, contract, False),
+            "verify behind a gap": (plain, verify(), verify("--gap", "no tests"), 2, contract, False),
+            "a gap behind verify": (plain, verify("--gap", "no tests"), verify(), 0, contract, False),
+            "wrapper behind a failure": (plain, wrapper(*flag), wrapper("--completion-status", "failed"), 2, contract, False),
+            "wrapper twice": (plain, wrapper(*flag), wrapper(*flag), 0, contract, True),
+            "review behind failed": (plain, gate("review", "passed"), gate("review", "failed"), 2, status("review"), "failed"),
+            "review pending behind failed": (plain, gate("review", "pending"), gate("review", "failed"), 2, status("review"), "failed"),
+            "review twice": (plain, gate("review", "passed"), gate("review", "passed"), 0, status("review"), "passed"),
+            "review failed behind passed": (plain, gate("review", "failed"), gate("review", "passed"), 0, status("review"), "failed"),
+            "ci pending behind failed": (both, gate("ci", "pending"), gate("ci", "failed"), 2, status("ci"), "failed"),
+            "ci twice": (both, gate("ci", "passed"), gate("ci", "passed"), 0, status("ci"), "passed"),
+            "merge ready behind blocked": (both, gate("merge", "ready"), gate("merge", "blocked"), 2, status("merge"), "blocked"),
+            "merge ready behind merged": (ready, gate("merge", "ready"), gate("merge", "merged"), 2, status("merge"), "merged"),
+            "merge ready twice": (both, gate("merge", "ready"), gate("merge", "ready"), 0, status("merge"), "ready"),
+        }
+        for name, (run, check, newer, code, read, stands) in cases.items():
+            with self.subTest(case=name), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as said:
+                run_id = run()
+                waiting.append(lambda: self.assertEqual(newer(run_id), 0, said.getvalue()))
+                self.assertEqual((check(run_id), read(run_id)), (code, stands), said.getvalue())
+                self.assertEqual(waiting, [])
+
+    def test_a_check_whose_result_cannot_be_asked_about_is_refused(self) -> None:
+        """Mutation: take every error of `stat` for a missing file: two unknown results are equal, and A's check passes B."""
+        waiting, stat = self.waiting(), Path.stat
+        for name in ("delegation.json", "wrapper.json"):
+            with self.subTest(file=name), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as said:
+                run_id = self.contract_run()
+                run_dir = self.paths.runtime_runs_dir / run_id
+
+                def another() -> None:
+                    with mock.patch.object(Path, "stat", stat):
+                        self.assertEqual(self.runtime("delegate", run_id, "--not-observed"), 0)
+                        self.assertEqual(self.runtime("delegate", run_id, "--observed", "--evidence-ref", "log:2"), 0)
+                        self.assertEqual(self.verify(run_id, "--postcondition-exit", "tests=1"), 0)
+
+                def fails(path: Path, **options: bool) -> os.stat_result:
+                    if path == run_dir / name:
+                        raise OSError(errno.EIO, "Input/output error", str(path))
+                    return stat(path, **options)
+
+                waiting.append(another)
+                with mock.patch.object(Path, "stat", fails):
+                    self.assertEqual(self.verify(run_id, "--postcondition-exit", "tests=0"), 2)
+                    self.assertIn("Input/output error", said.getvalue())
+                    with self.assertRaises(OSError):  # a reader neither goes on for ever nor calls it missing
+                        show_run(self.paths, run_id)
+                    with self.assertRaises(OSError):
+                        read_omh_status(self.paths.omh_home)
+                waiting.clear()
+
+    def test_a_word_that_nothing_was_observed_takes_the_result_back_by_itself(self) -> None:
+        """Mutations: ask for `--not-observed` beside it; let it win over `--observed`."""
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            for word in ("not_observed", "not_available"):
+                with self.subTest(word=word):
+                    run_id = self.verified_run()
+                    self.assertEqual(self.runtime("delegate", run_id, "--observed", "--result", word), 2)
+                    self.assertTrue(self.wrapper(run_id)["verification_observed"])
+                    self.assertEqual(self.runtime("delegate", run_id, "--result", word), 0)
+                    delegation = show_run(self.paths, run_id)["delegation"]
+                    self.assertEqual((delegation["observed"], delegation["result"], delegation["evidence_refs"]), (False, word, []))
+                    self.assertFalse(self.wrapper(run_id)["verification_observed"])
+
+    def test_a_check_that_waited_while_another_result_was_saved_is_refused(self) -> None:
+        """Mutations: compare nothing under the lock; hand one of the five commands in without `proof`."""
+        waiting = self.waiting()
         checks = {
-            "verify": ((), lambda run_id: main([*homes, "coding", "lifecycle", "verify", "--run", run_id])),
+            "verify": ((), self.verify),
             "wrapper": ((), lambda run_id: self.runtime("wrapper", run_id, "--verification-observed", "--completion-status", "completed")),
             "review": ((), lambda run_id: self.gate("review", run_id, "passed")),
             "ci": (("review",), lambda run_id: self.gate("ci", run_id, "passed")),
             "merge": (("review", "ci"), lambda run_id: self.gate("merge", run_id, "ready")),
         }
-        with mock.patch.object(artifacts, "file_lock", lock), redirect_stdout(io.StringIO()):
+        with redirect_stdout(io.StringIO()):
             for name, (before, check) in checks.items():
                 for taken_back in (True, False):
                     with self.subTest(check=name, taken_back=taken_back), redirect_stderr(io.StringIO()) as said:
