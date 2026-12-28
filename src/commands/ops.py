@@ -740,53 +740,46 @@ def _add_recurring_intent_shape_args(parser: argparse.ArgumentParser, *, revisin
     # approved runtime surface can activate the intent, and none of them has a
     # silent default: the parser default is the same `unspecified` sentinel the
     # record uses, so "not passed" never reads as "chosen".
-    parser.add_argument(
-        "--overlap-posture",
-        choices=("", *OVERLAP_POSTURES) if revising else OVERLAP_POSTURES,
-        default="" if revising else "unspecified",
-        help="What happens when an occurrence is still running; must be explicit before activation.",
+    def add_posture(option: str, choices: tuple[str, ...], description: str) -> None:
+        parser.add_argument(
+            option, choices=("", *choices) if revising else choices,
+            default="" if revising else "unspecified", help=description,
+        )
+
+    def add_threshold(option: str, description: str) -> None:
+        parser.add_argument(option, type=int, default=None if revising else 0, help=description)
+
+    add_posture(
+        "--overlap-posture", OVERLAP_POSTURES,
+        "What happens when an occurrence is still running; must be explicit before activation.",
     )
-    parser.add_argument(
-        "--missed-run-posture",
-        choices=("", *MISSED_RUN_POSTURES) if revising else MISSED_RUN_POSTURES,
-        default="" if revising else "unspecified",
-        help="What happens to a window that was missed; must be explicit before activation.",
+    add_posture(
+        "--missed-run-posture", MISSED_RUN_POSTURES,
+        "What happens to a window that was missed; must be explicit before activation.",
     )
-    parser.add_argument(
-        "--retry-posture",
-        choices=("", *RETRY_POSTURES) if revising else RETRY_POSTURES,
-        default="" if revising else "unspecified",
-        help="What happens after a failed occurrence; must be explicit before activation.",
+    add_posture(
+        "--retry-posture", RETRY_POSTURES,
+        "What happens after a failed occurrence; must be explicit before activation.",
     )
-    parser.add_argument(
+    add_threshold(
         "--retry-max-attempts",
-        type=int,
-        default=None if revising else 0,
-        help="Maximum retry attempts; required by retry_bounded and refused by any other retry posture.",
+        "Maximum retry attempts; required by retry_bounded and refused by any other retry posture.",
     )
-    parser.add_argument(
-        "--backfill-posture",
-        choices=("", *BACKFILL_POSTURES) if revising else BACKFILL_POSTURES,
-        default="" if revising else "unspecified",
-        help="Whether older missed windows are replayed; must be explicit before activation.",
+    add_posture(
+        "--backfill-posture", BACKFILL_POSTURES,
+        "Whether older missed windows are replayed; must be explicit before activation.",
     )
-    parser.add_argument(
+    add_threshold(
         "--backfill-max-windows",
-        type=int,
-        default=None if revising else 0,
-        help="Maximum older windows to backfill; required by backfill_bounded_window and refused otherwise.",
+        "Maximum older windows to backfill; required by backfill_bounded_window and refused otherwise.",
     )
-    parser.add_argument(
-        "--failure-pause-posture",
-        choices=("", *FAILURE_PAUSE_POSTURES) if revising else FAILURE_PAUSE_POSTURES,
-        default="" if revising else "unspecified",
-        help="Whether repeated failure pauses this intent; must be explicit before activation.",
+    add_posture(
+        "--failure-pause-posture", FAILURE_PAUSE_POSTURES,
+        "Whether repeated failure pauses this intent; must be explicit before activation.",
     )
-    parser.add_argument(
+    add_threshold(
         "--failure-pause-threshold",
-        type=int,
-        default=None if revising else 0,
-        help="Consecutive failures that pause this intent; required by pause_after_consecutive_failures.",
+        "Consecutive failures that pause this intent; required by pause_after_consecutive_failures.",
     )
     parser.add_argument(
         "--policy-preset",

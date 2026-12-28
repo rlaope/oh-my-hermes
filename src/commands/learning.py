@@ -719,6 +719,27 @@ def _add_skill_draft_commands(learning_sub) -> None:
     )
 
 
+def _add_trace_input(parser: argparse.ArgumentParser, message_help: str) -> None:
+    parser.add_argument("message", nargs="*", help=message_help)
+    parser.add_argument("--source", choices=CHAT_SOURCES, default="generic")
+    parser.add_argument("--mode", choices=INTERACTION_MODES, default="auto")
+    parser.add_argument("--limit", type=int, default=3)
+    parser.add_argument("--min-confidence", choices=CONFIDENCE_LEVELS, default="high")
+    add_flag(parser, "--stdin")
+    parser.add_argument("--event-json", default=None)
+    parser.add_argument("--executor", type=canonical_executor_profile, default="choose")
+    parser.add_argument("--source-ref", default="")
+    add_event_metadata(parser)
+
+
+def _add_review_metadata(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--reviewer-ref", default="operator")
+    parser.add_argument(
+        "--review-note", default="",
+        help="Optional operator note; OMH stores only its hash and length, not the note text.",
+    )
+
+
 def _add_learning_commands(sub) -> None:
     learning = sub.add_parser(
         "learning",
@@ -741,16 +762,7 @@ def _add_learning_commands(sub) -> None:
     add_flag(route_signal, "--record")
 
     record = add_command(learning_sub, "record", cmd_learning_record, "Persist a metadata-only learning trace from chat or runtime evidence.")
-    record.add_argument("message", nargs="*", help="Chat message to route and record as a learning trace.")
-    record.add_argument("--source", choices=CHAT_SOURCES, default="generic")
-    record.add_argument("--mode", choices=INTERACTION_MODES, default="auto")
-    record.add_argument("--limit", type=int, default=3)
-    record.add_argument("--min-confidence", choices=CONFIDENCE_LEVELS, default="high")
-    add_flag(record, "--stdin")
-    record.add_argument("--event-json", default=None)
-    record.add_argument("--executor", type=canonical_executor_profile, default="choose")
-    record.add_argument("--source-ref", default="")
-    add_event_metadata(record)
+    _add_trace_input(record, "Chat message to route and record as a learning trace.")
     record.add_argument("--from-runtime-run", default="")
     record.add_argument("--outcome", choices=("unknown", "useful", "not_useful", "blocked", "failed"), default="unknown")
     record.add_argument("--feedback-summary", default="")
@@ -786,16 +798,7 @@ def _add_learning_commands(sub) -> None:
         learning_sub, "missed-route", cmd_learning_missed_route,
         "Capture a reported missed OMH workflow route as trace, eval, regression, and review material.",
     )
-    missed_route.add_argument("message", nargs="*", help="Chat message to route and record as a missed-route signal.")
-    missed_route.add_argument("--source", choices=CHAT_SOURCES, default="generic")
-    missed_route.add_argument("--mode", choices=INTERACTION_MODES, default="auto")
-    missed_route.add_argument("--limit", type=int, default=3)
-    missed_route.add_argument("--min-confidence", choices=CONFIDENCE_LEVELS, default="high")
-    add_flag(missed_route, "--stdin")
-    missed_route.add_argument("--event-json", default=None)
-    missed_route.add_argument("--executor", type=canonical_executor_profile, default="choose")
-    missed_route.add_argument("--source-ref", default="")
-    add_event_metadata(missed_route)
+    _add_trace_input(missed_route, "Chat message to route and record as a missed-route signal.")
     missed_route.add_argument("--expected-workflow", default="")
     missed_route.add_argument("--expected-harness", default="")
     missed_route.add_argument("--expected-next-action", default="")
@@ -857,12 +860,7 @@ def _add_learning_commands(sub) -> None:
         required=True,
     )
     review_route.add_argument("--destination", default="")
-    review_route.add_argument("--reviewer-ref", default="operator")
-    review_route.add_argument(
-        "--review-note",
-        default="",
-        help="Optional operator note; OMH stores only its hash and length, not the note text.",
-    )
+    _add_review_metadata(review_route)
 
     review_candidate = add_command(
         learning_sub, "review-candidate", cmd_learning_review_candidate,
@@ -870,12 +868,7 @@ def _add_learning_commands(sub) -> None:
     )
     review_candidate.add_argument("candidate_id")
     review_candidate.add_argument("--decision", choices=("approve", "revise", "reject"), required=True)
-    review_candidate.add_argument("--reviewer-ref", default="operator")
-    review_candidate.add_argument(
-        "--review-note",
-        default="",
-        help="Optional operator note; OMH stores only its hash and length, not the note text.",
-    )
+    _add_review_metadata(review_candidate)
 
     export = add_command(learning_sub, "export", cmd_learning_export, "Create a redacted workflow learning review bundle.")
     export.add_argument("--trace-id", action="append", default=[], help="Trace id to include; may be repeated.")

@@ -3799,6 +3799,16 @@ def _add_executors_commands(coding_sub) -> None:
     check.add_argument("executor_id", nargs="?", default=None, help="Configured executor id; omit to check all.")
 
 
+def _add_coding_request(parser: argparse.ArgumentParser, message_help: str) -> None:
+    parser.add_argument("message", nargs="*", help=message_help)
+    parser.add_argument("--source", choices=CHAT_SOURCES, default="generic", help="Source surface that received the coding request.")
+    parser.add_argument("--limit", type=int, default=3, help="Maximum catalog recommendations to include.")
+
+
+def _add_optional_executor(parser: argparse.ArgumentParser, description: str) -> None:
+    parser.add_argument("--executor", type=canonical_executor_profile, default=None, help=description)
+
+
 def _add_coding_commands(sub) -> None:
     from .paired_run import add_coding_paired_run_command
     from .work_campaign import add_work_campaign_command
@@ -4128,11 +4138,9 @@ def _add_coding_commands(sub) -> None:
         coding_sub, "model-route", cmd_coding_model_route,
         "Resolve the prepared model route for one executor profile (metadata only, never invocation).",
     )
-    model_route.add_argument(
-        "--executor",
-        type=canonical_executor_profile,
-        default=None,
-        help="Executor profile, for example codex or claude-code. Required unless --explain is given.",
+    _add_optional_executor(
+        model_route,
+        "Executor profile, for example codex or claude-code. Required unless --explain is given.",
     )
     for option, description in (
         ("--model", "Explicit model id; passes through unvalidated, except a `non_generative` model, which is refused."),
@@ -4311,11 +4319,9 @@ def _add_coding_commands(sub) -> None:
         default=None,
         help="The main agent's own model id (for example claude-fable-5-2, gpt-5.6-sol, kimi-k3); omit to list all families.",
     )
-    composition_guide.add_argument(
-        "--executor",
-        type=canonical_executor_profile,
-        default=None,
-        help="Executor profile the composer prepares for; selects the per-turn or mid-conversation effort policy for models with a documented contract.",
+    _add_optional_executor(
+        composition_guide,
+        "Executor profile the composer prepares for; selects the per-turn or mid-conversation effort policy for models with a documented contract.",
     )
     add_json_flag(composition_guide)
 
@@ -4328,11 +4334,9 @@ def _add_coding_commands(sub) -> None:
         required=True,
         help="Exact or explicitly declared model id, provider prefix welcome (for example gpt-6.3-astra, openai/gpt-6-astra-pro-fast).",
     )
-    model_contract.add_argument(
-        "--executor",
-        type=canonical_executor_profile,
-        default=None,
-        help="Executor profile to resolve the effort policy against; omit for the per-turn policy.",
+    _add_optional_executor(
+        model_contract,
+        "Executor profile to resolve the effort policy against; omit for the per-turn policy.",
     )
     add_json_flag(model_contract)
 
@@ -4341,14 +4345,7 @@ def _add_coding_commands(sub) -> None:
     add_coding_compile_dag_command(coding_sub)
 
     delegate = add_command(coding_sub, "delegate", cmd_coding_delegate)
-    delegate.add_argument("message", nargs="*", help="Coding task description to prepare for executor delegation.")
-    delegate.add_argument(
-        "--source",
-        choices=CHAT_SOURCES,
-        default="generic",
-        help="Source surface that received the coding request.",
-    )
-    delegate.add_argument("--limit", type=int, default=3, help="Maximum catalog recommendations to include.")
+    _add_coding_request(delegate, "Coding task description to prepare for executor delegation.")
     delegate.add_argument(
         "--executor",
         type=canonical_executor_profile,
@@ -4460,14 +4457,7 @@ def _add_coding_commands(sub) -> None:
     lifecycle_sub = lifecycle.add_subparsers(dest="lifecycle_command", required=True)
 
     lifecycle_start = add_command(lifecycle_sub, "start", cmd_coding_lifecycle_start)
-    lifecycle_start.add_argument("message", nargs="*", help="Coding task description to prepare for Codex lifecycle tracking.")
-    lifecycle_start.add_argument(
-        "--source",
-        choices=CHAT_SOURCES,
-        default="generic",
-        help="Source surface that received the coding request.",
-    )
-    lifecycle_start.add_argument("--limit", type=int, default=3, help="Maximum catalog recommendations to include.")
+    _add_coding_request(lifecycle_start, "Coding task description to prepare for Codex lifecycle tracking.")
     lifecycle_start.add_argument("--executor", type=canonical_executor_profile, choices=CODING_EXECUTOR_TARGETS, default="codex", help="Coding executor target.")
     add_flag(lifecycle_start, "--record", "Record a metadata-only prepared lifecycle run.")
     add_event_input(lifecycle_start, "Read the raw coding task from stdin.")
@@ -4567,14 +4557,15 @@ def _add_capability_snapshot_commands(coding_sub) -> None:
     _add_capability_snapshot_read_arguments(validate)
 
 
-def _add_capability_snapshot_build_arguments(parser) -> None:
+def _add_capability_snapshot_executor(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
-        "--executor",
-        type=canonical_executor_profile,
-        choices=_CAPABILITY_SNAPSHOT_EXECUTOR_TARGETS,
-        required=True,
-        help="Selected coding executor profile.",
+        "--executor", type=canonical_executor_profile, choices=_CAPABILITY_SNAPSHOT_EXECUTOR_TARGETS,
+        required=True, help="Selected coding executor profile.",
     )
+
+
+def _add_capability_snapshot_build_arguments(parser) -> None:
+    _add_capability_snapshot_executor(parser)
     parser.add_argument(
         "--capabilities-json",
         required=True,
@@ -4584,11 +4575,5 @@ def _add_capability_snapshot_build_arguments(parser) -> None:
 
 
 def _add_capability_snapshot_read_arguments(parser) -> None:
-    parser.add_argument(
-        "--executor",
-        type=canonical_executor_profile,
-        choices=_CAPABILITY_SNAPSHOT_EXECUTOR_TARGETS,
-        required=True,
-        help="Selected coding executor profile.",
-    )
+    _add_capability_snapshot_executor(parser)
     parser.add_argument("--path", dest="snapshot_path", default="", help="Optional local snapshot path to inspect or validate.")

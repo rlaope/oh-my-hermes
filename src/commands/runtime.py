@@ -1414,6 +1414,13 @@ def cmd_runtime_verdict_show(args: argparse.Namespace) -> int:
     return 0 if payload["status"] == "read" else 1
 
 
+def _add_receipt_options(parser: argparse.ArgumentParser, item: str, run_help: str) -> None:
+    parser.add_argument("--run", dest="run_id", default=None, help=run_help)
+    parser.add_argument("--limit", type=int, default=50, help=f"Maximum recent {item}s to return. Use --all for every {item}.")
+    add_flag(parser, "--all", f"Return all {item}s.")
+    add_json_flag(parser)
+
+
 def _add_runtime_commands(sub) -> None:
     from .run_efficiency import add_runtime_efficiency_command
     from .run_health import add_runtime_health_summary_command
@@ -1522,9 +1529,7 @@ def _add_runtime_commands(sub) -> None:
     runtime_merge.add_argument("--summary", default="")
 
     runtime_observe = add_command(runtime_sub, "observe", cmd_runtime_observe)
-    target = runtime_observe.add_mutually_exclusive_group(required=True)
-    target.add_argument("--run", dest="run_id", default=None)
-    target.add_argument("--session", dest="session_id", default=None)
+    _add_progress_target_args(runtime_observe)
     runtime_observe.add_argument("--runtime-profile", type=canonical_executor_profile, choices=CODING_RUNTIME_HANDOFF_TARGETS, required=True)
     # The milestone ladder plus the three terminal events. Before this the CLI
     # offered the ladder only, so `cancelled` was journalable in principle --
@@ -1555,18 +1560,11 @@ def _add_runtime_commands(sub) -> None:
         runtime_sub, "receipts", cmd_runtime_receipts,
         "Read observed external effect receipts. Read-only: receipts come only from acting surfaces.",
     )
-    runtime_receipts.add_argument(
-        "--run",
-        dest="run_id",
-        default=None,
-        help=(
-            "Limit to one runtime run. Run-less effects, such as adapter deliveries, are still listed "
-            "separately, and unrecorded mints are never scoped away."
-        ),
+    _add_receipt_options(
+        runtime_receipts, "receipt",
+        "Limit to one runtime run. Run-less effects, such as adapter deliveries, are still listed "
+        "separately, and unrecorded mints are never scoped away.",
     )
-    runtime_receipts.add_argument("--limit", type=int, default=50, help="Maximum recent receipts to return. Use --all for every receipt.")
-    add_flag(runtime_receipts, "--all", "Return all receipts.")
-    add_json_flag(runtime_receipts)
 
     runtime_action_readiness = add_command(
         runtime_sub, "action-readiness", cmd_runtime_action_readiness,
@@ -1603,20 +1601,10 @@ def _add_runtime_commands(sub) -> None:
         runtime_sub, "approvals", cmd_runtime_approvals,
         "Read recorded approval receipts. Read-only: approvals come only from the confirmation flow.",
     )
-    runtime_approvals.add_argument(
-        "--run",
-        dest="run_id",
-        default=None,
-        help="Limit to one runtime run. Unrecorded answers are never scoped away.",
+    _add_receipt_options(
+        runtime_approvals, "approval",
+        "Limit to one runtime run. Unrecorded answers are never scoped away.",
     )
-    runtime_approvals.add_argument(
-        "--limit",
-        type=int,
-        default=50,
-        help="Maximum recent approvals to return. Use --all for every approval.",
-    )
-    add_flag(runtime_approvals, "--all", "Return all approvals.")
-    add_json_flag(runtime_approvals)
 
     runtime_artifacts = add_command(
         runtime_sub, "artifacts", cmd_runtime_artifacts,
