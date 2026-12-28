@@ -40,6 +40,17 @@ also works with its adjacent `.sha256` file. The CLI leaves a running app alone.
    installed Hermes decides which reasoning levels apply. The provider may charge for
    turns or tool use, including automatic follow-ups.
 
+Choose **Context** in the model picker. Desktop groups window variants from
+the same provider and defaults to **Max**, the largest available window.
+Choose a smaller variant, a preset or **Custom…** for an exact token count.
+You can enter `128000`, `128,000` or `128K`.
+The picker remembers a variant per profile and model. A confirmed numeric
+limit changes that model’s Hermes profile setting, including bots using the
+same model. **Max** clears that limit on the largest route. Other chats may
+need to reload the model. Check the reported usage after the next reply.
+Existing overrides stay in effect until changed. Managed settings and
+unverified limits stay under Hermes control.
+
 **No project** gives each new chat its own durable directory beneath
 `~/Library/Application Support/dev.ohmyhermes.desktop/Workspaces/`. This sets the initial
 working directory. Existing Hermes tool permissions still apply. The desktop keeps up to

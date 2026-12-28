@@ -1,4 +1,5 @@
 import { categoryMark, dagSignal } from "./dag-visuals.js"
+import { modelLabel } from "./modelLabel.js"
 import { chatLink } from "./links.js"
 import { highlight, builtins } from "./invocations.js"
 import { icon, btn, ic, esc, spin } from "./art.js"
@@ -297,7 +298,7 @@ function graph(dag, focus = null) {
   const cards = nodes.map((node, i) => {
     const { x, y, color, active } = points.get(node.id)
     const title = node.title || node.id
-    const description = node.model?.replace(/^(google|openai|deepseek|anthropic)\//, "") || node.worker || node.status || ""
+    const description = modelLabel(node.model) || node.worker || node.status || ""
     const duration = seconds(node.elapsed_seconds)
     const body = '<span class="dagName">' + glyph(node.status) + "<b>" + esc(title) + "</b>" + categoryMark(node.category) + "</span>" +
       '<span class="dagRoute">' + (node.model ? mark(node.model) : "") +
@@ -321,8 +322,11 @@ export function dagInspector(dag, selectedId) {
   if (!nodes.length) return '<p class="dim">No nodes available for this run.</p>'
   const focus = nodes.find(n => n.id === selectedId) ||
     nodes.find(n => ["running", "active", "in_progress", "failed", "blocked"].includes(n.status)) || nodes.at(-1)
-  const legend = [...traceColors(nodes)].map(([model, color]) =>
-    '<span class="dagKey" style="' + color + '"><i></i>' + esc(model) + '</span>').join("")
+  const legend = [...traceColors(nodes)].map(([model, color]) => {
+    const label = modelLabel(model)
+    const title = label === model ? "" : ' title="' + esc(model) + '"'
+    return '<span class="dagKey"' + title + ' style="' + color + '"><i></i>' + esc(label) + '</span>'
+  }).join("")
   return '<div class="dagSummary">' + dagSignal(dag.status || "Unknown") +
     (dag.verdict ? dagSignal(dag.verdict, "Goal") : "") +
     (dag.criteria ? '<span>' + esc(dag.criteria) + '</span>' : "") +
@@ -351,7 +355,7 @@ function layerList(nodes) {
     const body = '<span class="dagName">' + glyph(node.status) + '<span class="clip">' + esc(title) + '</span>' + categoryMark(node.category) + '</span>' +
       '<span class="dagRoute"' + (color ? ' style="' + color + '"' : "") + '>' +
       (node.model ? mark(node.model) : "") +
-      (route ? '<span class="clip">' + esc(route) + '</span>' : "") + '</span>' +
+      (route ? '<span class="clip">' + esc(node.model ? modelLabel(route) : route) + '</span>' : "") + '</span>' +
       '<span class="layerState clip">' + esc(state) + '</span>'
     const label = [title, node.category, route, state, seconds(node.elapsed_seconds)].filter(Boolean).join(" · ")
     return btn("node:" + indices.get(node), body, "layerNode" + (color ? " assigned" : ""), label)
@@ -480,7 +484,8 @@ function seconds(value) {
 }
 
 export function nodeDetails(node) {
-  const model = node.model ? '<div class="dagActual">' + mark(node.model) + esc(node.model) + '</div>' : ""
+  const model = node.model ? '<div class="dagActual" title="' + esc(node.model) + '">' +
+    mark(node.model) + esc(modelLabel(node.model)) + '</div>' : ""
   const handle = esc(node.handle)
   const actions = ((node.worker || node.runner_checks) && node.handle
     ? btn("dagCommands:" + handle, icon("term") + "Commands", "soft") : "") +

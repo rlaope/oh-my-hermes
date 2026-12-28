@@ -1,5 +1,6 @@
 import { esc, icon, spin } from "./art.js"
 import { mark } from "./render.js"
+import { modelLabel } from "./modelLabel.js"
 import { webAddress } from "./links.js"
 import { botMark } from "./gateway-mark.js"
 import { platformIcon } from "./gateway-icons.js"
@@ -74,13 +75,14 @@ export function matching(g) {
   const term = g.query.trim().toLowerCase()
   const hit = (...parts) => !term || parts.join(" ").toLowerCase().includes(term)
   if (g.tab === "bots") return g.bots.filter(b => (!g.botState || b.state === g.botState) &&
-    hit(b.name, b.display, b.model, b.provider, b.host, b.state, ...(b.files || []), ...b.platforms.map(p => p.name))).sort((a, b) => {
+    hit(b.name, b.display, b.model, term && modelLabel(b.model), b.provider, b.host, b.state,
+      ...(b.files || []), ...b.platforms.map(p => p.name))).sort((a, b) => {
     const ranks = {online: 0, shared: 1, offline: 2, unknown: 3}
     return ranks[a.state] - ranks[b.state] || label(a).localeCompare(label(b)) || a.name.localeCompare(b.name)
   })
   const names = new Map(g.bots.map(b => [b.name, label(b)]))
   return g.threads.filter(t => (!g.platform || t.platform === g.platform) && (!g.profile || t.profile === g.profile) &&
-    hit(t.title, t.channel, t.preview, t.platform, t.profile, names.get(t.profile), t.model))
+    hit(t.title, t.channel, t.preview, t.platform, t.profile, names.get(t.profile), t.model, term && modelLabel(t.model)))
 }
 
 const title = t => t.title || t.channel || cap(t.platform) + " conversation"
@@ -95,7 +97,7 @@ function botRow(g, b) {
     ${botMark(b.name)}
     <span class="gw-main">
       <span class="gw-bot-title" title="${esc(label(b))}"><b>${esc(label(b))}</b>${alias}</span>
-      <span class="gw-model" title="${esc(model)}">${mark(b.model, b.provider)}<small>${esc(model)}</small></span>
+      <span class="gw-model" title="${esc(model)}">${mark(b.model, b.provider)}<small>${esc(modelLabel(model))}</small></span>
     </span>
     <span class="gw-presence">${pill(cap(b.state), b.state)}
       ${platforms ? `<span class="gw-channels">${platforms}${b.platforms.length > 3 ? "+" + (b.platforms.length - 3) : ""}</span>` : ""}
@@ -121,7 +123,7 @@ export function rail(g, rows) {
 export function threadHeader(t) {
   return `<div class="gw-pair"><div class="gw-main"><h2 title="${esc(title(t))}">${esc(title(t))}</h2>
     <div class="gw-line"><button data-gw="bot" data-key="${esc(t.profile)}">${icon("agents")}${esc(t.profile)}</button>
-    <small>${esc([t.channel, t.thread ? "Thread" : "", t.count > 1 ? t.count + " sessions" : "", t.model].filter(Boolean).join("  ·  "))}</small></div>
+    <small title="${esc(t.model || "")}">${esc([t.channel, t.thread ? "Thread" : "", t.count > 1 ? t.count + " sessions" : "", modelLabel(t.model)].filter(Boolean).join("  ·  "))}</small></div>
     </div>${sourceButton(t, true)}</div>`
 }
 
@@ -160,7 +162,7 @@ export function botHeader(g, b) {
     <div class="gw-bot-title"><h2 title="${esc(label(b))}">${esc(label(b))}</h2>${pill(cap(b.state), b.state)}</div>
     ${meta.length ? `<small>${esc(meta.join(" · "))}</small>` : ""}</div>
     <button class="gw-action" data-gw="restart" data-key="${esc(b.name)}" ${host?.pid && !g.busy ? "" : "disabled"}>${icon("refresh")} Restart gateway…</button></div>
-    <div class="gw-facts"><div><small>Default model</small><div class="gw-line">${mark(b.model,b.provider)}<b title="${esc(b.model || "")}">${esc(b.model || "Not set")}</b></div></div>
+    <div class="gw-facts"><div><small>Default model</small><div class="gw-line">${mark(b.model,b.provider)}<b title="${esc(b.model || "")}">${esc(modelLabel(b.model) || "Not set")}</b></div></div>
     <div><small>${b.state === "shared" ? "Shared gateway" : "Gateway"}</small><div class="gw-line" title="${esc(report)}">${icon("gateway")}<b>${esc(report)}</b></div></div></div>
     <div class="gw-platforms">${b.platforms.map(p =>
       `<button data-gw="filter" data-key="${esc(p.name)}" data-profile="${esc(b.name)}" title="Browse local conversations">${platformIcon(p.name)}${esc(cap(p.name))} ${pill(p.state, p.state)}</button>`).join("")}

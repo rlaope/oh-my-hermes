@@ -23,6 +23,16 @@ test("Two models from one provider have distinct rails and matching outgoing pat
   assert.deepEqual(tints(view(nodes.map(n => ({ ...n, status: "completed" })))), colors)
 })
 
+test("DAG labels omit the context suffix but preserve the route for inspection", () => {
+  const nodes = [node("review", "claude-opus-5-6[1m]")]
+  for (const html of [view(nodes), dagInspector({status:"completed", nodes}, "review")]) {
+    assert.match(html, /claude-opus-5-6\[1m\]/)
+    const visible = html.replace(/<[^>]+>/g, "")
+    assert.match(visible, /Opus 5\.6/)
+    assert.doesNotMatch(visible, /\[1m\]/)
+  }
+})
+
 test("Unassigned work stays neutral and repeated custom model IDs stay consistent", () => {
   const html = view([node("gather"), node("first", "private/my-engine", ["gather"]), node("second", "private/my-engine")])
   assert.equal(tints(html).length, 2)

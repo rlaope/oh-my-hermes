@@ -1,5 +1,6 @@
 import { btn, esc, ic, icon, spin } from "./art.js"
 import { mark } from "./render.js"
+import { distinctModelLabels } from "./modelLabel.js"
 import { projectArgs } from "./project.js"
 import { rpc } from "./rpc.js"
 
@@ -70,7 +71,7 @@ function modelChoice(state, row, m) {
 
 function order(state, row) {
   const chain = (entries) => entries.map((e) =>
-    esc(e.model + " · " + level(e.reasoning_effort))).join(" → ")
+    '<span title="' + esc(e.model) + '">' + esc(display(state, e) + " · " + level(e.reasoning_effort)) + '</span>').join(" → ")
   const differs = row.effective.some((e, i) => e.model !== row.chain[i].model)
   return '<details class="routingOrder" data-row="route-' + state.selected + '"><summary>Routing order · ' +
     row.effective.length + ' models</summary><p>' + chain(row.effective) + "</p>" +
@@ -151,7 +152,9 @@ function presetDialog(state) {
 }
 
 export function routingPage(s) {
-  const r = s.routing
+  const models = s.routing?.models
+  const labels = models && distinctModelLabels(models)
+  const r = models ? { ...s.routing, models: models.map((m, i) => ({ ...m, label: labels[i] })) } : s.routing
   const row = r?.rows?.[r.selected]
   const presets = r?.project && ["routingPresets", "routingDelete"].includes(r.dialog)
   const open = (row || presets) && r.dialog && s.menu === r.dialog

@@ -174,6 +174,30 @@ def session_list(call, profile, page=""):
     return {"sessions": sessions, "next_page": answer.get("next_page")}
 
 
+def _model_option(row, provider):
+    """Keep the exact route when reading account-specific picker metadata."""
+    def field(name):
+        by_model = provider.get(name)
+        return by_model.get(row.model) if isinstance(by_model, dict) else None
+
+    caps, meta = field("capabilities"), field("model_metadata")
+    caps = caps if isinstance(caps, dict) else {}
+    meta = meta if isinstance(meta, dict) else {}
+    # A -900k route can have a smaller budget on this account. Do not
+    # infer a window from a route suffix or silently round a malformed cap.
+    candidates = (caps.get("context_window"), caps.get("context_length"), field("context_lengths"),
+                  meta.get("context_window"), meta.get("context_length"))
+    context = next((int(n) for n in candidates
+                    if type(n) in (int, float) and 0 < n < 2**53 and int(n) == n), 0)
+    option = {**asdict(row), "name": row.model, "context": context, "context_length": context, "configured": True}
+    efforts = caps.get("reasoning_efforts", meta.get("reasoning_efforts"))
+    if isinstance(efforts, list):
+        supported = [level for level in contract.REASONING_LEVELS if level in efforts]
+        if supported:
+            option["efforts"] = supported
+    return option
+
+
 def models(call, sid, refresh):
     params = {"session_id": sid} if sid else {}
     if refresh:
@@ -185,10 +209,16 @@ def models(call, sid, refresh):
             raise
         answer = call("model.options", params)
     available = model_rows(answer)
+    providers = {}
+    for entry in rows(answer.get("providers")):
+        slug, listed = contract.plain_word(entry.get("slug")), entry.get("models")
+        if slug and entry.get("authenticated") is not False and isinstance(listed, list):
+            for model in listed:
+                if isinstance(model, str):
+                    providers[(slug, model)] = entry
     return {
         **pick(answer, "model provider"),
-        "models": [{**asdict(row), "name": row.model, "context": row.context_length,
-                    "configured": True} for row in available],
+        "models": [_model_option(row, providers.get((row.provider, row.model), {})) for row in available],
         "providers": [pick(asdict(entry), "slug name authenticated model_count is_current local usage_summary")
                       for entry in provider_entries(answer, available)],
     }

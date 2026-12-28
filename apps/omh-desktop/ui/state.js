@@ -231,6 +231,10 @@ export function observe(c, event, p) {
       c.activity = next
       break
     }
+    case "session.usage":
+      if (stale || !p.usage?.context_max || (p.usage.model && p.usage.model !== c.info.model)) return false
+      c.info = { ...c.info, usage: p.usage }
+      break
     case "session.info":
     case "model.changed":
       c.info = { ...c.info, ...(p.info || p) }

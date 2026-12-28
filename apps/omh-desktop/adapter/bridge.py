@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
 from pathlib import Path
 import queue
+import re
 import sys
 import threading
 import time
@@ -24,6 +26,7 @@ from tasks import Tasks  # noqa: E402
 from prompt_hints import PromptHints  # noqa: E402
 from routing import routing  # noqa: E402
 from memory import memory_request  # noqa: E402
+from context_settings import context_settings  # noqa: E402
 from plugin_shop import plugin_shop  # noqa: E402
 
 INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yolo title cwd usage running "
@@ -31,6 +34,7 @@ INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yol
 READS = rpc.SESSION_READS | {
     "session.list", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list", "plugins.catalog",
     "session.history", "session.transcript", "workspace.files", "workspace.preview", "subagent.tail", "media.read",
+    "model.context", "session.window",
 }
 WORKFLOWS = {"/dag", "/dag-ulw", "/agents", "/ulw-work", "/persistent", "/ulw-loop", "/todos"}
 # Do not pass through unrelated launcher, approval, config or shell actions.
@@ -172,6 +176,8 @@ class Connection:
             if method == "workspace.files":
                 return files(root, str(p.get("query") or "")[:100])
             return preview(root, rpc.text(p.get("path"), 4096))
+        if method == "model.context":
+            return self._context(p, write=False)
         if method == "model.options":
             sid = self._live(p) if p.get("session_id") else ""
             from omh.coding.model_contracts import contract_effort_option
@@ -180,10 +186,16 @@ class Connection:
             # A model-specific ladder is narrower than the gateway vocabulary.
             # Leave unknown, local and newly advertised names to Hermes.
             for row in result["models"]:
-                ladder = contract_effort_option(row["model"])
-                if ladder:
+                # Window variants keep the base reasoning ladder unless the
+                # provider explicitly advertises different levels for this ID.
+                base = re.sub(r"\[\d+[km]\]$", "", row["model"], flags=re.I)
+                if row["provider"] == "openai-codex":
+                    base = base.removesuffix("-900k")
+                ladder = contract_effort_option(row["model"]) or contract_effort_option(base)
+                if ladder and "efforts" not in row:
                     row["efforts"] = [v for v in ladder["efforts"] if v in contract.REASONING_LEVELS]
-            self.routes[sid] = {(r["model"], r["provider"]) for r in result["models"] if not r.get("unavailable")}
+            self.routes[sid] = {(r["model"], r["provider"]): r["context"] for r in result["models"]
+                                if not r.get("unavailable") and r.get("configured")}
             return result
         if method == "commands.catalog":
             # The connected gateway scopes a draft to this profile. Never
@@ -207,6 +219,10 @@ class Connection:
             snapshot = {**info, **rpc.pick(result.get("info") or result, INFO)}
             snapshot["project"] = project_kind(self.env, snapshot.get("cwd"))
             return snapshot
+        if method == "session.window":
+            # session.stats reports cumulative billing, not the live compressor.
+            usage = self.call("session.usage", params)
+            return rpc.pick(usage, "model context_used context_max context_estimated")
         if method == "session.usage":
             for verb in ("session.stats", "session.usage"):
                 try:
@@ -246,6 +262,34 @@ class Connection:
         self._info(sid, {"yolo": enabled})
         info = self.read("session.info", {"session_id": sid})
         return {"info": self._info(sid, info)}
+
+    def _context(self, p, *, write):
+        sid = self._live(p) if p.get("session_id") else ""
+        route = (rpc.text(p.get("model"), 1024), rpc.text(p.get("provider"), 256))
+        offered = self.routes.get(sid, {})
+        if route not in offered or not contract.model_switch_value(*route, session=True):
+            raise ValueError("Refresh models and choose a configured model.")
+        model, provider = route
+        # A version from another row (even in the same file) cannot confirm this edit.
+        def tag(revision):
+            return sha256(json.dumps([sid, provider, model, offered[route], revision]).encode()).hexdigest()
+
+        change = None
+        if write:
+            if p.get("confirmed") is not True or type(p.get("tokens")) is not int:
+                raise ValueError("Confirm the context window for this profile.")
+            if sid and self.sessions[sid]["info"].get("running"):
+                raise ValueError("Change the context window after this turn.")
+            rev = rpc.text(p.get("revision"), 256)
+            raw, _, check = rev.partition(":")
+            if not raw or check != tag(raw):
+                raise ValueError("Reopen the model picker before applying this change.")
+            change = {"tokens": p["tokens"], "revision": raw}
+        result = context_settings(self.env, provider, model, offered[route], change)
+        revision = result.get("revision")
+        if revision:
+            result["revision"] = revision + ":" + tag(revision)
+        return result
 
     def _configure(self, sid, method, p):
         if method == "model.reasoning":
@@ -309,6 +353,8 @@ class Connection:
     def handle(self, method, p):
         if method in READS:
             return self.read(method, p)
+        if method == "model.context.set":
+            return self._context(p, write=True)
         if method in ("session.create", "session.resume"):
             return self._open(method, p)
         if method == "suggestions.get":

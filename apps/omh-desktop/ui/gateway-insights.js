@@ -1,5 +1,6 @@
 import { esc, icon, spin } from "./art.js"
 import { mark } from "./render.js"
+import { modelLabel, distinctModelLabels } from "./modelLabel.js"
 import { platformIcon } from "./gateway-icons.js"
 import { botMark } from "./gateway-mark.js"
 
@@ -32,8 +33,8 @@ function branches(sizes) {
   return `<span class="gwi-links" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none">${paths.join("")}</svg></span>`
 }
 
-function botNode(bot, label, detail, glyph, detailIcon = "") {
-  return `<button class="gwi-node" data-gw="bot" data-key="${esc(bot.name)}" title="${esc(bot.name + " · " + detail)}">
+function botNode(bot, label, detail, glyph, detailIcon = "", hint = detail) {
+  return `<button class="gwi-node" data-gw="bot" data-key="${esc(bot.name)}" title="${esc(bot.name + " · " + hint)}">
     ${glyph}<span><b class="clip">${esc(label)}</b><small class="clip">${detailIcon}${esc(detail)}</small></span></button>`
 }
 
@@ -51,7 +52,7 @@ function channelNode(profile, channel) {
 
 function botBranch({ bot, channels }) {
   const model = bot.model || "No default model"
-  const node = botNode(bot, nameOf(bot), model, botMark(bot.name), bot.model ? mark(bot.model, bot.provider) : "")
+  const node = botNode(bot, nameOf(bot), modelLabel(model), botMark(bot.name), bot.model ? mark(bot.model, bot.provider) : "", model)
   if (!channels.length) {
     const files = bot.files?.length || 0
     return `<div class="gwi-bot">${node}<i></i>
@@ -141,13 +142,13 @@ function breakdown(rows, sum) {
       <span>${number(row.input)}</span><span>${number(row.output)}</span>${icon("right")}</button>`).join("")}</div>`
 }
 
-function usageRow({ key, rows, sum }, peak, expanded) {
+function usageRow({ key, rows, sum }, peak, expanded, label) {
   const { model, provider } = rows[0]
   const input = peak ? 100 * sum.input / peak : 0
   const output = peak ? 100 * sum.output / peak : 0
   return `<div class="gwi-model">
     <button class="gwi-row" data-gw="model" data-key="${esc(key)}" aria-expanded="${expanded}">
-      <span class="gwi-name">${mark(model, provider)}<span title="${esc(model)}"><b class="clip">${esc(model || "Unknown model")}</b>
+      <span class="gwi-name" title="${esc(model)}">${mark(model, provider)}<span><b class="clip">${esc(label || "Unknown model")}</b>
         <small class="clip">${esc(provider || "Unknown provider")} · ${count(rows.length, "bot")}</small></span></span>
       <span>${number(sum.calls)}</span><span>${number(sum.input)}</span><span>${number(sum.output)}</span>${icon("down")}
       <span class="gwi-bar" aria-hidden="true"><i style="width:${input}%"></i><i style="width:${output}%"></i></span>
@@ -169,6 +170,7 @@ export function gatewayUsage(g) {
   const models = [...groups].map(([key, group]) => ({ key, rows: group, sum: totals(group) }))
   const volume = m => m.sum.input + m.sum.output
   models.sort((a, b) => volume(b) - volume(a) || b.sum.calls - a.sum.calls)
+  const labels = distinctModelLabels(models.map(m => m.rows[0]))
   const peak = models.length ? volume(models[0]) : 0
   const sum = totals(rows)
   const summary = [
@@ -183,5 +185,5 @@ export function gatewayUsage(g) {
     <label class="gw-model-search">${icon("search")}<input id="gw-model-find" data-gw="find-model" type="search" aria-label="Find model or provider" placeholder="Find model or provider" autocomplete="off"></label>
     <div class="gwi-list"><div class="gwi-row"><span>Model &amp; provider (${number(models.length)})</span>
       <span>Calls</span><span>Input</span><span>Output</span></div>
-      ${models.map(m => usageRow(m, peak, g.model === m.key)).join("")}<p class="gwi-none" hidden>No matching models.</p></div>`}</section>`
+      ${models.map((m, i) => usageRow(m, peak, g.model === m.key, labels[i])).join("")}<p class="gwi-none" hidden>No matching models.</p></div>`}</section>`
 }

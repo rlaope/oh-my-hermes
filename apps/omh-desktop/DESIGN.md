@@ -33,6 +33,11 @@ preserve the current session, draft and gateway connection.
 
 Keep the conversation model, effort and provider in one compact picker. Preserve search, scrolling, a visible keyboard target and a way back with Escape. Fit the smallest supported 820 × 560 window and the 1600 × 900 recording frame. Verify the active and completed command states and both configured and missing-profile launches in the native application.
 
+Keep the model name short across chat, gateway, routing and DAG views.
+Show the context window in a separate row of the same picker. Distinguish
+the chosen limit from live usage and keep exact provider IDs available for
+inspection. When names collide, preserve enough detail to select the right route.
+
 ## Motion
 
 A pair of eyes sits between two fields of ASCII strokes. Feathers open from the center and recede to a gentle idle drift. Reveal the wordmark between its small wings once on launch. Within two seconds, return to the original sparse field and leave subsequent drafts in that state. Repainting a menu or streaming work must preserve the animation clock. Honor reduced motion immediately, stop work when hidden and keep every decorative layer out of pointer and accessibility navigation. Show progress only while a real Hermes operation is active.

@@ -67,7 +67,7 @@
   padding: 5px 6px 7px;
   width: min(358px, calc(100% - 52px));
   /* Bound the scroll area explicitly so WebKit keeps the footer visible. */
-  height: min(300px, calc(100dvh - 165px));
+  height: min(326px, calc(100dvh - 165px));
   max-height: calc(100dvh - 165px);
   overflow: auto;
   isolation: isolate;
@@ -146,6 +146,29 @@
   border-color: color-mix(in srgb, var(--pink) 40%, var(--line));
 }
 .useModel { height: 24px; }
+.contextRow { min-height: 29px; gap: 6px; margin: 4px 2px 0; color: var(--dim); font-size: 11.5px; }
+.contextRow > .i { width: 13px; height: 13px; color: var(--violet); }
+.contextRow small { font-size: 11px; font-variant-numeric: tabular-nums; }
+.windowSelect {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  color: var(--body);
+  border-radius: 5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.windowSelect:has(select:enabled):hover { background: var(--raise); }
+.windowSelect:focus-within { outline: 1px solid var(--violet); }
+.windowSelect select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.windowSelect select:disabled { cursor: default; }
+.contextDialog { font-size: 13px; color: var(--body); line-height: 1.55; }
+.contextDialog p { margin: 10px 0 14px; overflow-wrap: anywhere; }
+.contextDialog input { display: block; width: 100%; padding: 8px; margin: 4px 0; border: 1px solid var(--edge); border-radius: 6px; }
+.contextDialog small { color: var(--dim); }
+.contextDialog strong { color: var(--ink); }
 .effortHint { margin: 5px 0 0; font-size: 12px; color: var(--dim); }
 @container composerBar (max-width: 560px) {
   .tools .usageControl { display: none; }

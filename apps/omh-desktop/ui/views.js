@@ -1,4 +1,6 @@
 import { wallLayer } from "./appearance-view.js"
+import { distinctModelLabels } from "./modelLabel.js"
+import { familyKey } from "./modelContext.js"
 import { shopPage } from "./shop.js"
 import { catalogFor, suggestionMenu } from "./invocations.js"
 import { approvalControl, modelButton, modelEffort, pickedModel, settingsPage } from "./controls.js"
@@ -205,6 +207,7 @@ function menu(s) {
   if (s.menu === "models") {
     const models = s.models
     const selected = pickedModel(s)
+    const labels = models && distinctModelLabels(models)
     return (
       '<div class="pop modelPicker scroll" role="dialog" aria-label="Model &amp; reasoning">' +
       '<div class="row modelsearch">' + icon("search") +
@@ -215,12 +218,12 @@ function menu(s) {
         : models.length
           ? models
               .map((m, i) => {
-                const current = m === selected
+                const current = selected && familyKey(m) === familyKey(selected)
                 return btn(
                   "model:" + i,
                   mark(m.model, m.provider) +
                     '<span class="clip space">' +
-                    esc(m.name || m.model) +
+                    esc(labels[i]) +
                     (m.unavailable
                       ? '<small class="modeltype">Unavailable</small>'
                       : m.vision
@@ -235,7 +238,8 @@ function menu(s) {
                         ? icon("shield")
                         : ""),
                   "wide choice" + (current ? " sel" : ""),
-                  [m.provider_name, m.provider, m.model, ...modelFeatures(m)].filter(Boolean).join(" · "), false, current,
+                  [m.provider_name, m.provider, ...(m.variants?.map(r => r.model) || [m.model]), ...modelFeatures(m)]
+                    .filter(Boolean).join(" · "), false, !!current,
                 )
               })
               .join("") + '<p class="modelEmpty" role="status">No matching models</p>'

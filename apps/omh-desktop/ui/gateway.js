@@ -281,7 +281,10 @@ export function openGateway(s, {rpc, invoke, notify, refresh, done}) {
     if (input.value !== (g.modelQuery || "")) input.value = g.modelQuery || ""
     const term = input.value.toLowerCase().trim()
     const entries = [...panel.querySelectorAll(".gwi-model")]
-    for (const row of entries) row.hidden = !row.querySelector(".gwi-name").textContent.toLowerCase().includes(term)
+    for (const row of entries) {
+      const name = row.querySelector(".gwi-name")
+      row.hidden = !(name.textContent + " " + name.title).toLowerCase().includes(term)
+    }
     $(".gwi-none").hidden = entries.some(el => !el.hidden)
   }
   function switchTab(tab) {

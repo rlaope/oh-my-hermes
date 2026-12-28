@@ -6,14 +6,18 @@ import { btn, esc, icon, mini } from "./art.js"
 import { details, mark } from "./render.js"
 import { memoryPage } from "./memory.js"
 import { keys } from "./shortcuts.js"
+import { activeRoute, contextControl, familyFor, preferredVariant } from "./modelContext.js"
+import { modelLabel } from "./modelLabel.js"
 
 export const levelName = (level) =>
   ({ none: "Off", xhigh: "Extra high" })[level] ||
   (level ? level.charAt(0).toUpperCase() + level.slice(1) : "Default")
 
 export function pickedModel(s) {
-  const { model, provider } = s.c.info
-  return s.modelPick || s.models?.find(m => m.model === model && (!provider || m.provider === provider))
+  if (s.modelPick) return s.modelPick
+  const current = activeRoute(s)
+  if (s.c.id || s.c.nextModel || !current) return current
+  return preferredVariant(s.profileKey, familyFor(s, current))
 }
 
 export function levels(s) {
@@ -36,7 +40,7 @@ function reasoning(c) {
 export function modelButton(c) {
   const { label, hint } = reasoning(c)
   const name = c.info.model || "Choose model"
-  return btn("models", mark(name, c.info.provider) + '<span class="clip">' + esc(name) +
+  return btn("models", mark(name, c.info.provider) + '<span class="clip">' + esc(modelLabel(name)) +
     '</span><span class="inlineEffort">' + esc(label) + '</span>' + mini(),
     "model", name + " · " + hint, !!c.pending)
 }
@@ -47,7 +51,7 @@ export function modelEffort(s) {
   const model = pickedModel(s)
   const isNew = model && (model.model !== s.c.info.model || model.provider !== s.c.info.provider)
   const keep = !requested || options.includes(requested)
-  const selected = model?.name || model?.model || s.c.info.model || ""
+  const selected = modelLabel(model?.name || model?.model || s.c.info.model)
   const locked = s.c.running && isNew
   return '<section class="effortPane"><div class="effortLegend row">' + icon("spark") +
     'Reasoning<span class="clip space" title="' + esc(selected) + '">' + esc(selected) + '</span>' +
@@ -58,7 +62,8 @@ export function modelEffort(s) {
       ' title="' + esc("Use " + selected + " · " + levelName(v)) + '">' + esc(levelName(v)) + "</button>").join("") +
     '</div>' + (locked ? '<p class="effortHint">Available after this turn</p>' :
       changed && !isNew ? '<p class="effortHint">' + esc(hint) + '</p>' :
-      !keep ? '<p class="effortHint">Choose an available level to switch.</p>' : "") + "</section>"
+      !keep ? '<p class="effortHint">Choose an available level to switch.</p>' : "") +
+    contextControl(s, model) + "</section>"
 }
 
 export function autoAccept(c) {

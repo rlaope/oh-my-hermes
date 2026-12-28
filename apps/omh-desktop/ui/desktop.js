@@ -4,6 +4,8 @@ import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway } fro
 import { filterShop, shopAction } from "./shop.js"
 import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts } from "./recovery.js"
 import { createModelCache } from "./modelCache.js"
+import { draftVariant, modelFamilies, preferredVariant, routeOf, sameRoute } from "./modelContext.js"
+import { windowPicker } from "./windowPicker.js"
 import { builtins, catalogFor, commandCatalog, highlight, insertSuggestion, invocation, suggestions } from "./invocations.js"
 import { syncDraftHighlight } from "./draftHighlight.js"
 import { activePrompt, clearPrompt, offerPrompt, promptKey, promptMarkup } from "./nextPrompt.js"
@@ -77,6 +79,7 @@ const s = {
 const call = (c, method, params = {}) => rpc(method, { ...params, session_id: c.id })
 const action = (handler) => Promise.resolve().then(handler).catch(report)
 const valid = (c) => s.connected && !s.restoring && c === s.c
+const windows = windowPicker(s, { call, render, modal, notify, switchModel, valid })
 let paintedNav = ""
 let painted,
   timer,
@@ -185,6 +188,7 @@ function render() {
   const el = document.activeElement,
     id = el?.id
   const dagFocus = el?.closest(".dagInspector") && el instanceof HTMLButtonElement ? el.dataset.action : ""
+  const pickerFocus = el?.closest?.(".modelPicker") && el instanceof HTMLButtonElement ? el.dataset.action : ""
   const focus = id && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
   const sel = focus ? { start: el.selectionStart, end: el.selectionEnd } : null
   const hadTabs = !!$(".chatTabs")
@@ -274,6 +278,8 @@ function render() {
     }
   }
   if (lookFocus) $('.appearancePane [data-action="' + lookFocus + '"]')?.focus({preventScroll:true})
+  if (pickerFocus && s.menu === "models")
+    $('.modelPicker [data-action="' + pickerFocus + '"]')?.focus({ preventScroll: true })
   if (dagFocus && s.modal?.inspectDag) {
     const button = [...document.querySelectorAll(".dagInspector button")].find(b =>
       b instanceof HTMLButtonElement && b.dataset.action === dagFocus)
@@ -963,6 +969,11 @@ async function integrations(key) {
   }
 }
 
+function revealSelection() {
+  const row = $(".modelRows .choice.sel:not([hidden])")
+  const list = $(".modelRows")
+  if (row && list) list.scrollTop = row.offsetTop - list.offsetTop - 4
+}
 async function models(refresh = false) {
   const c = s.c
   if (c.readOnly) return
@@ -973,31 +984,36 @@ async function models(refresh = false) {
   const handle = c.id
   const epoch = s.epoch
   const cached = modelCache.peek(c)
-  s.models = cached?.models || null
+  s.models = cached ? modelFamilies(cached.models || []) : null
+  windows.inspect()
   render()
   $("#modelQuery")?.focus()
+  revealSelection()
   const current = () => valid(c) && epoch === s.epoch && c.id === handle && s.menu === "models"
   try {
     const data = await modelCache.load(c, refresh, () => call(c, "model.options", { refresh }))
     if (!current() || cached === data || modelCache.peek(c) !== data) return
-    s.models = data.models || []
-    if (s.modelPick) s.modelPick = s.models.find(row => !row.unavailable &&
-      row.model === s.modelPick.model && row.provider === s.modelPick.provider) || null
+    s.models = modelFamilies(data.models || [])
+    if (s.modelPick) s.modelPick = s.models.flatMap(row => row.variants)
+      .find(row => sameRoute(row, s.modelPick)) || null
     if (!c.info.model && data.model) c.info = { ...c.info, model: data.model, provider: data.provider }
+    windows.inspect()
     render()
+    if (!s.modelPick) revealSelection()
   } catch (error) {
     if (!current()) return
     if (!s.models) { s.models = []; render() }
     throw error
   }
 }
-async function switchModel(choice, confirm = false, thenEffort = "") {
+async function switchModel(choice, confirm = false, thenEffort = "", applied) {
   const c = s.c
   if (!choice || c.pending) return
   s.menu = ""
   if (!c.id) {
     stageRoute(c, choice)
     if (thenEffort) stageRoute(c, { effort: thenEffort })
+    if (applied) await applied(choice)
     render()
     $("#draft")?.focus()
     return
@@ -1005,24 +1021,27 @@ async function switchModel(choice, confirm = false, thenEffort = "") {
   s.busy = "Updating session model"
   render()
   try {
-    if (await applyRoute(c, choice, confirm, thenEffort) && thenEffort)
-      await applyRoute(c, { effort: thenEffort })
+    if (await applyRoute(c, choice, confirm, thenEffort, applied)) {
+      if (applied) await applied(choice)
+      if (thenEffort) await applyRoute(c, { effort: thenEffort })
+    }
   } finally {
     s.busy = ""
     render()
   }
 }
 
-async function applyRoute(c, choice, confirm = false, thenEffort = "") {
+async function applyRoute(c, choice, confirm = false, thenEffort = "", applied) {
   const result = await call(c, choice.effort ? "model.reasoning" : "model.switch", { ...choice, confirm })
   if (!valid(c)) return false
   if (result.confirm_required) {
-    confirmAction("Confirm model switch", result.confirm_message, "Switch", () => valid(c) && switchModel(choice, true, thenEffort))
+    confirmAction("Confirm model switch", result.confirm_message, "Switch", () => valid(c) && switchModel(choice, true, thenEffort, applied))
     return false
   }
   if (choice.effort) c.nextEffort = null
   else c.nextModel = null
   if (result.info) c.info = { ...c.info, ...result.info }
+  if (choice.model && !result.deferred) delete c.info.usage
   if (result.deferred) notify(thenEffort
     ? "Model change queued. Choose reasoning effort after the current turn."
     : "Model change pending. The current turn keeps its model.")
@@ -1090,9 +1109,16 @@ async function submit(override, confirmed = false) {
     !override && !btw && (!slash || resolved.skill || /^\/(dag|agents|dag-ulw|persistent start)\s+\S/.test(text))
   render()
   try {
-    if (!c.id && c.nextModel && !modelCache.peek(c)) {
-      await modelCache.load(c, false, () => rpc("model.options", { refresh: false }))
+    if (!c.id && (c.nextModel || (c.info.model && c.info.provider))) {
+      // A cold provider catalog must not stall an ordinary first prompt.
+      // An explicitly staged route still needs the gateway allowlist.
+      const lookup = modelCache.load(c, false, () => rpc("model.options", { refresh: false }))
+      const options = c.nextModel ? await lookup : await Promise.race([
+        lookup.catch(() => null),
+        new Promise(resolve => setTimeout(() => resolve(modelCache.peek(c)), 1200)),
+      ])
       if (epoch !== s.epoch || !valid(c)) return
+      if (!c.nextModel) c.nextModel = draftVariant(c.info, options, s.profileKey)
     }
     await ensure(c)
     if (epoch !== s.epoch || !valid(c)) throw Error("Return to the original conversation before submitting.")
@@ -1401,6 +1427,7 @@ async function act(element) {
     return m.confirm()
   }
   if (s.busy || loading) return
+  if (key === "applyContext" && m?.windowEdit) return windows.save(m.windowEdit)
   if (["dagRetry", "dagPick", "dagConfirm", "dagCommands", "dagContinue", "dagResume"].includes(key))
     return dagAction(s, key, idx, { call, modal, render, notify })
   if (key === "openAddress" && m?.browser) return openLink($("#webAddress")?.value, s.linkTarget)
@@ -1731,7 +1758,8 @@ async function act(element) {
     case "model": {
       const model = s.models?.[idx]
       if (!model || model.unavailable) return notify("This model is currently unavailable.")
-      s.modelPick = model
+      s.modelPick = preferredVariant(s.profileKey, model)
+      windows.inspect()
       render()
       $('.levelChoices [aria-pressed="true"]:not(:disabled),.levelChoices button:not(:disabled)')?.focus({ preventScroll: true })
       return
@@ -1741,7 +1769,7 @@ async function act(element) {
       const model = pickedModel(s)
       const effort = key === "effortChoice" ? levels(s)[idx] : ""
       if (model && (model.model !== c.info.model || model.provider !== c.info.provider))
-        return switchModel({ model: model.model, provider: model.provider }, false, effort)
+        return switchModel(routeOf(model), false, effort)
       if (effort) return switchModel({ effort })
       return close()
     }
@@ -1879,6 +1907,7 @@ app.addEventListener("click", (e) => {
   else if (e.target.matches(".shade") || (s.menu && !e.target.closest(".pop"))) close()
 })
 app.addEventListener("change", (e) => {
+  if (e.target.id === "contextWindow") return action(() => windows.choose(Number(e.target.value)))
   if (s.page !== "appearance") return
   const input = e.target
   if (input.dataset.adjust) looks.persist()
@@ -2003,9 +2032,8 @@ document.addEventListener("keydown", (e) => {
   if (!s.connected || s.busy) return
   const popup = { grouping: ".groupOptions", models: ".modelPicker", projects: ".projectPop" }[s.menu]
   if (popup && e.target instanceof HTMLButtonElement && e.target.closest(popup)) {
-    const options = Array.from(document.querySelectorAll(popup + " button")).filter(
-      (el) => el instanceof HTMLButtonElement,
-    ).filter(el => !el.disabled && !el.hidden)
+    const options = Array.from(document.querySelectorAll(popup + " button," + popup + " select"))
+      .filter(el => !el.disabled && !el.hidden)
     const index = options.indexOf(e.target)
     if (key === "arrowdown" || key === "arrowup") {
       e.preventDefault()
@@ -2037,6 +2065,11 @@ document.addEventListener("keydown", (e) => {
     return
   }
   if (!(e.target instanceof HTMLElement)) return
+  if (e.target.id === "customWindow" && key === "enter") {
+    e.preventDefault()
+    if (!e.repeat) $('[data-action="applyContext"]')?.click()
+    return
+  }
   if (e.target.id === "webAddress" && key === "enter" && s.modal?.browser) {
     e.preventDefault()
     if (!e.repeat) $('[data-action="openAddress"]')?.click()

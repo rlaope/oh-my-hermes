@@ -271,6 +271,38 @@ class TestBridge(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("model.reasoning", session_id=sid, effort="show")
 
+    @patch("bridge.context_settings")
+    def test_context_edit_requires_a_fresh_offered_profile_route_and_confirmation(self, settings):
+        settings.side_effect = lambda *a: {"revision": "c" * 64, "editable": True, "maximum": 872000}
+        target = {"model": "gpt-6-sol-900k", "provider": "openai-codex"}
+        self.peer.returned["model.options"] = {
+            "providers": [{"slug": target["provider"], "models": [target["model"], "second"],
+                           "capabilities": {target["model"]: {"context_window": 872000}}}]}
+        with self.assertRaises(ValueError):
+            self.call("model.context", **target)
+        self.call("model.options")
+        details = self.call("model.context", **target)
+        settings.assert_called_once_with(self.conn.env, target["provider"], target["model"], 872000, None)
+        change = {**target, "revision": details["revision"], "confirmed": True, "tokens": 128000}
+        sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
+        self.call("model.options", session_id=sid)
+        for invalid in ({"model": "second"}, {"confirmed": 1}, {"tokens": True}, {"session_id": sid},
+                        {"session_id": "stale"}, {"model": "missing"}, {"provider": "ghost"}):
+            with self.assertRaises(ValueError):
+                self.call("model.context.set", **{**change, **invalid})
+        self.assertEqual(settings.call_count, 1)
+        self.call("model.context.set", **change)
+        settings.assert_called_with(self.conn.env, target["provider"], target["model"], 872000,
+                                    {"revision": "c" * 64, "tokens": 128000})
+        live = self.call("model.context", session_id=sid, **target)
+        self.conn.sessions[sid]["info"]["running"] = True
+        with self.assertRaisesRegex(ValueError, "after this turn"):
+            self.call("model.context.set", **{**change, "revision": live["revision"], "session_id": sid})
+        self.peer.returned["model.options"] = {"providers": []}
+        self.call("model.options")
+        with self.assertRaises(ValueError):
+            self.call("model.context.set", **change)
+
     def test_session_accept_checks_the_actual_handle_confirmation_and_returned_scope(self):
         sid = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
         second = self.call("session.create", project="folder", cwd=str(self.root))["session_id"]
