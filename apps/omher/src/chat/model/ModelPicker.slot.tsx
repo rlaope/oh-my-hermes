@@ -14,6 +14,7 @@ import "./model.css";
 import type { SlotProps } from "../../features";
 import { getStore, useStore, type ModelChange as Change } from "../../state/store";
 import { ChevronDown, ModelIcon, Popover, SearchIcon } from "../../ui";
+import { SessionSpeed } from "./SessionSpeed";
 import { Seg } from "./Seg";
 import { CheckIcon } from "./CheckIcon";
 import { levelOptions, reasoningLabel, sentLevel } from "./levels";
@@ -440,6 +441,13 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
               {threadDefaults && <div className="mp-note">{threadDefaults}</div>}
             </>
           )}
+          {open && !offline && !busy && s.conn === "open" && chat?.loaded && chat.sessionId && !chat.openError &&
+            !chat.turn && !chat.pendingTurn && decision?.status !== "deferred" && (
+              <SessionSpeed
+                key={JSON.stringify([s.connectionId, key, chat.sessionId, provider, model])}
+                bot={bot.name} session={thread} expected={chat.sessionId} model={model} provider={provider}
+              />
+            )}
           <div className="mp-note">
             <button
               type="button"

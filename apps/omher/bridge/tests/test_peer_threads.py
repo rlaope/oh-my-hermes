@@ -190,6 +190,29 @@ class PeerThreads(BridgeCase):
             ok(await s.req("chat.send", bot="mac:mini", session=tid, text="after list"))
             self.assertEqual(remote.clients["mini"].find("prompt.submit")[-1]["text"], "after list")
 
+    async def test_speed_offer_belongs_to_the_peers_thread(self):
+        async with AsyncExitStack() as stack:
+            local, remote, s = await self._two(stack)
+            made = ok(await s.req("thread.create", bot="mac:mini"))
+            tid = made["thread"]
+            c = remote.clients["mini"]
+            menu = {"value": "normal", "options": ["normal", "fast"]}
+
+            def choose(params):
+                menu["value"] = params["value"]
+                return {"key": "fast", "value": menu["value"]}
+
+            c.answers.update({"session.info": c.model_info, "config.get": menu, "config.set": choose})
+            params = dict(bot="mac:mini", expected=tid, model=made["model"], provider=made["provider"])
+            bad = await s.req("chat.speed", session="other", **params)
+            self.assertEqual(bad["error"]["code"], "remote_bot")
+            self.assertEqual(c.find("config.get"), [])
+            offer = ok(await s.req("chat.speed", session=tid, **params))
+            result = ok(await s.req("chat.speed", session=tid, **params, ticket=offer["ticket"], value="fast"))
+            self.assertEqual(result["value"], "fast")
+            self.assertEqual(c.find("config.set"), [{"key": "fast", "value": "fast", "session_id": "rt-" + tid}])
+            self.assertEqual(local.connects, [])
+
     async def test_a_thread_over_there_takes_its_own_model(self):
         """`chat.set_model` with a thread of a bot on another computer crosses as the chat ops do, only for an id that
         computer's bridge answered as a thread, and is its Hermes' `session.mutate` on that thread alone; the model
