@@ -1,22 +1,11 @@
-"""Real Vim PTY journeys share a disposable gateway profile and VT reader."""
+"""Vim profiles and terminal sessions with a disposable gateway."""
 from __future__ import annotations
 
-import codecs
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager
 import os
-from pathlib import Path
-import select
-import signal
-import subprocess
-import sys
-import time
 
 from _tui_gateway_replay import Scenario, materialize, recorded_answer, replay_env, spans
-from _vt_screen import VTScreen
-
-REPO = Path(__file__).resolve().parents[1]
-MAIN = ("import os; from omh.tui.app import main; "
-        "raise SystemExit(main(os.environ, fetch_latest=lambda: '', contain_faults=False))")
+from _tui_pty import REPO, terminal_session
 
 
 def vim_profile(root, *, submit=True, clipboard=None):
@@ -49,82 +38,8 @@ def vim_profile(root, *, submit=True, clipboard=None):
     return env
 
 
-class Terminal:
-    def __init__(self, master, width, height):
-        self.master = master
-        self.screen = VTScreen(rows=height, cols=width)
-        self.raw = bytearray()
-        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
-
-    def mode(self, name):
-        return self.screen.cursor_visible and name in self.screen.line(-1)
-
-    def pump(self, seconds=0.12, *, until=None):
-        """Shorten a wait only after the requested transition is visible.
-
-        A repaint alone can be unrelated to the input. Silent keys, pending
-        prefixes and unchanged screens keep their original observation window.
-        """
-        if until and until():
-            until = None
-        start = len(self.raw)
-        deadline = time.monotonic() + seconds
-        while (remaining := deadline - time.monotonic()) > 0:
-            if until and until():
-                opened = self.raw.rfind(b"\x1b[?2026h", start)
-                closed = self.raw.rfind(b"\x1b[?2026l", start)
-                if closed >= opened:
-                    remaining = min(remaining, 0.03)
-            if not select.select([self.master], [], [], remaining)[0]:
-                break
-            try:
-                chunk = os.read(self.master, 65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            self.raw.extend(chunk)
-            self.screen.feed(self.decoder.decode(chunk))
-
-
-def start_session(env, slave, *, submit=True):
-    command = [sys.executable, "-B", "-c", MAIN] if submit else [sys.executable, "-c", MAIN]
-    return subprocess.Popen(command, cwd=REPO, env=env, stdin=slave, stdout=slave, stderr=slave,
-                            start_new_session=True)
-
-
-def terminate_group(child, *, allow_missing_on_kill=False):
-    with suppress(ProcessLookupError):
-        os.killpg(child.pid, signal.SIGTERM)
-    try:
-        child.wait(timeout=4)
-    except subprocess.TimeoutExpired:
-        with suppress(ProcessLookupError) if allow_missing_on_kill else nullcontext():
-            os.killpg(child.pid, signal.SIGKILL)
-        child.wait(timeout=4)
-
-
 @contextmanager
 def vim_terminal(root, width, height, *, submit=True):
-    import pty
-    import termios
-
     env = vim_profile(root, submit=submit)
-    master, slave = pty.openpty()
-    try:
-        termios.tcsetwinsize(slave, (height, width))
-        terminal = Terminal(master, width, height)
-        child = start_session(env, slave, submit=submit)
-        try:
-            os.close(slave)
-            slave = None
-            yield terminal, child
-        finally:
-            if child.poll() is None:
-                terminate_group(child)
-            else:
-                child.wait(timeout=4)
-    finally:
-        os.close(master)
-        if slave is not None:
-            os.close(slave)
+    with terminal_session(env, width, height, submit=submit) as session:
+        yield session

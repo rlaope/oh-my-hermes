@@ -9,21 +9,14 @@ and throwaway homes holding a real saved DAG record, verifying:
 
 from __future__ import annotations
 
-import codecs
 import importlib.util
 import json
-import os
 from pathlib import Path
-import select
-import signal
-import subprocess
-import sys
-import time
 import unittest
 
 from _delegation_state import PARENT, homes
-from _tui_gateway_replay import Scenario, client_frames, materialize, recorded_answer, replay_env, spans
-from _vt_screen import VTScreen
+from _tui_gateway_replay import Scenario, materialize, recorded_answer, spans
+from _tui_pty import dag_terminal
 from omh.plugin_bundle.omh.dag_run import DAG_SCHEMA_VERSION, record_path
 
 NOW = 1_800_000_000.0
@@ -92,10 +85,6 @@ def _run_pty_resume(
 ) -> tuple[str, str]:
     if importlib.util.find_spec("termios") is None:
         test.skipTest("the OMH TUI needs termios")
-    import pty
-    import termios
-
-    repo = Path(__file__).resolve().parents[1]
     with homes() as home:
         home.session(PARENT, "claude-opus-5-5")
         _write_saved_run(home.omh, PARENT, run_id, name=run_name)
@@ -149,95 +138,9 @@ def _run_pty_resume(
                 ),
             ),
         )
-        env = replay_env(root)
-        env.update(
-            HOME=str(root),
-            HERMES_HOME=str(home.hermes),
-            OMH_HOME=str(home.omh),
-            HERMES_CWD=str(root),
-            HERMES_TUI_RESUME=PARENT,
-            TERM="xterm-256color",
-            TERM_PROGRAM="Apple_Terminal",
-            PYTHONPATH=os.pathsep.join((str(repo), str(repo / "tests"))),
-            PYTHONDONTWRITEBYTECODE="1",
-            OMH_TUI_UPDATE_CHECK="0",
-            OMH_NO_TUI="0",
-            OMH_TUI_KEYBOARD="legacy",
-        )
-        master, slave = pty.openpty()
-        termios.tcsetwinsize(slave, (rows, cols))
-        screen = VTScreen(rows=rows, cols=cols)
-        decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        raw = bytearray()
-        child_process = None
-
-        def text() -> str:
-            return "\n".join(screen.lines())
-
-        def diagnostic() -> str:
-            return (
-                f"SCREEN:\n{text()}\nRPC: {[frame.get('method') for frame in client_frames(root)]!r}"
-                f"\nRAW: {raw.decode('utf-8', 'replace')[-3000:]}"
-            )
-
-        def pump(seconds: float = 0.12) -> None:
-            deadline = time.monotonic() + seconds
-            while time.monotonic() < deadline:
-                if select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
-                    try:
-                        chunk = os.read(master, 65536)
-                    except OSError:
-                        break
-                    if not chunk:
-                        break
-                    raw.extend(chunk)
-                    screen.feed(decoder.decode(chunk))
-
-        try:
-            child_process = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-B",
-                    "-c",
-                    "import os; from omh.tui.app import main; "
-                    "raise SystemExit(main(os.environ, fetch_latest=lambda: '', contain_faults=False))",
-                ],
-                cwd=repo,
-                env=env,
-                stdin=slave,
-                stdout=slave,
-                stderr=slave,
-                start_new_session=True,
-            )
-            os.close(slave)
-            slave = None
-
-            deadline = time.monotonic() + 20.0
-            while time.monotonic() < deadline:
-                pump()
-                if wait_for_pred(text()):
-                    return text(), diagnostic()
-                if child_process.poll() is not None:
-                    break
-            test.fail(f"never saw {wait_label}\n{diagnostic()}")
-            raise AssertionError("unreachable")
-        finally:
-            if child_process is not None:
-                if child_process.poll() is None:
-                    try:
-                        os.killpg(child_process.pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
-                    try:
-                        child_process.wait(timeout=4)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(child_process.pid, signal.SIGKILL)
-                        child_process.wait(timeout=4)
-                else:
-                    child_process.wait(timeout=4)
-            os.close(master)
-            if slave is not None:
-                os.close(slave)
+        with dag_terminal(test, home, cols, rows, resume=PARENT) as session:
+            session.wait_for(lambda: wait_for_pred(session.text()), wait_label)
+            return session.text(), session.diagnostic()
 
 
 class DagResumePtyTests(unittest.TestCase):

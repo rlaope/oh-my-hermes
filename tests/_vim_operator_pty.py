@@ -69,7 +69,7 @@ def assert_operator_pty(testcase, *, text=TEXT, cases=CASES, check_line_visual=F
                             deadline = time.monotonic() + 5
                             while time.monotonic() < deadline:
                                 pump(0.05)
-                                if "NORMAL" in screen.lines()[-1] and screen.cursor_visible:
+                                if "NORMAL" in screen.line(-1) and screen.cursor_visible:
                                     return
                                 if child is not None and child.poll() is not None:
                                     break

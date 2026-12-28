@@ -19,7 +19,8 @@ from typing import Any
 
 from _test_temp_root import make_test_tempdir
 from _tui_gateway_replay import client_frames
-from _vim_pty import Terminal, start_session, terminate_group, vim_profile
+from _tui_pty import Terminal, start_session, terminate_group
+from _vim_pty import vim_profile
 
 SIZES = ((20, 8), (100, 30))
 CHIP_PAYLOAD = "one\ntwo\nthree\nfour"
@@ -156,7 +157,7 @@ def assert_reselect_pty(testcase):
 
                     def escape_to_normal():
                         send(b"\x1b", mode="NORMAL")
-                        wait_for(lambda: "NORMAL" in screen.lines()[-1] and screen.cursor_visible,
+                        wait_for(lambda: "NORMAL" in screen.line(-1) and screen.cursor_visible,
                                  "Escape did not settle to NORMAL")
 
                     def assert_view(label, expected):
@@ -181,7 +182,7 @@ def assert_reselect_pty(testcase):
                         child = start_session(env, slave)
                         os.close(slave)
                         slave = None
-                        wait_for(lambda: "INSERT" in screen.lines()[-1], "TUI did not enter INSERT", 12)
+                        wait_for(lambda: "INSERT" in screen.line(-1), "TUI did not enter INSERT", 12)
                         capture("startup")
                         if case.text:
                             send(b"\x1b[200~" + case.text.encode() + b"\x1b[201~")
@@ -230,7 +231,7 @@ def assert_reselect_pty(testcase):
                         if case.operate.startswith("c"):
                             escape_to_normal()
                         capture("operated")
-                        testcase.assertIn("NORMAL", screen.lines()[-1], diagnostic())
+                        testcase.assertIn("NORMAL", screen.line(-1), diagnostic())
                         # The submission marker measures the post-operator caret.
                         send(b"iZ", mode="INSERT")
                         escape_to_normal()
