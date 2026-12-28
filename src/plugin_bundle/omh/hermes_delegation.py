@@ -1182,10 +1182,9 @@ def _account(name: str, config: Mapping[str, Any], aliases: Mapping[str, str], a
     def first(*candidates: object) -> list[object]:
         return [key for key in candidates if auth.has_usable_secret(key) and key != "no-key-required"][:1]
 
-    marks, urls, keys, implied, entries, own = set(), [], [], [], [], []  # `implied`: the keys Hermes takes where nobody declared one
+    marks, urls, keys, entries, own = set(), [], [], [], []
     if found:
         entries, marks, urls = [found[0]], {found[1]}, [at or found[0]["base_url"]]
-        implied = first(*runtime._host_gated_env_key_candidates(urls[0], ollama=False))
     elif (direct := custom.expand_direct_api_alias(name, None))[0] == "custom" or provider == "custom":
         of_model = str(model.get("base_url") or "")
         trusted = runtime._config_base_url_trustworthy_for_bare_custom(of_model, str(model.get("provider") or ""))
@@ -1194,30 +1193,29 @@ def _account(name: str, config: Mapping[str, Any], aliases: Mapping[str, str], a
             return set()
         if place(urls[0]) == place(of_model) and (trusted or direct[1]):  # the `model` section's key stays with its own address
             keys = first(*((model.get("api_key"), model.get("api")) if trusted else ()), env(str(model.get("key_env") or model.get("api_key_env") or "")))
-        implied = first(*runtime._host_gated_env_key_candidates(urls[0], ollama=True))
     elif provider == "openrouter":
         url, _, _, its_own = backends._openrouter_endpoint(provider, model, None)
         if not its_own and runtime._openrouter_should_use_pool(provider, model, None, None) and env("OPENROUTER_API_KEY"):
             url, its_own = runtime.OPENROUTER_BASE_URL, True  # with its own key it stays at its own address, whatever CUSTOM_BASE_URL says
         url, its_own = at or url, its_own or bool(at) and place(at) != place(url)
-        marks, implied = {provider}, first(backends._openrouter_env_key(url)) if its_own else first(*runtime._host_gated_env_key_candidates(url, ollama=True))
+        marks, keys = {provider}, [backends._openrouter_env_key(url)] if its_own else first(*runtime._host_gated_env_key_candidates(url, ollama=True))
         urls, own = ([url], []) if its_own and not runtime.base_url_host_matches(url, "openrouter.ai") else ([], [url])  # only a mirror takes an entry's key
     elif row := auth._registry_lookup(provider):
         moved = at or runtime._config_base_url_for_provider(model, provider)
         marks, urls = {row.id}, [moved] if place(moved) != place(row.inference_base_url) else []  # at its own address no entry lends a key
         if row.auth_type == "api_key":  # a login is known by its provider alone
             own = [] if at and urls else [row.inference_base_url, env(row.base_url_env_var or "")]
-        implied = [env(variable) for variable in row.api_key_env_vars] if row.auth_type == "api_key" else []
+            keys = [env(variable) for variable in row.api_key_env_vars]  # these count beside an entry's: which one goes out, each provider's resolver decides its own way
         if provider == "anthropic" and runtime.base_url_host_matches(moved, "azure.com"):  # the one built-in that takes the key of `model`
-            implied = [runtime._azure_anthropic_env_key(model)]
+            keys += map(runtime._azure_anthropic_env_key, (model, {}))
     owners = [owner[1] for url in urls if url and not (found and place(url) == place(found[0]["base_url"]))
               for end in ("", "/v1") if (owner := bare_custom_owner(f"{url}{end}", config))]
     if at and not (marks or owners):  # `custom` at an address nobody wrote down
         return set()
     for entry in entries + owners:
         keys += [entry.get("api_key"), entry.get("key_cmd"), env(str(entry.get("key_env") or ""))]
-    if not first(*keys) and not any(map(entry_declares_credential, entries + owners)):
-        keys = implied
+    if urls and not first(*keys) and not any(map(entry_declares_credential, entries + owners)):  # nobody declared one: the key of the host
+        keys = first(*runtime._host_gated_env_key_candidates(urls[0], ollama=not found))
     return marks | {("at", place(url)) for url in urls + own if url} | {("key", key.strip()) for each in keys for key in first(each)}
 
 

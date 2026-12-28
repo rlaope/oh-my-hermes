@@ -81,9 +81,17 @@ ACCOUNTS = (
     ({**_TWINS, "model": {"provider": "custom", "base_url": f"{_AT}:8007/v1", "api_key": "shared-key-1"}}, {}, "paid", ("custom",), ("home",)),
     ({**_TWINS, "model": {"provider": "custom", "base_url": f"{_AT}:8007/v1", "api_key": "shared-key-1"}}, {"CUSTOM_BASE_URL": f"{_AT}:8009/v1"}, "paid", ("twin",), ("custom",)),
     ({"providers": {**_TWINS["providers"], "beside": {"base_url": f"{_AT}:8005/v1", "api_key": "beside-key-1"}}}, {}, "paid", ("twin",), ("beside", "home")),  # one address, its own key
-    ({**_HOST, "model": {"provider": "alibaba", "base_url": "https://a.vendor.example/v1"}}, _KEYS, "alibaba-coding-plan", (), ("alibaba",)),  # the entry's key goes there
+    ({**_HOST, "model": {"provider": "alibaba", "base_url": "https://a.vendor.example/v1"}}, _KEYS, "alibaba-coding-plan", ("alibaba",), ("one",)),  # its own key counts beside the entry's
     ({"providers": {"paid": {"base_url": f"{_AT}:8002/v1", "key_env": "ANTHROPIC_API_KEY"}}, "model": {"provider": "anthropic", "base_url": "https://mine.openai.azure.com/anthropic", "api_key": "model-key-1"}},
-     {"ANTHROPIC_API_KEY": "claude-key-1"}, "paid", (), ("anthropic",)),
+     {"ANTHROPIC_API_KEY": "claude-key-1"}, "paid", ("anthropic",), ("openai-api",)),
+    # A built-in's own key counts beside that of an entry at its address: Azure Foundry never takes the entry's, and the others not where
+    # a variable or the chat moved them, or where Hermes does not take the address.
+    *(({"providers": {**_TWINS["providers"], "beside": {"base_url": _AZURE, "api_key": "beside-key-1"}}, "model": model}, {variable: "shared-key-1", **more}, "paid", out, ("beside", "home"))
+      for model, variable, more, out in (
+          ({"provider": "azure-foundry", "base_url": _AZURE}, "AZURE_FOUNDRY_API_KEY", {}, ("azure-foundry", f"azure-foundry at {_AZURE}")),
+          ({"provider": "openai-api", "base_url": f"{_AT}:8006/v1"}, "OPENAI_API_KEY", {"OPENAI_BASE_URL": f"{_AT}:8009/v1"}, ("openai-api", f"openai-api at {_AT}:8006/v1")),
+          ({"provider": "anthropic", "base_url": f"{_AT}:8006/v1"}, "ANTHROPIC_API_KEY", {}, ("anthropic",)),
+          ({"provider": "home", "api_key": "model-key-1"}, "AZURE_ANTHROPIC_KEY", {}, (f"anthropic at {_AZURE}",)))),
     # An entry's key goes to an OpenRouter mirror, not where CUSTOM_BASE_URL sends it; with its own key it stays at home.
     ({**_TWINS, "model": {"provider": "openrouter", "base_url": f"{_AT}:8005/v1"}}, _ENV, "paid", ("openrouter", f"openrouter at {_AT}:8005/v1"), ("openai-api", "home")),
     (_TWINS, {"CUSTOM_BASE_URL": f"{_AT}:8005/v1"}, "paid", ("twin",), ("openrouter", "openai-api", "home")),
@@ -464,7 +472,7 @@ class ReviewerTest(_Routes):
             self.routes(chosen[1])
 
     def test_an_excluded_provider_is_excluded_under_every_name_hermes_runs_it_by(self) -> None:
-        """Mutations: compare names; compare addresses without keys; let a name Hermes cannot place pass."""
+        """Mutations: compare names; compare addresses without keys; let a name Hermes cannot place pass; let an entry's key replace a built-in's."""
         for config, environ, excluded, out, free in ACCOUNTS:
             with self.subTest(excluded=excluded, model=config.get("model"), own="providers" in config), patch_modules(_hermes(config, environ)):
                 self.exclude(excluded)
