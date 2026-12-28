@@ -2084,15 +2084,19 @@ class RouterContentTests(unittest.TestCase):
         # Storage backends are not wiki-construction material.
         self.assertNotIn("HSM-backed vault", ecosystem)
 
-    def test_visual_summary_contract_surfaces_stay_in_sync(self) -> None:
+    def _contract_surfaces(self, skill: str):
         definitions = {definition.name: definition for definition in builtin_definitions()}
         harnesses = {harness.name: harness for harness in builtin_harnesses()}
         templates = {template.name: template for template in builtin_skill_templates()}
 
-        self.assertIn("img-summary", definitions)
-        self.assertIn("img-summary", harnesses)
-        self.assertIn("img-summary", templates)
-        self.assertEqual(primary_harness_for_skill("img-summary"), "img-summary")
+        self.assertIn(skill, definitions)
+        self.assertIn(skill, harnesses)
+        self.assertIn(skill, templates)
+        self.assertEqual(primary_harness_for_skill(skill), skill)
+        return definitions, harnesses, templates
+
+    def test_visual_summary_contract_surfaces_stay_in_sync(self) -> None:
+        definitions, harnesses, templates = self._contract_surfaces("img-summary")
         self.assertEqual(definitions["img-summary"].category, "materials")
         self.assertEqual(definitions["img-summary"].phase, "visual-prompt-card")
         self.assertIn("visual_prompt_card/v1", definitions["img-summary"].expected_outputs)
@@ -2153,14 +2157,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("requested route apart from observed route", templates["img-summary"].content)
 
     def test_frontend_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("frontend", definitions)
-        self.assertIn("frontend", harnesses)
-        self.assertIn("frontend", templates)
-        self.assertEqual(primary_harness_for_skill("frontend"), "frontend")
+        definitions, harnesses, templates = self._contract_surfaces("frontend")
         self.assertEqual(definitions["frontend"].category, "materials")
         self.assertEqual(definitions["frontend"].phase, "frontend-design")
         self.assertEqual(definitions["frontend"].quality_tier, "frontend-design-gated")
@@ -2202,14 +2199,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("Preferred harness for this skill: `frontend`", templates["frontend"].content)
 
     def test_accessibility_audit_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("accessibility-audit", definitions)
-        self.assertIn("accessibility-audit", harnesses)
-        self.assertIn("accessibility-audit", templates)
-        self.assertEqual(primary_harness_for_skill("accessibility-audit"), "accessibility-audit")
+        definitions, harnesses, templates = self._contract_surfaces("accessibility-audit")
         self.assertEqual(definitions["accessibility-audit"].category, "accessibility")
         self.assertEqual(definitions["accessibility-audit"].phase, "accessibility-audit")
         self.assertEqual(definitions["accessibility-audit"].quality_tier, "accessibility-audit-gated")
@@ -2245,14 +2235,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("Preferred harness for this skill: `accessibility-audit`", templates["accessibility-audit"].content)
 
     def test_visual_qa_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("visual-qa", definitions)
-        self.assertIn("visual-qa", harnesses)
-        self.assertIn("visual-qa", templates)
-        self.assertEqual(primary_harness_for_skill("visual-qa"), "visual-qa")
+        definitions, harnesses, templates = self._contract_surfaces("visual-qa")
         self.assertEqual(definitions["visual-qa"].category, "materials")
         self.assertEqual(definitions["visual-qa"].phase, "visual-qa")
         self.assertEqual(definitions["visual-qa"].quality_tier, "visual-qa-gated")
@@ -2346,14 +2329,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertTrue(set(CUSTOMER_SYMPTOM_REPORT_PHRASES).issubset(set(route_rules["customer_signal"]["phrases"])))
 
     def test_browser_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("browser-operator", definitions)
-        self.assertIn("browser-operator", harnesses)
-        self.assertIn("browser-operator", templates)
-        self.assertEqual(primary_harness_for_skill("browser-operator"), "browser-operator")
+        definitions, harnesses, templates = self._contract_surfaces("browser-operator")
         self.assertEqual(definitions["browser-operator"].category, "browser")
         self.assertEqual(definitions["browser-operator"].phase, "browser-task")
         self.assertEqual(definitions["browser-operator"].quality_tier, "workflow-surface-gated")
@@ -2388,14 +2364,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("open url", route_rules["browser_operator"]["phrases"])
 
     def test_workspace_file_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("workspace-file-operator", definitions)
-        self.assertIn("workspace-file-operator", harnesses)
-        self.assertIn("workspace-file-operator", templates)
-        self.assertEqual(primary_harness_for_skill("workspace-file-operator"), "workspace-file-operator")
+        definitions, harnesses, templates = self._contract_surfaces("workspace-file-operator")
         self.assertEqual(definitions["workspace-file-operator"].category, "filesystem")
         self.assertEqual(definitions["workspace-file-operator"].phase, "file-task")
         self.assertEqual(definitions["workspace-file-operator"].quality_tier, "workflow-surface-gated")
@@ -2435,14 +2404,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("list files", route_rules["workspace_file_operator"]["phrases"])
 
     def test_data_analysis_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("data-analysis", definitions)
-        self.assertIn("data-analysis", harnesses)
-        self.assertIn("data-analysis", templates)
-        self.assertEqual(primary_harness_for_skill("data-analysis"), "data-analysis")
+        definitions, harnesses, templates = self._contract_surfaces("data-analysis")
         self.assertEqual(definitions["data-analysis"].category, "analysis")
         self.assertEqual(definitions["data-analysis"].phase, "data-task")
         self.assertEqual(definitions["data-analysis"].quality_tier, "workflow-surface-gated")
@@ -2496,14 +2458,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertTrue(office_phrases.issubset(set(route_rules["materials_package"]["phrases"])))
 
     def test_command_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("command-operator", definitions)
-        self.assertIn("command-operator", harnesses)
-        self.assertIn("command-operator", templates)
-        self.assertEqual(primary_harness_for_skill("command-operator"), "command-operator")
+        definitions, harnesses, templates = self._contract_surfaces("command-operator")
         self.assertEqual(definitions["command-operator"].category, "command")
         self.assertEqual(definitions["command-operator"].phase, "command-task")
         self.assertEqual(definitions["command-operator"].quality_tier, "workflow-surface-gated")
@@ -2531,14 +2486,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("run command", route_rules["command_operator"]["phrases"])
 
     def test_connector_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("connector-operator", definitions)
-        self.assertIn("connector-operator", harnesses)
-        self.assertIn("connector-operator", templates)
-        self.assertEqual(primary_harness_for_skill("connector-operator"), "connector-operator")
+        definitions, harnesses, templates = self._contract_surfaces("connector-operator")
         self.assertEqual(definitions["connector-operator"].category, "connector")
         self.assertEqual(definitions["connector-operator"].phase, "connector-task")
         self.assertEqual(definitions["connector-operator"].quality_tier, "workflow-surface-gated")
@@ -2567,14 +2515,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("send email", route_rules["connector_operator"]["phrases"])
 
     def test_live_info_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("live-info-operator", definitions)
-        self.assertIn("live-info-operator", harnesses)
-        self.assertIn("live-info-operator", templates)
-        self.assertEqual(primary_harness_for_skill("live-info-operator"), "live-info-operator")
+        definitions, harnesses, templates = self._contract_surfaces("live-info-operator")
         self.assertEqual(definitions["live-info-operator"].category, "live-info")
         self.assertEqual(definitions["live-info-operator"].phase, "live-info-task")
         self.assertEqual(definitions["live-info-operator"].quality_tier, "workflow-surface-gated")
@@ -2603,14 +2544,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("weather today", route_rules["live_info_operator"]["phrases"])
 
     def test_external_connector_readiness_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("external-connector-readiness", definitions)
-        self.assertIn("external-connector-readiness", harnesses)
-        self.assertIn("external-connector-readiness", templates)
-        self.assertEqual(primary_harness_for_skill("external-connector-readiness"), "external-connector-readiness")
+        definitions, harnesses, templates = self._contract_surfaces("external-connector-readiness")
         self.assertEqual(definitions["external-connector-readiness"].category, "connector")
         self.assertEqual(definitions["external-connector-readiness"].phase, "connector-readiness")
         self.assertEqual(definitions["external-connector-readiness"].quality_tier, "workflow-surface-gated")
@@ -2661,14 +2595,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("weather plugin readiness", route_rules["external_connector_readiness"]["phrases"])
 
     def test_prompt_import_readiness_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("prompt-import-readiness", definitions)
-        self.assertIn("prompt-import-readiness", harnesses)
-        self.assertIn("prompt-import-readiness", templates)
-        self.assertEqual(primary_harness_for_skill("prompt-import-readiness"), "prompt-import-readiness")
+        definitions, harnesses, templates = self._contract_surfaces("prompt-import-readiness")
         self.assertEqual(definitions["prompt-import-readiness"].category, "prompt")
         self.assertEqual(definitions["prompt-import-readiness"].phase, "prompt-import-readiness")
         self.assertEqual(definitions["prompt-import-readiness"].quality_tier, "workflow-surface-gated")
@@ -2698,14 +2625,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("slash prompt import", route_rules["prompt_import_readiness"]["phrases"])
 
     def test_physical_device_readiness_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("physical-device-readiness", definitions)
-        self.assertIn("physical-device-readiness", harnesses)
-        self.assertIn("physical-device-readiness", templates)
-        self.assertEqual(primary_harness_for_skill("physical-device-readiness"), "physical-device-readiness")
+        definitions, harnesses, templates = self._contract_surfaces("physical-device-readiness")
         self.assertEqual(definitions["physical-device-readiness"].category, "operations")
         self.assertEqual(definitions["physical-device-readiness"].phase, "device-readiness")
         self.assertEqual(definitions["physical-device-readiness"].quality_tier, "workflow-surface-gated")
@@ -2744,14 +2664,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("snapmaker printer safety", route_rules["physical_device_readiness"]["phrases"])
 
     def test_content_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("content-operator", definitions)
-        self.assertIn("content-operator", harnesses)
-        self.assertIn("content-operator", templates)
-        self.assertEqual(primary_harness_for_skill("content-operator"), "content-operator")
+        definitions, harnesses, templates = self._contract_surfaces("content-operator")
         self.assertEqual(definitions["content-operator"].category, "content")
         self.assertEqual(definitions["content-operator"].phase, "content-task")
         self.assertEqual(definitions["content-operator"].quality_tier, "workflow-surface-gated")
@@ -2778,14 +2691,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("release notes", route_rules["content_operator"]["phrases"])
 
     def test_media_input_operator_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("media-input-operator", definitions)
-        self.assertIn("media-input-operator", harnesses)
-        self.assertIn("media-input-operator", templates)
-        self.assertEqual(primary_harness_for_skill("media-input-operator"), "media-input-operator")
+        definitions, harnesses, templates = self._contract_surfaces("media-input-operator")
         self.assertEqual(definitions["media-input-operator"].category, "media")
         self.assertEqual(definitions["media-input-operator"].phase, "media-input-task")
         self.assertEqual(definitions["media-input-operator"].quality_tier, "workflow-surface-gated")
@@ -2813,14 +2719,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("youtube summary", route_rules["media_input_operator"]["phrases"])
 
     def test_build_failure_triage_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("build-failure-triage", definitions)
-        self.assertIn("build-failure-triage", harnesses)
-        self.assertIn("build-failure-triage", templates)
-        self.assertEqual(primary_harness_for_skill("build-failure-triage"), "build-failure-triage")
+        definitions, harnesses, templates = self._contract_surfaces("build-failure-triage")
         self.assertEqual(definitions["build-failure-triage"].category, "verification")
         self.assertEqual(definitions["build-failure-triage"].phase, "build-failure-triage")
         self.assertEqual(definitions["build-failure-triage"].quality_tier, "build-failure-triage-gated")
@@ -3022,14 +2921,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertEqual(agent_evaluation.expected_outputs, ("paired_run_decision/v2",))
 
     def test_paper_learning_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("paper-learning", definitions)
-        self.assertIn("paper-learning", harnesses)
-        self.assertIn("paper-learning", templates)
-        self.assertEqual(primary_harness_for_skill("paper-learning"), "paper-learning")
+        definitions, harnesses, templates = self._contract_surfaces("paper-learning")
         self.assertEqual(definitions["paper-learning"].category, "research")
         self.assertEqual(definitions["paper-learning"].phase, "paper-learning")
         self.assertIn("paper_learning_card/v1", definitions["paper-learning"].expected_outputs)
@@ -3062,14 +2954,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("Preferred harness for this skill: `paper-learning`", templates["paper-learning"].content)
 
     def test_source_finder_contract_surfaces_stay_in_sync(self) -> None:
-        definitions = {definition.name: definition for definition in builtin_definitions()}
-        harnesses = {harness.name: harness for harness in builtin_harnesses()}
-        templates = {template.name: template for template in builtin_skill_templates()}
-
-        self.assertIn("source-finder", definitions)
-        self.assertIn("source-finder", harnesses)
-        self.assertIn("source-finder", templates)
-        self.assertEqual(primary_harness_for_skill("source-finder"), "source-finder")
+        definitions, harnesses, templates = self._contract_surfaces("source-finder")
         self.assertEqual(definitions["source-finder"].category, "research")
         self.assertEqual(definitions["source-finder"].phase, "source-acquisition")
         self.assertIn("source_finder_plan/v1", definitions["source-finder"].expected_outputs)
