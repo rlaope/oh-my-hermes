@@ -17,6 +17,7 @@ import math
 import unittest
 from dataclasses import replace
 
+from _tui_clocks import Clock
 from _tui_lines import line_text, lines_text, without_badge
 from test_tui_command_output import SKILL_LINE, SKILL_REFUSAL, SKILL_TURN
 from test_tui_gateway_contract import recorded_rows
@@ -43,14 +44,6 @@ SECOND_PROMPT = "Reply with exactly the word: two"
 RETRIED = {"type": "send", "message": SECOND_PROMPT}
 UNDONE = {"type": "prefill", "message": SECOND_PROMPT,
           "notice": "↶ Undid 1 turn (2 message(s)). Edit and resubmit, or send a new message."}
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 def esc(app: App) -> None:

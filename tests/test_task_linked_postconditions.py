@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import re
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
 from _assertions import assert_fields
+from _fanout_fixtures import _commit_all, _git, _prompted_sidecar, _ready, _write
 import _load_local_omh  # noqa: F401
 
 from _verification_python import verification_python  # noqa: E402
@@ -58,12 +58,6 @@ _INDIRECT_TEST = (
 )
 
 
-def _write(root: Path, rel: str, text: str) -> None:
-    target = root / rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8", newline="\n")
-
-
 def _seed_tree(root: Path) -> None:
     _write(root, "pkg/__init__.py", "")
     _write(root, "pkg/mod.py", _MODULE)
@@ -72,18 +66,6 @@ def _seed_tree(root: Path) -> None:
     _write(root, "tests/test_mod.py", _DIRECT_TEST)
     _write(root, "tests/test_indirect.py", _INDIRECT_TEST)
     _write(root, "README.md", "sample\n")
-
-
-def _git(repo: Path, *argv: str) -> str:
-    return subprocess.run(
-        ["git", *argv], cwd=str(repo), check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-
-def _commit_all(repo: Path, message: str) -> str:
-    _git(repo, "add", "-A")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message)
-    return _git(repo, "rev-parse", "HEAD")
 
 
 class ResolverTests(unittest.TestCase):
@@ -180,17 +162,6 @@ class ContractTests(unittest.TestCase):
             unit["integration_checks"],
             ["unit tests covering the unit's file_scope pass", "no edits outside boundary.file_scope"],
         )
-
-
-def _ready(paths: OmhPaths, profile: str, **kwargs: object) -> dict[str, object]:
-    return {"status": "ready", "profile": profile}
-
-
-def _prompted_sidecar(argv: list[str]) -> Path:
-    match = re.search(r"JSON sidecar to exactly (.+)\.", " ".join(argv))
-    if match is None:
-        raise AssertionError("missing invocation sidecar path")
-    return Path(match[1])
 
 
 class DispatcherTests(unittest.TestCase):

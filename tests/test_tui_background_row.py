@@ -25,6 +25,7 @@ import unittest
 from unittest.mock import patch
 
 from _hermes_session_rows import compacted, row as session_row, write_sessions
+from _tui_clocks import FrameClock as Clock
 from _tui_lines import badge_text, line_text
 from test_tui_modes import SID, drawn, make_app, type_text
 
@@ -117,14 +118,6 @@ def row_text(app) -> str:
 
 def bells(app) -> int:
     return sum(write.count("\a") for write in app.terminal.writes)
-
-
-class Clock:
-    def __init__(self, at: float) -> None:
-        self.at = at
-
-    def __call__(self) -> float:
-        return self.at
 
 
 class ReadProcessesTests(unittest.TestCase):

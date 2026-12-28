@@ -20,6 +20,7 @@ import unittest
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_excludes
+from _tui_clocks import Clock as FakeClock
 from _tui_lines import lines_text
 from omh.tui import markdown
 from omh.tui.gateway import Event
@@ -65,14 +66,6 @@ DENIED_RESULT = {
 
 def ev(event_type: str, /, **payload: object) -> Event:
     return Event(type=event_type, session_id=SID, payload=dict(payload))
-
-
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 class LoopTestCase(unittest.TestCase):

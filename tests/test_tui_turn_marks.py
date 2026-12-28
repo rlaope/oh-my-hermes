@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import unittest
 
+from _tui_clocks import Clock
 from _tui_lines import line_text, lines_text
 from test_tui_modes import CTRL_ENTER, SID, answer, drawn, make_app, submit_text, type_text
 from test_tui_panels import hud_payload, phased_plan
@@ -574,14 +575,6 @@ class CommandPlacementTests(unittest.TestCase):
         self.assertIsInstance(group, ToolGroup)
         self.assertEqual(group.tools[0].status, TOOL_RUNNING)  # the repeated echo did not cut the call off
         self.assertEqual(lines_text(app.transcript.live_lines(80, THEME))[-2:], ["┃ ❯ /usage", "┃   ⎿  Session cost: $0.01"])
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 class TurnDoneLineTests(unittest.TestCase):

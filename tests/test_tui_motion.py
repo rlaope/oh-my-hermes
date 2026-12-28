@@ -14,6 +14,7 @@ from dataclasses import replace
 import unittest
 from unittest import mock
 
+from _tui_clocks import Clock
 from _tui_lines import line_text
 from test_tui_modes import SID, make_app
 from test_tui_panels import hud_payload
@@ -46,14 +47,6 @@ from omh.tui.transcript import (
     block_rows,
 )
 from omh.tui.width import truncate_left
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 def ev(kind: str, **payload: object) -> Event:

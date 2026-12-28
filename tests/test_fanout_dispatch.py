@@ -5,7 +5,6 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 import shlex
 import shutil
@@ -18,7 +17,7 @@ from unittest import mock
 
 from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes, assert_fields
 from _test_temp_root import temporary_project, temporary_project_from_name, temporary_root
-from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
+from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _prompted_sidecar, _ready
 import _load_local_omh  # noqa: F401
 
 from _cli_harness import assert_cli_json, assert_cli_ok, fanout_dispatch_args, cli_homes, run_cli  # noqa: E402
@@ -140,13 +139,6 @@ def _stub_executor_script(root: Path) -> Path:
         encoding="utf-8",
     )
     return script
-
-
-def _prompted_sidecar(argv: list[str]) -> Path:
-    match = re.search(r'JSON sidecar to exactly (.+)\.', ' '.join(argv))
-    if match is None:
-        raise AssertionError('missing invocation sidecar path')
-    return Path(match[1])
 
 
 def _sample_repo(root: Path):

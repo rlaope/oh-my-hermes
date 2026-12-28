@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import re
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from _fanout_fixtures import _commit_all, _git, _prompted_sidecar as _sidecar, _ready, _write
 import _load_local_omh  # noqa: F401
 
 from _assertions import assert_excludes, assert_fields
@@ -40,35 +40,6 @@ _REPRO_SCRIPT = "tests/repro_value.py"
 _REPRO_COMMAND = f"{verification_python()} {_REPRO_SCRIPT}"
 _FAILING_REPRO = "raise SystemExit(1)\n"
 _PASSING_REPRO = "raise SystemExit(0)\n"
-
-
-def _write(root: Path, rel: str, text: str) -> None:
-    target = root / rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8", newline="\n")
-
-
-def _git(repo: Path, *argv: str) -> str:
-    return subprocess.run(
-        ["git", *argv], cwd=str(repo), check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-
-def _commit_all(repo: Path, message: str) -> str:
-    _git(repo, "add", "-A")
-    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message)
-    return _git(repo, "rev-parse", "HEAD")
-
-
-def _ready(paths: OmhPaths, profile: str, **kwargs: object) -> dict[str, object]:
-    return {"status": "ready", "profile": profile}
-
-
-def _sidecar(argv: list[str]) -> Path:
-    match = re.search(r"JSON sidecar to exactly (.+)\.", " ".join(argv))
-    if match is None:
-        raise AssertionError("missing invocation sidecar path")
-    return Path(match[1])
 
 
 def _units(*, kind: str | None = "reproduction", command: str = _REPRO_COMMAND) -> list[dict[str, object]]:

@@ -15,6 +15,7 @@ from typing import Any
 import unittest
 from unittest import mock
 
+from _fanout_fixtures import _linked_worktree
 from _test_temp_root import temporary_root
 from _local_package import load_local_package
 from _platform_support import requires_posix
@@ -38,22 +39,6 @@ from omh.coding.fanout_dispatch import (  # noqa: E402
 from omh.coding.fanout_executor_sessions import observe_session_workspace  # noqa: E402
 from omh.quality.cross_harness_adapter_sandbox import ChildContext  # noqa: E402
 from omh.system.paths import OmhPaths  # noqa: E402
-
-
-def _linked_worktree(root: Path) -> Path:
-    repo = root / "repo"
-    repo.mkdir()
-    _ = subprocess.run(("/usr/bin/git", "init", "-q"), cwd=repo, check=True)
-    (repo / "seed").write_text("seed", encoding="utf-8")
-    _ = subprocess.run(("/usr/bin/git", "add", "seed"), cwd=repo, check=True)
-    _ = subprocess.run(
-        ("/usr/bin/git", "-c", "user.name=test", "-c", "user.email=test@example.test", "commit", "-qm", "init"),
-        cwd=repo,
-        check=True,
-    )
-    worktree = root / "linked-worktree"
-    _ = subprocess.run(("/usr/bin/git", "worktree", "add", "-qb", "agent/unit", str(worktree), "HEAD"), cwd=repo, check=True)
-    return worktree
 
 
 def _host_git(cwd: Path, *arguments: str) -> str:

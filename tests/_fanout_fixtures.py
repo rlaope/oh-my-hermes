@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -27,6 +28,41 @@ def _make_repo(root: Path, name: str = "repo", *, gitignore_lines: list[str] | N
         _git(repo, "add", ".gitignore")
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
     return repo, _git(repo, "rev-parse", "HEAD")
+
+
+def _linked_worktree(root: Path) -> Path:
+    repo = root / "repo"
+    repo.mkdir()
+    _ = subprocess.run(("/usr/bin/git", "init", "-q"), cwd=repo, check=True)
+    (repo / "seed").write_text("seed", encoding="utf-8")
+    _ = subprocess.run(("/usr/bin/git", "add", "seed"), cwd=repo, check=True)
+    _ = subprocess.run(
+        ("/usr/bin/git", "-c", "user.name=test", "-c", "user.email=test@example.test", "commit", "-qm", "init"),
+        cwd=repo,
+        check=True,
+    )
+    worktree = root / "linked-worktree"
+    _ = subprocess.run(("/usr/bin/git", "worktree", "add", "-qb", "agent/unit", str(worktree), "HEAD"), cwd=repo, check=True)
+    return worktree
+
+
+def _write(root: Path, rel: str, text: str) -> None:
+    target = root / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _commit_all(repo: Path, message: str) -> str:
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _prompted_sidecar(argv: list[str]) -> Path:
+    match = re.search(r'JSON sidecar to exactly (.+)\.', ' '.join(argv))
+    if match is None:
+        raise AssertionError('missing invocation sidecar path')
+    return Path(match[1])
 
 
 class _FakeCompleted:
