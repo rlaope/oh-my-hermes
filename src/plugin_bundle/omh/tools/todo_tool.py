@@ -36,6 +36,7 @@ from ..todo_store import (
 )
 from ..todo_templates import CODE_STORY_TEMPLATE
 from ..completion_store import completion_action
+from . import _parameter, _string_choice
 
 _COMPLETION_FIELDS = {
     "checkpoint_id": {"type": "string", "description": "ID returned by checkpoint; recall without it lists this profile/project's dossiers."},
@@ -103,80 +104,58 @@ OMH_TODO_SCHEMA = {
         "type": "object",
         "properties": {
             **_COMPLETION_FIELDS,
-            "action": {
-                "type": "string",
-                "enum": ["set", "advance", "clear", "show", "checkpoint", "record", "recall"],
-                "description": (
-                    "set writes the whole list: items left out are dropped. advance changes one item; "
-                    "clear removes the list; show reads it. Change a state with advance, not set. "
-                    "checkpoint freezes the accepted scope; record appends a result declaration; "
-                    "recall reads scope and declarations across sessions without resuming work, "
-                    "and comes before reporting completion."
-                ),
-            },
-            "title": {
-                "type": "string",
-                "description": "Optional plan title for the todo panel header.",
-            },
-            "template": {
-                "type": "string",
-                "enum": [CODE_STORY_TEMPLATE],
-                "description": (
-                    "For action=set: 'code-story' is the ten phases I. Story through X. Close, "
-                    "for a change the person asks to carry from story to close. With no items the "
-                    "ten are declared for you. Re-send it on a later set: every write must cover "
-                    "all ten, and an unneeded phase is kept as state=done with a blocked_reason, "
-                    "never dropped. "
-                    "Omit this field for an ordinary plan."
-                ),
-            },
-            "plan_stage": {
-                "type": "string",
-                "enum": list(TODO_PLAN_STAGES),
-                "description": (
-                    "For action=set on a PLANNING run (ralplan, plan, deep-interview) only. "
-                    "'awaiting_acceptance' when declaring the planning checklist: while it holds, "
-                    "write_file or patch in this session goes to the human-approval gate. "
-                    "'accepted' once the person gives an explicit go-ahead in this conversation, "
-                    "ending that. Omit it for a delivery or execution plan, which is never gated. "
-                    "advance carries it forward; a set without it drops it."
-                ),
-            },
-            "deferred_reason": {
-                "type": "string",
-                "description": (
-                    "Omit unless the PERSON redirected this session away from the plan ('do Y first', "
-                    "'forget that for now'); name what they asked for. Sent with set or advance; while "
-                    "it holds, the plan stops asking you to advance. It CLEARS ITSELF: bound to the item "
-                    "list sent with it, so any write that does not re-send it ends it; re-send it only "
-                    "while the person is still steering. Not blocked_reason (per item, work that CANNOT "
-                    "proceed; wins when both apply)."
-                ),
-            },
+            "action": _string_choice(
+                ["set", "advance", "clear", "show", "checkpoint", "record", "recall"],
+                "set writes the whole list: items left out are dropped. advance changes one item; "
+                "clear removes the list; show reads it. Change a state with advance, not set. "
+                "checkpoint freezes the accepted scope; record appends a result declaration; "
+                "recall reads scope and declarations across sessions without resuming work, "
+                "and comes before reporting completion."
+            ),
+            "title": _parameter("string", "Optional plan title for the todo panel header."),
+            "template": _string_choice(
+                [CODE_STORY_TEMPLATE],
+                "For action=set: 'code-story' is the ten phases I. Story through X. Close, "
+                "for a change the person asks to carry from story to close. With no items the "
+                "ten are declared for you. Re-send it on a later set: every write must cover "
+                "all ten, and an unneeded phase is kept as state=done with a blocked_reason, "
+                "never dropped. "
+                "Omit this field for an ordinary plan."
+            ),
+            "plan_stage": _string_choice(
+                list(TODO_PLAN_STAGES),
+                "For action=set on a PLANNING run (ralplan, plan, deep-interview) only. "
+                "'awaiting_acceptance' when declaring the planning checklist: while it holds, "
+                "write_file or patch in this session goes to the human-approval gate. "
+                "'accepted' once the person gives an explicit go-ahead in this conversation, "
+                "ending that. Omit it for a delivery or execution plan, which is never gated. "
+                "advance carries it forward; a set without it drops it."
+            ),
+            "deferred_reason": _parameter(
+                "string",
+                "Omit unless the PERSON redirected this session away from the plan ('do Y first', "
+                "'forget that for now'); name what they asked for. Sent with set or advance; while "
+                "it holds, the plan stops asking you to advance. It CLEARS ITSELF: bound to the item "
+                "list sent with it, so any write that does not re-send it ends it; re-send it only "
+                "while the person is still steering. Not blocked_reason (per item, work that CANNOT "
+                "proceed; wins when both apply)."
+            ),
             "item": {
                 "type": "integer",
                 "minimum": 1,
                 "description": "For action=advance: which item to change, 1 for the first.",
             },
-            "item_text": {
-                "type": "string",
-                "description": (
-                    "For action=advance: the start of that item's current text; a mismatch "
-                    "(stale index) is refused."
-                ),
-            },
-            "state": {
-                "type": "string",
-                "enum": list(TODO_ITEM_STATES),
-                "description": "For action=advance: the item's new state.",
-            },
-            "blocked_reason": {
-                "type": "string",
-                "description": (
-                    "For action=advance: items[].blocked_reason for the changed item; omitting it "
-                    "clears one."
-                ),
-            },
+            "item_text": _parameter(
+                "string",
+                "For action=advance: the start of that item's current text; a mismatch "
+                "(stale index) is refused."
+            ),
+            "state": _string_choice(list(TODO_ITEM_STATES), "For action=advance: the item's new state."),
+            "blocked_reason": _parameter(
+                "string",
+                "For action=advance: items[].blocked_reason for the changed item; omitting it "
+                "clears one."
+            ),
             "items": {
                 "type": "array",
                 "description": "Todo items for action=set, in display order.",
@@ -184,28 +163,20 @@ OMH_TODO_SCHEMA = {
                     "type": "object",
                     "properties": {
                         "text": {"type": "string", "description": "Item text."},
-                        "state": {
-                            "type": "string",
-                            "enum": ["pending", "active", "done"],
-                            "description": "Defaults to pending.",
-                        },
-                        "phase": {
-                            "type": "string",
-                            "description": (
-                                "Optional phase label numbered in delivery order, e.g. 'I. Bootstrap'. "
-                                "Items sharing a phase render as one section."
-                            ),
-                        },
-                        "blocked_reason": {
-                            "type": "string",
-                            "description": (
-                                "Omit this field unless the item CANNOT proceed; name what it waits on "
-                                "(a review, an approval, a missing credential, another item). Any value "
-                                "stops the plan advancing past this item, so an unstarted, slow or "
-                                "mid-work item carries none, nor one whose text merely discusses "
-                                "blocking. Remove it once the thing it names arrives."
-                            ),
-                        },
+                        "state": _string_choice(["pending", "active", "done"], "Defaults to pending."),
+                        "phase": _parameter(
+                            "string",
+                            "Optional phase label numbered in delivery order, e.g. 'I. Bootstrap'. "
+                            "Items sharing a phase render as one section."
+                        ),
+                        "blocked_reason": _parameter(
+                            "string",
+                            "Omit this field unless the item CANNOT proceed; name what it waits on "
+                            "(a review, an approval, a missing credential, another item). Any value "
+                            "stops the plan advancing past this item, so an unstarted, slow or "
+                            "mid-work item carries none, nor one whose text merely discusses "
+                            "blocking. Remove it once the thing it names arrives."
+                        ),
                         "depth": {
                             "type": "integer",
                             "minimum": 0,

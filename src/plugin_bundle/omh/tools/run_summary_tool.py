@@ -33,6 +33,7 @@ from ..cost_receipt import build_cost_receipt
 from ..delegation_graph import ROUTE_TASKS, closing_usage, graph_segments, run_usage_text
 from ..delegation_ledger import read_ledger
 from ..sqlite_readonly import connect_readonly
+from . import _parameter, _string_choice
 
 RUN_SUMMARY_CLAIM_BOUNDARY = (
     "Observed host accounting from state.db (session row plus direct "
@@ -102,25 +103,17 @@ OMH_RUN_SUMMARY_SCHEMA = {
     "parameters": {
         "type": "object",
         "properties": {
-            "language": {
-                "type": "string",
-                "enum": sorted(_SUMMARY_LABELS),
-                "description": (
-                    "Language for the summary labels (explicit caller choice; "
-                    "defaults to en)."
-                ),
-            },
-            "session_id": {
-                "type": "string",
-                "description": (
-                    "Optional session id override; defaults to the calling "
-                    "session the host reports."
-                ),
-            },
-            "hermes_home": {
-                "type": "string",
-                "description": "Standalone operator use only. Native Hermes calls reject it; omit.",
-            },
+            "language": _string_choice(
+                sorted(_SUMMARY_LABELS),
+                "Language for the summary labels (explicit caller choice; "
+                "defaults to en)."
+            ),
+            "session_id": _parameter(
+                "string",
+                "Optional session id override; defaults to the calling "
+                "session the host reports."
+            ),
+            "hermes_home": _parameter("string", "Standalone operator use only. Native Hermes calls reject it; omit."),
             "observation": OBSERVATION_SCHEMA,
         },
     },

@@ -19,6 +19,7 @@ import time
 from typing import Any, NamedTuple
 
 from ..host_observation import OBSERVATION_SCHEMA, attach_public_observation, host_session_id, observe_plugin_tool_call
+from . import _parameter
 
 OMH_EVIDENCE_SCHEMA = {
     "name": "omh_gather_evidence",
@@ -42,14 +43,8 @@ OMH_EVIDENCE_SCHEMA = {
                 "type": "string",
                 "description": "Root that bounds workdir: the host working directory (default) or inside it.",
             },
-            "workdir": {
-                "type": "string",
-                "description": "Working directory for commands. Must stay inside project_root.",
-            },
-            "timeout": {
-                "type": "integer",
-                "description": "Per-command timeout in seconds. Default 60, capped at 180.",
-            },
+            "workdir": _parameter("string", "Working directory for commands. Must stay inside project_root."),
+            "timeout": _parameter("integer", "Per-command timeout in seconds. Default 60, capped at 180."),
             "truncate": {
                 "type": "integer",
                 "description": "Maximum output characters per command. Keeps the tail. Default 4000, capped at 20000.",
