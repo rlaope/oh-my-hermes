@@ -10,6 +10,7 @@ from ..routing.action_copy import next_action_label
 from ..wrapper.contract import build_chat_interaction_payload
 
 from . import _expected_routes as _routes
+from ._report_values import _dict_rows
 
 
 GROUNDED_SCORE_SCHEMA_VERSION = "grounded_score_evaluation/v1"
@@ -374,12 +375,6 @@ def _boundary_observation(delegation: dict[str, object]) -> str:
 def _nested(payload: dict[str, object], key: str) -> dict[str, object]:
     value = payload.get(key)
     return value if isinstance(value, dict) else {}
-
-
-def _dict_rows(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
 
 
 def _value(payload: object, key: str, default: object = "") -> object:

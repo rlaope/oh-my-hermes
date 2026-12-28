@@ -9,6 +9,7 @@ from ..routing.action_copy import next_action_label
 from ..wrapper.contract import build_chat_interaction_payload
 
 from . import _expected_routes as _routes
+from ._report_values import _dict_rows
 
 
 CHAT_CARD_COVERAGE_SCHEMA_VERSION = "chat_card_coverage/v1"
@@ -299,12 +300,6 @@ def _evaluate_chat_card_case(case: ChatCardCoverageCase, *, source: str) -> dict
 def _nested(payload: Mapping[str, object], key: str) -> dict[str, object]:
     value = payload.get(key)
     return value if isinstance(value, dict) else {}
-
-
-def _dict_rows(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
 
 
 def _list_rows(value: object) -> list[object]:

@@ -1518,21 +1518,30 @@ def _hint_rule(
     reason: str,
     fallback_action: str,
     rule_id: str | None = None,
+    phrases: tuple[str, ...],
+    tokens: tuple[str, ...] = (),
     **criteria: tuple[str, ...],
 ) -> dict[str, object]:
     """Build the stable wire fields once. Workflows with several triggers name each rule explicitly.
 
     Keep the criteria in declaration order, including the optional evidence boundary.
     """
-    return {
+    rule: dict[str, object] = {
         "id": rule_id if rule_id is not None else workflow.replace("-", "_"),
         "workflow": workflow,
         "lane": lane,
         "next_action": next_action,
         "reason": reason,
         "fallback_action": fallback_action,
-        **criteria,
     }
+    # Evidence precedes the triggers in some rules and follows adjacent_workflows
+    # in others. Reserve a leading slot before updating the remaining fields.
+    if "not_evidence_yet" in criteria and next(iter(criteria)) == "not_evidence_yet":
+        rule["not_evidence_yet"] = criteria["not_evidence_yet"]
+    rule["phrases"] = phrases
+    rule["tokens"] = tokens
+    rule.update(criteria)
+    return rule
 
 
 _ROUTE_HINT_RULES = (
@@ -1621,7 +1630,6 @@ _ROUTE_HINT_RULES = (
             "finance analysis", "budget vs actual", "month-end close",
             "재무 분석", "예산 대비 실적", "월마감",
         ),
-        tokens=(),
         adjacent_workflows=("data-analysis", "strategy-brief", "live-info-operator", "connector-operator"),
         not_evidence_yet=(
             "source validation", "authoritative calculation", "ERP or ledger action", "payment or filing",
@@ -1670,7 +1678,6 @@ _ROUTE_HINT_RULES = (
         # stands only for the request `data_share_cues` admits
         # (`_rule_suppressed_by_context`).
         phrases=DATA_SHARE_REVIEW_PHRASES,
-        tokens=(),
         adjacent_workflows=(
             "legal-compliance-review", "security-safety-review", "data-analysis", "github-issue-intake",
             "model-finetuning", "support-operations",
@@ -1684,7 +1691,6 @@ _ROUTE_HINT_RULES = (
             "recruiting plan", "interview scorecard", "candidate debrief",
             "채용 계획", "면접 평가표", "후보자 비교",
         ),
-        tokens=(),
         adjacent_workflows=("legal-compliance-review", "content-operator", "connector-operator"),
         not_evidence_yet=(
             "candidate contact", "candidate evaluation", "hiring decision", "ATS or HRIS mutation",
@@ -1698,7 +1704,6 @@ _ROUTE_HINT_RULES = (
             "contract review", "regulatory analysis", "compliance review",
             "계약서 검토", "규제 분석", "컴플라이언스 검토",
         ),
-        tokens=(),
         adjacent_workflows=("security-safety-review", "content-operator", "connector-operator"),
         not_evidence_yet=(
             "legal advice", "counsel sign-off", "compliance certification", "contract execution", "filing",
@@ -1712,7 +1717,6 @@ _ROUTE_HINT_RULES = (
             "support escalation", "customer support reply", "ticket triage",
             "고객 지원 에스컬레이션", "고객 답변 초안", "지원 티켓 분류",
         ),
-        tokens=(),
         adjacent_workflows=(
             "feedback-triage", "content-operator", "connector-operator", "reliability-review",
         ),
@@ -1728,7 +1732,6 @@ _ROUTE_HINT_RULES = (
             "curriculum design", "learning objectives", "assessment plan",
             "커리큘럼 설계", "학습 목표", "평가 계획",
         ),
-        tokens=(),
         adjacent_workflows=("paper-learning", "materials-package", "content-operator", "connector-operator"),
         not_evidence_yet=("LMS creation", "enrollment", "grading", "certification", "learning outcome"),
     ),
@@ -1759,7 +1762,6 @@ _ROUTE_HINT_RULES = (
             "localization review", "translation QA", "locale glossary",
             "현지화 검토", "번역 QA", "용어집",
         ),
-        tokens=(),
         adjacent_workflows=(
             "content-operator", "visual-qa", "workspace-file-operator", "legal-compliance-review",
         ),
@@ -1776,7 +1778,6 @@ _ROUTE_HINT_RULES = (
             "sales discovery", "account plan", "outbound messaging",
             "영업 발굴", "고객사 계획", "아웃바운드 메시지",
         ),
-        tokens=(),
         adjacent_workflows=("strategy-brief", "content-operator", "connector-operator", "research"),
         not_evidence_yet=(
             "company fact retrieval", "prospect contact", "CRM mutation", "meeting booking", "revenue progress",
@@ -1790,7 +1791,6 @@ _ROUTE_HINT_RULES = (
             "product requirements document", "PRD", "roadmap prioritization",
             "제품 요구사항 문서", "제품 기획서", "로드맵 우선순위",
         ),
-        tokens=(),
         adjacent_workflows=(
             "feedback-triage", "strategy-brief", "ralplan", "ultrawork", "connector-operator",
         ),
@@ -1818,7 +1818,6 @@ _ROUTE_HINT_RULES = (
             "공개 슬라이드 자료 찾아", "공개 슬라이드 자료 찾아서", "슬라이드 자료 찾아",
             "슬라이드 자료 찾아서", "자료 후보", "출처 후보", "소스 후보",
         ),
-        tokens=(),
         adjacent_workflows=("research", "paper-learning", "research-department", "materials-package"),
     ),
     _hint_rule(
@@ -1831,7 +1830,6 @@ _ROUTE_HINT_RULES = (
             "turn this research into a strategy report",
             "조사해서 전략 보고서", "전략 보고서", "전략 리포트", "전략 브리프", "전략 메모",
         ),
-        tokens=(),
         adjacent_workflows=("research", "research-brief", "meeting-brief", "report-package"),
     ),
     _hint_rule(
@@ -1861,7 +1859,6 @@ _ROUTE_HINT_RULES = (
             "이 작업 더 잘하게 기억", "답변 다음엔 더 잘하게", "답변 다음에는 더 잘하게",
             "다음엔 더 잘하게 스킬", "스킬 고쳐줘", "스킬 개선 제안", "skill 개선 제안",
         ),
-        tokens=(),
         adjacent_workflows=("agent-ops-review", "doctor"),
     ),
     _hint_rule(
@@ -1875,7 +1872,6 @@ _ROUTE_HINT_RULES = (
             "claim이 실제 코드", "release 전에 docs claim", "릴리즈 전에 docs claim", "docs claim이 맞는지",
             "docs claim 맞는지", "릴리즈 전에", "릴리즈 준비 상태", "릴리즈 준비 상태 점검", "통과하는가 봐줘",
         ),
-        tokens=(),
         adjacent_workflows=("reliability-review", "ultrawork", "workflow-learning"),
     ),
     _hint_rule(
@@ -1887,7 +1883,6 @@ _ROUTE_HINT_RULES = (
             "what the ai actually did", "what did the ai actually do",
             "ai가 했다고 했는데", "실제로 뭐 했는지", "실제로 무엇을 했는지",
         ),
-        tokens=(),
         adjacent_workflows=("agent-ops-review", "ultrawork", "workflow-learning"),
     ),
     _hint_rule(
@@ -1899,7 +1894,6 @@ _ROUTE_HINT_RULES = (
             "ai agent product qa", "kubernetes outage", "appropriately diagnose",
             "쿠버네티스 장애", "적절히 진단", "실제 사용자처럼 qa", "qa 시나리오",
         ),
-        tokens=(),
         adjacent_workflows=("reliability-review", "code-review", "agent-ops-review"),
     ),
     _hint_rule(
@@ -1911,7 +1905,6 @@ _ROUTE_HINT_RULES = (
             "make onboarding feel smoother", "improve our onboarding", "don't know where to start",
             "온보딩을 더 부드럽게", "부드럽게 만들고 싶어",
         ),
-        tokens=(),
         adjacent_workflows=("ralplan", "ultrawork", "loop"),
     ),
     _hint_rule(
@@ -1923,7 +1916,6 @@ _ROUTE_HINT_RULES = (
             "repeated refactor workflow", "risk analysis, change scope, test strategy",
             "위험 분석, 변경 범위 제한, 테스트 전략", "회귀 테스트 순서로 리팩터링", "레거시 서비스를",
         ),
-        tokens=(),
         adjacent_workflows=("ralplan", "code-review", "ultrawork"),
     ),
     _hint_rule(
@@ -1941,7 +1933,6 @@ _ROUTE_HINT_RULES = (
             "prop drilling",
             "컴포넌트 리팩터링", "컴포넌트 분리", "상태 관리 정리",
         ),
-        tokens=(),
         adjacent_workflows=("ai-slop-cleaner", "frontend", "code-review"),
     ),
     _hint_rule(
@@ -1957,7 +1948,6 @@ _ROUTE_HINT_RULES = (
             "where is our tech debt",
             "기술부채", "기술 부채", "기술부채 감사해줘",
         ),
-        tokens=(),
         adjacent_workflows=("code-review", "ai-slop-cleaner", "refactor-plan"),
     ),
     _hint_rule(
@@ -1970,7 +1960,6 @@ _ROUTE_HINT_RULES = (
             "Hermes가 답할 차례인지", "coding handoff를 준비할 차례인지", "review gate를 열 차례인지",
             "답할 차례인지",
         ),
-        tokens=(),
         adjacent_workflows=("agent-board", "ultrawork", "workflow-learning"),
     ),
     _hint_rule(
@@ -1985,7 +1974,6 @@ _ROUTE_HINT_RULES = (
             "agency operating template",
             "고객사 프로젝트별", "운영 템플릿", "요구사항 정리, 조사, 구현 handoff",
         ),
-        tokens=(),
         adjacent_workflows=("operating-rhythm", "report-package", "ultrawork"),
     ),
     _hint_rule(
@@ -1997,7 +1985,6 @@ _ROUTE_HINT_RULES = (
             "operating rhythm", "scrum sprint retro",
             "회의록 히스토리", "스크럼 스프린트 회고", "운영 리듬",
         ),
-        tokens=(),
         adjacent_workflows=("meeting-brief", "report-package", "strategy-brief"),
     ),
     _hint_rule(
@@ -2008,7 +1995,6 @@ _ROUTE_HINT_RULES = (
         phrases=(
             "ppt report package", "monthly leadership status deck", "leadership status deck", "status deck",
         ),
-        tokens=(),
         adjacent_workflows=("materials-package", "img-summary", "operating-rhythm"),
     ),
     _hint_rule(
@@ -2033,7 +2019,6 @@ _ROUTE_HINT_RULES = (
             "revenue spreadsheet into an excel and pdf package",
             "엑셀 매출 리포트를 pdf", "매출 리포트를 pdf", "렌더 qa",
         ),
-        tokens=(),
         adjacent_workflows=("report-package", "deliverable-package", "img-summary"),
     ),
     _hint_rule(
@@ -2049,7 +2034,6 @@ _ROUTE_HINT_RULES = (
             "ios design guidelines", "macos app design", "apple-inspired web", "liquid glass review",
             "liquid glass design",
         ),
-        tokens=(),
         adjacent_workflows=("frontend", "accessibility-audit", "visual-qa"),
     ),
     _hint_rule(
@@ -2100,7 +2084,6 @@ _ROUTE_HINT_RULES = (
         reason="The user needs an authored motion showcase with audience, source, concept, timing, export QA and delivery gates.",
         fallback_action="confirm_audience_sources_and_available_renderer",
         phrases=SHOW_REEL_PHRASES,
-        tokens=(),
         adjacent_workflows=("img-summary", "visual-qa", "materials-package"),
     ),
     _hint_rule(
@@ -2138,7 +2121,6 @@ _ROUTE_HINT_RULES = (
             "skill inventory", "plugin inventory", "mcp inventory", "config audit", "what are we missing",
             "레포 감사", "워크스페이스 감사", "설정 감사",
         ),
-        tokens=(),
         adjacent_workflows=("doctor", "toolbelt-readiness", "rules-distill"),
     ),
     _hint_rule(
@@ -2151,7 +2133,6 @@ _ROUTE_HINT_RULES = (
             "release readiness", "launch readiness", "rollback readiness",
             "프로덕션 준비", "출시 준비", "운영 준비", "릴리즈 준비",
         ),
-        tokens=(),
         adjacent_workflows=("verification-gate", "reliability-review", "ops-observability-card"),
     ),
     _hint_rule(
@@ -2171,7 +2152,6 @@ _ROUTE_HINT_RULES = (
             "passes locally but fails in ci", "heisenbug", "disappears when i add a print", "lost update",
             "one update is lost", "wrong return value", "returns the wrong value",
         ),
-        tokens=(),
         adjacent_workflows=("native-debugging", "build-failure-triage", "verification-gate", "ultrawork"),
     ),
     _hint_rule(
@@ -2189,7 +2169,6 @@ _ROUTE_HINT_RULES = (
             "commit-pr-authoring", "commit message", "squash message", "pr body", "pull request body",
             "pull request description",
         ),
-        tokens=(),
         adjacent_workflows=("code-review", "github-event-ops", "verification-gate", "ultrawork"),
     ),
     _hint_rule(
@@ -2210,7 +2189,6 @@ _ROUTE_HINT_RULES = (
             "n+1 quer", "shard the database", "database sharding", "table partitioning", "index bloat",
             "mysql online ddl",
         ),
-        tokens=(),
         adjacent_workflows=("backend", "ultraperf", "data-analysis", "deploy-and-monitor"),
     ),
     _hint_rule(
@@ -2254,7 +2232,6 @@ _ROUTE_HINT_RULES = (
             "roll back the deploy", "rollback trigger", "canary release", "canary deploy", "set up a canary",
             "staged rollout", "progressive rollout",
         ),
-        tokens=(),
         adjacent_workflows=(
             "deploy-and-monitor", "live-incident-response", "production-audit", "commit-pr-authoring",
         ),
@@ -2277,7 +2254,6 @@ _ROUTE_HINT_RULES = (
             "update our agents.md", "update the claude.md", "update the agents.md", "write an agents.md",
             "write a claude.md", "create an agents.md", "create a claude.md", "agent instruction file",
         ),
-        tokens=(),
         adjacent_workflows=("rules-distill", "codebase-onboarding", "context", "product-docs"),
     ),
     _hint_rule(
@@ -2298,7 +2274,6 @@ _ROUTE_HINT_RULES = (
             "iac-change", "infrastructure as code", "terraform plan", "terraform apply", "terraform drift",
             "terraform state", "tofu plan", "pulumi preview", "kubectl apply", "kubectl diff",
         ),
-        tokens=(),
         adjacent_workflows=(
             "deploy-and-monitor", "release-cut", "inference-serving", "live-incident-response",
         ),
@@ -2319,7 +2294,6 @@ _ROUTE_HINT_RULES = (
             "data-pipelines", "data pipeline", "etl pipeline", "etl backfill", "airflow dag", "dbt model",
             "spark job", "kafka topic", "data backfill", "event replay", "data lineage",
         ),
-        tokens=(),
         adjacent_workflows=("backend", "data-analysis", "relational-db", "memory-sync"),
     ),
     _hint_rule(
@@ -2342,7 +2316,6 @@ _ROUTE_HINT_RULES = (
             "leaked aws key", "secret in git history", "dependabot alert", "dependabot security", "npm audit",
             "vulnerable dependency", "dependency license", "dependency's license", "license compatibility",
         ),
-        tokens=(),
         adjacent_workflows=(
             "security-safety-review", "application-threat-model", "legal-compliance-review",
             "live-incident-response",
@@ -2365,7 +2338,6 @@ _ROUTE_HINT_RULES = (
             "squash the commits", "force-with-lease", "git reset", "stacked branches", "stacked prs",
             "detached head",
         ),
-        tokens=(),
         adjacent_workflows=("commit-pr-authoring", "code-review", "build-failure-triage", "ultrawork"),
     ),
     _hint_rule(
@@ -2388,7 +2360,6 @@ _ROUTE_HINT_RULES = (
             "빌드 실패", "빌드 고쳐", "컴파일 에러", "타입체크 실패", "테스트 실패", "ci 실패", "체크 실패",
             "dco 실패",
         ),
-        tokens=(),
         adjacent_workflows=("verification-gate", "code-review", "failure-signal-audit", "ultrawork"),
     ),
     _hint_rule(
@@ -2459,7 +2430,6 @@ _ROUTE_HINT_RULES = (
             "evidence matrix", "fresh rerun", "rerun evidence",
             "검증 게이트", "품질 게이트", "테스트 게이트", "머지 전 검증",
         ),
-        tokens=(),
         adjacent_workflows=("code-review", "production-audit", "ultrawork"),
     ),
     _hint_rule(
@@ -2471,7 +2441,6 @@ _ROUTE_HINT_RULES = (
             "compare agents", "compare codex claude", "agent tournament",
             "에이전트 평가", "에이전트 비교", "실행자 평가",
         ),
-        tokens=(),
         adjacent_workflows=("executor-runtime-readiness", "agent-ops-review", "verification-gate"),
     ),
     _hint_rule(
@@ -2484,7 +2453,6 @@ _ROUTE_HINT_RULES = (
             "extract agent rules", "turn traces into rules",
             "규칙 증류", "원칙 추출", "스킬 원칙",
         ),
-        tokens=(),
         adjacent_workflows=("workflow-learning", "wiki", "workspace-audit"),
     ),
     _hint_rule(
@@ -2501,7 +2469,6 @@ _ROUTE_HINT_RULES = (
             "first-read codebase", "repo reading path", "reading path for this repo",
             "레포 온보딩", "코드베이스 온보딩", "처음 보는 레포", "레포 구조 설명",
         ),
-        tokens=(),
         adjacent_workflows=("workspace-audit", "ralplan", "ultrawork"),
     ),
     _hint_rule(
@@ -2519,7 +2486,6 @@ _ROUTE_HINT_RULES = (
             "codegraph index", "codegraph index refresh", "codemap index",
             "코드그래프", "코드그래프 갱신", "코드맵", "코드맵 갱신", "코드 인덱스", "코드 인덱스 갱신",
         ),
-        tokens=(),
         adjacent_workflows=("codebase-onboarding", "workspace-audit", "ultrawork"),
     ),
     _hint_rule(
@@ -2552,7 +2518,6 @@ _ROUTE_HINT_RULES = (
             "summarization checkpoint", "budget this task",
             "컨텍스트 예산", "토큰 예산", "컨텍스트 압축", "요약 체크포인트",
         ),
-        tokens=(),
         adjacent_workflows=("ops-observability-card", "loop", "agent-evaluation"),
     ),
     _hint_rule(
@@ -2564,7 +2529,6 @@ _ROUTE_HINT_RULES = (
             "context utilization report",
             "실행 효율 리포트", "로컬 실행 효율",
         ),
-        tokens=(),
         adjacent_workflows=("context-budget-review", "ops-observability-card"),
     ),
     _hint_rule(
@@ -2576,7 +2540,6 @@ _ROUTE_HINT_RULES = (
             "connector profile posture",
             "공급자 프로필 상태", "커넥터 프로필 상태",
         ),
-        tokens=(),
         adjacent_workflows=("external-connector-readiness", "toolbelt-readiness"),
     ),
     _hint_rule(
@@ -2588,7 +2551,6 @@ _ROUTE_HINT_RULES = (
             "previously rejected alternatives", "why was this rejected",
             "거절된 결정", "기각된 대안",
         ),
-        tokens=(),
         adjacent_workflows=("memory-new", "memory-sync", "wiki"),
     ),
     _hint_rule(
@@ -2605,7 +2567,6 @@ _ROUTE_HINT_RULES = (
             "extend a skill", "create skill after search", "new skill search", "skill adoption",
             "스킬 스카우트", "스킬 후보", "스킬 찾기", "스킬 검색", "스킬 만들기 전", "기존 스킬",
         ),
-        tokens=(),
         adjacent_workflows=("skill", "skill-health", "workflow-learning", "source-finder"),
     ),
     _hint_rule(
@@ -2625,7 +2586,6 @@ _ROUTE_HINT_RULES = (
             "에이전트 디버그", "에이전트 실패", "에이전트 반복 실패", "반복 실패", "도구 반복",
             "컨텍스트 드리프트", "토큰 낭비",
         ),
-        tokens=(),
         adjacent_workflows=("agent-ops-review", "doctor", "workflow-learning", "context-budget-review"),
     ),
     _hint_rule(
@@ -2669,7 +2629,6 @@ _ROUTE_HINT_RULES = (
             "학습 본능", "반복된 프로젝트 교훈", "본능 후보", "프로젝트별 학습", "프로젝트 스코프 학습",
             "전역 학습 승격", "전역 승격 검토", "학습 승격", "학습 패턴 승격",
         ),
-        tokens=(),
         adjacent_workflows=("workflow-learning", "rules-distill", "agent-debug", "skill-health"),
     ),
     _hint_rule(
@@ -2686,7 +2645,6 @@ _ROUTE_HINT_RULES = (
             "pending skill amendments", "skill amendment review",
             "스킬 헬스", "스킬 상태", "스킬 대시보드", "스킬 실패 패턴", "스킬 개선 후보", "스킬 보류 수정",
         ),
-        tokens=(),
         adjacent_workflows=("doctor", "skill", "workflow-learning"),
     ),
     _hint_rule(
@@ -2702,7 +2660,6 @@ _ROUTE_HINT_RULES = (
             "destructive action review", "supply chain safety", "sandbox safety",
             "보안 안전 검토", "에이전트 안전", "프롬프트 인젝션", "시크릿 노출", "파괴적 명령",
         ),
-        tokens=(),
         adjacent_workflows=("verification-gate", "production-audit", "code-review"),
     ),
     _hint_rule(
@@ -2719,7 +2676,6 @@ _ROUTE_HINT_RULES = (
             "abuse case", "abuse cases", "security design review", "security architecture review",
             "how would an attacker", "how could an attacker",
         ),
-        tokens=(),
         adjacent_workflows=("security-safety-review", "code-review", "production-audit"),
     ),
     _hint_rule(
@@ -2735,7 +2691,6 @@ _ROUTE_HINT_RULES = (
             "declare an incident", "production outage", "outage right now", "war room", "stop the bleeding",
             "temporary mitigation", "page the on-call",
         ),
-        tokens=(),
         adjacent_workflows=(
             "reliability-review", "support-operations", "deploy-and-monitor", "connector-operator",
         ),
@@ -2749,7 +2704,6 @@ _ROUTE_HINT_RULES = (
             "incident postmortem", "slo error budget", "service reliability review",
             "장애 회고",
         ),
-        tokens=(),
         adjacent_workflows=("code-review", "deploy-and-monitor", "ops-observability-card"),
     ),
     _hint_rule(
@@ -2760,7 +2714,6 @@ _ROUTE_HINT_RULES = (
         phrases=(
             "idea from plan to deploy", "plan to deploy and monitor safely", "idea-to-deploy",
         ),
-        tokens=(),
         adjacent_workflows=("cto-loop", "deploy-and-monitor", "ultrawork"),
     ),
     _hint_rule(
@@ -2769,7 +2722,6 @@ _ROUTE_HINT_RULES = (
         reason="The user is asking for release deployment, rollback, and health monitoring preparation.",
         fallback_action="confirm_environment_rollback_and_observed_health_signals",
         phrases=("deploy and monitor", "monitor this release"),
-        tokens=(),
         adjacent_workflows=("reliability-review", "ops-observability-card", "code-review"),
     ),
     _hint_rule(
@@ -2779,7 +2731,6 @@ _ROUTE_HINT_RULES = (
         phrases=(
             "cto loop", "roadmap architecture tradeoffs", "delivery risk and release readiness",
         ),
-        tokens=(),
         adjacent_workflows=("idea-to-deploy", "deploy-and-monitor", "agent-board"),
     ),
     _hint_rule(
@@ -2787,7 +2738,6 @@ _ROUTE_HINT_RULES = (
         reason="The user is asking for release deployment, rollback, and health monitoring preparation.",
         fallback_action="confirm_environment_rollback_and_observed_health_signals",
         phrases=("deploy and monitor", "monitor this release", "rollback and health checks"),
-        tokens=(),
         adjacent_workflows=("reliability-review", "ops-observability-card", "code-review"),
     ),
     _hint_rule(
@@ -2805,7 +2755,6 @@ _ROUTE_HINT_RULES = (
             "아침마다 시장 리서치", "아침마다 리서치 요약", "지식저장소 리서치 요약", "지식 저장소 리서치 요약",
             "notebooklm이랑 지식저장소",
         ),
-        tokens=(),
         adjacent_workflows=("research", "report-package", "operating-rhythm"),
     ),
     _hint_rule(
@@ -2818,7 +2767,6 @@ _ROUTE_HINT_RULES = (
             "github pr", "github issue", "issue labeling", "label issue and prepare pr",
             "이슈 들어오면", "새 이슈 들어오면", "이슈 라벨링", "라벨링하고 PR 준비", "PR 준비",
         ),
-        tokens=(),
         adjacent_workflows=("ralplan", "ultrawork", "code-review"),
     ),
     _hint_rule(
@@ -2831,7 +2779,6 @@ _ROUTE_HINT_RULES = (
             "create a github issue", "report a bug as an issue",
             "이슈로 올려줘", "깃허브 이슈로 올려줘", "이슈 등록해줘", "깃허브 이슈 만들어줘",
         ),
-        tokens=(),
         adjacent_workflows=("feedback-triage", "github-event-ops"),
     ),
     _hint_rule(
@@ -2845,7 +2792,6 @@ _ROUTE_HINT_RULES = (
             "코덱스로 맡기", "이 이슈를 codex로 구현하게", "이 이슈를 codex로 구현하게 맡기고",
             "코덱스로 이 이슈 pr 만들 수 있게 작업 시작", "codex로 이 이슈 pr 만들 수 있게 작업 시작",
         ),
-        tokens=(),
         adjacent_workflows=("executor-runtime-readiness", "agent-ops-review", "code-review"),
     ),
     _hint_rule(
@@ -2870,7 +2816,6 @@ _ROUTE_HINT_RULES = (
             "hermes에게 코딩", "헤르메스가 직접 코딩", "헤르메스한테 직접 코딩", "헤르메스에게 직접 코딩",
             "헤르메스한테 코딩", "헤르메스에게 코딩",
         ),
-        tokens=(),
         adjacent_workflows=("ultrawork", "toolbelt-readiness", "agent-ops-review"),
     ),
     _hint_rule(
@@ -2883,7 +2828,6 @@ _ROUTE_HINT_RULES = (
             "Hermes agent 여러 명", "여러 Hermes agent", "여러 Hermes agent가 같이", "같이 일할 board",
             "역할과 보드", "여러 명이 같이 일할 때",
         ),
-        tokens=(),
         adjacent_workflows=("agent-ops-review", "gateway-intent-card", "operating-rhythm"),
     ),
     _hint_rule(
@@ -2895,7 +2839,6 @@ _ROUTE_HINT_RULES = (
             "route discord slack telegram", "discord slack telegram threads", "delivery policy",
             "gateway intent",
         ),
-        tokens=(),
         adjacent_workflows=("automation-blueprint", "agent-board", "voice-operator"),
     ),
     _hint_rule(
@@ -2907,7 +2850,6 @@ _ROUTE_HINT_RULES = (
             "attachable deliverable", "file attachment",
             "파일로 만들어서 첨부", "첨부할 수 있게",
         ),
-        tokens=(),
         adjacent_workflows=("materials-package", "report-package", "img-summary"),
     ),
     _hint_rule(
@@ -2915,7 +2857,6 @@ _ROUTE_HINT_RULES = (
         reason="The user is asking how OMH should handle voice-first or short spoken commands.",
         fallback_action="prepare_voice_clarify_plan_status_rules",
         phrases=("voice commands", "voice-first", "voice operator", "음성 명령"),
-        tokens=(),
         adjacent_workflows=("gateway-intent-card", "deep-interview", "toolbelt-readiness"),
     ),
     _hint_rule(
@@ -2939,7 +2880,6 @@ _ROUTE_HINT_RULES = (
         # reads the router's everyday-sense pair, which lives in
         # `spend_signals` because the bundle cannot import `omh.routing`.
         phrases=SPEND_GATE_PHRASES,
-        tokens=(),
         adjacent_workflows=("browser-operator", "connector-operator", "feedback-triage", "finance-analysis"),
     ),
     _hint_rule(
@@ -2953,7 +2893,6 @@ _ROUTE_HINT_RULES = (
             "브라우저 작업", "브라우저 조작", "웹페이지 열", "url 열", "링크 열", "로그인 폼", "폼 작성",
             "폼 입력", "막히는 부분 캡처",
         ),
-        tokens=(),
         adjacent_workflows=("visual-qa", "toolbelt-readiness", "accessibility-audit"),
     ),
     _hint_rule(
@@ -2973,7 +2912,6 @@ _ROUTE_HINT_RULES = (
             "연간 보고서 요약", "このpdfを要約", "この文書を要約", "この契約書を要約", "总结这个pdf",
             "总结这份文档", "总结这份合同",
         ),
-        tokens=(),
         adjacent_workflows=("paper-learning", "materials-package", "media-input-operator", "source-finder"),
     ),
     _hint_rule(
@@ -2988,7 +2926,6 @@ _ROUTE_HINT_RULES = (
             "move file", "delete file",
             "파일 정리", "파일 삭제", "폴더 정리", "다운로드 폴더",
         ),
-        tokens=(),
         adjacent_workflows=("materials-package", "deliverable-package", "toolbelt-readiness"),
     ),
     _hint_rule(
@@ -3007,7 +2944,6 @@ _ROUTE_HINT_RULES = (
             "데이터 분석", "csv 분석", "json 분석", "json 로그", "로그를 분석", "로그 분석", "오류 패턴",
             "이상치", "이상치 분석", "추세 분석", "매출 표", "전환율 델타", "차트 요약",
         ),
-        tokens=(),
         adjacent_workflows=("source-finder", "materials-package", "toolbelt-readiness"),
     ),
     _hint_rule(
@@ -3021,7 +2957,6 @@ _ROUTE_HINT_RULES = (
             "터미널 명령", "터미널에서", "셸 명령", "쉘 명령", "명령 실행", "명령어 실행", "실행 준비",
             "테스트 실행", "결과 요약",
         ),
-        tokens=(),
         adjacent_workflows=("build-failure-triage", "toolbelt-readiness", "agent-debug"),
     ),
     _hint_rule(
@@ -3050,7 +2985,6 @@ _ROUTE_HINT_RULES = (
             "커넥터 준비도", "외부 커넥터 준비", "외부 플러그인 채택", "플러그인 준비도", "비용 기준 커넥터",
             "자동 라우팅", "멀티모달 커넥터", "멀티모달 라우팅",
         ),
-        tokens=(),
         adjacent_workflows=(
             "toolbelt-readiness", "live-info-operator", "connector-operator", "data-analysis",
             "security-safety-review",
@@ -3073,7 +3007,6 @@ _ROUTE_HINT_RULES = (
             "prompt slash command collision",
             "슬래시 프롬프트 가져오기", "프롬프트 가져오기", "프롬프트 폴더 가져오기", "프롬프트 인자 매핑",
         ),
-        tokens=(),
         adjacent_workflows=(
             "skill-scout", "workspace-audit", "security-safety-review", "toolbelt-readiness",
             "workflow-learning",
@@ -3099,7 +3032,6 @@ _ROUTE_HINT_RULES = (
             "물리 장비 안전", "하드웨어 안전", "프린터 안전", "로봇 제어 준비", "iot 릴레이 안전",
             "센서 릴레이 안전",
         ),
-        tokens=(),
         adjacent_workflows=(
             "external-connector-readiness", "command-operator", "security-safety-review", "visual-qa",
             "toolbelt-readiness",
@@ -3126,7 +3058,6 @@ _ROUTE_HINT_RULES = (
             "linear ticket",
             "linear 티켓", "jira 티켓", "notion 페이지", "노션 페이지", "캘린더 초대", "외부 앱", "외부 커넥터",
         ),
-        tokens=(),
         adjacent_workflows=("toolbelt-readiness", "gateway-intent-card", "harness-session-inventory"),
     ),
     _hint_rule(
@@ -3144,7 +3075,6 @@ _ROUTE_HINT_RULES = (
             "오늘 날씨", "현재 날씨", "날씨 예보", "주가", "코인 가격", "환율", "스포츠 점수", "경기 결과",
             "시간대", "현재 시간", "지도", "길찾기", "주변 식당",
         ),
-        tokens=(),
         adjacent_workflows=("toolbelt-readiness", "research", "connector-operator"),
     ),
     _hint_rule(
@@ -3161,7 +3091,6 @@ _ROUTE_HINT_RULES = (
             "릴리즈 노트", "뉴스레터 초안", "고객 공지문", "고객용 요약", "메일 초안", "채널별 톤",
             "문체 가이드",
         ),
-        tokens=(),
         adjacent_workflows=("research", "connector-operator", "materials-package", "deliverable-package"),
     ),
     _hint_rule(
@@ -3190,7 +3119,6 @@ _ROUTE_HINT_RULES = (
             "영수증 OCR", "영수증 이미지 ocr", "영수증 이미지 OCR", "스크린샷 텍스트 추출",
             "스크린샷에서 텍스트 추출", "타임스탬프", "타임라인 요약",
         ),
-        tokens=(),
         adjacent_workflows=("source-finder", "materials-package", "content-operator"),
         not_evidence_yet=(
             "media access", "file upload", "download", "transcript extraction", "OCR output",
@@ -3211,7 +3139,6 @@ _ROUTE_HINT_RULES = (
             "이미지 도구 연결 안돼", "이미지 도구 연결 안 됐", "gpt image 연결", "gpt image 연결 안",
             "gpt 이미지 연결", "gpt 이미지 연결 안", "어떤걸로 연결", "어떤 걸로 연결", "이미지 생성이 막",
         ),
-        tokens=(),
         adjacent_workflows=("executor-runtime-readiness", "automation-blueprint", "doctor"),
     ),
     _hint_rule(
@@ -3225,7 +3152,6 @@ _ROUTE_HINT_RULES = (
             "세션 인벤토리", "하네스 세션", "하네스 드리프트", "mcp 인벤토리", "mcp 설정 드리프트",
             "워크트리 인벤토리",
         ),
-        tokens=(),
         adjacent_workflows=("toolbelt-readiness", "ops-observability-card", "agent-board"),
     ),
     _hint_rule(
@@ -3243,7 +3169,6 @@ _ROUTE_HINT_RULES = (
             "라우터가 느려", "응답 지연시간", "토큰을 너무 많이", "토큰 너무 많이", "비용이 많이", "비용 많이",
             "비용 확인",
         ),
-        tokens=(),
         adjacent_workflows=("automation-blueprint", "loop", "agent-ops-review"),
     ),
     _hint_rule(
@@ -3257,7 +3182,6 @@ _ROUTE_HINT_RULES = (
             "내 업적", "업적 보여", "업적 요약", "배지 보여", "내 배지", "배지 진행", "뱃지 보여",
             "도전과제 보여", "実績を見せて", "バッジを見せて", "我的成就", "我的徽章",
         ),
-        tokens=(),
         adjacent_workflows=("ops-observability-card", "agent-ops-review", "report-package"),
     ),
     _hint_rule(
@@ -3269,7 +3193,6 @@ _ROUTE_HINT_RULES = (
             "agent ops review", "third-party manager",
             "제3자 관리자", "AI agent 서치및 코딩 품질", "품질을 제3자",
         ),
-        tokens=(),
         adjacent_workflows=("workflow-learning", "ultrawork", "ops-observability-card"),
     ),
     _hint_rule(
@@ -3288,7 +3211,6 @@ _ROUTE_HINT_RULES = (
             "메뉴바 모니터 다시 켜", "메뉴바 모니터 다시 키", "메뉴바 모니터링 다시 띄", "메뉴바 다시 켜",
             "메뉴바 다시 키",
         ),
-        tokens=(),
         adjacent_workflows=("doctor", "ops-observability-card", "toolbelt-readiness"),
     ),
     _hint_rule(
@@ -3310,7 +3232,6 @@ _ROUTE_HINT_RULES = (
             "CI 상태", "기능 배포 준비됐어", "이 기능 배포 준비됐어", "배포 준비됐어", "릴리즈 준비됐어",
             "어디까지 했노", "어디까지 됐노",
         ),
-        tokens=(),
         adjacent_workflows=("doctor", "ops-observability-card", "workflow-learning"),
     ),
     _hint_rule(
@@ -3324,7 +3245,6 @@ _ROUTE_HINT_RULES = (
             "프로젝트 메모리 저장", "제품 메모리 저장", "프로젝트 기억", "제품 기억", "새 기억", "기억 추가",
             "메모리 캡처",
         ),
-        tokens=(),
         adjacent_workflows=("memory-sync", "wiki", "workflow-learning"),
     ),
     _hint_rule(
@@ -3387,7 +3307,6 @@ _ROUTE_HINT_RULES = (
             "open omh workflow picker", "show the omh menu", "show omh menu", "open the oh-my-hermes picker",
             "open oh-my-hermes picker", "show the oh-my-hermes menu", "show oh-my-hermes menu",
         ),
-        tokens=(),
         adjacent_workflows=("deep-interview", "ralplan", "dag-ulw", "loop", "ultrawork"),
     ),
     _hint_rule(
@@ -3402,7 +3321,6 @@ _ROUTE_HINT_RULES = (
             "헤르메스만으로 코딩팀", "헤르메스만으로 코딩 팀", "헤르메스 만으로 코딩팀",
             "헤르메스 만으로 코딩 팀", "헤르메스가 직접 코딩팀", "헤르메스가 직접 코딩 팀",
         ),
-        tokens=(),
         adjacent_workflows=("ultrawork", "executor-runtime-readiness", "agent-ops-review"),
     ),
     _hint_rule(
@@ -3437,7 +3355,6 @@ _ROUTE_HINT_RULES = (
             "코덱스 작업이 진행중인지", "PR 머지 준비", "머지 준비 됐는지", "머지 준비 상태", "PR 머지됐는지",
             "CI 통과했어", "CI 통과했는지", "CI 상태",
         ),
-        tokens=(),
         adjacent_workflows=("agent-ops-review", "executor-runtime-readiness", "workflow-learning"),
     ),
     _hint_rule(
@@ -3449,7 +3366,6 @@ _ROUTE_HINT_RULES = (
             "safely add a feature", "add a feature safely", "safe feature", "safe feature change",
             "안전하게 기능", "안전한 기능", "기능 안전하게",
         ),
-        tokens=(),
         adjacent_workflows=("deep-interview", "dag-ulw", "ultrawork", "code-review"),
     ),
     _hint_rule(
@@ -3461,7 +3377,6 @@ _ROUTE_HINT_RULES = (
             "risky refactor", "risky refactoring", "dangerous refactor", "dangerous refactoring",
             "위험한 리팩터링", "위험한 refactor", "위험한 리팩토링",
         ),
-        tokens=(),
         adjacent_workflows=("code-review", "ai-slop-cleaner", "ultrawork"),
     ),
     _hint_rule(
@@ -3473,7 +3388,6 @@ _ROUTE_HINT_RULES = (
         ),
         fallback_action="map_recon_phases_files_table_and_approval_gate",
         phrases=("refactor-plan", "refactor planning"),
-        tokens=(),
         adjacent_workflows=("ralplan", "ai-slop-cleaner", "verification-gate"),
     ),
     _hint_rule(
@@ -3486,7 +3400,6 @@ _ROUTE_HINT_RULES = (
             "prepare this issue for pr",
             "이슈 pr", "이슈를 pr", "이슈 pr로", "pr로 만들", "pr로 만들 수", "pr로 만들 수 있게",
         ),
-        tokens=(),
         adjacent_workflows=("ralplan", "ultrawork", "code-review"),
     ),
     _hint_rule(
@@ -3506,7 +3419,6 @@ _ROUTE_HINT_RULES = (
             "north star",
             "루프", "루프로 돌릴만", "루프로 해야",
         ),
-        tokens=(),
         adjacent_workflows=("ultrawork", "workflow-learning"),
     ),
     _hint_rule(
@@ -3641,7 +3553,6 @@ _ROUTE_HINT_RULES = (
             "web search", "web research", "source-backed", "latest sources",
             "웹서치", "웹 검색", "최신 자료", "최신 자료 정리", "검색",
         ),
-        tokens=(),
         adjacent_workflows=("research", "source-finder", "research-brief"),
     ),
     _hint_rule(
@@ -3669,7 +3580,6 @@ _ROUTE_HINT_RULES = (
             "until tests pass",
             "테스트 통과할때까지 고쳐", "테스트 통과할 때까지 고쳐", "통과할때까지 고쳐", "통과할 때까지 고쳐",
         ),
-        tokens=(),
         adjacent_workflows=("code-review", "executor-runtime-readiness", "agent-ops-review"),
     ),
     _hint_rule(
@@ -3684,7 +3594,6 @@ _ROUTE_HINT_RULES = (
             "setup log", "setup logs", "setup output", "setup ux",
             "setup 로그", "setup 출력", "셋업 로그", "셋업 출력", "로그가 너무 어렵", "출력이 너무 어렵",
         ),
-        tokens=(),
         adjacent_workflows=("doctor", "toolbelt-readiness", "agent-ops-review"),
     ),
     _hint_rule(
@@ -3695,7 +3604,6 @@ _ROUTE_HINT_RULES = (
             "decision-prototype", "decision prototype", "prototype before planning", "run a small spike",
             "test the risky assumption",
         ),
-        tokens=(),
         adjacent_workflows=("ralplan", "product-discovery-validation", "ultrawork"),
     ),
     _hint_rule(
@@ -3706,7 +3614,6 @@ _ROUTE_HINT_RULES = (
             "lifecycle-growth", "lifecycle growth", "lifecycle marketing", "onboarding journey",
             "growth experiment", "activation experiment", "holdout experiment",
         ),
-        tokens=(),
         adjacent_workflows=("content-operator", "data-analysis", "automation-blueprint"),
     ),
     _hint_rule(
@@ -3717,7 +3624,6 @@ _ROUTE_HINT_RULES = (
             "product-discovery-validation", "product discovery validation", "product discovery",
             "customer discovery", "customer problem", "kill pivot persevere",
         ),
-        tokens=(),
         adjacent_workflows=("product-brief", "decision-prototype", "research"),
     ),
     _hint_rule(
@@ -3728,7 +3634,6 @@ _ROUTE_HINT_RULES = (
             "sales-pipeline-review", "sales pipeline review", "pipeline review", "pipeline health",
             "forecast calibration", "deal review", "stale deals", "slipped deals",
         ),
-        tokens=(),
         adjacent_workflows=("sales-development", "data-analysis", "connector-operator"),
     ),
     _hint_rule(

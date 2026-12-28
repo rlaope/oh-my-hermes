@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Mapping, Sequence
 
 from ..ingress import CHAT_SOURCES
+from ._report_values import _mapping_rows, _nested, _string_items
 from .chat_card_coverage import build_chat_card_coverage_demo
 from .common_request_coverage import build_common_request_coverage_demo, common_request_coverage_errors
 from .context_brief_coverage import build_context_brief_coverage_demo
@@ -475,20 +476,3 @@ def _context_brief_errors(payload: Mapping[str, object]) -> list[str]:
     if _context_briefs_ready(payload):
         return []
     return [f"{row.get('id', 'unknown')}: {', '.join(_string_items(row.get('issues'))) or 'failed'}" for row in _mapping_rows(payload.get("cases")) if not row.get("passed")]
-
-
-def _nested(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
-    value = payload.get(key)
-    return value if isinstance(value, Mapping) else {}
-
-
-def _mapping_rows(value: object) -> list[Mapping[str, object]]:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return []
-    return [item for item in value if isinstance(item, Mapping)]
-
-
-def _string_items(value: object) -> list[str]:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        return []
-    return [str(item) for item in value if str(item)]

@@ -10,6 +10,7 @@ from ..routing.action_copy import next_action_label
 from ..routing.route_plan import public_workflow_identifier
 from ..routing.coding_route_actions import CODING_ROUTE_LANE_NEXT_ACTION, CODING_ROUTE_NEXT_ACTIONS
 from ..wrapper.contract import build_chat_interaction_payload
+from ._report_values import _dict_rows, _first_dict
 from .chat_card_coverage import CHAT_CARD_COVERAGE_CASES
 from .grounded_score import GROUNDED_SCENARIOS
 
@@ -476,22 +477,8 @@ def _precomputed_route_observations(
     return observations
 
 
-def _first_dict(value: object) -> dict[str, object]:
-    if isinstance(value, list):
-        for item in value:
-            if isinstance(item, dict):
-                return item
-    return {}
-
-
 def _nested(payload: object, key: str) -> dict[str, object]:
     if isinstance(payload, dict):
         value = payload.get(key)
         return value if isinstance(value, dict) else {}
     return {}
-
-
-def _dict_rows(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [item for item in value if isinstance(item, dict)]
