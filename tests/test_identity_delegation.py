@@ -96,38 +96,44 @@ delegation:
         - name: researcher
 """
 
-IDENTITIES = {
-    "schema_version": "omh_identity_profiles/v1",
-    "identities": {
-        "script-coding": {
-            "prompt": "Implement small scripts directly.",
-            "model_chain": [
-                {"model_id": "deepseek-flash", "reasoning_effort": "low"},
-                {"model_id": "glm-5.3-flash", "reasoning_effort": "low"},
-            ],
-        },
-        "review": {
-            "prompt": "Find concrete defects first.",
-            "model_chain": [
-                {"model_id": "gpt-6.1-sol", "reasoning_effort": "xhigh"},
-            ],
-        },
-    },
-}
 
-IDENTITIES_TWO_CHAINS = {
-    "schema_version": "omh_identity_profiles/v1",
-    "identities": {
-        "alpha": {
-            "prompt": "Alpha prompt.",
-            "model_chain": [{"model_id": "alpha-head", "reasoning_effort": "high"}],
+def _profiles(identities: dict) -> dict:
+    return {"schema_version": "omh_identity_profiles/v1", "identities": identities}
+
+
+def _profile(prompt: str, *chain: tuple[str, str]) -> dict:
+    return {
+        "prompt": prompt,
+        "model_chain": [{"model_id": model, "reasoning_effort": effort} for model, effort in chain],
+    }
+
+
+def _script_config(digest: str) -> dict:
+    return {
+        "schema_version": "omh_identity_profiles/v1",
+        "identities": {
+            "script-coding": {
+                "prompt": "Implement small scripts directly.",
+                "model_chain": ({"model_id": "deepseek-flash", "reasoning_effort": "low"},),
+            }
         },
-        "beta": {
-            "prompt": "Beta prompt.",
-            "model_chain": [{"model_id": "beta-head", "reasoning_effort": "low"}],
-        },
-    },
-}
+        "fingerprint": {"source": "identities.json", "digest": digest},
+    }
+
+
+IDENTITIES = _profiles({
+    "script-coding": _profile(
+        "Implement small scripts directly.",
+        ("deepseek-flash", "low"),
+        ("glm-5.3-flash", "low"),
+    ),
+    "review": _profile("Find concrete defects first.", ("gpt-6.1-sol", "xhigh")),
+})
+
+IDENTITIES_TWO_CHAINS = _profiles({
+    "alpha": _profile("Alpha prompt.", ("alpha-head", "high")),
+    "beta": _profile("Beta prompt.", ("beta-head", "low")),
+})
 
 
 class _Homes:
@@ -166,10 +172,7 @@ class BundleChainReaderTest(unittest.TestCase):
         profile = {"prompt": "p", "model_chain": [{"model_id": "deepseek-flash"}]}
         for enabled in (True, False, "false", 0, None, []):
             with self.subTest(enabled=enabled):
-                self.homes.write_identities({
-                    "schema_version": "omh_identity_profiles/v1",
-                    "identities": {"one": {**profile, "enabled": enabled}},
-                })
+                self.homes.write_identities(_profiles({"one": {**profile, "enabled": enabled}}))
                 canonical = read_identity_profiles_config(self.homes.omh)
                 bundle = read_identity_chains(self.homes.omh)
                 self.assertEqual(bundle["fingerprint"], canonical["fingerprint"] if canonical else None)
@@ -183,10 +186,7 @@ class BundleChainReaderTest(unittest.TestCase):
         profile = {"prompt": "review code", "model_chain": [{"model_id": "claude-opus-5-5", "reasoning_effort": "high"}]}
         digests = {}
         for label, extra in (("absent", {}), ("true", {"enabled": True}), ("false", {"enabled": False})):
-            self.homes.write_identities({
-                "schema_version": "omh_identity_profiles/v1",
-                "identities": {"reviewer": {**profile, **extra}},
-            })
+            self.homes.write_identities(_profiles({"reviewer": {**profile, **extra}}))
             canonical = read_identity_profiles_config(self.homes.omh)["fingerprint"]["digest"]
             self.assertEqual(read_identity_chains(self.homes.omh)["fingerprint"]["digest"], canonical)
             digests[label] = canonical
@@ -217,23 +217,11 @@ class BundleChainReaderTest(unittest.TestCase):
         self.assertEqual(bundle["fingerprint"], canonical["fingerprint"])
 
     def test_chain_invalid_profile_is_dropped(self):
-        document = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {
-                "good": {
-                    "prompt": "ok",
-                    "model_chain": [{"model_id": "m1", "reasoning_effort": "low"}],
-                },
-                "bad": {
-                    "prompt": "ok",
-                    "model_chain": [{"model_id": "-injected", "reasoning_effort": "low"}],
-                },
-                "jev": {
-                    "prompt": "ok",
-                    "model_chain": [{"model_id": "jev-1.13", "reasoning_effort": ""}],
-                },
-            },
-        }
+        document = _profiles({
+            "good": _profile("ok", ("m1", "low")),
+            "bad": _profile("ok", ("-injected", "low")),
+            "jev": _profile("ok", ("jev-1.13", "")),
+        })
         self.homes.write_identities(document)
         result = read_identity_chains(self.homes.omh)
         self.assertEqual(sorted(result["identities"]), ["good"])
@@ -241,29 +229,18 @@ class BundleChainReaderTest(unittest.TestCase):
     def test_prompt_only_valid_profile_is_excluded(self):
         # A profile whose chain is invalid is dropped from the chain view. The
         # prompt reader drops it too (test_prompt_reader_admits_only_chain_valid_profiles).
-        document = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {
-                "broken-chain": {
-                    "prompt": "ok",
-                    "model_chain": [{"model_id": "", "reasoning_effort": ""}],
-                },
-            },
-        }
+        document = _profiles({"broken-chain": _profile("ok", ("", ""))})
         self.homes.write_identities(document)
         self.assertEqual(read_identity_chains(self.homes.omh)["identities"], {})
 
     def test_prompt_reader_admits_only_chain_valid_profiles(self):
         # One per-profile contract for both views: a profile with an invalid
         # chain or an unknown field injects no prompt either.
-        document = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {
-                "good": {"prompt": "ok", "model_chain": [{"model_id": "deepseek-flash", "reasoning_effort": ""}]},
-                "half": {"prompt": "p", "model_chain": []},
-                "extra": {"prompt": "p", "model_chain": [{"model_id": "m", "reasoning_effort": ""}], "unknown": "x"},
-            },
-        }
+        document = _profiles({
+            "good": _profile("ok", ("deepseek-flash", "")),
+            "half": {"prompt": "p", "model_chain": []},
+            "extra": {"prompt": "p", "model_chain": [{"model_id": "m", "reasoning_effort": ""}], "unknown": "x"},
+        })
         self.homes.write_identities(document)
         self.assertEqual(read_identity_prompts(self.homes.omh), {"good": "ok"})
 
@@ -283,18 +260,7 @@ class FanoutIdentityContractTest(unittest.TestCase):
                 },
                 {"unit_id": "docs", "owner": "codex", "file_scope": ["docs/"]},
             ],
-            identity_config={
-                "schema_version": "omh_identity_profiles/v1",
-                "identities": {
-                    "script-coding": {
-                        "prompt": "Implement small scripts directly.",
-                        "model_chain": (
-                            {"model_id": "deepseek-flash", "reasoning_effort": "low"},
-                        ),
-                    }
-                },
-                "fingerprint": {"source": "identities.json", "digest": "abcd1234abcd1234"},
-            },
+            identity_config=_script_config("abcd1234abcd1234"),
         )
         units = {unit["unit_id"]: unit for unit in contract["units"]}
         route = units["impl"]["handoff"]["model_route"]
@@ -394,18 +360,7 @@ class FanoutIdentityContractTest(unittest.TestCase):
 class CodingDelegationIdentityTest(unittest.TestCase):
     """`build_coding_delegation_payload` carries identity route metadata."""
 
-    _IDENTITY_CONFIG = {
-        "schema_version": "omh_identity_profiles/v1",
-        "identities": {
-            "script-coding": {
-                "prompt": "Implement small scripts directly.",
-                "model_chain": (
-                    {"model_id": "deepseek-flash", "reasoning_effort": "low"},
-                ),
-            }
-        },
-        "fingerprint": {"source": "identities.json", "digest": "feed1234feed1234"},
-    }
+    _IDENTITY_CONFIG = _script_config("feed1234feed1234")
 
     def test_identity_resolves_model_route_in_payload_and_handoff(self):
         payload = build_coding_delegation_payload(
@@ -593,18 +548,7 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
         self.assertTrue(result["identities_fingerprint"])
 
     def test_identity_fallback_advances_within_identity_chain(self):
-        doc = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {
-                "lane": {
-                    "prompt": "p",
-                    "model_chain": [
-                        {"model_id": "lane-head", "reasoning_effort": "high"},
-                        {"model_id": "lane-next", "reasoning_effort": "high"},
-                    ],
-                },
-            },
-        }
+        doc = _profiles({"lane": _profile("p", ("lane-head", "high"), ("lane-next", "high"))})
         self.homes.write_identities(doc)
         self._call(session="S", task="t1", action="set", identity="lane")
         result = self._call(session="S", task="t1", action="fallback")
@@ -620,18 +564,7 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
         # fallback must still continue the identity's chain; recovering the
         # category first looked for the identity's model in the category
         # chain and failed with "does not match category".
-        doc = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {
-                "lane": {
-                    "prompt": "p",
-                    "model_chain": [
-                        {"model_id": "lane-head", "reasoning_effort": "high"},
-                        {"model_id": "lane-next", "reasoning_effort": "high"},
-                    ],
-                },
-            },
-        }
+        doc = _profiles({"lane": _profile("p", ("lane-head", "high"), ("lane-next", "high"))})
         self.homes.write_identities(doc)
         routed = self._call(session="S", task="t1", action="set", identity="lane", category="architect")
         self.assertEqual(routed["status"], "routed", routed)
@@ -653,18 +586,9 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
         self._call(session="S", task="t1", action="set", identity="beta")
         # Edit identities.json between the set and the fallback.
         self.homes.write_identities(
-            {
-                "schema_version": "omh_identity_profiles/v1",
-                "identities": {
-                    "beta": {
-                        "prompt": "Beta prompt v2.",
-                        "model_chain": [
-                            {"model_id": "beta-head", "reasoning_effort": "low"},
-                            {"model_id": "beta-next", "reasoning_effort": "low"},
-                        ],
-                    },
-                },
-            }
+            _profiles({
+                "beta": _profile("Beta prompt v2.", ("beta-head", "low"), ("beta-next", "low")),
+            })
         )
         result = self._call(session="S", task="t1", action="fallback")
         assert_fields(self, result, status="choice_required", reason="identity_config_changed", identity="beta")
@@ -685,18 +609,7 @@ class DelegateRouteIdentityDefaultBackendTest(unittest.TestCase):
         self.assertEqual(read_delegation_route(self.homes.hermes), {})
 
     def test_attempt_selects_the_chain_position_and_is_set_only(self):
-        document = {
-            "schema_version": "omh_identity_profiles/v1",
-            "identities": {
-                "lane": {
-                    "prompt": "p",
-                    "model_chain": [
-                        {"model_id": "lane-head", "reasoning_effort": "high"},
-                        {"model_id": "lane-next", "reasoning_effort": "low"},
-                    ],
-                },
-            },
-        }
+        document = _profiles({"lane": _profile("p", ("lane-head", "high"), ("lane-next", "low"))})
         self.homes.write_identities(document)
         head = self._call(session="S", task="t1", action="set", identity="lane", attempt=1)
         self.assertEqual(head["status"], "routed", head)
@@ -852,15 +765,7 @@ class DelegateRouteIdentityModelMapBackendTest(unittest.TestCase):
 
     def test_identity_without_matching_option_is_not_applied(self):
         self.homes.write_identities(
-            {
-                "schema_version": "omh_identity_profiles/v1",
-                "identities": {
-                    "exotic": {
-                        "prompt": "p",
-                        "model_chain": [{"model_id": "no-such-model", "reasoning_effort": "xhigh"}],
-                    },
-                },
-            }
+            _profiles({"exotic": _profile("p", ("no-such-model", "xhigh"))})
         )
         result = self._call(action="set", identity="exotic")
         assert_fields(self, result, status="not_applied", reason="no_matching_option", identity="exotic")

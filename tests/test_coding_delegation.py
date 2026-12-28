@@ -16,6 +16,10 @@ from omh.coding.coding_delegation import (  # noqa: E402
 from omh.coding.pi_family_interop import PI_DISTRIBUTION_HOST, RUNTIME_HOME, RUNTIME_USER_PHRASE
 
 
+def _explicit_owner(message: str, *, executor_target: str) -> dict:
+    return build_coding_delegation_payload(message, executor_target=executor_target, explicit_owner_choice=True)
+
+
 class CodingStatusAgentTermTests(unittest.TestCase):
     """pi-family executor names reach the coding status board classification.
 
@@ -190,11 +194,7 @@ class ExplicitOwnerChoiceOverrideTests(unittest.TestCase):
     )
 
     def test_explicit_owner_choice_delegates_a_research_brief(self) -> None:
-        payload = build_coding_delegation_payload(
-            self._RESEARCH_BRIEF,
-            executor_target="claude-code",
-            explicit_owner_choice=True,
-        )
+        payload = _explicit_owner(self._RESEARCH_BRIEF, executor_target="claude-code")
         delegation = payload["delegation"]
         # Confirms the fixture actually exercises the genre-mismatch branch:
         # a coding-term collision would silently intent="coding" this and
@@ -207,11 +207,7 @@ class ExplicitOwnerChoiceOverrideTests(unittest.TestCase):
         self.assertFalse(payload["dispatchable"])
 
     def test_explicit_owner_choice_delegates_a_research_brief_to_codex(self) -> None:
-        payload = build_coding_delegation_payload(
-            self._RESEARCH_BRIEF,
-            executor_target="codex",
-            explicit_owner_choice=True,
-        )
+        payload = _explicit_owner(self._RESEARCH_BRIEF, executor_target="codex")
         delegation = payload["delegation"]
         self.assertEqual(delegation["action"], "delegate")
         self.assertEqual(payload["work_owner_mode"], "external_executor")
@@ -232,11 +228,7 @@ class ExplicitOwnerChoiceOverrideTests(unittest.TestCase):
 
     def test_a_resolved_default_never_bypasses_the_veto(self) -> None:
         """Negative control: `executor_target="choose"` is never a choice for this run."""
-        payload = build_coding_delegation_payload(
-            self._RESEARCH_BRIEF,
-            executor_target="choose",
-            explicit_owner_choice=True,
-        )
+        payload = _explicit_owner(self._RESEARCH_BRIEF, executor_target="choose")
         self.assertEqual(payload["delegation"]["action"], "clarify")
 
     def test_a_thin_coding_shaped_message_still_clarifies_even_with_an_explicit_owner(self) -> None:
@@ -247,11 +239,7 @@ class ExplicitOwnerChoiceOverrideTests(unittest.TestCase):
         explicit owner -- the override is scoped to the genre mismatch
         (`intent != "coding"`), not to every retained-workflow clarify.
         """
-        payload = build_coding_delegation_payload(
-            "fix maybe",
-            executor_target="codex",
-            explicit_owner_choice=True,
-        )
+        payload = _explicit_owner("fix maybe", executor_target="codex")
         delegation = payload["delegation"]
         assert_fields(self, delegation, intent="coding", action="clarify")
 
@@ -264,10 +252,9 @@ class VerificationPathEscalationTests(unittest.TestCase):
     """
 
     def test_a_named_auth_path_escalates_verification(self) -> None:
-        payload = build_coding_delegation_payload(
+        payload = _explicit_owner(
             "fix src/auth/login.py to validate tokens correctly",
             executor_target="claude-code",
-            explicit_owner_choice=True,
         )
         delegation = payload["delegation"]
         self.assertEqual(delegation["action"], "delegate")
@@ -279,11 +266,7 @@ class VerificationPathEscalationTests(unittest.TestCase):
         self.assertTrue(any("src/auth/login.py" in line for line in verification), verification)
 
     def test_an_ordinary_path_does_not_escalate_verification(self) -> None:
-        payload = build_coding_delegation_payload(
-            "fix src/foo.py to log the response body",
-            executor_target="claude-code",
-            explicit_owner_choice=True,
-        )
+        payload = _explicit_owner("fix src/foo.py to log the response body", executor_target="claude-code")
         delegation = payload["delegation"]
         self.assertEqual(delegation["action"], "delegate")
         verification = delegation["verification"]
@@ -299,21 +282,13 @@ class StrictSecurityPostureVerificationTests(unittest.TestCase):
     def test_default_posture_leaves_an_ordinary_path_unescalated(self) -> None:
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("OMH_SECURITY", None)
-            payload = build_coding_delegation_payload(
-                "fix src/foo.py to log the response body",
-                executor_target="claude-code",
-                explicit_owner_choice=True,
-            )
+            payload = _explicit_owner("fix src/foo.py to log the response body", executor_target="claude-code")
         verification = payload["delegation"]["verification"]
         self.assertFalse(any("thorough verification lane" in line for line in verification), verification)
 
     def test_strict_posture_escalates_an_ordinary_path_too(self) -> None:
         with patch.dict(os.environ, {"OMH_SECURITY": "strict"}):
-            payload = build_coding_delegation_payload(
-                "fix src/foo.py to log the response body",
-                executor_target="claude-code",
-                explicit_owner_choice=True,
-            )
+            payload = _explicit_owner("fix src/foo.py to log the response body", executor_target="claude-code")
         verification = payload["delegation"]["verification"]
         self.assertTrue(
             any("thorough verification lane" in line for line in verification),
@@ -322,10 +297,9 @@ class StrictSecurityPostureVerificationTests(unittest.TestCase):
 
     def test_strict_posture_does_not_duplicate_an_already_escalated_path(self) -> None:
         with patch.dict(os.environ, {"OMH_SECURITY": "strict"}):
-            payload = build_coding_delegation_payload(
+            payload = _explicit_owner(
                 "fix src/auth/login.py to validate tokens correctly",
                 executor_target="claude-code",
-                explicit_owner_choice=True,
             )
         verification = payload["delegation"]["verification"]
         escalations = [line for line in verification if "thorough verification lane" in line]
@@ -335,11 +309,7 @@ class StrictSecurityPostureVerificationTests(unittest.TestCase):
     def test_an_unrecognized_posture_value_is_rejected_loudly(self) -> None:
         with patch.dict(os.environ, {"OMH_SECURITY": "paranoid"}):
             with self.assertRaises(ValueError) as ctx:
-                build_coding_delegation_payload(
-                    "fix src/foo.py to log the response body",
-                    executor_target="claude-code",
-                    explicit_owner_choice=True,
-                )
+                _explicit_owner("fix src/foo.py to log the response body", executor_target="claude-code")
         self.assertIn("OMH_SECURITY", str(ctx.exception))
         self.assertIn("default", str(ctx.exception))
         self.assertIn("strict", str(ctx.exception))
@@ -369,6 +339,13 @@ class CategoryPropagationTests(unittest.TestCase):
 
 
 class HermesNativeModelBindingTests(unittest.TestCase):
+    def _hermes_payload(self, recommendation: dict) -> dict:
+        return build_coding_delegation_payload(
+            "implement a risky refactor with Hermes",
+            executor_target="hermes",
+            model_recommendation=recommendation,
+        )
+
     def test_resolved_recommendation_binds_native_alias_kanban_and_delegate_metadata(self) -> None:
         recommendation = {
             "schema_version": "model_recommendation_resolution/v2",
@@ -391,11 +368,7 @@ class HermesNativeModelBindingTests(unittest.TestCase):
             },
         }
 
-        payload = build_coding_delegation_payload(
-            "implement a risky refactor with Hermes",
-            executor_target="hermes",
-            model_recommendation=recommendation,
-        )
+        payload = self._hermes_payload(recommendation)
 
         handoff = payload["runtime_handoff"]
         binding = handoff["hermes_native_model_binding"]
@@ -436,11 +409,7 @@ class HermesNativeModelBindingTests(unittest.TestCase):
             },
         }
 
-        payload = build_coding_delegation_payload(
-            "implement a risky refactor with Hermes",
-            executor_target="hermes",
-            model_recommendation=recommendation,
-        )
+        payload = self._hermes_payload(recommendation)
         binding = payload["runtime_handoff"]["hermes_native_model_binding"]
         self.assertEqual(binding["provenance"], "last_resort_chain")
 
@@ -455,11 +424,7 @@ class HermesNativeModelBindingTests(unittest.TestCase):
             "inactive_candidates": ["gemini-3.1-pro"],
         }
 
-        payload = build_coding_delegation_payload(
-            "implement a risky refactor with Hermes",
-            executor_target="hermes",
-            model_recommendation=recommendation,
-        )
+        payload = self._hermes_payload(recommendation)
 
         binding = payload["runtime_handoff"]["hermes_native_model_binding"]
         self.assertEqual(binding["status"], "owner_default")
@@ -478,11 +443,7 @@ class HermesNativeModelBindingTests(unittest.TestCase):
             "inactive_candidates": ["gpt-5.6-sol"],
         }
 
-        payload = build_coding_delegation_payload(
-            "implement a risky refactor with Hermes",
-            executor_target="hermes",
-            model_recommendation=recommendation,
-        )
+        payload = self._hermes_payload(recommendation)
 
         binding = payload["runtime_handoff"]["hermes_native_model_binding"]
         assert_fields(self, binding, status="choice_required", next_action="configure_hermes_native_alias")

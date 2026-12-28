@@ -92,6 +92,24 @@ def _zero_cost_usage(status: str | None, source: str) -> dict:
     }
 
 
+def _usage_history(tail: str, model: str, usages: list[dict], **identity: object) -> dict:
+    """Separate usage rows for a single recent session, in their original order."""
+    return {
+        "id": f"20260818_100100_{tail}",
+        "model": model,
+        **identity,
+        "started_at": NOW - 60,
+        "usages": usages,
+    }
+
+
+def _model_route(alias: str, *, provider: object, model: object) -> dict:
+    return {
+        "schema_version": "model_provider_routes/v1",
+        "models": {alias: {"provider": provider, "model": model}},
+    }
+
+
 def _build_state_db(
     home: Path,
     children: list[dict],
@@ -275,6 +293,9 @@ def _write_manifest(
 
 
 class MixtureCategoryProjectionTest(unittest.TestCase):
+    def assert_category(self, model: str, effort: str, expected: str, *, parent_model: str) -> None:
+        self.assertEqual(mixture_category_for(model, effort, parent_model=parent_model), expected)
+
     def test_exact_contract_mirror_stays_in_parity_with_core(self) -> None:
         self.assertEqual(
             getattr(hermes_delegation_module, "EXACT_MODEL_CONTRACT_ALIASES", frozenset()),
@@ -315,21 +336,15 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 self.assertEqual(mixture_category_for(alias, "xhigh"), "")
 
     def test_a_child_on_the_parent_model_is_labeled_inherit(self):
-        self.assertEqual(
-            mixture_category_for("gpt-5.6-sol", "medium", parent_model="gpt-5.6-sol"),
-            "inherit",
-        )
+        self.assert_category("gpt-5.6-sol", "medium", "inherit", parent_model="gpt-5.6-sol")
 
     def test_a_routed_ultrabrain_child_is_labeled_ultrabrain(self):
         # Fable at xhigh heads ultrabrain since 2026-11-09 (owner decision;
         # Fable 5.2 since 2026-11-10); it sat third in architect and labelled
         # that before. Fable 5.1 left every shipped chain on 2026-11-10, so
         # it labels nothing now.
-        self.assertEqual(
-            mixture_category_for("claude-fable-5-2", "xhigh", parent_model="kimi-k3"),
-            "ultrabrain",
-        )
-        self.assertEqual(mixture_category_for("claude-fable-5-1", "xhigh", parent_model="kimi-k3"), "")
+        self.assert_category("claude-fable-5-2", "xhigh", "ultrabrain", parent_model="kimi-k3")
+        self.assert_category("claude-fable-5-1", "xhigh", "", parent_model="kimi-k3")
 
     def test_an_astra_xhigh_child_is_labeled_forensics(self):
         # Astra at xhigh sits second in ultrabrain and architect and heads
@@ -337,40 +352,26 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # GPT-6.3 Astra took every GPT-6.2 Astra slot (and the deep-work head
         # at max) on 2026-12-12, so the labels moved with the pair and both
         # retired Astra ids label nothing.
-        self.assertEqual(
-            mixture_category_for("gpt-6.3-astra", "xhigh", parent_model="kimi-k3"),
-            "forensics",
-        )
-        self.assertEqual(
-            mixture_category_for("gpt-6.3-astra", "max", parent_model="kimi-k3"),
-            "deep-work",
-        )
-        self.assertEqual(
-            mixture_category_for("claude-opus-5-6", "max", parent_model="kimi-k3"),
-            "deep-work",
-        )
-        self.assertEqual(mixture_category_for("gpt-6.2-astra", "xhigh", parent_model="kimi-k3"), "")
-        self.assertEqual(mixture_category_for("gpt-6-astra", "xhigh", parent_model="kimi-k3"), "")
+        self.assert_category("gpt-6.3-astra", "xhigh", "forensics", parent_model="kimi-k3")
+        self.assert_category("gpt-6.3-astra", "max", "deep-work", parent_model="kimi-k3")
+        self.assert_category("claude-opus-5-6", "max", "deep-work", parent_model="kimi-k3")
+        self.assert_category("gpt-6.2-astra", "xhigh", "", parent_model="kimi-k3")
+        self.assert_category("gpt-6-astra", "xhigh", "", parent_model="kimi-k3")
         # Sol's pairs moved the same way: 6.2 Sol at xhigh heads review-deep
         # (`review` until the 2026-12-10 split), and 6.1 Sol labels nothing.
-        self.assertEqual(mixture_category_for("gpt-6.2-sol", "xhigh", parent_model="kimi-k3"), "review-deep")
-        self.assertEqual(mixture_category_for("gpt-6.1-sol", "xhigh", parent_model="kimi-k3"), "")
+        self.assert_category("gpt-6.2-sol", "xhigh", "review-deep", parent_model="kimi-k3")
+        self.assert_category("gpt-6.1-sol", "xhigh", "", parent_model="kimi-k3")
 
     def test_an_effort_mismatch_with_the_chain_entry_yields_no_category(self):
         # gpt-6.3-astra appears only at xhigh (forensics head and ultrabrain/
         # architect) and max (deep-work head); a medium run on a different
         # parent matches nothing and must not be dressed up as a routed dispatch.
-        self.assertEqual(
-            mixture_category_for("gpt-6.3-astra", "medium", parent_model="kimi-k3"), ""
-        )
+        self.assert_category("gpt-6.3-astra", "medium", "", parent_model="kimi-k3")
 
     def test_head_match_beats_membership_match(self):
         # glm-5.3-flash:low heads `quick`; the head attribution wins over its
         # membership anywhere else.
-        self.assertEqual(
-            mixture_category_for("glm-5.3-flash", "low", parent_model="kimi-k3"),
-            "quick",
-        )
+        self.assert_category("glm-5.3-flash", "low", "quick", parent_model="kimi-k3")
 
     def test_earliest_chain_position_beats_category_order(self):
         # A model that sits third in an earlier category but second in a
@@ -388,18 +389,12 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         )
 
     def test_a_53_generation_head_labels_its_category(self):
-        self.assertEqual(
-            mixture_category_for("glm-5.3", "low", parent_model="kimi-k3"),
-            "unspecified-low",
-        )
+        self.assert_category("glm-5.3", "low", "unspecified-low", parent_model="kimi-k3")
 
     def test_a_highspeed_variant_projects_onto_its_base_models_category(self):
         # Z.ai serves its own 5.3 speed tier as glm-5.3-highspeed; the chains
         # name only the base model, so the variant projects onto it.
-        self.assertEqual(
-            mixture_category_for("glm-5.3-highspeed", "low", parent_model="kimi-k3"),
-            "unspecified-low",
-        )
+        self.assert_category("glm-5.3-highspeed", "low", "unspecified-low", parent_model="kimi-k3")
 
     def test_every_head_labels_its_own_category_except_the_accepted_collisions(self):
         # A head shared by two categories labels only the earlier one in
@@ -442,19 +437,13 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # so the shallowest slot labels it. The earlier pin,
         # (claude-opus-5-6, medium), heads writing since 2026-10-13, so it is
         # no longer a membership-only model.
-        self.assertEqual(
-            mixture_category_for("kimi-k3.1-pro", "medium", parent_model="gpt-6-astra"),
-            "writing",
-        )
+        self.assert_category("kimi-k3.1-pro", "medium", "writing", parent_model="gpt-6-astra")
 
     def test_an_effort_that_matches_no_chain_entry_is_not_attributed(self):
         # Every category now declares its effort (owner decision), so a child
         # whose effort matches no entry — e.g. an inherited medium on the
         # quick chain's head — shows the bare model, not a routed category.
-        self.assertEqual(
-            mixture_category_for("glm-5.3-flash", "medium", parent_model="kimi-k3"),
-            "",
-        )
+        self.assert_category("glm-5.3-flash", "medium", "", parent_model="kimi-k3")
 
     def test_an_ultrafast_variant_projects_onto_its_base_models_category(self):
         # Providers serve some chain models through speed variants (e.g. the
@@ -462,14 +451,8 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # variant projects onto the base model's category instead of leaving
         # the HUD row unlabeled. Kimi K3's tier lost its label with its base
         # model, which left the shipped chains on 2026-10-24.
-        self.assertEqual(
-            mixture_category_for("glm-5.3-ultrafast", "low", parent_model="gpt-5.6-sol"),
-            "unspecified-low",
-        )
-        self.assertEqual(
-            mixture_category_for("kimi-k3-ultrafast", "low", parent_model="gpt-5.6-sol"),
-            "",
-        )
+        self.assert_category("glm-5.3-ultrafast", "low", "unspecified-low", parent_model="gpt-5.6-sol")
+        self.assert_category("kimi-k3-ultrafast", "low", "", parent_model="gpt-5.6-sol")
         # An explicitly-named variant still matches itself first (no shipped
         # chain names a variant since 2026-09-11, so the rule is pinned on an
         # explicit chain).
@@ -481,10 +464,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
             "quick",
         )
         # The effort contract still applies to the base-model retry.
-        self.assertEqual(
-            mixture_category_for("kimi-k3-ultrafast", "max", parent_model="gpt-5.6-sol"),
-            "",
-        )
+        self.assert_category("kimi-k3-ultrafast", "max", "", parent_model="gpt-5.6-sol")
 
     def test_kimi_k31_pro_ids_are_priced_provider_mapped_and_chained(self):
         # Kimi K3.1 Pro took every Kimi K3 slot on 2026-10-24; the Highspeed
@@ -913,10 +893,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # Opus 5.6 at xhigh heads architect (and synthesize, which loses the
         # label to the earlier category). Fable 5.1 at xhigh labelled
         # architect until it took ultrabrain's head on 2026-11-09.
-        self.assertEqual(
-            mixture_category_for("claude-opus-5-6", "xhigh", parent_model="kimi-k3"),
-            "architect",
-        )
+        self.assert_category("claude-opus-5-6", "xhigh", "architect", parent_model="kimi-k3")
 
     def test_declared_astra_forms_inherit_category_and_provider_eligibility(self):
         from omh.coding.model_contracts import DECLARED_MODEL_CONTRACT_PROJECTIONS
@@ -1021,7 +998,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 ),
                 "swarm",
             )
-        self.assertEqual(mixture_category_for("deepseek/deepseek-v4-flash", "high", parent_model="kimi-k3"), "")
+        self.assert_category("deepseek/deepseek-v4-flash", "high", "", parent_model="kimi-k3")
 
     def test_only_a_declared_row_equal_to_a_pointer_row_reaches_the_pointer(self):
         from unittest import mock
@@ -1132,10 +1109,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                 self.assertIs(provider_serves_alias(spelling, "anthropic"), False)
         # A snapshot of the exact id reaches the served pointer the chain names
         # (the swarm head since 2026-10-28).
-        self.assertEqual(
-            mixture_category_for("deepseek/deepseek-v4.1-flash-2026-09-01", "low", parent_model="kimi-k3"),
-            "swarm",
-        )
+        self.assert_category("deepseek/deepseek-v4.1-flash-2026-09-01", "low", "swarm", parent_model="kimi-k3")
         # The exact-contract label follows the snapshot too.
         self.assertEqual(
             mixture_category_for("gpt-6.2-astra-2026-11-17", "xhigh", parent_model="kimi-k3"),
@@ -1144,24 +1118,14 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # A child on a dated snapshot of the parent's model is on the parent's
         # model; the parent's own id is the base the reader knows, so this
         # holds for an alias no table describes as well.
-        self.assertEqual(
-            mixture_category_for("gpt-6.2-sol-2026-11-17", "high", parent_model="gpt-6.2-sol"), "inherit"
-        )
-        self.assertEqual(
-            mixture_category_for("zzz-mystery-2026-08-01", "high", parent_model="zzz-mystery"), "inherit"
-        )
+        self.assert_category("gpt-6.2-sol-2026-11-17", "high", "inherit", parent_model="gpt-6.2-sol")
+        self.assert_category("zzz-mystery-2026-08-01", "high", "inherit", parent_model="zzz-mystery")
         # One direction only, like the resolver's explicit match: an unpinned
         # child under a date-pinned parent, or a different date, is not the
         # parent's run and falls through to the chain match.
-        self.assertEqual(
-            mixture_category_for("gpt-6.2-sol", "high", parent_model="openai/gpt-6.2-sol-2026-11-17"), "deep"
-        )
-        self.assertEqual(
-            mixture_category_for("gpt-6.2-sol-2026-11-20", "high", parent_model="gpt-6.2-sol-2026-11-17"), "deep"
-        )
-        self.assertEqual(
-            mixture_category_for("zzz-mystery-2026-08-01", "high", parent_model="zzz-mystery-2026-07-09"), ""
-        )
+        self.assert_category("gpt-6.2-sol", "high", "deep", parent_model="openai/gpt-6.2-sol-2026-11-17")
+        self.assert_category("gpt-6.2-sol-2026-11-20", "high", "deep", parent_model="gpt-6.2-sol-2026-11-17")
+        self.assert_category("zzz-mystery-2026-08-01", "high", "", parent_model="zzz-mystery-2026-07-09")
         # Bounds: an unknown base, a non-trailing date, and a compact shape.
         for spelling in ("gpt-7-nova-2026-07-09", "gpt-6.1-sol-2026-09-29-fast", "gpt-6.1-sol-20260922"):
             with self.subTest(spelling=spelling):
@@ -1281,10 +1245,7 @@ class MixtureChainOverridesTest(unittest.TestCase):
             "schema_version": "mixture_chain_overrides/v1",
             "categories": {"quick": [{"model": token, "reasoning_effort": "low"}]},
         }), ({"quick": ((token, "low"),)}, "applied"))
-        routes, status = parse_model_provider_routes({
-            "schema_version": "model_provider_routes/v1",
-            "models": {token: {"provider": token, "model": token}},
-        })
+        routes, status = parse_model_provider_routes(_model_route(token, provider=token, model=token))
         self.assertEqual((routes, status), ({token: (token, token)}, "applied"))
         entitlements, status = parse_provider_entitlements({
             "schema_version": "provider_entitlements/v1", "providers": {token: "gateway"},
@@ -1299,10 +1260,9 @@ class MixtureChainOverridesTest(unittest.TestCase):
         for invalid in ("custom: cli-proxy", "custom:", "custom::cli-proxy", "custom:cli-proxy!", "a" * 129):
             with self.subTest(invalid=invalid):
                 self.assertFalse(is_provider_id_token(invalid))
-                self.assertTrue(parse_model_provider_routes({
-                    "schema_version": "model_provider_routes/v1",
-                    "models": {"safe": {"provider": invalid, "model": "safe"}},
-                })[1].startswith("invalid:"))
+                self.assertTrue(parse_model_provider_routes(
+                    _model_route("safe", provider=invalid, model="safe")
+                )[1].startswith("invalid:"))
         self.assertTrue(is_provider_id_token("a" * 128))
         # An effort stays a bare word: the colon admitted for model and
         # provider ids would make `model:effort` text ambiguous.
@@ -1313,15 +1273,7 @@ class MixtureChainOverridesTest(unittest.TestCase):
 
     def test_provider_routes_reject_non_string_scalars(self):
         routes, status = parse_model_provider_routes(
-            {
-                "schema_version": "model_provider_routes/v1",
-                "models": {
-                    "quick": {
-                        "provider": 123,
-                        "model": True,
-                    }
-                },
-            }
+            _model_route("quick", provider=123, model=True)
         )
 
         self.assertEqual(routes, {})
@@ -1349,6 +1301,58 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.home = Path(self._tmp.name)
+
+    def _seed_recent(self, tail: str, model: str, *, usage: dict, **identity: object) -> None:
+        child = _recent_child(tail, model, **identity, usage=usage)
+        _build_state_db(self.home, [child])
+
+    def _seed_metered(
+        self, session_id: str, model: str, effort: str, *,
+        api_calls: int, input_tokens: int, output_tokens: int, cache_read_tokens: int,
+    ) -> None:
+        usage = {
+            "api_calls": api_calls,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cache_read_tokens": cache_read_tokens,
+            "first_seen": NOW - 290,
+            "last_seen": NOW - 10,
+        }
+        _build_state_db(self.home, [{
+            "id": session_id,
+            "model": model,
+            "effort": effort,
+            "started_at": NOW - 300,
+            "usage": usage,
+        }])
+
+    def _seed_closed(self, tail: str, *, usage: dict | None = None) -> None:
+        child = {
+            "id": f"20260818_100100_{tail}",
+            "model": "gpt-5.6-sol",
+            "started_at": NOW - 40,
+            "ended_at": NOW - 37,
+            "end_reason": "agent_close",
+        }
+        if usage is not None:
+            child["usage"] = usage
+        _build_state_db(self.home, [child], include_end_columns=True)
+
+    def _seed_quiet(self, tail: str, quiet_age: float) -> None:
+        _build_state_db(self.home, [{
+            "id": f"20260818_100100_{tail}",
+            "model": "gpt-5.6-sol",
+            "started_at": NOW - quiet_age,
+            "usage": {"last_seen": NOW - quiet_age, "output_tokens": 5},
+        }])
+
+    def _seed_opened(self, prompt: str) -> None:
+        _build_state_db(self.home, [{
+            "id": "20260818_100100_opened",
+            "model": "deepseek/deepseek-flash",
+            "started_at": NOW - 30,
+            "messages": [("user", prompt)],
+        }])
 
     def test_a_missing_hermes_home_reads_as_idle(self):
         payload = read_hermes_native_subagents(self.home / "absent", now=NOW, omh_home=self.home / ".omh")
@@ -1420,17 +1424,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
 
     def test_the_opening_prompt_never_outranks_an_attributed_manifest_goal(self):
         """Mutation guard: the fallback is a fallback, not a replacement."""
-        _build_state_db(
-            self.home,
-            [
-                {
-                    "id": "20260818_100100_opened",
-                    "model": "deepseek/deepseek-flash",
-                    "started_at": NOW - 30,
-                    "messages": [("user", "the prompt this child was opened with")],
-                },
-            ],
-        )
+        self._seed_opened("the prompt this child was opened with")
         _write_manifest(self.home, "deleg_owned", ["the goal the manifest attributed"], started=NOW - 32, log_mtime=NOW)
 
         rows = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")["rows"]
@@ -1445,17 +1439,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         same limit. Removing it does not fail this test and is disclosed
         rather than covered by an assertion that cannot see it.
         """
-        _build_state_db(
-            self.home,
-            [
-                {
-                    "id": "20260818_100100_opened",
-                    "model": "deepseek/deepseek-flash",
-                    "started_at": NOW - 30,
-                    "messages": [("user", "x" * 400)],
-                },
-            ],
-        )
+        self._seed_opened("x" * 400)
 
         rows = read_hermes_native_subagents(
             self.home, now=NOW, omh_home=self.home / ".omh", session_ref=PARENT_ID
@@ -1466,24 +1450,15 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
     def test_provider_wire_child_uses_configured_alias_and_provider(self):
         route_path = self.home / "routing" / "model-providers.json"
         route_path.parent.mkdir(parents=True)
-        write_json_fixture(route_path, {
-            "schema_version": "model_provider_routes/v1",
-            "models": {
-                "kimi-k3.1-pro": {
-                    "provider": "gateway",
-                    "model": "moonshotai/kimi-k3.1-pro",
-                }
-            },
-        })
-        _build_state_db(
-            self.home,
-            [
-                _recent_child(
-                    "provider", "moonshotai/kimi-k3.1-pro",
-                    effort="low",
-                    usage={"last_seen": NOW - 5, "output_tokens": 10},
-                )
-            ],
+        write_json_fixture(route_path, _model_route(
+            "kimi-k3.1-pro",
+            provider="gateway",
+            model="moonshotai/kimi-k3.1-pro",
+        ))
+        self._seed_recent(
+            "provider", "moonshotai/kimi-k3.1-pro",
+            effort="low",
+            usage={"last_seen": NOW - 5, "output_tokens": 10},
         )
 
         row = read_hermes_native_subagents(
@@ -1498,24 +1473,12 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         )
 
     def test_a_live_child_projects_a_running_row_with_model_effort_and_metrics(self):
-        _build_state_db(
-            self.home,
-            [
-                {
-                    "id": "20260818_100100_aaaa11",
-                    "model": "gpt-5.6-sol",
-                    "effort": "medium",
-                    "started_at": NOW - 300,
-                    "usage": {
-                        "api_calls": 7,
-                        "input_tokens": 10_000,
-                        "output_tokens": 4_000,
-                        "cache_read_tokens": 30_000,
-                        "first_seen": NOW - 290,
-                        "last_seen": NOW - 10,
-                    },
-                }
-            ],
+        self._seed_metered(
+            "20260818_100100_aaaa11", "gpt-5.6-sol", "medium",
+            api_calls=7,
+            input_tokens=10_000,
+            output_tokens=4_000,
+            cache_read_tokens=30_000,
         )
         _write_manifest(
             self.home,
@@ -1555,18 +1518,13 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                 }
             },
         })
-        _build_state_db(
-            self.home,
-            [
-                _recent_child(
-                    "pricebase", "gpt-6-astra-fast",
-                    usage={
-                        "input_tokens": 1_000_000,
-                        "output_tokens": 1_000_000,
-                        "last_seen": NOW - 5,
-                    },
-                )
-            ],
+        self._seed_recent(
+            "pricebase", "gpt-6-astra-fast",
+            usage={
+                "input_tokens": 1_000_000,
+                "output_tokens": 1_000_000,
+                "last_seen": NOW - 5,
+            },
         )
         _write_manifest(
             self.home,
@@ -1587,24 +1545,12 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         self.assertAlmostEqual(row["cost_usd"], 10.0)
 
     def test_solar_pro2_unrecorded_cost_is_approximated_at_list_price(self):
-        _build_state_db(
-            self.home,
-            [
-                {
-                    "id": "20260818_100100_solar01",
-                    "model": "solar-pro2",
-                    "effort": "low",
-                    "started_at": NOW - 300,
-                    "usage": {
-                        "api_calls": 5,
-                        "input_tokens": 20_000,
-                        "output_tokens": 5_000,
-                        "cache_read_tokens": 10_000,
-                        "first_seen": NOW - 290,
-                        "last_seen": NOW - 10,
-                    },
-                }
-            ],
+        self._seed_metered(
+            "20260818_100100_solar01", "solar-pro2", "low",
+            api_calls=5,
+            input_tokens=20_000,
+            output_tokens=5_000,
+            cache_read_tokens=10_000,
         )
         _write_manifest(
             self.home,
@@ -1635,24 +1581,12 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # exactly like a genuinely free run, which is the claim OMH cannot
         # support. The rule is the point, not the example model -- when the
         # table gains a rate for one, the next unpriced model inherits it.
-        _build_state_db(
-            self.home,
-            [
-                {
-                    "id": "20260818_100200_unpriced1",
-                    "model": "some-unlisted-model",
-                    "effort": "medium",
-                    "started_at": NOW - 300,
-                    "usage": {
-                        "api_calls": 3,
-                        "input_tokens": 12_000,
-                        "output_tokens": 3_000,
-                        "cache_read_tokens": 0,
-                        "first_seen": NOW - 290,
-                        "last_seen": NOW - 10,
-                    },
-                }
-            ],
+        self._seed_metered(
+            "20260818_100200_unpriced1", "some-unlisted-model", "medium",
+            api_calls=3,
+            input_tokens=12_000,
+            output_tokens=3_000,
+            cache_read_tokens=0,
         )
         _write_manifest(
             self.home,
@@ -1672,11 +1606,9 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # SUM(actual_cost_usd) is still positive
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_mixed001",
-                "model": "gpt-5.6-sol",
-                "started_at": NOW - 60,
-                "usages": [
+            [_usage_history(
+                "mixed001", "gpt-5.6-sol",
+                [
                     {
                         "input_tokens": 100_000,
                         "output_tokens": 20_000,
@@ -1696,7 +1628,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                         "last_seen": NOW - 5,
                     },
                 ],
-            }],
+            )],
         )
         _write_manifest(self.home, "deleg_mixed", ["mixed lane"], started=NOW - 65, log_mtime=NOW - 5)
         # When: the reader projects the child
@@ -1709,10 +1641,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
     def test_a_billed_zero_status_keeps_the_zero_exact(self):
         # Given: a host that confirms it billed nothing, in a status word OMH
         # does not know (provenance is host-vocabulary-neutral)
-        _build_state_db(
-            self.home,
-            [_recent_child("billedzero", "gpt-5.6-sol", usage=_zero_cost_usage("billed_zero", "gateway"))],
-        )
+        self._seed_recent("billedzero", "gpt-5.6-sol", usage=_zero_cost_usage("billed_zero", "gateway"))
         _write_manifest(self.home, "deleg_bz", ["billed-zero lane"], started=NOW - 65, log_mtime=NOW - 5)
         # When: the reader projects the child
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
@@ -1724,10 +1653,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
     def test_source_only_provenance_keeps_the_zero_exact(self):
         # Given: a zero whose only provenance is a recorded source (the
         # status column stayed NULL on every usage row)
-        _build_state_db(
-            self.home,
-            [_recent_child("srconly1", "gpt-5.6-sol", usage=_zero_cost_usage(None, "subscription"))],
-        )
+        self._seed_recent("srconly1", "gpt-5.6-sol", usage=_zero_cost_usage(None, "subscription"))
         _write_manifest(self.home, "deleg_src", ["source lane"], started=NOW - 65, log_mtime=NOW - 5)
         # When: the reader projects the child
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
@@ -1738,28 +1664,22 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         self.assertNotIn("cost_approximate", row)
 
     def test_a_confirmed_billed_zero_keeps_exact_zero_and_provenance(self):
-        _build_state_db(
-            self.home,
-            [_recent_child("zero0001", "gpt-5.6-sol", usage=_zero_cost_usage("included", "subscription"))],
-        )
+        self._seed_recent("zero0001", "gpt-5.6-sol", usage=_zero_cost_usage("included", "subscription"))
         _write_manifest(self.home, "deleg_zero", ["zero lane"], started=NOW - 65, log_mtime=NOW - 5)
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
         assert_fields(self, row, cost_usd=0.0, cost_status="included", cost_source="subscription")
         self.assertNotIn("cost_approximate", row)
 
     def test_absent_cost_provenance_still_approximates_zero(self):
-        _build_state_db(
-            self.home,
-            [_recent_child(
-                "absent01", "gpt-5.6-sol",
-                usage={
-                    "input_tokens": 10_000,
-                    "output_tokens": 4_000,
-                    "actual_cost_usd": 0.0,
-                    "estimated_cost_usd": 0.0,
-                    "last_seen": NOW - 5,
-                },
-            )],
+        self._seed_recent(
+            "absent01", "gpt-5.6-sol",
+            usage={
+                "input_tokens": 10_000,
+                "output_tokens": 4_000,
+                "actual_cost_usd": 0.0,
+                "estimated_cost_usd": 0.0,
+                "last_seen": NOW - 5,
+            },
         )
         _write_manifest(self.home, "deleg_absent", ["absent lane"], started=NOW - 65, log_mtime=NOW - 5)
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
@@ -1773,10 +1693,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # `unknown` no-figure status (`agent/usage_pricing.py:549`, persisted
         # by `agent/turn_usage.py:236,257`) -- the host saying it has NO
         # figure, not a billing outcome.
-        _build_state_db(
-            self.home,
-            [_recent_child("gateway1", "anthropic/claude-fable-5-1", usage=_zero_cost_usage("unknown", "none"))],
-        )
+        self._seed_recent("gateway1", "anthropic/claude-fable-5-1", usage=_zero_cost_usage("unknown", "none"))
         _write_manifest(self.home, "deleg_gw", ["gateway lane"], started=NOW - 65, log_mtime=NOW - 5)
         # When: the reader projects the child
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
@@ -1793,10 +1710,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
 
     def test_an_unpriceable_sentinel_keeps_the_zero_the_host_can_render(self):
         # Given: the same no-pricing sentinel on a model OMH has no rate for
-        _build_state_db(
-            self.home,
-            [_recent_child("gateway2", "og/some-unlisted-model", usage=_zero_cost_usage("unknown", "none"))],
-        )
+        self._seed_recent("gateway2", "og/some-unlisted-model", usage=_zero_cost_usage("unknown", "none"))
         _write_manifest(self.home, "deleg_gw2", ["gateway lane"], started=NOW - 65, log_mtime=NOW - 5)
         # When: the reader projects the child
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
@@ -1814,11 +1728,9 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # which is exactly the reduction a per-row count has to survive.
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_mixedsen",
-                "model": "gpt-5.6-sol",
-                "started_at": NOW - 60,
-                "usages": [
+            [_usage_history(
+                "mixedsen", "gpt-5.6-sol",
+                [
                     {
                         "input_tokens": 10_000,
                         "output_tokens": 4_000,
@@ -1838,7 +1750,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                         "last_seen": NOW - 5,
                     },
                 ],
-            }],
+            )],
         )
         _write_manifest(self.home, "deleg_ms", ["mixed lane"], started=NOW - 65, log_mtime=NOW - 5)
         # When: the reader projects the child
@@ -1856,18 +1768,15 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # Given: a child whose `sessions.model` is empty -- the row was
         # created before the model was known -- while its usage rows record
         # the model every call actually ran on
-        _build_state_db(
-            self.home,
-            [_recent_child(
-                "nomodel1", "",
-                effort="high",
-                usage={
-                    "model": "claude-fable-5-2",
-                    "input_tokens": 10_000,
-                    "output_tokens": 4_000,
-                    "last_seen": NOW - 5,
-                },
-            )],
+        self._seed_recent(
+            "nomodel1", "",
+            effort="high",
+            usage={
+                "model": "claude-fable-5-2",
+                "input_tokens": 10_000,
+                "output_tokens": 4_000,
+                "last_seen": NOW - 5,
+            },
         )
         _write_manifest(self.home, "deleg_nm", ["unnamed lane"], started=NOW - 65, log_mtime=NOW - 5)
         # When: the reader projects the child
@@ -1884,15 +1793,13 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # inferred from the parent -- Hermes does not copy its model down.
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_twomodel",
-                "model": "",
-                "started_at": NOW - 60,
-                "usages": [
+            [_usage_history(
+                "twomodel", "",
+                [
                     {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 20},
                     {"model": "gpt-5.6-sol", "output_tokens": 10, "last_seen": NOW - 5},
                 ],
-            }],
+            )],
         )
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
         assert_fields(self, row, model="", category="")
@@ -1900,26 +1807,20 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
     def test_a_recorded_session_model_wins_over_the_usage_model(self):
         # The session row is the child's own identity when it has one; the
         # usage fill only covers the absence.
-        _build_state_db(
-            self.home,
-            [_recent_child("ownmodel", "claude-fable-5-1", usage=_answer_usage("gpt-5.6-sol"))],
-        )
+        self._seed_recent("ownmodel", "claude-fable-5-1", usage=_answer_usage("gpt-5.6-sol"))
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
         self.assertEqual(row["model"], "claude-fable-5-1")
 
     def test_an_unrouted_child_shows_the_provider_the_host_billed_it_under(self):
         # Given: a wire model no `model-providers.json` row names, whose
         # usage the host recorded against a billing provider
-        _build_state_db(
-            self.home,
-            [_recent_child(
-                "billprov", "anthropic/claude-fable-5-1",
-                usage={
-                    "billing_provider": "og",
-                    "output_tokens": 10,
-                    "last_seen": NOW - 5,
-                },
-            )],
+        self._seed_recent(
+            "billprov", "anthropic/claude-fable-5-1",
+            usage={
+                "billing_provider": "og",
+                "output_tokens": 10,
+                "last_seen": NOW - 5,
+            },
         )
         # When: the reader projects the child
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
@@ -1933,15 +1834,13 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # single answer, and a guessed one would be worse than none.
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_twoprovs",
-                "model": "anthropic/claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usages": [
+            [_usage_history(
+                "twoprovs", "anthropic/claude-fable-5-1",
+                [
                     {"billing_provider": "og", "output_tokens": 10, "last_seen": NOW - 20},
                     {"billing_provider": "custom", "output_tokens": 10, "last_seen": NOW - 5},
                 ],
-            }],
+            )],
         )
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
         self.assertEqual(row["provider"], "")
@@ -1953,15 +1852,13 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # providers -- there is exactly one, and it is the one to show.
         _build_state_db(
             self.home,
-            [{
-                "id": "20260818_100100_oneprov1",
-                "model": "anthropic/claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usages": [
+            [_usage_history(
+                "oneprov1", "anthropic/claude-fable-5-1",
+                [
                     {"billing_provider": "og", "output_tokens": 10, "last_seen": NOW - 20},
                     {"billing_provider": "", "output_tokens": 10, "last_seen": NOW - 5},
                 ],
-            }],
+            )],
         )
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
         assert_fields(self, row, provider="og", provider_source="hermes_billing_provider")
@@ -1971,10 +1868,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # and a partially-rated route pairs that status with an informative
         # source instead of `none`. The STATUS is what says "no figure", so
         # the source must not rescue it into a vouched zero.
-        _build_state_db(
-            self.home,
-            [_recent_child("partial1", "gpt-5.6-sol", usage=_zero_cost_usage("unknown", "litellm"))],
-        )
+        self._seed_recent("partial1", "gpt-5.6-sol", usage=_zero_cost_usage("unknown", "litellm"))
         _write_manifest(self.home, "deleg_pr", ["partial lane"], started=NOW - 65, log_mtime=NOW - 5)
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
         self.assertTrue(row["cost_approximate"])
@@ -1986,18 +1880,14 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # whenever it has one, so the fallback never overrides a route.
         route_path = self.home / "routing" / "model-providers.json"
         route_path.parent.mkdir(parents=True)
-        write_json_fixture(route_path, {
-            "schema_version": "model_provider_routes/v1",
-            "models": {
-                "fable": {"provider": "gateway", "model": "anthropic/claude-fable-5-1"}
-            },
-        })
-        _build_state_db(
-            self.home,
-            [_recent_child(
-                "routewin", "anthropic/claude-fable-5-1",
-                usage={"billing_provider": "og", "output_tokens": 10, "last_seen": NOW - 5},
-            )],
+        write_json_fixture(route_path, _model_route(
+            "fable",
+            provider="gateway",
+            model="anthropic/claude-fable-5-1",
+        ))
+        self._seed_recent(
+            "routewin", "anthropic/claude-fable-5-1",
+            usage={"billing_provider": "og", "output_tokens": 10, "last_seen": NOW - 5},
         )
         row = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home)["rows"][0]
         assert_fields(self, row, provider="gateway", provider_source="model_provider_routes")
@@ -2024,19 +1914,14 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         assert_excludes(self, row, "cost_status", "cost_source")
 
     def test_an_observed_host_cost_is_never_replaced_by_the_approximation(self):
-        _build_state_db(
-            self.home,
-            [
-                _recent_child(
-                    "bbbb77", "gpt-5.6-sol",
-                    usage={
-                        "input_tokens": 10_000,
-                        "output_tokens": 4_000,
-                        "actual_cost_usd": 0.5,
-                        "last_seen": NOW - 5,
-                    },
-                )
-            ],
+        self._seed_recent(
+            "bbbb77", "gpt-5.6-sol",
+            usage={
+                "input_tokens": 10_000,
+                "output_tokens": 4_000,
+                "actual_cost_usd": 0.5,
+                "last_seen": NOW - 5,
+            },
         )
         _write_manifest(
             self.home, "deleg_paid", ["paid lane"], started=NOW - 65, log_mtime=NOW - 5
@@ -2047,17 +1932,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
 
     def test_a_quiet_child_reads_done_and_expires_after_the_linger_window(self):
         quiet_age = RECENT_ACTIVITY_SECONDS + 60
-        _build_state_db(
-            self.home,
-            [
-                {
-                    "id": "20260818_100100_bbbb22",
-                    "model": "gpt-5.6-sol",
-                    "started_at": NOW - quiet_age,
-                    "usage": {"last_seen": NOW - quiet_age, "output_tokens": 5},
-                }
-            ],
-        )
+        self._seed_quiet("bbbb22", quiet_age)
         payload = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         self.assertEqual(payload["rows"][0]["state"], "done")
         assert_fields(self, payload, completed=1, active=0)
@@ -2073,19 +1948,9 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # next 150 s while the TUI's agent strip already showed it done.
         for scope in (None, PARENT_ID):
             with self.subTest(session_ref=scope):
-                _build_state_db(
-                    self.home,
-                    [
-                        {
-                            "id": "20260818_100100_ended1",
-                            "model": "gpt-5.6-sol",
-                            "started_at": NOW - 40,
-                            "ended_at": NOW - 37,
-                            "end_reason": "agent_close",
-                            "usage": {"first_seen": NOW - 39, "last_seen": NOW - 38, "output_tokens": 12},
-                        }
-                    ],
-                    include_end_columns=True,
+                self._seed_closed(
+                    "ended1",
+                    usage={"first_seen": NOW - 39, "last_seen": NOW - 38, "output_tokens": 12},
                 )
                 payload = read_hermes_native_subagents(
                     self.home, now=NOW, omh_home=self.home / ".omh", session_ref=scope
@@ -2096,38 +1961,13 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                 self.assertEqual((payload["running"], payload["completed"]), (0, 1))
 
     def test_an_ended_childs_elapsed_stops_at_its_end_when_its_log_moved_later(self):
-        _build_state_db(
-            self.home,
-            [
-                {
-                    "id": "20260818_100100_ended3",
-                    "model": "gpt-5.6-sol",
-                    "started_at": NOW - 40,
-                    "ended_at": NOW - 37,
-                    "end_reason": "agent_close",
-                    "usage": {"last_seen": NOW - 38, "output_tokens": 12},
-                }
-            ],
-            include_end_columns=True,
-        )
+        self._seed_closed("ended3", usage={"last_seen": NOW - 38, "output_tokens": 12})
         _write_manifest(self.home, "deleg_ended3", ["late log"], started=NOW - 41, log_mtime=NOW - 20)
         (row,) = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")["rows"]
         assert_fields(self, row, state="done", elapsed_seconds=3.0)
 
     def test_an_ended_child_without_model_usage_reads_failed(self):
-        _build_state_db(
-            self.home,
-            [
-                {
-                    "id": "20260818_100100_ended2",
-                    "model": "gpt-5.6-sol",
-                    "started_at": NOW - 40,
-                    "ended_at": NOW - 37,
-                    "end_reason": "agent_close",
-                }
-            ],
-            include_end_columns=True,
-        )
+        self._seed_closed("ended2")
         (row,) = read_hermes_native_subagents(
             self.home, now=NOW, omh_home=self.home / ".omh", session_ref=PARENT_ID
         )["rows"]
@@ -2160,17 +2000,7 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         # which is what keeps the dock drag-copyable while a done row lingers
         # — so a finished child's row must not vary with the reader's clock.
         quiet_age = RECENT_ACTIVITY_SECONDS + 60
-        _build_state_db(
-            self.home,
-            [
-                {
-                    "id": "20260818_100100_ffff66",
-                    "model": "gpt-5.6-sol",
-                    "started_at": NOW - quiet_age,
-                    "usage": {"last_seen": NOW - quiet_age, "output_tokens": 5},
-                }
-            ],
-        )
+        self._seed_quiet("ffff66", quiet_age)
         first = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         second = read_hermes_native_subagents(self.home, now=NOW + 30, omh_home=self.home / ".omh")
         self.assertEqual(first["rows"][0]["state"], "done")
@@ -2257,13 +2087,22 @@ class ServedModelAttestationTest(unittest.TestCase):
         payload = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         return payload["rows"][0]["model_attestation"]
 
+    def _attest_recent(self, tail: str, model: str, *, usage: dict, **identity: object) -> dict:
+        return self._attestation(_recent_child(tail, model, **identity, usage=usage))
+
+    def _seed_previous_answer(self, tail: str) -> None:
+        _build_state_db(self.home, [{
+            "id": f"20260818_100100_{tail}",
+            "model": "",
+            "started_at": NOW - 600,
+            "usage": {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 300},
+        }])
+
     def test_an_attested_request_the_answer_matches_attests_agreement(self):
-        attestation = self._attestation(
-            _recent_child(
-                "agree1", "claude-fable-5-1",
-                prompt_model="claude-fable-5-1",
-                usage=_answer_usage("claude-fable-5-1"),
-            )
+        attestation = self._attest_recent(
+            "agree1", "claude-fable-5-1",
+            prompt_model="claude-fable-5-1",
+            usage=_answer_usage("claude-fable-5-1"),
         )
         assert_fields(self, attestation,
             verdict="agreement", basis="resolved_match", requested="claude-fable-5-1", answering="claude-fable-5-1",
@@ -2277,12 +2116,10 @@ class ServedModelAttestationTest(unittest.TestCase):
         # `sessions.model` to the answer. With one turn and no compaction the
         # stored prompt still names the request, so this is a substitution,
         # not an agreement.
-        attestation = self._attestation(
-            _recent_child(
-                "hidden1", "claude-fable-5-1",
-                prompt_model="gpt-6-astra",
-                usage=_answer_usage("claude-fable-5-1", billing_provider="openrouter"),
-            )
+        attestation = self._attest_recent(
+            "hidden1", "claude-fable-5-1",
+            prompt_model="gpt-6-astra",
+            usage=_answer_usage("claude-fable-5-1", billing_provider="openrouter"),
         )
         assert_fields(self, attestation,
             verdict="disagreement", basis="resolved_mismatch", requested="gpt-6-astra",
@@ -2293,11 +2130,9 @@ class ServedModelAttestationTest(unittest.TestCase):
         # No stored prompt names the request, and the session row agrees with
         # the answer. That row may be the answer itself, so the verdict says
         # it cannot tell, and does not name the row `requested`.
-        attestation = self._attestation(
-            _recent_child(
-                "noattst", "claude-fable-5-1",
-                usage=_answer_usage("claude-fable-5-1", billing_provider="openrouter"),
-            )
+        attestation = self._attest_recent(
+            "noattst", "claude-fable-5-1",
+            usage=_answer_usage("claude-fable-5-1", billing_provider="openrouter"),
         )
         self.assertEqual(attestation["verdict"], "unknown")
         self.assertEqual(attestation["basis"], "requested_model_not_attested")
@@ -2322,13 +2157,11 @@ class ServedModelAttestationTest(unittest.TestCase):
         # A continuation row's parent is the previous segment, not the
         # delegating session, and its prompt was rebuilt from whatever model
         # ran at compaction, which can be a fallback. Its trailer is ignored.
-        attestation = self._attestation(
-            _recent_child(
-                "contin1", "claude-fable-5-1",
-                prompt_model="claude-fable-5-1",
-                parent_session_id="20260818_100050_segment",
-                usage=_answer_usage("claude-fable-5-1"),
-            )
+        attestation = self._attest_recent(
+            "contin1", "claude-fable-5-1",
+            prompt_model="claude-fable-5-1",
+            parent_session_id="20260818_100050_segment",
+            usage=_answer_usage("claude-fable-5-1"),
         )
         assert_fields(self, attestation, verdict="unknown", basis="requested_model_not_attested")
 
@@ -2363,17 +2196,15 @@ class ServedModelAttestationTest(unittest.TestCase):
         # A turn after the first rebuilds and stores the prompt when its
         # identity differs from the running model (a child's output-schema
         # retry is a second turn). Two user messages mean it may have.
-        attestation = self._attestation(
-            _recent_child(
-                "retry11", "claude-fable-5-1",
-                prompt_model="claude-fable-5-1",
-                messages=[
-                    ("user", "the delegated goal"),
-                    ("assistant", "an answer the schema refused"),
-                    ("user", "the schema retry"),
-                ],
-                usage=_answer_usage("claude-fable-5-1"),
-            )
+        attestation = self._attest_recent(
+            "retry11", "claude-fable-5-1",
+            prompt_model="claude-fable-5-1",
+            messages=[
+                ("user", "the delegated goal"),
+                ("assistant", "an answer the schema refused"),
+                ("user", "the schema retry"),
+            ],
+            usage=_answer_usage("claude-fable-5-1"),
         )
         assert_fields(self, attestation, verdict="unknown", basis="requested_model_prompt_may_be_rebuilt")
 
@@ -2381,13 +2212,11 @@ class ServedModelAttestationTest(unittest.TestCase):
         # The negative control for the guard above: one user message, the
         # goal, and nothing archived is the shape whose stored prompt is the
         # first turn's build.
-        attestation = self._attestation(
-            _recent_child(
-                "oneturn", "claude-fable-5-1",
-                prompt_model="gpt-6-astra",
-                messages=[("user", "the delegated goal"), ("assistant", "done")],
-                usage=_answer_usage("claude-fable-5-1"),
-            )
+        attestation = self._attest_recent(
+            "oneturn", "claude-fable-5-1",
+            prompt_model="gpt-6-astra",
+            messages=[("user", "the delegated goal"), ("assistant", "done")],
+            usage=_answer_usage("claude-fable-5-1"),
         )
         self.assertEqual(attestation["verdict"], "disagreement")
         self.assertEqual(attestation["requested"], "gpt-6-astra")
@@ -2396,13 +2225,11 @@ class ServedModelAttestationTest(unittest.TestCase):
     def test_a_withheld_prompt_still_shows_a_session_row_disagreement(self):
         # Withholding the prompt withholds an agreement only; a session row
         # that differs from the sole answering model is still a substitution.
-        attestation = self._attestation(
-            _recent_child(
-                "wheldis", "gpt-6-astra",
-                prompt_model="claude-fable-5-1",
-                archived_messages=[("user", "the delegated goal")],
-                usage=_answer_usage("claude-fable-5-1"),
-            )
+        attestation = self._attest_recent(
+            "wheldis", "gpt-6-astra",
+            prompt_model="claude-fable-5-1",
+            archived_messages=[("user", "the delegated goal")],
+            usage=_answer_usage("claude-fable-5-1"),
         )
         self.assertEqual(attestation["verdict"], "disagreement")
         self.assertEqual(attestation["requested"], "gpt-6-astra")
@@ -2411,13 +2238,11 @@ class ServedModelAttestationTest(unittest.TestCase):
     def test_a_child_with_no_stored_prompt_is_not_attested_even_when_compacted(self):
         # No prompt is stored, so there is nothing Hermes could have rebuilt:
         # the basis is the missing request, whatever the archive holds.
-        attestation = self._attestation(
-            _recent_child(
-                "nullarc", "claude-fable-5-1",
-                archived_messages=[("user", "the delegated goal")],
-                messages=[("assistant", "[compaction summary]")],
-                usage=_answer_usage("claude-fable-5-1"),
-            )
+        attestation = self._attest_recent(
+            "nullarc", "claude-fable-5-1",
+            archived_messages=[("user", "the delegated goal")],
+            messages=[("assistant", "[compaction summary]")],
+            usage=_answer_usage("claude-fable-5-1"),
         )
         assert_fields(self, attestation, verdict="unknown", basis="requested_model_not_attested")
 
@@ -2454,13 +2279,11 @@ class ServedModelAttestationTest(unittest.TestCase):
         assert_fields(self, attestation, verdict="unknown", basis="requested_model_not_attested")
 
     def test_an_inline_legacy_prompt_attests_like_a_stored_one(self):
-        attestation = self._attestation(
-            _recent_child(
-                "inline1", "claude-fable-5-1",
-                prompt_model="gpt-6-astra",
-                prompt_inline=True,
-                usage=_answer_usage("claude-fable-5-1"),
-            )
+        attestation = self._attest_recent(
+            "inline1", "claude-fable-5-1",
+            prompt_model="gpt-6-astra",
+            prompt_inline=True,
+            usage=_answer_usage("claude-fable-5-1"),
         )
         self.assertEqual(attestation["verdict"], "disagreement")
         self.assertEqual(attestation["requested"], "gpt-6-astra")
@@ -2545,16 +2368,14 @@ class ServedModelAttestationTest(unittest.TestCase):
         # a trap for a verdict: an empty answering side must never read as a
         # match against the request.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_switch",
-                "model": "claude-fable-5-1",
-                "prompt_model": "claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usages": [
+            _usage_history(
+                "switch", "claude-fable-5-1",
+                [
                     {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 20},
                     {"model": "gpt-6-astra", "output_tokens": 10, "last_seen": NOW - 5},
                 ],
-            }
+                prompt_model="claude-fable-5-1",
+            )
         )
         assert_fields(self, attestation, verdict="unknown", basis="multiple_usage_models")
         self.assertNotIn("answering", attestation)
@@ -2580,12 +2401,9 @@ class ServedModelAttestationTest(unittest.TestCase):
         _build_state_db(
             self.home,
             [
-                {
-                    "id": "20260818_100100_auxrow1",
-                    "model": "claude-fable-5-1",
-                    "prompt_model": "claude-fable-5-1",
-                    "started_at": NOW - 60,
-                    "usages": [
+                _usage_history(
+                    "auxrow1", "claude-fable-5-1",
+                    [
                         {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
                         {
                             "model": "gemini-3-flash",
@@ -2594,7 +2412,8 @@ class ServedModelAttestationTest(unittest.TestCase):
                             "last_seen": NOW - 4,
                         },
                     ],
-                }
+                    prompt_model="claude-fable-5-1",
+                )
             ],
             include_prompt_columns=True,
             include_usage_task=True,
@@ -2697,16 +2516,14 @@ class ServedModelAttestationTest(unittest.TestCase):
         # The task filter drops auxiliary rows only: two models on the
         # child's own turns are still a mid-run switch.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_ownswch",
-                "model": "claude-fable-5-1",
-                "prompt_model": "claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usages": [
+            _usage_history(
+                "ownswch", "claude-fable-5-1",
+                [
                     {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 20},
                     {"model": "gpt-6-astra", "output_tokens": 10, "last_seen": NOW - 5},
                 ],
-            },
+                prompt_model="claude-fable-5-1",
+            ),
             include_usage_task=True,
         )
         assert_fields(self, attestation, verdict="unknown", basis="multiple_usage_models")
@@ -2715,16 +2532,14 @@ class ServedModelAttestationTest(unittest.TestCase):
         # A state.db from before Hermes split auxiliary calls out has no way
         # to tell one, so every row still counts toward the answer.
         attestation = self._attestation(
-            {
-                "id": "20260818_100100_notask1",
-                "model": "claude-fable-5-1",
-                "prompt_model": "claude-fable-5-1",
-                "started_at": NOW - 60,
-                "usages": [
+            _usage_history(
+                "notask1", "claude-fable-5-1",
+                [
                     {"model": "claude-fable-5-1", "output_tokens": 10, "last_seen": NOW - 5},
                     {"model": "gemini-3-flash", "output_tokens": 3, "last_seen": NOW - 4},
                 ],
-            }
+                prompt_model="claude-fable-5-1",
+            )
         )
         assert_fields(self, attestation, verdict="unknown", basis="multiple_usage_models")
 
@@ -2732,12 +2547,10 @@ class ServedModelAttestationTest(unittest.TestCase):
         # `deepseek-flash` is DeepSeek's served pointer for the exact contract
         # id a gateway reports. Two spellings, one model: a disagreement here
         # would be a false alarm on every gateway route.
-        attestation = self._attestation(
-            _recent_child(
-                "pointer", "deepseek-flash",
-                prompt_model="deepseek-flash",
-                usage=_answer_usage("deepseek/deepseek-v4.1-flash"),
-            )
+        attestation = self._attest_recent(
+            "pointer", "deepseek-flash",
+            prompt_model="deepseek-flash",
+            usage=_answer_usage("deepseek/deepseek-v4.1-flash"),
         )
         self.assertEqual(attestation["verdict"], "agreement")
         self.assertEqual(attestation["requested"], "deepseek-v4.1-flash")
@@ -2746,12 +2559,10 @@ class ServedModelAttestationTest(unittest.TestCase):
     def test_a_dated_snapshot_of_the_requested_model_agrees(self):
         # `<base>-YYYY-MM-DD` is the base pinned to a release date, so a
         # snapshot answering the base is the same model, not a substitution.
-        attestation = self._attestation(
-            _recent_child(
-                "snapsho", "gpt-6-astra",
-                prompt_model="gpt-6-astra",
-                usage=_answer_usage("gpt-6-astra-2026-07-09"),
-            )
+        attestation = self._attest_recent(
+            "snapsho", "gpt-6-astra",
+            prompt_model="gpt-6-astra",
+            usage=_answer_usage("gpt-6-astra-2026-07-09"),
         )
         assert_fields(self, attestation, verdict="agreement", requested="gpt-6-astra", answering="gpt-6-astra")
 
@@ -2797,12 +2608,10 @@ class ServedModelAttestationTest(unittest.TestCase):
     def test_a_shared_identity_neither_side_spells_is_named_on_its_own(self):
         # Two speed tiers of one model: the sides agree on `glm-5.3`, and
         # neither the requested nor the answering spelling says so.
-        attestation = self._attestation(
-            _recent_child(
-                "tiers11", "glm-5.3-ultrafast",
-                prompt_model="glm-5.3-ultrafast",
-                usage=_answer_usage("glm-5.3-fast"),
-            )
+        attestation = self._attest_recent(
+            "tiers11", "glm-5.3-ultrafast",
+            prompt_model="glm-5.3-ultrafast",
+            usage=_answer_usage("glm-5.3-fast"),
         )
         assert_fields(self, attestation,
             verdict="agreement", requested="glm-5.3-ultrafast", answering="glm-5.3-fast", resolved="glm-5.3",
@@ -2824,21 +2633,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         # that record: OMH rewrites it per dispatch and restores it at turn
         # end. A config that would agree with the answering model and one
         # that would not must both leave the verdict unknown.
-        _build_state_db(
-            self.home,
-            [
-                {
-                    "id": "20260818_100100_routed1",
-                    "model": "",
-                    "started_at": NOW - 600,
-                    "usage": {
-                        "model": "claude-fable-5-1",
-                        "output_tokens": 10,
-                        "last_seen": NOW - 300,
-                    },
-                }
-            ],
-        )
+        self._seed_previous_answer("routed1")
         for configured in ("claude-fable-5-1", "gpt-6-astra"):
             with self.subTest(delegation_model=configured):
                 self._write_delegation_model(configured)
@@ -2852,21 +2647,7 @@ class ServedModelAttestationTest(unittest.TestCase):
         # The defect itself: one finished child, read twice, with only
         # `delegation.model` rewritten between the reads. The verdict
         # belongs to the run, so the two reads must be identical.
-        _build_state_db(
-            self.home,
-            [
-                {
-                    "id": "20260818_100100_pastrun",
-                    "model": "",
-                    "started_at": NOW - 600,
-                    "usage": {
-                        "model": "claude-fable-5-1",
-                        "output_tokens": 10,
-                        "last_seen": NOW - 300,
-                    },
-                }
-            ],
-        )
+        self._seed_previous_answer("pastrun")
         payload = read_hermes_native_subagents(self.home, now=NOW, omh_home=self.home / ".omh")
         self.assertEqual(payload["rows"][0]["state"], "done")
         self._write_delegation_model("claude-fable-5-1")
@@ -2910,9 +2691,7 @@ class ServedModelAttestationTest(unittest.TestCase):
     def test_a_child_nothing_recorded_a_request_for_attests_unknown(self):
         # No session model and no config at all: the answering model is
         # observed, and there is nothing to attest it against.
-        attestation = self._attestation(
-            _recent_child("noreq11", "", usage=_answer_usage("claude-fable-5-1"))
-        )
+        attestation = self._attest_recent("noreq11", "", usage=_answer_usage("claude-fable-5-1"))
         self.assertEqual(attestation["verdict"], "unknown")
         self.assertEqual(attestation["basis"], "no_requested_model")
         self.assertEqual(attestation["answering"], "claude-fable-5-1")
@@ -2985,15 +2764,11 @@ class HudMergeTest(unittest.TestCase):
             route_path = omh_home / "routing" / "model-providers.json"
             route_path.parent.mkdir(parents=True)
             hermes_home.mkdir()
-            write_json_fixture(route_path, {
-                "schema_version": "model_provider_routes/v1",
-                "models": {
-                    "kimi-k3.1-pro": {
-                        "provider": "gateway",
-                        "model": "moonshotai/kimi-k3.1-pro",
-                    }
-                },
-            })
+            write_json_fixture(route_path, _model_route(
+                "kimi-k3.1-pro",
+                provider="gateway",
+                model="moonshotai/kimi-k3.1-pro",
+            ))
             _build_state_db(
                 hermes_home,
                 [
@@ -3219,15 +2994,11 @@ class RouteProvenanceProjectionTest(unittest.TestCase):
         self.home = Path(self._tmp.name)
         route_path = self.home / "routing" / "model-providers.json"
         route_path.parent.mkdir(parents=True)
-        write_json_fixture(route_path, {
-            "schema_version": "model_provider_routes/v1",
-            "models": {
-                "kimi-k3.1-pro": {
-                    "provider": "gateway",
-                    "model": "moonshotai/kimi-k3.1-pro",
-                }
-            },
-        })
+        write_json_fixture(route_path, _model_route(
+            "kimi-k3.1-pro",
+            provider="gateway",
+            model="moonshotai/kimi-k3.1-pro",
+        ))
 
     def _row(self, child_model: str) -> dict:
         _build_state_db(

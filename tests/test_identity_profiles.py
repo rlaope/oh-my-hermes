@@ -37,11 +37,11 @@ def _write_config(omh_home: Path, document: object) -> Path:
     return path
 
 
-def _document(identities: dict) -> dict:
-    return {
+def _write_profiles(home: Path, identities: dict) -> Path:
+    return _write_config(home, {
         "schema_version": IDENTITY_PROFILES_SCHEMA_VERSION,
         "identities": identities,
-    }
+    })
 
 
 _VALID = {
@@ -66,7 +66,7 @@ class IdentityProfileLoaderTests(unittest.TestCase):
 
     def test_valid_document_reads_with_fingerprint_and_no_rejections(self) -> None:
         with temporary_root() as home:
-            _write_config(home, _document(_VALID))
+            _write_profiles(home, _VALID)
             config = read_identity_profiles_config(home)
             self.assertIsNotNone(config)
             assert config is not None
@@ -103,18 +103,13 @@ class IdentityProfileLoaderTests(unittest.TestCase):
 
     def test_invalid_names_are_dropped_and_named(self) -> None:
         with temporary_root() as home:
-            _write_config(
-                home,
-                _document(
-                    {
-                        **_VALID,
-                        "Has Upper": {"prompt": "x", "model_chain": [{"model_id": "m"}]},
-                        "": {"prompt": "x", "model_chain": [{"model_id": "m"}]},
-                        "bad space": {"prompt": "x", "model_chain": [{"model_id": "m"}]},
-                        "a" * 65: {"prompt": "x", "model_chain": [{"model_id": "m"}]},
-                    }
-                ),
-            )
+            _write_profiles(home, {
+                **_VALID,
+                "Has Upper": {"prompt": "x", "model_chain": [{"model_id": "m"}]},
+                "": {"prompt": "x", "model_chain": [{"model_id": "m"}]},
+                "bad space": {"prompt": "x", "model_chain": [{"model_id": "m"}]},
+                "a" * 65: {"prompt": "x", "model_chain": [{"model_id": "m"}]},
+            })
             config = read_identity_profiles_config(home)
             self.assertIsNotNone(config)
             assert config is not None
@@ -124,22 +119,17 @@ class IdentityProfileLoaderTests(unittest.TestCase):
 
     def test_empty_and_oversized_prompts_are_rejected(self) -> None:
         with temporary_root() as home:
-            _write_config(
-                home,
-                _document(
-                    {
-                        **_VALID,
-                        "empty-prompt": {
-                            "prompt": "   ",
-                            "model_chain": [{"model_id": "m"}],
-                        },
-                        "huge-prompt": {
-                            "prompt": "x" * 4001,
-                            "model_chain": [{"model_id": "m"}],
-                        },
-                    }
-                ),
-            )
+            _write_profiles(home, {
+                **_VALID,
+                "empty-prompt": {
+                    "prompt": "   ",
+                    "model_chain": [{"model_id": "m"}],
+                },
+                "huge-prompt": {
+                    "prompt": "x" * 4001,
+                    "model_chain": [{"model_id": "m"}],
+                },
+            })
             config = read_identity_profiles_config(home)
             self.assertIsNotNone(config)
             assert config is not None
@@ -149,36 +139,31 @@ class IdentityProfileLoaderTests(unittest.TestCase):
 
     def test_empty_and_invalid_chains_are_rejected(self) -> None:
         with temporary_root() as home:
-            _write_config(
-                home,
-                _document(
-                    {
-                        **_VALID,
-                        "empty-chain": {"prompt": "x", "model_chain": []},
-                        "no-chain": {"prompt": "x"},
-                        "long-chain": {
-                            "prompt": "x",
-                            "model_chain": [{"model_id": f"m{i}"} for i in range(9)],
-                        },
-                        "bad-model": {
-                            "prompt": "x",
-                            "model_chain": [{"model_id": "has space"}],
-                        },
-                        "flag-model": {
-                            "prompt": "x",
-                            "model_chain": [{"model_id": "--danger"}],
-                        },
-                        "bad-effort": {
-                            "prompt": "x",
-                            "model_chain": [{"model_id": "m", "reasoning_effort": "Bad Effort"}],
-                        },
-                        "non-generative": {
-                            "prompt": "x",
-                            "model_chain": [{"model_id": "jev-1.13.0"}],
-                        },
-                    }
-                ),
-            )
+            _write_profiles(home, {
+                **_VALID,
+                "empty-chain": {"prompt": "x", "model_chain": []},
+                "no-chain": {"prompt": "x"},
+                "long-chain": {
+                    "prompt": "x",
+                    "model_chain": [{"model_id": f"m{i}"} for i in range(9)],
+                },
+                "bad-model": {
+                    "prompt": "x",
+                    "model_chain": [{"model_id": "has space"}],
+                },
+                "flag-model": {
+                    "prompt": "x",
+                    "model_chain": [{"model_id": "--danger"}],
+                },
+                "bad-effort": {
+                    "prompt": "x",
+                    "model_chain": [{"model_id": "m", "reasoning_effort": "Bad Effort"}],
+                },
+                "non-generative": {
+                    "prompt": "x",
+                    "model_chain": [{"model_id": "jev-1.13.0"}],
+                },
+            })
             config = read_identity_profiles_config(home)
             self.assertIsNotNone(config)
             assert config is not None
@@ -198,19 +183,14 @@ class IdentityProfileLoaderTests(unittest.TestCase):
 
     def test_unknown_profile_fields_are_rejected(self) -> None:
         with temporary_root() as home:
-            _write_config(
-                home,
-                _document(
-                    {
-                        **_VALID,
-                        "extra-field": {
-                            "prompt": "x",
-                            "model_chain": [{"model_id": "m"}],
-                            "inherits": "other",
-                        },
-                    }
-                ),
-            )
+            _write_profiles(home, {
+                **_VALID,
+                "extra-field": {
+                    "prompt": "x",
+                    "model_chain": [{"model_id": "m"}],
+                    "inherits": "other",
+                },
+            })
             config = read_identity_profiles_config(home)
             self.assertIsNotNone(config)
             assert config is not None
@@ -221,15 +201,10 @@ class IdentityProfileLoaderTests(unittest.TestCase):
     def test_partially_invalid_document_keeps_valid_profiles(self) -> None:
         # One bad sibling must not poison the others.
         with temporary_root() as home:
-            _write_config(
-                home,
-                _document(
-                    {
-                        "good": _VALID["review"],
-                        "bad": {"prompt": "", "model_chain": []},
-                    }
-                ),
-            )
+            _write_profiles(home, {
+                "good": _VALID["review"],
+                "bad": {"prompt": "", "model_chain": []},
+            })
             config = read_identity_profiles_config(home)
             self.assertIsNotNone(config)
             assert config is not None
@@ -238,7 +213,7 @@ class IdentityProfileLoaderTests(unittest.TestCase):
 
     def test_document_that_validates_to_nothing_reads_as_absent(self) -> None:
         with temporary_root() as home:
-            _write_config(home, _document({"bad": {"prompt": "", "model_chain": []}}))
+            _write_profiles(home, {"bad": {"prompt": "", "model_chain": []}})
             rejected: list[str] = []
             self.assertIsNone(read_identity_profiles_config(home, rejected_out=rejected))
             # The operator still sees why the only profile was dropped.
@@ -253,10 +228,10 @@ class IdentityProfileLoaderTests(unittest.TestCase):
 
     def test_fingerprint_changes_with_content(self) -> None:
         with temporary_root() as home:
-            _write_config(home, _document(_VALID))
+            _write_profiles(home, _VALID)
             first = read_identity_profiles_config(home)["fingerprint"]["digest"]
             changed = {**_VALID, "review": {**_VALID["review"], "prompt": "Different."}}
-            _write_config(home, _document(changed))
+            _write_profiles(home, changed)
             second = read_identity_profiles_config(home)["fingerprint"]["digest"]
             self.assertNotEqual(first, second)
 

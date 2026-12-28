@@ -69,6 +69,15 @@ PINNED_CONFIG = (
 )
 
 
+def _write_quick_chain(path: Path, *models: str) -> None:
+    write_json_fixture(path, {
+        "schema_version": "mixture_chain_overrides/v1",
+        "categories": {
+            "quick": [{"model": model, "reasoning_effort": "low"} for model in models],
+        },
+    })
+
+
 class RouteRestoreTestCase(unittest.TestCase):
     """Temporary homes, an explicit config, and no ambient state at all."""
 
@@ -82,6 +91,9 @@ class RouteRestoreTestCase(unittest.TestCase):
         self.omh_home.mkdir(parents=True)
         self.config = self.hermes_home / "config.yaml"
         self.config.write_text(BASE_CONFIG, encoding="utf-8")
+
+    def homes(self) -> dict[str, str]:
+        return {"omh_home": str(self.omh_home), "hermes_home": str(self.hermes_home)}
 
     def route(self, *, session_id: str, task_id: str = "task-1", model: str = "routed-model",
               effort: str = "high", provider: str = "og", now: float | None = None,
@@ -290,6 +302,9 @@ class OrphanedRouteTest(RouteRestoreTestCase):
     the default home already had `desktop` routes beside its TUI ones.
     """
 
+    def restore_at_start(self, *, now: float) -> dict:
+        return self.restore(trigger="session_start", require_writer_not_live=True, now=now)
+
     def _write_state_db(self, *rows: tuple) -> None:
         """Rows of (id, source, ended_at, activity). No filters are applied."""
         connection = sqlite3.connect(self.hermes_home / "state.db")
@@ -316,9 +331,7 @@ class OrphanedRouteTest(RouteRestoreTestCase):
             ("someone-elses-tui", "tui", None, 1000.0),
         )
 
-        result = self.restore(
-            trigger="session_start", require_writer_not_live=True, now=1100.0
-        )
+        result = self.restore_at_start(now=1100.0)
 
         assert_fields(self, result, status="writer_live", liveness="live", writer_source="slack")
         self.assertEqual(self.current()["model"], "routed-model")
@@ -330,9 +343,7 @@ class OrphanedRouteTest(RouteRestoreTestCase):
         self.route(session_id="subagent-writer", now=1000.0)
         self._write_state_db(("subagent-writer", "subagent", None, 1000.0))
 
-        result = self.restore(
-            trigger="session_start", require_writer_not_live=True, now=1100.0
-        )
+        result = self.restore_at_start(now=1100.0)
 
         self.assertEqual(result["liveness"], "live")
         self.assertEqual(self.current()["model"], "routed-model")
@@ -345,9 +356,7 @@ class OrphanedRouteTest(RouteRestoreTestCase):
             ("someone-else", "tui", None, 1000.0),
         )
 
-        result = self.restore(
-            trigger="session_start", require_writer_not_live=True, now=1100.0
-        )
+        result = self.restore_at_start(now=1100.0)
 
         # The one observation that clears a restore: the host closed the row.
         assert_fields(self, result, liveness="not_live", status="cleared")
@@ -365,18 +374,12 @@ class OrphanedRouteTest(RouteRestoreTestCase):
         self.route(session_id="killed", now=written)
         self._write_state_db(("killed", "tui", None, 0.0))
 
-        held = self.restore(
-            trigger="session_start", require_writer_not_live=True, now=30_000.0
-        )
+        held = self.restore_at_start(now=30_000.0)
 
         assert_fields(self, held, liveness="unclosed_within_age_bound", status="writer_live")
         self.assertEqual(self.current()["model"], "routed-model")
 
-        released = self.restore(
-            trigger="session_start",
-            require_writer_not_live=True,
-            now=written + LIVE_TUI_SESSION_FRESH_SECONDS + 1,
-        )
+        released = self.restore_at_start(now=written + LIVE_TUI_SESSION_FRESH_SECONDS + 1)
 
         assert_fields(self, released, liveness="unclosed_and_stale_by_age", status="cleared")
         self.assertEqual(self.current(), {})
@@ -385,14 +388,8 @@ class OrphanedRouteTest(RouteRestoreTestCase):
         self.route(session_id="not-in-the-db", now=1000.0)
         self._write_state_db(("some-other-session", "tui", None, 1000.0))
 
-        held = self.restore(
-            trigger="session_start", require_writer_not_live=True, now=1100.0
-        )
-        released = self.restore(
-            trigger="session_start",
-            require_writer_not_live=True,
-            now=1000.0 + LIVE_TUI_SESSION_FRESH_SECONDS + 1,
-        )
+        held = self.restore_at_start(now=1100.0)
+        released = self.restore_at_start(now=1000.0 + LIVE_TUI_SESSION_FRESH_SECONDS + 1)
 
         self.assertEqual(held["liveness"], "unknown_within_age_bound")
         self.assertEqual(released["liveness"], "not_live_by_age")
@@ -441,9 +438,7 @@ class OrphanedRouteTest(RouteRestoreTestCase):
     def test_a_route_inside_the_age_bound_is_not_restored_without_a_liveness_row(self) -> None:
         self.route(session_id="unknown-writer", now=100.0)
 
-        result = self.restore(
-            trigger="session_start", require_writer_not_live=True, now=200.0
-        )
+        result = self.restore_at_start(now=200.0)
 
         assert_fields(self, result, status="writer_live", liveness="unknown_within_age_bound")
         self.assertEqual(self.current()["model"], "routed-model")
@@ -451,11 +446,7 @@ class OrphanedRouteTest(RouteRestoreTestCase):
     def test_a_route_past_the_age_bound_is_restored_without_a_liveness_row(self) -> None:
         self.route(session_id="unknown-writer", now=100.0)
 
-        result = self.restore(
-            trigger="session_start",
-            require_writer_not_live=True,
-            now=100.0 + LIVE_TUI_SESSION_FRESH_SECONDS + 1,
-        )
+        result = self.restore_at_start(now=100.0 + LIVE_TUI_SESSION_FRESH_SECONDS + 1)
 
         assert_fields(self, result, status="cleared", liveness="not_live_by_age")
         self.assertEqual(self.current(), {})
@@ -627,9 +618,6 @@ class HookWiringTest(RouteRestoreTestCase):
     The scope recorded is the task, because the host passes a plugin tool
     `task_id` and never `turn_id`, and mints a fresh task per turn.
     """
-
-    def homes(self) -> dict[str, str]:
-        return {"omh_home": str(self.omh_home), "hermes_home": str(self.hermes_home)}
 
     def test_turn_end_restores_the_route_its_own_task_wrote(self) -> None:
         self.config.write_text(PINNED_CONFIG, encoding="utf-8")
@@ -940,12 +928,7 @@ class FallbackAfterRestoreTest(RouteRestoreTestCase):
 
     def route_then_end_turn(self) -> None:
         self.assertEqual(self.call(action="set", category="quick")["status"], "routed")
-        ended = on_session_end(
-            session_id="s1",
-            task_id="task-1",
-            omh_home=str(self.omh_home),
-            hermes_home=str(self.hermes_home),
-        )
+        ended = on_session_end(session_id="s1", task_id="task-1", **self.homes())
         # `restored` when a pin came back, `cleared` when the baseline had no
         # keys to put back. Both are the turn end doing its job.
         self.assertIn(ended["route_restore"]["status"], ("restored", "cleared"))
@@ -985,10 +968,7 @@ class FallbackAfterRestoreTest(RouteRestoreTestCase):
     def test_exhaustion_never_deletes_a_value_omh_cannot_prove_it_wrote(self) -> None:
         # Same path, one chain entry. The clear at the end of an exhausted
         # chain used to remove whatever was in the file.
-        write_json_fixture(self.omh_home / "routing" / "model-chains.json", {
-            "schema_version": "mixture_chain_overrides/v1",
-            "categories": {"quick": [{"model": "head-model", "reasoning_effort": "low"}]},
-        })
+        _write_quick_chain(self.omh_home / "routing" / "model-chains.json", "head-model")
         self.pin("person-pin")
         self.route_then_end_turn()
         self.assertEqual(self.current(), {"model": "person-pin"})
@@ -1006,10 +986,7 @@ class FallbackAfterRestoreTest(RouteRestoreTestCase):
         # the model a status no description mentions, skipped the
         # `exhausted_to_inherit` rename, and skipped the superseding
         # provenance record.
-        write_json_fixture(self.omh_home / "routing" / "model-chains.json", {
-            "schema_version": "mixture_chain_overrides/v1",
-            "categories": {"quick": [{"model": "head-model", "reasoning_effort": "low"}]},
-        })
+        _write_quick_chain(self.omh_home / "routing" / "model-chains.json", "head-model")
         self.route_then_end_turn()
         self.assertEqual(self.current(), {})
         self.assertEqual(self.record(), {})
@@ -1050,12 +1027,7 @@ class CompressionSplitTest(RouteRestoreTestCase):
     def test_a_recorded_task_matches_even_when_the_session_id_moved(self) -> None:
         self.route(session_id="before-split", task_id="task-a")
 
-        payload = on_session_end(
-            session_id="after-split",
-            task_id="task-a",
-            omh_home=str(self.omh_home),
-            hermes_home=str(self.hermes_home),
-        )
+        payload = on_session_end(session_id="after-split", task_id="task-a", **self.homes())
 
         self.assertEqual(payload["route_restore"]["status"], "cleared")
         self.assertEqual(self.current(), {})
@@ -1063,12 +1035,7 @@ class CompressionSplitTest(RouteRestoreTestCase):
     def test_a_different_task_still_does_not_match(self) -> None:
         self.route(session_id="s", task_id="task-a")
 
-        payload = on_session_end(
-            session_id="s",
-            task_id="task-b",
-            omh_home=str(self.omh_home),
-            hermes_home=str(self.hermes_home),
-        )
+        payload = on_session_end(session_id="s", task_id="task-b", **self.homes())
 
         self.assertEqual(payload["route_restore"]["status"], "not_last_writer")
         self.assertEqual(self.current()["model"], "routed-model")
@@ -1077,12 +1044,7 @@ class CompressionSplitTest(RouteRestoreTestCase):
         # A caller that never learned a task can only be held to its session.
         self.route(session_id="s", task_id="")
 
-        matched = on_session_end(
-            session_id="s",
-            task_id="anything",
-            omh_home=str(self.omh_home),
-            hermes_home=str(self.hermes_home),
-        )
+        matched = on_session_end(session_id="s", task_id="anything", **self.homes())
 
         self.assertEqual(matched["route_restore"]["status"], "cleared")
 
@@ -1312,10 +1274,7 @@ class ClearActionTest(RouteRestoreTestCase):
         self.config.write_text(PINNED_CONFIG, encoding="utf-8")
         chains = self.omh_home / "routing" / "model-chains.json"
         chains.parent.mkdir(parents=True, exist_ok=True)
-        write_json_fixture(chains, {
-            "schema_version": "mixture_chain_overrides/v1",
-            "categories": {"quick": [{"model": "only-head", "reasoning_effort": "low"}]},
-        })
+        _write_quick_chain(chains, "only-head")
         self.assertEqual(self.call(action="set", category="quick")["status"], "routed")
 
         exhausted = self.call(action="fallback", category="quick")
@@ -1363,23 +1322,10 @@ class ClearActionTest(RouteRestoreTestCase):
         # provenance instead of from the live keys.
         chains = self.omh_home / "routing" / "model-chains.json"
         chains.parent.mkdir(parents=True, exist_ok=True)
-        write_json_fixture(chains, {
-            "schema_version": "mixture_chain_overrides/v1",
-            "categories": {
-                "quick": [
-                    {"model": "head-model", "reasoning_effort": "low"},
-                    {"model": "second-model", "reasoning_effort": "low"},
-                ]
-            },
-        })
+        _write_quick_chain(chains, "head-model", "second-model")
         self.assertEqual(self.call(action="set", category="quick")["status"], "routed")
 
-        ended = on_session_end(
-            session_id="s1",
-            task_id="task-1",
-            omh_home=str(self.omh_home),
-            hermes_home=str(self.hermes_home),
-        )
+        ended = on_session_end(session_id="s1", task_id="task-1", **self.homes())
         self.assertEqual(ended["route_restore"]["status"], "cleared")
         self.assertEqual(self.current(), {})
 
@@ -1392,15 +1338,7 @@ class ClearActionTest(RouteRestoreTestCase):
     def test_fallback_in_the_same_turn_still_reads_the_live_route(self) -> None:
         chains = self.omh_home / "routing" / "model-chains.json"
         chains.parent.mkdir(parents=True, exist_ok=True)
-        write_json_fixture(chains, {
-            "schema_version": "mixture_chain_overrides/v1",
-            "categories": {
-                "quick": [
-                    {"model": "head-model", "reasoning_effort": "low"},
-                    {"model": "second-model", "reasoning_effort": "low"},
-                ]
-            },
-        })
+        _write_quick_chain(chains, "head-model", "second-model")
         self.call(action="set", category="quick")
 
         advanced = self.call(action="fallback", category="quick")
