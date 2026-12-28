@@ -531,8 +531,9 @@ def exit_of(entry: object) -> dict[str, Any]:
     return ended
 
 
-# Hermes' `subagent_stop` words that say the child did not finish.
-CHILD_FAILURE_STOPS: Final = frozenset({"failed", "error", "timeout", "stalled", "interrupted"})
+def failed(word: object) -> bool:
+    """Whether Hermes' word for an end says the child did not finish: each but "completed", also one unknown here (`cut_short`: out of steps)."""
+    return bool(word) and word not in ("completed", "max_iterations", NOT_RUNNING, *OPEN_DELEGATIONS)
 
 
 def child_exit(child: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -545,7 +546,7 @@ def child_failure(child: Mapping[str, Any] | None) -> str:
     """The word Hermes ended this child with if it is a failure, else "". Its stop says so, or without one its exit."""
     status = ((child or {}).get("stop") or {}).get("status", NOT_RUNNING)
     word = (child_exit(child) or {}).get("exit_reason") if status == NOT_RUNNING else status
-    return word if word in CHILD_FAILURE_STOPS else ""
+    return word if failed(word) else ""
 
 
 def cut_short(child: Mapping[str, Any]) -> str:

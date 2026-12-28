@@ -1058,12 +1058,12 @@ class ContinuedHelperTests(unittest.TestCase):
                 self.assertEqual(child["stop"]["tools"], {"terminal": 1})  # what `verify_never_ran` reads
 
     def test_a_continued_helper_ends_as_its_own_call_says(self) -> None:
-        """A late stop says `completed` of the first run. Mutation: take the status from the stop."""
+        """A late stop says `completed` of the first run. Mutations: take the status from the stop; name the failures, so that another word passes."""
         moment = time.time()
         for mode in ("sync", "background"):
-            for ended, reason in (({"status": "error", "exit_reason": "error"}, "child_reported_failure"),
+            for ended, reason in (*(({"status": word, "exit_reason": word}, "child_reported_failure") for word in ("error", "cancelled", "blocked", "unheard_of")),
                                   ({"exit_reason": "max_iterations", "truncated": True}, "child_budget_exhausted")):
-                with self.subTest(mode=mode, reason=reason), homes() as home:
+                with self.subTest(mode=mode, ended=ended), homes() as home:
                     parent = self._continued(home, mode, moment)
                     self._ends(home, mode, parent, now=moment + 130, seconds=30.0, **ended)
                     stop(home, "child-a", parent=parent, duration_ms=90_000, now=moment + 131)
