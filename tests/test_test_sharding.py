@@ -191,6 +191,18 @@ class PlanDeterminismTests(unittest.TestCase):
         self.assertEqual(sum(set(small).issubset(shard) for shard in plan.shards), 1)
         self.assertEqual([len(set(large).intersection(shard)) for shard in plan.shards], [4, 4])
 
+    def test_parallel_plan_avoids_extending_the_longest_module_worker(self) -> None:
+        # Plain load balancing puts the 4 s case behind its 10 s sibling.
+        # It fits on the other shard after the 6 s case while the 7 s one runs.
+        ids = ("slow.C.test_long", "a.C.test_a", "b.C.test_b", "slow.C.test_short")
+        times = dict(zip(ids, (10.0, 7.0, 6.0, 4.0)))
+        expected = ((ids[0],), ids[1:])
+        for order in (ids, ids[::-1]):
+            inputs = plan_mod.PlanningInputs(order, times, ())
+            self.assertEqual(plan_mod.build_plan(inputs, 2, workers=2).shards, expected)
+        # With a single worker the ordinary shard totals still decide.
+        self.assertEqual(plan_mod.build_plan(inputs, 2).shards, ((ids[0], ids[3]), ids[1:3]))
+
     def test_shard0_offset_and_quarantine_seed_shift_load_deterministically(self) -> None:
         ids = tuple(f"mod{i:02d}.TestCase.test_x" for i in range(12))
         durations = {test_id: 10.0 for test_id in ids}

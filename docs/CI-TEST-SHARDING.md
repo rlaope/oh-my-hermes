@@ -90,8 +90,11 @@ plans and results. Test jobs keep the full checkout and history.
 With timing history for the selected tests, `--workers 4` converts the
 serial costs below to worker-seconds before balancing. A module that fits
 within half of one worker’s average test load stays on one shard so its
-fixtures run once per lane. Larger modules balance by test ID. Within each shard,
-workers take the modules with the largest estimated totals first. Each
+fixtures run once per lane. Larger modules balance by test ID. If a single
+test exceeds a worker's average share including the serial costs, the
+planner considers how much of its module each shard must run sequentially.
+It prefers the lowest estimated finish bound, breaking ties by shard load.
+Within each shard, workers take the modules with the largest estimated totals first. Each
 module keeps its test order and runs on one worker in that shard. Without
 measurements the original alphabetical queue and count-based weights apply.
 The serial quarantine and the aggregate still use sorted test IDs.

@@ -181,8 +181,30 @@ def lpt_partition(
     loads = [*seeds, *([0.0] * (shard_count - len(seeds)))]
     shards: list[list[str]] = [[] for _ in range(shard_count)]
     units = _work_units(durations, shard_count, workers)
+    # A worker runs every case of a module in its shard in sequence. When one
+    # case alone exceeds a worker's share, avoid extending that serial path.
+    serial: dict[str, list[float]] = {}
+    if workers > 1 and shard_count > 1:
+        share = (math.fsum(durations.values()) + sum(loads)) / (workers * shard_count)
+        longest = max(durations.values(), default=0.0)
+        if longest > share:
+            for test_id, seconds in durations.items():
+                if seconds > share:
+                    serial[test_id.rsplit(".", 2)[0]] = [load / workers for load in loads]
+
     for seconds, ids in sorted(units, key=lambda item: (-item[0], item[1][0])):
-        target = min(range(shard_count), key=loads.__getitem__)
+        path = serial.get(ids[0].rsplit(".", 2)[0]) if serial else None
+        if path is None:
+            target = min(range(shard_count), key=loads.__getitem__)
+        else:
+            # Prefer the lowest projected finish bound. Keep ordinary LPT
+            # tie-breaking when both fits stay below the longest case.
+            def finish(index: int) -> tuple[float, float]:
+                average = (loads[index] + seconds) / workers
+                return max(longest, path[index] + seconds, average), loads[index]
+
+            target = min(range(shard_count), key=finish)
+            path[target] += seconds
         shards[target].extend(ids)
         loads[target] += seconds
     return [sorted(shard) for shard in shards]
