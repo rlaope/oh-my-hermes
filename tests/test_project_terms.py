@@ -121,6 +121,14 @@ def _domain_capture_args(*options: str) -> list[str]:
     return ["--scope", "project", "memory", "domain-capture", "--from-file", "PROJECT_TERMS.md", *options]
 
 
+def _stage_project_terms_file(paths) -> None:
+    project_terms_capture.capture_project_terms_file(
+        paths,
+        from_file="PROJECT_TERMS.md",
+        stage=True,
+    )
+
+
 class ProjectTermsCharacterizationTests(unittest.TestCase):
     def test_profile_v1_digest_golden_vector_remains_unchanged(self) -> None:
         # Given
@@ -701,11 +709,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     _WorkingDirectory(root),
                     self.assertRaisesRegex(ValueError, reason),
                 ):
-                    project_terms_capture.capture_project_terms_file(
-                        paths,
-                        from_file="PROJECT_TERMS.md",
-                        stage=True,
-                    )
+                    _stage_project_terms_file(paths)
 
                 self.assertEqual(_tree_snapshot(root), before)
 
@@ -813,11 +817,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                         f"candidate-write-{interrupted_index}",
                     ),
                 ):
-                    project_terms_capture.capture_project_terms_file(
-                        paths,
-                        from_file="PROJECT_TERMS.md",
-                        stage=True,
-                    )
+                    _stage_project_terms_file(paths)
 
                 store = root / ".omh" / "memory" / "domain-intelligence"
                 self.assertEqual(list((store / "candidates").glob("*.json")), [])
@@ -870,11 +870,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     operation_patch,
                     self.assertRaises(KeyboardInterrupt),
                 ):
-                    project_terms_capture.capture_project_terms_file(
-                        paths,
-                        from_file="PROJECT_TERMS.md",
-                        stage=True,
-                    )
+                    _stage_project_terms_file(paths)
 
                 store = root / ".omh" / "memory" / "domain-intelligence"
                 self.assertEqual(list((store / "candidates").glob("*.json")), [])
@@ -907,11 +903,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(OSError, "^stable-candidate-write-reason$"),
             ):
-                project_terms_capture.capture_project_terms_file(
-                    paths,
-                    from_file="PROJECT_TERMS.md",
-                    stage=True,
-                )
+                _stage_project_terms_file(paths)
 
             store = root / ".omh" / "memory" / "domain-intelligence"
             self.assertEqual(list((store / "candidates").glob("*.json")), [])
@@ -954,11 +946,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                     ),
                     self.assertRaises(KeyboardInterrupt),
                 ):
-                    project_terms_capture.capture_project_terms_file(
-                        paths,
-                        from_file="PROJECT_TERMS.md",
-                        stage=True,
-                    )
+                    _stage_project_terms_file(paths)
 
                 restarted_paths = resolve_paths(root / ".omh", root / ".hermes")
                 review = build_domain_review(restarted_paths)
@@ -981,11 +969,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(KeyboardInterrupt, "operation-cleanup"),
             ):
-                project_terms_capture.capture_project_terms_file(
-                    paths,
-                    from_file="PROJECT_TERMS.md",
-                    stage=True,
-                )
+                _stage_project_terms_file(paths)
 
             package_root = Path(__file__).resolve().parents[1] / "src"
             environment = {**os.environ, "PYTHONPATH": os.fspath(package_root)}
@@ -1048,11 +1032,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
             def stage() -> None:
                 try:
                     with _WorkingDirectory(root):
-                        project_terms_capture.capture_project_terms_file(
-                            paths,
-                            from_file="PROJECT_TERMS.md",
-                            stage=True,
-                        )
+                        _stage_project_terms_file(paths)
                 except BaseException as exc:
                     writer_errors.append(exc)
 
@@ -1107,11 +1087,7 @@ class ProjectTermsCaptureTests(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(KeyboardInterrupt, "after-commit-cleanup"),
             ):
-                project_terms_capture.capture_project_terms_file(
-                    paths,
-                    from_file="PROJECT_TERMS.md",
-                    stage=True,
-                )
+                _stage_project_terms_file(paths)
 
             restarted_paths = resolve_paths(root / ".omh", root / ".hermes")
             review = build_domain_review(restarted_paths)

@@ -55,20 +55,7 @@ class ConformanceTests(unittest.TestCase):
 
     def test_runtime_merge_ready_uses_existing_status_projection(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run_id = _prepared_delegation_run(paths)
-            run_dir = paths.runtime_runs_dir / run_id
-            write_wrapper_contract(
-                run_dir,
-                {
-                    "prompt_dispatched": True,
-                    "hermes_response_observed": True,
-                    "verification_observed": True,
-                    "completion_status": "completed",
-                },
-            )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
-            write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
-            write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
+            run_id, run_dir = _verified_run(paths)
             write_merge_record(run_dir, {"status": "ready", "target_branch": "main", "evidence_refs": ["merge-ready"]})
 
             report = check_runtime_run(paths, run_id)
@@ -81,20 +68,7 @@ class ConformanceTests(unittest.TestCase):
 
     def test_validation_failure_caps_safe_claims(self) -> None:
         with temporary_omh_workspace(resolve_paths) as (root, paths):
-            run_id = _prepared_delegation_run(paths)
-            run_dir = paths.runtime_runs_dir / run_id
-            write_wrapper_contract(
-                run_dir,
-                {
-                    "prompt_dispatched": True,
-                    "hermes_response_observed": True,
-                    "verification_observed": True,
-                    "completion_status": "completed",
-                },
-            )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
-            write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
-            write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
+            run_id, run_dir = _verified_run(paths)
             _corrupt_ci_checks(run_dir)
             write_merge_record(run_dir, {"status": "ready", "target_branch": "main", "evidence_refs": ["merge-ready"]})
 
@@ -116,20 +90,7 @@ class ConformanceTests(unittest.TestCase):
 
     def test_wrapper_session_validation_errors_are_reported(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run_id = _prepared_delegation_run(paths)
-            run_dir = paths.runtime_runs_dir / run_id
-            write_wrapper_contract(
-                run_dir,
-                {
-                    "prompt_dispatched": True,
-                    "hermes_response_observed": True,
-                    "verification_observed": True,
-                    "completion_status": "completed",
-                },
-            )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
-            write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
-            write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
+            run_id, run_dir = _verified_run(paths)
             write_merge_record(run_dir, {"status": "ready", "target_branch": "main", "evidence_refs": ["merge-ready"]})
             _write_invalid_wrapper_session(paths, run_id)
 
@@ -150,20 +111,7 @@ class ConformanceTests(unittest.TestCase):
 
     def test_malformed_wrapper_session_is_reported_as_validation_failure(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            run_id = _prepared_delegation_run(paths)
-            run_dir = paths.runtime_runs_dir / run_id
-            write_wrapper_contract(
-                run_dir,
-                {
-                    "prompt_dispatched": True,
-                    "hermes_response_observed": True,
-                    "verification_observed": True,
-                    "completion_status": "completed",
-                },
-            )
-            write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
-            write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
-            write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
+            run_id, run_dir = _verified_run(paths)
             write_merge_record(run_dir, {"status": "ready", "target_branch": "main", "evidence_refs": ["merge-ready"]})
             _write_malformed_wrapper_session(paths)
 
@@ -255,6 +203,24 @@ def _prepared_delegation_run(paths: OmhPaths) -> str:
     payload = build_coding_delegation_payload(message, source="discord", executor_target="codex")
     write_coding_delegation(run_dir, coding_delegation_record_payload(payload, message))
     return str(run["run_id"])
+
+
+def _verified_run(paths: OmhPaths) -> tuple[str, Path]:
+    run_id = _prepared_delegation_run(paths)
+    run_dir = paths.runtime_runs_dir / run_id
+    write_wrapper_contract(
+        run_dir,
+        {
+            "prompt_dispatched": True,
+            "hermes_response_observed": True,
+            "verification_observed": True,
+            "completion_status": "completed",
+        },
+    )
+    write_delegation(run_dir, {"requested": True, "observed": True, "result": "completed"})
+    write_review_record(run_dir, {"status": "passed", "reviewer": "code-review", "evidence_refs": ["review"]})
+    write_ci_record(run_dir, {"status": "passed", "provider": "local", "checks": ["unit:passed"]})
+    return run_id, run_dir
 
 
 def _observe(paths: OmhPaths, run_id: str, event: str, summary: str) -> None:

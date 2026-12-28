@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from _fixture_files import write_json_fixture
+from _fixture_files import canonical_json_bytes as _canonical_bytes, write_json_fixture
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
 from _routing_assertions import assert_route_action
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_profile_paths
@@ -52,15 +52,6 @@ from omh.coding.pi_family_interop import RUNTIME_CONFIG_FILES, RUNTIME_HOME
 
 
 _discord_delegation = partial(build_chat_interaction_payload, source="discord", mode="delegate")
-
-
-def _canonical_bytes(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
 
 
 _decode_wrapper_json: Callable[[str], object] = json.loads
@@ -661,6 +652,16 @@ class MergeStatusCopyCitesReceiptsTests(unittest.TestCase):
         for text in localized_strings:
             lowered = text.casefold()
             assert_excludes(self, lowered, "has been merged", "ready to merge", "ci passed")
+
+
+def _comparison_table() -> str:
+    return "\n".join(
+        [
+            "| 계열 | 강점 |",
+            "| --- | --- |",
+            "| Hermes | Gateway |",
+        ]
+    )
 
 
 class WrapperContractTests(unittest.TestCase):
@@ -2265,13 +2266,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(code_blocks[0]["language"], "markdown")
 
     def test_native_render_uses_messenger_safe_body_for_tables(self) -> None:
-        body = "\n".join(
-            [
-                "| 계열 | 강점 |",
-                "| --- | --- |",
-                "| Hermes | Gateway |",
-            ]
-        )
+        body = _comparison_table()
         rendering = messenger_rendering_contract(
             visible_prefix="[omh] research",
             first_line="[omh] research - 비교 결과입니다.",
@@ -2299,13 +2294,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(rendered["render_warnings"], [])
 
     def test_native_render_warns_when_messenger_safe_body_is_missing(self) -> None:
-        body = "\n".join(
-            [
-                "| 계열 | 강점 |",
-                "| --- | --- |",
-                "| Hermes | Gateway |",
-            ]
-        )
+        body = _comparison_table()
         rendered = render_native_command_response(
             {
                 "thread_key": "discord:c1:m1",
@@ -2337,13 +2326,7 @@ class WrapperContractTests(unittest.TestCase):
         even after the producer is fixed - it is the shape, not the current
         producer, that has to stay loud.
         """
-        body = "\n".join(
-            [
-                "| 계열 | 강점 |",
-                "| --- | --- |",
-                "| Hermes | Gateway |",
-            ]
-        )
+        body = _comparison_table()
         legacy_rendering = {
             "schema_version": "messenger_route_hint_rendering/v1",
             "profile": "discord",
@@ -2379,13 +2362,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertEqual(rendered["body_text_source"], "messenger_rendering.body_text")
 
     def test_native_render_warns_when_limited_profile_ships_an_untransformed_body(self) -> None:
-        body = "\n".join(
-            [
-                "| 계열 | 강점 |",
-                "| --- | --- |",
-                "| Hermes | Gateway |",
-            ]
-        )
+        body = _comparison_table()
 
         rendered = render_native_command_response(
             {
@@ -2411,13 +2388,7 @@ class WrapperContractTests(unittest.TestCase):
         self.assertNotIn("missing_render_profile", rendered["render_warnings"])
 
     def test_native_render_stays_silent_for_a_rich_profile_body_that_keeps_tables(self) -> None:
-        body = "\n".join(
-            [
-                "| 계열 | 강점 |",
-                "| --- | --- |",
-                "| Hermes | Gateway |",
-            ]
-        )
+        body = _comparison_table()
         rendering = messenger_rendering_contract(
             visible_prefix="[omh] research",
             first_line="[omh] research - 비교 결과입니다.",

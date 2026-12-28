@@ -14,12 +14,12 @@ import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from _test_temp_root import temporary_omh_workspace, temporary_path, temporary_profile_paths, temporary_root
 from _cli_harness import assert_cli_ok, cli_homes, run_cli
 
+from _release_identity_fixture import COMMIT, OTHER_COMMIT, OTHER_TREE, TREE, fake_git_runner
 from omh.maintenance.release import release_evidence_bundle
 from omh.maintenance.release_identity import (
     VERIFY_VERDICTS,
@@ -28,27 +28,6 @@ from omh.maintenance.release_identity import (
     verify_release_evidence_bundle,
 )
 from omh.paths import OmhPaths
-
-COMMIT = "a" * 40
-TREE = "b" * 40
-OTHER_COMMIT = "c" * 40
-OTHER_TREE = "d" * 40
-
-
-def fake_git_runner(*, commit: str = COMMIT, tree: str = TREE, porcelain: str = "", fail: bool = False):
-    def runner(command, **kwargs):
-        if fail:
-            raise OSError("git is not available")
-        args = list(command)
-        if args[-2:] == ["rev-parse", "HEAD"]:
-            return SimpleNamespace(returncode=0, stdout=commit + "\n", stderr="")
-        if args[-2:] == ["rev-parse", "HEAD^{tree}"]:
-            return SimpleNamespace(returncode=0, stdout=tree + "\n", stderr="")
-        if "status" in args:
-            return SimpleNamespace(returncode=0, stdout=porcelain, stderr="")
-        return SimpleNamespace(returncode=1, stdout="", stderr="unexpected command")
-
-    return runner
 
 
 def recorded_bundle(paths: OmhPaths, *, commit: str = COMMIT, tree: str = TREE, artifact: Path | None = None) -> dict:

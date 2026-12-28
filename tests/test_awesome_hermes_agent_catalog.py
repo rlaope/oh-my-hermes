@@ -6,8 +6,8 @@ import unittest
 
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_fields
 from _cli_harness import run_cli
+from _awesome_hermes_fixture import synthetic_item as _synthetic_item
 from omh.catalogs.awesome_hermes_agent import (
-    AwesomeHermesItem,
     PLUGIN_SUBSECTION,
     SOURCE_REPO,
     UPSTREAM_SOURCE_COMMIT,
@@ -17,27 +17,6 @@ from omh.catalogs.awesome_hermes_agent import (
     awesome_hermes_summary,
 )
 from omh.catalogs.awesome_hermes_agent_rules import coverage_for_item
-
-
-def _synthetic_item(
-    *,
-    item_id: str,
-    summary: str,
-    section: str = "Candidate Shelf",
-    subsection: str = "Unmapped Shelf",
-) -> AwesomeHermesItem:
-    return AwesomeHermesItem(
-        id=item_id,
-        name=item_id.replace("-", " ").title(),
-        url=f"https://example.invalid/{item_id}",
-        author="Synthetic",
-        author_url="https://example.invalid",
-        maturity="experimental",
-        section=section,
-        subsection=subsection,
-        summary=summary,
-        readme_line=999,
-    )
 
 
 class AwesomeHermesAgentCatalogTests(unittest.TestCase):

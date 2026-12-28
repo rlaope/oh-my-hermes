@@ -14,8 +14,8 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 
+from _release_identity_fixture import OTHER_COMMIT, OTHER_TREE, fake_git_runner
 from omh.maintenance.release import release_evidence_bundle
 from omh.maintenance.release_identity import (
     build_input_manifest,
@@ -24,30 +24,10 @@ from omh.maintenance.release_identity import (
 )
 from omh.paths import OmhPaths
 
-COMMIT = "a" * 40
-TREE = "b" * 40
-OTHER_COMMIT = "c" * 40
-OTHER_TREE = "d" * 40
 ARCHIVE_DIGEST = "sha256:" + "1" * 64
 OTHER_ARCHIVE_DIGEST = "sha256:" + "2" * 64
 ARTIFACT_DIGEST = "sha256:" + "3" * 64
 OTHER_ARTIFACT_DIGEST = "sha256:" + "4" * 64
-
-
-def fake_git_runner(*, commit: str = COMMIT, tree: str = TREE, porcelain: str = "", fail: bool = False):
-    def runner(command, **kwargs):
-        if fail:
-            raise OSError("git is not available")
-        args = list(command)
-        if args[-2:] == ["rev-parse", "HEAD"]:
-            return SimpleNamespace(returncode=0, stdout=commit + "\n", stderr="")
-        if args[-2:] == ["rev-parse", "HEAD^{tree}"]:
-            return SimpleNamespace(returncode=0, stdout=tree + "\n", stderr="")
-        if "status" in args:
-            return SimpleNamespace(returncode=0, stdout=porcelain, stderr="")
-        return SimpleNamespace(returncode=1, stdout="", stderr="unexpected command")
-
-    return runner
 
 
 def git_bundle(paths: OmhPaths, *, artifact: Path | None = None) -> dict:

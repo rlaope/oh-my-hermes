@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from _fixture_files import canonical_json_bytes as _canonical_bytes
 from _assertions import assert_contains, assert_each_field, assert_excludes, assert_fields
 from _local_package import load_local_package
 from _platform_support import requires_domain_intelligence_store
@@ -43,10 +44,6 @@ DOMAIN_EXPERT_QUESTIONS = tuple(
     )
     for name in _DOMAIN_WORKFLOW_NAMES
 )
-
-
-def _canonical_bytes(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
 class DomainExpertQuestionGoldenTests(unittest.TestCase):

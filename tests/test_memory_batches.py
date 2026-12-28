@@ -52,6 +52,12 @@ def _batch(label: str, *, scope: dict[str, str] | None = None) -> dict[str, obje
     }
 
 
+def _read_candidate(paths, staged: dict) -> tuple[Path, dict]:
+    candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
+    candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+    return candidate_path, candidate
+
+
 def _apply_worker(home: str, batch_id: str, barrier: object, ready: object, queue: object) -> None:
     paths = resolve_paths(Path(home) / ".omh", Path(home) / ".hermes")
     ready.set()
@@ -92,6 +98,15 @@ def _move_project_scope() -> dict:
         },
         "tombstones": {},
     }
+
+
+def _remember_item(paths, staged: dict, item_id: str) -> None:
+    review_memory_update_batch(
+        paths,
+        staged["batch_id"],
+        {item_id: "remember"},
+        reviewer_label="operator-label",
+    )
 
 
 class MemoryBatchTests(TestCase):
@@ -329,8 +344,7 @@ class MemoryBatchTests(TestCase):
         credential = "gh" + "u_" + "a" * 36
         with temporary_omh_paths(resolve_paths) as paths:
             staged = self._stage_and_remember(paths, _batch("tampered-scope"))
-            candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
-            candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+            candidate_path, candidate = _read_candidate(paths, staged)
             candidate["items"][0]["scope"]["ref"] = credential
             write_sorted_json_fixture(candidate_path, candidate)
 
@@ -344,8 +358,7 @@ class MemoryBatchTests(TestCase):
     def test_apply_binds_the_reviewed_operation_before_any_write(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             staged = self._stage_and_remember(paths, _batch("tampered-op"))
-            candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
-            candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+            candidate_path, candidate = _read_candidate(paths, staged)
             candidate["items"][0]["op"] = "forget"
             write_sorted_json_fixture(candidate_path, candidate)
 
@@ -356,8 +369,7 @@ class MemoryBatchTests(TestCase):
     def test_apply_binds_reviewed_target_before_any_write(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             staged = self._stage_and_remember(paths, _batch("tampered-target"))
-            candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
-            candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+            candidate_path, candidate = _read_candidate(paths, staged)
             candidate["items"][0]["target_ref"] = "different-safe-target"
             write_sorted_json_fixture(candidate_path, candidate)
 
@@ -376,8 +388,7 @@ class MemoryBatchTests(TestCase):
             update["from_scope"] = {"kind": "project", "ref": "default"}
             update["to_scope"] = {"kind": "thread", "ref": "thread-1"}
             staged = self._stage_and_remember(paths, batch)
-            candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
-            candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+            candidate_path, candidate = _read_candidate(paths, staged)
             candidate["items"][0]["from_scope"] = {"kind": "project", "ref": "different-project"}
             write_sorted_json_fixture(candidate_path, candidate)
 
@@ -388,8 +399,7 @@ class MemoryBatchTests(TestCase):
     def test_apply_binds_reviewed_retention_before_any_write(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             staged = self._stage_and_remember(paths, _batch("tampered-retention"))
-            candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
-            candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+            candidate_path, candidate = _read_candidate(paths, staged)
             candidate["items"][0]["retention"]["class"] = "durable"
             write_sorted_json_fixture(candidate_path, candidate)
 
@@ -445,8 +455,7 @@ class MemoryBatchTests(TestCase):
     def test_apply_binds_candidate_control_metadata_before_any_write(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             staged = self._stage_and_remember(paths, _batch("tampered-apply-operation"))
-            candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
-            candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+            candidate_path, candidate = _read_candidate(paths, staged)
             candidate["apply_operation_id"] = "op_apply_forged"
             write_sorted_json_fixture(candidate_path, candidate)
 
@@ -499,12 +508,7 @@ class MemoryBatchTests(TestCase):
 
             with patch.object(memory_batches_workflow, "atomic_write_json", side_effect=interrupt_seal):
                 with self.assertRaisesRegex(RuntimeError, "candidate seal interruption"):
-                    review_memory_update_batch(
-                        paths,
-                        staged["batch_id"],
-                        {item_id: "remember"},
-                        reviewer_label="operator-label",
-                    )
+                    _remember_item(paths, staged, item_id)
 
             candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
             self.assertNotIn("review_seals", candidate)
@@ -514,12 +518,7 @@ class MemoryBatchTests(TestCase):
             orphan["forged_authorization"] = "accepted"
             write_sorted_json_fixture(review_path, orphan)
 
-            review_memory_update_batch(
-                paths,
-                staged["batch_id"],
-                {item_id: "remember"},
-                reviewer_label="operator-label",
-            )
+            _remember_item(paths, staged, item_id)
             stored = json.loads(review_path.read_text(encoding="utf-8"))
 
             self.assertNotEqual(stored["reviewed_at"], "2030-01-01T00:00:00Z")
@@ -537,20 +536,14 @@ class MemoryBatchTests(TestCase):
                     {item_id: "refuse"},
                     reviewer_label="operator-label",
                 )
-                candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
-                candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+                candidate_path, candidate = _read_candidate(paths, staged)
                 candidate.pop("review_seals")
                 if mutation == "rewrite_request":
                     candidate["review_request"]["decisions"][item_id] = "remember"
                 write_sorted_json_fixture(candidate_path, candidate)
 
                 with self.assertRaisesRegex(ValueError, "immutable"):
-                    review_memory_update_batch(
-                        paths,
-                        staged["batch_id"],
-                        {item_id: "remember"},
-                        reviewer_label="operator-label",
-                    )
+                    _remember_item(paths, staged, item_id)
 
                 result = apply_approved_memory_update_batch(paths, staged["batch_id"])
                 self._assert_invalid_review(paths, result)
@@ -919,12 +912,7 @@ class MemoryBatchTests(TestCase):
 
             with patch.object(memory_batches_workflow, "atomic_write_json", side_effect=interrupt_seal):
                 with self.assertRaisesRegex(RuntimeError, "candidate seal interruption"):
-                    review_memory_update_batch(
-                        paths,
-                        staged["batch_id"],
-                        {item_id: "remember"},
-                        reviewer_label="operator-label",
-                    )
+                    _remember_item(paths, staged, item_id)
 
             candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
             review_path = paths.memory_dir / "reviews" / f"{candidate['items'][0]['review_id']}.json"
@@ -933,12 +921,7 @@ class MemoryBatchTests(TestCase):
             write_sorted_json_fixture(candidate_path, candidate)
 
             with self.assertRaisesRegex(ValueError, "immutable"):
-                review_memory_update_batch(
-                    paths,
-                    staged["batch_id"],
-                    {item_id: "remember"},
-                    reviewer_label="operator-label",
-                )
+                _remember_item(paths, staged, item_id)
 
     def test_review_rejects_tampered_duplicate_candidate_item_id(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
@@ -957,8 +940,7 @@ class MemoryBatchTests(TestCase):
                 }
             )
             staged = stage_memory_update_batch(paths, batch)
-            candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
-            candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+            candidate_path, candidate = _read_candidate(paths, staged)
             duplicate_id = candidate["items"][0]["item_id"]
             candidate["items"][1]["item_id"] = duplicate_id
             write_sorted_json_fixture(candidate_path, candidate)
@@ -977,8 +959,7 @@ class MemoryBatchTests(TestCase):
         for mutation in ("retention", "review_id"):
             with self.subTest(mutation=mutation), temporary_omh_paths(resolve_paths) as paths:
                 staged = stage_memory_update_batch(paths, _batch(f"review-{mutation}"))
-                candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
-                candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+                candidate_path, candidate = _read_candidate(paths, staged)
                 item_id = candidate["items"][0]["item_id"]
                 if mutation == "retention":
                     candidate["items"][0]["retention"]["class"] = "durable"
@@ -987,12 +968,7 @@ class MemoryBatchTests(TestCase):
                 write_sorted_json_fixture(candidate_path, candidate)
 
                 with self.assertRaises(ValueError):
-                    review_memory_update_batch(
-                        paths,
-                        staged["batch_id"],
-                        {item_id: "remember"},
-                        reviewer_label="operator-label",
-                    )
+                    _remember_item(paths, staged, item_id)
 
                 self.assertFalse((paths.memory_dir / "escaped-review.json").exists())
                 self.assertFalse((paths.memory_dir / "reviews").exists())
@@ -1220,8 +1196,7 @@ class MemoryBatchTests(TestCase):
         for mutation in ("missing", "wrong", "extra"):
             with self.subTest(mutation=mutation), temporary_omh_paths(resolve_paths) as paths:
                 staged = self._stage_and_remember(paths, _batch(f"{mutation}-review-seal"))
-                candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
-                candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+                candidate_path, candidate = _read_candidate(paths, staged)
                 item_id = staged["items"][0]["item_id"]
                 seals = candidate["review_seals"]
                 self.assertIsInstance(seals, dict)
@@ -1259,8 +1234,7 @@ class MemoryBatchTests(TestCase):
                 staged["items"][1]["item_id"]: "defer",
             }
             review_memory_update_batch(paths, staged["batch_id"], decisions, reviewer_label="operator-label")
-            candidate_path = paths.memory_dir / "candidates" / f"{staged['batch_id']}.json"
-            candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+            candidate_path, candidate = _read_candidate(paths, staged)
             removed = candidate["items"].pop()
             candidate["review_seals"].pop(removed["item_id"])
             write_sorted_json_fixture(candidate_path, candidate)
