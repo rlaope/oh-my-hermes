@@ -4,6 +4,17 @@ A standalone Tauri client for a local Hermes Agent installation with OMH. The ap
 identifier is `dev.ohmyhermes.desktop`. It can coexist with omher. It has no dependency on
 omher's build products, terminal emulator, chat history, profiles or process manager.
 
+## Install on macOS
+
+Run `omh desktop install` with an OMH version that includes the Desktop command.
+The installer selects the official build for the current Mac, verifies its
+checksum, bundle identity and signature, and installs it in `~/Applications`.
+Use `omh desktop status` to inspect the installation without a network request.
+The default download requires a published Desktop release. Before publication
+or for a local build, quit Desktop and use
+`omh desktop install --from /path/to/Oh-My-Hermes.app`. A local release ZIP
+also works with its adjacent `.sha256` file. The CLI leaves a running app alone.
+
 ## Start or resume a conversation
 
 1. Launch Oh-My-Hermes. An existing configured Hermes profile with the OMH plugin
@@ -57,7 +68,16 @@ Hermes** for live work. No prompts are queued offline or replayed after an ambig
 
 ## Updates and recovery
 
-Open **Settings → Updates** to see the installed Hermes Agent and OMH versions.
+Open **Settings → Updates** to see installed versions of Hermes Agent, OMH
+and Desktop. When a newer release is available, **Update available** appears
+above the sidebar profile. Open it to review the versions and choose what to
+install. **Update Desktop** is separate from **Update both** and requires the
+app in `~/Applications`. Checks run off the chat thread. They use public release
+metadata from GitHub and the npm registry, without prompts or credentials.
+**Check for updates** refreshes cached results. An unavailable feed is marked
+as such. Set `OMH_DESKTOP_UPDATE_CHECK=0` to disable release checks. Desktop
+also respects the OMH launch and TUI update check opt-outs.
+
 **Update Hermes** and **Update OMH** run the selected installation's updater.
 **Update both** runs Hermes first and stops if that step fails. Confirm once for
 the selected operation. Desktop checks for known running work and decisions.
@@ -67,7 +87,17 @@ The updaters require network access. Their fixed commands are
 `omh update --yes --no-restart-gateway`. Desktop calls OMH through its installed
 Python interpreter and refreshes its own adapter after activation. A shared gateway
 may keep older code until its next restart. A profile repair warning remains
-visible even when the new OMH version is active.
+visible even when the new OMH version is active. During long updates the
+page shows elapsed time and available Hermes stages. A macOS permission
+dialog may be waiting behind another window.
+
+After a successful update, select **Restart Desktop** or **Later**. The shared
+gateway stays running unless you explicitly select it. The gateway has its own
+restart action in **Settings → Updates**. Desktop requests the selected
+profile's guarded Hermes restart. It never overrides a live-work refusal.
+If the gateway refuses, Desktop stays open. Wait until work across the
+affected profiles is idle before trying again. Finish or clear pending drafts
+and attachments before restarting Desktop.
 
 After a disconnect, Desktop retries the local connection with increasing delays.
 Returning to the app or coming online also checks the connection. The renderer

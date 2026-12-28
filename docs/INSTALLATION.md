@@ -11,6 +11,36 @@ AI agents and operators who need a pasteable protocol should use the root
 [Agent Install Protocol](../INSTALL_FOR_AGENTS.md). That protocol defines what
 to run, what to report, and what is still unobserved after install.
 
+## Standalone Desktop installation
+
+To install the standalone Oh-My-Hermes Desktop app on macOS, run
+
+```sh
+omh desktop install
+omh desktop status
+```
+
+The installer downloads the published `omh-desktop-latest` release for Apple
+Silicon or Intel, checks its SHA256 and macOS code signature, and installs it
+to `~/Applications/Oh-My-Hermes.app`. Quit an already running Desktop before
+replacing it. Open the installed app to choose a Hermes profile and continue
+its sessions. This companion is separate from omher. Installing it does not
+change Hermes, OMH, or profile configuration. An unpublished release produces
+a download error and leaves the existing app in place.
+
+Maintainers can install a signed local build with
+
+```sh
+omh desktop install --from /absolute/path/Oh-My-Hermes.app
+omh desktop install --from /absolute/path/Oh-My-Hermes-macos-arm64.zip
+```
+
+A local ZIP requires its adjacent `.zip.sha256` sidecar or an explicit
+`--sha256` digest. Local builds may use an ad hoc signature. A checksum and an
+ad hoc signature do not establish notarization. `omh desktop status --json`
+returns installed metadata without contacting a server. Other operating
+systems remain outside this installer.
+
 ## Runtime state in Hermes profiles (operator reference)
 
 A native Hermes profile must select its own OMH store, or deliberately select

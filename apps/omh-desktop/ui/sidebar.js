@@ -1,3 +1,4 @@
+import { updateNotice } from "./updates.js"
 import { liveWorking, sessionGroup } from "./inbox.js"
 import { keys } from "./shortcuts.js"
 import { attentionItems } from "./attention.js"
@@ -219,7 +220,7 @@ function draw(s) {
           (s.listing ? "Loading conversations…" : "No recent sessions in this profile.") +
           "</p>"
         : "") +
-    '</div><div class="profile row">' +
+    '</div>' + updateNotice(s) + '<div class="profile row">' +
     btn(
       "profiles",
       '<i aria-hidden="true" class="status ' + (connected ? 'online' : 'offline') + '"></i>' +
@@ -251,6 +252,10 @@ export function sidebar(s) {
     s.connected,
     s.restoring,
     s.env?.version,
+    s.env?.hermes_version,
+    s.desktopVersion,
+    s.updateAvailable,
+    s.updating,
     s.offline,
     s.page,
     !!s.nextPage,

@@ -1915,6 +1915,75 @@ class PluginReinstallSafetyTests(unittest.TestCase):
         self.assertFalse(result["changed"])
         self.assertTrue(result["register_smoke"])
 
+    def test_empty_managed_python_caches_do_not_block_reinstall_or_refresh(self) -> None:
+        # A dependency updater can remove .pyc files while leaving these
+        # directories. Reinstall and replacement must accept all three.
+        for parent in (".", "hooks", "tools"):
+            cache = self.target / parent / "__pycache__"
+            if cache.exists():
+                shutil.rmtree(cache)
+            cache.mkdir()
+            self.assertEqual(list(cache.iterdir()), [])
+        result = install_plugin_bundle(self.paths)
+        self.assertFalse(result["changed"])
+        self.assertTrue(result["register_smoke"])
+        self._bundle_change_pending()
+        result = install_plugin_bundle(self.paths)
+        self.assertTrue(result["bundle_files_changed"])
+        self.assertTrue(result["register_smoke"])
+        self.assertFalse((self.target / "obsolete.py").exists())
+
+    def test_empty_cache_names_without_direct_managed_python_sources_are_preserved(self) -> None:
+        for relative in ("desktop/__pycache__", "hooks/__pycache__/__pycache__", "hooks/empty-user-dir",
+                         "hooks/__pycache__/empty-user-dir", "__pycache__/__pycache__"):
+            with self.subTest(relative=relative):
+                cache = self.target / relative
+                cache.mkdir(parents=True)
+                before = (self.target / PLUGIN_MANAGED_MANIFEST).read_bytes()
+                with self.assertRaisesRegex(PluginPackError, "unmanaged plugin entries"):
+                    install_plugin_bundle(self.paths)
+                self.assertTrue(cache.is_dir())
+                self.assertEqual(list(cache.iterdir()), [])
+                self.assertEqual((self.target / PLUGIN_MANAGED_MANIFEST).read_bytes(), before)
+                cache.rmdir()
+
+    @requires_symlinks
+    def test_empty_cache_directory_links_are_preserved(self) -> None:
+        external = self.root / "external-cache"
+        external.mkdir()
+        cache = self.target / "hooks" / "__pycache__"
+        if cache.exists():
+            shutil.rmtree(cache)
+        cache.symlink_to(external, target_is_directory=True)
+        with self.assertRaisesRegex(PluginPackError, "unmanaged plugin entries"):
+            install_plugin_bundle(self.paths)
+        self.assertTrue(cache.is_symlink())
+        self.assertTrue(external.is_dir())
+        self.assertEqual(list(external.iterdir()), [])
+
+    def test_file_added_to_empty_cache_during_staging_is_preserved(self) -> None:
+        from omh.install import plugin_pack as plugin_pack_module
+
+        cache = self.target / "tools" / "__pycache__"
+        if cache.exists():
+            shutil.rmtree(cache)
+        cache.mkdir()
+        self._bundle_change_pending()
+        original_copy = plugin_pack_module._copy_resource_tree
+        before = (self.target / PLUGIN_MANAGED_MANIFEST).read_bytes()
+        extra = cache / "private.txt"
+
+        def inject(root: Any, dest: Path) -> None:
+            original_copy(root, dest)
+            if dest.name == ".omh.installing":
+                extra.write_bytes(b"private late arrival\n")
+
+        with mock.patch.object(plugin_pack_module, "_copy_resource_tree", side_effect=inject):
+            with self.assertRaisesRegex(PluginPackError, "unmanaged plugin entries"):
+                install_plugin_bundle(self.paths)
+        self.assertEqual(extra.read_bytes(), b"private late arrival\n")
+        self.assertEqual((self.target / PLUGIN_MANAGED_MANIFEST).read_bytes(), before)
+
     def test_counterfeit_bytecode_variants_are_preserved(self) -> None:
         import py_compile
 

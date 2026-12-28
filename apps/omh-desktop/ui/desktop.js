@@ -1,4 +1,4 @@
-import { requestUpdate } from "./updates.js"
+import { requestUpdate, checkUpdates, requestRestart, toggleRestartGateway } from "./updates.js"
 import { filterShop, shopAction } from "./shop.js"
 import { restoreSessions, retryDelay, rememberTabs, reopenTabs, toggleDrafts } from "./recovery.js"
 import { createModelCache } from "./modelCache.js"
@@ -433,6 +433,10 @@ async function connect(offline = false) {
     s.defaults = { model: current.model, provider: current.provider }
     const profile = s.env.profiles.find((p) => p.name === s.profile)
     s.profileKey = profile?.home || s.profile
+    s.updateChecked = 0
+    s.updateAvailable = null
+    s.updateChecking = false
+    s.updateCheckError = ""
     s.inbox = createInbox(s.profileKey)
     s.groupBy = grouping(s.profileKey, undefined)
     s.folded = new Set()
@@ -467,7 +471,10 @@ async function connect(offline = false) {
         if (epoch === s.epoch) onDisconnect()
       }
     } else action(refresh)
-    if (!s.offline && !s.restoring) prefetchModels(s.c)
+    if (!s.offline && !s.restoring) {
+      prefetchModels(s.c)
+      void checkForUpdates()
+    }
   } catch (error) {
     if (offline || s.connected || !["starting", "offline", "timeout"].includes(error?.code)) throw error
     const epoch = s.epoch
@@ -1325,7 +1332,7 @@ async function act(element) {
   const [key, idx] = raw.split(":")
   const c = s.c
   if (s.restoring && key === "retryConnection") return recover()
-  if (s.restoring || s.updating) return
+  if (s.restoring || s.updating || s.restarting) return
   const m = s.modal
   if (
     c.pending &&
@@ -1336,6 +1343,7 @@ async function act(element) {
     return notify("Wait for Hermes to acknowledge this message.")
   if (["photo", "photosBack", "photosNext"].includes(key)) return photoAction(s, element, key)
   if (key === "close") return close()
+  if (key === "restartGateway") return toggleRestartGateway(s, render)
   if (key === "confirm" && m?.confirm) {
     close()
     return m.confirm()
@@ -1428,8 +1436,14 @@ async function act(element) {
       const epoch = s.epoch
       if (!s.offline) await refresh()
       if (s.page !== "versions" || epoch !== s.epoch || s.modal) return
-      return requestUpdate(s, idx, { confirmAction, render, notify, invoke: window.__TAURI__.core.invoke, recover })
+      return requestUpdate(s, idx, { confirmAction, render, notify, invoke: window.__TAURI__.core.invoke, recover, restartPrompt })
     }
+    case "checkUpdates":
+      return checkForUpdates(true)
+    case "restart":
+    case "restartShared":
+      if (!s.offline) await refresh()
+      return restartPrompt(key === "restartShared")
     case "versions":
     case "settings":
     case "general":
@@ -1438,6 +1452,7 @@ async function act(element) {
       s.page = key === "versions" ? key : key === "general" || s.offline ? "general" : "memory"
       s.drawer = false
       render()
+      if (s.page === "versions") void checkForUpdates()
       if (s.page === "memory") await memoryAction(s, "memoryRefresh", "", { rpc, render, notify })
       return
     case "backToChat":
@@ -1937,14 +1952,23 @@ document.addEventListener("keydown", (e) => {
     }
   }
 })
+function checkForUpdates(refresh = false) {
+  if (globalThis.navigator?.onLine === false || document.hidden) return
+  return checkUpdates(s, { invoke: window.__TAURI__.core.invoke, render }, refresh)
+}
+function restartPrompt(gatewayOnly = false) {
+  return requestRestart(s, { modal, render, notify, invoke: window.__TAURI__.core.invoke,
+    remember: () => rememberTabs(s, localStorage), recover }, gatewayOnly)
+}
 function focusChanged() {
   probe()
+  void checkForUpdates()
   if (!visibleChat()) return
   markRead()
   render()
 }
 window.addEventListener("focus", focusChanged)
-window.addEventListener("online", () => probe(true))
+window.addEventListener("online", () => { probe(true); void checkForUpdates() })
 window.addEventListener("pageshow", () => probe())
 // A lid wake may deliver no focus or online event. Detect timer drift without
 // polling the gateway during normal use or when the window is hidden.
@@ -1954,6 +1978,9 @@ window.setInterval?.(() => {
   if (now - lastTick > 45000) probe(true)
   lastTick = now
 }, 15000)
+window.setInterval?.(() => {
+  if (!document.hidden && s.page === "versions" && (s.updating || s.restoring) && s.updateStarted) render()
+}, 1000)
 document.addEventListener("visibilitychange", focusChanged)
 followPointer()
 render()
@@ -1965,8 +1992,12 @@ action(async () => {
   })
   await window.__TAURI__.event.listen("desktop-shortcut", ({ payload }) => dispatchShortcut(payload))
   await window.__TAURI__.event.listen("desktop-update", ({ payload }) => {
-    if (!s.updating || !["hermes", "omh"].includes(String(payload.target))) return
-    if (payload.state === "running") s.updating = String(payload.target)
+    if (!s.updating || !["hermes", "omh", "desktop"].includes(String(payload.target))) return
+    if (payload.state === "running") {
+      s.updating = String(payload.target)
+      s.updatePhase = typeof payload.phase === "string" && payload.phase ? payload.phase.slice(0, 180) :
+        ({ hermes: "Checking Hermes and installed profiles", omh: "Updating OMH and syncing profiles", desktop: "Downloading and verifying Desktop" })[payload.target]
+    }
     if (payload.state === "done" || payload.state === "failed")
       s.updateSteps.push({ target: payload.target, ok: payload.state === "done" })
     render()

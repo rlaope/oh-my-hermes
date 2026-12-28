@@ -47,7 +47,7 @@ def _source(data: bytes, name: str) -> dict:
             "src": f"data:image/{kind};base64," + base64.b64encode(data).decode("ascii")}
 
 
-def _read(root: Path, relative: Path) -> bytes:
+def _read(root: Path, relative: Path, *, retained=False) -> bytes:
     """Open every component without following links, including the final file."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     if os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"):
@@ -67,7 +67,7 @@ def _read(root: Path, relative: Path) -> bytes:
         fd = os.open(target, flags | getattr(os, "O_BINARY", 0))
     with os.fdopen(fd, "rb") as f:
         stamp = os.fstat(f.fileno())
-        if not stat.S_ISREG(stamp.st_mode) or stamp.st_nlink != 1:
+        if not stat.S_ISREG(stamp.st_mode) or (stamp.st_nlink != 1 and not retained):
             raise ValueError(_UNAVAILABLE)
         if stamp.st_size > MAX_FILE:
             raise ValueError(_BAD_IMAGE)
@@ -85,7 +85,10 @@ def local_image(root: Path, path: Path, *, retained=False) -> dict:
             or _PRIVATE_NAME.search(path.name)):
         raise ValueError(_UNAVAILABLE)
     try:
-        data = _read(root, relative)
+        # Hermes 1.1.2 links retained native inputs to friendly attachment names.
+        # Their SHA256 path still binds the exact bytes returned below. Other
+        # workspace and cache images must remain single-link files.
+        data = _read(root, relative, retained=retained)
         if retained and (len(relative.parts) != 2
                 or hashlib.sha256(data).hexdigest() != relative.parent.name):
             raise ValueError(_UNAVAILABLE)

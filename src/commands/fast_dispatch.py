@@ -41,6 +41,7 @@ SUBCOMMAND_REGISTRARS: dict[str, tuple[str, str]] = {
     "convert": ("setup", "_add_top_level_commands"),
     "demo": ("demo", "_add_demo_commands"),
     "design": ("design", "_add_design_commands"),
+    "desktop": ("desktop", "_add_desktop_commands"),
     "docs": ("docs", "_add_docs_commands"),
     "doctor": ("setup", "_add_top_level_commands"),
     "ecosystem": ("ecosystem", "_add_ecosystem_commands"),
@@ -130,6 +131,9 @@ def _command_module(module: str):
     Spelled out rather than resolved by name, so every module this file can load is a literal
     import the static safety gates in `tests/test_handoff_safety_contract_enforcement.py` see.
     """
+    if module == "desktop":
+        from . import desktop as loaded
+        return loaded
     if module == "achievements":
         from . import achievements as loaded
         return loaded

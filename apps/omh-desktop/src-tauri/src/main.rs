@@ -268,6 +268,8 @@ fn main() {
             desktop_close_window,
             desktop_reconnect,
             updates::desktop_update,
+            updates::maintenance::desktop_check_updates,
+            updates::maintenance::desktop_restart,
             updates::desktop_marketplace,
             setup::desktop_setup,
             attachments::paste_png,

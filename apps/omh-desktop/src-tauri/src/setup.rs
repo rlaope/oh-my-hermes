@@ -1,14 +1,9 @@
 //! First-run actions are fixed. Terminal owns installation and interactive
 //! sign-in, including all input and output. Discovery never calls this module.
+use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "macos")]
-use std::{
-    env, fs,
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{env, fs, io::Write, os::unix::fs::OpenOptionsExt, process::Command};
 #[cfg(target_os = "macos")]
 use tauri::Manager;
 
@@ -24,8 +19,7 @@ fn shell_path(path: &Path) -> Result<String, String> {
     Ok(format!("'{}'", value.replace('\'', "'\\''")))
 }
 
-#[cfg(target_os = "macos")]
-fn profile_home(root: &Path, name: &str) -> Result<PathBuf, String> {
+pub(super) fn profile_home(root: &Path, name: &str) -> Result<PathBuf, String> {
     if name == "default" {
         return Ok(root.to_path_buf());
     }

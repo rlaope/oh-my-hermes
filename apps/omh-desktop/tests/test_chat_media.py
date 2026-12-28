@@ -87,6 +87,34 @@ class ChatMediaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.preview(row["images"][0]["ref"])
 
+    def test_hermes_retained_hardlink_requires_session_reference_and_matching_digest(self):
+        digest = hashlib.sha256(PNG).hexdigest()
+        stored = self.photo(self.home / "cache/documents/native-inputs" / digest / "upload_one.png")
+        friendly = stored.parents[2] / "files" / "friendly-name.png"
+        friendly.parent.mkdir()
+        os.link(stored, friendly)
+        self.assertEqual(stored.stat().st_nlink, 2)
+        row, = self.history([{"role": "user", "text": f"Review\n@image:{stored}"}])
+        image, = row["images"]
+        self.assertEqual(self.preview(image["ref"])["src"], URI)
+        with self.assertRaises(ValueError):
+            self.preview(str(stored))
+        with self.assertRaises(ValueError):
+            self.preview(image["ref"], session_id="other")
+        offline = Media(self.home)
+        reference, = offline.images("saved", [str(stored)])
+        self.assertEqual(offline.read("saved", reference["ref"])["src"], URI)
+        # A linked alias in the flat image cache has no content identity.
+        flat = self.home / "cache/images/linked.png"
+        flat.parent.mkdir()
+        os.link(stored, flat)
+        reference, = offline.images("saved", [str(flat)])
+        with self.assertRaises(ValueError):
+            offline.read("saved", reference["ref"])
+        friendly.write_bytes(PNG + b"changed")
+        with self.assertRaises(ValueError):
+            self.preview(image["ref"])
+
     def test_embedded_only_answer_including_structured_base64_is_not_lost_or_inlined(self):
         rows = self.history([
             {"role": "assistant", "content": [

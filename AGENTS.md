@@ -200,6 +200,9 @@ and evidence obvious to a reviewer reading the PR without the chat history.
     one of two writes outside OMH and Hermes homes (see mobile pairing), one marked
     block in the shell rc that `omh auto-resume shell remove` takes back byte
     for byte.
+  - **Desktop installation** (`omh desktop install`), explicit and opt-in.
+    Downloads the official macOS archive or installs a local verified bundle
+    to the user Applications folder. See `docs/IMPLEMENTATION-BOUNDARIES.md`.
   - **omher** (`apps/omher/`): not core; every widening is a numbered rule in
     [docs/OMHER-BOUNDARY.md](docs/OMHER-BOUNDARY.md), pinned by
     `tests/test_omher_boundary.py`; read it before touching app behavior, and

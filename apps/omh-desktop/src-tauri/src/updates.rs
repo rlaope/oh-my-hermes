@@ -1,5 +1,6 @@
 //! Opt-in maintenance of the user's installed CLIs. The renderer supplies no
 //! commands, paths, channel, profile, URL, or extra arguments.
+pub(super) mod maintenance;
 use serde_json::{json, Value};
 use std::{
     env,
@@ -25,6 +26,7 @@ pub(super) fn exclusive() -> Result<MutexGuard<'static, ()>, String> {
 enum Target {
     Hermes,
     Omh,
+    Desktop,
 }
 
 impl Target {
@@ -32,12 +34,14 @@ impl Target {
         match self {
             Self::Hermes => "hermes",
             Self::Omh => "omh",
+            Self::Desktop => "desktop",
         }
     }
 
     fn args(self) -> &'static [&'static str] {
         match self {
             Self::Hermes => &["update", "--yes", "--no-gateway-restart"],
+            Self::Desktop => &["-I", "-B", "-c", maintenance::INSTALL_CODE],
             Self::Omh => &[
                 "-I",
                 "-B",
@@ -58,6 +62,7 @@ fn plan(target: &str, confirmed: bool) -> Result<&'static [Target], String> {
     match target {
         "hermes" => Ok(&[Target::Hermes]),
         "omh" => Ok(&[Target::Omh]),
+        "desktop" => Ok(&[Target::Desktop]),
         "both" => Ok(&[Target::Hermes, Target::Omh]),
         _ => Err("Choose Hermes, OMH, or both.".into()),
     }
@@ -158,19 +163,27 @@ impl Installation {
     }
 
     fn command(&self, target: Target) -> Result<Command, String> {
+        if target == Target::Desktop && !maintenance::installed_here(&self.home) {
+            return Err("Desktop can update itself only from ~/Applications/Oh-My-Hermes.app. Use omh desktop install for a new installation.".into());
+        }
         let exe = match target {
             Target::Hermes => self
                 .hermes
                 .as_ref()
                 .ok_or("Hermes launcher not found. Check your Hermes installation.")?,
-            Target::Omh => self
+            Target::Omh | Target::Desktop => self
                 .python
                 .as_ref()
                 .ok_or("OMH interpreter not found. Run OMH setup and retry.")?,
         };
+        let mut cmd = self.base(exe);
+        cmd.args(target.args());
+        Ok(cmd)
+    }
+
+    fn base(&self, exe: &Path) -> Command {
         let mut cmd = Command::new(exe);
-        cmd.args(target.args())
-            .current_dir(&self.home)
+        cmd.current_dir(&self.home)
             .env_clear()
             .envs(self.settings.iter().map(|(key, value)| (*key, value)))
             .env("HOME", &self.home)
@@ -191,7 +204,7 @@ impl Installation {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        Ok(cmd)
+        cmd
     }
 }
 
@@ -211,14 +224,84 @@ fn stop_update(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// Hermes writes one small status object atomically. Only forward known
+/// stage names. CLI output can contain paths and profile details.
+struct Progress(PathBuf);
+impl Progress {
+    fn start() -> Option<Self> {
+        let dir = env::temp_dir().join(format!(
+            "omh-progress-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_nanos()
+        ));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&dir).ok()?;
+        Some(Self(dir.join("stage.json")))
+    }
+    fn label(&self) -> Option<String> {
+        let metadata = self.0.symlink_metadata().ok()?;
+        if !metadata.is_file() || metadata.len() > 2048 {
+            return None;
+        }
+        let data: Value = serde_json::from_slice(&std::fs::read(&self.0).ok()?).ok()?;
+        if data["status"] != "running" {
+            return None;
+        }
+        match data["message"].as_str()? {
+            phase @ ("Downloading updates"
+            | "Updating dependencies"
+            | "Updating Python dependencies"
+            | "Updating Python dependencies (PM)"
+            | "Building the apps"
+            | "Updating Node dependencies"
+            | "Building the TUI"
+            | "Building the web UI"
+            | "Building the Webapp"
+            | "Building the desktop app"
+            | "Packaging the desktop app") => Some(phase.into()),
+            "Restarting Hermes services" => Some("Finalizing Hermes update".into()),
+            _ => None,
+        }
+    }
+}
+impl Drop for Progress {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        if let Some(parent) = self.0.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+}
+
 #[derive(Debug)]
 enum Outcome {
     Finished,
     NeedsRepair,
 }
 
-fn execute(install: &Installation, target: Target, limit: Duration) -> Result<Outcome, String> {
-    let mut child = install.command(target)?.spawn().map_err(|_| {
+fn execute(
+    install: &Installation,
+    target: Target,
+    limit: Duration,
+    mut phase: impl FnMut(&str),
+) -> Result<Outcome, String> {
+    let mut command = install.command(target)?;
+    let progress = (target == Target::Hermes).then(Progress::start).flatten();
+    if let Some(file) = &progress {
+        command
+            .env("HERMES_UPDATE_STATUS_FILE", &file.0)
+            .env("HERMES_UPDATE_UI_ACTIVE", "1");
+    }
+    let mut previous = String::new();
+    let mut child = command.spawn().map_err(|_| {
         format!(
             "Could not launch {}. Check the installation and executable permissions.",
             target.name()
@@ -235,6 +318,7 @@ fn execute(install: &Installation, target: Target, limit: Duration) -> Result<Ou
                 let retry = match target {
                     Target::Hermes => "hermes update --no-gateway-restart",
                     Target::Omh => "omh update --no-restart-gateway",
+                    Target::Desktop => "omh desktop install after quitting Desktop",
                 };
                 return Err(format!(
                     "{} update failed ({status}). Run {retry} in Terminal to see details.",
@@ -242,6 +326,12 @@ fn execute(install: &Installation, target: Target, limit: Duration) -> Result<Ou
                 ));
             }
             Ok(None) if started.elapsed() < limit => {
+                if let Some(label) = progress.as_ref().and_then(Progress::label) {
+                    if previous != label {
+                        phase(&label);
+                        previous = label;
+                    }
+                }
                 thread::sleep(
                     Duration::from_millis(200).min(limit.saturating_sub(started.elapsed())),
                 );
@@ -266,20 +356,23 @@ fn run(
     install: &Installation,
     targets: &[Target],
     limit: Duration,
-    mut notify: impl FnMut(&str, &str),
+    mut notify: impl FnMut(&str, &str, &str),
 ) -> Value {
     let mut steps = Vec::new();
     for &target in targets {
         let name = target.name();
-        notify(name, "running");
-        let result = execute(install, target, limit);
+        let started = Instant::now();
+        notify(name, "running", "");
+        let result = execute(install, target, limit, |phase| {
+            notify(name, "running", phase)
+        });
         let (ok, activated, message) = match result {
             Ok(Outcome::Finished) => (true, true, "Update finished.".into()),
             Ok(Outcome::NeedsRepair) => (false, true, "OMH activated, but a profile needs repair. Run omh doctor and review the affected profiles.".into()),
             Err(reason) => (false, false, reason),
         };
-        notify(name, if ok { "done" } else { "failed" });
-        steps.push(json!({"target": name, "ok": ok, "activated": activated, "message": message}));
+        notify(name, if ok { "done" } else { "failed" }, "");
+        steps.push(json!({"target": name, "elapsedSeconds": started.elapsed().as_secs_f64(), "ok": ok, "activated": activated, "message": message}));
         if !ok {
             break;
         }
@@ -301,13 +394,18 @@ pub async fn desktop_update(
                 .home_dir()
                 .map_err(|_| "Home folder unavailable.")?,
         )?;
-        Ok(run(&install, targets, STEP_LIMIT, |target, state| {
-            let _ = app.emit_to(
-                "main",
-                "desktop-update",
-                json!({"target": target, "state": state}),
-            );
-        }))
+        Ok(run(
+            &install,
+            targets,
+            STEP_LIMIT,
+            |target, state, phase| {
+                let _ = app.emit_to(
+                    "main",
+                    "desktop-update",
+                    json!({"target": target, "state": state, "phase":phase}),
+                );
+            },
+        ))
     })
     .await
     .map_err(|_| "Update interrupted. Check the installed versions before retrying.")?
@@ -386,7 +484,7 @@ printf '%s\n' "$*" >> "$HOME/calls"
                 &self.0,
                 plan(target, true).unwrap(),
                 Duration::from_secs(20),
-                |t, state| events.push(format!("{t} {state}")),
+                |t, state, _| events.push(format!("{t} {state}")),
             );
             (result, events)
         }
@@ -468,7 +566,7 @@ printf '%s\n' "$*" >> "$HOME/calls"
             "{result}"
         );
         fixture.0.hermes = None;
-        assert!(execute(&fixture.0, Target::Hermes, STEP_LIMIT)
+        assert!(execute(&fixture.0, Target::Hermes, STEP_LIMIT, |_| {})
             .unwrap_err()
             .contains("not found"));
     }
@@ -481,11 +579,60 @@ printf '%s\n' "$*" >> "$HOME/calls"
             "(/bin/sleep 0.7; echo late > \"$HOME/late\") &\nwait",
         );
         let started = Instant::now();
-        let err = execute(&fixture.0, Target::Hermes, Duration::from_millis(120)).unwrap_err();
+        let err = execute(
+            &fixture.0,
+            Target::Hermes,
+            Duration::from_millis(120),
+            |_| {},
+        )
+        .unwrap_err();
         assert!(err.contains("timed out"));
         assert!(started.elapsed() < Duration::from_secs(2));
         thread::sleep(Duration::from_millis(800));
         assert!(!fixture.0.home.join("late").exists());
+    }
+
+    #[test]
+    fn gate_rejects_unknown_profiles_and_never_overrides_live_work() {
+        let fixture = Fixture::new();
+        let launcher = fixture.0.hermes.as_ref().unwrap();
+        write_cli(
+            launcher,
+            r#"
+case "$*" in
+  "-p default gateway restart --help") echo "--interrupt --detach" ;;
+  "-p default gateway restart --detach") echo tried > "$HOME/requested"; exit 1 ;;
+  *) echo unexpected > "$HOME/unexpected"; exit 5 ;;
+esac
+"#,
+        );
+        assert!(maintenance::gateway_restart(&fixture.0, "--all").is_err());
+        assert!(maintenance::gateway_restart(&fixture.0, "default").is_err());
+        assert!(fixture.0.home.join("requested").exists());
+        assert!(!fixture.0.home.join("unexpected").exists());
+        write_cli(launcher, "echo --detach");
+        assert!(maintenance::gateway_restart(&fixture.0, "default")
+            .unwrap_err()
+            .contains("safe restart"));
+    }
+
+    #[test]
+    fn private_stage_only_displays_recognized_hermes_messages() {
+        let progress = Progress::start().unwrap();
+        let path = progress.0.clone();
+        for (status, msg, expected) in [
+            ("running", "Building the TUI", Some("Building the TUI")),
+            ("running", "arbitrary CLI output", None),
+            ("finished", "Building the TUI", None),
+        ] {
+            fs::write(&path, json!({"status":status,"message":msg}).to_string()).unwrap();
+            assert_eq!(progress.label().as_deref(), expected);
+        }
+        drop(progress);
+        assert!(!path.parent().unwrap().exists());
+        let fixture = Fixture::new();
+        assert!(plan("desktop", false).is_err());
+        assert!(fixture.0.command(Target::Desktop).is_err());
     }
 
     #[test]
