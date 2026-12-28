@@ -21,7 +21,7 @@ from dataclasses import dataclass
 import re
 from typing import Any
 
-from .style import Line, Span, Style
+from .style import Line, Span, Style, media_mark
 
 PREVIEW_MAX_COLS = 64  # Hermes' cap (methods_images._MAX_PREVIEW_COLS)
 PREVIEW_MAX_ROWS = 16
@@ -34,6 +34,7 @@ TRANSMIT_MAX_CHARS = 4 * 1024 * 1024
 
 MODE_KITTY = "kitty"
 MODE_UNICODE = "unicode"
+MODE_DIRECT = "direct"  # a kitty picture placed on the rows themselves, where placeholders do not paint (Zellij)
 
 PLACEHOLDER = "\U0010eeee"  # kitty's Unicode placeholder for a cell of a virtual placement
 UPPER_HALF = "▀"
@@ -184,6 +185,20 @@ def preview_from(result: Mapping[str, Any]) -> Preview | None:
         return None
     image_id = int(_CHUNK.match(transmit).group(1))  # the first chunk's control, checked just above
     return Preview(MODE_KITTY, cols, rows, lines, transmit=transmit, image_id=image_id)
+
+
+def placed(preview: Preview, column: int) -> Preview:
+    """A kitty `preview` as blank rows that draw it once, as they reach scrollback, `column` cells from the left.
+
+    The last row carries the picture: back up to the first, send it where the cursor is without moving it (`C=1`),
+    and return. Only the control word of Hermes' validated transmit changes (the virtual placement and its id go)."""
+    up = f"\x1b[{preview.rows - 1}A" if preview.rows > 1 else ""
+    right = f"\x1b[{column}C" if column else ""
+    # No `i=`: sending an id again drops the placements it already has, and one file can be shown twice.
+    picture = re.sub(r"a=T,U=1,i=\d+,", "a=T,C=1,", preview.transmit, count=1)
+    blank: Line = (Span("\u2800" * preview.cols),)  # looks blank, yet is no room for the wallpaper (`screen`)
+    lines = (*(blank,) * (preview.rows - 1), (*blank, media_mark(f"\x1b7{up}\r{right}{picture}\x1b8")))
+    return Preview(MODE_DIRECT, preview.cols, preview.rows, lines)
 
 
 # ── Omher inline media (images, animated GIFs, videos) ───────────────────────

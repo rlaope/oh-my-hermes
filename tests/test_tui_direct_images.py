@@ -1,0 +1,62 @@
+"""Direct kitty placement, the graphics query's answer and the visuals line a picture-drawing screen gets."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from _local_package import load_local_package
+
+load_local_package()
+
+from omh.plugin_bundle.omh.console_choices import GRAPHICS_FILE_ENV, VISUALS_LINE, visuals_line
+from omh.tui.inline_image import MODE_DIRECT, MODE_KITTY, Preview, placed
+from omh.tui.keys import KeyDecoder
+from omh.tui.style import media_of
+from omh.tui.theme import DEFAULT_THEME
+from omh.tui.transcript import ImageBlock, Transcript, UserBlock
+
+TRANSMIT = "\x1b_Ga=T,U=1,i=42,c=4,r=3,f=100,q=2,m=0;QUJD\x1b\\"
+
+
+class DirectPlacementTests(unittest.TestCase):
+    def test_the_last_row_places_the_picture_from_the_first_without_an_id(self) -> None:
+        preview = placed(Preview(MODE_KITTY, 4, 3, (), TRANSMIT, 42), 5)
+        self.assertEqual((preview.mode, len(preview.lines)), (MODE_DIRECT, 3))
+        self.assertEqual([media_of(line) for line in preview.lines[:2]], [None, None])
+        self.assertEqual(
+            media_of(preview.lines[2]),
+            "\x1b7\x1b[2A\r\x1b[5C\x1b_Ga=T,C=1,c=4,r=3,f=100,q=2,m=0;QUJD\x1b\\\x1b8",
+        )
+
+
+class DirectRowsTests(unittest.TestCase):
+    def test_the_picture_survives_under_a_prompt_and_under_a_tool_call(self) -> None:
+        preview = placed(Preview(MODE_KITTY, 4, 3, (), TRANSMIT, 42), 5)
+        for block in (UserBlock("look", images=("[Image #1]",), previews=(preview,)), ImageBlock("a.png", preview)):
+            transcript = Transcript()
+            transcript.add_aside(block)
+            lines = transcript.take_stable_lines(60, DEFAULT_THEME, final=True)
+            self.assertEqual(sum(media_of(line) is not None for line in lines), 1, type(block).__name__)
+
+
+class GraphicsAnswerTests(unittest.TestCase):
+    def test_a_late_answer_types_nothing(self) -> None:
+        keys = KeyDecoder().feed(b"\x1b_Gi=31;OK\x1b\\x")
+        self.assertEqual("".join(key.char for key in keys), "x")
+
+
+class VisualsLineTests(unittest.TestCase):
+    def test_only_a_tui_session_whose_marker_exists_gets_the_line(self) -> None:
+        with tempfile.NamedTemporaryFile() as marker, patch.dict(os.environ, {GRAPHICS_FILE_ENV: marker.name}):
+            self.assertEqual(visuals_line("tui", [], is_first_turn=True), VISUALS_LINE)
+            self.assertEqual(visuals_line("telegram", [], is_first_turn=True), "")
+            self.assertEqual(visuals_line("tui", [], is_first_turn=False), "")
+        with patch.dict(os.environ, {GRAPHICS_FILE_ENV: marker.name}):
+            self.assertEqual(visuals_line("tui", [], is_first_turn=True), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

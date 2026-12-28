@@ -186,6 +186,10 @@ _DEVICE_ATTRIBUTES_REPLY = re.compile(rb"\x1b\[\?[0-9;]*c")
 _KITTY_FLAGS_REPLY = re.compile(rb"\x1b\[\?[0-9]*u")
 # XTVERSION: asks the terminal its name and version; the answer is `ESC P > | name ST` (ST is `ESC \`, or BEL).
 XTVERSION_QUERY = f"{CSI}>0q"
+# Asks whether the terminal speaks the kitty graphics protocol (a one pixel image it only checks, `a=q`); one that
+# does answers `OK` before the attributes. The environment cannot say this behind a multiplexer such as Zellij.
+KITTY_GRAPHICS_QUERY = "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"
+_KITTY_GRAPHICS_REPLY = re.compile(rb"\x1b_Gi=31;([^\x1b]*)\x1b\\")
 _XTVERSION_REPLY = re.compile(rb"\x1bP>\|([^\x1b\x07]*)(?:\x1b\\|\x07)")
 # The terminals an XTVERSION name may get the kitty flags pushed on an answer, by its first word, any case: the
 # ones known to read flag 1 as the TUI does. Ghostty is not one (its kitty mode drops Alt from Backspace).
@@ -265,6 +269,7 @@ def terminal_name(environ: Mapping[str, str]) -> str:
 
 
 INLINE_KITTY = "kitty"
+INLINE_DIRECT = "direct"  # kitty graphics placed on the rows (the terminal answered `KITTY_GRAPHICS_QUERY`)
 INLINE_UNICODE = "unicode"
 # The first omher release that paints kitty Unicode placeholders and says its version in `TERM_PROGRAM_VERSION`.
 OMHER_PLACEHOLDER_VERSION = (1, 1, 4)
@@ -447,6 +452,10 @@ class Terminal:
         )
         self._name_query = XTVERSION_QUERY if self._push_on_answer and name == environ.get("TERM", "") else ""
         # True while the richer key reports are asked for. Asked, not reported: see the module docstring.
+        # tmux and screen do not pass the query on, and Terminal.app prints what it does not know.
+        quiet = environ.get("TMUX") or environ.get("STY") or environ.get("TERM_PROGRAM") == "Apple_Terminal"
+        self._graphics_query = "" if quiet or environ.get("HERMES_PTY_HOST") == "dashboard" else KITTY_GRAPHICS_QUERY
+        self.kitty_graphics = False  # the terminal answered the graphics query `OK`
         self.keyboard_protocol = False
         # True while mouse reports are on (`set_mouse`), and while they include a held button's motion.
         self.mouse_reporting = False
@@ -581,9 +590,14 @@ class Terminal:
         report as an unknown key, which types nothing.
         """
         self.write(
-            BACKGROUND_QUERY + CURSOR_POSITION_QUERY + self._name_query + self._keyboard_query + DEVICE_ATTRIBUTES_QUERY
+            BACKGROUND_QUERY + CURSOR_POSITION_QUERY + self._graphics_query + self._name_query + self._keyboard_query
+            + DEVICE_ATTRIBUTES_QUERY
         )
         data = self._read_answers(timeout)
+        graphics = _KITTY_GRAPHICS_REPLY.search(data)
+        if graphics is not None:  # an answer to a query, never a key
+            self.kitty_graphics = graphics.group(1) == b"OK"
+            data = data[: graphics.start()] + data[graphics.end() :]
         answered = _DEVICE_ATTRIBUTES_REPLY.search(data)
         flags = _KITTY_FLAGS_REPLY.search(data, 0, answered.start()) if answered is not None else None
         named = _XTVERSION_REPLY.search(data, 0, answered.start()) if answered is not None else None

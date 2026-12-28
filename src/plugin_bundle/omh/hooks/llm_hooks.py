@@ -30,7 +30,7 @@ from ..awareness import (
 )
 from ..memory_admission import read_project_memory_policy
 from ..metadata import MEMORY_PROVIDER_NAME
-from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line
+from ..console_choices import CONSOLE_CHOICES_LINE, console_choices_line, visuals_line
 from ..context_brief import build_context_brief
 from ..degradation import (
     COMPONENT_CAPABILITY_POLICY_READ,
@@ -1435,6 +1435,9 @@ def _turn_context(**kwargs) -> dict[str, object] | None:
                 and _lean_file_only_turn(session_tools, kwargs)
             ):
                 context_parts.append(console_choices)
+            visuals = visuals_line(kwargs.get("platform"), kwargs.get("conversation_history"), is_first_turn=is_first_turn)
+            if visuals:
+                context_parts.append(visuals)
         budget_context = context_budget_continuation(
             omh_home, session_id, str(kwargs.get("model", "") or "")
         )

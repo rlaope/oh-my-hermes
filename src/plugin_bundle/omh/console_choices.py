@@ -42,6 +42,7 @@ Stdlib only; this ships in the plugin bundle, which may not import `omh`.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 import json
 from typing import Final
@@ -66,6 +67,13 @@ CONSOLE_CHOICES_LINE: Final = (
     "clarify, not a prose list: 2-5 lines of context in your reply first, then one question line under 140 "
     "characters ending in ?, 2-4 choices as `label — short clause`, the recommended one first. A closing offer of "
     "optional further work stays prose."
+)
+# Set by the OMH TUI for its gateway; the file exists while its terminal draws pictures (`tui/app.py`).
+GRAPHICS_FILE_ENV: Final = "OMH_GRAPHICS_FILE"
+VISUALS_LINE: Final = (
+    "[OMH Visuals] This screen draws images inline: show rather than tell. When a follow-up has something to see "
+    "(a UI, chart, diagram, page or before/after), make the image or look at it with vision_analyze so it appears, "
+    "then say what it shows in a line or two. No decorative images."
 )
 TIMED_OUT_LINE: Final = (
     "[OMH Console Choices] Your last clarify timed out before the person answered. If their message leaves "
@@ -131,7 +139,7 @@ def clarify_timed_out_since_person_spoke(history: object) -> bool:
     return bool(last)
 
 
-def _line_dropped(history: object) -> bool:
+def _line_dropped(history: object, line: str = CONSOLE_CHOICES_LINE) -> bool:
     """Whether the host replays injections (a user row carries `api_content`) and none carries the line any more.
 
     True after a compaction or a resume dropped the first turn's injection, so
@@ -152,7 +160,7 @@ def _line_dropped(history: object) -> bool:
         replayed = True
         clean = row.get("content")
         injected = api_content[len(clean):] if isinstance(clean, str) and api_content.startswith(clean) else api_content
-        if CONSOLE_CHOICES_LINE in injected:
+        if line in injected:
             return False
     return replayed
 
@@ -173,3 +181,12 @@ def console_choices_line(platform: object, history: object, *, is_first_turn: bo
     if person_turn and clarify_timed_out_since_person_spoke(history):
         return TIMED_OUT_LINE
     return CONSOLE_CHOICES_LINE if is_first_turn or _line_dropped(history) else ""
+
+
+def visuals_line(platform: object, history: object, *, is_first_turn: bool) -> str:
+    """The show-don't-tell line for a session whose screen draws pictures, else "": on its first turn, and again
+    when a compaction dropped it."""
+    marker = os.environ.get(GRAPHICS_FILE_ENV, "")
+    if str(platform or "").strip().casefold() != "tui" or not marker or not os.path.exists(marker):
+        return ""
+    return VISUALS_LINE if is_first_turn or _line_dropped(history, VISUALS_LINE) else ""
