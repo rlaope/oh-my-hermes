@@ -182,14 +182,22 @@ class PreVerifyHookTests(unittest.TestCase):
         self.assertEqual(hook["payload_fields"], capability_tool._standalone_hook_payload_fields("pre_verify"))
 
     def test_core_and_standalone_hook_payload_fields_agree_on_every_hook(self) -> None:
-        # The two bodies are character-identical by convention and nothing else
-        # asserts it beyond `pre_verify`, so editing one and not the other
-        # would ship a bundle advertising different payload fields than the core.
+        # Pin the shared field lists independently of both manifest readers.
+        expected = {
+            "pre_llm_call": [
+                "omh_awareness_primer", "omh_context_brief", "omh_route_hint", "omh_degradation",
+                "omh_active_workflow", "omh_context_budget", "bounded_status_context", "redacted",
+            ],
+            "pre_tool_call": ["context", "action", "message"],
+            "on_session_end": ["session_summary", "metadata_only"],
+            "pre_verify": ["coding", "attempt", "changed_path_count", "changed_path_categories", "action", "message", "redacted"],
+        }
         hooks = hook_manifest()["plugin_hooks"]
         self.assertTrue(hooks)
 
         for hook in hooks:
             with self.subTest(hook=hook["name"]):
+                self.assertEqual(hook["payload_fields"], expected.get(hook["name"], []))
                 self.assertEqual(
                     hook["payload_fields"],
                     capability_tool._standalone_hook_payload_fields(hook["name"]),

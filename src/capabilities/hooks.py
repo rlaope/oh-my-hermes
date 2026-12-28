@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..plugin_bundle.omh import metadata as _metadata
 from ..plugin_bundle.omh.metadata import PROVIDED_HOOKS, PROVIDED_TOOLS
 from .schema import HOOK_EVENT_CAPABILITY_SCHEMA_VERSION, PREPARED_NOT_OBSERVED
 
@@ -7,34 +8,8 @@ from .schema import HOOK_EVENT_CAPABILITY_SCHEMA_VERSION, PREPARED_NOT_OBSERVED
 def hook_manifest() -> dict[str, object]:
     return {
         "schema_version": HOOK_EVENT_CAPABILITY_SCHEMA_VERSION,
-        "plugin_tools": [
-            {
-                "name": name,
-                "supported_by_plugin_bundle": True,
-                "supported_by_wrapper_contract": name
-                in {"omh_status"},
-                # A host without the plugin can still reach these through the
-                # command line. `omh_loop` belongs here because `omh loop`
-                # covers every action the tool exposes and more, so a host that
-                # cannot load the tool loses no Loop capability -- only the
-                # shell-free path to it.
-                "supported_by_cli_backend": name
-                in {"omh_loop"},
-                "cli_backend_surface": _cli_backend_surface(name),
-                "observed_in_this_environment": False,
-            }
-            for name in PROVIDED_TOOLS
-        ],
-        "plugin_hooks": [
-            {
-                "name": name,
-                "supported_by_plugin_bundle": True,
-                "payload_fields": _hook_payload_fields(name),
-                "claim_boundary": "Hook availability is not proof that Hermes loaded or invoked the plugin.",
-                "observed_in_this_environment": False,
-            }
-            for name in PROVIDED_HOOKS
-        ],
+        "plugin_tools": _metadata.tool_records(PROVIDED_TOOLS),
+        "plugin_hooks": _metadata.hook_records(PROVIDED_HOOKS),
         "wrapper_events": [
             _wrapper_event("prompt_submitted", ("source", "message_length", "message_sha256")),
             _wrapper_event("native_command_registered", ("source", "command", "registration_schema")),
@@ -72,34 +47,5 @@ def _wrapper_event(name: str, payload_fields: tuple[str, ...]) -> dict[str, obje
     }
 
 
-def _cli_backend_surface(name: str) -> str:
-    if name == "omh_loop":
-        return "omh loop"
-    if name == "omh_todo":
-        return "omh runtime todo"
-    return ""
-
-
-def _hook_payload_fields(name: str) -> list[str]:
-    if name == "pre_llm_call":
-        return [
-            "omh_awareness_primer",
-            "omh_context_brief",
-            "omh_route_hint",
-            "omh_degradation",
-            "omh_active_workflow",
-            "omh_context_budget",
-            "bounded_status_context",
-            "redacted",
-        ]
-    if name == "pre_tool_call":
-        return ["context", "action", "message"]
-    if name == "post_tool_call":
-        # A pure observer: it closes the in-flight ledger entry for the HUD
-        # liveness signal and never returns a directive to the host.
-        return []
-    if name == "on_session_end":
-        return ["session_summary", "metadata_only"]
-    if name == "pre_verify":
-        return ["coding", "attempt", "changed_path_count", "changed_path_categories", "action", "message", "redacted"]
-    return []
+_cli_backend_surface = _metadata.cli_backend_surface
+_hook_payload_fields = _metadata.hook_payload_fields
