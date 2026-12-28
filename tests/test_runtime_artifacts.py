@@ -20,6 +20,7 @@ from omh.chat_router import route_chat_message, routing_record_payload
 from omh.coding_delegation import build_coding_delegation_payload, coding_delegation_record_payload
 from omh.coding.executor_local_workflow import build_executor_local_workflow
 from omh.executor_progress import build_progress_binding, build_safe_progress_signal, observe_executor_progress, write_progress_binding
+from _executor_progress_fixtures import explicit_signal, write_run_binding
 from omh.runtime_artifacts import (
     DEFAULT_RUN_HISTORY_LIMIT,
     append_journal_observation,
@@ -1518,21 +1519,12 @@ class RuntimeArtifactTests(unittest.TestCase):
     def test_show_run_includes_executor_progress_without_gate_evidence(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id=run["run_id"],
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                    now="2026-06-24T00:00:00Z",
-                ),
+            binding = write_run_binding(
+                paths, run["run_id"], "codex",
+                codex_session_ref="codex-session-1",
+                now="2026-06-24T00:00:00Z",
             )
-            signal = build_safe_progress_signal(
-                executor_profile="codex",
-                explicit_event_type="diff_started",
-                explicit_summary="Codex started editing files.",
-            )
+            signal = explicit_signal("codex", "diff_started", "Codex started editing files.")
             observe_executor_progress(paths, binding, signal, observed_at="2026-06-24T00:01:00Z")
 
             shown = show_run(paths, run["run_id"])
@@ -1598,15 +1590,7 @@ class RuntimeArtifactTests(unittest.TestCase):
     def test_show_run_and_export_drop_invalid_executor_progress_payloads(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id=run["run_id"],
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                ),
-            )
+            binding = write_run_binding(paths, run["run_id"], "codex", codex_session_ref="codex-session-1")
             progress_dir = paths.runtime_runs_dir / run["run_id"] / "executor_progress"
             (progress_dir / "events.jsonl").write_text(
                 json.dumps(
@@ -1721,59 +1705,35 @@ class RuntimeArtifactTests(unittest.TestCase):
                 }
             ),
         )
-        self.assertIn(
-            "merge merged status requires merge_commit or evidence_refs",
-            validate_merge_record(
+
+        def invalid_merge(status: str, *, observed: bool, ready: bool, merged: bool):
+            return validate_merge_record(
                 {
                     "schema_version": 1,
                     "run_id": "run-1",
                     "updated_at": "now",
-                    "observed": True,
-                    "ready": True,
-                    "merged": True,
-                    "status": "merged",
+                    "observed": observed,
+                    "ready": ready,
+                    "merged": merged,
+                    "status": status,
                     "target_branch": "main",
                     "merge_commit": "",
                     "evidence_refs": [],
                     "summary": "",
                 }
-            ),
+            )
+
+        self.assertIn(
+            "merge merged status requires merge_commit or evidence_refs",
+            invalid_merge("merged", observed=True, ready=True, merged=True),
         )
         self.assertIn(
             "merge not_ready status requires ready=false",
-            validate_merge_record(
-                {
-                    "schema_version": 1,
-                    "run_id": "run-1",
-                    "updated_at": "now",
-                    "observed": False,
-                    "ready": True,
-                    "merged": False,
-                    "status": "not_ready",
-                    "target_branch": "main",
-                    "merge_commit": "",
-                    "evidence_refs": [],
-                    "summary": "",
-                }
-            ),
+            invalid_merge("not_ready", observed=False, ready=True, merged=False),
         )
         self.assertIn(
             "merge blocked status requires merged=false",
-            validate_merge_record(
-                {
-                    "schema_version": 1,
-                    "run_id": "run-1",
-                    "updated_at": "now",
-                    "observed": True,
-                    "ready": False,
-                    "merged": True,
-                    "status": "blocked",
-                    "target_branch": "main",
-                    "merge_commit": "",
-                    "evidence_refs": [],
-                    "summary": "",
-                }
-            ),
+            invalid_merge("blocked", observed=True, ready=False, merged=True),
         )
 
     def test_runtime_validation_rejects_merge_ready_before_upstream_gates(self) -> None:

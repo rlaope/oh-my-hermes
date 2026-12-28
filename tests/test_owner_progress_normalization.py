@@ -47,7 +47,6 @@ from omh.executor_progress import (  # noqa: E402
     PROGRESS_SUMMARY_SOURCES,
     TERMINAL_EVENT_TYPES,
     ExecutorProgressError,
-    build_progress_binding,
     build_progress_event,
     build_safe_progress_signal,
     correlation_root_for,
@@ -56,6 +55,7 @@ from omh.executor_progress import (  # noqa: E402
     progress_event_normalization,
     update_binding_reporter_state,
 )
+from _executor_progress_fixtures import build_run_binding
 from omh.owner_progress_normalization import (  # noqa: E402
     MAPPING_CONFIDENCES,
     MAPPING_NOTES,
@@ -100,6 +100,15 @@ _PROFILE_BY_OWNER = {
     "pi-family-runtime": "pi_family_runtime",
     "hermes": "hermes_local",
 }
+
+
+def _event_for_signal(binding: dict, signal: dict) -> dict:
+    return build_progress_event(
+        binding,
+        event_type=infer_progress_event_type(signal),
+        signal=signal,
+        observed_at=_NOW,
+    )
 
 
 def _paths(root: Path) -> OmhPaths:
@@ -596,19 +605,12 @@ class EndStateNeedsCorroborationTests(unittest.TestCase):
             with self.subTest(owner=owner, source_event=source_event):
                 profile = _PROFILE_BY_OWNER[owner]
                 signal = self._signal(owner, source_event)
-                binding = build_progress_binding(
-                    target_type="run",
-                    target_id="run-836",
-                    executor_profile=profile,
+                binding = build_run_binding(
+                    "run-836", profile,
                     observed_hermes_execution=profile == "hermes_local",
                     now=_NOW,
                 )
-                event = build_progress_event(
-                    binding,
-                    event_type=infer_progress_event_type(signal),
-                    signal=signal,
-                    observed_at=_NOW,
-                )
+                event = _event_for_signal(binding, signal)
                 updated = update_binding_reporter_state(binding, event, reported=True, reported_at=_NOW)
                 self.assertEqual(updated["state"], "active")
                 self.assertEqual(event["event_type"], UNMAPPED_NORMALIZED_EVENT)
@@ -746,19 +748,12 @@ class CallerReportedNarrationCannotCorroborateItselfTests(unittest.TestCase):
         )
 
     def _event_and_binding_state(self, profile: str, signal: dict) -> tuple[dict, str]:
-        binding = build_progress_binding(
-            target_type="run",
-            target_id="run-813-self-corroboration",
-            executor_profile=profile,
+        binding = build_run_binding(
+            "run-813-self-corroboration", profile,
             observed_hermes_execution=profile == "hermes_local",
             now=_NOW,
         )
-        event = build_progress_event(
-            binding,
-            event_type=infer_progress_event_type(signal),
-            signal=signal,
-            observed_at=_NOW,
-        )
+        event = _event_for_signal(binding, signal)
         updated = update_binding_reporter_state(binding, event, reported=True, reported_at=_NOW)
         return event, str(updated["state"])
 
@@ -1028,18 +1023,8 @@ class AnExplicitEventCannotLaunderAnOwnerWordTests(unittest.TestCase):
 
     def test_the_refusal_keeps_the_raw_word_and_says_which_refusal_it_was(self) -> None:
         signal = self._signal("claude_code", "workflow_completed")
-        binding = build_progress_binding(
-            target_type="run",
-            target_id="run-813-explicit",
-            executor_profile="claude_code",
-            now=_NOW,
-        )
-        event = build_progress_event(
-            binding,
-            event_type=infer_progress_event_type(signal),
-            signal=signal,
-            observed_at=_NOW,
-        )
+        binding = build_run_binding("run-813-explicit", "claude_code", now=_NOW)
+        event = _event_for_signal(binding, signal)
         record = progress_event_normalization(event)
         self.assertEqual(record["source_event"], "workflow_completed")
         self.assertEqual(record["mapping_note"], "self_reported_end_state_not_corroborated")
@@ -1076,18 +1061,8 @@ class ARefusedEndStateCannotBeResurrectedTests(unittest.TestCase):
             executor_profile="claude_code",
             profile_progress_summary=dict(summary),
         )
-        binding = build_progress_binding(
-            target_type="run",
-            target_id="run-813-stored",
-            executor_profile="claude_code",
-            now=_NOW,
-        )
-        return build_progress_event(
-            binding,
-            event_type=infer_progress_event_type(signal),
-            signal=signal,
-            observed_at=_NOW,
-        )
+        binding = build_run_binding("run-813-stored", "claude_code", now=_NOW)
+        return _event_for_signal(binding, signal)
 
     def test_re_inference_over_the_stored_signal_reaches_the_same_verdict(self) -> None:
         for summary in (
@@ -1135,12 +1110,7 @@ class ARefusedEndStateCannotBeResurrectedTests(unittest.TestCase):
         )
 
         with temporary_project(_paths) as paths:
-            binding = build_progress_binding(
-                target_type="run",
-                target_id="run-813-projection",
-                executor_profile="claude_code",
-                now=_NOW,
-            )
+            binding = build_run_binding("run-813-projection", "claude_code", now=_NOW)
             signal = build_safe_progress_signal(
                 executor_profile="claude_code",
                 profile_progress_summary={
@@ -1148,12 +1118,7 @@ class ARefusedEndStateCannotBeResurrectedTests(unittest.TestCase):
                     "latest_progress_event": {"event_type": "workflow_completed"},
                 },
             )
-            event = build_progress_event(
-                binding,
-                event_type=infer_progress_event_type(signal),
-                signal=signal,
-                observed_at=_NOW,
-            )
+            event = _event_for_signal(binding, signal)
             write_progress_binding(paths, binding)
             append_progress_event(paths, binding, event)
             projection = project_active_executor_status(paths, now=_NOW)
@@ -1434,19 +1399,9 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
     """DEFECT 7: an operator seeing `unmapped_source_event` can reach the reasoning."""
 
     def _event(self, **signal_kwargs: object) -> dict:
-        binding = build_progress_binding(
-            target_type="run",
-            target_id="run-836-consumer",
-            executor_profile="codex",
-            now=_NOW,
-        )
+        binding = build_run_binding("run-836-consumer", "codex", now=_NOW)
         signal = build_safe_progress_signal(executor_profile="codex", **signal_kwargs)
-        return build_progress_event(
-            binding,
-            event_type=infer_progress_event_type(signal),
-            signal=signal,
-            observed_at=_NOW,
-        )
+        return _event_for_signal(binding, signal)
 
     def test_a_refused_word_explains_itself_from_the_stored_event_alone(self) -> None:
         event = self._event(
@@ -1500,12 +1455,7 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
         )
 
         with temporary_project(_paths) as paths:
-            binding = build_progress_binding(
-                target_type="run",
-                target_id="run-836-projection",
-                executor_profile="codex",
-                now=_NOW,
-            )
+            binding = build_run_binding("run-836-projection", "codex", now=_NOW)
             signal = build_safe_progress_signal(
                 executor_profile="codex",
                 codex_progress_summary={
@@ -1514,12 +1464,7 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
                     "latest_progress_event": {"event_type": "turn.completed"},
                 },
             )
-            event = build_progress_event(
-                binding,
-                event_type=infer_progress_event_type(signal),
-                signal=signal,
-                observed_at=_NOW,
-            )
+            event = _event_for_signal(binding, signal)
             write_progress_binding(paths, binding)
             append_progress_event(paths, binding, event)
             projection = project_active_executor_status(paths, now=_NOW)
@@ -1539,19 +1484,9 @@ class NormalizationRecordHasAConsumerTests(unittest.TestCase):
         )
 
         with temporary_project(_paths) as paths:
-            binding = build_progress_binding(
-                target_type="run",
-                target_id="run-836-mapped",
-                executor_profile="codex",
-                now=_NOW,
-            )
+            binding = build_run_binding("run-836-mapped", "codex", now=_NOW)
             signal = build_safe_progress_signal(executor_profile="codex", explicit_event_type="diff_started")
-            event = build_progress_event(
-                binding,
-                event_type=infer_progress_event_type(signal),
-                signal=signal,
-                observed_at=_NOW,
-            )
+            event = _event_for_signal(binding, signal)
             write_progress_binding(paths, binding)
             append_progress_event(paths, binding, event)
             projection = project_active_executor_status(paths, now=_NOW)

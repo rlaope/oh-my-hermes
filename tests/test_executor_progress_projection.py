@@ -16,6 +16,7 @@ from omh.executor_progress import (
     project_active_executor_status,
     write_progress_binding,
 )
+from _executor_progress_fixtures import explicit_signal, write_run_binding
 from omh.paths import resolve_paths
 from omh.plugin_bundle.omh.runtime_reader import read_omh_status
 from omh.runtime_artifacts import create_run, show_run, write_delegation
@@ -34,15 +35,10 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
 
     def test_codex_summary_projects_testing_progress_without_raw_jsonl(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id="run-1",
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                    now="2026-06-24T00:00:00Z",
-                ),
+            binding = write_run_binding(
+                paths, "run-1", "codex",
+                codex_session_ref="codex-session-1",
+                now="2026-06-24T00:00:00Z",
             )
             summary = summarize_codex_jsonl_text(
                 "\n".join(
@@ -69,23 +65,14 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
 
     def test_stale_projection_is_separate_from_active_projection(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id="run-1",
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                    freshness_seconds=60,
-                    expiry_seconds=3600,
-                    now="2026-06-24T00:00:00Z",
-                ),
+            binding = write_run_binding(
+                paths, "run-1", "codex",
+                codex_session_ref="codex-session-1",
+                freshness_seconds=60,
+                expiry_seconds=3600,
+                now="2026-06-24T00:00:00Z",
             )
-            signal = build_safe_progress_signal(
-                executor_profile="codex",
-                explicit_event_type="repo_exploration",
-                explicit_summary="Codex is inspecting the repository.",
-            )
+            signal = explicit_signal("codex", "repo_exploration", "Codex is inspecting the repository.")
             observe_executor_progress(paths, binding, signal, observed_at="2026-06-24T00:00:10Z")
 
             projection = project_active_executor_status(paths, now="2026-06-24T00:02:00Z")
@@ -97,19 +84,11 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
     def test_plugin_runtime_reader_projects_persisted_progress_without_live_polling(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id=run["run_id"],
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                ),
-            )
-            signal = build_safe_progress_signal(
-                executor_profile="codex",
-                explicit_event_type="diff_started",
-                explicit_summary="Codex changed files in the plugin reader test.",
+            binding = write_run_binding(paths, run["run_id"], "codex", codex_session_ref="codex-session-1")
+            signal = explicit_signal(
+                "codex",
+                "diff_started",
+                "Codex changed files in the plugin reader test.",
             )
             observe_executor_progress(paths, binding, signal)
 
@@ -131,15 +110,10 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
     def test_binding_without_progress_event_does_not_project_as_active_executor(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id=run["run_id"],
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                    now="2026-06-24T00:00:00Z",
-                ),
+            write_run_binding(
+                paths, run["run_id"], "codex",
+                codex_session_ref="codex-session-1",
+                now="2026-06-24T00:00:00Z",
             )
 
             cli_projection = project_active_executor_status(paths, now="2026-06-24T00:01:00Z")
@@ -156,15 +130,10 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
         it like a Hermes-native delegate_task child."""
         with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id=run["run_id"],
-                    executor_profile="claude_code",
-                    source="fanout_dispatch",
-                    now="2026-06-24T00:00:00Z",
-                ),
+            binding = write_run_binding(
+                paths, run["run_id"], "claude_code",
+                source="fanout_dispatch",
+                now="2026-06-24T00:00:00Z",
             )
             signal = build_safe_progress_signal(executor_profile="claude_code", process_status="dispatched")
             observe_executor_progress(paths, binding, signal, observed_at="2026-06-24T00:00:30Z")
@@ -177,15 +146,10 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
     def test_binding_without_a_delivery_source_projects_no_source_key(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id=run["run_id"],
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                    now="2026-06-24T00:00:00Z",
-                ),
+            binding = write_run_binding(
+                paths, run["run_id"], "codex",
+                codex_session_ref="codex-session-1",
+                now="2026-06-24T00:00:00Z",
             )
             signal = build_safe_progress_signal(executor_profile="codex", process_status="dispatched")
             observe_executor_progress(paths, binding, signal, observed_at="2026-06-24T00:00:30Z")
@@ -215,11 +179,7 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
                 observe_executor_progress(
                     paths,
                     binding,
-                    build_safe_progress_signal(
-                        executor_profile="codex",
-                        explicit_event_type="diff_started",
-                        explicit_summary=f"Codex changed files for run {index}.",
-                    ),
+                    explicit_signal("codex", "diff_started", f"Codex changed files for run {index}."),
                     observed_at=f"2026-06-24T00:0{index}:30Z",
                 )
 
@@ -238,15 +198,7 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
     def test_plugin_reader_drops_invalid_progress_event_payloads(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id=run["run_id"],
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                ),
-            )
+            binding = write_run_binding(paths, run["run_id"], "codex", codex_session_ref="codex-session-1")
             progress_dir = paths.runtime_runs_dir / run["run_id"] / "executor_progress"
             (progress_dir / "events.jsonl").write_text(
                 json.dumps(
@@ -276,23 +228,11 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
     def test_plugin_reader_drops_invalid_progress_binding_metadata(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id=run["run_id"],
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                ),
-            )
+            binding = write_run_binding(paths, run["run_id"], "codex", codex_session_ref="codex-session-1")
             observe_executor_progress(
                 paths,
                 binding,
-                build_safe_progress_signal(
-                    executor_profile="codex",
-                    explicit_event_type="diff_started",
-                    explicit_summary="Codex changed files.",
-                ),
+                explicit_signal("codex", "diff_started", "Codex changed files."),
             )
             binding_path = paths.runtime_runs_dir / run["run_id"] / "executor_progress" / "binding.json"
             corrupted = dict(binding)
@@ -309,23 +249,11 @@ class ExecutorProgressProjectionTests(unittest.TestCase):
     def test_cross_surface_projection_agrees_for_active_and_terminal_run_progress(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
             run = create_run(paths, {"skill": "oh-my-hermes", "harness": "coding-handling", "status": "started"})
-            binding = write_progress_binding(
-                paths,
-                build_progress_binding(
-                    target_type="run",
-                    target_id=run["run_id"],
-                    executor_profile="codex",
-                    codex_session_ref="codex-session-1",
-                ),
-            )
+            binding = write_run_binding(paths, run["run_id"], "codex", codex_session_ref="codex-session-1")
             observe_executor_progress(
                 paths,
                 binding,
-                build_safe_progress_signal(
-                    executor_profile="codex",
-                    explicit_event_type="diff_started",
-                    explicit_summary="Codex changed files.",
-                ),
+                explicit_signal("codex", "diff_started", "Codex changed files."),
             )
 
             cli_projection = project_active_executor_status(paths)

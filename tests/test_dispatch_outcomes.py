@@ -62,6 +62,19 @@ class DispatchOutcomesTest(unittest.TestCase):
             "units": units,
         })
 
+    def _write_completed_unit(self, fanout_id, unit_id, *, seconds):
+        self._write_summary(
+            fanout_id,
+            [
+                {
+                    "unit_id": unit_id,
+                    "status": "completed",
+                    "process_succeeded": True,
+                    "finished_at": _stamp(self.now + timedelta(seconds=seconds)),
+                }
+            ],
+        )
+
     def _outcomes(self, session_ref=""):
         return unacknowledged_outcomes(
             str(self.home), "", session_ref, now=self.now + timedelta(minutes=1)
@@ -204,17 +217,7 @@ class DispatchOutcomesTest(unittest.TestCase):
 
     def test_a_summary_without_a_state_still_names_the_observed_status(self):
         self._write_plan(["ship it"])
-        self._write_summary(
-            FANOUT_A,
-            [
-                {
-                    "unit_id": "bare",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": _stamp(self.now + timedelta(seconds=30)),
-                }
-            ],
-        )
+        self._write_completed_unit(FANOUT_A, "bare", seconds=30)
 
         outcome = self._outcomes()[0]
 
@@ -223,28 +226,8 @@ class DispatchOutcomesTest(unittest.TestCase):
 
     def test_outcomes_from_several_fanouts_come_back_newest_first(self):
         self._write_plan(["ship it"])
-        self._write_summary(
-            FANOUT_A,
-            [
-                {
-                    "unit_id": "older",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": _stamp(self.now + timedelta(seconds=10)),
-                }
-            ],
-        )
-        self._write_summary(
-            FANOUT_B,
-            [
-                {
-                    "unit_id": "newer",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": _stamp(self.now + timedelta(seconds=40)),
-                }
-            ],
-        )
+        self._write_completed_unit(FANOUT_A, "older", seconds=10)
+        self._write_completed_unit(FANOUT_B, "newer", seconds=40)
 
         self.assertEqual(
             [outcome["unit_id"] for outcome in self._outcomes()], ["newer", "older"]
@@ -254,17 +237,7 @@ class DispatchOutcomesTest(unittest.TestCase):
         # A plan left open overnight must not resurrect yesterday's dispatches
         # on every turn.
         self._write_plan(["ship it"])
-        self._write_summary(
-            FANOUT_A,
-            [
-                {
-                    "unit_id": "yesterday",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": _stamp(self.now + timedelta(seconds=30)),
-                }
-            ],
-        )
+        self._write_completed_unit(FANOUT_A, "yesterday", seconds=30)
 
         stale_now = self.now + timedelta(seconds=OUTCOME_MAX_AGE_SECONDS + 120)
 
@@ -273,17 +246,7 @@ class DispatchOutcomesTest(unittest.TestCase):
         )
 
     def test_without_a_plan_of_its_own_the_reader_claims_nothing(self):
-        self._write_summary(
-            FANOUT_A,
-            [
-                {
-                    "unit_id": "orphan",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": _stamp(self.now + timedelta(seconds=30)),
-                }
-            ],
-        )
+        self._write_completed_unit(FANOUT_A, "orphan", seconds=30)
 
         self.assertEqual(self._outcomes(), [])
 
@@ -294,17 +257,7 @@ class DispatchOutcomesTest(unittest.TestCase):
                 "plan", [{"text": "ship it", "state": "done"}], source="test"
             ),
         )
-        self._write_summary(
-            FANOUT_A,
-            [
-                {
-                    "unit_id": "late",
-                    "status": "completed",
-                    "process_succeeded": True,
-                    "finished_at": _stamp(self.now + timedelta(seconds=30)),
-                }
-            ],
-        )
+        self._write_completed_unit(FANOUT_A, "late", seconds=30)
 
         self.assertEqual([outcome["unit_id"] for outcome in self._outcomes()], ["late"])
 
