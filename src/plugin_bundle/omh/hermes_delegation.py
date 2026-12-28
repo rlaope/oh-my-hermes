@@ -24,7 +24,7 @@ mixture routing is visible as such instead of masquerading as a routed one.
 
 from __future__ import annotations
 
-from . import runtime_paths
+from . import project_routes, runtime_paths
 from .live_session import conversation_segments
 from .provider_detection import (
     HERMES_PLUGIN_PROVIDER_KINDS,
@@ -481,6 +481,9 @@ def chains_with_overrides(
 def effective_mixture_category_chains(
     omh_home: str | Path | None = None,
     hermes_home: str | Path | None = None,
+    *,
+    active_project: bool = False,
+    project_overrides: Mapping[str, tuple[tuple[str, str], ...]] | None = None,
 ) -> dict[str, tuple[tuple[str, str], ...]]:
     """Shipped chains with the user's per-category replacements applied.
 
@@ -492,6 +495,12 @@ def effective_mixture_category_chains(
     missing model.
     """
     overrides, _ = load_mixture_chain_overrides(omh_home)
+    # Dispatch uses the host's context. The desktop preview supplies its
+    # validated selection directly. Profile-level tools retain global scope.
+    if active_project and omh_home and hermes_home:
+        project_overrides = project_routes.current_overrides(Path(omh_home), Path(hermes_home))
+    if project_overrides:
+        overrides.update(project_overrides)
     chains = chains_with_overrides(overrides)
     entitlements, _status, _providers = effective_provider_entitlements(omh_home, hermes_home)
     if entitlements is None:

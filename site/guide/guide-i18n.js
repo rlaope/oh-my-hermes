@@ -498,6 +498,12 @@
     ja: "スマホで使う omh-mobile",
     zh: "手机上的 omh-mobile"
   },
+  "guide.mobile.dev": {
+    en: "This is the developer build for Android, and you build it yourself. The mobile app for everyone is coming soon.",
+    ko: "직접 빌드해서 쓰는 Android 개발자용 빌드입니다. 누구나 쓸 수 있는 모바일 앱은 곧 나옵니다.",
+    ja: "これは自分でビルドして使う Android の開発者向けビルドです。だれでも使えるモバイルアプリは近日公開です。",
+    zh: "这是需要你自己构建的 Android 开发者版本。面向所有人的手机应用即将推出。"
+  },
   "guide.mobile.body": {
     en: "An Android app that links to one computer you own over SSH. It shows the computer's state and OMH's state, opens the OMH TUI in a terminal on the phone, and shows the state on home-screen widgets. It makes no model or API call.",
     ko: "내 컴퓨터 한 대와 SSH로 연결하는 Android 앱입니다. 컴퓨터와 OMH의 상태를 보여 주고, 폰의 터미널에서 OMH TUI를 열며, 상태는 홈 화면 위젯에도 띄웁니다. 모델이나 API는 호출하지 않습니다.",

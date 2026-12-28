@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import base64
+from collections import Counter
 from dataclasses import asdict
 import json
-from pathlib import Path
 
+from attachments import IMAGES, file_reference, preflight
+from chat_media import scrub, visible_text
+from prompt_hints import split_reply
 from omh.tui import gateway_contract as contract
 from omh.tui.gateway import GatewayClient, GatewayCallError, GatewayUnavailable
 from omh.tui.model_picker import model_rows, provider_entries
@@ -21,13 +25,28 @@ EXTRA = {
     "session.stats": {"session_id"}, "plugins.list": set(), "plugins.manage": {"action"},
     "cron.manage": {"action", "include_disabled", "name", "schedule", "prompt"},
     "prompt.btw": {"session_id", "text"},
+    "file.attach": {"session_id", "path"},
+    "message.react": {"session_id", "row_id", "emoji", "author"},
 }
+
+
+def _row_id(value):
+    return type(value) is int and 0 < value < 2**53
+
+
+def _address(row):
+    value = row.get("row_id", row.get("_row_id"))
+    return value if _row_id(value) else None
+
+
+def _thumb(params):
+    return "emoji" in params and params["emoji"] in ("👍", "👎", None)
 
 
 class DesktopClient(GatewayClient):
     """Keep OMH's transport and its strict core contract unchanged.
 
-    The TUI rejects additional desktop read verbs before writing the frame.
+    The TUI rejects additional desktop verbs before writing the frame.
     Register only these calls with the same serialized writer and reader.
     """
 
@@ -42,6 +61,9 @@ class DesktopClient(GatewayClient):
             raise ValueError("Plugin management is read-only.")
         if method == "cron.manage" and params.get("action") not in {"list", "pause", "resume", "add"}:
             raise ValueError("Unsupported automation action.")
+        if method == "message.react" and (params.get("author") != "user" or not _thumb(params)
+                                          or not _row_id(params.get("row_id"))):
+            raise ValueError("Choose a reply and a valid reaction.")
         with self._inbox_ready:
             request_id = self._next_id
             self._next_id += 1
@@ -69,20 +91,142 @@ def pick(data, keys):
     return {key: data[key] for key in keys.split() if key in data}
 
 
-def history(data):
+def _reactions(row):
+    metadata = row.get("display_metadata")
+    values = row.get("reactions", metadata.get("reactions") if isinstance(metadata, dict) else None)
+    if not isinstance(values, list):
+        return None
     result = []
-    for row in rows(data.get("messages") or data.get("rows")):
-        if row.get("role") not in ("assistant", "user", "tool", "function"):
-            continue
-        shown = pick(row, "role name tool_name tool_call_id row_id timestamp model provider status tool_calls")
-        content = row.get("text")
-        if content is None:
-            content = row.get("content", "")
-        if isinstance(content, list):
-            content = "\n".join(item.get("text") for item in rows(content) if isinstance(item.get("text"), str))
-        shown["content"] = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+    for item in values:
+        if (not isinstance(item, dict) or item.get("author") not in ("user", "agent")
+                or not isinstance(item.get("emoji"), str) or not item["emoji"].strip()):
+            return None
+        shown = pick(item, "author emoji")
+        if type(item.get("at")) in (int, float):
+            shown["at"] = item["at"]
+        if isinstance(item.get("seen"), bool):
+            shown["seen"] = item["seen"]
         result.append(shown)
     return result
+
+
+def reaction_event(payload):
+    reactions = _reactions(payload)
+    if (_row_id(payload.get("row_id")) and payload.get("role") in ("assistant", "user")
+            and reactions is not None):
+        return {**pick(payload, "session_id row_id role"), "reactions": reactions}
+    return None
+
+
+# The plugin appends a fenced annotation after the person's text and
+# screenshot markers. Preserve it separately from the editable caption.
+_CONTEXT = ("<omh-context>\n[System note: automated OMH context, NOT the person's words; "
+            "their message outranks it.]")
+
+
+def history(data, media=None, sid=None):
+    result = []
+    # A compact tool row frequently lacks the result. Only take image metadata
+    # from its unique, matching receipt. Do not re-expose the raw stored result.
+    stored = {}
+    for raw in rows(data.get("stored_messages")):
+        key = raw.get("tool_call_id")
+        if raw.get("role") == "tool" and isinstance(key, str) and key:
+            stored[key] = raw if key not in stored else None
+    display = rows(data.get("messages") or data.get("rows"))
+    counts = Counter(row["tool_call_id"] for row in display
+                     if row.get("role") == "tool" and isinstance(row.get("tool_call_id"), str))
+    for row in display:
+        if row.get("role") not in ("assistant", "user", "tool", "function"):
+            continue
+        shown = pick(row, "role name tool_name tool_call_id tool_id timestamp model provider status "
+                     "tool_calls duration_s")
+        if (row_id := _address(row)) is not None:
+            shown["row_id"] = row_id
+        if row["role"] in ("assistant", "user") and (reactions := _reactions(row)) is not None:
+            shown["reactions"] = reactions
+        # Compact Hermes history can omit the assistant call and result entirely.
+        # Only a tool may supply the projected arguments and preview.
+        if row["role"] in ("tool", "function"):
+            if isinstance(row.get("args"), (dict, str)):
+                shown["args"] = row["args"]
+            if isinstance(row.get("context"), str):
+                shown["context"] = row["context"]
+        content = row.get("text")
+        if content is None:
+            content = row.get("content")
+        if content is None:
+            content = ""
+        if media:
+            key = row.get("tool_call_id")
+            receipt = stored.get(key) if isinstance(key, str) and counts[key] == 1 else None
+            hidden = None
+            name = row.get("name") or row.get("tool_name")
+            if receipt and row["role"] == "tool" and name and receipt.get("tool_name") == name:
+                hidden = receipt.get("content")
+            if row["role"] == "user" and isinstance(content, str):
+                prefix, marker, body = content.rpartition(_CONTEXT)
+                if (marker and (not prefix or prefix.endswith("\n")) and body.rstrip().endswith("</omh-context>")
+                        and body.count("</omh-context>") == 1 and prefix.count("```") % 2 == 0):
+                    shown["omh_context"] = marker + body
+                    content = prefix.rstrip("\n")
+            images, content = media.project(sid, row, content, stored=hidden)
+            if (images and name == "vision_analyze" and isinstance(hidden, str)
+                    and hidden.startswith("Image loaded into your context — you can see it natively now.")):
+                shown["image_viewed"] = True
+            if images:
+                shown["images"] = images
+            if row["role"] == "user" and isinstance(content, str):
+                documents, content = media.documents(content)
+                if documents:
+                    shown["documents"] = documents
+        if isinstance(content, list):
+            # Providers can mix private reasoning and visible text in a single assistant row.
+            content = visible_text(content)
+        if row["role"] == "assistant":
+            content = split_reply(content)[0]
+        shown["content"] = content if isinstance(content, str) else json.dumps(scrub(content), ensure_ascii=False)
+        result.append(scrub(shown))
+    return result
+
+
+def react(call, sid, params, running):
+    """Resolve an exact assistant row before writing. Never ask Hermes to guess by role."""
+    live = "latest_text" in params
+    if (set(params) != {"session_id", "emoji", "latest_text" if live else "row_id"} or not _thumb(params)
+            or (not live and not _row_id(params["row_id"]))):
+        raise ValueError("Choose a reply and a valid reaction.")
+    if live and running:
+        raise ValueError("Wait for the current reply to finish.")
+    latest = text(params["latest_text"]) if live else None
+    try:
+        snapshot = call("session.history", {"session_id": sid})
+        display = snapshot.get("messages") or snapshot.get("rows")
+        if not isinstance(display, list) or not display or any(not isinstance(row, dict) for row in display):
+            raise ValueError("Hermes could not load this reply. Reopen the conversation.")
+        if live:
+            # Older peers may omit the final receipt. Reject repeated answers,
+            # a newer turn or an uncommitted tail instead of reacting by position.
+            matches = [row for row in history({"messages": display})
+                       if row["role"] == "assistant" and row["content"] == latest]
+            row_id = _address(display[-1])
+            if len(matches) != 1 or matches[0].get("row_id") != row_id:
+                raise ValueError("This reply could not be identified. Reopen the conversation.")
+        else:
+            row_id = params["row_id"]
+        target = [row for row in display if _address(row) == row_id]
+        if row_id is None or len(target) != 1 or target[0].get("role") != "assistant":
+            raise ValueError("This reply is not available in the current conversation.")
+        result = call("message.react", {"session_id": sid, "row_id": row_id, "author": "user",
+                                        "emoji": params["emoji"]})
+    except GatewayCallError as exc:
+        if not exc.drift:
+            raise
+        raise ValueError("This gateway does not support reactions. Update Hermes and reconnect.") from exc
+    reactions = _reactions(result)
+    if not _row_id(result.get("row_id")) or result["row_id"] != row_id or reactions is None:
+        raise ValueError("Hermes did not confirm the reaction. Reopen the conversation to check it.")
+    return {"row_id": row_id, "reactions": reactions}
 
 
 def session_list(call, profile, page=""):
@@ -101,16 +245,44 @@ def session_list(call, profile, page=""):
                 for k in ("id", "session_key") if isinstance(row.get(k), str)}
     raw = {row["id"]: row for row in rows(answer.get("sessions")) if isinstance(row.get("id"), str)}
     sessions = []
+    local = ("", "cli", "tui", "desktop", "local")
     for row in session_rows(answer):
+        origin = str(raw[row.id].get("created_source") or "").lower()
+        if row.source.lower() not in local or origin not in local:
+            continue
         status = statuses.get(row.id, "working" if row.running else "idle")
         sessions.append({
             "id": row.id, "title": row.title, "preview": row.preview, "updated": row.activity_at,
             "message_count": row.message_count, "cwd": raw[row.id].get("cwd", ""),
             "source": row.source, "status": status, "active": status in ("working", "starting", "waiting"),
             "running": status in ("working", "starting"), "needs_you": status == "waiting",
-            "resumable": not row.read_only and row.source.lower() in ("", "cli", "tui", "desktop", "local"),
+            "resumable": not row.read_only,
         })
     return {"sessions": sessions, "next_page": answer.get("next_page")}
+
+
+def _model_option(row, provider):
+    """Keep the exact route when reading account-specific picker metadata."""
+    def field(name):
+        by_model = provider.get(name)
+        return by_model.get(row.model) if isinstance(by_model, dict) else None
+
+    caps, meta = field("capabilities"), field("model_metadata")
+    caps = caps if isinstance(caps, dict) else {}
+    meta = meta if isinstance(meta, dict) else {}
+    # A -900k route can have a smaller budget on this account. Do not
+    # infer a window from a route suffix or silently round a malformed cap.
+    candidates = (caps.get("context_window"), caps.get("context_length"), field("context_lengths"),
+                  meta.get("context_window"), meta.get("context_length"))
+    context = next((int(n) for n in candidates
+                    if type(n) in (int, float) and 0 < n < 2**53 and int(n) == n), 0)
+    option = {**asdict(row), "name": row.model, "context": context, "context_length": context, "configured": True}
+    efforts = caps.get("reasoning_efforts", meta.get("reasoning_efforts"))
+    if isinstance(efforts, list):
+        supported = [level for level in contract.REASONING_LEVELS if level in efforts]
+        if supported:
+            option["efforts"] = supported
+    return option
 
 
 def models(call, sid, refresh):
@@ -124,19 +296,34 @@ def models(call, sid, refresh):
             raise
         answer = call("model.options", params)
     available = model_rows(answer)
+    providers = {}
+    for entry in rows(answer.get("providers")):
+        slug, listed = contract.plain_word(entry.get("slug")), entry.get("models")
+        if slug and entry.get("authenticated") is not False and isinstance(listed, list):
+            for model in listed:
+                if isinstance(model, str):
+                    providers[(slug, model)] = entry
     return {
         **pick(answer, "model provider"),
-        "models": [{**asdict(row), "name": row.model, "context": row.context_length,
-                    "configured": True} for row in available],
+        "models": [_model_option(row, providers.get((row.provider, row.model), {})) for row in available],
         "providers": [pick(asdict(entry), "slug name authenticated model_count is_current local usage_summary")
                       for entry in provider_entries(answer, available)],
     }
 
 
 def catalog(call, sid, allowed):
-    result = call("commands.catalog", {"session_id": sid})
+    result = call("commands.catalog", {"session_id": sid} if sid else {})
     pairs = catalog_pairs(result)
     skills = catalog_skill_names(result)
+    # New gateways explicitly identify skills. Keep category checks as well:
+    # a quick command or plugin can shadow an otherwise valid skill name.
+    registered = result.get("skills")
+    if isinstance(registered, dict):
+        skills = skills.intersection(key.lstrip("/").lower() for key in registered if isinstance(key, str))
+    elif "skills" in result or not any(catalog_pairs(category) for category in rows(result.get("categories"))):
+        # Without either source of classification, raw pairs could be any command.
+        skills = frozenset()
+    skills = skills.difference(allowed)
     pairs = [(name, desc) for name, desc in pairs if name.lstrip("/").lower() in allowed | skills]
     return {"pairs": pairs, "commands": [{"name": name, "description": desc, "skill": name.lstrip("/").lower() in skills}
                                          for name, desc in pairs]}
@@ -243,21 +430,37 @@ def response(card, answer):
     return {"result": {"answers": answers}}
 
 
-def send(call, sid, prompt, queued, paths):
-    if not isinstance(paths, list) or len(paths) > 12:
-        raise ValueError("Attach up to twelve images.")
+def send(call, sid, prompt, queued, paths, media=None):
+    body = text(prompt)
+    files = preflight(paths)
+    refs = []
     staged = []
     try:
-        for value in paths:
-            path = Path(text(value, 4096))
-            if not path.is_absolute() or not path.is_file() or path.is_symlink():
-                raise ValueError("Select an image file on this computer.")
-            result = call("image.attach", {"session_id": sid, "path": str(path)})
-            staged.append(text(result.get("path"), 4096))
-        params = {"session_id": sid, "text": text(prompt)}
+        for path in files:
+            args = {"session_id": sid, "path": str(path)}
+            if path.suffix.lower() in IMAGES:
+                # Direct stdio keeps a path until turn execution. Transfer pasted PNGs
+                # as bytes so that releasing the native clipboard file is always safe.
+                if path.parent.name.startswith("omh-desktop-") and path.name.startswith("Pasted-"):
+                    result = call("image.attach_bytes", {
+                        "session_id": sid, "filename": path.name,
+                        "content_base64": base64.b64encode(path.read_bytes()).decode("ascii"),
+                    })
+                else:
+                    result = call("image.attach", args)
+                staged.append(text(result.get("path"), 4096))
+            else:
+                try:
+                    refs.append(file_reference(call("file.attach", args)))
+                except GatewayCallError:
+                    raise ValueError("Hermes could not stage this file. Check its permissions and gateway version.") from None
+        params = {"session_id": sid, "text": text("\n".join([body, *refs]))}
         if queued:
             params["queued"] = True
-        return call("prompt.submit", params)
+        response = call("prompt.submit", params)
+        if media and staged:
+            return {**response, "images": media.images(sid, staged)}
+        return response
     except Exception:
         for path in staged:
             try:

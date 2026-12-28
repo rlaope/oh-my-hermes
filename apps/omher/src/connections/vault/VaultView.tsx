@@ -30,10 +30,10 @@ type Said = { at: Place; text: string; bad: boolean } | null;
 type More = { cleared?: string; refused?: string; manager?: boolean; reread?: boolean; after?: (got: LoginsAnswer | null) => { text: string; bad: boolean } };
 
 /** Off for now, without dropping the focus as `disabled` does. */
-const off = (busy: boolean) => ({ "aria-disabled": busy || undefined });
+export const off = (busy: boolean) => ({ "aria-disabled": busy || undefined });
 
 /** The end of a form: what came of it, or the question before what was typed is dropped, and its buttons. */
-function FormEnd({ result, asking, onKeep, onDrop, children }: { result: ReactNode; asking: boolean; onKeep: () => void; onDrop: () => void; children: ReactNode }) {
+export function FormEnd({ result, asking, onKeep, onDrop, children }: { result: ReactNode; asking: boolean; onKeep: () => void; onDrop: () => void; children: ReactNode }) {
   if (!asking)
     return (
       <>
@@ -65,7 +65,7 @@ type Filled = "" | "text" | "secret";
 /** Not taken back when the form goes: the view still has to know what a form held whose login left the list. */
 const useFilled = (ref: RefObject<Filled>, now: Filled) => useEffect(() => void (ref.current = now), [now]);
 
-function SecretField({ id, label, input, hint, onFill, disabled }: {
+export function SecretField({ id, label, input, hint, onFill, disabled }: {
   id: string;
   label: string;
   input: RefObject<HTMLInputElement | null>;
@@ -238,7 +238,7 @@ export function VaultView({ bot, botName, onBack }: { bot: string; botName: stri
   const gone = useRef(false); // the person left, maybe with a change on its way
   const waiting = useLate();
   const seen = useRef(0); // the last late result this view took
-  const mine = waiting.items.find((x) => x.bot === bot && x.n > seen.current);
+  const mine = waiting.items.find((x) => x.bot === bot && !x.about && x.n > seen.current);
   const lateText = useRef(NO_LATE); // said again beside what the next list shows: the change may be that very save
   /** The list as Hermes has it now. One that could not be read leaves the last one, and an open form, as they are. */
   const read = async (): Promise<LoginsAnswer | null> => {

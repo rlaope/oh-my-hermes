@@ -9,6 +9,7 @@ the API, or a session the section did not render for, keeps the old path.
 
 from __future__ import annotations
 
+import json
 import tempfile
 import types
 import unittest
@@ -26,7 +27,7 @@ from omh.maintenance.release import AWARENESS_PRIMER_CONTEXT_CHAR_LIMIT
 from omh.paths import resolve_paths
 from omh.plugin_bundle.omh.awareness_delivery import read_awareness_delivery, record_awareness_delivery
 from omh.plugin_bundle.omh import register
-from omh.plugin_bundle.omh.awareness import awareness_primer_context
+from omh.plugin_bundle.omh.awareness import AWARENESS_MEMORY_SENTENCE, awareness_primer_context
 from omh.plugin_bundle.omh.hooks import llm_hooks
 from omh.plugin_bundle.omh import turn_budget
 from omh.plugin_bundle.omh.installed_skills import HERMES_TURN_AGENT_MODULE, HERMES_TURN_AGENT_READER
@@ -564,6 +565,122 @@ class SessionBoundTests(SectionTestCase):
             session_id="s-turns", omh_home=str(self.omh_home), hermes_home=str(self.hermes_home)
         )
         self.assertNotIn(awareness_primer_context(), self.first_turn_context("s-turns"))
+
+
+class _ToolCheckCtx(_Ctx):
+    def __init__(self) -> None:
+        super().__init__()
+        self.check_fns: dict[str, object] = {}
+
+    def register_tool(self, name, *args, **kwargs) -> None:
+        self.check_fns[name] = kwargs.get("check_fn")
+
+
+class AwarenessMemoryRailTests(SectionTestCase):
+    def _write_config(self, text: str) -> None:
+        (self.hermes_home / "config.yaml").write_text(text, encoding="utf-8", newline="\n")
+
+    def _write_profile(self, payload: object) -> None:
+        raw = payload if isinstance(payload, str) else json.dumps(payload)
+        (self.omh_home / "setup-profile.json").write_text(raw, encoding="utf-8", newline="\n")
+
+    def _both_primers(self, session_id: str) -> tuple[str, str]:
+        section = llm_hooks.awareness_system_prompt_section(
+            _session_info(session_id, omh_home=str(self.omh_home), hermes_home=str(self.hermes_home))
+        )
+        llm_hooks._reset_awareness_section_state()
+        fallback = self.first_turn_context(session_id)
+        return section, fallback
+
+    def test_memory_mode_off_omits_memory_line_even_with_omh_provider(self) -> None:
+        self._write_config("memory:\n  provider: omh\n")
+        profiles = (
+            ("flat-off", {"memory_mode": "off"}),
+            ("policy-off", {"memory_policy": {"mode": "off", "mode_source": "explicit"}}),
+            ("family-off", {"capability_policy": {"disabled_families": ["retain_knowledge"]}}),
+            ("corrupt-profile", "{not-json"),
+        )
+        without_memory = awareness_primer_context(include_memory=False)
+        for name, payload in profiles:
+            with self.subTest(profile=name):
+                self._write_profile(payload)
+                section, fallback = self._both_primers(f"s-{name}")
+                self.assertEqual(section, without_memory)
+                self.assertIn(without_memory, fallback)
+                for text in (section, fallback):
+                    self.assertNotIn(AWARENESS_MEMORY_SENTENCE, text)
+                    self.assertNotIn("omh_remember", text)
+                    self.assertNotIn("omh_memory", text)
+
+    def test_non_omh_unset_or_unreadable_provider_omits_memory_line(self) -> None:
+        self._write_profile({"memory_mode": "auto-safe"})
+        configs = (
+            ("hindsight", "memory:\n  provider: hindsight\n"),
+            ("unset-section", "plugins:\n  enabled:\n    - omh\n"),
+            ("blank-provider", 'memory:\n  provider: ""\n'),
+            ("tab-indented", "memory:\n\tprovider: omh\n"),
+        )
+        without_memory = awareness_primer_context(include_memory=False)
+        for name, config_text in configs:
+            with self.subTest(config=name):
+                self._write_config(config_text)
+                section, fallback = self._both_primers(f"s-{name}")
+                self.assertEqual(section, without_memory)
+                self.assertIn(without_memory, fallback)
+                for text in (section, fallback):
+                    self.assertNotIn("omh_remember", text)
+                    self.assertNotIn("omh_memory", text)
+
+    def test_enabled_memory_with_omh_provider_keeps_memory_line(self) -> None:
+        self._write_config("memory:\n  provider: omh\n")
+        for name, profile in (("default", None), ("auto-safe", {"memory_mode": "auto-safe"})):
+            with self.subTest(profile=name):
+                if profile is not None:
+                    self._write_profile(profile)
+                section, fallback = self._both_primers(f"s-on-{name}")
+                self.assertEqual(section, awareness_primer_context())
+                self.assertIn(AWARENESS_MEMORY_SENTENCE, section)
+                self.assertIn(AWARENESS_MEMORY_SENTENCE, fallback)
+
+    def test_memory_off_fallback_primer_is_not_replayed_twice(self) -> None:
+        self._write_config("memory:\n  provider: omh\n")
+        self._write_profile({"memory_mode": "off"})
+        without_memory = awareness_primer_context(include_memory=False)
+        second = llm_hooks.pre_llm_call(
+            omh_home=str(self.omh_home),
+            hermes_home=str(self.hermes_home),
+            session_id="s-replay-off",
+            user_message="is OMH memory enabled?",
+            conversation_history=[
+                {
+                    "role": "user",
+                    "content": _PLAIN_REQUEST,
+                    "api_content": f"{_PLAIN_REQUEST}\n\n{without_memory}",
+                }
+            ],
+            is_first_turn=False,
+        )
+        self.assertNotIn(without_memory, str((second or {}).get("context", "")))
+
+    def test_omh_memory_check_fn_follows_project_memory_policy(self) -> None:
+        ctx = _ToolCheckCtx()
+        register(ctx)
+        check_fn = ctx.check_fns.get("omh_memory")
+        self.assertTrue(callable(check_fn))
+        env = {"OMH_HOME": str(self.omh_home), "HERMES_HOME": str(self.hermes_home)}
+        with mock.patch.dict("os.environ", env):
+            self.assertTrue(check_fn())
+            self._write_profile({"memory_mode": "auto-safe"})
+            self.assertTrue(check_fn())
+            for name, payload in (
+                ("flat-off", {"memory_mode": "off"}),
+                ("family-off", {"capability_policy": {"disabled_families": ["retain_knowledge"]}}),
+                ("corrupt", "{not-json"),
+            ):
+                with self.subTest(profile=name):
+                    self._write_profile(payload)
+                    self.assertFalse(check_fn())
+
 
 if __name__ == "__main__":
     unittest.main()

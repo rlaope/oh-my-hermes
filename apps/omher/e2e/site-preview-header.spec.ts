@@ -1,13 +1,14 @@
 // The omher.app site and its live app preview (site/app-preview, built by tools/build_omher_preview.sh), loaded from
 // disk over a local server as a visitor sees them.
-// 1. The home page's hero mounts the live interactive omher preview (site/app-preview) cleanly over the pixel-matched
-//    still image on desktop screens in every site language (1280x900), with no competing video.
+// 1. The home page in every site language: the real picture of the app loads in the hero, the Download menu opens, the
+//    Mac button shows the install command, and OMH Desktop and the phone app offer no link while they are "coming soon".
+//    Without scripts the Mac button leads to the download page and the languages are readable links.
 // 2. At 1200x720 the chat header keeps the bot name and panel button without overlap as Kami's chip goes from
 //    no other places to one and then two. The composer shows the whole model name and effort throughout the story.
 //    The preview stays English in every site and browser language tested.
 // 3. The bot chat is the widest column (the Plans panel starts at 352px), and the panel's own handle resizes it: a drag
 //    and the arrow keys, both ways, between the app's limits, with both composer labels still whole in the narrowest chat.
-import { expect, test, type Page } from "@playwright/test";
+import { devices, expect, test, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
@@ -137,28 +138,90 @@ async function watch(page: Page, lang: string): Promise<{ samples: Sample[]; pro
 
 const LOCALE: Record<string, string> = { en: "en-US", ko: "ko-KR", ja: "ja-JP", zh: "zh-CN" };
 
-test("the hero mounts the interactive live omher preview on desktop in every site language", async ({ browser }) => {
+const SOON: Record<string, string> = { en: "Coming soon", ko: "곧 나옵니다", ja: "近日公開", zh: "即将推出" };
+const home = (lang: string) => `${base}${lang === "en" ? "/" : `/${lang}/`}`;
+
+/** The home page with GitHub and web fonts cut off, so the links keep the fallback written in the page. */
+async function openHome(page: Page, lang: string) {
+  await page.route((url) => url.origin !== base, (route) => route.abort());
+  await page.goto(home(lang), { waitUntil: "load" });
+}
+
+test("the home shows the real app, its downloads and what is coming soon in every site language", async ({ browser }) => {
   test.setTimeout(90_000);
   for (const lang of ["en", "ko", "ja", "zh"]) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: LOCALE[lang] });
     const page = await ctx.newPage();
-    const path = lang === "en" ? "/" : `/${lang}/`;
-    await page.goto(`${base}${path}`, { waitUntil: "load" });
-    const hero = page.locator("[data-app-shot] [data-app-win]");
-    const still = hero.locator("picture img");
-    await expect(still, `${lang}: desktop fallback selected`).toHaveJSProperty("currentSrc", `${base}/assets/omher-app.webp`);
-    await still.evaluate((image: HTMLImageElement) => image.decode());
-    // the rim's frame loop is running and the live interactive preview crossfades in cleanly
-    await page.waitForFunction(() => ((window as unknown as { __hero?: { frames: number; ready?: boolean } }).__hero?.frames ?? 0) > 10, null, { timeout: 30_000 });
-    await page.waitForFunction(() => Boolean((window as unknown as { __hero?: { ready?: boolean } }).__hero?.ready), null, { timeout: 30_000 });
-    const live = hero.locator(".omher__live");
-    await expect(live, `${lang}: live preview container mounted and ready`).toHaveAttribute("data-live", "ready");
-    const pvFrame = page.frames().find((f) => f.url().includes("app-preview"));
-    expect(pvFrame, `${lang}: live preview iframe mounted`).toBeTruthy();
-    await expect(pvFrame!.locator('[data-testid="bot-kami"]'), `${lang}: interactive bot row visible`).toBeVisible();
-    await expect(hero.locator("video"), `${lang}: no video behind the live preview`).toHaveCount(0);
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await openHome(page, lang);
+    const shot = page.locator("[data-app-shot] img");
+    await expect(shot, `${lang}: desktop picture selected`).toHaveJSProperty("currentSrc", `${base}/assets/omher-app-window.webp`);
+    await shot.evaluate((image: HTMLImageElement) => image.decode());
+    await expect(page.locator("iframe"), `${lang}: the home loads no preview`).toHaveCount(0);
+
+    // the Download menu: two products to get, two that are coming soon
+    const menu = page.locator(".dl__m");
+    await expect(menu).toBeHidden();
+    await page.locator("#dl summary").click();
+    await expect(menu.locator("a"), `${lang}: Download menu`).toHaveCount(4);
+    await expect(menu.getByText(SOON[lang], { exact: true }), `${lang}: coming soon in the menu`).toHaveCount(2);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+
+    // the two products that are not out: the words, and nothing to click
+    for (const part of ["#desktop", "#mobile", ".pn--desk", ".pn--mob"]) {
+      await expect(page.locator(part).getByText(SOON[lang], { exact: true }), `${lang}: ${part} says coming soon`).toHaveCount(1);
+      await expect(page.locator(`${part} a, ${part} button`), `${lang}: ${part} offers nothing yet`).toHaveCount(0);
+    }
+
+    await page.locator('[data-dl] [data-dl-k="mac"]').click();
+    await expect(page.locator("dialog[open]"), `${lang}: the Mac window`).toContainText("curl -fsSL https://omher.app/omher | sh");
+    await page.locator("[data-macdlg-close]").click();
+    await expect(page.locator('[data-dl] [data-dl-k="mac"]'), `${lang}: focus returns to the button`).toBeFocused();
+    if (lang === "en") {
+      // from the menu, on a Mac: the menu has closed by then, so its button gets the focus
+      await page.evaluate(() => document.querySelector("[data-dl-main]")!.setAttribute("data-mac-install", ""));
+      await page.locator("#dl summary").click();
+      await page.locator("[data-dl-main]").click();
+      await page.locator("[data-macdlg-close]").click();
+      await expect(page.locator("#dl summary"), "focus returns to the menu").toBeFocused();
+    }
+    expect(errors, `${lang}: page errors`).toEqual([]);
     await ctx.close();
   }
+});
+
+test("on a phone the home names no system first and Mac leads to the download page", async ({ browser }) => {
+  const ctx = await browser.newContext({ ...devices["iPhone 13"], defaultBrowserType: undefined });
+  const page = await ctx.newPage();
+  await openHome(page, "en");
+  await expect(page.locator("[data-dl] .main")).toHaveCount(0);
+  await page.locator('[data-dl] [data-dl-k="mac"]').click();
+  await expect(page).toHaveURL(`${base}/desktop/download/`);
+  await ctx.close();
+});
+
+test("the home works without scripts in every site language", async ({ browser }) => {
+  test.setTimeout(90_000);
+  for (const lang of ["en", "ko", "ja", "zh"])
+    for (const width of [390, 1024, 1440]) {
+      const at = `${lang} at ${width}px`;
+      const ctx = await browser.newContext({ viewport: { width, height: 844 }, javaScriptEnabled: false });
+      const page = await ctx.newPage();
+      await openHome(page, lang);
+      await expect(page.locator('[data-dl] [data-dl-k="mac"]'), `${at}: Mac link`).toHaveAttribute("href", "/desktop/download/");
+      const langs = page.locator(".topbar .locale-picker a");
+      await expect(langs, `${at}: languages`).toHaveCount(4);
+      for (const link of await langs.all()) await expect(link).toBeInViewport({ ratio: 1 });
+      // a row of its own under the menu, on the header's own colour, that covers nothing
+      const products = (await page.locator(".prod").boundingBox())!;
+      const row = (await langs.first().boundingBox())!;
+      expect(row.y, `${at}: languages under the menu`).toBeGreaterThanOrEqual(products.y + products.height - 1);
+      await expect(page.locator(".topbar .locale-picker ul"), `${at}: no dark block behind the languages`).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await page.locator("#dl summary").click({ trial: true, timeout: 3000 });
+      await ctx.close();
+    }
 });
 
 test("the preview keeps the chat header and composer model and effort readable through the story in every site language", async ({ browser }) => {

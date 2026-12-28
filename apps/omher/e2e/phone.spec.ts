@@ -349,8 +349,8 @@ test("an open sheet stays through a lost link and takes the code when the bridge
 });
 
 for (const [way, says] of [
-  ["cloudflare", "Answer on your computer, or open omher over Tailscale. This page came through Cloudflare, which could read what you type."],
-  ["unknown", "Answer on your computer, or open omher over Tailscale. On this connection someone else could read what you type."],
+  ["cloudflare", "Typing logins and codes on a phone is coming soon. For now, answer on your computer."],
+  ["unknown", "Typing logins and codes on a phone is coming soon. For now, answer on your computer."], // over Tailscale too, as shipped
   ["other", "Answer on your computer. This phone cannot take it right now."], // refused for a reason this page does not know
 ] as const)
   test(`a phone the bridge takes no login from says why (${way})`, async ({ browser }) => {

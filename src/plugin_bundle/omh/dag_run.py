@@ -62,7 +62,9 @@ A re-run can carry work forward, only when the parent asks
 an earlier run of the same goal, base and workspace root, with the same id, prompt, write
 scope, depends_on and role, its handoff checked and still on this host, is
 recorded ``carried`` and never handed out; its dependents read the earlier
-handoff (`carry_forward`). The graph must hold a verify node, which is never
+handoff (`carry_forward`). While the reader is kept and not cancelled, even
+after it finishes, retention keeps the source run so an extension can read
+the same reports. The graph must hold a verify node, which is never
 carried, so it runs over the carried work; a carried node whose parent runs
 again runs again too.
 
@@ -600,45 +602,108 @@ def admission_lock(directory: Path) -> Iterator[ExitStack]:
 
 def session_runs(omh_home: Path, session_id: str) -> list[tuple[dict[str, Any], Path]]:
     """Every readable run stored under one session, newest change first."""
-    return _runs_in(session_dir(omh_home, session_id))
+    return _newest_first(_runs_in(session_dir(omh_home, session_id)))
 
 
 def every_run(omh_home: Path) -> list[tuple[dict[str, Any], Path]]:
-    """Every readable run of this OMH home, any session, newest change first: what `carry_forward` matches."""
+    """Every readable run of this OMH home, any session, newest change first."""
+    return _newest_first(_home_runs(omh_home))
+
+
+def _newest_first(runs: Iterable[tuple[dict[str, Any] | None, Path]]) -> list[tuple[dict[str, Any], Path]]:
+    return sorted(((record, path) for record, path in runs if record is not None),
+                  key=lambda item: _number(item[0].get("updated_at")) or 0.0, reverse=True)
+
+
+def _home_runs(omh_home: Path) -> Iterator[tuple[dict[str, Any] | None, Path]]:
+    """Stream the records. A missing match just reruns work, but a missed reader could lose its evidence."""
     root = Path(omh_home) / "runtime" / DAG_DIRNAME
     try:
-        folders = [path for path in root.iterdir() if path.is_dir() and not path.is_symlink()]
+        with os.scandir(root) as folders:
+            for entry in folders:
+                if entry.is_dir(follow_symlinks=False):
+                    yield from _runs_in(Path(entry.path))
     except OSError:
-        return []
-    runs = [item for folder in folders for item in _runs_in(folder)]
-    return sorted(runs, key=lambda item: _number(item[0].get("updated_at")) or 0.0, reverse=True)
+        yield None, root
 
 
-def _runs_in(directory: Path) -> list[tuple[dict[str, Any], Path]]:
+def _runs_in(directory: Path) -> Iterator[tuple[dict[str, Any] | None, Path]]:
+    """Keep an unreadable file or directory visible to retention. Ordinary listings skip it."""
     try:
         paths = [path for path in directory.iterdir()
                  if path.suffix == ".json" and not path.name.startswith(".") and not path.is_symlink()]
     except OSError:
-        return []
-    runs = [(record, path) for path in paths if (record := read_run(path)) is not None]
-    return sorted(runs, key=lambda item: _number(item[0].get("updated_at")) or 0.0, reverse=True)
+        yield None, directory
+        return
+    for path in paths:
+        try:
+            record = read_run(path)
+        except (KeyError, TypeError):
+            record = None  # A malformed node id or dependency can fail the shape checks.
+        yield record, path
 
 
 FINISHED_STATES: Final = frozenset({"done", "cancelled", "stopped"})
 
 
+def _carried_paths(record: Mapping[str, Any]) -> Iterator[str]:
+    for item in record["nodes"]:
+        last = (item.get("attempts") or [None])[-1]
+        if isinstance(last, Mapping) and last.get("outcome") == CARRIED and isinstance(last.get("carried_from"), Mapping):
+            handoff = last["carried_from"].get("handoff")
+            if isinstance(handoff, str) and handoff:
+                yield handoff.replace("\\", "/")
+
+
+@dataclass
+class CarryHistory:
+    """Matches for a new run and sources that still have readers in this home."""
+
+    earlier: list[tuple[dict[str, Any], Path]]
+    referenced: set[str]
+    complete: bool = True
+
+
+def carry_history(omh_home: Path, locks: ExitStack, base: str | None, *, retiring_in: str = "") -> CarryHistory:
+    """Keep the home lock through publication and retirement. ``retiring_in`` is the source session's directory name."""
+    root = Path(omh_home) / "runtime" / DAG_DIRNAME
+    if root.is_symlink() or locks.enter_context(locked(root / "carry")) == LOCK_MECHANISM_NONE:
+        raise DagRefusal("dag_store_unavailable", "OMH could not lock this home's carried handoffs.")
+    history = CarryHistory([], set())
+    for record, path in _home_runs(omh_home):
+        if record is None:
+            history.complete = False
+            continue
+        if base is not None and record.get("carry_base") == base:
+            history.earlier.append((record, path))
+        if retiring_in and record.get("cancelled_at") is None:
+            # A finished reader may extend. Run ids repeat across sessions and a home can have path aliases.
+            for handoff in _carried_paths(record):
+                folder = Path(handoff).parent
+                if folder.parent.name == retiring_in:
+                    history.referenced.add(folder.name)
+    history.earlier = _newest_first(history.earlier)
+    return history
+
+
 def make_room(omh_home: Path, session_id: str, children: Sequence[Mapping[str, Any]], now: float,
-              locks: ExitStack) -> list[Path]:
-    """Reserve the oldest finished runs under lock. Keep them intact until the new record is on disk."""
+              locks: ExitStack, base: str | None = None) -> tuple[list[Path], CarryHistory | None]:
+    """Reserve the oldest eligible runs and return the locked history if we had to check for readers."""
     runs = session_runs(omh_home, session_id)  # newest first
     needed = len(runs) - MAX_RUNS_PER_SESSION + 1
     retiring: list[Path] = []
+    history = None
     # Visit each candidate at most once. An extend can reopen it while we wait for its lock.
     for record, path in reversed(runs):
         if needed <= 0:
             break
         if run_state(record, derive(record, children, now)) not in FINISHED_STATES:
             continue
+        if record.get("carry_base"):
+            if history is None:
+                history = carry_history(omh_home, locks, base, retiring_in=path.parent.name)
+            if not history.complete or path.stem in history.referenced:
+                continue
         locks.enter_context(locked(path))
         current = read_run(path)
         if current is None or current["run"] != path.stem or current.get("session_id") != session_id:
@@ -648,9 +713,15 @@ def make_room(omh_home: Path, session_id: str, children: Sequence[Mapping[str, A
         retiring.append(path)
         needed -= 1
     if needed > 0:
+        if history is not None and not history.complete:
+            raise DagRefusal("dag_store_unreadable", "OMH could not check which earlier reports are still in use.")
+        if history is not None and history.referenced:
+            raise DagRefusal(
+                "too_many_runs", "This conversation is full. Other runs still use earlier reports. "
+                "Cancel a run that no longer needs those reports or make room by finishing another run.")
         raise DagRefusal(
             "too_many_runs", "This conversation already keeps the most dag runs it can; cancel one that is not needed.")
-    return retiring
+    return retiring, history
 
 
 def publish_run(path: Path, record: dict[str, Any], retiring: Sequence[Path]) -> None:
@@ -905,13 +976,7 @@ def _handoff_lint(record: Mapping[str, Any]) -> list[str]:
     key = ledger_key(str(record["session_id"]))
     run = str(record["run"])
     valid_suffixes = tuple(f"/{key}/{run}/{report_name(item)}" for item in record["nodes"])
-    carried_paths: set[str] = set()
-    for item in record["nodes"]:
-        last = (item.get("attempts") or [None])[-1]
-        if isinstance(last, Mapping) and last.get("outcome") == CARRIED and isinstance(last.get("carried_from"), Mapping):
-            handoff = last["carried_from"].get("handoff")
-            if isinstance(handoff, str) and handoff:
-                carried_paths.add(handoff.replace("\\", "/"))
+    carried_paths = set(_carried_paths(record))
     root = record.get("handoff_root")
     root_prefix = root.replace("\\", "/").rstrip("/") + "/" if isinstance(root, str) and root else ""
     for node in record["nodes"]:

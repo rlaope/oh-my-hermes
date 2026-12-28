@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
 from pathlib import Path
 import queue
+import re
+import subprocess
 import sys
 import threading
 import time
@@ -16,15 +19,23 @@ from omh.tui.gateway import Event, GatewayCallError, GatewayExited, GatewayTimeo
 # Finder launches this entry with -I. Only add packaged siblings, never the selected project.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import Environment, files, preview, project_directory, project_fields, project_kind, workspace  # noqa: E402
+from gateway_monitor import GatewayMonitor, MONITOR_READS  # noqa: E402
 from offline import LocalHistory, stored_folders  # noqa: E402
+from chat_media import Media  # noqa: E402
 import protocol as rpc  # noqa: E402
 from tasks import Tasks  # noqa: E402
+from prompt_hints import PromptHints  # noqa: E402
+from routing import routing  # noqa: E402
+from memory import memory_request  # noqa: E402
+from context_settings import context_settings  # noqa: E402
+from plugin_shop import plugin_shop  # noqa: E402
 
-INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode title cwd usage running "
+INFO = ("model provider reasoning_effort reasoning_effort_wire approval_mode yolo title cwd usage running "
         "stored_session_id profile_name goal plan_mode version pending execution_generation revision")
 READS = rpc.SESSION_READS | {
-    "session.list", "model.options", "commands.catalog", "cron.list", "plugins.list",
-    "session.history", "session.transcript", "workspace.files", "workspace.preview", "subagent.tail",
+    "session.list", "model.options", "session.defaults", "commands.catalog", "cron.list", "plugins.list", "plugins.catalog",
+    "session.history", "session.transcript", "workspace.files", "workspace.preview", "subagent.tail", "media.read",
+    "model.context", "session.window",
 }
 WORKFLOWS = {"/dag", "/dag-ulw", "/agents", "/ulw-work", "/persistent", "/ulw-loop", "/todos"}
 # Do not pass through unrelated launcher, approval, config or shell actions.
@@ -36,17 +47,20 @@ class Connection:
 
     def __init__(self, client, env, details, emit):
         self.client, self.env, self.details, self.emit = client, env, details, emit
+        self.media = Media(env["HERMES_HOME"])
+        self.hints = PromptHints(env.get("OMH_HOME"), emit)
         self.sessions = {}
         self.listed = {}
         self.pending = {}
         self.confirm = {}
         self.routes = {}
-        self.skills = {}
         self.jobs = set()
         self.tasks = Tasks(self.call, emit, env)
 
     def call(self, method, params):
-        return self.client.call(method, params, timeout=120 if method in ("session.create", "session.resume") else 65)
+        # On large profiles the first history query can take as long as a cold resume.
+        cold = method in ("session.create", "session.resume", "session.list")
+        return self.client.call(method, params, timeout=120 if cold else 65)
 
     def close(self):
         try:
@@ -84,7 +98,7 @@ class Connection:
                 cached = self.sessions[live]
                 snapshot = self.call("session.history", {"session_id": live})
                 tasks = self.tasks.open(live, cached["stored_id"], snapshot.get("messages"), info=cached["info"])
-                return {**cached, "history": rpc.history(snapshot), "tasks": tasks}
+                return {**cached, "history": rpc.history(snapshot, self.media, live), "tasks": tasks}
             if not self.listed.get(requested, {}).get("resumable"):
                 raise ValueError("Select a resumable conversation from the current profile.")
             result = self.call(method, {"session_id": requested, "cols": 140})
@@ -103,9 +117,23 @@ class Connection:
         self.sessions[sid] = cached
         tasks = self.tasks.open(sid, stored, result.get("stored_messages") or result.get("messages") or [],
                                 todo_state=result.get("todo_state"), info=info)
-        return {**cached, "history": rpc.history(result), "tasks": tasks}
+        return {**cached, "history": rpc.history(result, self.media, sid), "tasks": tasks}
 
     def read(self, method, p):
+        if method == "session.defaults":
+            # Expose only the two control values, never a whole provider config.
+            defaults = {}
+            for key, field, allowed in (
+                ("reasoning", "reasoning_effort", contract.REASONING_LEVELS),
+                ("approval_mode", "approval_mode", ("manual", "smart", "off")),
+            ):
+                try:
+                    value = self.call("config.get", {"key": key}).get("value")
+                except (GatewayCallError, GatewayTimeout, ValueError):
+                    continue
+                if value in allowed:
+                    defaults[field] = value
+            return defaults
         if method == "session.list":
             result = rpc.session_list(self.call, self.details["profile"], p.get("page"))
             missing = [row["id"] for row in result["sessions"] if not row.get("cwd")
@@ -121,6 +149,10 @@ class Connection:
             return result
         if method == "plugins.list":
             return rpc.plugins(self.call)
+        if method == "plugins.catalog":
+            if p:
+                raise ValueError("The official catalog accepts no parameters.")
+            return plugin_shop(self.env)
         if method == "cron.list":
             result = rpc.automations(self.call)
             self.jobs = {row["job_id"] for row in result["jobs"] if row.get("job_id")}
@@ -130,7 +162,13 @@ class Connection:
             if sid not in self.listed:
                 raise ValueError("Select a conversation from this profile.")
             answer = self.call(method, {"session_id": sid, "order": "latest", "limit": 200})
-            return {"history": rpc.history(answer), "read_only": True}
+            return {"history": rpc.history(answer, self.media, sid), "read_only": True}
+        if method == "media.read":
+            sid = rpc.text(p.get("session_id"), 512)
+            if sid not in self.sessions and sid not in self.listed:
+                raise ValueError("Open this conversation in the connected profile first.")
+            cwd = self.sessions.get(sid, {}).get("info", {}).get("cwd")
+            return self.media.read(sid, rpc.text(p.get("ref"), 4096), cwd, cache=sid in self.sessions)
         if method in ("workspace.files", "workspace.preview"):
             if p.get("session_id"):
                 root = workspace(self.sessions[self._live(p)]["info"].get("cwd"))
@@ -139,19 +177,36 @@ class Connection:
             if method == "workspace.files":
                 return files(root, str(p.get("query") or "")[:100])
             return preview(root, rpc.text(p.get("path"), 4096))
+        if method == "model.context":
+            return self._context(p, write=False)
         if method == "model.options":
             sid = self._live(p) if p.get("session_id") else ""
+            from omh.coding.model_contracts import contract_effort_option
+
             result = rpc.models(self.call, sid, p.get("refresh") is True)
-            self.routes[sid] = {(r["model"], r["provider"]) for r in result["models"] if not r.get("unavailable")}
+            # A model-specific ladder is narrower than the gateway vocabulary.
+            # Leave unknown, local and newly advertised names to Hermes.
+            for row in result["models"]:
+                # Window variants keep the base reasoning ladder unless the
+                # provider explicitly advertises different levels for this ID.
+                base = re.sub(r"\[\d+[km]\]$", "", row["model"], flags=re.I)
+                if row["provider"] == "openai-codex":
+                    base = base.removesuffix("-900k")
+                ladder = contract_effort_option(row["model"]) or contract_effort_option(base)
+                if ladder and "efforts" not in row:
+                    row["efforts"] = [v for v in ladder["efforts"] if v in contract.REASONING_LEVELS]
+            self.routes[sid] = {(r["model"], r["provider"]): r["context"] for r in result["models"]
+                                if not r.get("unavailable") and r.get("configured")}
             return result
+        if method == "commands.catalog":
+            # The connected gateway scopes a draft to this profile. Never
+            # create a conversation (or accept an unknown handle) to list it.
+            sid = self._live(p) if "session_id" in p else ""
+            return rpc.catalog(self.call, sid, SLASH)
         sid = self._live(p)
         params = {"session_id": sid}
-        if method == "commands.catalog":
-            result = rpc.catalog(self.call, sid, SLASH)
-            self.skills[sid] = {r["name"].lstrip("/").lower() for r in result["commands"] if r["skill"]}
-            return result
         if method == "session.history":
-            return {"history": rpc.history(self.call(method, params))}
+            return {"history": rpc.history(self.call(method, params), self.media, sid)}
         if method == "subagent.tail":
             return self.call(method, {**params, "subagent_id": rpc.text(p.get("subagent_id"), 512)})
         if method == "session.info":
@@ -165,6 +220,10 @@ class Connection:
             snapshot = {**info, **rpc.pick(result.get("info") or result, INFO)}
             snapshot["project"] = project_kind(self.env, snapshot.get("cwd"))
             return snapshot
+        if method == "session.window":
+            # session.stats reports cumulative billing, not the live compressor.
+            usage = self.call("session.usage", params)
+            return rpc.pick(usage, "model context_used context_max context_estimated")
         if method == "session.usage":
             for verb in ("session.stats", "session.usage"):
                 try:
@@ -184,6 +243,55 @@ class Connection:
             return self.call(method, params)
         raise ValueError("Unsupported desktop query.")
 
+    def _accept(self, sid, p):
+        enabled = p.get("enabled")
+        if type(enabled) is not bool or set(p) - {"enabled", "confirmed", "session_id"}:
+            raise ValueError("Choose a session approval mode.")
+        if enabled:
+            if p.get("confirmed") is not True:
+                raise ValueError("Confirm auto-accept for this conversation.")
+            if self.sessions[sid]["info"].get("running") or any(
+                item["session_id"] == sid for item in self.pending.values()
+            ):
+                raise ValueError("Finish the current turn and any pending decisions first.")
+            if self.call("approval.pending", {"session_id": sid}).get("approvals") != []:
+                raise ValueError("Check pending approvals in this conversation first.")
+        result = self.call("config.set", {"session_id": sid, "key": "yolo", "value": "on" if enabled else "off"})
+        if result.get("scope") != "session" or result.get("value") != ("1" if enabled else "0"):
+            raise ValueError("Hermes did not confirm the session approval mode. Check it before sending.")
+        # A global default can keep approvals off after the session override clears.
+        self._info(sid, {"yolo": enabled})
+        info = self.read("session.info", {"session_id": sid})
+        return {"info": self._info(sid, info)}
+
+    def _context(self, p, *, write):
+        sid = self._live(p) if p.get("session_id") else ""
+        route = (rpc.text(p.get("model"), 1024), rpc.text(p.get("provider"), 256))
+        offered = self.routes.get(sid, {})
+        if route not in offered or not contract.model_switch_value(*route, session=True):
+            raise ValueError("Refresh models and choose a configured model.")
+        model, provider = route
+        # A version from another row (even in the same file) cannot confirm this edit.
+        def tag(revision):
+            return sha256(json.dumps([sid, provider, model, offered[route], revision]).encode()).hexdigest()
+
+        change = None
+        if write:
+            if p.get("confirmed") is not True or type(p.get("tokens")) is not int:
+                raise ValueError("Confirm the context window for this profile.")
+            if sid and self.sessions[sid]["info"].get("running"):
+                raise ValueError("Change the context window after this turn.")
+            rev = rpc.text(p.get("revision"), 256)
+            raw, _, check = rev.partition(":")
+            if not raw or check != tag(raw):
+                raise ValueError("Reopen the model picker before applying this change.")
+            change = {"tokens": p["tokens"], "revision": raw}
+        result = context_settings(self.env, provider, model, offered[route], change)
+        revision = result.get("revision")
+        if revision:
+            result["revision"] = revision + ":" + tag(revision)
+        return result
+
     def _configure(self, sid, method, p):
         if method == "model.reasoning":
             value = p.get("effort")
@@ -195,7 +303,7 @@ class Connection:
             level = result.get("reasoning_effort") or result.get("value")
             if level not in contract.REASONING_LEVELS:
                 raise ValueError("Hermes did not confirm the reasoning level.")
-            return {"info": self._info(sid, {"reasoning_effort": level})}
+            return {"info": self._info(sid, {"reasoning_effort": level, "reasoning_effort_wire": ""})}
         route = (rpc.text(p.get("model"), 1024), rpc.text(p.get("provider"), 256))
         value = contract.model_switch_value(*route, session=True)
         if not value or route not in self.routes.get(sid, self.routes.get("", set())):
@@ -220,14 +328,22 @@ class Connection:
         command = rpc.text(p.get("text")).strip()
         first, *rest = command.split(maxsplit=1)
         name = first.lower().removeprefix("/")
-        if not first.startswith("/") or (name not in SLASH and name not in self.skills.get(sid, set())):
+        if not first.startswith("/") or not name:
             raise ValueError("This command is unavailable in the current desktop session.")
+        if name not in SLASH:
+            # Suggestions can predate session creation, a project change or
+            # a skill reload. Only the current session can authorize a skill.
+            commands = rpc.catalog(self.call, sid, SLASH)["commands"]
+            if not any(row["skill"] and row["name"].lstrip("/").lower() == name for row in commands):
+                raise ValueError("This skill is unavailable in the current desktop session.")
         try:
             result = self.call("slash.exec", {"session_id": sid, "command": command})
         except GatewayCallError as exc:
             if exc.code != contract.NOT_MINE:
                 raise
             result = self.call("command.dispatch", {"session_id": sid, "name": name, "arg": rest[0] if rest else ""})
+        if name not in SLASH and result.get("type") != "skill":
+            raise ValueError("Hermes did not return a skill for this command.")
         if result.get("type") in ("send", "skill"):
             return self.call("prompt.submit", {"session_id": sid, "text": rpc.text(result.get("message"))})
         child = result.get("branched_session_id")
@@ -238,8 +354,21 @@ class Connection:
     def handle(self, method, p):
         if method in READS:
             return self.read(method, p)
+        if method == "model.context.set":
+            return self._context(p, write=True)
         if method in ("session.create", "session.resume"):
             return self._open(method, p)
+        if method == "suggestions.get":
+            return {"mode": self.hints.mode()}
+        if method == "suggestions.set":
+            return self.hints.configure(p)
+        if method in ("routing.get", "routing.set"):
+            session = self.sessions[self._live(p)]["info"] if p.get("session_id") else {}
+            return routing(self.env, method, p, session)
+        if method in ("memory.get", "memory.set", "memory.file", "memory.history", "memory.compare",
+                      "memory.restore", "memory.pending", "memory.review"):
+            session = self.sessions[self._live(p)]["info"] if p.get("session_id") else {}
+            return memory_request(self.env, method, p, session)
         if method == "cron.manage":
             action = p.get("action")
             if action in ("pause", "resume") and p.get("name") in self.jobs:
@@ -255,6 +384,10 @@ class Connection:
             return rpc.pick(result, "success job_id name")
         sid = self._live(p)
         params = {"session_id": sid}
+        if method == "message.react":
+            return rpc.react(self.call, sid, p, self.sessions[sid]["info"].get("running"))
+        if method == "session.yolo":
+            return self._accept(sid, p)
         if method in ("model.switch", "model.reasoning"):
             return self._configure(sid, method, p)
         if method == "decision":
@@ -270,7 +403,11 @@ class Connection:
             first = rpc.text(p.get("text")).strip().split(maxsplit=1)[0].lower()
             if first in WORKFLOWS:
                 method = "tasks.command"
-        if method in ("tasks.get", "tasks.command", "tasks.leave", "tasks.draft"):
+        if method in ("tasks.dag.retry", "tasks.dag.continue") and any(
+                item["session_id"] == sid for item in self.pending.values()):
+            raise ValueError("Answer the pending request before continuing the DAG.")
+        if method in ("tasks.get", "tasks.command", "tasks.leave", "tasks.draft", "tasks.dag.commands",
+                      "tasks.dag.options", "tasks.dag.retry", "tasks.dag.continue"):
             return self.tasks.handle(method, p)
         if method in ("session.interrupt", "session.steer", "prompt.submit", "slash", "session.fork"):
             self.tasks.event("input", params)
@@ -284,7 +421,8 @@ class Connection:
         if method == "slash":
             return self._slash(sid, p)
         if method == "prompt.submit":
-            return rpc.send(self.call, sid, p.get("text"), p.get("queued") is True, p.get("attachments", []))
+            return rpc.send(self.call, sid, p.get("text"), p.get("queued") is True,
+                            p.get("attachments", []), self.media)
         raise ValueError("Unsupported desktop action.")
 
     def poll(self):
@@ -314,6 +452,10 @@ class Connection:
                     for key in item.payload.get("request_ids") or [item.payload.get("id")]:
                         self.pending.pop(key, None)
                 payload = {**item.payload, "session_id": sid}
+                if item.type == "message.reaction":
+                    if (reaction := rpc.reaction_event(payload)) is not None:
+                        self.emit(item.type, reaction)
+                    continue
                 if item.admission_id:
                     payload["admission_id"] = item.admission_id
                 if sid and isinstance(payload.get("usage"), dict):
@@ -324,7 +466,9 @@ class Connection:
                     self.sessions[sid]["info"]["running"] = item.type == "message.start"
                 self.tasks.event(item.type, payload)
                 if item.type in contract.HANDLED_EVENTS or item.type.startswith(("subagent.", "process.")):
-                    self.emit(item.type, payload)
+                    shown = self.hints.project(item.type, self.media.event(sid, item.type, payload))
+                    if shown is not None:
+                        self.emit(item.type, shown)
 
 
 def _still_starting(error):
@@ -337,9 +481,18 @@ def _still_starting(error):
     )
 
 
+def _desktop_client(spawn):
+    if sys.platform == "win32":
+        def background(*args, **kwargs):
+            return subprocess.Popen(*args, creationflags=subprocess.CREATE_NO_WINDOW, **kwargs)
+        return rpc.DesktopClient(spawn, popen=background)
+    return rpc.DesktopClient(spawn)
+
+
 class Bridge:
-    def __init__(self, emit, environment=Environment, client=rpc.DesktopClient):
+    def __init__(self, emit, environment=Environment, client=_desktop_client):
         self.emit, self.environment, self.client = emit, environment, client
+        self.monitor = GatewayMonitor(environment)
         self.connection = None
 
     def close(self):
@@ -379,7 +532,7 @@ class Bridge:
             details["capabilities"] = capabilities
             details["reasoning_options"] = list(contract.REASONING_LEVELS)
             self.connection = Connection(client, resolved, details, self.emit)
-            return details
+            return {**details, "suggestion_mode": self.connection.hints.mode()}
         if not self.connection:
             raise ValueError("Connect to Hermes first.")
         return self.connection.handle(method, params)
@@ -426,12 +579,13 @@ def main():
 
     bridge = Bridge(emit)
     readers = ThreadPoolExecutor(max_workers=4)
+    archive = ThreadPoolExecutor(max_workers=1)
     threading.Thread(target=receive, daemon=True).start()
 
     def query(connection, request_id, method, params):
         try:
             answer = connection.read(method, params)
-            if connection is not bridge.connection:
+            if connection is not bridge.monitor and connection is not bridge.connection:
                 raise ValueError("This profile has been disconnected.")
             write({"id": request_id, "result": answer})
         except Exception as exc:
@@ -465,7 +619,9 @@ def main():
                     raise ValueError("Expected a JSON request.")
                 request_id = frame.get("id")
                 method, params = rpc.text(frame.get("method"), 64), frame.get("params", {})
-                if method in READS and bridge.connection:
+                if method in MONITOR_READS:
+                    archive.submit(query, bridge.monitor, request_id, method, params)
+                elif method in READS and bridge.connection:
                     readers.submit(query, bridge.connection, request_id, method, params)
                 else:
                     write({"id": request_id, "result": bridge.handle(method, params)})
@@ -474,6 +630,7 @@ def main():
     finally:
         bridge.close()
         readers.shutdown(wait=False, cancel_futures=True)
+        archive.shutdown(wait=False, cancel_futures=True)
 
 
 if __name__ == "__main__":

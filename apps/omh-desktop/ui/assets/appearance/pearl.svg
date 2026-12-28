@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Oh-My-Hermes · Pearl</title>
+  <defs>
+    <linearGradient id="porcelain" x2=".42" y2="1">
+      <stop stop-color="#fffefb"/>
+      <stop offset=".56" stop-color="#fff9f0"/>
+      <stop offset="1" stop-color="#e5d7d9"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".36" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#cdbbc5"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2=".85" y2=".56">
+      <stop stop-color="#823e94"/>
+      <stop offset=".56" stop-color="#c63476"/>
+      <stop offset="1" stop-color="#ea6060"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="5" width="1014" height="1014" rx="187" fill="url(#porcelain)" stroke="url(#edge)" stroke-width="10"/>
+  <path fill="url(#ink)" d="M96 192C188 238 339 194 416 264
+    V440H608V264
+    C685 194 836 238 928 192Q905 291 736 308V340Q818 328 873 305Q850 393 736 410V442Q786 434 816 418Q796 488 736 505
+    V816H608V560H416V752H288V505
+    Q228 488 208 418Q238 434 288 442V410Q174 393 151 305Q206 328 288 340V308Q119 291 96 192Z"/>
+</svg>

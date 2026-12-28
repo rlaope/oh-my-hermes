@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 820" preserveAspectRatio="none">
+  <defs>
+    <path id="bank" vector-effect="non-scaling-stroke" d="M-80 265C140 147 145 345 303 240S333 86 474 79 610 24 755-188"/>
+    <g id="ridges">
+      <use xlink:href="#bank"/>
+      <use xlink:href="#bank" transform="translate(-9 -10)"/>
+      <use xlink:href="#bank" transform="translate(-18 -20)"/>
+      <use xlink:href="#bank" transform="translate(-27 -30)"/>
+      <use xlink:href="#bank" transform="translate(-36 -40)"/>
+    </g>
+    <g id="cove" fill="none" stroke="white" stroke-width="0.8">
+      <use xlink:href="#ridges" opacity=".33"/>
+      <use xlink:href="#ridges" transform="translate(-45 -50)" opacity=".53"/>
+      <use xlink:href="#ridges" transform="translate(-90 -100)" opacity=".67"/>
+      <use xlink:href="#ridges" transform="translate(-135 -150)" opacity=".83"/>
+      <use xlink:href="#ridges" transform="translate(-180 -200)" opacity=".96"/>
+      <use xlink:href="#ridges" transform="translate(-225 -250)" opacity=".96"/>
+    </g>
+  </defs>
+  <use xlink:href="#cove" transform="scale(1.15 1.22)"/>
+  <use xlink:href="#cove" transform="translate(1200 820) scale(-1.5 -1.25)"/>
+</svg>

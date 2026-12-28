@@ -68,7 +68,7 @@ class SiteGeoTests(unittest.TestCase):
             site = Path(tmp)
             shutil.copytree(SITE / "docs", site / "docs", ignore=shutil.ignore_patterns("*.png", "*.webp"))
             home = (SITE / "index.html").read_text(encoding="utf-8").replace("One front door", "x")
-            (site / "index.html").write_text(home.replace("i know them all", "i know"), encoding="utf-8")
+            (site / "index.html").write_text(home.replace('data-skn="', 'data-n="'), encoding="utf-8")
             with self.assertRaises(SystemExit):
                 self.mod.stamp_counts(site, self.mod.skill_names())
 

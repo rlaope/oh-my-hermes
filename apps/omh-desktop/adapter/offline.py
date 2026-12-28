@@ -8,6 +8,7 @@ import sqlite3
 
 from omh.tui import profile_sessions as stores
 
+from chat_media import Media
 from environment import project_fields
 from protocol import history, text
 
@@ -59,6 +60,7 @@ class LocalHistory:
         }
         self.env = {**environment.env, "HERMES_HOME": entry["home"]}
         self.home = Path(entry["home"])
+        self.media = Media(self.home)
         self.inventory = stores.Inventory()
 
     def close(self):
@@ -100,12 +102,17 @@ class LocalHistory:
         result = inventory.transcript(self.env, handle)
         if result.get("problem"):
             raise ValueError(result["problem"])
-        return {"history": history(result), "read_only": True, "older": bool(result.get("older"))}
+        return {"history": history(result, self.media, handle), "read_only": True, "older": bool(result.get("older"))}
 
     def read(self, method, params):
         try:
             if method == "session.list":
                 return self._list()
+            if method == "media.read":
+                handle = text(params.get("session_id"), 512)
+                if handle not in self.inventory._targets:
+                    raise ValueError("Choose a conversation from local history.")
+                return self.media.read(handle, text(params.get("ref"), 4096))
             if method == "session.transcript":
                 return self._transcript(text(params.get("session_id"), 512))
         except FileNotFoundError:

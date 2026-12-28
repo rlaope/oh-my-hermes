@@ -8,6 +8,7 @@ import time
 from omh.plugin_bundle.omh.workflow_commands import expand_workflow_command
 
 from task_persistent import Foreground
+from timeline import Timeline
 from task_views import Checklist, payload, read_dag, text
 
 
@@ -17,6 +18,8 @@ class Session:
         self.omh = Path(env["OMH_HOME"]) if env.get("OMH_HOME") else None
         self.home = Path(env["HERMES_HOME"]) if env.get("HERMES_HOME") else None
         self.controller = Foreground(call, env, sid, stored, info)
+        self.timeline = Timeline(self.omh, self.home, stored)
+        self.timeline.project(self.controller.mode, self.controller.view(), restoring=True)
         self.checklist = Checklist()
         self.dag = None
         self.refresh_at = 0.0
@@ -30,7 +33,8 @@ class Session:
         self.refresh_at = time.monotonic() + 2
 
     def snapshot(self) -> dict:
-        return {"todos": self.checklist.rows, "dag": self.dag, "persistent": self.controller.view(),
+        goal = self.timeline.project(self.controller.mode, self.controller.view())
+        return {"todos": self.checklist.rows, "dag": self.dag, "persistent": goal,
                 "background": list(self.controller.background.values())}
 
 
@@ -50,6 +54,7 @@ class Tasks:
                 self._leave(state)
             state = Session(self.call, self.env, session_id, stored_id, info or {})
             self.sessions[session_id] = state
+        state.info = dict(info or {})
         state.checklist.restore(history or [], todo_state)
         state.refresh()
         state.published = state.snapshot()
@@ -62,6 +67,7 @@ class Tasks:
             state.published = data
 
     def _leave(self, state: Session) -> None:
+        state.dag_confirmation = None
         state.controller.hold("Conversation left. Resume explicitly to continue.")
         self._publish(state)
         if self.current == state.sid:
@@ -110,6 +116,10 @@ class Tasks:
                 if not self.current:
                     self.current = state.sid
                 state.refresh()
+            elif method in ("tasks.dag.options", "tasks.dag.commands", "tasks.dag.retry", "tasks.dag.continue"):
+                from dag_actions import dag_action
+
+                response = dag_action(state, self.current, method, params, self.env, self._workflow)
             elif method == "tasks.command":
                 if self.current and self.current != state.sid:
                     raise ValueError("Switch to that conversation before sending a task command.")
@@ -177,5 +187,6 @@ class Tasks:
     def close(self):
         for state in self.sessions.values():
             state.controller.hold("Desktop disconnected. Resume explicitly to continue.")
+            state.snapshot()
         self.sessions.clear()
         self.current = ""

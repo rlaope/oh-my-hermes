@@ -17,6 +17,7 @@ import { onTermSettings, readTermSettings } from "../sessions/term/settings";
 import { onThemeFiles } from "../sessions/term/theme-files";
 import { termLook, termTheme } from "../sessions/term/themes";
 import { t } from "../i18n";
+import { whenDriveBack } from "./drive";
 import { getShellHost } from "./host";
 import { GH_LOGIN_ENDED, closePane, ringPane, setPaneCwd, setPaneFg, setPaneSaid } from "./state";
 import { onSessionFg } from "../sessions/fg";
@@ -259,12 +260,18 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
         p.ended = true;
         if (!gh && want && isDriveNotMounted(e)) {
           // Keep tab.cwd unset so state.ts preserves the original external-drive folder across restarts.
-          p.retryDrive = () => {
+          const retry = () => {
             if (terms.get(key) !== p) return;
             p.ended = false;
             void start(key, p, want, restored, gh);
           };
+          p.retryDrive = retry;
           feed(p.term, `\x1b[33m${t("termpanel.driveNotMounted", { folder: want })}\x1b[0m\r\n`);
+          // a drive that comes a moment later starts it without Enter
+          void whenDriveBack(host, want, () => terms.get(key) === p && p.retryDrive === retry, () => {
+            p.retryDrive = undefined;
+            retry();
+          });
           return;
         }
         feed(p.term, `\x1b[31m${t("termpanel.couldNotStart", { error: e instanceof Error ? e.message : String(e) })}\x1b[0m\r\n`);

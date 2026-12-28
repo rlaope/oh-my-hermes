@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="328" height="293" viewBox="0 0 328 293" lang="en">
+  <title>OMH Desktop — Chat with Hermes, choose a model, and follow each task as it runs.</title>
+  <defs>
+    <clipPath id="window"><rect width="328" height="293" rx="19"/></clipPath>
+    <clipPath id="art"><rect width="328" height="178"/></clipPath>
+  </defs>
+  <g clip-path="url(#window)">
+    <rect width="328" height="293" fill="#4a2352"/>
+    <g clip-path="url(#art)">
+      <defs><radialGradient id="halo" cx=".5" cy="1.15" r=".78"><stop stop-color="#ac68ab"/><stop offset="1" stop-color="#4a2352"/></radialGradient></defs>
+      <rect width="328" height="178" fill="url(#halo)"/>
+      <g transform="translate(100 25) scale(.125)"><defs>
+    <!-- Match the Oh-My-Hermes wordmark in ui/desktop.css. -->
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="96" y1="192" x2="928" y2="512">
+      <stop stop-color="#be79d0"/>
+      <stop offset=".52" stop-color="#f07bc4"/>
+      <stop offset="1" stop-color="#f492a8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="192" fill="#0d0e11"/>
+  <path fill="url(#ink)" d="M96 192C188 238 339 194 416 264
+    V440H608V264
+    C685 194 836 238 928 192Q905 291 736 308V340Q818 328 873 305Q850 393 736 410V442Q786 434 816 418Q796 488 736 505
+    V816H608V560H416V752H288V505
+    Q228 488 208 418Q238 434 288 442V410Q174 393 151 305Q206 328 288 340V308Q119 291 96 192Z"/></g>
+    </g>
+    <g fill="#fff0fe" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif">
+      <text x="21" y="217" font-size="26" letter-spacing="-0.8" font-weight="700">OMH Desktop</text>
+      <text x="22" y="245" font-size="16.5">Chat with Hermes, choose a model,<tspan x="22" dy="22">and follow each task as it runs.</tspan></text>
+      <path d="M295 199v15m-6-6 6 6 6-6" fill="none" stroke="#fff0fe" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>

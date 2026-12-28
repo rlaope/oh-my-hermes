@@ -579,6 +579,7 @@ def _plugin_unmanaged_entries(manifest: dict[str, Any], plugin_dir: Path) -> lis
     """
     managed = set(_manifest_file_map(manifest)) | {PLUGIN_MANAGED_MANIFEST}
     managed_dirs = {parent.as_posix() for rel in managed for parent in Path(rel).parents}
+    python_dirs = {Path(rel).parent.as_posix() for rel in managed if Path(rel).suffix == ".py"}
     # `atomic_write_json` stages a manifest rewrite as
     # `.<manifest>.<pid>-<hex>.tmp` beside it; one a crash left behind is
     # OMH's own, not the person's, and must not block the next update.
@@ -588,7 +589,13 @@ def _plugin_unmanaged_entries(manifest: dict[str, Any], plugin_dir: Path) -> lis
     def visit(directory: Path, rel_prefix: str) -> None:
         entries = list(directory.iterdir())
         if not entries and rel_prefix and rel_prefix not in managed_dirs:
-            unknown.append(rel_prefix)
+            # Bytecode cleanup can leave an empty cache beside managed Python
+            # sources. The name alone never owns other directories or contents.
+            empty_python_cache = (
+                directory.name == "__pycache__" and Path(rel_prefix).parent.as_posix() in python_dirs
+            )
+            if not empty_python_cache:
+                unknown.append(rel_prefix)
         for entry in entries:
             name = entry.name
             rel = f"{rel_prefix}/{name}" if rel_prefix else name

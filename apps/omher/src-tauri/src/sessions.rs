@@ -916,15 +916,29 @@ where
     S: Fn(&Path, &Path) -> bool,
     E: Fn(&Path) -> bool,
 {
-    if wanted.is_empty() || is_dir(Path::new(wanted)) {
+    if wanted.is_empty() {
         return None;
     }
     if host == VolumeHost::Windows {
         let root = windows_volume_root(wanted)?;
+        if is_dir(Path::new(wanted)) {
+            return None;
+        }
         let root_path = Path::new(&root);
         return (!is_dir(root_path)).then(|| root_path.to_path_buf());
     }
     let segs = posix_segments(wanted)?;
+    let is_volume_candidate = match host {
+        VolumeHost::Mac => segs.len() >= 2 && segs[0] == "Volumes",
+        VolumeHost::Linux => {
+            (segs.len() >= 4 && segs[0] == "run" && segs[1] == "media")
+                || (segs.len() >= 2 && matches!(segs[0], "media" | "mnt"))
+        }
+        VolumeHost::Windows => unreachable!(),
+    };
+    if !is_volume_candidate || is_dir(Path::new(wanted)) {
+        return None;
+    }
     let check_mount = |parent: &Path, mount: &Path, wanted_is_mount: bool| -> Option<PathBuf> {
         if !is_dir(mount) {
             return Some(mount.to_path_buf());

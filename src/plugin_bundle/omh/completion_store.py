@@ -391,8 +391,9 @@ def completion_action(args, *, session, hermes_home=None):
                     raise CompletionValidationError('Completion store byte capacity reached')
                 _path(home)
                 _write_delivery_record(path, data, compact=True)
-            # Read back the exact target rather than echoing the write payload.
-            c = _select(_read(path), c['checkpoint_id'], binding)
+                # Read back this write before another writer replaces the file.
+                # On Windows a competing replace can also deny the read itself.
+                c = _select(_read(path), c['checkpoint_id'], binding)
             return {**base, 'status': 'written', **_projection(c, args.get('revision'), args.get('environment'))}
         if not args.get('checkpoint_id'):
             return {**base, 'status': 'index', 'checkpoints': [

@@ -1,0 +1,63 @@
+.versionsPane p {
+  max-width: 74ch;
+  font-size: 13px;
+  line-height: 1.6;
+  margin-top: 10px;
+}
+.versionsPane code { color: var(--body); }
+.versionsPane .primary,
+.versionsPane .soft { font-size: 13px; padding: 7px 12px; }
+.versionList {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--tile);
+}
+.versionRow { padding: 12px 14px; gap: 12px; }
+.versionRow + .versionRow { border-top: 1px solid var(--line); }
+.versionRow > .i { color: var(--dim); }
+.versionRow .soft { min-width: 126px; }
+.versionNumber { color: var(--dim); overflow-wrap: anywhere; margin-top: 2px; }
+.updateState { color: var(--dim); font-size: 12px; gap: 6px; }
+.updateState:empty { display: none; }
+.versionsPane .updateError,
+.versionsPane .updateHold { color: var(--amber); overflow-wrap: anywhere; }
+@media (max-width: 920px) {
+  .preferences .settingsTabs { gap: 12px; flex-wrap: wrap; }
+  .versionsPane .versionRow { flex-wrap: wrap; gap: 8px; }
+  .versionsPane .versionRow .space { min-width: 115px; }
+  .versionsPane .versionRow .soft { margin-left: auto; }
+}
+.sidebarUpdate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin: 6px 10px 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--pink) 16%, transparent);
+  border-radius: 6px;
+  color: var(--pink);
+  background: color-mix(in srgb, var(--pink) 5%, transparent);
+  font-size: 12px;
+  text-align: left;
+}
+.sidebarUpdate:hover { background: color-mix(in srgb, var(--pink) 10%, transparent); }
+.sidebarUpdate .i { width: 14px; height: 14px; flex-shrink: 0; }
+.sidebarUpdate > .i:last-child { width: 12px; opacity: .65; }
+.newVersion { color: var(--pink); margin-left: 5px; font-size: 11px; }
+.updateProgress { margin-top: 14px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 6px; }
+.updateProgress > .row { font-size: 12px; color: var(--dim); gap: 8px; }
+.updateProgress p { margin-bottom: 0; }
+.updateCheckResult { color: var(--dim); }
+.restartRow { font-size: 13px; gap: 12px; }
+.restartRow .space { color: var(--dim); }
+.gatewayRestart { margin-top: 10px; margin-bottom: 14px; }
+.restartChoice { display: flex; gap: 9px; align-items: center; margin-top: 16px; font-size: 13px; }
+.restartChoice[aria-pressed="true"] { color: var(--pink); }
+.restartNote { font-size: 12px; line-height: 1.6; color: var(--dim); }
+.dialog .updateHold { font-size: 12px; line-height: 1.6; color: var(--amber); }
+@media (max-width: 920px) {
+  .versionsPane > .row:first-child { flex-wrap: wrap; gap: 8px; }
+  .versionsPane > .row:first-child h2 { flex-basis: 100%; }
+  .restartRow { flex-wrap: wrap; }
+}

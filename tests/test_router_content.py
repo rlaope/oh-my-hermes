@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import inspect
+import html
 import json
 import re
 from pathlib import Path
@@ -4454,61 +4455,105 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("## Follow-Up", pr_template)
         self.assertIn("OMH", site)
         self.assertIn("Oh My Hermes", site)
-        hero = site.split('<section class="hero hero--center"', 1)[1].split("</section>", 1)[0]
-        # The hero is the pixel wordmark under Kami's face logo, the repo
-        # description, and the primary install path: the script installer
-        # then setup. Windows and the package managers live in the install
-        # section, which pins them below.
-        self.assertIn('src="assets/oh-my-hermes-wordmark.png" alt="Oh My Hermes"', hero)
-        self.assertIn('src="assets/omh-logo-pinklight.png"', hero)
-        self.assertIn('One goal. <span class="spec">A team of agents</span> working together.', hero)
-        self.assertIn(
-            "curl -fsSL https://omher.app/install | sh",
-            hero,
-        )
-        self.assertIn("omh setup", hero)
-        # The first window stays still while the interactive preview starts.
-        # Only the two films in the faces band and the DAG demo play videos.
+        # The home introduces the products in one order: omher, its bots, its
+        # themes, OMH Desktop, the OMH plugin, then the install and phone parts.
+        order = [
+            site.index(f'id="{mark}"')
+            for mark in ("omher", "products", "faces", "themes", "desktop", "omh", "lanes", "skills", "install", "mobile", "community")
+        ]
+        self.assertEqual(order, sorted(order))
+        hero = site.split('id="omher"', 1)[1].split("</section>", 1)[0]
+        for build in ("mac", "win-exe", "linux"):
+            self.assertIn(f'data-dl-k="{build}"', hero)
+        self.assertIn('href="https://github.com/rlaope/oh-my-hermes/releases?q=omher"', hero)
+        plugin = site.split('id="omh"', 1)[1].split("</section>", 1)[0]
+        self.assertIn("One goal.<br>A team of agents.", plugin)
+        self.assertIn("curl -fsSL https://omher.app/install | sh\nomh setup", plugin)
+        install = site.split('id="install"', 1)[1].split("</section>", 1)[0]
+        self.assertIn("curl -fsSL https://omher.app/install | sh", install)
+        self.assertIn("omh setup", install)
+        # Desktop ships separately from omher. Mobile is still a preview.
+        for locale, soon in (("", "Coming soon"), ("ko", "곧 나옵니다"), ("ja", "近日公開"), ("zh", "即将推出")):
+            words = Path("site/i18n.js").read_text(encoding="utf-8").split('"home.soon": {', 1)[1].split("}", 1)[0]
+            self.assertIn(f'{locale or "en"}: "{soon}"', words)
+            home = (Path("site") / locale / "index.html").read_text(encoding="utf-8")
+            # The Mac button says only what its dictionary entry says, in the page's own language.
+            label = Path("site/i18n.js").read_text(encoding="utf-8").split('"home.dl.mac": {', 1)[1].split("}", 1)[0]
+            button = re.search(r"<a\b([^>]*\bdata-mac-install\b[^>]*)>(.*?)</a>", home)
+            with self.subTest(homepage=locale or "en", button="mac"):
+                self.assertIn(f'{locale or "en"}: "{button.group(2)}"', label)
+                self.assertNotRegex(button.group(1), r'(?<!href)lang="')
+                self.assertIn('href="/desktop/download/"', button.group(1))
+            desktop = home.split('<section class="desk" id="desktop"', 1)[1].split("</section>", 1)[0]
+            card = home.split('class="pn pn--desk"', 1)[1].split("</article>", 1)[0]
+            menu = home.split('class="dl__m"', 1)[1].split("</details>", 1)[0]
+            with self.subTest(homepage=locale or "en", product="OMH Desktop"):
+                self.assertIn('href="#desktop"', card)
+                self.assertIn('href="#desktop"><b>OMH Desktop</b>', menu)
+                self.assertIn('data-i18n="home.foot.desk">OMH Desktop</a>', home)
+                self.assertNotIn(f">{soon}<", desktop + card)
+                self.assertNotRegex(desktop, r"data-dl|data-mac-install|releases\?q=omher")
+                release = "https://github.com/rlaope/oh-my-hermes/releases/"
+                downloads = re.findall(r'href="([^"]+/download/[^"]+)"', desktop)
+                self.assertCountEqual(downloads, [
+                    f"{release}download/omh-desktop-latest/Oh-My-Hermes-{suffix}" for suffix in (
+                        "macos-arm64.zip", "macos-x86_64.zip", "windows-x86_64.exe",
+                        "linux-x86_64.deb", "linux-x86_64.AppImage",
+                    )
+                ])
+                self.assertIn(f'href="{release}tag/omh-desktop-latest"', desktop)
+                self.assertIn('href="#install"', desktop)
+                self.assertIn("SHA-256", desktop)
+            parts = {
+                "mobile": home.split('<section class="mob" id="mobile"', 1)[1].split("</section>", 1)[0],
+                "mobile card": home.split('class="pn pn--mob"', 1)[1].split("</article>", 1)[0],
+            }
+            for name, part in parts.items():
+                with self.subTest(homepage=locale or "en", unreleased=name):
+                    self.assertIn(f">{soon}<", part)
+                    self.assertNotRegex(part, r"<(?:a|button)\b")
+                    self.assertNotRegex(part, r"data-dl|releases|\.apk|\.dmg|\.exe")
+        # The app window is a picture of the real app, not a film.
         for locale in ("", "ko", "ja", "zh"):
             with self.subTest(homepage=locale or "en"):
                 home = (Path("site") / locale / "index.html").read_text(encoding="utf-8")
-                window = home.split('data-app-shot', 1)[1].split("</figure>", 1)[0]
-                self.assertIn("omher-app.webp", window)
+                window = home.split("data-app-shot", 1)[1].split("</picture>", 1)[0]
+                self.assertIn("omher-app-window.webp", window)
                 self.assertIn("omher-app-mobile.webp", window)
                 self.assertNotIn("<video", window)
-                self.assertNotRegex(home, r"omher-app[.](mp4|webm)")
-                self.assertIn('hero.js"', home)
+                self.assertIn('home.js"', home)
         for src in re.findall(r'<img[^>]*\ssrc="([^"]+)"', site):
             with self.subTest(img=src):
                 self.assertTrue(src.startswith("assets/"), src)
                 self.assertTrue((Path("site") / src).is_file(), src)
         self.assertEqual(site.count('src="assets/sponsors/opengateway.svg"'), 1)
         self.assertEqual(site.count("<video"), 3)
-        self.assertEqual(site.count('src="assets/omher-faces.webm"'), 1)
-        self.assertEqual(site.count('src="assets/omher-faces.mp4"'), 1)
-        self.assertEqual(site.count('poster="assets/omher-faces.webp"'), 1)
-        self.assertEqual(site.count('src="assets/omher-terminals.mp4"'), 1)
-        self.assertEqual(site.count('poster="assets/omher-terminals.webp"'), 1)
-        self.assertTrue(Path("site/assets/omher-terminals.mp4").is_file())
-        self.assertTrue(Path("site/assets/omher-terminals.webp").is_file())
-        # The faces band sits between the omher block and the OMH hero, its
-        # copy is translated, and its one link is a real download link that
-        # the page's own script points at the visitor's build.
-        order = [site.index(mark) for mark in ('<section class="omher"', '<section class="faces"', '<section class="hero hero--center"')]
-        self.assertEqual(order, sorted(order))
-        faces = site.split('<section class="faces"', 1)[1].split("</section>", 1)[0]
-        self.assertEqual(faces.count("<a "), 1)
-        self.assertIn('href="https://github.com/rlaope/oh-my-hermes/releases?q=omher" data-dl-main', faces)
+        for film in ("omher-faces", "omher-terminals"):
+            with self.subTest(film=film):
+                self.assertEqual(site.count(f'assets/{film}.mp4"'), 1)
+                self.assertEqual(site.count(f'poster="assets/{film}.webp"'), 1)
+                self.assertTrue((Path("site/assets") / f"{film}.mp4").is_file())
+                self.assertTrue((Path("site/assets") / f"{film}.webp").is_file())
+        # Every new sentence of the home is written in four languages.
         translations = Path("site/i18n.js").read_text(encoding="utf-8")
-        for key in re.findall(r'data-i18n="(faces\.[^"]+)"', faces):
+        for key in sorted(set(re.findall(r'data-i18n(?:-html)?="(home\.[^"]+)"', site))):
             with self.subTest(i18n=key):
                 block = translations.split(f'"{key}": {{', 1)[1].split("}", 1)[0]
                 for lang in ("en", "ko", "ja", "zh"):
                     self.assertRegex(block, rf'\b{lang}: "[^"]+"')
-        self.assertEqual(len(re.findall(r'data-i18n="faces\.', faces)), 3)
-        for src in ("omher-faces.webm", "omher-faces.mp4", "omher-faces.webp"):
-            with self.subTest(faces=src):
-                self.assertTrue((Path("site") / "assets" / src).is_file(), src)
+        # The page and the dictionary say the same thing in English, the header included.
+        for key, text in re.findall(r'data-i18n="((?:home|nav)\.[^"]+)"[^>]*>([^<]*)<', site):
+            with self.subTest(english=key):
+                english = re.search(rf'"{re.escape(key)}": \{{\s*en: ("(?:[^"\\]|\\.)*")', translations).group(1)
+                self.assertEqual(html.unescape(text), html.unescape(json.loads(english)))
+        # Each theme on the home is one that comes with omher.
+        shipped = {path.parent.name for path in Path("apps/omher/src-tauri/themes").glob("*/theme.json")}
+        self.assertEqual(set(re.findall(r'data-theme-name="([^"]+)"', site)), shipped)
+        themes_page = Path("site/themes/index.html").read_text(encoding="utf-8")
+        self.assertEqual(set(re.findall(r'class="theme-row" id="([^"]+)"', themes_page)), shipped)
+        # omher puts nothing on the PATH: the bare command would fail, so no page leads with it.
+        for page in (site, themes_page):
+            self.assertNotRegex(page, r"<code[^>]*>omher theme")
         for src in ("omh-dag-ulw-tui.webm", "omh-dag-ulw-tui.mp4"):
             with self.subTest(video=src):
                 self.assertTrue((Path("site") / "assets" / src).is_file(), src)
@@ -4539,7 +4584,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("Code · running", site)
         self.assertIn("Code · reported done", site)
         self.assertIn("Test · verified", site)
-        self.assertIn("See where Hermes ends and OMH begins.", site)
+        self.assertIn('href="docs/hermes-agent-architecture/"', site)
         self.assertIn('href="docs/hermes-agent-architecture/"', site)
         self.assertIn("not affiliated with Anthropic or OpenAI", site)
         self.assertIn("Hermes Agent Integration Runbook", site_docs)
@@ -4736,11 +4781,10 @@ class RouterContentTests(unittest.TestCase):
         self.assertNotIn("workflow lens", article_body)
         topbar = site.split('<header class="topbar topbar--glass"', 1)[1].split("</header>", 1)[0]
         self.assertIn('href="docs/"', topbar)
-        self.assertIn('class="nav__icon"', topbar)
+        self.assertIn('class="nav__gh"', topbar)
         self.assertIn('href="https://github.com/rlaope/oh-my-hermes"', topbar)
         self.assertNotIn(">GitHub<", topbar)
-        # The language switcher sits at the far left of the topbar.
-        self.assertIn('data-lang-switch', topbar)
+        self.assertIn("data-locale-picker", topbar)
         docs_topbar = site_docs.split('<header class="topbar topbar--solid"', 1)[1].split("</header>", 1)[0]
         self.assertIn('class="nav__icon"', docs_topbar)
         self.assertIn('href="https://github.com/rlaope/oh-my-hermes"', docs_topbar)
@@ -4783,9 +4827,10 @@ class RouterContentTests(unittest.TestCase):
         # or reorders a top-level section, this table (and the localized
         # README files) must be updated in the same commit, or the assertions
         # below fail with a message pointing at the drift. This test asserts
-        # structure (heading set and order) and a few historical stale-copy
+        # structure (headings and preview links) and a few historical stale-copy
         # regressions only; it intentionally does not assert prose wording,
         # so natural, non-mechanical per-language translation is allowed.
+        locales = ("ko", "ja", "zh", "ru", "es", "fr", "de", "pt-BR", "it")
         readme_section_translations = (
             ("## Install", {
                 "ko": "## 설치", "ja": "## インストール", "zh": "## 安装",
@@ -4797,10 +4842,10 @@ class RouterContentTests(unittest.TestCase):
                 "ru": "## Что вы получаете", "es": "## Qué obtienes", "fr": "## Ce que vous obtenez",
                 "de": "## Was du bekommst", "pt-BR": "## O que você ganha", "it": "## Cosa ottieni",
             }),
-            ("## Graph Engineering", {
-                locale: "## Graph Engineering"
-                for locale in ("ko", "ja", "zh", "ru", "es", "fr", "de", "pt-BR", "it")
-            }),
+            # Product names also serve as stable anchors for the screenshots.
+            *((heading, dict.fromkeys(locales, heading)) for heading in (
+                "## Oh-My-Hermes Desktop", "## omher desktop", "## OMH Native",
+            )),
             ("## Others", {
                 "ko": "## 기타", "ja": "## その他", "zh": "## 其他",
                 "ru": "## Прочее", "es": "## Otros", "fr": "## Autres",
@@ -4816,7 +4861,7 @@ class RouterContentTests(unittest.TestCase):
         readme = Path("README.md").read_text(encoding="utf-8")
         localized_readmes = {
             locale: Path(f"README.{locale}.md").read_text(encoding="utf-8")
-            for locale in readme_section_translations[0][1]
+            for locale in locales
         }
 
         english_headings = re.findall(r"^## .+$", readme, flags=re.MULTILINE)
@@ -4842,12 +4887,22 @@ class RouterContentTests(unittest.TestCase):
                 "English without updating this locale.",
             )
 
+        previews = [
+            ("#omh-native", "assets/omh-native.svg"),
+            ("#oh-my-hermes-desktop", "assets/omh-desktop.svg"),
+            ("#omher-desktop", "assets/omher-desktop.svg"),
+        ]
+        for _, image in previews:
+            self.assertTrue(Path(image).is_file(), f"Missing README preview {image}")
         # Every README links every README from its language switcher, so a
         # locale added to the table above is reachable from all the others.
         readme_files = ["README.md", *(f"README.{locale}.md" for locale in localized_readmes)]
         for name, text in {"README.md": readme, **{f"README.{k}.md": v for k, v in localized_readmes.items()}}.items():
             for target in readme_files:
                 self.assertIn(f"]({target})", text, f"{name} language switcher is missing {target}")
+            intro = text.split("\n## ", 1)[0]
+            links = re.findall(r'<a href="(#[^"]+)">\s*<img src="([^"]+)"[^>]*>\s*</a>', intro)
+            self.assertEqual(links, previews, f"{name} must link each product preview to its section in order")
 
         # Regression guards for the exact stale onboarding copy identified in
         # issue #639: a four-line request-pipeline block, and a "then ask
@@ -5041,7 +5096,7 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("OMH local contract layer", architecture)
         self.assertIn("prepared handoff, not execution proof", architecture)
         self.assertIn('href="docs/hermes-agent-architecture/"', site_home)
-        self.assertIn("See where Hermes ends and OMH begins.", site_home)
+        self.assertIn('href="docs/hermes-agent-architecture/"', site_home)
         self.assertIn("Architecture at a glance", site_docs)
         self.assertIn('href="/docs/hermes-agent-architecture/"', site_docs)
         self.assertIn("architecture-mermaid-map", site_architecture)
