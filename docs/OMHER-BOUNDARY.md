@@ -247,6 +247,8 @@ is in `apps/omher/README.md`.
 
 128. The desktop model menu (`chat.speed`) reads the open main chat or thread's route (`session.info`) and Hermes' `config.get service_tier` for that session. Only known tier words and a temporary offer id reach the menu. Only a click after a cost notice can send one listed choice through `config.set fast` for that same session. The bridge checks the connection, chat, route and fresh choices before writing and reads the result back. It neither changes profile defaults nor retries a write. This includes server connections and a peer's own chats under the existing thread check, not phone clients or folder chats.
 
+129. OMH delegated Fast mode is off by default. `omh.delegated_fast` reads or atomically replaces one local preference under the Hermes home (all bots) or a discovered profile (bot or digest of the bridge-owned chat id); inheriting removes only that override. No peer forwarding, model change, installation step or gateway configuration write. A new routed spawn or bound DAG child snapshots session, bot, then global preference. The execution middleware filters inherited speed and asks only on supported routes. A first-request speed-only validation refusal allows a normal retry in Hermes, never a new task. The displayed preference is not evidence of delivery.
+
 ## What this does not claim
 
 Hermes owns execution, approvals and tool access. Rule 108 can continue a conversation through the same gateway while OMH checks its existing local evidence. A SESSIONS terminal is the person's own terminal hosted in a window: omher types into it only the saved path of a file the person dropped there (rule 26), what the person pastes, and a prompt a bot asked for that the person allowed on its card (rules 11 and 34),

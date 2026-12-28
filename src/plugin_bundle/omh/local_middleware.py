@@ -982,7 +982,8 @@ def local_llm_execution_middleware(
     current = local_session_status.current_request(hermes_home=hermes_home, **_kwargs)
     failed = True
     try:
-        response = next_call()
+        from . import delegated_fast
+        response = delegated_fast.execute(request, next_call, model, provider, base_url, **_kwargs)
         failed = False
     finally:
         if failed:

@@ -3548,6 +3548,27 @@
       },
       "result": "ModelOptions"
     },
+    "omh.delegated_fast": {
+      "params": {
+        "bot": {
+          "optional": true,
+          "type": "string"
+        },
+        "choice": {
+          "optional": true,
+          "type": "\"inherit\" | \"on\" | \"off\""
+        },
+        "scope": {
+          "optional": false,
+          "type": "\"global\" | \"bot\" | \"session\""
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        }
+      },
+      "result": "{ choice: \"inherit\" | \"on\" | \"off\"; enabled: boolean; source: \"global\" | \"bot\" | \"session\" | \"default\" }"
+    },
     "panel.commit": {
       "params": {
         "bot": {

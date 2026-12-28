@@ -73,6 +73,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "subagents.interrupt": ok("bot, session id and subagent id the server listed"),
   "subagents.roster": ok("bot name only"),
   "delegation.status": ok("bot name only"),
+  "omh.delegated_fast": ok("local OMH preference: scope, bot, thread and speed choice only"),
   "delegation.pause": ok("bot name and boolean pause flag"),
   "approval.respond": ok("a card's request id and the person's choice"),
   "clarify.respond": ok("the person's answers"),

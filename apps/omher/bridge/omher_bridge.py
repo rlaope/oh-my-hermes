@@ -21101,6 +21101,7 @@ class Bridge:
             "subagents.list": self.op_subagents_list, "subagents.tail": self.op_subagents_tail,
             "subagents.steer": self.op_subagents_steer, "subagents.interrupt": self.op_subagents_interrupt,
             "subagents.roster": self.op_subagents_roster,
+            "omh.delegated_fast": self.op_delegated_fast,
             "delegation.status": self.op_delegation_status, "delegation.pause": self.op_delegation_pause,
             "approval.respond": self.op_approval_respond, "clarify.respond": self.op_clarify_respond,
             "clarify.save": self.op_clarify_save,
@@ -24369,6 +24370,47 @@ class Bridge:
                 "active_processes": max(0, procs_n),
             })
         return {"supported": True, "sessions": sessions_out}
+
+    async def op_delegated_fast(self, p) -> dict:
+        """Only OMH reads these preferences. The gateway owns the target's stored id."""
+        scope, choice = p.get("scope"), p.get("choice")
+        if scope not in ("global", "bot", "session") or choice not in (None, "on", "off", "inherit"):
+            raise BridgeError("bad_request", "invalid delegated speed")
+        if self.read_only or p.get("phone") or (scope == "global" and choice == "inherit"):
+            raise BridgeError("forbidden", "delegated speed is unavailable")
+        locations = [("global", self.home, "omh-fast-global.json")]
+        if scope != "global":
+            profile = Path(self._bot(p.get("bot"))["path"])
+            if profile.is_symlink() or profile.parent.is_symlink():
+                raise BridgeError("forbidden", "linked profile")
+            locations.append(("bot", profile, "omh-fast-bot.json"))
+        if scope == "session":
+            conn = await self._conn(p.get("bot"))
+            runtime, chat = await self._target(conn, p)
+            sid = (chat.stored_id if chat else conn.main_stored) or runtime
+            if not sid:
+                raise BridgeError("not_found", "no active chat")
+            digest = hashlib.sha256(sid.encode()).hexdigest()
+            locations.append(("session", profile, f"omh-fast-{digest}.json"))
+        _, root, name = locations[-1]
+        if choice == "inherit":
+            (root / name).unlink(missing_ok=True)
+        elif choice is not None:
+            _write_json(root, name, {"schema": "omh_fast/v1", "enabled": choice == "on"})
+        for source, root, name in reversed(locations):
+            path = root / name
+            if path.is_symlink():
+                raise BridgeError("forbidden", "linked preference")
+            if path.exists():
+                if not path.is_file() or path.stat().st_size > 128:
+                    raise BridgeError("bad_request", "invalid preference")
+                saved = json.loads(path.read_text(encoding="utf-8"))
+                if saved.get("schema") != "omh_fast/v1" or type(saved.get("enabled")) is not bool:
+                    raise BridgeError("bad_request", "invalid preference")
+                enabled = saved["enabled"]
+                return {"source": source, "enabled": enabled,
+                        "choice": ("on" if enabled else "off") if source == scope else "inherit"}
+        return {"source": "default", "enabled": False, "choice": "off" if scope == "global" else "inherit"}
 
     async def op_delegation_status(self, p) -> dict:
         """Profile-wide live subagent tree & spawn pause flag via Hermes `delegation.status` (rule 91)."""

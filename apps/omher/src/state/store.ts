@@ -4673,6 +4673,7 @@ export interface Actions {
   subagentsSteer(bot: string, subagentId: string, text: string, session?: string): Promise<OpMap["subagents.steer"]["result"]>;
   subagentsInterrupt(bot: string, subagentId: string, session?: string): Promise<OpMap["subagents.interrupt"]["result"]>;
   subagentsRoster(bot: string): Promise<OpMap["subagents.roster"]["result"]>;
+  delegatedFast(params: OpMap["omh.delegated_fast"]["params"]): Promise<OpMap["omh.delegated_fast"]["result"]>;
   delegationStatus(bot: string): Promise<OpMap["delegation.status"]["result"]>;
   delegationPause(bot: string, paused: boolean): Promise<OpMap["delegation.pause"]["result"]>;
   /** Rule 92: declare or withdraw this computer on Hermes v1.0.0 gateways. */
@@ -7551,6 +7552,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     subagentsInterrupt: (bot, subagentId, session) =>
       bridge.request("subagents.interrupt", session ? { bot, subagent_id: subagentId, session } : { bot, subagent_id: subagentId }),
     subagentsRoster: (bot) => bridge.request("subagents.roster", { bot }),
+    delegatedFast: (params) => bridge.request("omh.delegated_fast", params),
     delegationStatus: (bot) => bridge.request("delegation.status", { bot }),
     delegationPause: (bot, paused) => bridge.request("delegation.pause", { bot, paused }),
     declareDevice: (device, bot) => bridge.request("device.declare", bot ? { bot, device } : { device }),

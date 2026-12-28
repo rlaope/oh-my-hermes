@@ -1874,7 +1874,8 @@ class DocPins(unittest.TestCase):
         # 128: picker speed reads the session offer and sets one listed tier only for that chat.
         # 125 belongs to the Android app, on its own branch: until that is merged the list goes from 124 to 126.
         numbers = [int(n) for n in rules]
-        self.assertEqual(numbers, [n for n in range(1, 129) if n != 125 or 125 in numbers])
+        # 129: OMH delegation preferences, independent of the model picker.
+        self.assertEqual(numbers, [n for n in range(1, 130) if n != 125 or 125 in numbers])
 
     def test_speed_uses_only_session_rpcs(self) -> None:
         self.assertIn("128. The desktop model menu (`chat.speed`)", DOC.read_text(encoding="utf-8"))
@@ -1897,6 +1898,15 @@ class DocPins(unittest.TestCase):
         self.assertNotIn('"chat.speed"', guarded)
         phone_ops = bridge_text.split("PHONE_OPS = frozenset(", 1)[1].split(")", 1)[0]
         self.assertNotIn('"chat.speed"', phone_ops)
+
+    def test_delegated_speed_uses_only_local_scoped_preferences(self):
+        bridge = BRIDGE.read_text(encoding="utf-8")
+        op = bridge.split("async def op_delegated_fast(", 1)[1].split("async def ", 1)[0]
+        for pin in ("self._bot(", "self._target(", "omh-fast-global.json", "omh-fast-bot.json", "hashlib.sha256", "_write_json("):
+            self.assertIn(pin, op)
+        self.assertNotIn("config.yaml", op)
+        self.assertNotIn("self._call(", op)
+        self.assertNotIn("omh.delegated_fast", bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0])
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
         bridge = BRIDGE.read_text(encoding="utf-8")

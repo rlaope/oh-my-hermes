@@ -596,6 +596,8 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_hook(ctx, "pre_verify", pre_verify)
     _register_optional_hook(ctx, "pre_api_request", pre_api_request)
     _register_optional_hook(ctx, "post_api_request", post_api_request)
+    from .delegated_fast import classify
+    _register_optional_hook(ctx, "transform_api_error_classification", classify)
     _register_optional_hook(ctx, "subagent_start", subagent_start)
     _register_optional_hook(ctx, "subagent_stop", subagent_stop)
     _register_optional_hook(ctx, "transform_tool_result", transform_tool_result)
