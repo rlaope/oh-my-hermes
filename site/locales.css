@@ -5,6 +5,7 @@
 .locale-picker button{cursor:pointer;padding:8px 12px;border:1px solid currentColor;border-radius:8px;background:transparent}
 .locale-picker ul{display:flex;gap:12px;flex-wrap:wrap;list-style:none;margin:0;padding:8px 12px;background:var(--canvas,#17131f)}
 .locale-picker [hidden]{display:none!important}
+.locale-picker button[hidden]+ul{background:none}
 .locale-picker button:not([hidden])+ul{position:absolute;right:0;top:100%;min-width:140px;display:block;border:1px solid currentColor;border-radius:8px}
 .locale-picker a{display:block;padding:6px}
 .locale-picker a[aria-current=page]{text-decoration:underline;text-underline-offset:4px}
@@ -20,6 +21,18 @@
 @media(max-width:760px){
   .top__in:has(.locale-picker){height:auto;min-height:68px;flex-wrap:wrap;gap:8px;padding-top:8px;padding-bottom:8px}
   .top__in > .nav:has(.locale-picker > button:not([hidden])){margin-inline-start:auto}
+}
+
+/* One row on tablets and phones: the logo goes to the product page, and the footer has GitHub. */
+@media(max-width:900px){
+  .topbar--solid .nav > a:first-child,.topbar .nav > .nav__icon,.topbar .nav > a.pill{display:none}
+  /* Screen readers still hear that the page is in English. */
+  .topbar .nav > a .locale-fallback{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+@media(max-width:400px){
+  .guide-page .topbar .nav{gap:2px}
+  .topbar .nav > a.nav__guide[aria-current]{display:none}
+  .topbar .nav > a:not(.nav__dl){padding-inline:6px}
 }
 
 /* The longer FAQ menu must remain reachable in short viewports. */
@@ -38,17 +51,8 @@ body:has(.faq-page) .locale-picker button[hidden]+ul { gap: 2px 8px; }
   body:has(.faq-page) .topbar .nav > a:first-child { display: none; }
 }
 @media (max-width: 760px) {
-  body:has(.faq-page) .topbar:has(.locale-picker button:not([hidden])) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: 0 4px;
-    padding-block: 6px;
-  }
-  body:has(.faq-page) .nav:has(.locale-picker button:not([hidden])) { display: contents; }
   body:has(.faq-page) .topbar .nav > a[aria-current] { display: none; }
-  body:has(.faq-page) .topbar .nav > a:nth-child(2) { grid-row: 2; grid-column: 1 / 3; justify-self: start; }
-  body:has(.faq-page) .topbar .nav > a:nth-child(3) { grid-row: 2; justify-self: end; }
-  body:has(.faq-page) .topbar .nav > a { padding-inline: 3px; font-size: 13px; }
-  body:has(.faq-page) .topbar .nav > a .locale-fallback { margin-inline-start: 3px; }
-  body:has(.faq-page) .topbar .locale-picker { justify-self: end; }
+  body:has(.faq-page) .topbar .nav > a:not(.nav__dl) { padding-inline: 4px; }
+  body:has(.faq-page) .topbar .nav > a.nav__dl { padding-inline: 10px; }
+  body:has(.faq-page) .topbar .brand { gap: 0; }
 }
