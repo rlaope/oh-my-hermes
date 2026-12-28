@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **A terminal on an external drive starts by itself when the drive comes a little late.**
+  At login a drive is often there a few seconds after omher. Its terminals were paused and
+  each one had to be resumed by hand. Now omher looks for the drive for a minute and then
+  resumes them in their folders. A drive that comes later still needs Resume, or Enter in
+  the bottom panel.
 - **omher manages a bot's site logins and password managers.** Settings › Connections has
   a Site logins view for each bot that is running: add, change or remove the logins its
   Hermes fills in, with an optional 2FA key, and turn 1Password or Bitwarden on or off,
