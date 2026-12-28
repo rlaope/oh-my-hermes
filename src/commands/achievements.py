@@ -15,14 +15,13 @@ from ..workflows.hermes_achievements import (
     render_achievements_markdown,
     snapshot_freshness_text,
 )
-from .common import _paths, _print_json, _wants_json, add_command, add_flag
+from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag
 
 
 def cmd_achievements_summary(args: argparse.Namespace) -> int:
     payload = observe_achievements(_paths(args), recent_limit=args.recent)
     if _wants_json(args):
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     summary = payload["summary"]
     print("Hermes achievements (OMH observation)")
     if not payload["observed"]:
@@ -60,7 +59,7 @@ def cmd_achievements_list(args: argparse.Namespace) -> int:
         limit=args.limit,
     )
     if _wants_json(args):
-        _print_json(
+        return _json_ok(
             {
                 "schema_version": payload["schema_version"],
                 "status": payload["status"],
@@ -71,7 +70,6 @@ def cmd_achievements_list(args: argparse.Namespace) -> int:
                 "evidence_boundary": payload["evidence_boundary"],
             }
         )
-        return 0
     print("Hermes achievements badges (OMH observation)")
     if not badges:
         print("No badges matched the observed artifacts and filters.")
@@ -90,14 +88,13 @@ def cmd_achievements_show(args: argparse.Namespace) -> int:
     if badge is None:
         raise OmhError(f"badge not found in observed artifacts: {args.badge_id}")
     if _wants_json(args):
-        _print_json(
+        return _json_ok(
             {
                 "schema_version": payload["schema_version"],
                 "badge": badge,
                 "evidence_boundary": payload["evidence_boundary"],
             }
         )
-        return 0
     print(f"Badge: {badge['name']} (`{badge['badge_id']}`)")
     for key in ("category", "tier", "state", "unlocked_at"):
         if badge.get(key):

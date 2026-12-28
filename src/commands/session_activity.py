@@ -15,7 +15,7 @@ from ..workflows.session_activity_receipts import (
     read_session_activity_receipts,
     session_activity_evidence,
 )
-from .common import _paths, _print_json, add_command, add_flag, command_errors
+from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_flag, command_errors
 
 
 def cmd_runtime_session_receipt_ingest(args: argparse.Namespace) -> int:
@@ -49,8 +49,7 @@ def cmd_runtime_session_receipt_ingest(args: argparse.Namespace) -> int:
             consumer: session_activity_evidence(receipt, consumer) if receipt else None
             for consumer in (args.consumer or [])
         }
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_runtime_session_receipt_list(args: argparse.Namespace) -> int:
@@ -58,7 +57,7 @@ def cmd_runtime_session_receipt_list(args: argparse.Namespace) -> int:
     if limit < 1:
         raise OmhError("--limit must be at least 1")
     paths = _paths(args)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "session_activity_receipt_list/v1",
             "receipts": read_session_activity_receipts(paths, session_ref=args.session, limit=limit),
@@ -66,7 +65,6 @@ def cmd_runtime_session_receipt_list(args: argparse.Namespace) -> int:
             "claim_boundary": CLAIM_BOUNDARY,
         }
     )
-    return 0
 
 
 def add_runtime_session_receipt_commands(runtime_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

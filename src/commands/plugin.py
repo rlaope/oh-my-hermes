@@ -9,7 +9,7 @@ from ..plugin_observations import (
     read_plugin_host_observations,
     record_plugin_host_observation,
 )
-from .common import _paths, _print_json, add_command, add_flag, command_errors
+from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_flag, command_errors
 
 
 def cmd_plugin_observe_host(args: argparse.Namespace) -> int:
@@ -26,8 +26,7 @@ def cmd_plugin_observe_host(args: argparse.Namespace) -> int:
             tool=args.tool or "",
             hook=args.hook or "",
         )
-    _print_json({"observation": observation})
-    return 0
+    return _json_ok({"observation": observation})
 
 
 def cmd_plugin_observations(args: argparse.Namespace) -> int:
@@ -35,7 +34,7 @@ def cmd_plugin_observations(args: argparse.Namespace) -> int:
     if limit < 1:
         raise OmhError("--limit must be at least 1")
     observations, errors = read_plugin_host_observations(_paths(args), limit=limit)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_plugin_host_observations/v1",
             "observations": observations,
@@ -47,7 +46,6 @@ def cmd_plugin_observations(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def _add_plugin_commands(sub) -> None:

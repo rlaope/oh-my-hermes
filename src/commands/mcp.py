@@ -14,7 +14,7 @@ from ..mcp_bridge import (
     record_mcp_host_session,
     run_stdio_mcp_server,
 )
-from .common import _paths, _print_json, add_command, add_flag, command_errors
+from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_flag, command_errors
 
 
 def cmd_mcp_manifest(args: argparse.Namespace) -> int:
@@ -23,8 +23,7 @@ def cmd_mcp_manifest(args: argparse.Namespace) -> int:
         command=args.command,
         include_absolute_homes=not args.portable,
     )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_mcp_config_recipe(args: argparse.Namespace) -> int:
@@ -35,8 +34,7 @@ def cmd_mcp_config_recipe(args: argparse.Namespace) -> int:
             command=args.command,
             include_absolute_homes=not args.portable,
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_mcp_install(args: argparse.Namespace) -> int:
@@ -54,8 +52,7 @@ def cmd_mcp_install(args: argparse.Namespace) -> int:
             dry_run=bool(args.dry_run),
             portable=args.portable,
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_mcp_serve(args: argparse.Namespace) -> int:
@@ -75,8 +72,7 @@ def cmd_mcp_observe_host(args: argparse.Namespace) -> int:
             source=args.source or "wrapper",
             tool=args.tool or "",
         )
-    _print_json({"observation": observation})
-    return 0
+    return _json_ok({"observation": observation})
 
 
 def cmd_mcp_sessions(args: argparse.Namespace) -> int:
@@ -84,7 +80,7 @@ def cmd_mcp_sessions(args: argparse.Namespace) -> int:
     if limit < 1:
         raise OmhError("--limit must be at least 1")
     sessions, errors = read_mcp_host_sessions(_paths(args), limit=limit)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_mcp_host_sessions/v1",
             "sessions": sessions,
@@ -95,7 +91,6 @@ def cmd_mcp_sessions(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def _add_mcp_commands(sub) -> None:

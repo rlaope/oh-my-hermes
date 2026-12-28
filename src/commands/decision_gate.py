@@ -12,7 +12,7 @@ from ..workflows.decision_gate_receipts import (
 from ..system.record_revision import record_revision_of
 from ..workflows.decision_gates import latest_gate_in, read_decision_gates
 from ..wrapper.sessions import consume_connector_decision_receipt, read_wrapper_session
-from .common import _paths, _print_json
+from .common import _paths, _json_ok, _print_json as _print_json
 
 
 def apply_connector_decision_answer(paths, *, trusted_now: str = "", **raw_payload):
@@ -59,7 +59,7 @@ def apply_connector_decision_answer(paths, *, trusted_now: str = "", **raw_paylo
 
 def cmd_runtime_decision_gate_answer(args: argparse.Namespace) -> int:
     """Apply one structured connector event to its named gate and wrapper session."""
-    _print_json(
+    return _json_ok(
         apply_connector_decision_answer(
             _paths(args),
             gate_id=args.gate_id,
@@ -77,7 +77,6 @@ def cmd_runtime_decision_gate_answer(args: argparse.Namespace) -> int:
             wrapper_expected_revision=args.wrapper_expected_revision,
         )
     )
-    return 0
 
 
 def add_runtime_decision_gate_commands(runtime_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

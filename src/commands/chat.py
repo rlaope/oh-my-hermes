@@ -73,6 +73,7 @@ from .common import (
     _command_hermes_session_id,
     _explicit_source_metadata,
     _paths,
+    _json_ok,
     _print_json,
     _print_requested_json,
     _wants_json,
@@ -320,8 +321,7 @@ def cmd_chat_session_start(args: argparse.Namespace) -> int:
             hermes_session_id=_command_hermes_session_id(),
             _host_project_binding_factory=lambda: bind_cli_project(invocation_cwd),
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _revision_guard(args: argparse.Namespace) -> dict[str, object]:
@@ -371,8 +371,7 @@ def cmd_chat_session_prepare_handoff(args: argparse.Namespace) -> int:
             hermes_session_id=_command_hermes_session_id(),
             **_revision_guard(args),
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _target_notice(args: argparse.Namespace, source_metadata: dict[str, str]) -> dict[str, object] | None:
@@ -885,8 +884,7 @@ def cmd_chat_session_status(args: argparse.Namespace) -> int:
 def cmd_chat_session_artifacts(args: argparse.Namespace) -> int:
     with _session_errors(args):
         status = build_wrapper_session_status(_paths(args), args.session_id)
-    _print_json(build_work_artifact_copy_action(status, artifact_id=args.artifact_id or ""))
-    return 0
+    return _json_ok(build_work_artifact_copy_action(status, artifact_id=args.artifact_id or ""))
 
 
 def cmd_chat_session_mission_control(args: argparse.Namespace) -> int:
@@ -968,8 +966,7 @@ def cmd_chat_session_show(args: argparse.Namespace) -> int:
 
 
 def cmd_chat_session_list(args: argparse.Namespace) -> int:
-    _print_json({"wrapper_sessions": list_wrapper_sessions(_paths(args))})
-    return 0
+    return _json_ok({"wrapper_sessions": list_wrapper_sessions(_paths(args))})
 
 
 def cmd_chat_native_command(args: argparse.Namespace) -> int:
@@ -985,7 +982,7 @@ def cmd_chat_codex_progress(args: argparse.Namespace) -> int:
         else:
             text = sys.stdin.read() if args.stdin else ""
             progress = summarize_codex_jsonl_text(text, evidence_refs=args.evidence_ref or [], source="stdin")
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "codex_progress_adapter/v1",
             "progress": progress,
@@ -998,7 +995,6 @@ def cmd_chat_codex_progress(args: argparse.Namespace) -> int:
             },
         }
     )
-    return 0
 
 
 def cmd_chat_codex_review(args: argparse.Namespace) -> int:
@@ -1013,7 +1009,7 @@ def cmd_chat_codex_review(args: argparse.Namespace) -> int:
                 external_session_ref=args.external_session_ref or "",
                 evidence_refs=args.evidence_ref or [],
             )
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "codex_review_adapter/v1",
             "codex_review": review,
@@ -1021,7 +1017,6 @@ def cmd_chat_codex_review(args: argparse.Namespace) -> int:
             "adapter_contract": review.get("adapter_contract", {}),
         }
     )
-    return 0
 
 
 def cmd_chat_codex_followup(args: argparse.Namespace) -> int:
@@ -1073,8 +1068,7 @@ def cmd_chat_codex_followup(args: argparse.Namespace) -> int:
         )
         if wrapper_session:
             payload["wrapper_session"] = wrapper_session
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _codex_progress_from_args(args: argparse.Namespace) -> dict[str, object] | None:

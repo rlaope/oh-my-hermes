@@ -14,7 +14,7 @@ from ..materials import (
     validate_materials_store,
     write_material_artifact,
 )
-from .common import _paths, _print_json, add_command, add_flag, command_errors
+from .common import _paths, _json_ok, _print_json, add_command, add_flag, command_errors
 
 
 DEFAULT_MATERIALS_LIST_LIMIT = 20
@@ -41,7 +41,7 @@ def cmd_materials_plan(args: argparse.Namespace) -> int:
             approvals=args.approval or [],
         )
         written = write_material_artifact(paths, artifact)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_materials_plan_result/v1",
             "artifact": written,
@@ -59,7 +59,6 @@ def cmd_materials_plan(args: argparse.Namespace) -> int:
             },
         }
     )
-    return 0
 
 
 def cmd_materials_list(args: argparse.Namespace) -> int:
@@ -69,7 +68,7 @@ def cmd_materials_list(args: argparse.Namespace) -> int:
         limit = _limit_from_args(args, default=DEFAULT_MATERIALS_LIST_LIMIT)
         all_records = list_material_artifacts(paths, kind=kind)
         records = all_records if limit is None else all_records[-limit:]
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_materials_list/v1",
             "kind": args.kind or "all",
@@ -82,14 +81,12 @@ def cmd_materials_list(args: argparse.Namespace) -> int:
             "artifacts": [summarize_material_artifact(record) for record in records],
         }
     )
-    return 0
 
 
 def cmd_materials_show(args: argparse.Namespace) -> int:
     with command_errors(FileNotFoundError, ValueError):
         artifact = show_material_artifact(_paths(args), args.material_id)
-    _print_json({"schema_version": "omh_materials_show/v1", "artifact": artifact})
-    return 0
+    return _json_ok({"schema_version": "omh_materials_show/v1", "artifact": artifact})
 
 
 def cmd_materials_validate(args: argparse.Namespace) -> int:
@@ -105,7 +102,7 @@ def cmd_materials_export(args: argparse.Namespace) -> int:
         limit = _limit_from_args(args, default=DEFAULT_MATERIALS_EXPORT_LIMIT)
         total_count = len(list_material_artifacts(paths, kind=kind))
         exported = export_materials_bundle(paths, kind=kind, format=args.format, limit=limit)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_materials_export_result/v1",
             "format": args.format,
@@ -118,7 +115,6 @@ def cmd_materials_export(args: argparse.Namespace) -> int:
             "export": exported,
         }
     )
-    return 0
 
 
 def cmd_materials_qa_ladder(args: argparse.Namespace) -> int:

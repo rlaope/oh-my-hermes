@@ -27,7 +27,7 @@ from ..maintenance.auto_resume_state import (
 )
 from ..system.stdin_probe import stdin_is_tty
 from ..tui import shell_hook
-from .common import _print_json, _wants_json, add_command, add_flag
+from .common import _json_ok, _print_json as _print_json, _wants_json, add_command, add_flag
 
 STATUS_SCHEMA = "omh_auto_resume_status/v1"
 # Set inside a Hermes or OMH TUI session, or on CI: a shell there is not a terminal the person reopened.
@@ -70,8 +70,7 @@ def _status_payload(args: argparse.Namespace) -> dict[str, object]:
 def cmd_auto_resume_status(args: argparse.Namespace) -> int:
     payload = _status_payload(args)
     if _wants_json(args):
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     mode = payload["mode"]
     line = f"Auto-resume: {mode}"
     if mode == "on" and payload["environment_off"]:
@@ -100,8 +99,7 @@ def cmd_auto_resume_set(args: argparse.Namespace) -> int:
         print(f"omh: {error}", file=sys.stderr)
         return 2
     if _wants_json(args):
-        _print_json({"schema_version": STATUS_SCHEMA, "mode": policy["mode"]})
-        return 0
+        return _json_ok({"schema_version": STATUS_SCHEMA, "mode": policy["mode"]})
     print(f"Auto-resume: {policy['mode']}")
     if policy["mode"] == "on":
         print("A bare `omh` reopens the session its terminal or folder dropped; `omh --new` opens a new one.")
@@ -129,10 +127,9 @@ def cmd_auto_resume_shell(args: argparse.Namespace) -> int:
         print(f"omh: {error}", file=sys.stderr)
         return 1
     if _wants_json(args):
-        _print_json({"schema_version": STATUS_SCHEMA, "shell": result.shell, "rc": str(result.rc),
+        return _json_ok({"schema_version": STATUS_SCHEMA, "shell": result.shell, "rc": str(result.rc),
                      "action": result.action, "changed": result.changed, "dry_run": result.dry_run,
                      "block": result.block})
-        return 0
     would = "would be " if dry_run and result.changed else ""
     sentences = {
         "installed": f"Shell hook {would}added to the end of {result.rc}.",

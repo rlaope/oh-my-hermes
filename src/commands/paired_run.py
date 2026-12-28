@@ -32,7 +32,7 @@ from ..coding.paired_run_local_models import (
 from ..installer import OmhError
 from ..quality.paired_run_decision import parse_paired_run_decision
 from ..quality.paired_run_model import ArmRole, PairedRunDecision, PairedRunValidationError
-from .common import _paths, _print_json, add_command, add_flag, command_errors
+from .common import _paths, _json_ok, _print_json as _print_json, add_command, add_flag, command_errors
 
 PairedRunRunnerBoundary = Callable[[PairedRunDispatchPlan], PairedRunExecutionReport]
 
@@ -53,8 +53,7 @@ def cmd_coding_paired_run_dispatch(
         )
         plan = plan_paired_run_dispatch(decision_document, config)
     if args.dry_run:
-        _print_json(_plan_payload(plan, config))
-        return 0
+        return _json_ok(_plan_payload(plan, config))
     if not args.confirm_dispatch:
         raise OmhError("paired-run dispatch requires --confirm-dispatch; use --dry-run to inspect the inert plan")
     if runner_boundary is None:
@@ -85,8 +84,7 @@ def cmd_coding_paired_run_dispatch(
             )
     with command_errors(PairedRunLocalRunnerError):
         report = runner_boundary(plan)
-    _print_json({**_plan_payload(plan, config), "execution": report.metadata()})
-    return 0
+    return _json_ok({**_plan_payload(plan, config), "execution": report.metadata()})
 
 
 def _dispatch_config(decision: PairedRunDecision, *, approved: bool, dry_run: bool) -> PairedRunDispatchConfig:

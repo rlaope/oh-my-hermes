@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ..workflows.plugin_hook_contract import observe_host_version
 from ..workflows.plugin_risk_audit import audit_plugin_risk
-from .common import _print_json, command_errors
+from .common import _json_ok, _print_json as _print_json, command_errors
 
 
 def cmd_ops_plugin_risk_audit(args: argparse.Namespace) -> int:
@@ -15,8 +15,7 @@ def cmd_ops_plugin_risk_audit(args: argparse.Namespace) -> int:
             install_dir=Path(args.hermes_install) if args.hermes_install else None,
         )
         payload = audit_plugin_risk(Path(args.path), host_version=host_version)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def add_ops_plugin_risk_audit_command(ops_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

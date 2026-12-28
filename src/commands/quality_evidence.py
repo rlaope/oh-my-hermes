@@ -54,7 +54,7 @@ from ..quality.memory_evidence import (
     format_memory_evidence_summary,
 )
 from ..quality.session_usage import SessionUsageError, build_session_usage, format_session_usage_summary
-from .common import _has_generic_failure_signal, _paths, _print_json, _print_requested_json, _wants_json, add_flag, command_errors
+from .common import _has_generic_failure_signal, _paths, _json_ok, _print_json, _print_requested_json, _wants_json, add_flag, command_errors
 from .self_check import add_self_check
 
 
@@ -72,8 +72,7 @@ def cmd_quality_evidence_prepare(args: argparse.Namespace) -> int:
             claim_requirements=_json_list(args.claims_json, args.claims_file, "claim requirements"),
             self_critique_questions=_json_strings(args.self_critique_json, args.self_critique_file, "self-critique questions"),
         )
-    _print_json(package)
-    return 0
+    return _json_ok(package)
 
 
 def cmd_quality_evidence_assess(args: argparse.Namespace) -> int:
@@ -87,8 +86,7 @@ def cmd_quality_evidence_assess(args: argparse.Namespace) -> int:
             omh_home=_paths(args).omh_home,
             current_fingerprint=working_tree_content_fingerprint(),
         )
-    _print_json(assessment)
-    return 0
+    return _json_ok(assessment)
 
 
 def cmd_quality_evidence_language_diagnostics(args: argparse.Namespace) -> int:

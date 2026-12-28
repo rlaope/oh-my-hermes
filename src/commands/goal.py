@@ -31,6 +31,7 @@ from ..workflows.coordination_board import (
 from ..workflows.goal_journey import build_goal_journey, render_goal_journey_text
 from .common import (
     _paths,
+    _json_ok,
     _print_json,
     _wants_json,
     add_revision_guard_arguments,
@@ -56,8 +57,7 @@ def cmd_goal_create(args: argparse.Namespace) -> int:
             objective_summary=args.summary or None,
             linked_runtime_runs=args.linked_runtime_run or [],
         )
-    _print_json({"goal": goal, "completion_gate": build_goal_completion_gate(paths, goal["goal_id"])})
-    return 0
+    return _json_ok({"goal": goal, "completion_gate": build_goal_completion_gate(paths, goal["goal_id"])})
 
 
 def _mutation_payload(paths, goal_id: str, goal: dict, outcome: dict) -> dict:
@@ -194,16 +194,15 @@ def cmd_goal_status(args: argparse.Namespace) -> int:
             if wants_text:
                 print(render_goal_status_text(card))
                 return 0
-            _print_json(
+            return _json_ok(
                 {
                     "goal": read_goal_ledger(paths, args.goal_id),
                     "completion_gate": build_goal_completion_gate(paths, args.goal_id),
                     "status_card": card,
                 }
             )
-            return 0
         goals = list_goal_ledgers(paths)
-    _print_json(
+    return _json_ok(
         {
             "goals": [
                 {
@@ -217,7 +216,6 @@ def cmd_goal_status(args: argparse.Namespace) -> int:
             ]
         }
     )
-    return 0
 
 
 def cmd_goal_journey(args: argparse.Namespace) -> int:
@@ -228,8 +226,7 @@ def cmd_goal_journey(args: argparse.Namespace) -> int:
         # two reads of an unchanged goal stay comparable.
         journey = build_goal_journey(paths, args.goal_id, now=utc_now())
     if _wants_json(args):
-        _print_json({"journey": journey})
-        return 0
+        return _json_ok({"journey": journey})
     print(render_goal_journey_text(journey))
     return 0
 

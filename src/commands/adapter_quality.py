@@ -6,7 +6,7 @@ from pathlib import Path
 
 from omh.adapter_quality import build_adapter_quality_delivery_card, build_adapter_quality_observation, link_adapter_quality_session, prepare_adapter_quality_delivery, record_adapter_quality_delivery, write_adapter_quality_observation
 
-from .common import _paths, _print_json, add_command, command_errors
+from .common import _paths, _json_ok, _print_json as _print_json, add_command, command_errors
 
 
 def cmd_adapter_quality_observe(args: argparse.Namespace) -> int:
@@ -23,8 +23,7 @@ def cmd_adapter_quality_observe(args: argparse.Namespace) -> int:
             layout_checks=_dict_list(payload, "layout_checks"),
             metrics=_dict_list(payload, "metrics"),
         ))
-    _print_json(observation)
-    return 0
+    return _json_ok(observation)
 
 
 def cmd_adapter_quality_prepare_delivery(args: argparse.Namespace) -> int:
@@ -32,8 +31,7 @@ def cmd_adapter_quality_prepare_delivery(args: argparse.Namespace) -> int:
         observation = _json_file(args.observation)
         card = build_adapter_quality_delivery_card(observation, renderer_target=args.renderer_target)
         preparation = prepare_adapter_quality_delivery(_paths(args), session_id=args.session_id, card=card)
-    _print_json({"card": card, "preparation": preparation})
-    return 0
+    return _json_ok({"card": card, "preparation": preparation})
 
 
 def cmd_adapter_quality_record_delivery(args: argparse.Namespace) -> int:
@@ -46,15 +44,13 @@ def cmd_adapter_quality_record_delivery(args: argparse.Namespace) -> int:
             delivery_result=args.delivery_result,
             external_message_ref=args.external_message_ref,
         )
-    _print_json(record)
-    return 0
+    return _json_ok(record)
 
 
 def cmd_adapter_quality_link(args: argparse.Namespace) -> int:
     with command_errors(ValueError):
         record = link_adapter_quality_session(_paths(args), session_id=args.session_id, subject_id=args.subject_id, surface_kind=args.surface_kind, source_revision=args.source_revision, observation_id=args.observation_id, renderer_target=args.renderer_target)
-    _print_json(record)
-    return 0
+    return _json_ok(record)
 
 
 def _add_adapter_quality_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

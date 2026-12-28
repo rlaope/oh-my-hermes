@@ -21,7 +21,7 @@ from ..maintenance.update_check import (
     update_check_cache_path,
     write_update_check_policy,
 )
-from .common import _paths, _print_json, _wants_json, add_command, add_flag
+from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag
 
 
 def _status_payload(paths) -> dict[str, object]:
@@ -81,8 +81,7 @@ def cmd_update_check_set(args: argparse.Namespace) -> int:
         print(f"omh: {exc}", file=sys.stderr)
         return 2
     if _wants_json(args):
-        _print_json({"schema_version": "omh_update_check_status/v1", "policy": policy})
-        return 0
+        return _json_ok({"schema_version": "omh_update_check_status/v1", "policy": policy})
     print(f"Update-check mode: {policy['mode']}")
     print(f"Interval: every {policy['interval_hours']} hour(s)")
     if policy["mode"] == "off":
@@ -109,7 +108,7 @@ def cmd_update_check_accept_gap(args: argparse.Namespace) -> int:
     cache = accept_update_check_gap(paths)
     gap = cache.get("gap") if isinstance(cache, dict) else None
     if _wants_json(args):
-        _print_json(
+        return _json_ok(
             {
                 "schema_version": "omh_update_check_status/v1",
                 "accepted": was_open,
@@ -117,7 +116,6 @@ def cmd_update_check_accept_gap(args: argparse.Namespace) -> int:
                 "cache_path": str(update_check_cache_path(paths)),
             }
         )
-        return 0
     if was_open:
         print("Coverage gap accepted; the next `omh update` may re-anchor the recorded cursor.")
     else:

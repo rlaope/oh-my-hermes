@@ -15,14 +15,13 @@ from ..workflows.domain_intelligence import (
     retire_domain_profile,
 )
 from ..workflows.project_terms_capture import capture_project_terms_file
-from .common import _paths, _print_json, command_errors
+from .common import _paths, _json_ok, _print_json as _print_json, command_errors
 
 
 def cmd_memory_domain_status(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = build_domain_status(_paths(args))
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_domain_capture(args: argparse.Namespace) -> int:
@@ -52,8 +51,7 @@ def cmd_memory_domain_capture(args: argparse.Namespace) -> int:
                 observation_count=args.observation_count if args.observation_count is not None else 1,
                 confidence=args.confidence if args.confidence is not None else 0.5,
             )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _has_direct_capture_arguments(args: argparse.Namespace) -> bool:
@@ -81,8 +79,7 @@ def cmd_memory_domain_review(args: argparse.Namespace) -> int:
             limit=_optional_positive_int(args.limit, "--limit") or 20,
             source_freshness_root=_source_freshness_root(args),
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_domain_approve(args: argparse.Namespace) -> int:
@@ -92,8 +89,7 @@ def cmd_memory_domain_approve(args: argparse.Namespace) -> int:
         raise OmhError(f"domain-intelligence candidate not found: {args.candidate_id}") from exc
     except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_domain_reject(args: argparse.Namespace) -> int:
@@ -108,8 +104,7 @@ def cmd_memory_domain_reject(args: argparse.Namespace) -> int:
         raise OmhError(f"domain-intelligence candidate not found: {args.candidate_id}") from exc
     except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_domain_list(args: argparse.Namespace) -> int:
@@ -122,8 +117,7 @@ def cmd_memory_domain_list(args: argparse.Namespace) -> int:
             include_retired=args.include_retired,
             source_freshness_root=_source_freshness_root(args),
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_domain_retire(args: argparse.Namespace) -> int:
@@ -140,8 +134,7 @@ def cmd_memory_domain_retire(args: argparse.Namespace) -> int:
         raise OmhError(f"domain-intelligence profile not found: {args.domain}") from exc
     except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _source_freshness_root(args: argparse.Namespace) -> Path | None:

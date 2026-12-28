@@ -175,6 +175,7 @@ from ..team_profiles import (
 from .common import (
     _action_label,
     _paths,
+    _json_ok,
     _print_json,
     _print_wrapped,
     _terminal_columns,
@@ -6913,8 +6914,7 @@ def cmd_profile_bot_templates(args: argparse.Namespace) -> int:
         payload = bot_templates_payload()
         templates = payload["templates"]
     if _wants_json(args):
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     for template in templates:
         jobs = ", ".join(str(row["job_name"]) for row in template["schedules"]) or "none"
         print(f"{template['id']}: {template['title']}")

@@ -7,14 +7,14 @@ from ..executors import CODING_EXECUTOR_TARGETS
 from ..core.errors import OmhError
 from ..worktree_creator import list_worktree_records
 from ..wrapper.worktree_binding import build_worktree_executor_binding
-from .common import _paths, _print_json, add_command, command_errors
+from .common import _paths, _json_ok, _print_json, add_command, command_errors
 
 
 def cmd_worktree_list(args: argparse.Namespace) -> int:
     if args.limit < 1:
         raise OmhError("--limit must be at least 1")
     records, errors = list_worktree_records(_paths(args), limit=args.limit)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_worktree_observations/v1",
             "records": records,
@@ -25,7 +25,6 @@ def cmd_worktree_list(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_worktree_bind(args: argparse.Namespace) -> int:

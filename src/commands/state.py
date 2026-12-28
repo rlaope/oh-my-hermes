@@ -4,7 +4,7 @@ import argparse
 
 from ..core.errors import OmhError as OmhError
 from ..workflow_state import LIFECYCLE_OUTCOMES, WorkflowStateError, clear_workflow_state, finish_workflow_state, list_workflow_states, start_workflow_state
-from .common import _paths, _print_json, add_command, command_errors
+from .common import _paths, _json_ok, _print_json, add_command, command_errors
 
 
 def cmd_state_status(args: argparse.Namespace) -> int:
@@ -32,22 +32,19 @@ def cmd_state_status(args: argparse.Namespace) -> int:
 def cmd_state_start(args: argparse.Namespace) -> int:
     with command_errors(WorkflowStateError):
         state = start_workflow_state(_paths(args), args.workflow, args.note or "", session_ref=args.session_ref)
-    _print_json({"state": state})
-    return 0
+    return _json_ok({"state": state})
 
 
 def cmd_state_finish(args: argparse.Namespace) -> int:
     with command_errors(WorkflowStateError):
         state = finish_workflow_state(_paths(args), args.workflow, args.outcome, args.note or "", session_ref=args.session_ref)
-    _print_json({"state": state})
-    return 0
+    return _json_ok({"state": state})
 
 
 def cmd_state_clear(args: argparse.Namespace) -> int:
     with command_errors(WorkflowStateError):
         removed = clear_workflow_state(_paths(args), args.workflow, session_ref=args.session_ref)
-    _print_json({"removed": removed, "workflow": args.workflow})
-    return 0
+    return _json_ok({"removed": removed, "workflow": args.workflow})
 
 
 def _add_state_commands(sub) -> None:

@@ -88,6 +88,7 @@ from .common import (
     _command_hermes_session_id,
     _explicit_source_metadata,
     _paths,
+    _json_ok,
     _print_json,
     _print_requested_json,
     _resolved_executor,
@@ -549,8 +550,7 @@ def cmd_coding_delegate(args: argparse.Namespace) -> int:
             _link_delegation_continuity_run(paths, payload, str(run["run_id"]))
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _record_coding_decision(paths: OmhPaths, payload: dict[str, object]) -> dict[str, object]:
@@ -984,8 +984,7 @@ def cmd_coding_lifecycle_start(args: argparse.Namespace) -> int:
             handoff_contract=_handoff_contract_declaration(args),
             hermes_session_id=_command_hermes_session_id(),
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_coding_lifecycle_dispatch(args: argparse.Namespace) -> int:
@@ -1141,8 +1140,7 @@ def cmd_coding_executors_list(args: argparse.Namespace) -> int:
         "probed": False,
     }
     if bool(getattr(args, "json", False)):
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     print(f"Built-in executors: {', '.join(payload['builtin'])}")
     print("Enabled user executors:" if enabled else "Enabled user executors: none")
     for entry in enabled:
@@ -1170,7 +1168,7 @@ def cmd_coding_executors_add(args: argparse.Namespace) -> int:
         spec = add_executor_preset(_executor_registry_home(args), args.preset, force=bool(args.force))
     except ExecutorConfigError as exc:
         raise _executor_config_error(exc) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "coding_executors_add/v1",
             "id": spec.id,
@@ -1179,7 +1177,6 @@ def cmd_coding_executors_add(args: argparse.Namespace) -> int:
             "claim_boundary": "Writes an opt-in reference only; nothing was installed, probed or dispatched.",
         }
     )
-    return 0
 
 
 def cmd_coding_executors_remove(args: argparse.Namespace) -> int:
@@ -1189,8 +1186,7 @@ def cmd_coding_executors_remove(args: argparse.Namespace) -> int:
         remove_user_executor(_executor_registry_home(args), args.executor_id)
     except ExecutorConfigError as exc:
         raise _executor_config_error(exc) from exc
-    _print_json({"schema_version": "coding_executors_remove/v1", "id": args.executor_id, "removed": True})
-    return 0
+    return _json_ok({"schema_version": "coding_executors_remove/v1", "id": args.executor_id, "removed": True})
 
 
 def cmd_coding_executors_check(args: argparse.Namespace) -> int:
@@ -1254,8 +1250,7 @@ def cmd_coding_executor_skills(args: argparse.Namespace) -> int:
         card = skill_selection_card(payload, unit_role)
         if card is not None:
             payload["selection_card"] = card
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_coding_capability_snapshot_prepare(args: argparse.Namespace) -> int:
@@ -1269,14 +1264,13 @@ def cmd_coding_capability_snapshot_record(args: argparse.Namespace) -> int:
         snapshot = _build_capability_snapshot(args)
         path = _capability_snapshot_path(args)
         persisted = write_executor_capability_snapshot(path, snapshot)
-    _print_json(
+    return _json_ok(
         {
             "snapshot": persisted,
             "snapshot_path": str(path),
             "claim_boundary": _CAPABILITY_SNAPSHOT_CLAIM_BOUNDARY,
         }
     )
-    return 0
 
 
 def cmd_coding_capability_snapshot_inspect(args: argparse.Namespace) -> int:
@@ -1287,14 +1281,13 @@ def cmd_coding_capability_snapshot_inspect(args: argparse.Namespace) -> int:
             raise ValueError(f"executor capability snapshot not found: {path}")
         if snapshot.get("executor") != args.executor:
             raise ValueError(f"executor capability snapshot executor does not match --executor {args.executor}")
-    _print_json(
+    return _json_ok(
         {
             "snapshot": snapshot,
             "snapshot_path": str(path),
             "claim_boundary": _CAPABILITY_SNAPSHOT_CLAIM_BOUNDARY,
         }
     )
-    return 0
 
 
 def cmd_coding_capability_snapshot_validate(args: argparse.Namespace) -> int:
@@ -2232,8 +2225,7 @@ def cmd_coding_fanout_prepare(args: argparse.Namespace) -> int:
         units, spawn_plan = _read_fanout_payload(args.units)
         goal_text = " ".join(args.goal).strip()
     if is_degenerate_single_unit(units):
-        _print_json(single_unit_redirect(units))
-        return 0
+        return _json_ok(single_unit_redirect(units))
     # The inventory is observed only when some unit names a profile without a
     # built-in catalog — a codex/claude-only contract must stay byte-identical
     # across machines regardless of what local config exists.
@@ -2273,8 +2265,7 @@ def cmd_coding_fanout_prepare(args: argparse.Namespace) -> int:
         raise OmhError(str(exc)) from exc
     if args.record:
         contract = write_fanout_contract(paths, contract)
-    _print_json(contract)
-    return 0
+    return _json_ok(contract)
 
 
 def cmd_coding_fanout_validate(args: argparse.Namespace) -> int:
@@ -2319,7 +2310,7 @@ def cmd_coding_fanout_validate(args: argparse.Namespace) -> int:
             }
         )
         return 1
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "fanout_validation/v1",
             "ok": True,
@@ -2329,7 +2320,6 @@ def cmd_coding_fanout_validate(args: argparse.Namespace) -> int:
             "conflict_risk_notes": notes,
         }
     )
-    return 0
 
 
 def cmd_coding_fanout_show(args: argparse.Namespace) -> int:
@@ -2700,9 +2690,8 @@ def cmd_coding_fanout_clarifications(args: argparse.Namespace) -> int:
     from ..coding.fanout_clarification import project_clarifications, answer_clarification, ClarificationAnswer
     try:
         if args.fanout_command == "answer":
-            _print_json(answer_clarification(_paths(args), args.fanout_id,
+            return _json_ok(answer_clarification(_paths(args), args.fanout_id,
                 ClarificationAnswer(args.unit, args.decision, args.attempt_id, args.round, args.answer)))
-            return 0
         result = project_clarifications(_paths(args), args.fanout_id)
     except (OSError, ValueError) as exc:
         raise OmhError(f"fanout clarification unavailable: {exc}") from exc
@@ -3550,7 +3539,7 @@ def cmd_coding_fanout_migrate_legacy(args: argparse.Namespace) -> int:
                 f"legacy fanout provenance is invalid; migration refused: {exc}"
             ) from exc
     elif args.confirm_contract_sha256 != digest:
-        _print_json(
+        return _json_ok(
             {
                 "schema_version": "fanout_legacy_migration_preview/v1",
                 "fanout_id": args.fanout_id,
@@ -3567,7 +3556,6 @@ def cmd_coding_fanout_migrate_legacy(args: argparse.Namespace) -> int:
                 ),
             }
         )
-        return 0
     migrated = deepcopy(contract)
     migrated["schema_version"] = FANOUT_CONTRACT_SCHEMA_VERSION
     migrated_units = migrated.get("units")
@@ -3636,8 +3624,7 @@ def cmd_coding_fanout_migrate_legacy(args: argparse.Namespace) -> int:
         recorded = write_fanout_contract(paths, migrated)
     except (OSError, ValueError) as exc:
         raise OmhError(f"could not migrate fanout contract: {exc}") from exc
-    _print_json(recorded)
-    return 0
+    return _json_ok(recorded)
 
 
 def _document_plan_units(args: argparse.Namespace) -> tuple[list[dict[str, object]], object, str]:
@@ -3738,8 +3725,7 @@ def cmd_coding_commit_plan(args: argparse.Namespace) -> int:
         raise OmhError(str(exc)) from exc
     except (OSError, ValueError, _subprocess.TimeoutExpired) as exc:
         raise OmhError(f"could not gather commit-plan inputs: {exc}") from exc
-    _print_json(plan)
-    return 0
+    return _json_ok(plan)
 
 
 def _add_failure_recovery_arguments(parser) -> None:

@@ -20,7 +20,7 @@ from ..runtime.run_health import (
     validate_run_health_summary,
 )
 from ..system.paths import OmhPaths
-from .common import _paths, _print_json, _wants_json, add_command, add_json_flag, command_errors
+from .common import _paths, _json_ok, _print_json as _print_json, _wants_json, add_command, add_json_flag, command_errors
 
 
 def cmd_runtime_health_summary(args: argparse.Namespace) -> int:
@@ -34,8 +34,7 @@ def cmd_runtime_health_summary(args: argparse.Namespace) -> int:
     if errors:
         raise OmhError("; ".join(errors))
     if _wants_json(args):
-        _print_json(summary)
-        return 0
+        return _json_ok(summary)
     print(render_run_health_summary_text(summary))
     return 0
 

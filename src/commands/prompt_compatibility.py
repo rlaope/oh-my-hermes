@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from ..workflows.prompt_compatibility import audit_prompt_compatibility
-from .common import _print_json, add_command, command_errors
+from .common import _json_ok, _print_json as _print_json, add_command, command_errors
 
 
 def cmd_ops_prompt_compatibility_audit(args: argparse.Namespace) -> int:
@@ -13,8 +13,7 @@ def cmd_ops_prompt_compatibility_audit(args: argparse.Namespace) -> int:
             tuple(Path(value) for value in args.path),
             existing_commands=tuple(args.existing_command or ()),
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def add_ops_prompt_compatibility_command(ops_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

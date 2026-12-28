@@ -113,6 +113,7 @@ from ..plugin_bundle.omh.todo_store import (
 )
 from .common import (
     _paths,
+    _json_ok,
     _print_json,
     _print_requested_json,
     _print_label_value,
@@ -225,8 +226,7 @@ def cmd_runtime_runs(args: argparse.Namespace) -> int:
         {"run_id": run["run_id"], **run, "lifecycle": show_run(paths, run["run_id"]).get("lifecycle", {})}
         for run in list_runs(paths, limit=_bounded_limit(args))
     ]
-    _print_json({"runs": runs})
-    return 0
+    return _json_ok({"runs": runs})
 
 
 def _history_limit(args: argparse.Namespace) -> int | None:
@@ -307,8 +307,7 @@ def cmd_runtime_record(args: argparse.Namespace) -> int:
             "cleanup_outcome": args.cleanup_outcome or "",
         },
     )
-    _print_json({"run": run})
-    return 0
+    return _json_ok({"run": run})
 
 
 def cmd_runtime_delegate(args: argparse.Namespace) -> int:
@@ -338,8 +337,7 @@ def cmd_runtime_delegate(args: argparse.Namespace) -> int:
                 "message": args.message or "",
             },
         )
-    _print_json({"delegation": delegation})
-    return 0
+    return _json_ok({"delegation": delegation})
 
 
 def cmd_runtime_wrapper(args: argparse.Namespace) -> int:
@@ -359,8 +357,7 @@ def cmd_runtime_wrapper(args: argparse.Namespace) -> int:
                 "message": args.message or "",
             },
         )
-    _print_json({"wrapper": wrapper})
-    return 0
+    return _json_ok({"wrapper": wrapper})
 
 
 def cmd_runtime_review(args: argparse.Namespace) -> int:
@@ -386,8 +383,7 @@ def cmd_runtime_review(args: argparse.Namespace) -> int:
                 "summary": args.summary or "",
             },
         )
-    _print_json({"review": review, "status": summarize_delegated_coding_status(paths, args.run_id)})
-    return 0
+    return _json_ok({"review": review, "status": summarize_delegated_coding_status(paths, args.run_id)})
 
 
 def cmd_runtime_ci(args: argparse.Namespace) -> int:
@@ -414,8 +410,7 @@ def cmd_runtime_ci(args: argparse.Namespace) -> int:
                 "summary": args.summary or "",
             },
         )
-    _print_json({"ci": ci, "status": summarize_delegated_coding_status(paths, args.run_id)})
-    return 0
+    return _json_ok({"ci": ci, "status": summarize_delegated_coding_status(paths, args.run_id)})
 
 
 def cmd_runtime_merge(args: argparse.Namespace) -> int:
@@ -462,8 +457,7 @@ def cmd_runtime_merge(args: argparse.Namespace) -> int:
                 "summary": args.summary or "",
             },
         )
-    _print_json({"merge": merge, "status": summarize_delegated_coding_status(paths, args.run_id)})
-    return 0
+    return _json_ok({"merge": merge, "status": summarize_delegated_coding_status(paths, args.run_id)})
 
 
 def cmd_runtime_observe(args: argparse.Namespace) -> int:
@@ -521,8 +515,7 @@ def cmd_runtime_observe(args: argparse.Namespace) -> int:
         payload["journal_event"] = journal_event
     if target_type == "run":
         payload["status"] = summarize_delegated_coding_status(paths, target_id)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_runtime_progress_bind(args: argparse.Namespace) -> int:
@@ -549,8 +542,7 @@ def cmd_runtime_progress_bind(args: argparse.Namespace) -> int:
             evidence_refs=args.evidence_ref or [],
         )
         write_progress_binding(paths, binding)
-    _print_json({"binding": binding})
-    return 0
+    return _json_ok({"binding": binding})
 
 
 def cmd_runtime_progress_observe(args: argparse.Namespace) -> int:
@@ -590,8 +582,7 @@ def cmd_runtime_progress_observe(args: argparse.Namespace) -> int:
         )
     if not bool(getattr(args, "full", False)) and not payload.get("reported"):
         payload = smaller_payload(payload, compact_suppressed_observation(payload))
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_runtime_progress_status(args: argparse.Namespace) -> int:
@@ -1287,7 +1278,7 @@ def cmd_runtime_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_runtime_export(args: argparse.Namespace) -> int:
-    _print_json(
+    return _json_ok(
         export_runtime(
             _paths(args),
             redacted=args.redacted,
@@ -1296,15 +1287,13 @@ def cmd_runtime_export(args: argparse.Namespace) -> int:
             run_id=args.run_id,
         )
     )
-    return 0
 
 
 def cmd_runtime_team_readiness(args: argparse.Namespace) -> int:
     target_limit = None if getattr(args, "all", False) else int(getattr(args, "limit", DEFAULT_RUNTIME_TARGET_SCAN_LIMIT))
     if target_limit is not None and target_limit < 1:
         raise OmhError("--limit must be at least 1 unless --all is set")
-    _print_json(build_team_worker_readiness(_paths(args), target_limit=target_limit))
-    return 0
+    return _json_ok(build_team_worker_readiness(_paths(args), target_limit=target_limit))
 
 
 def _bounded_limit(args: argparse.Namespace) -> int | None:
@@ -1355,7 +1344,7 @@ def cmd_runtime_todo_set(args: argparse.Namespace) -> int:
     except (TodoValidationError, TodoStoreError) as error:
         _print_json({"status": "invalid_todo", "error": str(error)})
         return 1
-    _print_json(
+    return _json_ok(
         {
             "status": "written",
             "path": str(todo_path(paths.omh_home, session_ref)),
@@ -1363,7 +1352,6 @@ def cmd_runtime_todo_set(args: argparse.Namespace) -> int:
             "claim_boundary": TODO_CLAIM_BOUNDARY,
         }
     )
-    return 0
 
 
 def cmd_runtime_todo_clear(args: argparse.Namespace) -> int:
@@ -1374,18 +1362,17 @@ def cmd_runtime_todo_clear(args: argparse.Namespace) -> int:
     except TodoStoreError as error:
         _print_json({"status": "invalid_todo", "error": str(error)})
         return 1
-    _print_json(
+    return _json_ok(
         {
             "status": "cleared" if cleared else "already_absent",
             "path": str(todo_path(paths.omh_home, session_ref)),
         }
     )
-    return 0
 
 
 def cmd_runtime_todo_show(args: argparse.Namespace) -> int:
     payload = build_hud_payload(_paths(args), session_ref=args.session_ref)
-    _print_json(
+    return _json_ok(
         {
             "status": "read",
             "todo": payload["todo"],
@@ -1393,7 +1380,6 @@ def cmd_runtime_todo_show(args: argparse.Namespace) -> int:
             "claim_boundary": TODO_CLAIM_BOUNDARY,
         }
     )
-    return 0
 
 
 def cmd_runtime_verdict_show(args: argparse.Namespace) -> int:

@@ -31,7 +31,7 @@ from ..workflows.skill_pattern_risk_review import (
     build_skill_pattern_risk_review,
 )
 from ..local_store import utc_now
-from .common import _print_json
+from .common import _json_ok, _print_json as _print_json
 
 
 def _resolutions(values: list[str]) -> list[dict[str, str]]:
@@ -94,8 +94,7 @@ def cmd_ops_skill_pattern_risk_review(args: argparse.Namespace) -> int:
         )
     except (OSError, SkillPatternRiskReviewError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(review)
-    return 0
+    return _json_ok(review)
 
 
 def add_ops_skill_pattern_risk_review_command(ops_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

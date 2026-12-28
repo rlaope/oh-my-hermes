@@ -8,7 +8,7 @@ from ..dynamic_workflow import (
     write_dynamic_coding_workflow,
 )
 from ..ingress import CHAT_SOURCES, extract_message_text
-from .common import _chat_input_and_metadata, _paths, _print_json, add_command, add_flag, command_errors
+from .common import _chat_input_and_metadata, _paths, _json_ok, _print_json as _print_json, add_command, add_flag, command_errors
 
 
 def cmd_coding_dynamic_workflow(args: argparse.Namespace) -> int:
@@ -30,8 +30,7 @@ def cmd_coding_dynamic_workflow(args: argparse.Namespace) -> int:
             payload = write_dynamic_coding_workflow(_paths(args), payload)
         if args.include_svg:
             payload["chart_svg"] = render_dynamic_workflow_svg(payload)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _add_dynamic_workflow_command(coding_sub) -> None:

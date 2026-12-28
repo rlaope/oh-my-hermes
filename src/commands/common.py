@@ -124,6 +124,12 @@ def _print_json(data: object) -> None:
     print(json.dumps(data, sort_keys=True, separators=(",", ":")))
 
 
+def _json_ok(payload: object) -> int:
+    """Finish a successful command only after its JSON output has been written."""
+    _print_json(payload)
+    return 0
+
+
 def _wants_json(args: argparse.Namespace) -> bool:
     output = os.environ.get("OMH_OUTPUT", "").strip().lower()
     return bool(getattr(args, "json", False)) or output == "json"

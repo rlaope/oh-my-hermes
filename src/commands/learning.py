@@ -73,6 +73,7 @@ from .common import (
     _chat_input_and_metadata,
     _explicit_source_metadata,
     _paths,
+    _json_ok,
     _print_json,
     _wants_json,
     add_command,
@@ -114,8 +115,7 @@ def cmd_learning_route_signal(args: argparse.Namespace) -> int:
                     ),
                 }
             )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_learning_record(args: argparse.Namespace) -> int:
@@ -171,8 +171,7 @@ def cmd_learning_record(args: argparse.Namespace) -> int:
                 "interaction": attach_learning_trace_ref_to_interaction(interaction, trace),
                 "claim_boundary": "The learning ref is exposed only after the trace is written; it is not execution evidence.",
             }
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_learning_recap_build(args: argparse.Namespace) -> int:
@@ -190,7 +189,7 @@ def cmd_learning_recap_build(args: argparse.Namespace) -> int:
         raise OmhError(f"runtime run not found: {args.run_id}") from exc
     except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_recap_result/v1",
             "recorded": not args.dry_run,
@@ -202,13 +201,12 @@ def cmd_learning_recap_build(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_recap_list(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         recaps = list_runtime_learning_recaps(_paths(args), run_id=args.run_id or "", limit=args.limit)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "runtime_learning_recap_list/v1",
             "recaps": recaps,
@@ -218,7 +216,6 @@ def cmd_learning_recap_list(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_recap_show(args: argparse.Namespace) -> int:
@@ -228,8 +225,7 @@ def cmd_learning_recap_show(args: argparse.Namespace) -> int:
         raise OmhError(f"runtime learning recap not found: {args.recap_id}") from exc
     except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(recap)
-    return 0
+    return _json_ok(recap)
 
 
 def cmd_learning_missed_route(args: argparse.Namespace) -> int:
@@ -259,21 +255,19 @@ def cmd_learning_missed_route(args: argparse.Namespace) -> int:
             title=args.title or "Review missed OMH workflow route",
             dry_run=args.dry_run,
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_learning_list(args: argparse.Namespace) -> int:
     with command_errors(OSError, WorkflowLearningError):
         traces = list_learning_traces(_paths(args), limit=args.limit)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_trace_list/v1",
             "traces": traces,
             "claim_boundary": "Trace lists summarize local learning records only; they do not prove workflow execution.",
         }
     )
-    return 0
 
 
 def cmd_learning_show(args: argparse.Namespace) -> int:
@@ -283,8 +277,7 @@ def cmd_learning_show(args: argparse.Namespace) -> int:
         raise OmhError(f"learning trace not found: {args.trace_id}") from exc
     except (OSError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(trace)
-    return 0
+    return _json_ok(trace)
 
 
 def cmd_learning_eval(args: argparse.Namespace) -> int:
@@ -298,14 +291,13 @@ def cmd_learning_eval(args: argparse.Namespace) -> int:
         raise OmhError(f"learning trace not found: {args.trace_id}") from exc
     except (OSError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_eval_result/v1",
             "recorded": not args.dry_run,
             "eval": result,
         }
     )
-    return 0
 
 
 def cmd_learning_candidate(args: argparse.Namespace) -> int:
@@ -326,7 +318,7 @@ def cmd_learning_candidate(args: argparse.Namespace) -> int:
         raise OmhError(f"learning trace not found: {args.trace_id}") from exc
     except (OSError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_candidate_result/v1",
             "recorded": not args.dry_run,
@@ -334,7 +326,6 @@ def cmd_learning_candidate(args: argparse.Namespace) -> int:
             "candidate": candidate,
         }
     )
-    return 0
 
 
 def cmd_learning_proposal(args: argparse.Namespace) -> int:
@@ -350,7 +341,7 @@ def cmd_learning_proposal(args: argparse.Namespace) -> int:
         raise OmhError(f"improvement candidate not found: {args.candidate_id}") from exc
     except (OSError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_patch_proposal_result/v1",
             "recorded": recorded,
@@ -362,14 +353,12 @@ def cmd_learning_proposal(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_review(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = build_workflow_learning_review_queue(_paths(args), limit=None if args.all else args.limit)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_learning_store_routes(args: argparse.Namespace) -> int:
@@ -393,7 +382,7 @@ def cmd_learning_review_route(args: argparse.Namespace) -> int:
             reviewer_ref=args.reviewer_ref or "operator",
             review_note=args.review_note or "",
         )
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_store_route_review_result/v1",
             "recorded": True,
@@ -406,7 +395,6 @@ def cmd_learning_review_route(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_review_candidate(args: argparse.Namespace) -> int:
@@ -422,7 +410,7 @@ def cmd_learning_review_candidate(args: argparse.Namespace) -> int:
         raise OmhError(f"improvement candidate not found: {args.candidate_id}") from exc
     except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_candidate_review_result/v1",
             "recorded": True,
@@ -435,7 +423,6 @@ def cmd_learning_review_candidate(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_regression_add(args: argparse.Namespace) -> int:
@@ -454,7 +441,7 @@ def cmd_learning_regression_add(args: argparse.Namespace) -> int:
         raise OmhError(f"learning trace not found: {args.trace_id}") from exc
     except (OSError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_regression_case_result/v1",
             "regression_case": case,
@@ -464,14 +451,12 @@ def cmd_learning_regression_add(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_regression_replay(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = replay_regression_cases(_paths(args), limit=args.limit)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_learning_index_check(args: argparse.Namespace) -> int:
@@ -498,7 +483,7 @@ def cmd_learning_export(args: argparse.Namespace) -> int:
         if not args.dry_run and bundle.get("status") == "ready":
             write_learning_export(paths, bundle)
             recorded = True
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "learning_export_result/v1",
             "recorded": recorded,
@@ -512,7 +497,6 @@ def cmd_learning_export(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_learning_audit(args: argparse.Namespace) -> int:
@@ -525,8 +509,7 @@ def cmd_learning_audit(args: argparse.Namespace) -> int:
 def cmd_learning_metrics(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = build_routing_quality_metrics(_paths(args), limit=args.limit)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_learning_route_calibration(args: argparse.Namespace) -> int:
@@ -592,7 +575,7 @@ def cmd_learning_skill_draft_new(args: argparse.Namespace) -> int:
         checks = check_skill_draft_generated_output(draft)
         if not args.dry_run:
             write_skill_draft(paths, draft)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "skill_draft_result/v1",
             "status": "drafted",
@@ -605,20 +588,18 @@ def cmd_learning_skill_draft_new(args: argparse.Namespace) -> int:
             "claim_boundary": SKILL_DRAFT_CLAIM_BOUNDARY_NOTE,
         }
     )
-    return 0
 
 
 def cmd_learning_skill_draft_list(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         drafts = list_skill_drafts(_paths(args), limit=args.limit)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "skill_draft_list/v1",
             "drafts": drafts,
             "claim_boundary": SKILL_DRAFT_CLAIM_BOUNDARY_NOTE,
         }
     )
-    return 0
 
 
 def cmd_learning_skill_draft_show(args: argparse.Namespace) -> int:
@@ -629,7 +610,7 @@ def cmd_learning_skill_draft_show(args: argparse.Namespace) -> int:
         raise OmhError(f"skill draft not found: {args.draft_id}") from exc
     except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "skill_draft_show/v1",
             "draft": draft,
@@ -639,7 +620,6 @@ def cmd_learning_skill_draft_show(args: argparse.Namespace) -> int:
             "claim_boundary": SKILL_DRAFT_CLAIM_BOUNDARY_NOTE,
         }
     )
-    return 0
 
 
 def cmd_learning_skill_draft_review(args: argparse.Namespace) -> int:
@@ -657,7 +637,7 @@ def cmd_learning_skill_draft_review(args: argparse.Namespace) -> int:
         raise OmhError(f"skill draft not found: {args.draft_id}") from exc
     except (OSError, json.JSONDecodeError, ValueError, WorkflowLearningError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "skill_draft_review_result/v1",
             "recorded": True,
@@ -668,7 +648,6 @@ def cmd_learning_skill_draft_review(args: argparse.Namespace) -> int:
             "claim_boundary": SKILL_DRAFT_CLAIM_BOUNDARY_NOTE,
         }
     )
-    return 0
 
 
 def _add_skill_draft_commands(learning_sub) -> None:

@@ -29,7 +29,7 @@ from omh.workflows.web_qa_observation_store import (
     read_web_qa_observation,
 )
 
-from .common import _print_json, command_errors
+from .common import _json_ok, _print_json as _print_json, command_errors
 
 
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
@@ -46,8 +46,7 @@ def cmd_web_qa_observation_plan(args: argparse.Namespace) -> int:
             args.project_root,
             trusted_trace_resolver=_trace_resolver(args.project_root),
         )
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_web_qa_observation_import(args: argparse.Namespace) -> int:
@@ -59,15 +58,13 @@ def cmd_web_qa_observation_import(args: argparse.Namespace) -> int:
             _capture_arguments(args.capture),
             trusted_trace_resolver=_trace_resolver(args.project_root),
         )
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_web_qa_observation_show(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError, WebQaObservationStoreError):
         result = read_web_qa_observation(args.project_root, _valid_run_id(args.run_id), trusted_trace_resolver=_trace_resolver(args.project_root))
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_web_qa_observation_compare(args: argparse.Namespace) -> int:
@@ -87,22 +84,19 @@ def cmd_web_qa_observation_compare(args: argparse.Namespace) -> int:
             trusted_deployment_resolver=deployment_resolver,
             trusted_trace_resolver=_trace_resolver(args.project_root),
         )
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_web_qa_motion_import(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError, MotionCaptureImportError):
         result = import_motion_capture(args.project_root, _read_json_input(args.plan_json), _read_json_input(args.receipt_json))
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_web_qa_motion_show(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError, MotionCaptureImportError):
         result = read_motion_capture(args.project_root, _valid_run_id(args.run_id), _valid_capture_id(args.capture_id))
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_web_qa_motion_gate(args: argparse.Namespace) -> int:
@@ -113,8 +107,7 @@ def cmd_web_qa_motion_gate(args: argparse.Namespace) -> int:
             [_valid_cell_id(value) for value in args.motion_cell],
             trusted_trace_resolver=_trace_resolver(args.project_root),
         )
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def add_web_qa_observation_commands(parent_subparsers) -> None:

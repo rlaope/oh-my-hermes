@@ -14,7 +14,7 @@ from ..workflows.workflow_artifact_operations import (
     WorkflowArtifactOperationError,
     run_workflow_artifact_operation,
 )
-from .common import _paths, _print_json
+from .common import _paths, _json_ok, _print_json as _print_json
 
 
 _MAX_INPUT_BYTES: Final = 262_144
@@ -31,8 +31,7 @@ def cmd_runtime_workflow_artifact(args: argparse.Namespace) -> int:
         result = run_workflow_artifact_operation(_paths(args), args.workflow, args.operation, payload)
     except (OSError, json.JSONDecodeError, WorkflowArtifactOperationError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def _input_object(source: str) -> dict[str, Any]:

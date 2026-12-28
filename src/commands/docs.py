@@ -11,6 +11,7 @@ from ..core.errors import OmhError
 from ..local_store import atomic_write_text
 from .common import (
     _paths,
+    _json_ok,
     _print_json,
     _print_label_value,
     _print_wrapped,
@@ -86,9 +87,8 @@ def cmd_docs_agent_skills(args: argparse.Namespace) -> int:
             atomic_write_text(root.parent / relative, content)
     except OSError as exc:
         raise OmhError(f"Agent Skills docs projection failed: {exc}") from exc
-    _print_json({"written": str(root), "file_count": len(files), "adapter_file_count": len(adapters),
+    return _json_ok({"written": str(root), "file_count": len(files), "adapter_file_count": len(adapters),
                  "host_pack_file_count": len(host_packs)})
-    return 0
 
 
 def _installed_workflow_reference_markdown(args: argparse.Namespace) -> str:
@@ -136,8 +136,7 @@ def cmd_docs_workflows(args: argparse.Namespace) -> int:
         if args.output:
             output = Path(args.output).expanduser().resolve()
             atomic_write_text(output, content)
-            _print_json({"written": str(output), "scope": "installed"})
-            return 0
+            return _json_ok({"written": str(output), "scope": "installed"})
         print(content.rstrip())
         return 0
     if args.json:
@@ -145,8 +144,7 @@ def cmd_docs_workflows(args: argparse.Namespace) -> int:
             raise OmhError("docs workflows --json cannot be combined with --check")
         if args.output:
             raise OmhError("docs workflows --json cannot be combined with --output")
-        _print_json(workflow_reference_payload())
-        return 0
+        return _json_ok(workflow_reference_payload())
     return _sync_reference(args, workflow_reference_markdown(), "docs/WORKFLOWS.md", "workflow", check_skills=True)
 
 
@@ -193,8 +191,7 @@ def cmd_docs_ulw_inventory(args: argparse.Namespace) -> int:
     if args.json:
         if args.check:
             raise OmhError("docs ulw-inventory --json cannot be combined with --check")
-        _print_json(ulw_inventory_payload())
-        return 0
+        return _json_ok(ulw_inventory_payload())
     return _sync_ulw_region(
         path=Path(args.path).expanduser().resolve(),
         check=args.check,
@@ -226,12 +223,10 @@ def _sync_ulw_region(*, path: Path, check: bool, label: str, site: bool = False)
     if check:
         if current != updated:
             raise OmhError(f"{label} is stale: {path}")
-        _print_json({"ok": True, "checked": str(path)})
-        return 0
+        return _json_ok({"ok": True, "checked": str(path)})
     if updated != current:
         atomic_write_text(path, updated)
-    _print_json({"written": str(path)})
-    return 0
+    return _json_ok({"written": str(path)})
 
 
 def cmd_docs_chain_table(args: argparse.Namespace) -> int:
@@ -263,12 +258,10 @@ def cmd_docs_chain_table(args: argparse.Namespace) -> int:
                 f"{label} is stale: {path}: {'; '.join(findings)}. "
                 "Regenerate with: uv run python -m omh.cli docs chain-table"
             )
-        _print_json({"ok": True, "checked": str(path)})
-        return 0
+        return _json_ok({"ok": True, "checked": str(path)})
     if updated != current:
         atomic_write_text(path, updated)
-    _print_json({"written": str(path), "rewritten": updated != current})
-    return 0
+    return _json_ok({"written": str(path), "rewritten": updated != current})
 
 
 def cmd_docs_skill_trigger_report(args: argparse.Namespace) -> int:
@@ -276,16 +269,14 @@ def cmd_docs_skill_trigger_report(args: argparse.Namespace) -> int:
 
     if args.format != "json":
         raise OmhError(f"unsupported skill-trigger-report format: {args.format}")
-    _print_json(skill_trigger_review_payload())
-    return 0
+    return _json_ok(skill_trigger_review_payload())
 
 
 def cmd_docs_skill_context_cost(args: argparse.Namespace) -> int:
     from ..skills.context_cost import skill_context_cost_markdown, skill_context_cost_payload
 
     if args.json:
-        _print_json(skill_context_cost_payload())
-        return 0
+        return _json_ok(skill_context_cost_payload())
     print(skill_context_cost_markdown().rstrip())
     return 0
 

@@ -21,7 +21,7 @@ from ..paper_learning import (
     validate_paper_learning_store,
     write_paper_learning_record,
 )
-from .common import _paths, _print_json, _wants_json, add_command, add_flag, command_errors
+from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag, command_errors
 
 
 DEFAULT_PAPER_LIST_LIMIT = 20
@@ -166,8 +166,7 @@ def _emit_record(args: argparse.Namespace, paths, record: dict, *, schema_versio
         }
         if entry is not None:
             payload["entry"] = entry
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     entries = [entry] if entry is not None else []
     print(render_paper_learning_record_text(record, entries))
     print(f"Card: {paper_learning_card_path(paths, record['paper_id'])}")

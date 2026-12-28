@@ -117,7 +117,7 @@ from ..workflows.memory_migration import (
     write_memory_migration_ledger,
 )
 from ..workflows.memory_wiki_export import export_memory_wiki
-from .common import _has_generic_failure_signal, _paths, _print_json, command_errors
+from .common import _has_generic_failure_signal, _paths, _json_ok, _print_json, command_errors
 
 
 def cmd_memory_project_identity(args: argparse.Namespace) -> int:
@@ -140,15 +140,13 @@ def cmd_memory_project_identity(args: argparse.Namespace) -> int:
     except (OSError, ValueError):
         # These commands never expose filesystem paths from operating-system errors.
         raise OmhError("project_identity_operation_refused") from None
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_status(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = build_project_memory_status(_paths(args))
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_capture(args: argparse.Namespace) -> int:
@@ -183,8 +181,7 @@ def cmd_memory_capture(args: argparse.Namespace) -> int:
             wing=str(getattr(args, "wing", "") or ""),
             room=str(getattr(args, "room", "") or ""),
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_review(args: argparse.Namespace) -> int:
@@ -194,8 +191,7 @@ def cmd_memory_review(args: argparse.Namespace) -> int:
             candidate_id=args.candidate,
             limit=_optional_positive_int(args.limit, "--limit") or 20,
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _review_revision_refusal(candidate_id: str, reason_code: str, detail: str) -> dict[str, object]:
@@ -297,8 +293,7 @@ def cmd_memory_approve(args: argparse.Namespace) -> int:
         raise OmhError(f"memory candidate not found: {args.candidate_id}") from exc
     except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_reject(args: argparse.Namespace) -> int:
@@ -322,8 +317,7 @@ def cmd_memory_reject(args: argparse.Namespace) -> int:
         raise OmhError(f"memory candidate not found: {args.candidate_id}") from exc
     except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_recall(args: argparse.Namespace) -> int:
@@ -352,8 +346,7 @@ def cmd_memory_recall(args: argparse.Namespace) -> int:
             principal_context=_read_optional_json(args.principal_context),
             shared_surface=bool(args.principal_context),
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_recall_incident(args: argparse.Namespace) -> int:
@@ -376,8 +369,7 @@ def cmd_memory_recall_incident(args: argparse.Namespace) -> int:
             payload = write_memory_recall_incident(paths, request)
         else:
             payload = build_memory_recall_incident(paths, request)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_rollup(args: argparse.Namespace) -> int:
@@ -389,8 +381,7 @@ def cmd_memory_rollup(args: argparse.Namespace) -> int:
             scope_ref=args.scope_ref,
             apply=args.apply,
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_list(args: argparse.Namespace) -> int:
@@ -409,8 +400,7 @@ def cmd_memory_list(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = build_memory_list(_paths(args), include=include, query=args.query, limit=args.limit)
     if args.json:
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     for item in payload["items"]:
         identifier = item.get("record_id") or item.get("candidate_id") or ""
         summary = " ".join(str(item["summary"]).split())[:80]
@@ -425,15 +415,13 @@ def cmd_memory_list(args: argparse.Namespace) -> int:
 def cmd_memory_pin(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = set_memory_pin(_paths(args), args.record_id, pinned=True)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_unpin(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = set_memory_pin(_paths(args), args.record_id, pinned=False)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_demote(args: argparse.Namespace) -> int:
@@ -444,8 +432,7 @@ def cmd_memory_demote(args: argparse.Namespace) -> int:
             file_label=args.file,
             max_entries=_optional_positive_int(args.max, "--max") or 5,
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_confirm(args: argparse.Namespace) -> int:
@@ -468,8 +455,7 @@ def cmd_memory_confirm(args: argparse.Namespace) -> int:
                 stale_after_days=args.stale_after_days,
                 stale_after=args.stale_after,
             )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_keep_open(args: argparse.Namespace) -> int:
@@ -493,15 +479,13 @@ def cmd_memory_attention(args: argparse.Namespace) -> int:
             query=" ".join(args.query).strip(),
             limit=_optional_positive_int(args.limit, "--limit") or 6,
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_perspectives(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = build_memory_perspectives(_paths(args))
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_sources(args: argparse.Namespace) -> int:
@@ -519,15 +503,13 @@ def cmd_memory_sources(args: argparse.Namespace) -> int:
             source=args.source,
             limit=_optional_positive_int(args.limit, "--limit"),
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_lineage(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = build_memory_lineage(_paths(args), args.record_id, depth=args.depth)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_rejected_recall(args: argparse.Namespace) -> int:
@@ -541,8 +523,7 @@ def cmd_memory_rejected_recall(args: argparse.Namespace) -> int:
             args.limit,
         )
         payload = build_rejected_decision_recall(_paths(args), request)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_inspect(args: argparse.Namespace) -> int:
@@ -556,8 +537,7 @@ def cmd_memory_inspect(args: argparse.Namespace) -> int:
             summary=args.summary,
             review_item_limit=_optional_positive_int(args.review_item_limit, "--review-item-limit"),
         )
-    _print_json(inspection)
-    return 0
+    return _json_ok(inspection)
 
 
 def cmd_memory_pack(args: argparse.Namespace) -> int:
@@ -584,15 +564,14 @@ def cmd_memory_pack(args: argparse.Namespace) -> int:
             session_limit=_optional_positive_int(args.session_limit, "--session-limit"),
             context_limit=_optional_positive_int(args.context_limit, "--context-limit") or 12,
         )
-    _print_json(pack)
-    return 0
+    return _json_ok(pack)
 
 
 def cmd_memory_apply(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         batch = _read_required_json(args.batch)
         result = apply_memory_update_batch(_paths(args), batch, dry_run=args.dry_run)
-    _print_json(
+    return _json_ok(
         _control_payload(
             result,
             reason_code="review_required",
@@ -600,7 +579,6 @@ def cmd_memory_apply(args: argparse.Namespace) -> int:
             claim_boundary="Direct batch compatibility is review-required and does not claim prompt use or a completed scope mutation without an operation receipt.",
         )
     )
-    return 0
 
 
 def cmd_memory_inventory(args: argparse.Namespace) -> int:
@@ -608,7 +586,7 @@ def cmd_memory_inventory(args: argparse.Namespace) -> int:
         paths = _paths(args)
         inventory = build_memory_migration_inventory(paths)
         payload = write_memory_migration_ledger(paths, inventory) if args.write_ledger else inventory
-    _print_json(
+    return _json_ok(
         _control_payload(
             payload,
             reason_code="inventory_ledger_written" if args.write_ledger else "inventory_dry_run",
@@ -616,7 +594,6 @@ def cmd_memory_inventory(args: argparse.Namespace) -> int:
             claim_boundary="Inventory is metadata-only and report-first; it does not approve, reactivate, quarantine, or claim memory use.",
         )
     )
-    return 0
 
 
 def cmd_memory_reactivate(args: argparse.Namespace) -> int:
@@ -633,7 +610,7 @@ def cmd_memory_reactivate(args: argparse.Namespace) -> int:
             payload = reactivate_memory_artifact(paths, args.artifact_id, review_id=args.review_id, apply=args.apply)
     if bool(payload.get("applied")) and not isinstance(payload.get("receipt"), dict):
         payload = {**payload, "applied": False, "reason_code": "operation_receipt_missing"}
-    _print_json(
+    return _json_ok(
         _control_payload(
             payload,
             next_action=(
@@ -644,13 +621,12 @@ def cmd_memory_reactivate(args: argparse.Namespace) -> int:
             claim_boundary="Reactivation is exact-artifact review control only; no replay, prompt use, provider, or executor use is claimed.",
         )
     )
-    return 0
 
 
 def cmd_memory_batch_stage(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = stage_memory_update_batch(_paths(args), _read_required_json(args.batch))
-    _print_json(
+    return _json_ok(
         _control_payload(
             payload,
             reason_code="pending_review",
@@ -658,7 +634,6 @@ def cmd_memory_batch_stage(args: argparse.Namespace) -> int:
             claim_boundary="Staged batch candidates are review-only and never prompt eligible; no completed scope mutation is claimed without a receipt.",
         )
     )
-    return 0
 
 
 def cmd_memory_batch_review(args: argparse.Namespace) -> int:
@@ -669,7 +644,7 @@ def cmd_memory_batch_review(args: argparse.Namespace) -> int:
             _read_required_json(args.decisions),
             reviewer_label=args.reviewer_label,
         )
-    _print_json(
+    return _json_ok(
         _control_payload(
             payload,
             reason_code="reviewed",
@@ -677,12 +652,11 @@ def cmd_memory_batch_review(args: argparse.Namespace) -> int:
             claim_boundary="Review output is immutable decision metadata; it does not claim a completed scope mutation, prompt use, or executor use without an operation receipt.",
         )
     )
-    return 0
 
 
 def cmd_memory_batch_apply(args: argparse.Namespace) -> int:
     if not args.apply:
-        _print_json(
+        return _json_ok(
             _control_payload(
                 {
                     "schema_version": "memory_update_batch_receipt/v1",
@@ -695,19 +669,17 @@ def cmd_memory_batch_apply(args: argparse.Namespace) -> int:
                 claim_boundary="No scope mutation is claimed without an explicit apply and returned operation receipt.",
             )
         )
-        return 0
     with command_errors(OSError, ValueError):
         payload = apply_approved_memory_update_batch(_paths(args), args.batch_id)
     if bool(payload.get("applied")) and not isinstance(payload.get("receipt"), dict):
         payload = {**payload, "applied": False, "status": "failed", "reason_code": "operation_receipt_missing"}
-    _print_json(
+    return _json_ok(
         _control_payload(
             payload,
             next_action="Inspect the returned operation receipt; refused, deferred, missing, or tampered reviews remain fail-closed.",
             claim_boundary="Batch apply reports only its returned operation receipt; it is not evidence of prompt, provider, or executor use.",
         )
     )
-    return 0
 
 
 def cmd_memory_restore(args: argparse.Namespace) -> int:
@@ -733,8 +705,7 @@ def cmd_memory_evaluate(args: argparse.Namespace) -> int:
             output = Path(args.output).expanduser()
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_text(json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_recall_suite(args: argparse.Namespace) -> int:
@@ -757,7 +728,7 @@ def cmd_memory_recall_suite(args: argparse.Namespace) -> int:
 def cmd_memory_blocks(args: argparse.Namespace) -> int:
     paths = _paths(args)
     blocks = read_memory_blocks(paths.omh_home, tier=args.tier)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_memory_block_listing/v1",
             "blocks": [block.to_summary() for block in blocks],
@@ -769,7 +740,6 @@ def cmd_memory_blocks(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_memory_block_set(args: argparse.Namespace) -> int:
@@ -787,15 +757,13 @@ def cmd_memory_block_set(args: argparse.Namespace) -> int:
         raise OmhError(str(exc)) from exc
     except (OSError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json({"schema_version": "omh_memory_block_write/v1", "written": True, "path": str(path), "block": block.to_summary()})
-    return 0
+    return _json_ok({"schema_version": "omh_memory_block_write/v1", "written": True, "path": str(path), "block": block.to_summary()})
 
 
 def cmd_memory_block_remove(args: argparse.Namespace) -> int:
     with command_errors(MemoryBlockError):
         removed = delete_memory_block(_paths(args).omh_home, args.label, args.tier)
-    _print_json({"schema_version": "omh_memory_block_remove/v1", "removed": removed, "label": args.label, "tier": args.tier})
-    return 0
+    return _json_ok({"schema_version": "omh_memory_block_remove/v1", "removed": removed, "label": args.label, "tier": args.tier})
 
 
 def cmd_memory_dream(args: argparse.Namespace) -> int:
@@ -830,8 +798,7 @@ def cmd_memory_dream(args: argparse.Namespace) -> int:
     payload["mode_setting"] = {key: value for key, value in setting.items() if key != "mode"}
     payload["state"] = read_dreaming_state(paths.omh_home, paths.hermes_home)
     payload["evaluated"] = bool(args.evaluate)
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _write_safe_output_json(raw_path: str, payload: dict[str, Any]) -> None:
@@ -924,8 +891,7 @@ def cmd_memory_reflect(args: argparse.Namespace) -> int:
             dry_run=not bool(getattr(args, "apply", False)),
             apply_graph=True,
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_benchmark(args: argparse.Namespace) -> int:
@@ -999,8 +965,7 @@ def cmd_memory_principal_migration(args: argparse.Namespace) -> int:
 def cmd_memory_principal_export(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = export_principal_memory(_paths(args), _read_required_json(args.principal_context))
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_memory_provider(args: argparse.Namespace) -> int:
@@ -1026,7 +991,7 @@ def cmd_memory_provider(args: argparse.Namespace) -> int:
             raise OmhError(str(exc)) from exc
         text = change.text
     selection = memory_provider_selection(change.text if change is not None else text)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_memory_provider_status/v1",
             "provider": selection,
@@ -1046,7 +1011,6 @@ def cmd_memory_provider(args: argparse.Namespace) -> int:
             ),
         }
     )
-    return 0
 
 
 def cmd_memory_recall_line(args: argparse.Namespace) -> int:
@@ -1069,8 +1033,7 @@ def cmd_memory_export_wiki(args: argparse.Namespace) -> int:
             include_drawers=bool(args.include_drawers),
             dry_run=bool(args.dry_run),
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _recall_icon_assets() -> dict[str, Path]:
@@ -1322,13 +1285,12 @@ def _cmd_memory_lifecycle(args: argparse.Namespace, operation: str) -> int:
                     **result,
                     "reason_code": {"restore": "restored", "prune": "pruned", "correct": "corrected"}[operation],
                 }
-    _print_json(
+    return _json_ok(
         _control_payload(
             payload,
             claim_boundary="Lifecycle reports are OMH-local target-set plans only; no mutation is claimed without a returned lifecycle operation receipt.",
         )
     )
-    return 0
 
 
 def _apply_memory_lifecycle_plan(
@@ -1472,8 +1434,7 @@ def cmd_memory_reindex(args: argparse.Namespace) -> int:
             _paths(args),
             include_embeddings=bool(getattr(args, "embeddings", False)),
         )
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _add_memory_commands(sub) -> None:

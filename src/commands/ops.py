@@ -87,7 +87,7 @@ from ..workflows.recurring_intents import (
     write_recurring_intent,
 )
 from ..system.local_store import utc_now
-from .common import _paths, _print_json, _wants_json, add_command, add_flag, add_json_flag, command_errors
+from .common import _paths, _json_ok, _print_json, _wants_json, add_command, add_flag, add_json_flag, command_errors
 
 
 DEFAULT_OPS_LIST_LIMIT = 20
@@ -127,7 +127,7 @@ def cmd_ops_write(args: argparse.Namespace) -> int:
             assumptions=args.assumption or [],
         )
         written = write_operation_artifact(paths, artifact)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_ops_write_result/v1",
             "artifact": written,
@@ -143,7 +143,6 @@ def cmd_ops_write(args: argparse.Namespace) -> int:
             },
         }
     )
-    return 0
 
 
 def cmd_ops_data_harness(args: argparse.Namespace) -> int:
@@ -188,7 +187,7 @@ def cmd_ops_blueprint(args: argparse.Namespace) -> int:
             source=args.source,
         )
         written = blueprint if args.dry_run else write_hermes_ops_blueprint(paths, blueprint)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_ops_blueprint_result/v1",
             "blueprint": written,
@@ -210,7 +209,6 @@ def cmd_ops_blueprint(args: argparse.Namespace) -> int:
             },
         }
     )
-    return 0
 
 
 def cmd_ops_recurring_intent(args: argparse.Namespace) -> int:
@@ -444,8 +442,7 @@ def _emit_recurring_intent(args: argparse.Namespace, paths, record: dict, *, sav
     )
     payload["store"] = store
     payload["boundary"] = boundary
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_ops_research_department(args: argparse.Namespace) -> int:
@@ -466,7 +463,7 @@ def cmd_ops_research_department(args: argparse.Namespace) -> int:
             obsidian=args.obsidian,
         )
         written = plan if args.dry_run else write_research_department_plan(paths, plan)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_ops_research_department_result/v1",
             "plan": written,
@@ -491,7 +488,6 @@ def cmd_ops_research_department(args: argparse.Namespace) -> int:
             },
         }
     )
-    return 0
 
 
 def cmd_ops_agent_review(args: argparse.Namespace) -> int:
@@ -504,7 +500,7 @@ def cmd_ops_agent_review(args: argparse.Namespace) -> int:
             source=args.source,
         )
         written = card if args.dry_run else write_agent_operator_productivity_card(paths, card)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_ops_agent_review_result/v1",
             "card": written,
@@ -531,7 +527,6 @@ def cmd_ops_agent_review(args: argparse.Namespace) -> int:
             },
         }
     )
-    return 0
 
 
 def cmd_ops_list(args: argparse.Namespace) -> int:
@@ -541,7 +536,7 @@ def cmd_ops_list(args: argparse.Namespace) -> int:
         limit = _limit_from_args(args, default=DEFAULT_OPS_LIST_LIMIT)
         all_records = list_operation_artifacts(paths, surface=surface)
         records = all_records if limit is None else all_records[-limit:]
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_ops_list/v1",
             "surface": args.surface or "all",
@@ -554,11 +549,10 @@ def cmd_ops_list(args: argparse.Namespace) -> int:
             "artifacts": [summarize_operation_artifact(record) for record in records],
         }
     )
-    return 0
 
 
 def cmd_ops_agent_review_list(args: argparse.Namespace) -> int:
-    _print_json(
+    return _json_ok(
         _ops_list_payload(
             args,
             default_limit=DEFAULT_AGENT_OPS_LIST_LIMIT,
@@ -568,11 +562,10 @@ def cmd_ops_agent_review_list(args: argparse.Namespace) -> int:
             items_key="cards",
         )
     )
-    return 0
 
 
 def cmd_ops_research_department_list(args: argparse.Namespace) -> int:
-    _print_json(
+    return _json_ok(
         _ops_list_payload(
             args,
             default_limit=DEFAULT_RESEARCH_DEPARTMENT_LIST_LIMIT,
@@ -582,7 +575,6 @@ def cmd_ops_research_department_list(args: argparse.Namespace) -> int:
             items_key="plans",
         )
     )
-    return 0
 
 
 def _cmd_ops_show_item(
@@ -595,8 +587,7 @@ def _cmd_ops_show_item(
 ) -> int:
     with command_errors(FileNotFoundError, ValueError):
         item = show_fn(_paths(args), item_id)
-    _print_json({"schema_version": schema_version, item_key: item})
-    return 0
+    return _json_ok({"schema_version": schema_version, item_key: item})
 
 
 def cmd_ops_agent_review_show(args: argparse.Namespace) -> int:
@@ -638,7 +629,7 @@ def cmd_ops_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_ops_blueprint_list(args: argparse.Namespace) -> int:
-    _print_json(
+    return _json_ok(
         _ops_list_payload(
             args,
             default_limit=DEFAULT_BLUEPRINT_LIST_LIMIT,
@@ -648,7 +639,6 @@ def cmd_ops_blueprint_list(args: argparse.Namespace) -> int:
             items_key="blueprints",
         )
     )
-    return 0
 
 
 def cmd_ops_export(args: argparse.Namespace) -> int:
@@ -658,7 +648,7 @@ def cmd_ops_export(args: argparse.Namespace) -> int:
         limit = _limit_from_args(args, default=DEFAULT_OPS_EXPORT_LIMIT)
         total_count = len(list_operation_artifacts(paths, surface=surface))
         exported = export_operations_bundle(paths, surface=surface, format=args.format, limit=limit)
-    _print_json(
+    return _json_ok(
         {
             "schema_version": "omh_ops_export_result/v1",
             "format": args.format,
@@ -672,7 +662,6 @@ def cmd_ops_export(args: argparse.Namespace) -> int:
             "export": exported,
         }
     )
-    return 0
 
 
 def _observation_status(args: argparse.Namespace) -> str:

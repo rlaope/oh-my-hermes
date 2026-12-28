@@ -4,14 +4,13 @@ import argparse
 from pathlib import Path
 
 from ..workflows.mcp_tool_name_compatibility import audit_mcp_tool_name_compatibility
-from .common import _print_json, add_command, command_errors
+from .common import _json_ok, _print_json as _print_json, add_command, command_errors
 
 
 def cmd_harness_mcp_tool_name_compatibility(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = audit_mcp_tool_name_compatibility(tuple(Path(value) for value in args.snapshot))
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def add_harness_mcp_tool_name_compatibility_command(harness_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

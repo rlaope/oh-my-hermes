@@ -10,7 +10,7 @@ from ..workflows.provider_profile_posture import (
     parse_provider_profile_posture_input,
     write_provider_profile_posture,
 )
-from .common import _paths, _print_json
+from .common import _paths, _json_ok, _print_json as _print_json
 
 
 def cmd_ops_provider_profile_posture(args: argparse.Namespace) -> int:
@@ -20,8 +20,7 @@ def cmd_ops_provider_profile_posture(args: argparse.Namespace) -> int:
         artifact = write_provider_profile_posture(_paths(args), posture) if args.write else {"written": False}
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json({**posture, "artifact": artifact})
-    return 0
+    return _json_ok({**posture, "artifact": artifact})
 
 
 def add_ops_provider_profile_posture_command(ops_sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

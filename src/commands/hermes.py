@@ -47,6 +47,7 @@ from ..system.local_store import utc_now
 from .common import (
     _explicit_source_metadata,
     _paths,
+    _json_ok,
     _print_json,
     _resolved_executor,
     _wants_json,
@@ -62,8 +63,7 @@ def cmd_hermes_plan(args: argparse.Namespace) -> int:
     try:
         lifecycle_result = _maybe_handle_plan_lifecycle_alias(args)
         if lifecycle_result is not None:
-            _print_json(lifecycle_result)
-            return 0
+            return _json_ok(lifecycle_result)
         source_metadata: dict[str, str] = {}
         if args.event_json:
             raw = (
@@ -118,8 +118,7 @@ def cmd_hermes_plan(args: argparse.Namespace) -> int:
                 )
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def _maybe_handle_plan_lifecycle_alias(args: argparse.Namespace) -> dict[str, object] | None:
@@ -162,22 +161,19 @@ def cmd_hermes_plan_accept(args: argparse.Namespace) -> int:
                 artifact,
                 executor_target=_resolved_executor(args, default="generic"),
             )
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_hermes_plan_revise(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         result = update_hermes_plan_status(_paths(args), args.path, status="revised", summary=args.note or "")
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_hermes_plan_cancel(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         result = update_hermes_plan_status(_paths(args), args.path, status="cancelled", summary=args.reason or "")
-    _print_json(result)
-    return 0
+    return _json_ok(result)
 
 
 def cmd_hermes_plan_variant(args: argparse.Namespace) -> int:
@@ -207,8 +203,7 @@ def cmd_hermes_plan_variant(args: argparse.Namespace) -> int:
         if args.record:
             payload["artifact"] = write_plan_variant(_paths(args), variant)
     if _wants_json(args):
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     lines = [render_plan_variant_text(variant)]
     artifact_record = payload.get("artifact")
     if isinstance(artifact_record, dict):
@@ -253,8 +248,7 @@ def cmd_hermes_compose(args: argparse.Namespace) -> int:
             coding_owner=args.coding_owner,
         )
     if _wants_json(args):
-        _print_json(payload)
-        return 0
+        return _json_ok(payload)
     print(render_workflow_composition_text(payload))
     return 0
 
@@ -262,16 +256,14 @@ def cmd_hermes_compose(args: argparse.Namespace) -> int:
 def cmd_hermes_readiness(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = build_hermes_agent_readiness(_paths(args))
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_hermes_platforms(args: argparse.Namespace) -> int:
     """Each Hermes bot's messaging platforms, read-only (`gateway_health.bot_platforms`): what omher shows per bot."""
     from ..maintenance.gateway_health import bot_platforms_payload
 
-    _print_json(bot_platforms_payload(_paths(args).hermes_home))
-    return 0
+    return _json_ok(bot_platforms_payload(_paths(args).hermes_home))
 
 
 def cmd_hermes_kanban(args: argparse.Namespace) -> int:
@@ -281,8 +273,7 @@ def cmd_hermes_kanban(args: argparse.Namespace) -> int:
     from ..maintenance.kanban_board import kanban_board_payload
 
     paths = _paths(args)
-    _print_json(kanban_board_payload(paths.hermes_home, board=args.board or "", omh_home=paths.omh_home))
-    return 0
+    return _json_ok(kanban_board_payload(paths.hermes_home, board=args.board or "", omh_home=paths.omh_home))
 
 
 def cmd_hermes_kanban_dag_verdict(args: argparse.Namespace) -> int:
@@ -312,15 +303,13 @@ def cmd_hermes_cron_proof(args: argparse.Namespace) -> int:
 
         print(format_watches_text(payload))
         return 0
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 def cmd_hermes_retained_context(args: argparse.Namespace) -> int:
     with command_errors(OSError, ValueError):
         payload = build_hermes_retained_context(_paths(args))
-    _print_json(payload)
-    return 0
+    return _json_ok(payload)
 
 
 
@@ -352,7 +341,7 @@ def cmd_hermes_briefing(args: argparse.Namespace) -> int:
             )
         if args.page:
             written["page"] = _write_briefing_document(args.page, render_research_briefing_page(payload))
-    _print_json(
+    return _json_ok(
         {
             "schema_version": payload["schema_version"],
             "audience": payload["audience"],
@@ -366,7 +355,6 @@ def cmd_hermes_briefing(args: argparse.Namespace) -> int:
             "claim_boundary": payload["claim_boundary"],
         }
     )
-    return 0
 
 def _add_hermes_commands(sub) -> None:
     hermes = sub.add_parser("hermes", help="Build Hermes-facing plan and readiness scaffolds for natural-language work.")
