@@ -17,7 +17,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import assert_cli_ok, run_cli, turn_omh_on
+from _cli_harness import assert_cli_json, assert_cli_ok, cli_homes, run_cli, turn_omh_on
+from _installed_home import InstalledHomeTests
 
 from omh.install.plugin_pack import PLUGIN_MANAGED_MANIFEST, host_managed_plugin
 
@@ -43,15 +44,12 @@ def skew_one_hook(plugin_dir: Path) -> None:
     hook.write_text(hook.read_text(encoding="utf-8") + "\n# a line from another OMH commit\n", encoding="utf-8", newline="")
 
 
-class HostManagedPluginTests(unittest.TestCase):
+class HostManagedPluginTests(InstalledHomeTests):
     def setUp(self) -> None:
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        root = Path(temp.name)
+        root = self.enterContext(self.fresh_root())
         self.hermes_home = root / ".hermes"
-        self.base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(self.hermes_home)]
-        status, _, stderr = run_cli(self.base + ["setup"])
-        self.assertEqual(status, 0, stderr)
+        self.base = cli_homes(root / ".omh", self.hermes_home)
+        self.restore_install(lambda: assert_cli_ok(self, run_cli(self.base + ["setup"])))
         self.plugin_dir = self.hermes_home / "plugins" / "omh"
         self.marker = self.plugin_dir / "installed_by_hermes.txt"
 
@@ -65,9 +63,7 @@ class HostManagedPluginTests(unittest.TestCase):
     def test_setup_leaves_a_catalog_install_in_place_even_with_force(self) -> None:
         self._become_hermes_install()
         for extra in ([], ["--force"]):
-            status, stdout, stderr = run_cli(self.base + ["setup", *extra])
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, run_cli(self.base + ["setup", *extra]))
             self.assertEqual(payload["steps"]["plugin"]["status"], "host_managed")
             self.assertEqual(payload["steps"]["plugin"]["host_install"]["installer"], "hermes_catalog")
             self.assertEqual(payload["steps"]["plugin"]["host_install"]["revision"], CATALOG_SHA)
@@ -121,8 +117,7 @@ class HostManagedPluginTests(unittest.TestCase):
         self._become_hermes_install()
         metadata = (self.plugin_dir.parent / ".install-metadata.json").read_text(encoding="utf-8")
         for extra in ([], ["--force"]):
-            status, stdout, stderr = run_cli(self.base + ["uninstall", "--keep-command", *extra])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(self.base + ["uninstall", "--keep-command", *extra]))
             self.assertIn("hermes plugins remove omh", stdout)
             self._assert_untouched()
         self.assertEqual((self.plugin_dir.parent / ".install-metadata.json").read_text(encoding="utf-8"), metadata)
@@ -181,7 +176,7 @@ class HostManagedProfilePluginTests(unittest.TestCase):
     def test_a_profile_row_reports_a_hermes_install_instead_of_refreshed(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            base = ["--omh-home", str(root / ".omh"), "--hermes-home", str(root / ".hermes")]
+            base = cli_homes(root / ".omh", root / ".hermes")
             profile = root / ".hermes" / "profiles" / "politehelper"
             profile.mkdir(parents=True)
             # A real named profile has host identity; an empty shell is ignored.
@@ -191,8 +186,8 @@ class HostManagedProfilePluginTests(unittest.TestCase):
             plugin_dir = profile / "plugins" / "omh"
             become_hermes_install(plugin_dir)
             skew_one_hook(plugin_dir)
-            stdout = assert_cli_ok(self, run_cli(base + ["setup", "--force"]))
-            row = json.loads(stdout)["hermes_profiles"][0]
+            payload = assert_cli_json(self, run_cli(base + ["setup", "--force"]))
+            row = payload["hermes_profiles"][0]
             self.assertEqual(row["status"], "host_managed", row)
             self.assertEqual(row["plugin_update_command"], "hermes plugins update omh")
             self.assertTrue((plugin_dir / "installed_by_hermes.txt").is_file())
