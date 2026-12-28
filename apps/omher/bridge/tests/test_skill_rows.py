@@ -1,7 +1,9 @@
 """A skill called by name (`/skill words`) shows as it was sent after a reload, not as the whole skill text Hermes stores
-in its place. Hermes' own reader of such a row is stood in for here, with the results the real one gives. No Hermes."""
+in its place. Hermes' own reader of such a row (`session_rules/turns.py`) is stood in for here; for every text in this
+file it gives what the real one gave on 2026-12-28 (Hermes d8778557d3), its false commands too. No Hermes."""
 from __future__ import annotations
 
+import re
 import sys
 import types
 import unittest
@@ -18,6 +20,11 @@ MARK = "The user has provided the following instruction alongside the skill invo
 BODY = "\n\n# Plan the work\nDo it in stages.\n"
 
 
+BUNDLE = ('[IMPORTANT: The user has invoked the "/plan /review" stacked skill bundle, loading 2 skills together. Treat every '
+          'skill below as active guidance for this turn.]\n\nSkills loaded: plan, review')
+FIRST_BLOCK = "\n\n[Loaded as part of the "
+
+
 def stored(name: str, words: str = "") -> str:
     return HEAD.format(name) + BODY + (f"\n{MARK}{words}" if words else "")
 
@@ -26,14 +33,23 @@ def hermes_reader() -> dict:
     turns = types.ModuleType("session_rules.turns")
 
     def extract(content):
-        return content.rpartition(MARK)[2].strip() if MARK in content else None
-
-    def describe(content, *, separator=" — "):
         if not content.startswith("[IMPORTANT: The user has invoked the "):
+            return content
+        if " skill bundle," in content:
+            return content.partition("\nUser instruction: ")[2].split(FIRST_BLOCK)[0].strip() or None
+        if "The full skill content is loaded below.]" in content:
+            return content.rpartition(MARK)[2].strip() if MARK in content else None
+        return None
+
+    def describe(content, separator=" — "):
+        if content.startswith('[IMPORTANT: The "'):  # a skill loaded by itself, or the person's own words
+            return "/" + content.split('"')[1]
+        found = re.match(r'\[IMPORTANT: The user has invoked the "([^"]*)"', content)
+        if not found:
             return None
-        name = content.split('"')[1]
+        name = found[1] if found[1].startswith("/") else f"/{found[1]}"
         words = " ".join((extract(content) or "").split())
-        return f"/{name}{separator}{words}" if words else f"/{name}"
+        return f"{name}{separator}{words}" if words else name
 
     turns.extract_user_instruction_from_skill_message = extract
     turns.describe_skill_invocation = describe
@@ -59,6 +75,12 @@ class SkillRows(unittest.TestCase):
     def test_a_skill_with_no_words_is_the_command_alone(self):
         self.assertEqual(self.shown(stored("review"))["text"], "/review")
 
+    def test_several_skills_called_at_once(self):
+        block = FIRST_BLOCK + '"/plan /review" stacked skill bundle.]\n\n# Plan the work'
+        self.assertEqual(self.shown(f"{BUNDLE}\n\nUser instruction: the login\npage{block}")["text"],
+                         "/plan /review the login\npage")
+        self.assertEqual(self.shown(BUNDLE + block)["text"], "/plan /review")
+
     def test_a_reply_target_sent_with_the_command_still_comes_off(self):
         block = ob.reply_block("slack:C1:1.2", "Ops")
         m = self.shown(stored("review", f"look at this\n\n{block}"))
@@ -66,7 +88,11 @@ class SkillRows(unittest.TestCase):
         self.assertEqual(m["reply_to"]["label"], "Ops")
 
     def test_a_message_that_only_starts_alike_stays_whole(self):
-        for text in ('[IMPORTANT: The "config" file is broken]', "[IMPORTANT] read this", "/review as typed"):
+        for text in ('[IMPORTANT: The "config" file is broken]', '[IMPORTANT: The "config" file is broken]\nPlease restore it.',
+                     '[IMPORTANT: The user has invoked the "dag-ulw" skill, ...] why do I see this in my chat?',
+                     '[IMPORTANT: The user has invoked the "dag-ulw" skill\nWhat is this?',
+                     '[IMPORTANT: The "ops" skill is auto-loaded. Is that right?',
+                     "[IMPORTANT: The user has invoked the deploy] stop it", "[IMPORTANT] read this", "/review as typed"):
             with self.subTest(text):
                 self.assertEqual(self.shown(text)["text"], text)
 
@@ -82,6 +108,13 @@ class SkillRows(unittest.TestCase):
             snap = {"messages": [row(stored("review", "look\nhere"))], "pending": [admission]}
             self.assertEqual(ob.pending_turns(snap)[2], [])
             self.assertEqual([m["text"] for m in ob.pending_turns({**snap, "messages": []})[2]], ["/review look\nhere"])
+
+    def test_a_running_command_saved_under_the_skills_own_name_is_not_shown_twice(self):
+        admission = {"admission_id": "a1", "input_id": "i1", "status": "started", "sequence": 1, "text": "/dag look"}
+        with mock.patch.dict(sys.modules, hermes_reader()):
+            for saved, waiting in (("a1", []), ("a0", ["/dag look"])):  # the same words sent before are another message
+                rows = [row(stored("dag-ulw", "look"), message_id=saved)]
+                self.assertEqual([m["text"] for m in ob.pending_turns({"messages": rows, "pending": [admission]})[2]], waiting)
 
 
 if __name__ == "__main__":

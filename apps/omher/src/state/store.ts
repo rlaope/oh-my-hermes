@@ -5357,6 +5357,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     newestRead.set(key, n);
     const target = key.startsWith("fold:") ? chatTarget(key, botNames(state)) : null;
     const isHer = !!target?.session && state.herSession[target.bot] === target.session;
+    const failed = !!state.chats[key]?.openError; // loadChat clears it as this read starts
     const work = target
       ? isHer
         ? actions.openHer(target.bot).then(() => {})
@@ -5370,8 +5371,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // given up: its late reply (or error) must not land in the chat any more, even before the next read starts
         if (newestRead.get(key) === n) {
           newestRead.delete(key);
-          // a chat never read would say "Loading…" for good: it says why, and a click reads it again
-          if (!key.startsWith("fold:") && !state.chats[key]?.loaded) dispatch({ type: "chat.failed", bot: key, message: READ_LOST });
+          // a chat never read would say "Loading…" for good, and one whose error went as this read started would look
+          // read: it says why, and a click reads it again
+          if (!key.startsWith("fold:") && (failed || !state.chats[key]?.loaded)) dispatch({ type: "chat.failed", bot: key, message: READ_LOST });
         }
         reject({ code: "timeout", message: READ_LOST });
       }, CHAT_READ_MS);
