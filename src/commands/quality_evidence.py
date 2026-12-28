@@ -294,7 +294,7 @@ def cmd_quality_evidence_agent_debug_export(args: argparse.Namespace) -> int:
     uploaded, filed, or posted. A refused export exits 2.
     """
     paths = _paths(args)
-    with command_errors(OSError, AgentDebugReportError, AgentDebugIncidentError, ValueError):
+    try:
         payload = json.loads(Path(args.report).read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             raise ValueError("the reviewed payload must be a JSON object from agent-debug --json")
@@ -313,6 +313,8 @@ def cmd_quality_evidence_agent_debug_export(args: argparse.Namespace) -> int:
                 args.output, hermes_home=paths.hermes_home, session_record=args.session_record
             )
         )
+    except (OSError, AgentDebugReportError, AgentDebugIncidentError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
     if _wants_json(args):
         _print_json(
             {

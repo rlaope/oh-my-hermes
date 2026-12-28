@@ -39,8 +39,10 @@ def _render_text(answer: dict[str, object]) -> str:
 
 
 def cmd_ops_realtime_voice_readiness(args: argparse.Namespace) -> int:
-    with command_errors(OSError, json.JSONDecodeError):
+    try:
         receipt = json.loads(Path(args.input).expanduser().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise OmhError(str(exc)) from exc
     receipt_errors = validate_realtime_voice_trial_receipt(receipt)
     if receipt_errors:
         raise OmhError("; ".join(receipt_errors))

@@ -59,7 +59,7 @@ from .common import (
 
 
 def cmd_hermes_plan(args: argparse.Namespace) -> int:
-    with command_errors(OSError, json.JSONDecodeError, ValueError):
+    try:
         lifecycle_result = _maybe_handle_plan_lifecycle_alias(args)
         if lifecycle_result is not None:
             _print_json(lifecycle_result)
@@ -116,6 +116,8 @@ def cmd_hermes_plan(args: argparse.Namespace) -> int:
                     "Re-run with --plan-file <reviewed-plan.md> to record it; plan-accept refuses this file "
                     "without --allow-scaffold."
                 )
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
     _print_json(payload)
     return 0
 
@@ -334,9 +336,11 @@ def _write_briefing_document(path: str, document: str) -> str:
 
 def cmd_hermes_briefing(args: argparse.Namespace) -> int:
     """Render a research_briefing/v1 payload as Markdown, a page, or both."""
-    with command_errors(OSError, ValueError):
+    try:
         raw = sys.stdin.read() if args.input == "-" else Path(args.input).read_text(encoding="utf-8")
         payload = json.loads(raw)
+    except (OSError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
     issues = research_briefing_errors(payload)
     if issues:
         raise OmhError("; ".join(issues[:5]))

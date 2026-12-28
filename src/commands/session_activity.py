@@ -19,8 +19,10 @@ from .common import _paths, _print_json, add_command, add_flag, command_errors
 
 
 def cmd_runtime_session_receipt_ingest(args: argparse.Namespace) -> int:
-    with command_errors(OSError, ValueError, RecursionError):
+    try:
         payload = json.loads(Path(args.input).expanduser().read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        raise OmhError(str(exc)) from exc
     if args.max_age_seconds is not None and args.max_age_seconds < 0:
         raise OmhError("--max-age-seconds must be zero or greater")
     if args.dry_run:
