@@ -941,14 +941,11 @@ def _build(
     if later and connection is not None:
         _carry_on(Path(hermes_home), connection, facts, later)
     stops = [stop for ledger in ledgers.values() if ledger for stop in ledger["unjoined_stops"]]
-    if stops:
-        children = [with_unjoined_stop(child, stops, later.get(child["child_session_id"], ())) for child in children]
+    children = [with_unjoined_stop(child, stops, later.get(child["child_session_id"], ())) for child in children]
     ledger_pruned = False
     if dag is not None:
-        dag_children = current_children(state_db, dag["children"])
-        if stops:
-            dag_children = [with_unjoined_stop(child, stops, later.get(child["child_session_id"], ()))
-                            for child in dag_children]
+        dag_children = [with_unjoined_stop(child, stops, later.get(child["child_session_id"], ()))
+                        for child in current_children(state_db, dag["children"])]
         derived = derive(dag["record"], dag_children, now)
         owner = str(dag.get("owner_session_id") or dag["record"].get("session_id") or "")
         ledger_pruned = bool(dag.get("ledger_pruned")) or (

@@ -912,11 +912,10 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
     alive: dict[tuple[int, int | None, str], bool | None] = {}
     gone: list[int] = []
     for index, child in enumerate(children):
-        if stops:
-            # Every session of the child first: the stop of an earlier one alone could hide how it ended.
-            if hermes_home is not None and "dag" in child and not has_own_notice(child):
-                later[index] = sorted(_kanban_board_reader.conversation_session_ids(hermes_home, child["child_session_id"]))
-            children[index] = child = with_unjoined_stop(child, stops, later.get(index, ()))
+        # Every session of the child first: the stop of an earlier one alone could hide how it ended.
+        if stops and hermes_home is not None and "dag" in child and not has_own_notice(child):
+            later[index] = sorted(_kanban_board_reader.conversation_session_ids(hermes_home, child["child_session_id"]))
+        children[index] = child = with_unjoined_stop(child, stops, later.get(index, ()))
         if has_own_stop(child) or "dag" not in child:
             continue
         host = child.get("host")
