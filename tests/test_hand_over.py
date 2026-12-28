@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -763,6 +764,13 @@ class AnswerTests(HandOverCase):
             self.write(f"{FRESH}kanban:\n  default_assignee: ${{A_KEY}}\n")
             self.refused("`${A_KEY}`, and there is no such profile")
             self.assertNotIn(variables["A_KEY"], json.dumps(hand_over.switch(self.paths, True)))
+
+    def test_a_chat_names_the_worker_hermes_resolves(self) -> None:
+        """In Hermes the plugin asks it directly. Mutation: name the chat's own profile for a variable."""
+        self.write("kanban:\n  default_assignee: ${WORKER}\n")
+        config = types.SimpleNamespace(_expand_env_vars=lambda text: text.replace("${WORKER}", "Coder"))
+        with patch_modules({"hermes_cli": types.SimpleNamespace(config=config), "hermes_cli.config": config}):
+            self.assertEqual(card_contract.worker(self.root), "coder")
 
     def test_no_answer_is_none(self) -> None:
         for name, more in {"no Hermes": {}, "no such file": {"HERMES_PYTHON": str(self.root / "none")}}.items():
