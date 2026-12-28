@@ -11,6 +11,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import tree_bytes as tree
 from _test_temp_root import temporary_path, temporary_root
 from _cli_harness import run_cli
 from _installer_home import InstallerNeedsItsOwnHome, own_home
@@ -21,10 +22,6 @@ INSTALL_SCRIPT_TIMEOUT = 180
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/claude_context/base-pack-empty-config.md"
-
-
-def tree(root: Path) -> dict[str, bytes]:
-    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 def description(content: str) -> str:

@@ -16,6 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from _fixture_files import tree_bytes
 from _test_temp_root import temporary_omh_workspace, temporary_path, temporary_profile_paths, temporary_root
 from _cli_harness import assert_cli_ok, cli_homes, run_cli
 
@@ -55,11 +56,7 @@ def init_git_repo(root: Path) -> None:
 def snapshot_tree(root: Path) -> dict[str, bytes]:
     if not root.exists():
         return {}
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file()
-    }
+    return tree_bytes(root, ordered=True)
 
 
 def _versioned_bundle_args(*options: str) -> list[str]:

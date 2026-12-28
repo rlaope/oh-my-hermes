@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Protocol, TypeGuard, final
 from unittest.mock import patch
 
+from _fixture_files import tree_bytes as _files
 from _local_package import load_local_package
 from _typing_support import override
 
@@ -115,14 +116,6 @@ def _init_repo(root: Path) -> None:
     _ = (root / "tracked.txt").write_bytes(b"base\x00bytes\n")
     _git(root, "add", ".")
     _git(root, "commit", "-m", "fixture")
-
-
-def _files(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in root.rglob("*")
-        if path.is_file()
-    }
 
 
 class WorkingTreeFingerprintTests(unittest.TestCase):

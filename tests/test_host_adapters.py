@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from _fixture_files import tree_bytes as tree
 from _test_temp_root import temporary_root
 from _cli_harness import run_cli
 from _installer_home import InstallerNeedsItsOwnHome
@@ -44,10 +45,6 @@ SMALL_PACK = (
     "omh-show-reel/toolkit/scripts/timeline.py", "omh-show-reel/toolkit/scripts/tools/cutout.swift",
     "ulw-work/SKILL.md", "ulw-work/references/details.md",
 )
-
-
-def tree(root):
-    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 def checkout_snapshot(root):

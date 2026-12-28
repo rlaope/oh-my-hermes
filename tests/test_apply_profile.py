@@ -18,6 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from _fixture_files import tree_bytes
 from _assertions import assert_contains, assert_fields
 from _installed_home import InstalledHomeTests
 from _cli_harness import cli_homes, run_cli
@@ -28,11 +29,7 @@ from omh.install.skill_registration import hermes_profile_dirs, named_hermes_pro
 
 def _tree(root: Path) -> dict[str, bytes]:
     """Every file under `root` by its relative POSIX path, for byte-identity checks."""
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and not path.is_symlink()
-    }
+    return tree_bytes(root, ordered=True, skip_links=True)
 
 
 class _ProfileHome(InstalledHomeTests):
