@@ -10,6 +10,7 @@ quarantine stays serial whatever N says.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -141,7 +142,9 @@ class WorkerMergeTests(unittest.TestCase):
         })
         plan_path = plan(self.root)
         serial = run_shard(self.root, plan_path, self.root / "serial.json", "--shard", "0")
-        parallel = run_shard(self.root, plan_path, self.root / "parallel.json", "--shard", "0", workers=3)
+        with patch.dict(os.environ, PYTHONWARNINGS="always::ResourceWarning"):
+            parallel = run_shard(self.root, plan_path, self.root / "parallel.json", "--shard", "0", workers=3)
+        self.assertNotIn("ResourceWarning: unclosed file", parallel.stderr)
         self.assertEqual(serial.returncode, 0, serial.stderr)
         self.assertEqual(parallel.returncode, 0, parallel.stderr)
         self.assertIn("from 3 workers", parallel.stderr)
