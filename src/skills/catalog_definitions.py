@@ -464,6 +464,12 @@ _SECURITY_SAFETY_REVIEW_OUTPUTS_COMMON = (
     "remediation_handoff/v1 when needed",
 )
 
+_ENGINE_CONTINUATION_RULES = (
+    ENGINE_INTERJECTION_RESUME_RULE,
+    ENGINE_FOLLOW_UP_AUTHORITY_RULE,
+    ENGINE_CLOSING_BRIEF_RULE,
+)
+
 # The Hermes and portable contracts below replace whole sections when a
 # host's capabilities differ. Keep their shared steps together, leaving each
 # host-specific condition at its original place in the sequence.
@@ -581,6 +587,13 @@ _retained_operator = _partial(SkillDefinition, hermes_role="retained-operator", 
 
 # Keep shared policy fields at the point where the skill family is chosen.
 # Per-skill authority, evidence and recovery text stays on each definition.
+_planning_intent = _partial(_retained_cognition, category="planning")
+_research_intent = _partial(_retained_cognition, category="research")
+_materials_intent = _partial(_retained_cognition, category="materials")
+_operations_intent = _partial(_retained_cognition, category="operations")
+_verification_intent = _partial(_retained_cognition, category="verification")
+_review_intent = _partial(_retained_review, category="review")
+
 _execution_skill = _partial(SkillDefinition, category="execution", hermes_role="runtime-handoff-guidance")
 _operator_skill = _partial(SkillDefinition, category="operator", hermes_role="retained-operator")
 _setup_skill = _partial(
@@ -1180,9 +1193,7 @@ _DEFINITIONS = [
             "Attach one concise recommendation and tradeoff to each decision while leaving the decision with the user.",
             "Give every materialized decision a stable identifier and keep omitted decisions open unless the user explicitly resolves, defers, or blocks them.",
             "Keep terminology sparse: canonical identity, short definition, expression guidance, distinct-from boundary, and optional localized display label.",
-            ENGINE_INTERJECTION_RESUME_RULE,
-            ENGINE_FOLLOW_UP_AUTHORITY_RULE,
-            ENGINE_CLOSING_BRIEF_RULE,
+            *_ENGINE_CONTINUATION_RULES,
             "Stop on a terminal frontier, explicit user request, or the shared round ceiling; then confirm the summary separately from planning or coding.",
         ),
         why_this_exists=(
@@ -1327,7 +1338,7 @@ _DEFINITIONS = [
             "why_this_exists": "4292a4731b5e12ac80304b8ca5e1b3e488d3bf9b241dcfed2d53ecd99b31e9b9",
         },
     ),
-    _retained_cognition(
+    _research_intent(
         "jit-learn",
         "Blocked on a project by a knowledge gap: just-in-time learning workflow: select and confirm an immediate learning target, research credible sources, and prepare an application-first brief without popularity ranking.",
         (
@@ -1341,7 +1352,6 @@ _DEFINITIONS = [
             "source-backed learning brief",
         ),
         "Use when selecting the highest-leverage immediate learning target for an active blocker before preparing a source-backed Markdown brief for direct application.",
-        category="research",
         phase="learning-target",
         handoff_policy=(
             "Keep reviewed-context interpretation, the bounded one-question-at-a-time interview, target selection, "
@@ -1575,9 +1585,7 @@ _DEFINITIONS = [
             "Route each Hermes-native lane before dispatch: an inherit-labeled delegation wave is an unrouted wave, not mixture routing — re-route it or state why parent inheritance is intended.",
             "Before a `delegate_task` dispatch, load `references/native-delegation.md`: the answer schema, worktree-isolated lanes, and the one-shot budget.",
             EXECUTION_WAIT_DISCIPLINE_RULE,
-            ENGINE_INTERJECTION_RESUME_RULE,
-            ENGINE_FOLLOW_UP_AUTHORITY_RULE,
-            ENGINE_CLOSING_BRIEF_RULE,
+            *_ENGINE_CONTINUATION_RULES,
             "For a completed run, call `omh_run_summary` in the conversation's language; print its summary_text verbatim before any specific next-action question, from observed host accounting — never numbers the model estimated; when the tool reports a non-observed status (no session id, no accounting row), print an explicit run-summary not_available line instead of omitting it or estimating the numbers.",
             *_ULTRAWORK_PERSISTENCE_RULES,
         ),
@@ -1868,9 +1876,7 @@ _DEFINITIONS = [
             "is the failure this rule exists for.",
             "Write every steering delta as more than a restated brief: name the changed constraint, the new "
             "evidence, the required action, and whether the verification target moved.",
-            ENGINE_INTERJECTION_RESUME_RULE,
-            ENGINE_FOLLOW_UP_AUTHORITY_RULE,
-            ENGINE_CLOSING_BRIEF_RULE,
+            *_ENGINE_CONTINUATION_RULES,
             "Entered from an `ulw-work` lane, own that lane's handoff only -- lane framing, disjointness, "
             "integration verification, and the closing brief stay with `ulw-work`; report back in that lane's "
             "evidence vocabulary.",
@@ -2048,9 +2054,7 @@ _DEFINITIONS = [
             "Keep historical-capture evidence and live-page evidence as two typed surfaces for a point-in-time or then-versus-now question; capture time, publication time, and retrieval time are independent clocks and none substitutes for another.",
             "For adoption, compare source and target model/version, tasks and environment in the plan-feed block as relevant. Keep reported gains external until reproduced. Specify the smallest local check and its accept/reject criteria.",
             "Reserve the end of the run for synthesis; an interrupted run must still leave a partial dossier rather than lost context.",
-            ENGINE_INTERJECTION_RESUME_RULE,
-            ENGINE_FOLLOW_UP_AUTHORITY_RULE,
-            ENGINE_CLOSING_BRIEF_RULE,
+            *_ENGINE_CONTINUATION_RULES,
             "Summarize the evidence or dossier before any planning or coding handoff; research is not implementation evidence.",
         ),
         why_this_exists="`research` exists to make Hermes a careful research engine: it routes research demands to source-backed evidence gathering - from live web citations to studied reference implementations - verifies contested claims, and distills decision-grounding output so planning starts from evidence instead of guesses.",
@@ -2367,7 +2371,7 @@ _DEFINITIONS = [
             "which local models fit my machine",
         ),
     ),
-    _retained_cognition(
+    _research_intent(
         "source-finder",
         "Gathering candidate papers, datasets, or repos: source candidate inventory - prepare typed source candidates and acquisition status before downstream work; use ulw-research to fetch and cite them, or `research-brief` to turn them into a decision-ready brief.",
         (
@@ -2396,7 +2400,6 @@ _DEFINITIONS = [
             "datasets, GitHub repositories, public presentations, docs/specs, or unknown source material before choosing "
             "`paper-learning`, `research`, `research-brief`, `research-department`, `materials-package`, or `ultrawork` for a delivery cycle."
         ),
-        category="research",
         phase="source-acquisition",
         opening_steps=(SEARCH_OPENING,),
         # `research-department` ships only on Hermes.
@@ -2493,7 +2496,7 @@ _DEFINITIONS = [
             "collect public slides and specs",
         ),
     ),
-    _retained_cognition(
+    _research_intent(
         "research-brief",
         "Business question on market, competitors, pricing: business research brief - turns a market, competitor, pricing, or customer question into a structured evidence-vs-inference brief.",
         (
@@ -2512,7 +2515,6 @@ _DEFINITIONS = [
             "source scan",
         ),
         "Use when Hermes should scope a business question, gather or summarize source-backed evidence, and preserve evidence/inference boundaries before strategy or handoff.",
-        category="research",
         phase="business-brief",
         handoff_policy="Keep business research in Hermes; prepare a selected executor/runtime handoff only after a later accepted plan requires code changes.",
         required_inputs=("business question", "source boundary", "recency or market scope"),
@@ -2568,7 +2570,7 @@ _DEFINITIONS = [
             "If a pricing comparison mixes periods, currencies, or denominators, retain its dated source rows, mark the comparison tentative, and hand back the missing common basis before drawing a decision implication.",
         ),
     ),
-    _retained_cognition(
+    _research_intent(
         "research-department",
         "Recurring market or topic research: research operations department - coordinate Scout, Analyst, and Briefer work with source-inbox and status boundaries; for one decision brief use `research-brief`, and for typed candidates before research starts use `source-finder`.",
         (
@@ -2600,7 +2602,6 @@ _DEFINITIONS = [
             "Scout -> Analyst -> Briefer workflow with source inbox, knowledge-store and synthesis-tool readiness, "
             "and briefing status without claiming research execution."
         ),
-        category="research",
         phase="research-department",
         handoff_policy=(
             "Keep the research operating model in Hermes. Map Scout to `research`/`web-research`, "
@@ -2690,7 +2691,7 @@ _DEFINITIONS = [
             "If schedule creation has no cronjob_manage result or cron listing, retain the cadence and Scout, Analyst, and Briefer plan, mark job creation not_observed, and hand back the prepared job description for separately approved scheduling.",
         ),
     ),
-    _retained_cognition(
+    _research_intent(
         "paper-learning",
         "Paper or paper PDF to understand: explain a supplied paper or paper/PDF at a selected level while preserving full section coverage and source evidence boundaries.",
         (
@@ -2717,7 +2718,6 @@ _DEFINITIONS = [
             "Use when Hermes should explain a supplied paper, arXiv entry, paper PDF, pasted excerpt, or extracted paper text "
             "at a selected level while keeping a coverage ledger instead of shrinking the paper into a lossy summary."
         ),
-        category="research",
         phase="paper-learning",
         handoff_policy=(
             "Keep paper explanation in Hermes. Route file export to `materials-package`, current-source discovery to `research`, "
@@ -3039,12 +3039,11 @@ _DEFINITIONS = [
             "If a triaged cluster has no explicit coding intent or accepted-plan evidence, retain the clusters and ranking, mark the coding handoff unresolved, and hand back the next workflow recommendation with product_evidence_loop/v1 still prepared-only.",
         ),
     ),
-    _retained_cognition(
+    _operations_intent(
         "finance-analysis",
         "Company budget overrun, cash risk, or close issue: turn finance and accounting inputs into a decision-ready variance, cash, and close-risk brief.",
         SPECIALIST_DOMAIN_TRIGGERS["finance-analysis"],
         "Use when supplied ledger, budget, forecast, revenue, expense, cash-flow, or close context needs a bounded analysis and decision brief.",
-        category="operations",
         phase="finance-analysis",
         handoff_policy=(
             SPECIALIST_DOMAIN_HANDOFF_BOUNDARY
@@ -3194,12 +3193,11 @@ _DEFINITIONS = [
             "If recalculation fails at brief validation, retain supported calculations and finance_risk_register/v1, mark finance_decision_brief/v1 unresolved with HOLD, and hand back the failed calculation and escalation owner.",
         ),
     ),
-    _retained_cognition(
+    _operations_intent(
         "people-ops",
         "Company hiring or HR process to structure: turn hiring and people context into a fair, structured recruiting or people-operations brief.",
         SPECIALIST_DOMAIN_TRIGGERS["people-ops"],
         "Use when a team needs a role brief, hiring plan, interview rubric, candidate-debrief structure, onboarding outline, or people-process decision support.",
-        category="operations",
         phase="people-operations",
         handoff_policy=(
             SPECIALIST_DOMAIN_HANDOFF_BOUNDARY
@@ -3265,7 +3263,7 @@ _DEFINITIONS = [
             "If policy constraints need a jurisdiction-specific ruling, retain the role brief and interview scorecard, mark the policy conclusion unresolved, and hand back the flagged questions to `legal-compliance-review`.",
         ),
     ),
-    _retained_review(
+    _review_intent(
         "legal-compliance-review",
         "Business contract, NDA, or policy with legal risk: surface contract and compliance risks, questions, and escalation points before a legal decision or action.",
         # The domain table doubles as this skill's +54 route cue, so only
@@ -3277,7 +3275,6 @@ _DEFINITIONS = [
         # word and the document it marks up together.
         SPECIALIST_DOMAIN_TRIGGERS["legal-compliance-review"],
         "Use when supplied contract, policy, product, process, or regulatory context needs a scoped issue matrix, assumptions, and counsel/escalation brief.",
-        category="review",
         phase="legal-compliance-review",
         handoff_policy=(
             SPECIALIST_DOMAIN_HANDOFF_BOUNDARY
@@ -3526,12 +3523,11 @@ _DEFINITIONS = [
             "If no escalation owner or path is available, retain the issue/severity/impact/escalation matrix, mark ownership unresolved, and hand back the internal next-step and owner handoff brief with the owner question.",
         ),
     ),
-    _retained_cognition(
+    _planning_intent(
         "curriculum-design",
         "Team training or course that needs a syllabus: turn a learning goal into a teachable curriculum, assessment plan, and learner-ready sequence.",
         SPECIALIST_DOMAIN_TRIGGERS["curriculum-design"],
         "Use when an educator or enablement owner needs outcomes, scope and sequence, lesson/module design, assessment criteria, and differentiation assumptions.",
-        category="planning",
         phase="curriculum-design",
         handoff_policy=(
             SPECIALIST_DOMAIN_HANDOFF_BOUNDARY
@@ -3683,12 +3679,11 @@ _DEFINITIONS = [
             "If learner review or pilot evidence is absent, return the alignment and sequence as unvalidated drafts, mark validation unresolved, and hand back curriculum_validation_disposition/v1 with required reviews and revalidation checks.",
         ),
     ),
-    _retained_review(
+    _review_intent(
         "localization-review",
         "Translated product or content release: make a product or content release locale-ready with terminology, cultural-fit, and quality-review guidance.",
         SPECIALIST_DOMAIN_TRIGGERS["localization-review"],
         "Use when multiple strings, a product surface, a market release, or a locale-sensitive document needs terminology, context, consistency, cultural-fit, and QA guidance beyond one-off translation.",
-        category="review",
         phase="localization-review",
         handoff_policy=(
             SPECIALIST_DOMAIN_HANDOFF_BOUNDARY
@@ -3903,12 +3898,11 @@ _DEFINITIONS = [
             "If no observed buyer response supports a commitment, retain the eligible sales_draft_sequence/v1, mark confirmation not_observed, and hand back sales_handoff_disposition/v1 with proposed actions, owners, timing, and exit criteria.",
         ),
     ),
-    _retained_cognition(
+    _planning_intent(
         "product-brief",
         "PRD or roadmap priorities to decide: turn product evidence into a decision-ready PRD, prioritization frame, and roadmap brief.",
         SPECIALIST_DOMAIN_TRIGGERS["product-brief"],
         "Use when a product owner needs a problem frame, user/outcome definition, PRD, prioritization/roadmap options, dependencies, acceptance shape, and decision record before delivery planning.",
-        category="planning",
         phase="product-brief",
         handoff_policy=(
             SPECIALIST_DOMAIN_HANDOFF_BOUNDARY
@@ -3971,7 +3965,7 @@ _DEFINITIONS = [
             "If Jira or Linear updates lack an explicit target and approval, retain the prepared PRD, mark roadmap-system mutation not_observed, and hand back the target and approval questions for `connector-operator`.",
         ),
     ),
-    _retained_cognition(
+    _operations_intent(
         "ops-review",
         "Recurring operating status and blockers: status, risks, blockers, priorities, and follow-ups.",
         (
@@ -3985,7 +3979,6 @@ _DEFINITIONS = [
             "weekly status",
         ),
         "Use when Hermes should summarize observed status, risks, blockers, priorities, and follow-up actions for recurring operating work.",
-        category="operations",
         phase="status-review",
         capability_family="operate_and_observe",
         handoff_policy="Keep operating review and status narration in Hermes; delegate code fixes only from explicit accepted follow-up items.",
@@ -4029,7 +4022,7 @@ _DEFINITIONS = [
             "If a blocker needs a code fix but no follow-up is accepted, retain the observed blocker and risk, mark remediation unresolved, and hand back the follow-up action for acceptance before delegation.",
         ),
     ),
-    _retained_cognition(
+    _operations_intent(
         "operating-rhythm",
         "Team minutes, retros, and decision history to keep: meeting minutes, scrum/sprint records, retros, decisions, and follow-up history.",
         (
@@ -4054,7 +4047,6 @@ _DEFINITIONS = [
             "action items into tickets",
         ),
         "Use when Hermes should prepare or maintain recurring operating records such as meetings, scrums, sprint plans, retrospectives, decisions, and follow-ups.",
-        category="operations",
         phase="rhythm-history",
         capability_family="operate_and_observe",
         handoff_policy="Keep cadence records, minutes scaffolds, decisions, and follow-up history in Hermes; delegate implementation only from separately accepted action items.",
@@ -4201,7 +4193,7 @@ _DEFINITIONS = [
             "If the requested achievements export fails, retain the rest of the report package, mark the badge section not_observed, and hand back the missing output from omh achievements export --format md instead of inventing badges.",
         ),
     ),
-    _retained_cognition(
+    _materials_intent(
         "materials-package",
         "PPT, PDF, Excel, or HWP output to produce: decks, PDFs, spreadsheets, documents, HWP, Markdown, and binary export handoffs.",
         (
@@ -4239,7 +4231,6 @@ _DEFINITIONS = [
             "HWP",
         ),
         "Use when Hermes should turn source inputs into a material plan for decks, PDFs, Word/documents, spreadsheets, HWP, Markdown, office-file summaries, comparisons, table extraction plans, or binary export handoff without claiming file generation.",
-        category="materials",
         phase="material-plan",
         handoff_policy=(
             "Keep source organization, outline planning, target-format selection, QA ladder, and missing-input review in Hermes; "
@@ -4299,7 +4290,7 @@ _DEFINITIONS = [
             "If DOCX package validation passes without a rendered converted PDF, retain observed section_structure and required_clause_check, mark appearance and page_count not_observed, and hand back the converted-PDF preview checks.",
         ),
     ),
-    _retained_cognition(
+    _materials_intent(
         "img-summary",
         "Infographic card for meeting notes, a report or PR: image prompt cards - turn meetings, reports, PRs, issues, research, and releases into faithful image prompt cards.",
         (
@@ -4370,7 +4361,6 @@ _DEFINITIONS = [
             "multilingual img-summary",
         ),
         "Use when Hermes should prepare a source-specific visual or supplied-image edit prompt without claiming generation or transformation.",
-        category="materials",
         phase="visual-prompt-card",
         handoff_policy=(
             "Keep card copy shaping, source-kind selection, language mode, prompt assembly, and evidence narration in Hermes. "
@@ -4473,7 +4463,7 @@ _DEFINITIONS = [
             "If visual_generation_receipt/v1 reports a failed or partial attempt, retain visual_prompt_card/v1 and the receipt's failure stage, mark generation not_observed, and hand back the failed attempt without claiming an image.",
         ),
     ),
-    _retained_cognition(
+    _materials_intent(
         "apple-design",
         "Designing or reviewing an iOS, macOS or Apple UI: prepare native Apple UI or Apple marketing product-visual direction, review, and improvement briefs with evidence-backed remediation handoffs.",
         (
@@ -4496,7 +4486,6 @@ _DEFINITIONS = [
             "apple product page",
         ),
         "Use when an iOS, iPadOS, macOS, Apple-inspired web surface, or explicit Apple-style product visual needs an Apple-aware direction, evidence-backed review, or improvement brief before implementation or visual verification.",
-        category="materials",
         phase="apple-design",
         handoff_policy=(
             "Hermes directs; selected owners implement and existing lanes observe."
@@ -4574,7 +4563,7 @@ _DEFINITIONS = [
             "SwiftUI screen polish",
         ),
     ),
-    _retained_cognition(
+    _materials_intent(
         "design-orchestration",
         "Entire product design problem to delegate: prepare a bounded design direction, existing-lane composition, and executor-neutral handoff.",
         (
@@ -4585,7 +4574,6 @@ _DEFINITIONS = [
             "take on the design",
         ),
         "Use when Hermes should take broad ownership of a design problem before a narrower quality, frontend, accessibility, or visual-QA lane is known.",
-        category="materials",
         phase="design-orchestration",
         handoff_policy=(
             "Keep design intent, opaque project context references, deliberate direction, and existing-lane composition in Hermes; "
@@ -4653,7 +4641,7 @@ _DEFINITIONS = [
             "If the request narrows to implementation, accessibility, or rendered QA, route to the existing specialist rather than expanding this orchestration surface.",
         ),
     ),
-    _retained_cognition(
+    _materials_intent(
         "design-quality-gate",
         "Deliverable demands premium polish: enforce superior content, design, layout, publishing, and visual QA gates.",
         (
@@ -4673,7 +4661,6 @@ _DEFINITIONS = [
             "pdf design quality",
         ),
         "Use when web UI, decks, PDFs, posters, or visual packages must beat ordinary output on content, taste, layout, accessibility, and render QA.",
-        category="materials",
         phase="design-quality-gate",
         handoff_policy=(
             "Keep the quality brief, reference selection, design rubric, content-structure review, and QA checklist in Hermes; "
@@ -4756,7 +4743,7 @@ _DEFINITIONS = [
             "If render QA is unavailable, keep PASS unavailable and ask for the smallest screenshot, deck/PDF render, or operator observation that proves the target surface.",
         ),
     ),
-    _retained_cognition(
+    _materials_intent(
         "award-bar-score",
         "Aiming for design-award quality: score a web surface against published design-award judging axes and name the binding constraint.",
         (
@@ -4772,7 +4759,6 @@ _DEFINITIONS = [
             *_DESIGN_AWARD_TRIGGERS,
         ),
         "Use when a web surface must be judged against an external award bar: per-axis scores for the axes the chosen award body publishes, the weighted total against the published threshold, and the axis or axes holding the score down.",
-        category="materials",
         phase="award-bar-score",
         handoff_policy=(
             "Keep axis scoring, the weighted total, the binding-constraint call, and the tradeoff ledger in Hermes. "
@@ -4845,7 +4831,7 @@ _DEFINITIONS = [
             "If the award body publishes no weights, score the axes separately and report the total as unweighted rather than inventing a ratio.",
         ),
     ),
-    _retained_cognition(
+    _materials_intent(
         "frontend",
         "Building or polishing a web or terminal UI: prepare design-system-driven web and terminal (TUI) UI creation, redesign, polish, accessibility, performance, and visual QA handoffs.",
         (
@@ -4957,7 +4943,6 @@ _DEFINITIONS = [
             "make it award winning",
         ),
         "Use when Hermes should shape or improve a web/frontend or terminal (TUI) surface before implementation: layout, design system, responsive states, accessibility, performance, motion, and anti-generic visual quality.",
-        category="materials",
         phase="frontend-design",
         handoff_policy=(
             "Keep product framing, reference selection, design-system contract, viewport/state matrix, and implementation brief in Hermes. "
@@ -5190,7 +5175,7 @@ _DEFINITIONS = [
             "restructure the ui without changing behavior",
         ),
     ),
-    _retained_cognition(
+    _planning_intent(
         "backend",
         "Designing an API, server, or data-layer change: prepare server, API, and data-layer contracts — auth boundary, error paths, response shape, and schema/migration discipline — before implementation.",
         (
@@ -5230,7 +5215,6 @@ _DEFINITIONS = [
             "breaking api change",
         ),
         "Use when Hermes should shape a server, API, or data-layer change before implementation: authentication boundary, contract error paths, response consistency, schema and migration discipline, and the per-stack reference the executor loads first.",
-        category="planning",
         phase="backend-design",
         handoff_policy=(
             "Keep the service contract, auth boundary, error-path table, and migration plan in Hermes. "
@@ -5332,7 +5316,7 @@ _DEFINITIONS = [
             "retire an old endpoint",
         ),
     ),
-    _retained_cognition(
+    _planning_intent(
         "rust",
         "Rust ownership, lifetime, or unsafe trouble: prepare Rust changes with ownership, error, and API discipline, and escalate any unsafe, FFI, or lock-free change to the UB checklist.",
         (
@@ -5358,7 +5342,6 @@ _DEFINITIONS = [
             "loom",
         ),
         "Use when Hermes should prepare a Rust change: ownership and lifetime shape, error and API types, cargo/clippy gates, and the mandatory UB escalation when the change touches unsafe, raw pointers, FFI, MaybeUninit, or lock-free primitives.",
-        category="planning",
         phase="rust-development",
         handoff_policy=(
             "Keep the ownership shape, error-type choice, API surface, gate list, and the UB escalation verdict in Hermes. "
@@ -5448,7 +5431,7 @@ _DEFINITIONS = [
             "cargo will not compile",
         ),
     ),
-    _retained_cognition(
+    _verification_intent(
         "native-debugging",
         "Native program crashes or corrupts memory: prepare hypothesis-driven debugging of native binaries and instruct the executor to drive a debugger instead of printf.",
         (
@@ -5473,7 +5456,6 @@ _DEFINITIONS = [
             "backtrace",
         ),
         "Use when Hermes should prepare low-level debugging of a native binary, crash, or memory fault: competing hypotheses, the distinguishing observation for each, and a debugger-driven evidence plan for the executor.",
-        category="verification",
         phase="native-debugging",
         handoff_policy=(
             "Keep the fault statement, hypothesis set, distinguishing observations, and the debugger plan in Hermes. "
@@ -5682,7 +5664,7 @@ _DEFINITIONS = [
             "ADA compliance for the website",
         ),
     ),
-    _retained_cognition(
+    _materials_intent(
         "visual-qa",
         "Rendered UI needing a visual verdict: prepare observed-only rendered QA gates for web, frontend, image, document, and TUI surfaces.",
         (
@@ -5745,7 +5727,6 @@ _DEFINITIONS = [
             *_DESIGN_AWARD_TRIGGERS,
         ),
         "Use after or during visual surface work when Hermes must define the render evidence, viewport/state coverage, diff review, oracle review, and PASS/REVISE/BLOCK verdict without fabricating QA.",
-        category="materials",
         phase="visual-qa",
         handoff_policy=(
             "Keep the QA plan, evidence manifest, target-lineage rule, and verdict narration in Hermes. "
@@ -6080,7 +6061,7 @@ _DEFINITIONS = [
             "If config risks cannot be checked without exposing secret values, retain redacted key names and paths, mark those checks unresolved, and hand back config_security_findings/v1 with risk categories for later remediation.",
         ),
     ),
-    _retained_review(
+    _review_intent(
         "production-audit",
         "Imminent production launch or release: evaluate release, deploy, security, observability, rollback, docs, and support readiness without claiming production access.",
         (
@@ -6099,7 +6080,6 @@ _DEFINITIONS = [
             "rollback readiness",
         ),
         "Use before launch, deploy, release, or public delivery when Hermes should check operational readiness and expose missing production evidence.",
-        category="review",
         phase="production-readiness",
         handoff_policy=(
             "Keep readiness synthesis in Hermes. Code fixes, deploys, infrastructure changes, security scans, "
@@ -6931,7 +6911,7 @@ _DEFINITIONS = [
             "If the session has no published context_budget_plan/v1, retain the proposed budget plan, mark inherited capacity unresolved, and hand back the capacity_unknown_hold and session reference for publication or rebinding.",
         ),
     ),
-    _retained_review(
+    _review_intent(
         "security-safety-review",
         "Agent or automation safety risks: review prompt, tool, secret, dependency, destructive-action, and explicit local plugin risks before agent or code execution.",
         (
@@ -6958,7 +6938,6 @@ _DEFINITIONS = [
             "revoke the old key",
         ),
         "Use when Hermes should identify security, prompt-injection, tool-permission, secret, dependency, destructive-action, or explicit local plugin risks before execution or release.",
-        category="review",
         phase="security-safety-review",
         handoff_policy=(
             "Keep safety review in Hermes. Scans, dependency updates, sandbox changes, credential checks, external security tools, "
@@ -7046,7 +7025,7 @@ _DEFINITIONS = [
             "If a proposed deny glob also blocks commands the workflow needs, retain safe_action_policy/v1, mark proposed_approval_deny_list/v1 unresolved, and hand back the conflicting globs and needed commands for user revision without changing config.",
         ),
     ),
-    _retained_cognition(
+    _operations_intent(
         "automation-blueprint",
         "Recurring Hermes job on a schedule (cron, digests): design recurring Hermes operations with schedule, delivery, silence policy, context chain, and prepared-vs-observed status.",
         (
@@ -7077,7 +7056,6 @@ _DEFINITIONS = [
             "schedule this",
         ),
         "Use when Hermes should turn a natural recurring/cron-like request into a scheduled ops blueprint without claiming host automation, platform delivery, source retrieval, or no-agent execution.",
-        category="operations",
         phase="scheduled-ops-blueprint",
         handoff_policy=(
             "Keep schedule intent, delivery policy, silence rules, context-chain selection, and status narration in Hermes; "
@@ -7618,9 +7596,7 @@ _DEFINITIONS = [
         quality_tier="scenario-gated",
         quality_bar=(
             ENGINE_ENTRY_CONFIRMATION_RULE,
-            ENGINE_INTERJECTION_RESUME_RULE,
-            ENGINE_FOLLOW_UP_AUTHORITY_RULE,
-            ENGINE_CLOSING_BRIEF_RULE,
+            *_ENGINE_CONTINUATION_RULES,
             "Generate hostile scenarios from changed behavior and known risk areas.",
             "Report pass/fail evidence separately from proposed fixes.",
             "For native `omh_todo` checkpoints, load `omh-todo-checklist/references/closing-a-story.md`; `record` then `recall` this qa declaration. Stored declarations are not proof.",
@@ -8849,9 +8825,7 @@ _DEFINITIONS = [
             "Re-measure after each change and report deltas only from observed evidence; record the baseline as repeated runs (count and warm-up stated) with median and spread, and treat a delta smaller than the spread as no result.",
             "Never present a restart, cache flush, or resource bump as a leak fix; prove causation by revert-verify.",
             "Set the regression budget as baseline x (1 + tolerance) for a lower-is-better metric (latency, memory, cost) or baseline x (1 - tolerance) for a higher-is-better one (throughput), with a tolerance at least the observed spread, and name the CI gate that enforces it.",
-            ENGINE_INTERJECTION_RESUME_RULE,
-            ENGINE_FOLLOW_UP_AUTHORITY_RULE,
-            ENGINE_CLOSING_BRIEF_RULE,
+            *_ENGINE_CONTINUATION_RULES,
         ),
         why_this_exists=(
             "`ultraperf` exists because most performance work starts unlocalized: something is slow, leaking, or "
@@ -10250,7 +10224,7 @@ _DEFINITIONS = [
             "If connector read-back lacks request binding or issue fields, retain the confirmed direction and duplicate status, mark creation not_observed, and hand back the idempotency key and missing read-back fields without redispatching.",
         ),
     ),
-    _retained_cognition(
+    _research_intent(
         "long-document-reading",
         "Huge PDF or document to read in full: read a very large PDF, contract, manual, or report through Hermes in page-anchored ranges with a coverage ledger.",
         (
@@ -10282,7 +10256,6 @@ _DEFINITIONS = [
             "keeps a page-anchored chunk ledger with covered / next / missing state, and delegates ranges when there are "
             "more than " + str(DELEGATION_RANGE_THRESHOLD) + ", so a compacted or resumed session continues instead of restarting."
         ),
-        category="research",
         phase="long-document-reading",
         handoff_policy=(
             "Keep document reading in Hermes: `read_file`, the built-in `pdf` skill scripts, `delegate_task` range children, and "
@@ -10383,7 +10356,7 @@ _DEFINITIONS = [
             "document too big to paste",
         ),
     ),
-    _retained_review(
+    _review_intent(
         "application-threat-model",
         "Attack paths into an operated system: turn a system's components and data flows into assets, trust boundaries, attack scenarios, controls, and the security test that proves each control holds.",
         (
@@ -10422,7 +10395,6 @@ _DEFINITIONS = [
             "and which security test fails when that control is removed. The subject is the modeled system, never the agent's "
             "own runtime."
         ),
-        category="review",
         phase="application-threat-model",
         handoff_policy=(
             "Keep the model in Hermes: assets, boundaries, scenarios, control decisions, and test definitions are analysis over "
@@ -10672,7 +10644,7 @@ _DEFINITIONS = [
             "mitigate the outage now",
         ),
     ),
-    _retained_cognition(
+    _verification_intent(
         "app-debugging",
         "Application code misbehaves: a wrong value, a flaky test, a lost update; reproduce it first, form competing hypotheses, discriminate them with the cheapest observation, and only then fix the demonstrated root cause.",
         (
@@ -10707,7 +10679,6 @@ _DEFINITIONS = [
             "moves when observed. The work is a demonstrated root cause: an observed reproduction, competing hypotheses, the "
             "cheapest observation that separates them, and only then a fix."
         ),
-        category="verification",
         phase="app-root-cause",
         handoff_policy=(
             "Keep the symptom statement, the hypothesis set, the discriminating observations, and the root-cause verdict in Hermes. "
@@ -10818,7 +10789,7 @@ _DEFINITIONS = [
             "cannot figure out why this fails",
         ),
     ),
-    _retained_cognition(
+    _verification_intent(
         "commit-pr-authoring",
         "Commit message or pull-request body to write: draft it for the change in the repository's own convention, with `Tested:` listing only commands observed to run and everything prepared but not run under `Not-tested:`.",
         (
@@ -10846,7 +10817,6 @@ _DEFINITIONS = [
             "requires, and a `Tested:` line that lists only commands observed to run, with everything prepared but not run "
             "under `Not-tested:`. OMH prepares the text; the commit, the push, and the PR are the user's or the executor's."
         ),
-        category="verification",
         phase="commit-pr-authoring",
         handoff_policy=(
             "Keep the convention read, the drafted text, and the evidence ledger in Hermes. The commit, the push, and opening "
@@ -10940,7 +10910,7 @@ _DEFINITIONS = [
             "what should the commit say",
         ),
     ),
-    _retained_cognition(
+    _verification_intent(
         "git-workflow",
         "Git branch in trouble: a merge conflict, a commit that broke something, history to repair; plan the resolution, the bisect, or the rewrite, name what is already pushed first, and force-push only with `--force-with-lease`.",
         (
@@ -10983,7 +10953,6 @@ _DEFINITIONS = [
             "bisect to the commit that introduced it, or history to rewrite, squash, recover, or rebase -- including a stack of "
             "branches. The work is a plan that names what is already pushed, what each step rewrites, and how to get back."
         ),
-        category="verification",
         phase="git-repair",
         handoff_policy=(
             "Keep the pushed-state inventory, the step plan, and the recovery points in Hermes. Every git command is run by "
@@ -11074,7 +11043,7 @@ _DEFINITIONS = [
             "restack my branches after the bottom one merged",
         ),
     ),
-    _retained_cognition(
+    _planning_intent(
         "relational-db",
         "Database work on a relational store: a slow query, an index to size, a migration on a big table, a lock taken during deploy, N+1 queries; plan it with the checks that prove it safe, and never call a migration ready without its lock behaviour and rollback.",
         (
@@ -11115,7 +11084,6 @@ _DEFINITIONS = [
             "queries from an endpoint, or when to partition or shard. The output is a plan plus the checks that prove it safe "
             "to run; OMH never connects to a database."
         ),
-        category="planning",
         phase="relational-db",
         handoff_policy=(
             "Keep the problem statement, the index proposal, the migration plan with its lock behaviour and rollback, and the "
@@ -11210,7 +11178,7 @@ _DEFINITIONS = [
             "is postgres going to be enough next year",
         ),
     ),
-    _retained_review(
+    _review_intent(
         "security-event-response",
         "Security event on the code already shipped: a CVE in a dependency, a secret committed to the repo, a license question, an advisory; triage reachability and severity, contain in order, and never close a leaked secret before its rotation is observed.",
         (
@@ -11255,7 +11223,6 @@ _DEFINITIONS = [
             "forces a major version. The output is reachability, a severity call, containment steps in order, and what must "
             "be observed before the event closes; OMH never scans, never contacts a registry, and rotates nothing."
         ),
-        category="review",
         phase="security-event-response",
         handoff_policy=(
             "Keep the event record, the reachability call, the ordered containment plan, and the closure verdict in Hermes. "
@@ -11349,7 +11316,7 @@ _DEFINITIONS = [
             "is the log4j issue reachable in our service",
         ),
     ),
-    _retained_cognition(
+    _planning_intent(
         "agent-instructions",
         "Agent instruction file for a repo: AGENTS.md, CLAUDE.md, or a Cursor rule; write or update what an agent cannot derive from the code, inside a marked region, with every command verified or marked unverified and no counts that drift.",
         (
@@ -11374,7 +11341,6 @@ _DEFINITIONS = [
             "verified or unverified, the generated-file map with its regenerate command and gate, the byte-exact gates, and "
             "the pitfalls that cost time, written inside a marker-delimited region so hand-written sections survive."
         ),
-        category="planning",
         phase="agent-instructions",
         handoff_policy=(
             "Keep the section plan, the command verification record, and the region update in Hermes. Every command's "
@@ -11465,7 +11431,7 @@ _DEFINITIONS = [
             "document which files are generated so the agent stops editing them",
         ),
     ),
-    _retained_cognition(
+    _planning_intent(
         "iac-change",
         "Infrastructure-as-code change: Terraform, OpenTofu, Pulumi, a Kubernetes manifest, a Helm chart; read the drift, the blast radius and the cost delta from the saved plan, then stage the apply behind a health gate with a rollback per stage.",
         (
@@ -11509,7 +11475,6 @@ _DEFINITIONS = [
             "output is the drift between state and reality, the blast radius and cost delta read from the saved plan, and a "
             "staged apply where every stage has a health gate and a rollback; OMH applies nothing."
         ),
-        category="planning",
         phase="iac-change",
         handoff_policy=(
             "Keep the drift assessment, blast radius, cost delta, staged apply plan, health gates and rollbacks in Hermes. "
@@ -11605,7 +11570,7 @@ _DEFINITIONS = [
         ),
         path_globs=("*.tf", "*.tfvars", "*.tofu", "charts/**", "k8s/**", "kustomization.yaml", "pulumi.*.yaml"),
     ),
-    _retained_cognition(
+    _planning_intent(
         "data-pipelines",
         "Data pipeline work on an ETL or streaming job: a backfill or replay, duplicate events, a schema change downstream, a lineage question, a data-quality regression; make every rerun idempotent, bound every replay, and gate each load on observed checks.",
         (
@@ -11653,7 +11618,6 @@ _DEFINITIONS = [
             "downstream impact, an idempotency contract, a bounded replay or backfill plan, and the data-quality gate each "
             "load must pass; OMH runs no job and reads no warehouse."
         ),
-        category="planning",
         phase="data-pipelines",
         handoff_policy=(
             "Keep the lineage map, schema impact, idempotency contract, replay or backfill plan, and quality gates in Hermes. "
@@ -11745,7 +11709,7 @@ _DEFINITIONS = [
             "the stream consumer fell behind and we need to catch up",
         ),
     ),
-    _retained_cognition(
+    _planning_intent(
         "model-finetuning",
         "Fine-tuning a model on your own data: SFT, DPO, RLVR or a LoRA adapter; decide first whether prompting or retrieval already closes the gap, choose the method from the data you have, and promote a checkpoint only when it beats the untuned baseline on a held-out eval.",
         (
@@ -11784,7 +11748,6 @@ _DEFINITIONS = [
             "plan with a held-out split, a comparison against the untuned baseline, and a checkpoint promotion gate; OMH "
             "trains nothing and runs no eval."
         ),
-        category="planning",
         phase="model-finetuning",
         # `model-optimization` and `workflow-learning` ship only on Hermes.
         portable_overrides={
@@ -11887,7 +11850,7 @@ _DEFINITIONS = [
             "which of the trained versions should we actually ship",
         ),
     ),
-    _retained_cognition(
+    _planning_intent(
         "mobile-release",
         "Releasing an iOS or Android app through a store: signing, the privacy manifest, a TestFlight or Play beta, a staged rollout, a hotfix; prepare each gate the store enforces, and plan the halt and the next build before the rollout starts, because a store release cannot be rolled back.",
         (
@@ -11931,7 +11894,6 @@ _DEFINITIONS = [
             "privacy declaration check, the beta plan, the staged rollout with its halt thresholds, and the hotfix plan; OMH "
             "builds, signs, uploads and submits nothing."
         ),
-        category="planning",
         phase="mobile-release",
         handoff_policy=(
             "Keep the signing plan, privacy declaration check, beta plan, staged rollout, and hotfix plan in Hermes. Build "
@@ -12281,7 +12243,7 @@ _DEFINITIONS = [
             "quality_bar": "f210bdca66b4413aa142e71d73b65d0a0b26cc3c1aeb10ccd2bf59f01b08327f",
         },
     ),
-    _retained_cognition(
+    _planning_intent(
         "release-cut",
         "Shipping a versioned release: tag it, stage it behind a canary, or roll back the last deploy; decide what goes in, the version, the rollout stages, and a rollback with its trigger and exact command before it is needed.",
         (
@@ -12316,7 +12278,6 @@ _DEFINITIONS = [
             "plan whose rollback has a named trigger and the exact command that performs it; OMH prepares, and the host or CI "
             "executes."
         ),
-        category="planning",
         phase="release-cut",
         handoff_policy=(
             "Keep the release contents, the version decision, the rollout stages, the rollback trigger and command, and the "

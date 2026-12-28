@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, fields, replace
 from typing import Literal
-from functools import lru_cache, wraps
+from functools import lru_cache, partial as _partial, wraps
 import json
 import re
 
@@ -1077,64 +1077,21 @@ def router_reference_templates() -> list[SkillReferenceTemplate]:
 def _router_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
     definitions = builtin_definitions()
     harnesses = builtin_harnesses()
+    router_page = _partial(SkillReferenceTemplate, "oh-my-hermes")
     return (
-        SkillReferenceTemplate(
-            "oh-my-hermes",
-            "references/workflow-registry.md",
-            _router_workflow_registry_reference(definitions),
-        ),
-        SkillReferenceTemplate(
-            "oh-my-hermes",
-            "references/catalog-index.md",
-            _router_catalog_index_reference(),
-        ),
-        SkillReferenceTemplate(
-            "oh-my-hermes",
-            "references/harness-registry.md",
-            _router_harness_registry_reference(harnesses),
-        ),
-        SkillReferenceTemplate(
-            "oh-my-hermes",
-            "references/wrapper-routing.md",
-            _router_wrapper_routing_reference(),
-        ),
-        SkillReferenceTemplate(
-            "oh-my-hermes",
-            "references/coding-handoff-progress-reporting.md",
-            _router_coding_handoff_progress_reference(),
-        ),
-        SkillReferenceTemplate(
-            "oh-my-hermes",
-            "references/operator-maintenance.md",
-            _router_operator_maintenance_reference(),
-        ),
-        SkillReferenceTemplate(
-            "oh-my-hermes",
-            "references/evidence-boundaries.md",
-            _router_evidence_boundaries_reference(),
-        ),
-        SkillReferenceTemplate(
-            "oh-my-hermes",
-            "references/skill-common-rail.md",
-            _router_skill_common_rail_reference(),
-        ),
-        SkillReferenceTemplate(
-            "oh-my-hermes",
-            "references/structural-code-search.md",
-            _router_structural_code_search_reference(),
-        ),
-        SkillReferenceTemplate(
-            "oh-my-hermes",
-            "references/human-voice.md",
-            _router_human_voice_reference(),
-        ),
-        SkillReferenceTemplate("oh-my-hermes", "references/workflow-artifacts.md", _router_workflow_artifacts_reference()),
-        SkillReferenceTemplate("oh-my-hermes", "references/jev-rail.md", _router_jev_rail_reference()),
-        SkillReferenceTemplate(
-            "oh-my-hermes",
-            "references/skill-rail-operator-surface.md",
-            operator_surface_rail_reference(),
-        ),
+        router_page("references/workflow-registry.md", _router_workflow_registry_reference(definitions)),
+        router_page("references/catalog-index.md", _router_catalog_index_reference()),
+        router_page("references/harness-registry.md", _router_harness_registry_reference(harnesses)),
+        router_page("references/wrapper-routing.md", _router_wrapper_routing_reference()),
+        router_page("references/coding-handoff-progress-reporting.md", _router_coding_handoff_progress_reference()),
+        router_page("references/operator-maintenance.md", _router_operator_maintenance_reference()),
+        router_page("references/evidence-boundaries.md", _router_evidence_boundaries_reference()),
+        router_page("references/skill-common-rail.md", _router_skill_common_rail_reference()),
+        router_page("references/structural-code-search.md", _router_structural_code_search_reference()),
+        router_page("references/human-voice.md", _router_human_voice_reference()),
+        router_page("references/workflow-artifacts.md", _router_workflow_artifacts_reference()),
+        router_page("references/jev-rail.md", _router_jev_rail_reference()),
+        router_page("references/skill-rail-operator-surface.md", operator_surface_rail_reference()),
     )
 
 
@@ -14477,47 +14434,17 @@ def design_reference_templates() -> list[SkillReferenceTemplate]:
 
 @lru_cache(maxsize=1)
 def _design_reference_templates_cached() -> tuple[SkillReferenceTemplate, ...]:
+    frontend_page = _partial(SkillReferenceTemplate, "frontend")
+    visual_qa_page = _partial(SkillReferenceTemplate, "visual-qa")
     return (
-        SkillReferenceTemplate(
-            "frontend",
-            "references/design-system-contract.md",
-            _design_system_contract_reference(),
-        ),
-        SkillReferenceTemplate(
-            "frontend",
-            "references/taste-foundations.md",
-            _taste_foundations_reference(),
-        ),
-        SkillReferenceTemplate(
-            "frontend",
-            "references/reference-token-extraction.md",
-            _reference_token_extraction_reference(),
-        ),
-        SkillReferenceTemplate(
-            "frontend",
-            "references/tui-craft.md",
-            _tui_craft_reference(),
-        ),
-        SkillReferenceTemplate(
-            "frontend",
-            "references/screenshot-loop.md",
-            _screenshot_loop_reference(),
-        ),
-        SkillReferenceTemplate(
-            "visual-qa",
-            "references/design-critique-rubric.md",
-            _design_critique_rubric_reference(),
-        ),
-        SkillReferenceTemplate(
-            "visual-qa",
-            "references/visual-verdict-contract.md",
-            _visual_verdict_contract_reference(),
-        ),
-        SkillReferenceTemplate(
-            "visual-qa",
-            "references/motion-continuity.md",
-            _motion_continuity_reference(),
-        ),
+        frontend_page("references/design-system-contract.md", _design_system_contract_reference()),
+        frontend_page("references/taste-foundations.md", _taste_foundations_reference()),
+        frontend_page("references/reference-token-extraction.md", _reference_token_extraction_reference()),
+        frontend_page("references/tui-craft.md", _tui_craft_reference()),
+        frontend_page("references/screenshot-loop.md", _screenshot_loop_reference()),
+        visual_qa_page("references/design-critique-rubric.md", _design_critique_rubric_reference()),
+        visual_qa_page("references/visual-verdict-contract.md", _visual_verdict_contract_reference()),
+        visual_qa_page("references/motion-continuity.md", _motion_continuity_reference()),
     )
 
 
