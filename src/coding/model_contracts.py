@@ -118,10 +118,64 @@ def _sources_without_data_policy(read_on: str, *sources: str) -> dict[str, objec
     }
 
 
+# The profile gate stays empty until an executor is observed to expose the
+# mechanism. Only 6.2 Astra and Sol share this mapping. Other contracts
+# get independent copies.
+_GPT_6_2_DYNAMIC_EFFORT: Final[dict[str, object]] = {
+    "mechanism": "configuration_update",
+    "scope": "standard single-agent mode only",
+    "constraints": (
+        "not combinable with automatic compaction or automatic truncation",
+        "two adjacent configuration_update items are rejected",
+        "the original prompt prefix is preserved for prompt caching",
+    ),
+    "compatible_profiles": (),
+    "status": "documented_not_observed",
+}
+# The Codex client ladder in each model's surface notes excludes the
+# Codex-only ultra rung by owner decision on 2026-09-23.
+_GPT_6_CODEX_EFFORTS: Final = ("low", "medium", "high", "xhigh", "max")
+_GPT_6_REASONING_NOTE: Final = (
+    "tool calling with reasoning requires the Responses API; Chat Completions serves "
+    "function calling only at reasoning effort `none`"
+)
+_GPT_6_RESPONSES_NOTE: Final = (
+    "tool calling requires the Responses API; Chat Completions serves requests without "
+    "tool calling at every effort, since there is no `none` rung"
+)
+_GPT_6_COMMON_TRAITS: Final = (
+    "stated for the GPT-6 family: follows instructions more strictly and is more sensitive to "
+    "instructions contained in skills",
+    "stated for the GPT-6 family: tends toward detailed, formatted responses",
+    "stated for the GPT-6 family: may delegate less often than desired",
+    "stated for the GPT-6 family: tends to be thorough in testing before considering a task "
+    "complete",
+)
+_GPT_6_DOCUMENTED_TRAITS: Final = (
+    "stated for the GPT-6 family: asks the user a question more readily",
+    *_GPT_6_COMMON_TRAITS,
+)
 _GPT_6_LIMITS: Final = {
     "context_window_tokens": 1_050_000,
     "max_input_tokens": 922_000,
     "max_output_tokens": 128_000,
+}
+
+_CLAUDE_COUNT_TOKEN_NOTE: Final = (
+    "forced `tool_choice` of type `any` or `tool` returns HTTP 400, on count_tokens as "
+    "well; use `auto` and say in the prompt when a tool applies"
+)
+_CLAUDE_5_6_NOTE: Final = "Forced `tool_choice` values `any` and `tool` return HTTP 400. Use `auto`."
+_CLAUDE_PER_MESSAGE_EFFORT: Final = {
+    "preserved_thinking_blocks": "documented_not_observed",
+    "per_message_effort": "documented_not_observed",
+}
+_FABLE_UNSUPPORTED_EFFORTS: Final = {
+    "off": (
+        "adaptive thinking is always on; `thinking.type=disabled` or `enabled` with "
+        "`budget_tokens` returns HTTP 400"
+    ),
+    "minimal": "not in the documented ladder",
 }
 _CLAUDE_5_LIMITS: Final = {
     "context_window_tokens": 1_000_000,
@@ -150,20 +204,7 @@ _GPT_6_ASTRA: Final[dict[str, object]] = {
         "note": "tool calling requires the Responses API; Chat Completions serves text only",
     },
     "unsupported_parameters": ("temperature", "top_p", "top_logprobs"),
-    "dynamic_effort": {
-        "mechanism": "configuration_update",
-        "scope": "standard single-agent mode only",
-        "constraints": (
-            "not combinable with automatic compaction or automatic truncation",
-            "two adjacent configuration_update items are rejected",
-            "the original prompt prefix is preserved for prompt caching",
-        ),
-        # No executor profile OMH prepares for has been observed to expose
-        # this mechanism; the guidance that depends on it is emitted only for
-        # a profile named here, so today it is emitted nowhere.
-        "compatible_profiles": (),
-        "status": "documented_not_observed",
-    },
+    "dynamic_effort": _GPT_6_2_DYNAMIC_EFFORT.copy(),
     "runtime_mechanisms": {
         "async_tool_calling": "documented_not_observed",
         "mid_turn_steering": "documented_not_observed",
@@ -228,13 +269,7 @@ _GPT_6_LUNA: Final[dict[str, object]] = {
     "unsupported_efforts": {
         "minimal": "the ladder goes from `none`, no reasoning, straight to `low`",
     },
-    "tool_calling": {
-        "api": "responses",
-        "note": (
-            "tool calling with reasoning requires the Responses API; Chat Completions serves "
-            "function calling only at reasoning effort `none`"
-        ),
-    },
+    "tool_calling": {"api": "responses", "note": _GPT_6_REASONING_NOTE},
     "unsupported_parameters": ("temperature", "top_p", "top_logprobs"),
     "unsupported_parameters_note": (
         "rejected when reasoning effort is not `none`; on Chat Completions `logprobs` is rejected too"
@@ -251,21 +286,10 @@ _GPT_6_LUNA: Final[dict[str, object]] = {
             "vendor statement"
         ),
     },
-    # The Codex client's model-catalog ladder from `surface_notes.codex`.
-    "surface_efforts": {
-        "codex": ("low", "medium", "high", "xhigh", "max"),
-    },
+    "surface_efforts": {"codex": _GPT_6_CODEX_EFFORTS},
     # The GPT-6 family traits from the latest-model guide; the guide gives no
     # Luna-specific prompting guidance, so each is a family statement.
-    "documented_traits": (
-        "stated for the GPT-6 family: asks the user a question more readily",
-        "stated for the GPT-6 family: follows instructions more strictly and is more sensitive to "
-        "instructions contained in skills",
-        "stated for the GPT-6 family: tends toward detailed, formatted responses",
-        "stated for the GPT-6 family: may delegate less often than desired",
-        "stated for the GPT-6 family: tends to be thorough in testing before considering a task "
-        "complete",
-    ),
+    "documented_traits": _GPT_6_DOCUMENTED_TRAITS,
     # OpenAI list price (developers.openai.com model and pricing pages,
     # 2026-09). The cached rate is a tenth of input, which is the
     # approximation table's default ratio.
@@ -315,13 +339,7 @@ _GPT_6_SOL: Final[dict[str, object]] = {
     "unsupported_efforts": {
         "minimal": "not in the documented ladder; the migration guide says start with `low`",
     },
-    "tool_calling": {
-        "api": "responses",
-        "note": (
-            "tool calling with reasoning requires the Responses API; Chat Completions serves "
-            "function calling only at reasoning effort `none`"
-        ),
-    },
+    "tool_calling": {"api": "responses", "note": _GPT_6_REASONING_NOTE},
     "unsupported_parameters": ("temperature", "top_p", "top_logprobs"),
     "unsupported_parameters_note": (
         "rejected when reasoning effort is not `none`; on Chat Completions `logprobs` is rejected too, "
@@ -342,24 +360,11 @@ _GPT_6_SOL: Final[dict[str, object]] = {
             "OpenAI never published it; observed in the Hermes source, not a vendor statement"
         ),
     },
-    # The Codex client's model-catalog ladder from `surface_notes.codex`,
-    # without `ultra` (owner decision, 2026-09-23: no OMH ladder or chain
-    # carries it).
-    "surface_efforts": {
-        "codex": ("low", "medium", "high", "xhigh", "max"),
-    },
+    "surface_efforts": {"codex": _GPT_6_CODEX_EFFORTS},
     # The GPT-6 family traits from the latest-model guide; the guide's
     # prompting section is written for Astra and gives no Sol-specific
     # guidance, so each is a family statement.
-    "documented_traits": (
-        "stated for the GPT-6 family: asks the user a question more readily",
-        "stated for the GPT-6 family: follows instructions more strictly and is more sensitive to "
-        "instructions contained in skills",
-        "stated for the GPT-6 family: tends toward detailed, formatted responses",
-        "stated for the GPT-6 family: may delegate less often than desired",
-        "stated for the GPT-6 family: tends to be thorough in testing before considering a task "
-        "complete",
-    ),
+    "documented_traits": _GPT_6_DOCUMENTED_TRAITS,
     # OpenAI list price (developers.openai.com model and pricing pages,
     # read 2026-09-23). No promotion mark. The cached rate is a tenth of
     # input, which is the approximation table's default ratio.
@@ -419,13 +424,7 @@ _GPT_6_1_SOL: Final[dict[str, object]] = {
         "off": "`none` is not supported (model page); the migration guide says use `low` instead",
         "minimal": "not supported (model page); the migration guide says start with `low`",
     },
-    "tool_calling": {
-        "api": "responses",
-        "note": (
-            "tool calling requires the Responses API; Chat Completions serves requests without "
-            "tool calling at every effort, since there is no `none` rung"
-        ),
-    },
+    "tool_calling": {"api": "responses", "note": _GPT_6_RESPONSES_NOTE},
     "unsupported_parameters": ("temperature", "top_p", "top_logprobs"),
     "unsupported_parameters_note": (
         "always rejected, since every documented effort is above `none`; on Chat Completions "
@@ -434,17 +433,7 @@ _GPT_6_1_SOL: Final[dict[str, object]] = {
     ),
     # Astra's block: the reasoning guide states the mechanism for the GPT-6
     # family, and the Codex catalog sets `supports_reasoning_effort_updates`.
-    "dynamic_effort": {
-        "mechanism": "configuration_update",
-        "scope": "standard single-agent mode only",
-        "constraints": (
-            "not combinable with automatic compaction or automatic truncation",
-            "two adjacent configuration_update items are rejected",
-            "the original prompt prefix is preserved for prompt caching",
-        ),
-        "compatible_profiles": (),
-        "status": "documented_not_observed",
-    },
+    "dynamic_effort": _GPT_6_2_DYNAMIC_EFFORT.copy(),
     "runtime_mechanisms": {
         "persisted_reasoning_all_turns": "documented_not_observed",
         "multi_agent_beta": "documented_not_observed",
@@ -469,21 +458,11 @@ _GPT_6_1_SOL: Final[dict[str, object]] = {
             "observed in the Hermes source, not a vendor statement"
         ),
     },
-    # The Codex client's model-catalog ladder from `surface_notes.codex`,
-    # without `ultra` (owner decision, 2026-09-23: no OMH ladder or chain
-    # carries it).
-    "surface_efforts": {
-        "codex": ("low", "medium", "high", "xhigh", "max"),
-    },
+    "surface_efforts": {"codex": _GPT_6_CODEX_EFFORTS},
     "documented_traits": (
         "stated for the GPT-6 family from behaviour observed with GPT-6 Astra: asks the user a "
         "question more readily",
-        "stated for the GPT-6 family: follows instructions more strictly and is more sensitive to "
-        "instructions contained in skills",
-        "stated for the GPT-6 family: tends toward detailed, formatted responses",
-        "stated for the GPT-6 family: may delegate less often than desired",
-        "stated for the GPT-6 family: tends to be thorough in testing before considering a task "
-        "complete",
+        *_GPT_6_COMMON_TRAITS,
         "the vendor's Codex client gives it GPT-6 Astra's base prompt plus an apology-restraint "
         "paragraph, where GPT-6 Sol keeps an older prompt",
     ),
@@ -542,17 +521,6 @@ _GPT_6_2_RUNTIME_MECHANISMS: Final[dict[str, str]] = {
     "multi_agent_beta": "documented_not_observed",
     "async_tool_calling": "documented_not_observed",
 }
-_GPT_6_2_DYNAMIC_EFFORT: Final[dict[str, object]] = {
-    "mechanism": "configuration_update",
-    "scope": "standard single-agent mode only",
-    "constraints": (
-        "not combinable with automatic compaction or automatic truncation",
-        "two adjacent configuration_update items are rejected",
-        "the original prompt prefix is preserved for prompt caching",
-    ),
-    "compatible_profiles": (),
-    "status": "documented_not_observed",
-}
 _GPT_6_2_DOCUMENTED_TRAITS: Final[tuple[str, ...]] = (
     "stated for the GPT-6.2 family from behaviour seen with GPT-6.2 Astra and Sol: writing is more "
     "concise and direct by default",
@@ -582,13 +550,7 @@ def _gpt_6_2_reasoning() -> dict[str, object]:
             "off": "the API rejects `none` (model page); the migration guide says use `low` instead",
             "minimal": "not in the documented ladder; the migration guide says use `low` instead",
         },
-        "tool_calling": {
-            "api": "responses",
-            "note": (
-                "tool calling requires the Responses API; Chat Completions serves requests without "
-                "tool calling at every effort, since there is no `none` rung"
-            ),
-        },
+        "tool_calling": {"api": "responses", "note": _GPT_6_RESPONSES_NOTE},
         "unsupported_parameters": ("temperature", "top_p", "top_logprobs"),
         "unsupported_parameters_note": (
             "always rejected (migration guide); on Chat Completions `logprobs` is rejected too, and on "
@@ -621,12 +583,7 @@ _GPT_6_2_ASTRA: Final[dict[str, object]] = {
         ),
         "hermes": _GPT_6_2_SURFACE_HERMES,
     },
-    # The Codex client's model-catalog ladder from `surface_notes.codex`,
-    # without `ultra` (owner decision, 2026-09-23: no OMH ladder or chain
-    # carries it).
-    "surface_efforts": {
-        "codex": ("low", "medium", "high", "xhigh", "max"),
-    },
+    "surface_efforts": {"codex": _GPT_6_CODEX_EFFORTS},
     "documented_traits": _GPT_6_2_DOCUMENTED_TRAITS,
     # OpenAI list price (developers.openai.com model and pricing pages, read
     # 2026-11-18). The cached rate is 5% of input, so `APPROX_CACHE_READ_RATIO`
@@ -677,12 +634,7 @@ _GPT_6_2_SOL: Final[dict[str, object]] = {
         ),
         "hermes": _GPT_6_2_SURFACE_HERMES,
     },
-    # The Codex client's model-catalog ladder from `surface_notes.codex`,
-    # without `ultra` (owner decision, 2026-09-23: no OMH ladder or chain
-    # carries it).
-    "surface_efforts": {
-        "codex": ("low", "medium", "high", "xhigh", "max"),
-    },
+    "surface_efforts": {"codex": _GPT_6_CODEX_EFFORTS},
     "documented_traits": _GPT_6_2_DOCUMENTED_TRAITS,
     # OpenAI list price (developers.openai.com model and pricing pages, read
     # 2026-11-18): GPT-6.1 Sol's card. The cached rate is 5% of input, so
@@ -805,17 +757,7 @@ _GPT_6_1_TERRA: Final[dict[str, object]] = {
     ),
     # The reasoning guide states the mechanism for the GPT-6 family, and the
     # Codex catalog sets `supports_reasoning_effort_updates` for this id.
-    "dynamic_effort": {
-        "mechanism": "configuration_update",
-        "scope": "standard single-agent mode only",
-        "constraints": (
-            "not combinable with automatic compaction or automatic truncation",
-            "two adjacent configuration_update items are rejected",
-            "the original prompt prefix is preserved for prompt caching",
-        ),
-        "compatible_profiles": (),
-        "status": "documented_not_observed",
-    },
+    "dynamic_effort": _GPT_6_2_DYNAMIC_EFFORT.copy(),
     "runtime_mechanisms": {
         "persisted_reasoning_all_turns": "documented_not_observed",
         "async_tool_calling": "documented_not_observed",
@@ -838,21 +780,11 @@ _GPT_6_1_TERRA: Final[dict[str, object]] = {
             "OpenRouter resolves 1.05M; observed in the Hermes source, not a vendor statement"
         ),
     },
-    # The Codex client's model-catalog ladder from `surface_notes.codex`,
-    # without `ultra` (owner decision, 2026-09-23: no OMH ladder or chain
-    # carries it).
-    "surface_efforts": {
-        "codex": ("low", "medium", "high", "xhigh", "max"),
-    },
+    "surface_efforts": {"codex": _GPT_6_CODEX_EFFORTS},
     "documented_traits": (
         "stated for the GPT-6 family from behaviour observed with GPT-6 Astra: asks the user a "
         "question more readily",
-        "stated for the GPT-6 family: follows instructions more strictly and is more sensitive to "
-        "instructions contained in skills",
-        "stated for the GPT-6 family: tends toward detailed, formatted responses",
-        "stated for the GPT-6 family: may delegate less often than desired",
-        "stated for the GPT-6 family: tends to be thorough in testing before considering a task "
-        "complete",
+        *_GPT_6_COMMON_TRAITS,
         "the model page positions it for visual reasoning, precise computer use, and clear, "
         "natural writing; the vendor still points the most complex coding at GPT-6.1 Sol or "
         "GPT-6 Astra (launch coverage)",
@@ -1022,13 +954,7 @@ _CLAUDE_OPUS_5_5: Final[dict[str, object]] = {
         ),
         "minimal": "not in the documented ladder",
     },
-    "tool_calling": {
-        "api": "messages",
-        "note": (
-            "forced `tool_choice` of type `any` or `tool` returns HTTP 400, on count_tokens as "
-            "well; use `auto` and say in the prompt when a tool applies"
-        ),
-    },
+    "tool_calling": {"api": "messages", "note": _CLAUDE_COUNT_TOKEN_NOTE},
     "unsupported_parameters": ("thinking.budget_tokens",),
     "runtime_mechanisms": {
         "preserved_thinking_blocks": "documented_not_observed",
@@ -1099,17 +1025,10 @@ _CLAUDE_OPUS_5_6: Final[dict[str, object]] = {
         "off": "Adaptive thinking is always on. Disabling it or setting a manual budget returns HTTP 400.",
         "minimal": "not in the documented ladder",
     },
-    "tool_calling": {
-        "api": "messages",
-        "note": "Forced `tool_choice` values `any` and `tool` return HTTP 400. Use `auto`.",
-    },
+    "tool_calling": {"api": "messages", "note": _CLAUDE_5_6_NOTE},
     "unsupported_parameters": ("thinking.budget_tokens", "temperature", "top_p", "top_k"),
     "unsupported_parameters_note": "Omit sampling parameters and assistant prefill to avoid HTTP 400.",
-    "runtime_mechanisms": {
-        "preserved_thinking_blocks": "documented_not_observed",
-        "per_message_effort": "documented_not_observed",
-        "fast_mode": "documented_not_observed",
-    },
+    "runtime_mechanisms": {**_CLAUDE_PER_MESSAGE_EFFORT, "fast_mode": "documented_not_observed"},
     "surface_notes": {
         "claude_code": (
             "Use Claude Code 2.1.354 or later for Opus 5.6. The `opus` alias can resolve differently "
@@ -1196,13 +1115,7 @@ _CLAUDE_SONNET_5_5: Final[dict[str, object]] = {
         ),
         "minimal": "not in the documented ladder",
     },
-    "tool_calling": {
-        "api": "messages",
-        "note": (
-            "forced `tool_choice` of type `any` or `tool` returns HTTP 400, on count_tokens as "
-            "well; use `auto` and say in the prompt when a tool applies"
-        ),
-    },
+    "tool_calling": {"api": "messages", "note": _CLAUDE_COUNT_TOKEN_NOTE},
     "unsupported_parameters": ("thinking.budget_tokens",),
     "runtime_mechanisms": {
         "preserved_thinking_blocks": "documented_not_observed",
@@ -1290,16 +1203,10 @@ _CLAUDE_SONNET_5_6: Final[dict[str, object]] = {
         "off": "Thinking is always on. Both `disabled` and Sonnet 5.5's `between_tools` return HTTP 400.",
         "minimal": "not in the documented ladder",
     },
-    "tool_calling": {
-        "api": "messages",
-        "note": "Forced `tool_choice` values `any` and `tool` return HTTP 400. Use `auto`.",
-    },
+    "tool_calling": {"api": "messages", "note": _CLAUDE_5_6_NOTE},
     "unsupported_parameters": ("thinking.budget_tokens", "temperature", "top_p", "top_k"),
     "unsupported_parameters_note": "Omit sampling parameters and assistant prefill to avoid HTTP 400.",
-    "runtime_mechanisms": {
-        "preserved_thinking_blocks": "documented_not_observed",
-        "per_message_effort": "documented_not_observed",
-    },
+    "runtime_mechanisms": _CLAUDE_PER_MESSAGE_EFFORT.copy(),
     "surface_notes": {
         "claude_code": (
             "Use Claude Code 2.1.354 or later for Sonnet 5.6. The `sonnet` alias can resolve differently "
@@ -1382,10 +1289,7 @@ _CLAUDE_HAIKU_5_5: Final[dict[str, object]] = {
         "`thinking.type=disabled` returns HTTP 400 at `xhigh` and `max`, and `between_tools` is "
         "documented for Sonnet 5.5 only"
     ),
-    "runtime_mechanisms": {
-        "preserved_thinking_blocks": "documented_not_observed",
-        "per_message_effort": "documented_not_observed",
-    },
+    "runtime_mechanisms": _CLAUDE_PER_MESSAGE_EFFORT.copy(),
     "surface_notes": {
         "claude_code": (
             "the `haiku` alias resolves to Haiku 5.5 on the Anthropic API from Claude Code v2.1.293 "
@@ -1472,29 +1376,14 @@ _CLAUDE_FABLE_5_1: Final[dict[str, object]] = {
     "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
     "effort_floor": "low",
     "effort_default": "high",
-    "unsupported_efforts": {
-        "off": (
-            "adaptive thinking is always on; `thinking.type=disabled` or `enabled` with "
-            "`budget_tokens` returns HTTP 400"
-        ),
-        "minimal": "not in the documented ladder",
-    },
-    "tool_calling": {
-        "api": "messages",
-        "note": (
-            "forced `tool_choice` of type `any` or `tool` returns HTTP 400, on count_tokens as "
-            "well; use `auto` and say in the prompt when a tool applies"
-        ),
-    },
+    "unsupported_efforts": _FABLE_UNSUPPORTED_EFFORTS.copy(),
+    "tool_calling": {"api": "messages", "note": _CLAUDE_COUNT_TOKEN_NOTE},
     "unsupported_parameters": ("thinking.budget_tokens", "temperature", "top_p", "top_k"),
     "unsupported_parameters_note": (
         "setting `temperature`, `top_p`, or `top_k` returns HTTP 400, and so does an assistant "
         "prefill"
     ),
-    "runtime_mechanisms": {
-        "preserved_thinking_blocks": "documented_not_observed",
-        "per_message_effort": "documented_not_observed",
-    },
+    "runtime_mechanisms": _CLAUDE_PER_MESSAGE_EFFORT.copy(),
     "surface_notes": {
         "hermes": (
             "Hermes Agent at 2bd378ed1b sends `output_config.effort` from `low` through `max` "
@@ -1564,13 +1453,7 @@ _CLAUDE_FABLE_5_2: Final[dict[str, object]] = {
     "reasoning_efforts": ("low", "medium", "high", "xhigh", "max"),
     "effort_floor": "low",
     "effort_default": "high",
-    "unsupported_efforts": {
-        "off": (
-            "adaptive thinking is always on; `thinking.type=disabled` or `enabled` with "
-            "`budget_tokens` returns HTTP 400"
-        ),
-        "minimal": "not in the documented ladder",
-    },
+    "unsupported_efforts": _FABLE_UNSUPPORTED_EFFORTS.copy(),
     "tool_calling": {
         "api": "messages",
         "note": (
@@ -1584,11 +1467,7 @@ _CLAUDE_FABLE_5_2: Final[dict[str, object]] = {
         "setting `temperature`, `top_p`, or `top_k` returns HTTP 400, and so does an assistant "
         "prefill"
     ),
-    "runtime_mechanisms": {
-        "preserved_thinking_blocks": "documented_not_observed",
-        "per_message_effort": "documented_not_observed",
-        "fast_mode": "documented_not_observed",
-    },
+    "runtime_mechanisms": {**_CLAUDE_PER_MESSAGE_EFFORT, "fast_mode": "documented_not_observed"},
     "surface_notes": {
         "claude_code": (
             "a Claude Code OAuth route rejected `claude-fable-5-2` with \"Claude Code 2.1.280 does "
@@ -2802,6 +2681,8 @@ def _projection(contract_model_id: str, reasoning_mode: str, service_tier: str =
     }
 
 
+_QWEN4_LOCAL_PROJECTION: Final = _projection("qwen4-35b-a3b", "thinking", LOCAL_SERVICE_TIER)
+
 # Catalog aliases whose relationship to an exact contract is explicitly
 # declared. The spelling and composition order are part of the contract: a
 # future suffix does not inherit until it gets its own row and evidence.
@@ -2898,10 +2779,7 @@ DECLARED_MODEL_CONTRACT_PROJECTIONS: Final[dict[str, Mapping[str, str]]] = {
     "jev-preview": _projection("jev-1.13.0", "none"),
     # Local spellings of Qwen4-35B-A3B's open weights, each written out (see
     # QWEN4_35B_A3B_LOCAL_SPELLINGS); never produced by stripping a suffix.
-    **{
-        spelling: _projection("qwen4-35b-a3b", "thinking", LOCAL_SERVICE_TIER)
-        for spelling in QWEN4_35B_A3B_LOCAL_SPELLINGS
-    },
+    **{spelling: _QWEN4_LOCAL_PROJECTION.copy() for spelling in QWEN4_35B_A3B_LOCAL_SPELLINGS},
 }
 
 # Declared aliases that are the SAME model at the contract's own reasoning

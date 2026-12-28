@@ -726,92 +726,76 @@ def resolve_model_recommendation(
     chain = _catalog_chain(merged, selector_section, selector_name) if selector_section else []
     eligible_chain: list[dict[str, object]] = []
     inactive_candidates: list[str] = []
-    for candidate in chain:
-        active = _active_for_candidate(candidate, normalized_active, gemini_route)
-        if active is None:
-            inactive_candidates.append(str(candidate["model_alias"]))
-            continue
-        eligible_chain.append(_resolved_candidate(candidate, active))
 
+    def consider(candidates: list[Mapping[str, object]], *, last_resort: bool = False) -> None:
+        # Index only the aliases in this chain, retaining inventory order for
+        # equal-rank ties. Nonstandard catalog entries keep the sequential
+        # field access in the original matcher, including malformed inputs.
+        by_alias: dict[str, list[dict[str, str]]] = {}
+        if normalized_active and len(candidates) > 1:
+            for candidate in candidates:
+                if type(candidate) is not dict or type(candidate.get("model_alias")) is not str:
+                    by_alias.clear()
+                    break
+                by_alias[candidate["model_alias"]] = []
+            if by_alias:
+                for model in normalized_active:
+                    for spelling in _active_spellings(model):
+                        if spelling in by_alias:
+                            by_alias[spelling].append(model)
+        for candidate in candidates:
+            alias = str(candidate["model_alias"])
+            matches = by_alias[alias] if by_alias else [
+                model for model in normalized_active if alias in _active_spellings(model)
+            ]
+            active = _active_for_candidate(candidate, matches, gemini_route)
+            if active is not None:
+                eligible_chain.append(_resolved_candidate(candidate, active))
+            else:
+                alias = str(candidate["model_alias"])
+                if not last_resort or alias not in inactive_candidates:
+                    inactive_candidates.append(alias)
+
+    consider(chain)
     requested = str(explicit_model or "").strip()
     if requested:
+        source = "explicit_model"
         explicit = _active_for_explicit(requested, normalized_active, gemini_route)
-        if explicit is None:
-            return _resolution_payload(
-                owner=normalized_owner,
-                selector_section=selector_section,
-                selector_name=selector_name,
-                status="choice_required",
-                source="explicit_model",
-                selected=None,
-                projection=None,
-                requested_model=requested,
-                available_chain=[str(entry["model_alias"]) for entry in eligible_chain],
-                inactive_candidates=inactive_candidates,
-            )
-        selected = _resolved_explicit(explicit)
-        projection = _projection(normalized_owner, selector_name or requested, [selected])
-        return _resolution_payload(
-            owner=normalized_owner,
-            selector_section=selector_section,
-            selector_name=selector_name,
-            status="resolved",
-            source="explicit_model",
-            selected=selected,
-            projection=projection,
-            requested_model=requested,
-            available_chain=[str(selected["model_alias"])],
-            inactive_candidates=inactive_candidates,
-        )
+        selected = _resolved_explicit(explicit) if explicit is not None else None
+        if selected is not None:
+            eligible_chain = [selected]
+        status = "resolved" if selected is not None else "choice_required"
+    else:
+        source = "recommendation_chain"
+        if not eligible_chain:
+            source = "last_resort_chain"
+            consider(_last_resort_chain(merged), last_resort=True)
+        selected = eligible_chain[0] if eligible_chain else None
+        status = "resolved" if selected is not None else "owner_default"
+        if selected is None:
+            source = "owner_default"
 
-    if not eligible_chain:
-        for candidate in _last_resort_chain(merged):
-            active = _active_for_candidate(candidate, normalized_active, gemini_route)
-            if active is None:
-                alias = str(candidate["model_alias"])
-                if alias not in inactive_candidates:
-                    inactive_candidates.append(alias)
-                continue
-            eligible_chain.append(_resolved_candidate(candidate, active))
-        if eligible_chain:
-            selected = eligible_chain[0]
-            return _resolution_payload(
-                owner=normalized_owner,
-                selector_section=selector_section,
-                selector_name=selector_name,
-                status="resolved",
-                source="last_resort_chain",
-                selected=selected,
-                projection=_projection(normalized_owner, selector_name, eligible_chain),
-                requested_model="",
-                available_chain=[str(entry["model_alias"]) for entry in eligible_chain],
-                inactive_candidates=inactive_candidates,
-            )
-        return _resolution_payload(
-            owner=normalized_owner,
-            selector_section=selector_section,
-            selector_name=selector_name,
-            status="owner_default",
-            source="owner_default",
-            selected=None,
-            projection=None,
-            requested_model="",
-            available_chain=[],
-            inactive_candidates=inactive_candidates,
-        )
-    selected = eligible_chain[0]
-    return _resolution_payload(
-        owner=normalized_owner,
-        selector_section=selector_section,
-        selector_name=selector_name,
-        status="resolved",
-        source="recommendation_chain",
-        selected=selected,
-        projection=_projection(normalized_owner, selector_name, eligible_chain),
-        requested_model="",
-        available_chain=[str(entry["model_alias"]) for entry in eligible_chain],
-        inactive_candidates=inactive_candidates,
+    projection = (
+        _projection(normalized_owner, selector_name or requested, eligible_chain)
+        if selected is not None else None
     )
+    return {
+        "schema_version": MODEL_RECOMMENDATION_RESOLUTION_SCHEMA_VERSION,
+        "status": status,
+        "owner": normalized_owner,
+        "selector": {"surface": selector_section, "name": selector_name},
+        "source": source,
+        "requested_model": requested,
+        "selected": selected,
+        "projection": projection,
+        "available_chain": [str(entry["model_alias"]) for entry in eligible_chain],
+        "inactive_candidates": inactive_candidates,
+        "setup_can_continue": True,
+        "claim_boundary": (
+            "Recommendation resolution uses caller-confirmed local metadata only. It is not provider "
+            "availability, entitlement, credential, dispatch, or execution evidence."
+        ),
+    }
 
 
 def _canonical_category_keys(value: object) -> object:
@@ -1019,11 +1003,9 @@ def _active_spellings(active: Mapping[str, str]) -> set[str]:
 
 def _active_for_candidate(
     candidate: Mapping[str, object],
-    active_models: list[dict[str, str]],
+    matches: list[dict[str, str]],
     gemini_route: str = "",
 ) -> dict[str, str] | None:
-    alias = str(candidate["model_alias"])
-    matches = [active for active in active_models if alias in _active_spellings(active)]
     if not matches:
         return None
     preferred = [str(item) for item in candidate.get("preferred_provider_families", [])]
@@ -1145,38 +1127,6 @@ def _projection(owner: str, alias: str, chain: list[dict[str, object]]) -> dict[
         "model_id": model_id,
         "binding": binding,
         "apply_state": "approval_required",
-    }
-
-
-def _resolution_payload(
-    *,
-    owner: str,
-    selector_section: str,
-    selector_name: str,
-    status: str,
-    source: str,
-    selected: dict[str, object] | None,
-    projection: dict[str, object] | None,
-    requested_model: str,
-    available_chain: list[str],
-    inactive_candidates: list[str],
-) -> dict[str, object]:
-    return {
-        "schema_version": MODEL_RECOMMENDATION_RESOLUTION_SCHEMA_VERSION,
-        "status": status,
-        "owner": owner,
-        "selector": {"surface": selector_section, "name": selector_name},
-        "source": source,
-        "requested_model": requested_model,
-        "selected": selected,
-        "projection": projection,
-        "available_chain": available_chain,
-        "inactive_candidates": inactive_candidates,
-        "setup_can_continue": True,
-        "claim_boundary": (
-            "Recommendation resolution uses caller-confirmed local metadata only. It is not provider "
-            "availability, entitlement, credential, dispatch, or execution evidence."
-        ),
     }
 
 
