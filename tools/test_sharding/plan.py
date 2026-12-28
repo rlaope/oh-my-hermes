@@ -86,16 +86,22 @@ def load_timings(path: Path) -> dict[str, float]:
     durations = payload.get("durations")
     if not isinstance(durations, dict):
         raise ShardingError("timings file must carry a durations object")
+    return parse_durations(durations, MAX_DURATION_SECONDS, "timings durations must map test IDs to finite numbers")
+
+
+def parse_durations(durations: dict[str, JsonValue], limit: float, error: str) -> dict[str, float]:
+    """Validate and bound each sample once, preserving the caller's diagnostic."""
     parsed: dict[str, float] = {}
     for test_id, seconds in durations.items():
         if (
             not isinstance(test_id, str)
             or isinstance(seconds, bool)
-            or not isinstance(seconds, int | float)
+            or not isinstance(seconds, (int, float))
             or not math.isfinite(seconds)
         ):
-            raise ShardingError("timings durations must map test IDs to finite numbers")
-        parsed[test_id] = min(max(float(seconds), 0.0), MAX_DURATION_SECONDS)
+            raise ShardingError(error)
+        value = float(seconds)
+        parsed[test_id] = 0.0 if value < 0.0 else limit if value > limit else value
     return parsed
 
 

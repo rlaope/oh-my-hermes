@@ -14,7 +14,6 @@ import collections
 from dataclasses import dataclass
 import heapq
 import json
-import math
 from pathlib import Path
 import sys
 from typing import Final, Literal
@@ -22,7 +21,7 @@ from typing import Final, Literal
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.test_sharding import JsonValue, ShardingError
-from tools.test_sharding.plan import MAX_DURATION_SECONDS, load_quarantine
+from tools.test_sharding.plan import MAX_DURATION_SECONDS, load_quarantine, parse_durations
 
 MAX_TIMING_ENTRIES: Final = 50_000
 TOP_SLOWEST: Final = 10
@@ -103,14 +102,10 @@ def load_result(path: Path) -> ShardResult:
     if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
         raise ShardingError(f"result {path.name} has a malformed attempt")
     durations = payload.get("durations")
-    if not isinstance(durations, dict) or not all(
-        isinstance(test_id, str)
-        and not isinstance(seconds, bool)
-        and isinstance(seconds, int | float)
-        and math.isfinite(seconds)
-        for test_id, seconds in durations.items()
-    ):
-        raise ShardingError(f"result {path.name} has malformed durations")
+    error = f"result {path.name} has malformed durations"
+    if not isinstance(durations, dict):
+        raise ShardingError(error)
+    samples = parse_durations(durations, MAX_DURATION_SECONDS, error)
     return ShardResult(
         lane=lane,
         kind=kind,
@@ -121,7 +116,7 @@ def load_result(path: Path) -> ShardResult:
         skipped=_string_list(payload, "skipped", path),
         failures=_string_list(payload, "failures", path),
         errors=_string_list(payload, "errors", path),
-        durations={test_id: min(max(float(seconds), 0.0), MAX_DURATION_SECONDS) for test_id, seconds in durations.items()},
+        durations=samples,
     )
 
 
@@ -147,7 +142,7 @@ def load_plan(path: Path, *, preserve_order: bool = False) -> dict[int, tuple[st
         if not isinstance(key, str) or not key.isdecimal() or not isinstance(value, list) or not all(isinstance(test_id, str) for test_id in value):
             raise ShardingError(f"plan shard {key} is malformed")
         parsed[int(key)] = tuple(value) if preserve_order else tuple(sorted(value))
-    assigned = [test_id for shard in parsed.values() for test_id in shard] + sorted(quarantine)
+    assigned = [test_id for shard in parsed.values() for test_id in shard] + quarantine
     if (
         len(assigned) != len(set(assigned))
         or counts["discovered"] != len(assigned)
@@ -193,7 +188,9 @@ def lane_plans(default: dict[int, tuple[str, ...]], lanes: tuple[str, ...], over
     plans = {lane: overrides.get(lane, default) for lane in lanes}
     baseline_ids = sorted(test_id for tests in default.values() for test_id in tests)
     for lane, plan in plans.items():
-        if plan[QUARANTINE_KEY] != default[QUARANTINE_KEY] or sorted(test_id for tests in plan.values() for test_id in tests) != baseline_ids:
+        if plan[QUARANTINE_KEY] != default[QUARANTINE_KEY] or (
+            plan is not default and sorted(test_id for tests in plan.values() for test_id in tests) != baseline_ids
+        ):
             raise ShardingError(f"plan for {lane} does not cover the same tests and quarantine as the default plan")
     return plans
 
@@ -270,7 +267,8 @@ def reconcile(plans: dict[str, dict[int, tuple[str, ...]]], results: list[ShardR
                 raise ShardingError(f"{lane} {label} reports {len(result.failures)} failures, {len(result.errors)} errors")
             if result.durations.keys() - result.executed:
                 raise ShardingError(f"{lane} {label} reports durations for unexecuted tests")
-            all_durations.update({test_id: max(all_durations.get(test_id, 0.0), seconds) for test_id, seconds in result.durations.items()})
+            for test_id, seconds in result.durations.items():
+                all_durations[test_id] = max(all_durations.get(test_id, 0.0), seconds)
             executed += len(result.executed)
             skipped += len(result.skipped)
     expected = plans[lanes[0]]
