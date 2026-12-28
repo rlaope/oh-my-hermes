@@ -15,7 +15,7 @@ from omh.plugin_bundle.omh.dag_open_run_nudge import dag_followup  # noqa: E402
 from omh.plugin_bundle.omh.hooks import nudge_budget, verify_hooks  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
 from test_dag_repair_budget_and_continuation import _exhaust_verifier, _write_settings  # noqa: E402
-from test_dag_tool import call, handoff, node, slots_table  # noqa: E402
+from test_dag_tool import accept_handoff, call, handoff, node, slots_table  # noqa: E402
 
 
 def verify(home, **kwargs):
@@ -101,8 +101,7 @@ class DagStopTests(unittest.TestCase):
             with self.subTest(scope=scope), homes() as home:
                 slots_table(home)
                 call(action="define", run="feat", nodes=[node("work", scope=scope)])
-                handoff(home, "feat", "work")
-                result = call(action="settle", run="feat", node="work", outcome="accepted")
+                result = accept_handoff(home, "work")
                 self.assertEqual(result["state"], "done")
                 if scope:
                     self.assertIn("action=extend", verify(home)["message"])
@@ -138,8 +137,7 @@ class DagStopTests(unittest.TestCase):
         with homes() as home:
             slots_table(home)
             call(action="define", run="feat", nodes=[node("a"), node("b")])
-            handoff(home, "feat", "a")
-            call(action="settle", run="feat", node="a", outcome="accepted")
+            accept_handoff(home, "a")
             self.assertIsNone(verify(home))
 
     def test_fast_parent_verify_handed_to_parent_follows_up_with_zero_slots_and_stops_when_done(self):
@@ -154,8 +152,7 @@ class DagStopTests(unittest.TestCase):
                     node("verify", role="verify", depends_on=("build",), label="Verify build"),
                 ],
             )
-            handoff(home, "feat", "build")
-            settled = call(action="settle", run="feat", node="build", outcome="accepted")
+            settled = accept_handoff(home, "build")
             assert_fields(self, settled, calls=[], for_parent=["verify"])
 
             # Fill every delegate_task slot with unrelated work: parent-only verify needs no delegate slot.
@@ -186,8 +183,7 @@ class DagStopTests(unittest.TestCase):
             assert_fields(self, recheck, for_parent=["verify"], calls=[])
 
             # Once the parent settles verify as accepted, the completed run triggers no further turn.
-            handoff(home, "feat", "verify")
-            done = call(action="settle", run="feat", node="verify", outcome="accepted")
+            done = accept_handoff(home, "verify")
             self.assertEqual((done["state"], done["verdict"]), ("done", "verified"))
             self.assertIsNone(
                 dag_followup(session_id=PARENT, omh_home=str(home.omh), hermes_home=str(home.hermes), run="feat")
@@ -279,8 +275,7 @@ class DagStopTests(unittest.TestCase):
                     node("verify", role="verify", depends_on=("build",), label="Verify"),
                 ],
             )
-            handoff(home, "feat", "build")
-            call(action="settle", run="feat", node="build", outcome="accepted")
+            accept_handoff(home, "build")
 
         with homes() as home:
             fast_stranded(home)

@@ -17,7 +17,7 @@ import re
 import unittest
 
 from _tui_lines import line_text, lines_text
-from test_tui_modes import CTRL_ENTER, SID, answer, drawn, make_app, type_text
+from test_tui_modes import CTRL_ENTER, SID, answer, drawn, make_app, submit_text, type_text
 from test_tui_panels import hud_payload, phased_plan
 from test_tui_theme import DARK_BACKGROUNDS, LIGHT_BACKGROUNDS, contrast
 from omh.skin_pack import SKIN_THEMES
@@ -159,14 +159,12 @@ class OutcomeBandTests(unittest.TestCase):
             with self.subTest(theme=word):
                 app, _client = make_app()
                 app.adopt_background(None)
-                type_text(app, f"/theme {word}")
-                app._on_input(Key(ENTER))
+                submit_text(app, f"/theme {word}")
                 for role in ("ok_band", "error_band"):
                     band = getattr(app.theme, role).bg
                     self.assertIsNotNone(band, role)
                     self.assertEqual(is_light(band), light, role)
-                type_text(app, "/theme auto")
-                app._on_input(Key(ENTER))
+                submit_text(app, "/theme auto")
                 self.assertIsNone(app.theme.error_band.bg)  # back to following a terminal that reports nothing
 
     def test_a_dark_background_colorfgbg_names_is_banded_as_theme_dark_bands_it(self) -> None:
@@ -234,8 +232,7 @@ class OutcomeBandTests(unittest.TestCase):
 class FromQueueTests(unittest.TestCase):
     def test_a_prompt_the_queue_sent_reads_as_a_typed_one(self) -> None:
         app, client = make_app(busy=True)
-        type_text(app, "next one")
-        app._on_input(Key(ENTER))
+        submit_text(app, "next one")
         app._on_event(ev("message.complete", text="done"))
         self.assertEqual(client.calls[-1], ("prompt.submit", {"session_id": SID, "text": "next one", "queued": True}))
         users = [block for block in app.transcript.blocks if isinstance(block, UserBlock)]
@@ -288,8 +285,7 @@ class SteerPlacementTests(unittest.TestCase):
         app, client = make_app(busy=True)
         app._on_event(ev("message.start"))
         app._on_event(ev("tool.start", tool_id="t1", name="terminal", context="sleep 6"))
-        type_text(app, "/steer also echo steered")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/steer also echo steered")
         answer(app, client, {"status": "queued", "text": "also echo steered"})
         (group,) = app.transcript.blocks
         self.assertEqual(group.tools[0].status, TOOL_RUNNING)
@@ -410,8 +406,7 @@ class UnansweredSteerTests(unittest.TestCase):
         relay(app, STARTS)
         app._on_input(Key(DOWN))
         app._on_input(Key(CHAR, "s"))
-        type_text(app, "skip tests")
-        app._on_input(Key(ENTER))
+        submit_text(app, "skip tests")
         return app, client, len(client.calls)
 
     def test_an_unanswered_agent_steer_gives_its_text_back_and_says_hermes_did_not_answer(self) -> None:
@@ -467,8 +462,7 @@ class CommandPlacementTests(unittest.TestCase):
         app, client = make_app(busy=True)
         app._on_event(ev("message.start"))
         app._on_event(ev("tool.start", tool_id="t1", name="terminal", context="pytest -q"))
-        type_text(app, command)
-        app._on_input(Key(ENTER))
+        submit_text(app, command)
         if app.pager is not None:  # /keys: the key list, left with q
             app._on_input(Key(CHAR, "q"))
         return app, client
@@ -506,8 +500,7 @@ class CommandPlacementTests(unittest.TestCase):
 
     def test_between_turns_a_command_is_written_at_once(self) -> None:
         app, _client = make_app()
-        type_text(app, "/queue")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/queue")
         (block,) = app.transcript.blocks
         self.assertEqual((block.command, block.done), ("/queue", True))
 
@@ -526,8 +519,7 @@ class CommandPlacementTests(unittest.TestCase):
         app, _client = make_app(busy=True, clock=clock)
         app._on_event(ev("message.start"))
         app._on_event(ev("tool.start", tool_id="t1", name="terminal", context="pytest -q"))
-        type_text(app, "/btw cost so far")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/btw cost so far")
         clock.now += 3600
         app._expire_calls()
         group = app.transcript.blocks[-1]
@@ -542,8 +534,7 @@ class CommandPlacementTests(unittest.TestCase):
         usage = len(client.calls)
         app._on_event(ev("tool.complete", tool_id="t1", name="terminal", result={"output": "1 passed"}))
         app._on_event(ev("message.complete", text="done", status="complete"))
-        type_text(app, "next prompt")
-        app._on_input(Key(ENTER))
+        submit_text(app, "next prompt")
         app._on_event(ev("message.start"))
         app._on_event(ev("message.delta", text="Second reply "))
         return app, client, usage
@@ -573,8 +564,7 @@ class CommandPlacementTests(unittest.TestCase):
 
     def test_output_for_an_echo_already_closed_waits_under_a_running_call(self) -> None:
         app, client = make_app()
-        type_text(app, "/usage")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/usage")
         type_text(app, "run the tests")
         app._on_input(Key(ENTER))  # the prompt closes the echo; /usage is still out
         app._on_event(ev("message.start"))

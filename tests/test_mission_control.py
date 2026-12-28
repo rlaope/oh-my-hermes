@@ -11,12 +11,8 @@ from omh.wrapper.mission_control import _journey_state
 from omh.adapter_quality import link_adapter_quality_session
 from omh.paths import resolve_paths
 from omh.runtime_artifacts import write_ci_record, write_merge_record, write_review_record, write_runtime_observation
-from omh.wrapper_sessions import (
-    create_or_resume_wrapper_session,
-    prepare_wrapper_session_handoff,
-    record_plan_decision,
-    select_wrapper_session_executor,
-)
+from _wrapper_session_fixtures import prepare_session
+from omh.wrapper_sessions import create_or_resume_wrapper_session
 
 
 class MissionControlTests(unittest.TestCase):
@@ -83,11 +79,7 @@ class MissionControlTests(unittest.TestCase):
 
     def test_prepared_handoff_reports_next_safe_action_without_execution_claim(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            started = create_or_resume_wrapper_session(paths, "safely add a feature to this repo", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            prepare_wrapper_session_handoff(paths, session_id, "safely add a feature to this repo")
+            session_id, _ = prepare_session(paths, "safely add a feature to this repo", "codex")
 
             mission_control = build_mission_control(paths, session_id)
 
@@ -146,11 +138,7 @@ class MissionControlTests(unittest.TestCase):
 
     def test_runtime_handoff_uses_observed_session_ladder_without_run_claims(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            started = create_or_resume_wrapper_session(paths, "coordinate a safe coding team for a risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "hermes")
-            prepare_wrapper_session_handoff(paths, session_id, "coordinate a safe coding team for a risky refactor")
+            session_id, _ = prepare_session(paths, "coordinate a safe coding team for a risky refactor", "hermes")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
             write_runtime_observation(
                 session_dir,
@@ -200,11 +188,7 @@ class MissionControlTests(unittest.TestCase):
 
     def test_runtime_worker_result_is_observed_without_merge_claims(self) -> None:
         with temporary_omh_paths(resolve_paths) as paths:
-            started = create_or_resume_wrapper_session(paths, "coordinate a safe coding team for a risky refactor", source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "hermes")
-            prepare_wrapper_session_handoff(paths, session_id, "coordinate a safe coding team for a risky refactor")
+            session_id, _ = prepare_session(paths, "coordinate a safe coding team for a risky refactor", "hermes")
             session_dir = paths.runtime_wrapper_sessions_dir / session_id
             for event_type in ("runtime_start", "worker_dispatch", "worker_result"):
                 write_runtime_observation(
@@ -240,11 +224,7 @@ class MissionControlTests(unittest.TestCase):
 
 
 def _prepared_codex_session(paths) -> tuple[str, str]:
-    started = create_or_resume_wrapper_session(paths, "safely add a feature to this repo", source="discord")
-    session_id = str(started["session"]["session_id"])
-    record_plan_decision(paths, session_id, "accept")
-    select_wrapper_session_executor(paths, session_id, "codex")
-    prepared = prepare_wrapper_session_handoff(paths, session_id, "safely add a feature to this repo")
+    session_id, prepared = prepare_session(paths, "safely add a feature to this repo", "codex")
     return session_id, str(prepared["session"]["current_run_id"])
 
 

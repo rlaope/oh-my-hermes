@@ -11,7 +11,7 @@ from __future__ import annotations
 import unittest
 
 from _tui_lines import line_text
-from test_tui_modes import SID, FakePoller, RecordingClient, ScriptedTerminal, drawn, make_app, notices, type_text
+from test_tui_modes import SID, FakePoller, RecordingClient, ScriptedTerminal, drawn, make_app, notices, submit_text, type_text
 from omh.tui import app as app_module
 from omh.tui.app import (
     QueuedLine,
@@ -222,8 +222,7 @@ class ResumeFeedbackTests(unittest.TestCase):
 
     def test_resume_by_id_or_title_sends_no_listing_first(self) -> None:
         app, client = make_app()
-        type_text(app, "/resume stored-2")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/resume stored-2")
         self.assertEqual(client.calls[0][0], "session.resume")
         self.assertFalse(any(SESSIONS_LOADING_LINE in line for line in drawn(app)))
 
@@ -259,8 +258,7 @@ class SwitchWaitTests(unittest.TestCase):
         app, client = make_app()
         rid = pick_other(app, client)
         self.assertTrue(any("switching to other…" in line for line in drawn(app)))
-        type_text(app, "do it in the other session")
-        app._on_input(Key(ENTER))
+        submit_text(app, "do it in the other session")
         self.assertEqual(submitted(client), [])  # never into live-1, which the switch closes
         self.assertTrue(any("switching to other… · 1 prompt waits for it" in line for line in drawn(app)))
         app._on_response(Response(rid, RESUMED, None))
@@ -269,12 +267,10 @@ class SwitchWaitTests(unittest.TestCase):
 
     def test_a_prompt_sent_while_new_waits_goes_to_the_new_session(self) -> None:
         app, client = make_app()
-        type_text(app, "/new")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/new")
         cid = len(client.calls)
         self.assertTrue(any("starting a new session…" in line for line in drawn(app)))
-        type_text(app, "first prompt for the new session")
-        app._on_input(Key(ENTER))
+        submit_text(app, "first prompt for the new session")
         self.assertEqual(submitted(client), [])
         app._on_response(Response(cid, {"session_id": "live-2", "stored_session_id": "s-new", "info": {}}, None))
         self.assertEqual(submitted(client), [("live-2", "first prompt for the new session")])
@@ -293,8 +289,7 @@ class SwitchWaitTests(unittest.TestCase):
     def test_a_prompt_held_for_a_switch_that_failed_comes_back(self) -> None:
         app, client = make_app()
         rid = pick_other(app, client)
-        type_text(app, "held prompt")
-        app._on_input(Key(ENTER))
+        submit_text(app, "held prompt")
         app._on_response(Response(rid, None, {"code": 4007, "message": "no such session"}))
         self.assertEqual(app.composer.text, "held prompt")
         self.assertIn("The switch did not happen, so 1 prompt held for it went back to the composer.",
@@ -304,11 +299,9 @@ class SwitchWaitTests(unittest.TestCase):
     def test_only_the_newest_switch_lands_and_an_older_answer_is_closed_again(self) -> None:
         app, client = make_app()
         app.stored_id = "s-a"
-        type_text(app, "/sessions s-b")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions s-b")
         rid_b = len(client.calls)
-        type_text(app, "/sessions s-c")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions s-c")
         rid_c = len(client.calls)
         app._on_response(Response(rid_c, {"session_id": "live-c", "stored_session_id": "s-c", "messages": [],
                                           "info": {}}, None))
@@ -359,8 +352,7 @@ class ReviewFollowUpTests(unittest.TestCase):
 
     def test_a_titled_resume_picker_waits_for_typing_too(self) -> None:
         app, client = make_app()
-        type_text(app, "/resume shared title")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/resume shared title")
         rid = len(client.calls)
         type_text(app, "typing")
         app._on_response(Response(rid, None, {"code": app_module.RESUME_REFUSED, "message": "not found"}))
@@ -377,8 +369,7 @@ class ReviewFollowUpTests(unittest.TestCase):
         app, client = make_app()
         app.stored_id = "s-a"
         for _ in range(2):
-            type_text(app, "/sessions s-b")
-            app._on_input(Key(ENTER))
+            submit_text(app, "/sessions s-b")
         self.assertEqual(len(client.named("session.resume")), 1)
         rid = len(client.calls)
         app._on_response(Response(rid, {"session_id": "s-b", "stored_session_id": "s-b", "messages": [], "info": {}},
@@ -389,8 +380,7 @@ class ReviewFollowUpTests(unittest.TestCase):
         app, client = make_app()
         app.stored_id = "s-a"
         for target in ("s-b", "s-c", "s-b"):  # back to s-b while its first switch is out: that one is newest again
-            type_text(app, f"/sessions {target}")
-            app._on_input(Key(ENTER))
+            submit_text(app, f"/sessions {target}")
         rid_b, rid_c = 1, 2
         self.assertEqual(len(client.named("session.resume")), 2)
         app._on_response(Response(rid_c, {"session_id": "s-c", "stored_session_id": "s-c", "messages": [],
@@ -404,10 +394,8 @@ class ReviewFollowUpTests(unittest.TestCase):
     def test_in_natural_order_the_stale_notice_is_said_on_the_new_screen(self) -> None:
         app, client = make_app()
         app.stored_id = "s-a"
-        type_text(app, "/sessions s-b")
-        app._on_input(Key(ENTER))
-        type_text(app, "/sessions s-c")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions s-b")
+        submit_text(app, "/sessions s-c")
         app._on_response(Response(1, {"session_id": "live-b", "stored_session_id": "s-b", "messages": [],
                                       "info": {}}, None))
         app._on_response(Response(2, {"session_id": "live-c", "stored_session_id": "s-c", "messages": [],
@@ -419,24 +407,19 @@ class ReviewFollowUpTests(unittest.TestCase):
     def test_an_older_switch_still_out_holds_nothing_once_the_newest_landed(self) -> None:
         app, client = make_app()
         app.stored_id = "s-a"
-        type_text(app, "/sessions s-b")
-        app._on_input(Key(ENTER))
-        type_text(app, "/sessions s-c")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions s-b")
+        submit_text(app, "/sessions s-c")
         app._on_response(Response(2, {"session_id": "live-c", "stored_session_id": "s-c", "messages": [],
                                       "info": {}}, None))
         self.assertFalse(any("switching to" in line for line in drawn(app)))
-        type_text(app, "for s-c")
-        app._on_input(Key(ENTER))
+        submit_text(app, "for s-c")
         self.assertEqual(submitted(client), [("live-c", "for s-c")])
 
     def test_a_stale_refusal_or_title_lookup_does_nothing(self) -> None:
         app, client = make_app()
         app.stored_id = "s-a"
-        type_text(app, "/sessions old title")
-        app._on_input(Key(ENTER))
-        type_text(app, "/sessions s-c")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions old title")
+        submit_text(app, "/sessions s-c")
         before = list(client.calls)
         app._on_response(Response(1, None, {"code": app_module.RESUME_REFUSED, "message": "not found"}))
         self.assertEqual(client.calls, before)  # no title lookup for a switch a newer one replaced
@@ -449,12 +432,10 @@ class ReviewFollowUpTests(unittest.TestCase):
             with self.subTest(listed=listed):
                 app, client = make_app()
                 app.stored_id = "s-a"
-                type_text(app, "/sessions old title")
-                app._on_input(Key(ENTER))
+                submit_text(app, "/sessions old title")
                 app._on_response(Response(1, None, {"code": app_module.RESUME_REFUSED, "message": "not found"}))
                 lookup = len(client.calls)
-                type_text(app, "/sessions s-c")
-                app._on_input(Key(ENTER))
+                submit_text(app, "/sessions s-c")
                 calls = len(client.calls)
                 app._on_response(Response(lookup, {"sessions": listed}, None))
                 self.assertEqual(len(client.calls), calls)  # nothing resumed for the replaced switch
@@ -462,10 +443,8 @@ class ReviewFollowUpTests(unittest.TestCase):
 
     def test_a_stale_create_refusal_says_nothing(self) -> None:
         app, client = make_app()
-        type_text(app, "/new")
-        app._on_input(Key(ENTER))
-        type_text(app, "/sessions s-c")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/new")
+        submit_text(app, "/sessions s-c")
         app._on_response(Response(1, None, {"code": 5000, "message": "no"}))
         self.assertNotIn("Could not start a new session", " ".join(notices(app)))
 
@@ -473,8 +452,7 @@ class ReviewFollowUpTests(unittest.TestCase):
         app, client = make_app()
         app.plan_mode = True
         rid = pick_other(app, client)
-        type_text(app, "plan this")
-        app._on_input(Key(ENTER))
+        submit_text(app, "plan this")
         self.assertEqual([method for method, _params in client.calls[rid:]], [])
         app._on_response(Response(rid, RESUMED, None))
         sent = [params for method, params in client.calls[rid:] if method in ("slash.exec", "command.dispatch")]
@@ -484,8 +462,7 @@ class ReviewFollowUpTests(unittest.TestCase):
         now = [100.0]
         app, client = make_app(clock=lambda: now[0])
         app.stored_id = "s-a"
-        type_text(app, "/sessions s-b")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions s-b")
         now[0] += app_module.CALL_ANSWER_SECONDS
         app._expire_calls()
         app._on_response(Response(1, {"session_id": "live-b", "stored_session_id": "s-b", "messages": [],
@@ -506,12 +483,10 @@ class VerificationFollowUpTests(unittest.TestCase):
                 app.stored_id = "s-a"
                 ids = {}
                 for target in ("s-t", "s-u", "s-t", "s-v"):
-                    type_text(app, f"/sessions {target}")
-                    app._on_input(Key(ENTER))
+                    submit_text(app, f"/sessions {target}")
                     ids.setdefault(target, len(client.calls))
                 self.assertEqual(len(client.named("session.resume")), 3)
-                type_text(app, "for v")
-                app._on_input(Key(ENTER))
+                submit_text(app, "for v")
                 self.assertEqual(submitted(client), [])
                 answers = [("s-t", "live-t"), ("s-u", "live-u"), ("s-v", "live-v")]
                 for stored, sid in (reversed(answers) if order == "newest first" else answers):
@@ -528,8 +503,7 @@ class VerificationFollowUpTests(unittest.TestCase):
         app.stored_id = "s-a"
         type_text(app, "/sessions s-b")
         app._on_input(Key(ENTER))  # slow
-        type_text(app, "/resume title of b")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/resume title of b")
         app._on_response(Response(2, None, {"code": app_module.RESUME_REFUSED, "message": "not found"}))
         lookup = len(client.calls)
         app._on_response(Response(lookup, {"sessions": [{"id": "s-b", "resolved_id": "s-b", "title": "title of b"}]},
@@ -555,18 +529,15 @@ class VerificationFollowUpTests(unittest.TestCase):
     def test_already_in_the_session_sends_what_was_held_there(self) -> None:
         app, client = make_app()
         rid = pick_other(app, client)
-        type_text(app, "held prompt")
-        app._on_input(Key(ENTER))
+        submit_text(app, "held prompt")
         landed(app, rid, SID, "s-current")  # Hermes answered with the session the TUI is in
         self.assertEqual(submitted(client), [(SID, "held prompt")])
 
     def test_a_switch_back_to_this_session_sends_what_was_held(self) -> None:
         app, client = make_app()
         pick_other(app, client)
-        type_text(app, "held prompt")
-        app._on_input(Key(ENTER))
-        type_text(app, "/sessions s-current")
-        app._on_input(Key(ENTER))
+        submit_text(app, "held prompt")
+        submit_text(app, "/sessions s-current")
         self.assertEqual(submitted(client), [(SID, "held prompt")])
 
     def test_a_list_that_lands_over_a_waiting_session_picker_does_not_open(self) -> None:
@@ -645,8 +616,7 @@ class PickerEditTests(unittest.TestCase):
         assert app.picker is not None
         for _ in app.picker.title:
             app._on_input(Key(BACKSPACE))
-        type_text(app, title)
-        app._on_input(Key(ENTER))
+        submit_text(app, title)
 
     def test_rename_sends_session_title_and_the_answer_updates_the_row(self) -> None:
         app, client = self.opened()

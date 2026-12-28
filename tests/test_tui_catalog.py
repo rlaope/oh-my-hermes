@@ -13,7 +13,7 @@ from __future__ import annotations
 import unittest
 
 from _tui_lines import line_text
-from test_tui_modes import SID, RecordingClient, answer, make_app, notices, type_text
+from test_tui_modes import SID, RecordingClient, answer, make_app, notices, submit_text, type_text
 from omh.tui import gateway_contract as contract
 from omh.tui.app import (
     CATALOG_REFUSED_NOTICE,
@@ -66,8 +66,7 @@ class ReloadSkillsTests(unittest.TestCase):
         app, client = catalog_app()
         self.assertNotIn("/omh-spend-gate", menu_names(app, "/spend"))
         app._set_composer("")
-        type_text(app, "/reload-skills")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/reload-skills")
         self.assertEqual(client.calls, [("skills.reload", {"session_id": SID})])
         answer(app, client, {"output": RESCAN_OUTPUT, "result": {"total": 3}})
         self.assertIn(RESCAN_OUTPUT, notices(app))
@@ -81,8 +80,7 @@ class ReloadSkillsTests(unittest.TestCase):
         for code in (contract.PARAM_REJECTED, contract.METHOD_NOT_FOUND):
             with self.subTest(code=code):
                 app, client = catalog_app()
-                type_text(app, "/reload-skills")
-                app._on_input(Key(ENTER))
+                submit_text(app, "/reload-skills")
                 answer(app, client, error={"code": code, "message": "extra fields not permitted"})
                 self.assertIsNone(app.exit_code)
                 self.assertEqual(
@@ -93,8 +91,7 @@ class ReloadSkillsTests(unittest.TestCase):
 
     def test_the_alias_runs_it_too_and_without_a_session_nothing_is_sent(self) -> None:
         app, client = catalog_app()
-        type_text(app, "/reload_skills")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/reload_skills")
         self.assertEqual(client.calls, [("skills.reload", {"session_id": SID})])
         idle, idle_client = catalog_app()
         idle.sid = ""
@@ -171,8 +168,7 @@ class CatalogAnswerTests(unittest.TestCase):
 
     def test_drift_on_a_call_the_session_needs_still_ends_it(self) -> None:
         app, client = catalog_app()
-        type_text(app, "/xyz")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/xyz")
         answer(app, client, error={"code": contract.PARAM_REJECTED, "message": "extra fields not permitted"})
         self.assertEqual(app.exit_code, 1)
 

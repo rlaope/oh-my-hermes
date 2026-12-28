@@ -22,7 +22,7 @@ from _delegation_state import PARENT, homes  # noqa: E402
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.plugin_bundle.omh.named_owner_choice import note_turn_owners  # noqa: E402
 from omh.plugin_bundle.omh.tools import dag_tool  # noqa: E402
-from test_dag_tool import PROMPT, call, child_started, handoff, node, slots_table  # noqa: E402
+from test_dag_tool import PROMPT, accept_handoff, call, child_started, handoff, node, slots_table  # noqa: E402
 
 
 def calls_by_node(result: dict) -> dict[str, dict]:
@@ -36,11 +36,6 @@ def states(result: dict) -> dict[str, str]:
 
 def record_of(home, run: str = "feat") -> dict:
     return json.loads(dag_run.record_path(home.omh, PARENT, run).read_text(encoding="utf-8"))
-
-
-def accept_handoff(home, node_id: str) -> dict:
-    handoff(home, "feat", node_id)
-    return call(action="settle", run="feat", node=node_id, outcome="accepted")
 
 
 class SavedGoalLifecycleTests(unittest.TestCase):

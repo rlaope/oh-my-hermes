@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from _tui_lines import line_text
-from test_tui_modes import SID, make_app, notices as transcript_notices, type_text
+from test_tui_modes import SID, make_app, notices as transcript_notices, submit_text, type_text
 from test_tui_rewind import Clock
 from test_tui_subagents import FIRST
 
@@ -448,8 +448,7 @@ class PendingModelEffortOrderingTests(unittest.TestCase):
         self.assertIn(f"claude-opus-4{PENDING_MARK}", right)
 
         # Direct send blocked while model_asked is in flight
-        type_text(app, "hello")
-        app._on_input(Key(ENTER))
+        submit_text(app, "hello")
         self.assertEqual(client.named("prompt.submit"), [])
         self.assertEqual(app.composer.text, "hello")
 
@@ -689,8 +688,7 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
                 self.assertIn(app_module.QUEUE_HELD_SETTING_NOTICE, transcript_notices(app))
                 # Fresh send afterward works normally
                 app._on_input(Key(CHAR, "i"))
-                type_text(app, "fresh send")
-                app._on_input(Key(ENTER))
+                submit_text(app, "fresh send")
                 self.assertEqual(
                     client.named("prompt.submit"),
                     [{"session_id": SID, "text": "fresh send"}],
@@ -717,8 +715,7 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
                 self.assertTrue(app.queue_held)
                 # Fresh send afterward works normally
                 app._on_input(Key(CHAR, "i"))
-                type_text(app, "fresh send")
-                app._on_input(Key(ENTER))
+                submit_text(app, "fresh send")
                 self.assertEqual(
                     client.named("prompt.submit"),
                     [{"session_id": SID, "text": "fresh send"}],
@@ -746,8 +743,7 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         self.assertNotEqual(app.model, "model-A")
         self.assertTrue(app._pending_setting_block())
         app._on_input(Key(CHAR, "i"))
-        type_text(app, "too early")
-        app._on_input(Key(ENTER))
+        submit_text(app, "too early")
         self.assertEqual(client.named("prompt.submit"), [])
 
         app2, client2, _clock2 = self._make_armed_app()
@@ -807,8 +803,7 @@ class Lane4BlockerRegressionTests(unittest.TestCase):
         # Non-colon plan mode typed prompt + Ctrl+T while setting pending
         app.plan_mode = True
         app._on_input(Key(CHAR, "i"))  # enter INSERT
-        type_text(app, "user typed")
-        app._on_input(Key(ENTER))
+        submit_text(app, "user typed")
         pm_req = len(client.calls)
         _answer(app, pm_req, {"type": "send", "message": "wrapped plan"})
         self.assertEqual(client.named("prompt.submit"), [])

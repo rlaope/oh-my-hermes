@@ -19,7 +19,7 @@ import unittest
 
 from _tui_lines import line_text
 from test_tui_app import FakePoller, ScriptedTerminal
-from test_tui_modes import SID, answer, make_app, notices, type_text
+from test_tui_modes import SID, answer, make_app, notices, submit_text, type_text
 from test_tui_respawn import ENVIRON, STORED, RespawnClient, Spawner, crash, crashing
 from omh.tui.app import (
     AUTO_CONTINUE_ASKED,
@@ -585,8 +585,7 @@ class HermesInterruptTests(unittest.TestCase):
 
     def test_stop_with_no_turn_asks_no_stop(self) -> None:
         app, client = make_app()
-        type_text(app, "/stop")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/stop")
         self.assertEqual(len(client.named("slash.exec")), 1)
         self.assertFalse(app.stop_asked)
 
@@ -672,8 +671,7 @@ class AutoContinueTests(unittest.TestCase):
         now = [100.0]
         app, client = make_app(clock=lambda: now[0])
         streaming(app, ours=True)
-        type_text(app, "/stop")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/stop")
         app._on_event(Event("message.complete", SID, dict(HERMES_STOPPED)))
         self.assertEqual(notices(app), [INTERRUPTED_NOTICE])
         wait_out(app, now)
@@ -781,8 +779,7 @@ class AutoContinueTests(unittest.TestCase):
 
     def test_the_persons_own_prompt_meanwhile_is_the_only_one_sent(self) -> None:
         app, client, now = interrupted_by_hermes()
-        type_text(app, "do this instead")
-        app._on_input(Key(ENTER))
+        submit_text(app, "do this instead")
         wait_out(app, now)
         self.assertEqual(sent(client), ["do this instead"])
 
@@ -847,8 +844,7 @@ class AutoContinueTests(unittest.TestCase):
 
     def test_esc_after_a_prompt_sent_during_the_wait_interrupts_its_turn(self) -> None:
         app, client, now = interrupted_by_hermes()
-        type_text(app, "do this instead")
-        app._on_input(Key(ENTER))
+        submit_text(app, "do this instead")
         self.assertIsNone(app.auto_continue)  # the person's prompt took its place
         self.assertIn(AUTO_CONTINUE_HELD_NOTICE.format(why=AUTO_CONTINUE_SENT), notices(app))
         app._on_event(Event("message.start", SID, {}))
@@ -882,8 +878,7 @@ class AutoContinueTests(unittest.TestCase):
         for command in ("/stop", "/help"):
             with self.subTest(command=command):
                 app, client, now = interrupted_by_hermes()
-                type_text(app, command)
-                app._on_input(Key(ENTER))
+                submit_text(app, command)
                 self.assertIsNone(app.auto_continue)
                 self.assertIn(AUTO_CONTINUE_HELD_NOTICE.format(why=AUTO_CONTINUE_SENT), notices(app))
                 wait_out(app, now)
@@ -894,8 +889,7 @@ class AutoContinueTests(unittest.TestCase):
         app, client, now = interrupted_by_hermes()
         held = HeldSubmit("look at this", "", (), (), False, now[0])
         app.held_submits.append(held)  # one already held: the next submit waits behind it (`_hold_submit`)
-        type_text(app, "and this")
-        app._on_input(Key(ENTER))
+        submit_text(app, "and this")
         self.assertIsNone(app.auto_continue)
         self.assertIn(AUTO_CONTINUE_HELD_NOTICE.format(why=AUTO_CONTINUE_SENT), notices(app))
         wait_out(app, now)
@@ -925,8 +919,7 @@ class AutoContinueTests(unittest.TestCase):
 
     def test_new_during_the_wait_cancels_it(self) -> None:
         app, client, now = interrupted_by_hermes()
-        type_text(app, "/new")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/new")
         self.assertIsNone(app.auto_continue)
         answer(app, client, {"session_id": "live-2", "stored_session_id": "stored-2", "info": {}})
         self.assertEqual(app.stored_id, "stored-2")
@@ -935,8 +928,7 @@ class AutoContinueTests(unittest.TestCase):
 
     def test_resume_during_the_wait_cancels_it(self) -> None:
         app, client, now = interrupted_by_hermes()
-        type_text(app, "/sessions another-stored-id")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/sessions another-stored-id")
         self.assertIsNone(app.auto_continue)
         answer(app, client, {"session_id": "live-3", "stored_session_id": "another-stored-id", "info": {},
                                     "messages": []})

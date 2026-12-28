@@ -19,7 +19,7 @@ from unittest.mock import patch
 from _tui_lines import line_text
 from test_tui_app import FakePoller, ScriptedTerminal, Step
 from test_tui_choice_ui import drawn
-from test_tui_modes import SID, RecordingClient, make_app, notices, type_text
+from test_tui_modes import SID, RecordingClient, make_app, notices, submit_text, type_text
 from omh.tui import gateway_contract as contract
 from omh.tui.app import (
     CALL_ANSWER_SECONDS,
@@ -177,8 +177,7 @@ class RespawnTests(unittest.TestCase):
 
     def test_calls_still_waiting_are_forgotten_and_the_new_client_starts_past_their_ids(self) -> None:
         app, old, spawner, _now = crashing()
-        type_text(app, "/usage")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/usage")
         waiting = max(app.pending)
         crash(app, old)
         self.assertEqual(spawner.made[0].first_id, waiting + 1)
@@ -191,8 +190,7 @@ class RespawnTests(unittest.TestCase):
             raise GatewayUnavailable("the gateway stopped reading its input")
 
         old.request = refuse  # type: ignore[method-assign]
-        type_text(app, "hello")
-        app._on_input(Key(ENTER))
+        submit_text(app, "hello")
         self.assertTrue(app.respawn_reason)
         app._respawn_gateway()
         self.assertIs(app.client, spawner.made[0])
@@ -245,8 +243,7 @@ class LostCallTests(unittest.TestCase):
         app.client = old  # type: ignore[assignment]
         app.stored_id = STORED
         app._on_input(Key(CHAR, "s"))
-        type_text(app, "skip the tests folder")
-        app._on_input(Key(ENTER))
+        submit_text(app, "skip the tests folder")
         self.assertEqual([method for method, _params in old.calls], ["subagent.steer"])
         crash(app, old)
         self.assertEqual(app.composer.text, "skip the tests folder")
@@ -334,8 +331,7 @@ class NoRespawnTests(unittest.TestCase):
 
     def test_the_persons_quit_is_never_respawned(self) -> None:
         app, old, spawner, _now = crashing()
-        type_text(app, "/quit")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/quit")
         crash(app, old)
         self.assertEqual((app.exit_code, spawner.made), (0, []))
 

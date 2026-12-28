@@ -79,6 +79,11 @@ def handoff(home, run: str, node_id: str, text: str = "done") -> Path:
     return path
 
 
+def accept_handoff(home, node_id: str) -> dict:
+    handoff(home, "feat", node_id)
+    return call(action="settle", run="feat", node=node_id, outcome="accepted")
+
+
 def child_started(home, run: str, node_id: str, *, now: float | None = None) -> None:
     start(home, f"child-{node_id}", f"sa-{node_id}", f"Node {node_id} [dag:{run}/{node_id}]",
           now=time.time() if now is None else now)
@@ -251,8 +256,7 @@ class DefineTests(unittest.TestCase):
                         self.assertEqual(task["goal"], f"Node {node_id} [dag:feat/{node_id}]")
                         self.assertIn("The run goal is acceptance context, not permission to widen your SCOPE.",
                                       task["context"])
-            handoff(home, "feat", "api")
-            later = call(action="settle", run="feat", node="api", outcome="accepted")
+            later = accept_handoff(home, "api")
             self.assertIn(f"Run goal (saved):\n{goal}\n", later["calls"][0]["tasks"][0]["context"])
             stored = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
             self.assertEqual(stored["goal"], goal)
@@ -876,8 +880,7 @@ class IdentityNodeTests(unittest.TestCase):
             slots_table(home)
             choose(home, "codex")
             call(action="define", run="feat", nodes=nodes)
-            handoff(home, "feat", "plan")
-            call(action="settle", run="feat", node="plan", outcome="accepted")
+            accept_handoff(home, "plan")
             refused = call(action="export", run="feat", owner="codex")
         self.assertEqual((refused["status"], refused["reason"]),
                          ("refused", "identity_capability_unavailable"), refused)
@@ -1534,8 +1537,7 @@ class RepairTests(unittest.TestCase):
     def _failed_verify(self, home) -> None:
         slots_table(home)
         call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("verify", role="verify", depends_on=("api",))])
-        handoff(home, "feat", "api")
-        call(action="settle", run="feat", node="api", outcome="accepted")
+        accept_handoff(home, "api")
         call(action="settle", run="feat", node="verify", outcome="failed", reason="2 tests red")
 
     def test_repair_nodes_resolve_the_failed_node(self) -> None:
@@ -1543,13 +1545,10 @@ class RepairTests(unittest.TestCase):
             self._failed_verify(home)
             repaired = call(action="repair", run="feat", node="verify", nodes=[
                 node("fix", scope=("a.py",), depends_on=("api",)), node("verify2", role="verify", depends_on=("fix",))])
-            handoff(home, "feat", "fix")
-            call(action="settle", run="feat", node="fix", outcome="accepted")
-            handoff(home, "feat", "verify2")
-            fixed = call(action="settle", run="feat", node="verify2", outcome="accepted")
+            accept_handoff(home, "fix")
+            fixed = accept_handoff(home, "verify2")
             # A failed verification runs again once its repair is in; only that run satisfies it.
-            handoff(home, "feat", "verify")
-            done = call(action="settle", run="feat", node="verify", outcome="accepted")
+            done = accept_handoff(home, "verify")
         self.assertEqual([c["nodes"] for c in fixed["calls"]], [["verify"]])
         self.assertEqual(repaired["settled"]["repair_nodes"], ["fix", "verify2"])
         # No chat post was ever recorded (a TUI session): the line names no added node, the drawing shows them.
@@ -1600,8 +1599,7 @@ class RepairTests(unittest.TestCase):
                 second = call(action="repair", run="feat", node="fix", nodes=[node("retry", scope=("api.py",))])
                 states = {row["id"]: row["state"] for row in second["nodes"]}
                 assert_fields(self, states, fix="superseded", slow="running")
-                handoff(home, "feat", "retry")
-                held = call(action="settle", run="feat", node="retry", outcome="accepted")
+                held = accept_handoff(home, "retry")
                 self.assertEqual(held["state"], "running")
                 self.assertFalse(held.get("calls"), held)
                 if cancel:
@@ -1961,8 +1959,7 @@ class OneShotBudgetTests(unittest.TestCase):
                 handoff(home, "feat", item)
             call(action="settle", run="feat", node="b", outcome="accepted")
             left = call(action="settle", run="feat", node="c", outcome="accepted")
-            handoff(home, "feat", "a")
-            done = call(action="settle", run="feat", node="a", outcome="accepted")
+            done = accept_handoff(home, "a")
             record = dag_run.read_run(dag_run.record_path(home.omh, PARENT, "feat"))
         self.assertEqual(tasks_in(defined), 3)
         self.assertEqual(retried["settled"]["outcome"], "retry")
@@ -2012,8 +2009,7 @@ class OneShotBudgetTests(unittest.TestCase):
     def _failed_verify(self, home) -> None:
         call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("verify", role="verify", depends_on=("api",))])
         child_started(home, "feat", "api")
-        handoff(home, "feat", "api")
-        call(action="settle", run="feat", node="api", outcome="accepted")
+        accept_handoff(home, "api")
         child_started(home, "feat", "verify")
         call(action="settle", run="feat", node="verify", outcome="failed", reason="2 tests red")
 
@@ -2039,8 +2035,7 @@ class OneShotBudgetTests(unittest.TestCase):
                 oneshot_config(home, 2)
                 call(action="define", run="feat", nodes=[node("api", scope=("a.py",))])
                 child_started(home, "feat", "api")
-                handoff(home, "feat", "api")
-                call(action="settle", run="feat", node="api", outcome="accepted")
+                accept_handoff(home, "api")
                 path = dag_run.record_path(home.omh, PARENT, "feat")
                 before = path.read_bytes()
                 extended = call(action="extend", run="feat", node="api", nodes=extend_nodes)
@@ -2073,10 +2068,8 @@ class ExtendTests(unittest.TestCase):
         slots_table(home)
         call(action="define", run="feat", nodes=[node("api", scope=("a.py",)),
                                                  node("verify", role="verify", depends_on=("api",), label="Verify the feature")])
-        handoff(home, "feat", "api")
-        call(action="settle", run="feat", node="api", outcome="accepted")
-        handoff(home, "feat", "verify")
-        return call(action="settle", run="feat", node="verify", outcome="accepted")
+        accept_handoff(home, "api")
+        return accept_handoff(home, "verify")
 
     def test_define_preserves_a_finished_run_extended_before_the_retention_lock(self) -> None:
         with homes() as home:
@@ -2251,8 +2244,7 @@ class ExtendTests(unittest.TestCase):
             slots_table(home)
             call(action="define", run="feat", nodes=[node(name, scope=(f"src/{name}.py",)) for name in "abc"])
             for name in "abc":
-                handoff(home, "feat", name)
-                call(action="settle", run="feat", node=name, outcome="accepted")
+                accept_handoff(home, name)
             refused = call(action="extend", run="feat", nodes=[node("x", scope=("src/",))])
         self.assertEqual(refused.get("reason"), "write_scope_overlap", refused)
         self.assertEqual(refused["say"], "These nodes write overlapping paths with no edge between them: "
@@ -2310,16 +2302,13 @@ class ExtendTests(unittest.TestCase):
     def _done_after_a_superseded_repair(self, home) -> None:
         slots_table(home)
         call(action="define", run="feat", nodes=[node("api", scope=("a.py",)), node("verify", role="verify", depends_on=("api",))])
-        handoff(home, "feat", "api")
-        call(action="settle", run="feat", node="api", outcome="accepted")
+        accept_handoff(home, "api")
         call(action="settle", run="feat", node="verify", outcome="failed")
         call(action="repair", run="feat", node="verify", nodes=[node("v2", scope=("b.py",), depends_on=("api",))])
         call(action="settle", run="feat", node="v2", outcome="failed")
         call(action="repair", run="feat", node="v2", nodes=[node("v3", scope=("b.py",), depends_on=("api",))])
-        handoff(home, "feat", "v3")
-        call(action="settle", run="feat", node="v3", outcome="accepted")
-        handoff(home, "feat", "verify")
-        done = call(action="settle", run="feat", node="verify", outcome="accepted")
+        accept_handoff(home, "v3")
+        done = accept_handoff(home, "verify")
         self.assertEqual(done["state"], "done", done)
         self.assertEqual({row["id"]: row["state"] for row in done["nodes"]}["v2"], "superseded")
 
@@ -2986,8 +2975,7 @@ class ExportTests(unittest.TestCase):
     def _planned(self, home) -> dict:
         slots_table(home)  # ten free slots: the pool has room, and the coding nodes still go to the owner
         call(action="define", run="feat", goal="ship the export feature", nodes=CODING)
-        handoff(home, "feat", "plan")
-        return call(action="settle", run="feat", node="plan", outcome="accepted")
+        return accept_handoff(home, "plan")
 
     def test_with_a_chosen_owner_coding_nodes_go_to_export_and_the_rest_to_delegate_task(self) -> None:
         with homes() as home:
@@ -3071,8 +3059,7 @@ class ExportTests(unittest.TestCase):
             call(action="define", run="feat", goal="ship the export feature", nodes=nodes)
             first = call(action="export", run="feat", owner="codex")
             for node_id in ("api", "notes"):
-                handoff(home, "feat", node_id)
-                call(action="settle", run="feat", node=node_id, outcome="accepted")
+                accept_handoff(home, node_id)
             second = call(action="export", run="feat", owner="codex")
             exports = [
                 (result["fanout"], json.loads(Path(result["fanout"]["units_file"]).read_text(encoding="utf-8"))["units"],

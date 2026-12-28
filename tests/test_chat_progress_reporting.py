@@ -9,12 +9,7 @@ import _load_local_omh  # noqa: F401
 from omh.codex_progress import summarize_codex_jsonl_text
 from omh.paths import resolve_paths
 from omh.wrapper.executor_sessions import open_executor_session, record_executor_session_result
-from omh.wrapper_sessions import (
-    create_or_resume_wrapper_session,
-    prepare_wrapper_session_handoff,
-    record_plan_decision,
-    select_wrapper_session_executor,
-)
+from _wrapper_session_fixtures import prepare_session
 
 
 class ChatProgressReportingTests(unittest.TestCase):
@@ -22,11 +17,7 @@ class ChatProgressReportingTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            prepared = prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, prepared = prepare_session(paths, message, "codex")
 
             opened = open_executor_session(
                 paths,
@@ -58,11 +49,7 @@ class ChatProgressReportingTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "codex")
-            prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, _ = prepare_session(paths, message, "codex")
             open_executor_session(
                 paths,
                 session_id,
@@ -97,11 +84,7 @@ class ChatProgressReportingTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             paths = resolve_paths(Path(tmp) / ".omh", Path(tmp) / ".hermes")
             message = "risky refactor"
-            started = create_or_resume_wrapper_session(paths, message, source="discord")
-            session_id = str(started["session"]["session_id"])
-            record_plan_decision(paths, session_id, "accept")
-            select_wrapper_session_executor(paths, session_id, "generic")
-            prepare_wrapper_session_handoff(paths, session_id, message)
+            session_id, _ = prepare_session(paths, message, "generic")
 
             opened = open_executor_session(
                 paths,

@@ -19,7 +19,7 @@ from unittest.mock import patch
 from _assertions import assert_contains, assert_contains_at
 from _tui_lines import line_text
 from test_tui_app import FakePoller, ScriptedTerminal
-from test_tui_modes import RecordingClient, drawn, make_app, type_text
+from test_tui_modes import RecordingClient, drawn, make_app, submit_text, type_text
 from omh.tui.app import App, SESSION_LIST_LIMIT
 from omh.tui.gateway import ServerRequest
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, TAB, UP, Key, Paste, list_nav_step
@@ -240,8 +240,7 @@ class GuideKeyTests(unittest.TestCase):
 
     def test_help_points_at_the_key_list_instead_of_keeping_its_own(self) -> None:
         app, _client = make_app()
-        type_text(app, "/help")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/help")
         self.assertFalse(self.open(app))  # its output is the transcript's, however long
         text = app.transcript.blocks[-1].parts[0][0]
         self.assertIn("Keys: ? on an empty composer, or /keys, lists every key.", text)
@@ -277,8 +276,7 @@ class GuideKeyTests(unittest.TestCase):
         self.assertEqual((pager.vim, pager.full, pager.title), (False, True, "keys (full)"))
 
         app, _client = make_app()
-        type_text(app, "/keys vim")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/keys vim")
         self.assertIsInstance(app.pager, KeysPager)
         assert isinstance(app.pager, KeysPager)
         self.assertTrue(app.pager.vim)
@@ -1848,8 +1846,7 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         app._on_input(Key(CHAR, "q"))
         self.assertIsNone(app.pager)
 
-        type_text(app, "/keys")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/keys")
         self.assertIsInstance(app.pager, KeysPager)
         assert isinstance(app.pager, KeysPager)
         self.assertFalse(app.pager.full)
@@ -1858,8 +1855,7 @@ class DiscoveryAndFocusTests(unittest.TestCase):
         app._on_input(Key(ESCAPE))
         self.assertIsNone(app.pager)
 
-        type_text(app, "/keys full")
-        app._on_input(Key(ENTER))
+        submit_text(app, "/keys full")
         self.assertIsInstance(app.pager, KeysPager)
         assert isinstance(app.pager, KeysPager)
         self.assertTrue(app.pager.full)
