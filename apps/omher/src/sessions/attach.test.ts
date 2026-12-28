@@ -4,9 +4,9 @@
 import { quietBridge as bridgeStub } from "../state/__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
 import { bytesOf, inlinePicture, INLINE_MAX, parseSentFiles, pathsTyped, putSentFiles, shellQuote, wireText } from "./attach";
-import { MockHost, type MockCall } from "./host";
+import { mockSession, wait } from "./__fixtures__/mockSession";
 import { createSessions } from "./sessions";
-import { createStore, type OutFile } from "../state/store";
+import type { OutFile } from "../state/store";
 
 describe("attach helpers", () => {
   it("pictures the agents read themselves, up to 5 MB; everything else is named by path", () => {
@@ -59,18 +59,7 @@ describe("attach helpers", () => {
 // ---- the sessions store with the mock host ------------------------------------------------------
 
 function setup() {
-  const g: Record<string, unknown> = { __omherMockAgents: ["claude", "codex", "omo", "omh"] };
-  const host = new MockHost(g);
-  const store = createStore(bridgeStub());
-  const storage = new Map<string, string>();
-  (globalThis as { localStorage?: unknown }).localStorage = {
-    getItem: (k: string) => storage.get(k) ?? null,
-    setItem: (k: string, v: string) => void storage.set(k, v),
-    removeItem: (k: string) => void storage.delete(k),
-  };
-  const ss = createSessions(host, () => store);
-  const calls = () => (g.__omherSessionCalls as MockCall[] | undefined) ?? [];
-  return { ss, store, calls, storage, g, host };
+  return mockSession({ __omherMockAgents: ["claude", "codex", "omo", "omh"] }, bridgeStub);
 }
 
 const out = (name: string, text: string, kind: OutFile["kind"] = "file"): OutFile => ({
@@ -81,8 +70,6 @@ const out = (name: string, text: string, kind: OutFile["kind"] = "file"): OutFil
   attach: kind === "image" ? "image" : "file",
   read: async () => btoa(text),
 });
-
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function running(ss: ReturnType<typeof setup>["ss"], agent: "claude" | "codex" | "omo" = "claude", store?: ReturnType<typeof setup>["store"]) {
   await ss.loadAgents();

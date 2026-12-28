@@ -2,30 +2,16 @@
 // ⌘N / ⌘⇧] / ⌘⇧[ shortcuts and the asks count.
 import { quietBridge as bridgeStub } from "../state/__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
-import { MockHost, type MockCall } from "./host";
-import { createSessions } from "./sessions";
+import { mockSession, wait } from "./__fixtures__/mockSession";
 import { ageOf, rowMenuItems, sessionMatches } from "./SessionsSection";
-import { createStore } from "../state/store";
 import { shortcutFor, stepSession } from "../app/shortcuts";
 import { badgeCount } from "../app/badge";
 import type { SessionRec } from "./agents";
 
 function setup() {
-  const g: Record<string, unknown> = { __omherMockAgents: ["claude", "codex", "omh"] };
-  const host = new MockHost(g);
-  const store = createStore(bridgeStub());
-  const storage = new Map<string, string>();
-  (globalThis as { localStorage?: unknown }).localStorage = {
-    getItem: (k: string) => storage.get(k) ?? null,
-    setItem: (k: string, v: string) => void storage.set(k, v),
-    removeItem: (k: string) => void storage.delete(k),
-  };
-  const ss = createSessions(host, () => store);
-  const calls = () => (g.__omherSessionCalls as MockCall[] | undefined) ?? [];
+  const { ss, store, calls, g, host } = mockSession({ __omherMockAgents: ["claude", "codex", "omh"] }, bridgeStub);
   return { ss, store, calls, g, host };
 }
-
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const live = (p: Partial<SessionRec>): SessionRec => ({ id: "s1", agent: "claude", cwd: "/w/web-app", startedAt: 1, status: "running", view: "chat", ...p });
 
 describe("the row menu", () => {

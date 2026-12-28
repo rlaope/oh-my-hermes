@@ -66,6 +66,10 @@ afterEach(() => {
 function row(kind: MessageItem["kind"], text: string) {
   env.chat.items.push({ id: String(env.chat.items.length), kind, text, ts: 1 });
 }
+function replyAndWait(text: string, ms: number) {
+  row("assistant", text);
+  vi.advanceTimersByTime(ms);
+}
 function open() {
   vi.useFakeTimers();
   vi.stubGlobal("window", Object.assign(new EventTarget(), { setInterval, clearInterval, setTimeout, clearTimeout }));
@@ -88,12 +92,15 @@ async function connect() {
   };
   const delegate = (id: string) => env.handlers!.onDelegation(id, [...transcript]);
   // Timing-boundary cases drive each step separately.
-  const sayAndDelegate = (text: string, id: string) => {
+  const requestDelegation = (text: string, id: string) => {
     say(text);
     delegate(id);
+  };
+  const sayAndDelegate = (text: string, id: string) => {
+    requestDelegation(text, id);
     vi.advanceTimersByTime(1500);
   };
-  return { stop, submit, say, delegate, sayAndDelegate, end: ui.end };
+  return { stop, submit, say, delegate, requestDelegation, sayAndDelegate, end: ui.end };
 }
 
 async function call() {
@@ -285,13 +292,12 @@ it.each(["background", "last turn", "older turn"])("waits for outstanding work o
       dispatch({ type: "event", now: 1500, ev: { event: "turn.end", bot, outcome: "done" } });
     }
   }
-  const { sayAndDelegate, say, delegate, submit } = await connect();
+  const { sayAndDelegate, requestDelegation, submit } = await connect();
   env.handlers!.onReady?.();
   vi.advanceTimersByTime(300);
   expect(env.update).toHaveBeenLastCalledWith("thinking");
   expect(env.speak).not.toHaveBeenCalled();
-  say("busy aside");
-  delegate("busy");
+  requestDelegation("busy aside", "busy");
   if (where === "background") dispatch({ type: "event", now: 2000, ev: { event: "chat.bg", bot, bg_waiting: 0 } });
   else child("done", 2000);
   vi.advanceTimersByTime(1500);
@@ -357,11 +363,10 @@ it("does not let a later answer settle an earlier preview-only exchange", async 
 
 it("does not replay busy speech when queued work settles during the reconnect hold", async () => {
   Object.assign(env.chat, { loaded: true, sessionId: "s", queue: ["queued"] });
-  const { sayAndDelegate, say, delegate, submit, end } = await connect();
+  const { sayAndDelegate, requestDelegation, submit, end } = await connect();
   env.handlers!.onReady?.();
   expect(env.update).toHaveBeenLastCalledWith("thinking");
-  say("busy aside");
-  delegate("busy");
+  requestDelegation("busy aside", "busy");
   Object.assign(env.chat, { queue: [] });
   vi.advanceTimersByTime(1500);
   expect(submit).not.toHaveBeenCalled();
@@ -385,21 +390,18 @@ it.each([false, true])("keeps the newest settled text within the history budget 
 });
 
 it("holds an early delegation through the last word and isolates the next request", async () => {
-  const { sayAndDelegate, say, delegate, submit } = await connect();
-  say("Check A.");
-  delegate("one");
+  const { sayAndDelegate, requestDelegation, say, submit } = await connect();
+  requestDelegation("Check A.", "one");
   vi.advanceTimersByTime(1300);
   say("Okay", "assistant");
-  say(" Do not run it.");
-  delegate("one");
+  requestDelegation(" Do not run it.", "one");
   vi.advanceTimersByTime(1499);
   expect(submit).not.toHaveBeenCalled();
   vi.advanceTimersByTime(1);
   expect(submit).toHaveBeenCalledExactlyOnceWith("Check A. Do not run it.", {
     surface: "voice-live", voice_context: "User: Check A. Do not run it.",
   });
-  row("assistant", "done");
-  vi.advanceTimersByTime(150);
+  replyAndWait("done", 150);
   say("Done", "assistant");
   sayAndDelegate("New CPU question", "two");
   expect(submit.mock.calls.map(c => c[0])).toEqual(["Check A. Do not run it.", "New CPU question"]);
@@ -407,9 +409,8 @@ it("holds an early delegation through the last word and isolates the next reques
 });
 
 it.each(["stop", "취소", "end call"])("cancels before submission on a trailing %s without a spoken acknowledgement", async (word) => {
-  const { say, delegate, submit } = await connect();
-  say("Delete file.");
-  delegate("one");
+  const { requestDelegation, say, submit } = await connect();
+  requestDelegation("Delete file.", "one");
   say(" " + word);
   vi.advanceTimersByTime(1500);
   expect(submit).not.toHaveBeenCalled();
@@ -417,19 +418,16 @@ it.each(["stop", "취소", "end call"])("cancels before submission on a trailing
 });
 
 it("does not turn a busy follow-up into a command if the first finishes during the hold", async () => {
-  const { say, delegate, submit } = await call();
-  say("busy");
-  delegate("two");
-  row("assistant", "done");
-  vi.advanceTimersByTime(2000);
+  const { requestDelegation, submit } = await call();
+  requestDelegation("busy", "two");
+  replyAndWait("done", 2000);
   expect(submit).toHaveBeenCalledOnce();
   expect(env.speak).toHaveBeenCalledWith("two", expect.stringContaining("still in progress"));
 });
 
 it.each([6500, 6501])("judges the original deadline even if its callback is late (last word at %i)", async last => {
-  const { say, delegate, submit } = await connect();
-  say("Delete");
-  delegate("one");
+  const { requestDelegation, say, submit } = await connect();
+  requestDelegation("Delete", "one");
   for (const word of [" the", " current", " backup", " but"]) {
     vi.advanceTimersByTime(1300);
     say(word);
@@ -450,13 +448,10 @@ it.each([6500, 6501])("judges the original deadline even if its callback is late
 });
 
 it.each([" stop", " 취소", " end call"])("keeps all replacement boundaries for %s", async stop => {
-  const { say, delegate, submit } = await connect();
-  say("Delete");
-  delegate("one");
-  say(" file.");
-  delegate("two");
-  say(stop.slice(0, 2));
-  delegate("three");
+  const { requestDelegation, say, submit } = await connect();
+  requestDelegation("Delete", "one");
+  requestDelegation(" file.", "two");
+  requestDelegation(stop.slice(0, 2), "three");
   say(stop.slice(2));
   vi.advanceTimersByTime(1500);
   expect(submit).not.toHaveBeenCalled();
@@ -464,9 +459,8 @@ it.each([" stop", " 취소", " end call"])("keeps all replacement boundaries for
 });
 
 it.each(["word", "replacement", "both", "store only"])("remembers a busy transition during the hold: %s", async overlap => {
-  const { say, delegate, submit } = await connect();
-  say("Delete");
-  delegate("one");
+  const { requestDelegation, say, delegate, submit } = await connect();
+  requestDelegation("Delete", "one");
   env.chat.turn = { id: "typed", streaming: "" };
   if (overlap === "store only") for (const notify of env.listeners) notify();
   if (overlap === "word" || overlap === "both") say(" file.");
@@ -503,9 +497,8 @@ it("does not restart a watcher when a late stop timer closes the call inside a t
 });
 
 it("refuses an unfinished request at the original cap and cannot replay its tail", async () => {
-  const { sayAndDelegate, say, delegate, submit } = await connect();
-  say("start");
-  delegate("one");
+  const { sayAndDelegate, requestDelegation, say, delegate, submit } = await connect();
+  requestDelegation("start", "one");
   for (let i = 0; i < 7; i++) {
     vi.advanceTimersByTime(1000);
     say(" more");
@@ -522,9 +515,8 @@ it("refuses an unfinished request at the original cap and cannot replay its tail
 });
 
 it.each(["hangup", "remote", "pagehide"])("discards a pending delegation on %s", async how => {
-  const { say, delegate, submit, end } = await connect();
-  say("check");
-  delegate("one");
+  const { requestDelegation, submit, end } = await connect();
+  requestDelegation("check", "one");
   if (how === "hangup") end();
   else if (how === "remote") env.handlers!.onClosed("closed", null);
   else window.dispatchEvent(new Event("pagehide"));
@@ -546,8 +538,7 @@ it("claims only the last settled request immediately, even without an assistant 
 it("does not execute a busy aside whose delegation arrives after completion", async () => {
   const { say, delegate, submit } = await call();
   say("aside");
-  row("assistant", "done");
-  vi.advanceTimersByTime(300);
+  replyAndWait("done", 300);
   delegate("two");
   vi.advanceTimersByTime(1500);
   expect(submit).toHaveBeenCalledOnce();
@@ -562,9 +553,8 @@ it("does not recycle an unclaimed request after the context window", async () =>
 });
 
 it("does not submit a clipped command after exceeding the transcript bound", async () => {
-  const { say, delegate, submit } = await connect();
-  say("Do not");
-  delegate("one");
+  const { requestDelegation, say, submit } = await connect();
+  requestDelegation("Do not", "one");
   for (let i = 0; i < 80; i++) say(" delete");
   vi.advanceTimersByTime(1500);
   expect(submit).not.toHaveBeenCalled();
@@ -572,12 +562,11 @@ it("does not submit a clipped command after exceeding the transcript bound", asy
 });
 
 it("keeps a prior spoken clarification as history, not as part of the delegated command", async () => {
-  const { say, delegate, submit } = await connect();
+  const { requestDelegation, say, submit } = await connect();
   say("Check the weather.");
   say("Which city?", "assistant");
   vi.advanceTimersByTime(1800);
-  say("Seoul");
-  delegate("one");
+  requestDelegation("Seoul", "one");
   say("Okay", "assistant");
   say(", tomorrow.");
   vi.advanceTimersByTime(1500);
@@ -587,9 +576,8 @@ it("keeps a prior spoken clarification as history, not as part of the delegated 
 });
 
 it("does not lose a qualifier to a burst of assistant transcript deltas", async () => {
-  const { say, delegate, submit } = await connect();
-  say("Do not");
-  delegate("one");
+  const { requestDelegation, say, submit } = await connect();
+  requestDelegation("Do not", "one");
   for (let i = 0; i < 90; i++) say(".", "assistant");
   say(" delete");
   vi.advanceTimersByTime(1500);
@@ -597,16 +585,13 @@ it("does not lose a qualifier to a burst of assistant transcript deltas", async 
 });
 
 it("keeps a word split across the handoff and sends one result to the latest id", async () => {
-  const { say, delegate, submit } = await connect();
-  say("프로세");
-  delegate("one");
+  const { requestDelegation, delegate, submit } = await connect();
+  requestDelegation("프로세", "one");
   vi.advanceTimersByTime(1499);
-  say("서 수");
-  delegate("two");
+  requestDelegation("서 수", "two");
   delegate("one");
   vi.advanceTimersByTime(1500);
-  row("assistant", "16");
-  vi.advanceTimersByTime(300);
+  replyAndWait("16", 300);
   delegate("three");
   vi.advanceTimersByTime(1500);
   expect(submit.mock.calls.map(c => c[0])).toEqual(["프로세서 수"]);
@@ -615,9 +600,8 @@ it("keeps a word split across the handoff and sends one result to the latest id"
 
 it("drops a held delegation when the same bot switches chat sessions", async () => {
   Object.assign(env.chat, { sessionId: "before" });
-  const { say, delegate, submit } = await connect();
-  say("private task");
-  delegate("one");
+  const { requestDelegation, submit } = await connect();
+  requestDelegation("private task", "one");
   Object.assign(env.chat, { sessionId: "after" });
   vi.advanceTimersByTime(1500);
   expect(submit).not.toHaveBeenCalled();
@@ -625,12 +609,11 @@ it("drops a held delegation when the same bot switches chat sessions", async () 
 });
 
 it("prioritizes a correction over old history at the bridge context limit", async () => {
-  const { say, delegate, submit } = await connect();
+  const { requestDelegation, say, submit } = await connect();
   say("old");
   say("a".repeat(6100), "assistant");
   vi.advanceTimersByTime(1550);
-  say("Check A.");
-  delegate("one");
+  requestDelegation("Check A.", "one");
   say(" No, B only.");
   vi.advanceTimersByTime(1500);
   const context = submit.mock.calls[0][1].voice_context!;
@@ -672,13 +655,11 @@ it.each([
   ["삭제하지 말고 ", "목록만 보여 줘"],
   ["프로세", "서 수"],
 ])("keeps interleaved user deltas once: %s", async (first, last) => {
-  const { say, delegate, submit } = await call();
-  row("assistant", "done");
-  vi.advanceTimersByTime(300);
+  const { requestDelegation, say, delegate, submit } = await call();
+  replyAndWait("done", 300);
   say(first);
   say("Sure", "assistant");
-  say(last);
-  delegate("two");
+  requestDelegation(last, "two");
   delegate("two");
   vi.advanceTimersByTime(1500);
   expect(submit.mock.calls.map(c => c[0])).toEqual(["first", first + last]);
@@ -686,8 +667,7 @@ it.each([
 
 it("does not join a settled previous exchange to an interleaved request", async () => {
   const { sayAndDelegate, say, submit } = await call();
-  row("assistant", "done");
-  vi.advanceTimersByTime(300);
+  replyAndWait("done", 300);
   say("old topic");
   say("reply", "assistant");
   vi.advanceTimersByTime(2500);
@@ -697,8 +677,7 @@ it("does not join a settled previous exchange to an interleaved request", async 
 
 it("preserves an interleaved request after an older unrelated exchange", async () => {
   const { sayAndDelegate, say, submit } = await call();
-  row("assistant", "done");
-  vi.advanceTimersByTime(300);
+  replyAndWait("done", 300);
   say("old topic");
   say("reply", "assistant");
   vi.advanceTimersByTime(2500);
@@ -710,8 +689,7 @@ it("preserves an interleaved request after an older unrelated exchange", async (
 
 it("does not run an interrupted request after a stop command", async () => {
   const { sayAndDelegate, say, submit, end } = await call();
-  row("assistant", "done");
-  vi.advanceTimersByTime(300);
+  replyAndWait("done", 300);
   say("do this ");
   say("Okay", "assistant");
   sayAndDelegate("취소", "two");
@@ -722,8 +700,7 @@ it("does not run an interrupted request after a stop command", async () => {
 
 it.each([" ", "", "  "])("ignores trailing whitespace %j on a settled exchange", async (space) => {
   const { sayAndDelegate, say, submit } = await call();
-  row("assistant", "done");
-  vi.advanceTimersByTime(300);
+  replyAndWait("done", 300);
   say("old topic ");
   say("reply", "assistant");
   say(space);
@@ -733,15 +710,13 @@ it.each([" ", "", "  "])("ignores trailing whitespace %j on a settled exchange",
 });
 
 it.each([["st", "op"], ["취", "소"], ["end ", "call"]])("honors a split cancellation starting with %s", async (prefix, suffix) => {
-  const { say, delegate, submit } = await call();
-  row("assistant", "done");
-  vi.advanceTimersByTime(300);
+  const { requestDelegation, say, submit } = await call();
+  replyAndWait("done", 300);
   say("Delete file. ");
   say("Okay", "assistant");
   say(prefix);
   say("...", "assistant");
-  say(suffix);
-  delegate("two");
+  requestDelegation(suffix, "two");
   vi.advanceTimersByTime(1500);
   expect(submit.mock.calls.map(c => c[0])).toEqual(["first"]);
   expect(env.close).toHaveBeenCalledOnce();
@@ -753,15 +728,13 @@ it.each([
   ["Explain good", "b", "ye"],
   ["예약", "취", "소"],
 ])("does not turn the end of a word into a stop after %s", async (prefix, mid, tail) => {
-  const { say, delegate, submit } = await call();
-  row("assistant", "done");
-  vi.advanceTimersByTime(300);
+  const { requestDelegation, say, submit } = await call();
+  replyAndWait("done", 300);
   say(prefix);
   say("Okay", "assistant");
   say(mid);
   say("...", "assistant");
-  say(tail);
-  delegate("two");
+  requestDelegation(tail, "two");
   vi.advanceTimersByTime(1500);
   expect(submit.mock.calls.map(c => c[0])).toEqual(["first", prefix + mid + tail]);
   expect(env.close).not.toHaveBeenCalled();
@@ -769,8 +742,7 @@ it.each([
 
 it.each([" ", ".", "!"])("keeps a stop boundary at %j before a cancellation", async (separator) => {
   const { sayAndDelegate, say, submit } = await call();
-  row("assistant", "done");
-  vi.advanceTimersByTime(300);
+  replyAndWait("done", 300);
   say("Look up flights");
   say(separator);
   say("Okay", "assistant");
@@ -783,8 +755,7 @@ it.each([" ", ".", "!"])("keeps a stop boundary at %j before a cancellation", as
 
 it("keeps a stop word inside a longer phrase as ordinary text", async () => {
   const { sayAndDelegate, say, submit } = await call();
-  row("assistant", "done");
-  vi.advanceTimersByTime(300);
+  replyAndWait("done", 300);
   say("Check ");
   say("Okay", "assistant");
   say("st");
@@ -795,8 +766,7 @@ it("keeps a stop word inside a longer phrase as ordinary text", async () => {
 
 it("never promotes assistant context when the latest user turn is whitespace", async () => {
   const { sayAndDelegate, say, submit } = await call();
-  row("assistant", "done");
-  vi.advanceTimersByTime(300);
+  replyAndWait("done", 300);
   say("check status");
   say("I will check", "assistant");
   sayAndDelegate(" ", "two");
@@ -818,14 +788,13 @@ async function reducerChat(empty = false) {
 
 it.each(["during", "before", "admitted", "failed during"])("isolates an optimistic typed send before turn.start: %s", async when => {
   const dispatch = await reducerChat(true);
-  const { sayAndDelegate, say, delegate, submit } = await connect();
+  const { sayAndDelegate, requestDelegation, submit } = await connect();
   const bot = "bot", id = "local-1";
   submit.mockImplementation(text => dispatch({ type: "local.user", bot, id: "local-2", text, now: 2500 }));
   const typed = () => dispatch({ type: "local.user", bot, id, text: "typed task", now: 2000 });
   if (when === "before" || when === "admitted") typed();
   if (when === "admitted") dispatch({ type: "send.ok", bot, id, admissionKey: "typed", now: 2100 });
-  say("voice task");
-  delegate("one");
+  requestDelegation("voice task", "one");
   vi.advanceTimersByTime(1499);
   if (when === "during" || when === "failed during") typed();
   if (when === "failed during") dispatch({ type: "send.failed", bot, id, error: "offline" });
@@ -956,10 +925,9 @@ it.each(["mine", "other"])("matches a persistent input added after turn.end: %s"
 
 it("dropping a queued goal releases only fresh speech", async () => {
   const dispatch = await reducerChat(true);
-  const { sayAndDelegate, say, delegate, submit } = await connect();
+  const { sayAndDelegate, requestDelegation, submit } = await connect();
   const bot = "bot", id = "local-held";
-  say("do not replay");
-  delegate("old");
+  requestDelegation("do not replay", "old");
   dispatch({ type: "local.user", bot, id, text: "/goal check", held: true, now: 1000 });
   dispatch({ type: "queue.drop", bot, id });
   vi.advanceTimersByTime(1500);
@@ -1062,8 +1030,7 @@ it("never interrupts and resubmits a repeated delegation", async () => {
 
 it("does not replay earlier speech or use an assistant reply as a command", async () => {
   const { submit, sayAndDelegate, delegate, say } = await call();
-  row("assistant", "answer");
-  vi.advanceTimersByTime(300);
+  replyAndWait("answer", 300);
   say("answer", "assistant");
   delegate("two");
   vi.advanceTimersByTime(1500);
@@ -1074,8 +1041,7 @@ it("does not replay earlier speech or use an assistant reply as a command", asyn
 
 it("does not replay old speech when a timestamp window omits the last consumed fragment", async () => {
   const { say, delegate, submit } = await call();
-  row("assistant", "answer");
-  vi.advanceTimersByTime(300);
+  replyAndWait("answer", 300);
   say("reply", "assistant");
   delegate("two");
   vi.advanceTimersByTime(1500);
@@ -1086,8 +1052,7 @@ it("does not replay old speech when a timestamp window omits the last consumed f
   env.handlers!.onTranscript?.(later);
   context("three", [previous, later]);
   vi.advanceTimersByTime(1500);
-  row("assistant", "result");
-  vi.advanceTimersByTime(300);
+  replyAndWait("result", 300);
   const late = { speaker: "assistant" as const, text: "ok", startMs: 300_015, endMs: 300_020 };
   env.handlers!.onTranscript?.(late);
   context("four", [previous, late]);
@@ -1101,24 +1066,21 @@ it("keeps the request through a slow start and a long running turn", async () =>
   env.chat.turn = { id: "run", streaming: "" };
   vi.advanceTimersByTime(45_000);
   env.chat.turn = null;
-  row("assistant", "answer");
-  vi.advanceTimersByTime(300);
+  replyAndWait("answer", 300);
   expect(env.speak).toHaveBeenCalledWith("one", "answer");
 });
 
 it("does not attribute another user's reply to the pending delegation", async () => {
   await call();
   row("user", "unrelated");
-  row("assistant", "not ours");
-  vi.advanceTimersByTime(300);
+  replyAndWait("not ours", 300);
   expect(env.speak).not.toHaveBeenCalled();
 });
 
 it("leaves the answer in chat and surfaces a failed handoff without retrying", async () => {
   const { submit } = await call();
   env.speak.mockReturnValueOnce(false);
-  row("assistant", "answer");
-  vi.advanceTimersByTime(1000);
+  replyAndWait("answer", 1000);
   expect(env.close).toHaveBeenCalledTimes(1);
   expect(env.update).toHaveBeenCalledWith(expect.objectContaining({ head: "voice.liveEnded" }));
   expect(env.chat.items.at(-1)?.text).toBe("answer");
@@ -1132,8 +1094,7 @@ it("does not confuse an interim note with the actual answer that arrives after t
   vi.advanceTimersByTime(300);
   env.chat.turn = null;
   Object.assign(env.chat, { lastTurn: { id: "run", outcome: "done", answerId: "final" } });
-  row("assistant", "intermediate");
-  vi.advanceTimersByTime(300);
+  replyAndWait("intermediate", 300);
   expect(env.speak).not.toHaveBeenCalled();
   env.chat.items.push({ kind: "assistant", text: "result", id: "final", ts: 2 });
   vi.advanceTimersByTime(300);
@@ -1154,8 +1115,7 @@ it("isolates a busy follow-up and dispatches only genuinely new speech after com
   sayAndDelegate("busy", "two");
   vi.advanceTimersByTime(300);
   env.chat.turn = null;
-  row("assistant", "result");
-  vi.advanceTimersByTime(300);
+  replyAndWait("result", 300);
   expect(env.speak).toHaveBeenCalledWith("one", "result");
   expect(stop).not.toHaveBeenCalled();
   sayAndDelegate("next", "three");
@@ -1166,8 +1126,7 @@ it("ignores late callbacks after hangup", async () => {
   const { sayAndDelegate, submit, end } = await call();
   end();
   sayAndDelegate("late", "two");
-  row("assistant", "late");
-  vi.advanceTimersByTime(300);
+  replyAndWait("late", 300);
   expect(submit).toHaveBeenCalledTimes(1);
   expect(env.speak).not.toHaveBeenCalled();
 });

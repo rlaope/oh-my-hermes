@@ -5,9 +5,7 @@ import { quietBridge as bridgeStub } from "../state/__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
 import { AGENTS, draftAgent, draftFolder, folderChoices, INSTALL, installLine, lastAgent, menuOrder, menuParts, missingNote, registerAcp, rowModel, type AcpRow, type AgentInfo, type Recent, type SessionRec } from "./agents";
 import shellList from "./mockAcpAgents.json";
-import { MockHost, type MockCall } from "./host";
-import { createSessions } from "./sessions";
-import { createStore } from "../state/store";
+import { mockSession, wait } from "./__fixtures__/mockSession";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
 
 /** The shell's look-up: the built-ins, then the generic ACP agents with their rows (the copy a Rust test pins). */
@@ -110,21 +108,11 @@ describe("draft defaults", () => {
 // ---- the sessions store with the mock host ------------------------------------------------------
 
 function setup(installed = ["claude", "codex", "omh", "grok"], recent: Recent[] = []) {
-  const g: Record<string, unknown> = { __omherMockAgents: installed };
-  const host = new MockHost(g);
-  const store = createStore(bridgeStub());
-  const storage = new Map<string, string>([["omher.sessions.recent", JSON.stringify(recent)]]);
-  (globalThis as { localStorage?: unknown }).localStorage = {
-    getItem: (k: string) => storage.get(k) ?? null,
-    setItem: (k: string, v: string) => void storage.set(k, v),
-    removeItem: (k: string) => void storage.delete(k),
-  };
-  const ss = createSessions(host, () => store);
-  const calls = () => (g.__omherSessionCalls as MockCall[] | undefined) ?? [];
+  const { ss, store, calls, storage, g } = mockSession({ __omherMockAgents: installed }, bridgeStub,
+    () => new Map([["omher.sessions.recent", JSON.stringify(recent)]]),
+  );
   return { ss, store, calls, storage, g };
 }
-
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("a New session chat", () => {
   it("opens at once on the last agent and folder, starts nothing, and is reused while it is open", async () => {

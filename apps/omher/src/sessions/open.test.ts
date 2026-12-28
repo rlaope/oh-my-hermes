@@ -3,9 +3,8 @@
 // (no `open`) comes back exactly as it did.
 import { describe, expect, it } from "vitest";
 import { AGENTS, draftOpen, HERMES_LABEL, opensAs, parseOpens, sessionMode, type AgentId, type AgentInfo } from "./agents";
-import { MockHost, type MockCall } from "./host";
-import { createSessions } from "./sessions";
-import { createStore, type BridgeLike } from "../state/store";
+import { mockSession, wait } from "./__fixtures__/mockSession";
+import type { BridgeLike } from "../state/store";
 import { buildResume, parseResume, RESUME_KEY, RESUME_VERSION, type SavedSession } from "../app/resume";
 
 const info = (installed: AgentId[], omh: "omh" | "hermes" = "omh"): AgentInfo[] =>
@@ -84,22 +83,14 @@ function bridgeStub(): BridgeLike {
 }
 
 function setup(installed: string[], storedOpens?: Record<string, string>, more: Record<string, unknown> = {}) {
-  const g: Record<string, unknown> = { __omherMockAgents: installed, ...more };
-  const host = new MockHost(g);
-  const store = createStore(bridgeStub());
-  const storage = new Map<string, string>();
-  if (storedOpens) storage.set("omher.sessions.open", JSON.stringify(storedOpens));
-  (globalThis as { localStorage?: unknown }).localStorage = {
-    getItem: (k: string) => storage.get(k) ?? null,
-    setItem: (k: string, v: string) => void storage.set(k, v),
-    removeItem: (k: string) => void storage.delete(k),
-  };
-  const ss = createSessions(host, () => store);
-  const calls = () => ((g.__omherSessionCalls as MockCall[] | undefined) ?? []).filter((c) => c.op !== "reset" && !c.op.startsWith("file.") && !c.op.startsWith("history."));
+  const { ss, storage, calls: allCalls } = mockSession({ __omherMockAgents: installed, ...more }, bridgeStub, () => {
+    const storage = new Map<string, string>();
+    if (storedOpens) storage.set("omher.sessions.open", JSON.stringify(storedOpens));
+    return storage;
+  });
+  const calls = () => allCalls().filter((c) => c.op !== "reset" && !c.op.startsWith("file.") && !c.op.startsWith("history."));
   return { ss, calls, storage };
 }
-
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const T = 1_800_000_000_000;
 
 describe("starting a New session", () => {
