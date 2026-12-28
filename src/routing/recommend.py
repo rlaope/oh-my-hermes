@@ -1182,10 +1182,7 @@ class _PreparedDefinition:
     plain_trigger_phrases: tuple[str, ...]
     trigger_tokens: frozenset[str]
     name_phrase: str
-    description_phrase: str
-    use_when_phrase: str
-    category_phrase: str
-    phase_phrase: str
+    metadata_phrases: tuple[tuple[str, int, str], ...]
     metadata_tokens: frozenset[str]
     # The skill's own name when it is a single word, else "". See
     # `_one_word_self_name`.
@@ -4864,10 +4861,12 @@ def _prepare_definition(definition: SkillDefinition) -> _PreparedDefinition:
         trigger_tokens=frozenset(_tokens(" ".join(trigger for trigger in triggers if trigger not in phrase_only)))
         - holdback,
         name_phrase=normalized_phrase(definition.name),
-        description_phrase=normalized_phrase(definition.description),
-        use_when_phrase=normalized_phrase(definition.use_when),
-        category_phrase=normalized_phrase(definition.category),
-        phase_phrase=normalized_phrase(definition.phase),
+        metadata_phrases=(
+            (normalized_phrase(definition.description), 3, "description:phrase"),
+            (normalized_phrase(definition.use_when), 3, "use_when:phrase"),
+            (category := normalized_phrase(definition.category), 2, f"category:{category}"),
+            (phase := normalized_phrase(definition.phase), 2, f"phase:{phase}"),
+        ),
         metadata_tokens=metadata_tokens,
         one_word_self_name=_one_word_self_name(definition),
         held_back_pack_phrases=_held_back_pack_phrases(definition.name, holdback),
@@ -4877,6 +4876,9 @@ def _prepare_definition(definition: SkillDefinition) -> _PreparedDefinition:
 # These skill-specific matches all earn the same credit and name the skill
 # in their evidence label. Look up just the predicate for this candidate.
 _DIRECT_MATCHES: dict[str, Callable[[str, set[str]], bool]] = {
+    "accessibility-audit": lambda text, _: _accessibility_audit_explicit_match(text),
+    "llm-app-dev": lambda text, _: _llm_app_dev_explicit_match(text),
+    "adversarial-consensus": lambda text, _: _adversarial_consensus_explicit_match(text),
     "release-cut": lambda text, _: _release_cut_explicit_match(text),
     "internal-audit": lambda text, _: _internal_audit_explicit_match(text),
     "mobile-release": lambda text, _: _mobile_release_explicit_match(text),
@@ -4898,6 +4900,24 @@ _DIRECT_MATCHES: dict[str, Callable[[str, set[str]], bool]] = {
 }
 
 
+# A separate weight or label distinguishes these from the standard direct matches.
+_WEIGHTED_MATCHES: dict[str, tuple[int, str, Callable[[str, set[str]], bool]]] = {
+    "llm-app-dev": (30, "direct:llm_app_dev_public_board", lambda text, _: _llm_app_dev_public_board_match(text)),
+    "product-docs": (30, "direct:omh_docs_self_knowledge", lambda text, tokens: _omh_docs_offers_itself(text, tokens)),
+    "memory-sync": (30, "direct:memory_interview", lambda text, _: _memory_interview_explicit_match(text)),
+    "failure-signal-audit": (34, "direct:failure_signal_audit", lambda text, _: _failure_signal_audit_explicit_match(text)),
+    # A review phrase OF a topic is the literature sense; one phrase's worth,
+    # so the bare `review` other skills credit no longer leads it.
+    "systematic-review": (6, "direct:literature_review_topic", lambda text, _: _systematic_review_names_a_topic(text)),
+    "skill-scout": (36, "direct:skill_scout_candidate_alias", lambda text, _: _skill_scout_candidate_alias_intent_match(text)),
+    "source-finder": (36, "direct:source_finder_alias", lambda text, _: _explicit_phrase_match(text, "source-finder")),
+    "build-failure-triage": (32, "direct:build_failure_triage", lambda text, _: _build_failure_triage_explicit_match(text)),
+    "verification-gate": (
+        28, "direct:fixed_or_pass_verification", lambda text, _: _build_failure_triage_fixed_or_pass_verification_context(text),
+    ),
+}
+
+
 def _score_definition(
     prepared: _PreparedDefinition,
     q: RoutingQuery,
@@ -4912,22 +4932,23 @@ def _score_definition(
 ) -> Recommendation | None:
     normalized_query = q.normalized
     definition = prepared.definition
+    name = definition.name
     policy = prepared.policy
-    if definition.name == "ai-job-search" and employer_hiring_intent(normalized_query, query_tokens):
+    if name == "ai-job-search" and employer_hiring_intent(normalized_query, query_tokens):
         return None
-    if explicit_skill != definition.name and (
-        prepared.name_phrase in normalized_scrubbed or definition.name in RETIRED_SKILL_TARGETS.values()
+    if explicit_skill != name and (
+        prepared.name_phrase in normalized_scrubbed or name in RETIRED_SKILL_TARGETS.values()
     ):
         # "award-bar-score 말고 visual-qa" declines the old name and asks for the new one.
         aliases = (
-            name for name, target in RETIRED_SKILL_TARGETS.items()
-            if target == definition.name and not contains_cue_phrase(q.scrubbed, (definition.name,))
+            alias for alias, target in RETIRED_SKILL_TARGETS.items()
+            if target == name and not contains_cue_phrase(q.scrubbed, (name,))
         )
-        if _explicit_skill_candidate_is_negated(q.scrubbed, definition.name, *aliases):
+        if _explicit_skill_candidate_is_negated(q.scrubbed, name, *aliases):
             return None
     score = 0
     matched: set[str] = set()
-    ecosystem_identity_connector_match = definition.name == "external-connector-readiness" and (
+    ecosystem_identity_connector_match = name == "external-connector-readiness" and (
         _ecosystem_identity_connector_explicit_match(normalized_query)
     )
 
@@ -4936,37 +4957,37 @@ def _score_definition(
     # eighth meant editing the function every skill is scored by. The rules
     # live in `_SKILL_OFFERS_ITSELF` at the foot of this module now: same
     # predicates, same evaluation order, one row per skill.
-    offers_itself = _offers_itself_predicate(definition.name, shielded=q.shielded, raw=q.original)
+    offers_itself = _offers_itself_predicate(name, shielded=q.shielded, raw=q.original)
     if (
         offers_itself is not None
         and (
-            explicit_skill != definition.name
+            explicit_skill != name
             or (
-                definition.name == "context"
+                name == "context"
                 and ("budget" in query_tokens or context_query_is_budget_sense(normalized_query))
             )
         )
         and not offers_itself(normalized_query, query_tokens)
     ):
         return None
-    if explicit_skill != definition.name and everyday_sense_phrase_unanchored(definition.name, normalized_query):
+    if explicit_skill != name and everyday_sense_phrase_unanchored(name, normalized_query):
         return None
-    if explicit_skill != definition.name and definition.name == "skill-eval" and skill_eval_korean_unanchored(
+    if explicit_skill != name and name == "skill-eval" and skill_eval_korean_unanchored(
         normalized_query
     ):
         return None
-    if explicit_skill != definition.name and definition.name == "bot-template" and bot_template_korean_unanchored(
+    if explicit_skill != name and name == "bot-template" and bot_template_korean_unanchored(
         normalized_query
     ):
         return None
-    if explicit_skill != definition.name and definition.name == "heretic" and heretic_korean_unanchored(
+    if explicit_skill != name and name == "heretic" and heretic_korean_unanchored(
         normalized_query
     ):
         return None
 
-    if definition.name == explicit_skill:
+    if name == explicit_skill:
         score += 12
-        matched.update(("explicit_invocation", f"name:{definition.name}"))
+        matched.update(("explicit_invocation", f"name:{name}"))
 
     # #1688. One occurrence of a one-word name is one piece of evidence, not
     # four. `_one_word_self_name` carries the reason; the three duplicate
@@ -4974,7 +4995,7 @@ def _score_definition(
     # score. A MARKED occurrence is exempt -- see `_self_name_is_marked`.
     self_name = prepared.one_word_self_name
     if self_name and (
-        definition.name == name_credited_skill or _self_name_is_marked(normalized_query, self_name)
+        name == name_credited_skill or _self_name_is_marked(normalized_query, self_name)
     ):
         self_name = ""
 
@@ -4988,14 +5009,14 @@ def _score_definition(
     # message, as every skill's do. The clause is tokenized the way every
     # other skill's message is (`_tokens`).
     trigger_text = normalized_query
-    if definition.name == "spend-gate":
+    if name == "spend-gate":
         trigger_text = _spend_gate_clause(normalized_query)
         query_tokens = _tokens(trigger_text)
     held_back_pack_phrase_scored = False
     for trigger_phrase in prepared.plain_trigger_phrases:
         if trigger_phrase not in trigger_text or trigger_phrase == self_name:
             continue
-        if trigger_phrase in _WHOLE_REQUEST_TRIGGERS.get(definition.name, ()):
+        if trigger_phrase in _WHOLE_REQUEST_TRIGGERS.get(name, ()):
             continue
         if _trigger_phrase_match(trigger_text, trigger_phrase):
             # One held-back pack phrase per skill: see `_held_back_pack_phrases`.
@@ -5015,25 +5036,17 @@ def _score_definition(
         score += 5
         matched.add(f"name:{prepared.name_phrase}")
 
-    if _phrase_match(normalized_query, prepared.description_phrase):
-        score += 3
-        matched.add("description:phrase")
-
-    if _phrase_match(normalized_query, prepared.use_when_phrase):
-        score += 3
-        matched.add("use_when:phrase")
-
-    for field_name, normalized_value in (("category", prepared.category_phrase), ("phase", prepared.phase_phrase)):
-        if _phrase_match(normalized_query, normalized_value):
-            score += 2
-            matched.add(f"{field_name}:{normalized_value}")
+    for phrase, points, label in prepared.metadata_phrases:
+        if _phrase_match(normalized_query, phrase):
+            score += points
+            matched.add(label)
 
     trigger_token_matches = query_tokens & prepared.trigger_tokens
-    if definition.name == "ops-observability-card" and "dashboard" in trigger_token_matches and "slo" not in query_tokens:
+    if name == "ops-observability-card" and "dashboard" in trigger_token_matches and "slo" not in query_tokens:
         trigger_token_matches.remove("dashboard")
-    if definition.name == "codegraph-refresh" and not _codegraph_refresh_token_context(normalized_query, query_tokens):
+    if name == "codegraph-refresh" and not _codegraph_refresh_token_context(normalized_query, query_tokens):
         trigger_token_matches -= {"index", "refresh", "stale", "갱신"}
-    if definition.name == "external-connector-readiness" and not ecosystem_identity_connector_match:
+    if name == "external-connector-readiness" and not ecosystem_identity_connector_match:
         trigger_token_matches -= _ECOSYSTEM_IDENTITY_CONNECTOR_TRIGGER_NOISE
     # Two mirrored rules decide whose phrase a slop sentence is.
     #
@@ -5043,7 +5056,7 @@ def _score_definition(
     # look like ai slop" is not. Without one the phrase earns no phrase
     # credit; the word `slop` is still frontend's own token, so frontend can
     # lead a question but the phrase cannot dispatch it.
-    if definition.name == "frontend" and not query_tokens & _SLOP_CLEANER_UI_SURFACE_TOKENS:
+    if name == "frontend" and not query_tokens & _SLOP_CLEANER_UI_SURFACE_TOKENS:
         for phrase in _SLOP_CLEANER_APPEARANCE_PHRASES:
             if f"trigger:{phrase}" in matched:
                 matched.discard(f"trigger:{phrase}")
@@ -5055,7 +5068,7 @@ def _score_definition(
     # word `slop`, so it names the cleaner in a question but is no longer
     # phrase evidence that can dispatch it.
     if (
-        definition.name == "ai-slop-cleaner"
+        name == "ai-slop-cleaner"
         and "trigger:ai slop" in matched
         and not query_tokens & _SLOP_CLEANER_TARGET_TOKENS
         and not path_mentions(normalized_scrubbed)
@@ -5071,7 +5084,7 @@ def _score_definition(
     # phrase must be said whole: a bare "looks" ("the ai slop looks better
     # now") opens nothing.
     if (
-        definition.name == "ai-slop-cleaner"
+        name == "ai-slop-cleaner"
         and contains_cue_phrase(normalized_query, _SLOP_CLEANER_APPEARANCE_PHRASES)
         and query_tokens & _SLOP_CLEANER_CODE_UNIT_TOKENS
         and query_tokens & _SLOP_CLEANER_UI_SURFACE_TOKENS
@@ -5085,7 +5098,7 @@ def _score_definition(
     # `_WHOLE_PHRASE_ONLY_TRIGGER_TOKENS`) and credited again only beside a
     # readiness or audit word ("production readiness audit").
     if (
-        definition.name == "production-audit"
+        name == "production-audit"
         and "production" in query_tokens
         and _PRODUCTION_AUDIT_CONTEXT_TOKENS & query_tokens
     ):
@@ -5102,14 +5115,14 @@ def _score_definition(
             score += 1
             matched.add(f"metadata:{token}")
 
-    if domain_signal is not None and definition.name == domain_signal.skill:
+    if domain_signal is not None and name == domain_signal.skill:
         score += 54
         matched.update(f"domain:{cue}" for cue in domain_signal.matched_cues)
-    if domain_operator_override is not None and definition.name == domain_operator_override.skill:
+    if domain_operator_override is not None and name == domain_operator_override.skill:
         score += 72
         matched.update(f"domain_action:{cue}" for cue in domain_operator_override.matched_cues)
 
-    if definition.name in _SPECIALIST_LANGUAGE_PACK_SKILLS and any(
+    if name in _SPECIALIST_LANGUAGE_PACK_SKILLS and any(
         not trigger.isascii() and contains_cue_phrase(normalized_query, (trigger,))
         for trigger in prepared.plain_trigger_phrases
     ):
@@ -5120,106 +5133,72 @@ def _score_definition(
     # producing a show reel: the same lead-anchored predicate as its
     # `_SKILL_OFFERS_ITSELF` row, so a film named inside another request earns
     # nothing here, and every guard above has already run.
-    if definition.name == "show-reel" and show_reel_request_admitted(normalized_query):
+    if name == "show-reel" and show_reel_request_admitted(normalized_query):
         score += 30
         matched.add("direct:show_reel_phrase")
 
-    if definition.name == "apple-design" and _apple_design_offers_itself(normalized_query, query_tokens):
+    if name == "apple-design" and _apple_design_offers_itself(normalized_query, query_tokens):
         score += 30
         matched.add("direct:apple_design_specialist")
-    if definition.name == "adversarial-consensus" and _adversarial_consensus_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:adversarial_consensus")
-    if definition.name == "llm-app-dev" and _llm_app_dev_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:llm_app_dev")
     # `리스크` and `블로커` are held back one by one, so either word alone names
     # nothing; said together, in any order or joiner, they are this review's pair.
     # Each must sit inside one token (`리스크블로커`, `주요리스크와` included): a cue
     # match on the spaceless copy would find `리스크` across `갤러리 스크린샷`.
-    if definition.name == "ops-review" and all(
+    if name == "ops-review" and all(
         any(word in token for token in query_tokens) for word in _OPS_REVIEW_KOREAN_PAIR
     ):
         score += 12
         matched.add("direct:ops_review_risks_and_blockers")
-    if whole_request == definition.name:
+    if whole_request == name:
         score += 30
         matched.add("direct:whole_request_trigger")
-    if definition.name == "todo-checklist" and (
+    if name == "todo-checklist" and (
         _todo_checklist_explicit_match(normalized_query)
         or " ".join(normalized_phrase(q.original).split()).removesuffix(".") in _STORY_CLOSE_REQUESTS
     ):
         score += 30
         matched.add("direct:todo_checklist")
-    direct_match = _DIRECT_MATCHES.get(definition.name)
+    direct_match = _DIRECT_MATCHES.get(name)
     if direct_match is not None and direct_match(normalized_query, query_tokens):
         score += 30
-        matched.add(f"direct:{definition.name.replace('-', '_')}")
-    if definition.name == "refactor-plan" and _refactor_plan_split_match(normalized_query, query_tokens):
+        matched.add(f"direct:{name.replace('-', '_')}")
+    if name == "refactor-plan" and _refactor_plan_split_match(normalized_query, query_tokens):
         score += 30
         matched.add("direct:refactor_plan_split")
     # "upgrade react from 18 to 19" and "dependabot bumped express 4.18 to 5.0"
     # name no upgrade phrase, and every word they share with this skill is held
     # back, so without this the upgrade guard had nothing to boost.
-    if definition.name == "refactor-plan" and dependency_bump_spoken(normalized_query):
+    if name == "refactor-plan" and dependency_bump_spoken(normalized_query):
         score += 30
         matched.add("direct:dependency_bump")
-    if definition.name == "llm-app-dev" and _llm_app_dev_public_board_match(normalized_query):
-        score += 30
-        matched.add("direct:llm_app_dev_public_board")
-    if definition.name == "product-docs" and _omh_docs_offers_itself(normalized_query, query_tokens):
-        score += 30
-        matched.add("direct:omh_docs_self_knowledge")
-    if definition.name == "memory-sync" and _memory_interview_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:memory_interview")
-    if definition.name == "failure-signal-audit" and _failure_signal_audit_explicit_match(normalized_query):
-        score += 34
-        matched.add("direct:failure_signal_audit")
-    # A review phrase OF a topic is the literature sense; one phrase's worth,
-    # so the bare `review` other skills credit no longer leads it.
-    if definition.name == "systematic-review" and _systematic_review_names_a_topic(normalized_query):
-        score += 6
-        matched.add("direct:literature_review_topic")
     if ecosystem_identity_connector_match:
         score += 36
         matched.add("direct:ecosystem_identity_connector")
-    if definition.name == "external-connector-readiness" and _public_plugin_connector_readiness_match(normalized_query):
+    if name == "external-connector-readiness" and _public_plugin_connector_readiness_match(normalized_query):
         score += 36
         matched.add("direct:public_plugin_connector_readiness")
-    if definition.name == "external-connector-readiness" and _realtime_voice_connector_readiness_match(normalized_query):
+    if name == "external-connector-readiness" and _realtime_voice_connector_readiness_match(normalized_query):
         score += 36
         matched.add("direct:realtime_voice_connector_readiness")
-    if definition.name == "skill-scout" and _skill_scout_candidate_alias_intent_match(normalized_query):
-        score += 36
-        matched.add("direct:skill_scout_candidate_alias")
-    if definition.name == "source-finder" and _explicit_phrase_match(normalized_query, "source-finder"):
-        score += 36
-        matched.add("direct:source_finder_alias")
-    if definition.name == "accessibility-audit" and _accessibility_audit_explicit_match(normalized_query):
-        score += 30
-        matched.add("direct:accessibility_audit")
-    if definition.name == "build-failure-triage" and _build_failure_triage_explicit_match(normalized_query):
-        score += 32
-        matched.add("direct:build_failure_triage")
-    if definition.name == "verification-gate" and _build_failure_triage_fixed_or_pass_verification_context(
-        normalized_query
-    ):
-        score += 28
-        matched.add("direct:fixed_or_pass_verification")
+    weighted = _WEIGHTED_MATCHES.get(name)
+    if weighted is not None:
+        points, label, matches = weighted
+        if matches(normalized_query, query_tokens):
+            score += points
+            matched.add(label)
     # A named file counts only beside the skill's own words, held-back ones
     # included: "review the change to infra/main.tf before we apply it" names
     # the file and the work, while "I saved my grocery list as main.tf" names
     # only the file. Paths are stripped from `normalized_query` before scoring,
     # so they are read from the original request (#1716).
-    if definition.path_globs and explicit_skill != definition.name:
+    if definition.path_globs and explicit_skill != name:
         glob = matching_path_glob(normalized_scrubbed, definition.path_globs)
         if glob and query_tokens & _tokens(" ".join(definition.triggers)):
             score += PATH_GLOB_SCORE
             matched.add(f"path:{glob}")
 
     if (
-        definition.name == "tech-debt-audit"
+        name == "tech-debt-audit"
         and matched & _TECH_DEBT_AUDIT_CLARIFY_ONLY_TRIGGERS
         and not {label for label in matched if not label.startswith("metadata:")}
         - _TECH_DEBT_AUDIT_CLARIFY_ONLY_TRIGGERS
@@ -5234,7 +5213,7 @@ def _score_definition(
 
     matched_tuple = tuple(sorted(matched))
     return Recommendation(
-        skill=definition.name,
+        skill=name,
         description=definition.description,
         category=definition.category,
         phase=definition.phase,
@@ -5248,7 +5227,7 @@ def _score_definition(
         next_action=policy.next_action,
         evidence_boundary=policy.evidence_boundary,
         wrapper_guidance=policy.wrapper_guidance,
-        suggested_prompt=_suggested_prompt(definition.name, q.raw),
+        suggested_prompt=_suggested_prompt(name, q.raw),
     )
 
 

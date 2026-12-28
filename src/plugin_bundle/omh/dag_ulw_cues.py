@@ -33,7 +33,7 @@ from . import skill_shortlist as _skill_shortlist
 from .boundary_phrase import contains_boundary_phrase
 from .executor_cues import NAMED_CODING_AGENT_PHRASES
 from .name_report_cues import COINED_NAMES, asks_after_the_name, asks_for_something, reports_on_the_name
-from .text_fold import _cue_text, _compact_cue_text as _compact, message_cache
+from .text_fold import _cue_text, _contains_folded_cue as _contains, message_cache
 
 DAG_ULW: Final = "dag-ulw"
 
@@ -726,12 +726,6 @@ _REQUEST_AS_QUESTION: Final = _lazy_compile(
     r"|,\s*(?:ok|okay|alright|right)\s*[?？]$|(?:줄\s*수\s*있|주실\s*수\s*있|줄래|주시겠|주겠)\S*\s*[?？]$"
     r"|면\s*어때요?\s*[?？]$"
 )
-
-
-def _contains(text: str, cues: tuple[str, ...]) -> bool:
-    """`contains_cue_phrase`'s match: the cue in the text, or with every space and mark taken out of both."""
-    compact = _compact(text)
-    return any(_cue_text(cue) in text or _compact(_cue_text(cue)) in compact for cue in cues)
 
 
 def names_ultrawork(text: str) -> bool:
