@@ -310,11 +310,11 @@ class SwitchTests(HandOverCase):
                 self.refused("administrator")
 
     def test_an_administrator_who_says_what_the_person_chose_is_no_reason_to_refuse(self) -> None:
-        """Mutation: compare with what OMH would write into an empty config."""
+        """A text is on for Hermes, whatever it says, also one from a variable. Mutation: compare with what OMH would write into an empty config."""
         self.assertEqual(hand_over.switch(self.write(SMALL, "coder"), True)["status"], "on")
         for own, managed, fits in (("default_assignee: coder", {"default_assignee": "Coder"}, True), ("default_assignee: coder", {"default_assignee": "default"}, False),
                                    ("auto_decompose: yes", {"auto_decompose": True}, True), ("auto_decompose: true", {"auto_decompose": False}, True),
-                                   ("auto_decompose: false", {"auto_decompose": True}, False), ("max_spawn: 2", {"auto_decompose": "off"}, True)):
+                                   ("auto_decompose: false", {"auto_decompose": True}, False), ("max_spawn: 2", {"auto_decompose": False}, True), ("max_spawn: 2", {"auto_decompose": "off"}, False)):
             with self.subTest(own=own, managed=managed):
                 self.managed = {"kanban": managed}
                 self.write(f"{FRESH}\nkanban:\n  {own}\n")
@@ -728,6 +728,41 @@ class AnswerTests(HandOverCase):
                     self.write(FRESH + own)
                     hand_over.switch(self.paths, True)
                     self.assertNotIn(default, self.text())
+
+    def test_a_name_from_a_variable_is_the_one_hermes_resolves(self) -> None:
+        """An administrator's and a person's, from the environment or an env file. Mutations: compare it as written; show what it stands for."""
+        managed = self.root / "managed"
+        managed.mkdir()
+        coder = self.write(SMALL, "coder")
+        code = Path.home() / ".hermes" / "hermes-agent"  # only its code is used there
+        variables = {"HERMES_MANAGED_DIR": str(managed), "WORKER": "Default", "SPLIT": "false", "NONE": "", "A_KEY": "sk-not-to-be-seen"}
+        with mock.patch.object(hand_over, "managed_settings", managed_settings), mock.patch.dict(os.environ, variables), mock.patch.multiple(
+                "omh.install.plugin_loader_observation", resolve_hermes_code_root=lambda _home: code,
+                _places=lambda home, words: [str(home), str(self.root), *words]):  # no env file beside that code is read
+            if managed_settings((), self.root) is None:
+                self.skipTest("asks the Hermes that is installed")
+            self.assertEqual(hand_over.switch(coder, True)["status"], "on")
+            for text, person, on in (("default_assignee: ${WORKER}", "", True), ("default_assignee: '${env:WORKER}'", "", True),
+                                     ("default_assignee: ${WORKER}", "default_assignee: coder", False), ("default_assignee: ${UNSET_HERE}", "", False),
+                                     ("auto_decompose: ${SPLIT}", "", False), ("auto_decompose: ${NONE}", "", True),
+                                     ("default_assignee: ${FROM_FILE}", "", True), ("max_spawn: 2", "dispatch_profiles: ['${WORKER}']", True),
+                                     ("max_spawn: 2", "dispatch_profiles:\n    - ${A_KEY}", False), ("max_spawn: 2", "default_assignee: ${WORKER}", True),
+                                     ("max_spawn: 2", "dispatch_in_gateway: ${SPLIT}", True)):
+                with self.subTest(administrator=text, person=person):
+                    (managed / "config.yaml").write_text(f"kanban:\n  {text}\n", encoding="utf-8")
+                    (self.root / ".env").write_text("FROM_FILE=default\n", encoding="utf-8")
+                    self.write(f"{FRESH}kanban:\n  {person}\n" if person else FRESH)
+                    if on:
+                        self.assertEqual(hand_over.switch(self.paths, True)["status"], "on")
+                        self.assertIn(person, self.text())
+                    else:
+                        self.refused("administrator" if "max_spawn" not in text else "dispatch_profiles")
+            (managed / "config.yaml").write_text("delegation:\n  api_key: ${A_KEY}\n  model: ${NONE}\n", encoding="utf-8")
+            self.assertEqual(managed_settings(("delegation",), self.root), {"delegation": {"api_key": True, "model": ""}})
+            (managed / "config.yaml").unlink()
+            self.write(f"{FRESH}kanban:\n  default_assignee: ${{A_KEY}}\n")
+            self.refused("`${A_KEY}`, and there is no such profile")
+            self.assertNotIn(variables["A_KEY"], json.dumps(hand_over.switch(self.paths, True)))
 
     def test_no_answer_is_none(self) -> None:
         for name, more in {"no Hermes": {}, "no such file": {"HERMES_PYTHON": str(self.root / "none")}}.items():

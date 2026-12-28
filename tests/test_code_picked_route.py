@@ -213,7 +213,7 @@ class _Routes(cards._Card):
                 name = f"{session}-{index}"
                 self.worked(name, found[index].get("model", OPUS), parent=session, tools=used)
                 start(self.home, name, f"sa-{index}-{index:08x}", args["tasks"][index]["goal"], parent=session, now=time.time())
-                self.stopped(name, tools=used, parent=session)
+                self.stopped(name, tools=used, parent=session, sid=f"sa-{index}-{index:08x}")
             return found
 
         contextvars.copy_context().run(self.plugin.hooks["pre_tool_call"], **call, task_id="", turn_id="t", tool_call_id="c")

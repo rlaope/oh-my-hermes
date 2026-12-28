@@ -978,7 +978,7 @@ def with_background_exits(hermes_home: Path | None, children: list[dict[str, Any
     A synchronous call's result names it at once (`observe_delegate_call`); a background one's
     arrives later, kept per unit in `state.db` ``async_delegations.result_json`` with each task's ``exit_reason``,
     ``truncated`` and ``schema_valid``. The unit of a child's present run is the one Hermes' own record of the child names (``resumable_subagents``:
-    a resume by Hermes itself has no call), else the one its call named. Read-only, and every unit is read: one left out would count as finished.
+    a resume by Hermes itself has no call), else the one its call named. Read-only, and every unit is read: one left out would count as unfinished.
     A Hermes without the column, a store this cannot read, or no ``hermes_home`` adds nothing, which leaves settle reading the stop status alone (#3309).
     """
     wanted = [child for child in children if ("dag" in child or child.get("review")) and isinstance(child.get("stop"), dict) and "exit" not in child]

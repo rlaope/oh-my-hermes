@@ -9,6 +9,7 @@ and refuses the start or the close.
 
 from __future__ import annotations
 
+from contextlib import suppress
 import hashlib
 import json
 from pathlib import Path
@@ -68,7 +69,12 @@ def worker(home: Path, config_text: str | None = None) -> str:
     """Who works the cards this home's chat files: the person's `kanban.default_assignee`, else the profile itself."""
     try:
         text = (home / "config.yaml").read_text(encoding="utf-8") if config_text is None else config_text
-        named = str(runtime_paths.config_scalar_text(text, ("kanban", "default_assignee")) or "").strip().lower()
+        named = str(runtime_paths.config_scalar_text(text, ("kanban", "default_assignee")) or "")
+        if "${" in named:
+            with suppress(ImportError):  # outside Hermes the setup has asked it already
+                from hermes_cli.config import _expand_env_vars
+                named = _expand_env_vars(named)
+        named = named.strip().lower()
     except (OSError, UnicodeDecodeError, runtime_paths.RuntimeBindingError):
         named = ""
     own = home.name if home.parent.name == "profiles" and home.name != "omh-tui" else "default"  # the terminal's own profile

@@ -27,7 +27,7 @@ from _delegation_state import PARENT, homes, start  # noqa: E402
 from _module_patch import patch_modules  # noqa: E402
 from test_kanban_lifecycle_e2e import _commit_file, _init_repo  # noqa: E402
 
-from omh.plugin_bundle.omh import kanban_lifecycle  # noqa: E402
+from omh.plugin_bundle.omh import card_review, kanban_lifecycle  # noqa: E402
 from omh.plugin_bundle.omh import delegation_ledger  # noqa: E402
 from omh.plugin_bundle.omh.delegation_ledger import observe_delegate_call, observe_subagent_stop  # noqa: E402
 from omh.plugin_bundle.omh.hermes_delegation import append_delegation_route_provenance  # noqa: E402
@@ -85,7 +85,7 @@ class _Card(unittest.TestCase):
             self.home.execute("INSERT INTO messages (session_id, role, tool_call_id, content) VALUES (?, 'tool', ?, ?)", (session, call, result))
 
     def child(self, name: str, *models: str, goal: str = "work", status: str = "completed", parent: str = PARENT,
-              tools: tuple[str, ...] = ("read_file", "terminal")) -> None:
+              tools: tuple[str, ...] = ("read_file", "terminal"), ended: str | None = "completed") -> None:
         now = time.time()
         if goal == REVIEW:
             append_delegation_route_provenance({"origin": "exhausted_to_inherit", "category": "review-deep",
@@ -93,13 +93,18 @@ class _Card(unittest.TestCase):
         self.worked(name, *models, parent=parent, tools=tools)
         start(self.home, name, f"sa-{name}", goal, parent=parent, now=now + 0.01, code=kanban_lifecycle.code_state(self.workspace))
         if status:
-            self.stopped(name, status, tools, parent)
+            self.stopped(name, status, tools, parent, ended=ended)
         append_delegation_route_provenance({"origin": "cleared", "session_id": parent, "written_at": time.time()},
                                            self.home.omh)
 
-    def stopped(self, name: str, status: str = "completed", tools: tuple[str, ...] = (), parent: str = PARENT) -> None:
+    def stopped(self, name: str, status: str = "completed", tools: tuple[str, ...] = (), parent: str = PARENT, sid: str = "",
+                ended: str | None = "completed") -> None:
+        """What Hermes says of a helper that ended: first the stop, then the call's result with how it ended (None: that never reached OMH)."""
         observe_subagent_stop({"parent_session_id": parent, "child_session_id": name, "child_status": status,
                                "tool_call_history": list(tools), **self.home.hooks()})
+        if ended:
+            observe_delegate_call({"tool_name": "delegate_task", "session_id": parent, "tool_call_id": f"call-{name}", "result": json.dumps({"results": [
+                {"task_index": 0, "status": status, "exit_reason": ended, "subagent_id": sid or f"sa-{name}"}]}), **self.home.hooks()})
 
     def board(self, runs: tuple[types.SimpleNamespace, ...], reviews: tuple[int, ...] = (), status: str = "done",
               comments: list[tuple] | None = None) -> object:
@@ -190,7 +195,7 @@ class ReviewLineTest(_Card):
         self.assertNotIndependent()
         self.home.rotate("rotated", "rotated-2")
         self.home.usage("rotated-2", GPT, last_seen=2.0)
-        self.stopped("rotated-2")
+        self.stopped("rotated-2", sid="sa-rotated")
         self.assertIndependent()
         self.called("rotated-2", "patch")
         self.assertNotIndependent()
@@ -207,7 +212,7 @@ class ReviewLineTest(_Card):
             for reason in ("completed", "max_iterations"):
                 name = f"review-{background}-{reason}"
                 with self.subTest(background=background, reason=reason):
-                    self.child(name, GPT, goal=REVIEW)
+                    self.child(name, GPT, goal=REVIEW, ended=None)
                     result = {"results": [{"task_index": 0, "status": "completed", "exit_reason": reason,
                                            "truncated": reason != "completed", "subagent_id": f"sa-{name}"}]}
                     if background == "beside":
@@ -222,6 +227,26 @@ class ReviewLineTest(_Card):
                     self.assertEqual(self.line().split(" · ")[2], "independent" if reason == "completed" else "not independent")
                     self.home.execute("DELETE FROM sessions WHERE id = ?", (name,))
                     delegation_ledger.ledger_path(self.home.omh, PARENT).unlink()
+
+    def test_a_review_counts_only_with_its_end_on_record(self) -> None:
+        """Hermes' `subagent_stop` says completed also of one that ran out of steps; how it ended stands in the result alone, and OMH can miss
+        that while its record is locked. The next reader counts as any. Mutation: ask for the end of a resumed helper only."""
+        nobody = f"Written by {OPUS}, {GPT} · no clean review · not independent"
+        with mock.patch.object(delegation_ledger, "LEDGER_LOCK_SECONDS", 0.05):
+            self.child("review", GPT, goal=REVIEW, ended=None)
+            with delegation_ledger._awareness_delivery_lock(delegation_ledger.ledger_path(self.home.omh, PARENT), timeout_seconds=1.0):
+                self.assertFalse(observe_delegate_call({"tool_name": "delegate_task", "session_id": PARENT, "result": json.dumps(
+                    {"results": [{"task_index": 0, "status": "completed", "exit_reason": "max_iterations", "subagent_id": "sa-review"}]}), **self.home.hooks()}))
+        self.assertEqual(self.line(), nobody)
+        self.assertFalse(card_review.was_read("same", self.home.hermes / "state.db", PARENT, self.home.omh), "so a retry asks for a reader")
+        self.assertEqual(card_review.author_makers(self.home.hermes, PARENT, self.home.omh), {"claude"}, "and may take the same maker's model again")
+        for ended in ("error", "", "a word of tomorrow"):
+            with self.subTest(ended=ended):
+                self.child(f"review-{ended}", GPT, goal=REVIEW, ended=ended)
+                self.assertEqual(self.line(), nobody)
+        self.child("second", GEMINI, goal=REVIEW)
+        self.assertIn(f"reviewed by {GEMINI}", self.line())
+        self.assertTrue(card_review.was_read("same", self.home.hermes / "state.db", PARENT, self.home.omh))
 
     def test_a_review_hermes_resumed_ends_as_its_last_run_did(self) -> None:
         """A resume by Hermes itself has no call: only Hermes' record of the helper names the unit of its present run. Mutations: ask the unit of
@@ -240,7 +265,7 @@ class ReviewLineTest(_Card):
                         self.home.rotate(name, session)
                         self.home.usage(session, GPT, last_seen=2.0)
                     start(self.home, session, f"sa-{name}", REVIEW, parent=PARENT, now=time.time(), code="same")
-                    self.stopped(session)
+                    self.stopped(session, ended=None)
                     for unit, reason in ((f"{name}-1", first), (f"{name}-2", last)):
                         if reason:
                             self.home.execute("INSERT INTO async_delegations (delegation_id, parent_session_id, state, dispatched_at, result_json) VALUES (?, ?, 'completed', 0, ?)", (
@@ -261,7 +286,7 @@ class ReviewLineTest(_Card):
                 with self.subTest(background=background, ends=ends):
                     names = [f"{background}-{ends[0]}-{index}" for index in (1, 2)]
                     for name in names:
-                        self.child(name, GPT, goal=REVIEW)
+                        self.child(name, GPT, goal=REVIEW, ended=None)
                     results = [{"task_index": index, "status": "completed", "exit_reason": end, "truncated": end != "completed", "subagent_id": f"sa-{name}"}
                                for index, (name, end) in enumerate(zip(names, ends), 1)]
                     result = {"results": [refused, *results]}

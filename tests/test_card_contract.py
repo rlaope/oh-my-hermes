@@ -31,6 +31,7 @@ from test_kanban_lifecycle_e2e import _STOCK_SCHEMA_SQL, _commit_file, _git, _in
 load_local_package()
 
 from omh.plugin_bundle.omh import card_contract, check_command, kanban_lifecycle, persistent_objectives  # noqa: E402
+from omh.plugin_bundle.omh.delegation_ledger import observe_delegate_call  # noqa: E402
 from omh.plugin_bundle.omh.hooks import ecosystem_hooks, llm_hooks, session_hooks  # noqa: E402
 from omh.plugin_bundle.omh.hooks.tool_hooks import pre_tool_call  # noqa: E402
 
@@ -306,6 +307,8 @@ class CardGateTests(CardBoard):
             session_hooks.subagent_start(**hooks, parent_turn_id="t", child_subagent_id=f"sa-{run}", child_role="leaf",
                                          child_goal=f"Review {TASK}: read the log")
         session_hooks.subagent_stop(**hooks, child_status="completed", tool_call_history=["terminal"])
+        observe_delegate_call({**hooks, "tool_name": "delegate_task", "session_id": worker, "result": json.dumps(
+            {"results": [{"task_index": 0, "status": "completed", "exit_reason": "completed", "subagent_id": f"sa-{run}"}]})})
         with closing(sqlite3.connect(self.hermes / "state.db")) as db, db:
             for name, model, config in ((worker, "claude-opus-5-6", {}), (reader, "gpt-6.2-sol", {"_delegate_from": worker})):
                 db.execute("INSERT INTO sessions (id, model, model_config) VALUES (?, ?, ?)", (name, model, json.dumps(config)))

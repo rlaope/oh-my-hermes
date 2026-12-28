@@ -54,10 +54,25 @@ from hermes_cli.config import load_config
 from hermes_cli.tools_config import _get_platform_tools
 config = load_config()
 said = [place for place in sys.argv[1:] if "kanban" in _get_platform_tools(config, place)]"""
-_MANAGED = """
+# `${VAR}` as this home's gateway resolves it. The administrator's folder is found first: no env file may name another.
+_RESOLVED = """
+import os
+from pathlib import Path
+from hermes_cli.config import _expand_env_vars
+from hermes_cli.env_loader import _bootstrap_env
 from hermes_cli.managed_scope import load_managed_config, load_managed_env
+home, code, *words = sys.argv[1:]
 managed = {**load_managed_env(), **load_managed_config(strict=True)}
-said = {key: managed[key] for key in sys.argv[1:] if key in managed}"""
+os.environ.update(_bootstrap_env(Path(home), Path(code, ".env")))
+"""
+_EXPANDED = _RESOLVED + "said = _expand_env_vars(words)"
+# Of what may be a secret only whether it is set leaves Hermes; the two that are compared, as they are.
+_MANAGED = _RESOLVED + """
+def told(value, key=""):
+    if isinstance(value, dict):
+        return {name: told(below, name) for name, below in value.items()}
+    return value if key in ("default_assignee", "auto_decompose") or value in (None, "") else True
+said = {key: told(_expand_env_vars(managed[key])) for key in words if key in managed}"""
 
 
 def observe_real_loader_registration(
@@ -159,15 +174,24 @@ def places_with_board(config_text: str, places: list[str], hermes_home: Path) ->
 
 
 def managed_settings(keys: Iterable[str], hermes_home: Path) -> dict[str, Any] | None:
-    """What an administrator's config and `.env` hold under these top keys, as Hermes itself parses them; None where he has a folder and Hermes gives no answer."""
-    return _asked(_MANAGED, keys, "", hermes_home) if managed_config_layer()[0] else {}
+    """What an administrator's config and `.env` hold under these top keys, as Hermes itself resolves them; None where he has a folder and Hermes gives no answer."""
+    return _asked(_MANAGED, _places(hermes_home, keys), "", hermes_home) if managed_config_layer()[0] else {}
+
+
+def expanded(lines: Iterable[str], hermes_home: Path) -> list[str] | None:
+    """These lines with each `${VAR}` as Hermes resolves it, to compare and never to show; None without an answer."""
+    return _asked(_EXPANDED, _places(hermes_home, lines), "", hermes_home)
+
+
+def _places(hermes_home: Path, words: Iterable[str]) -> list[str]:
+    return [str(hermes_home), str(resolve_hermes_code_root(hermes_home)), *words]
 
 
 def _asked(question: str, words: Iterable[str], config_text: str, hermes_home: Path) -> Any:
     root = resolve_hermes_code_root(hermes_home)
     with TemporaryDirectory(prefix="omh-hermes-tools-") as tmp:
         (Path(tmp) / "config.yaml").write_text(config_text, encoding="utf-8")
-        env = _probe_env(Path(tmp), root) | {key: value for key, value in os.environ.items() if key == "HERMES_MANAGED_DIR"}
+        env = {**os.environ, **_probe_env(Path(tmp), root)}
         try:
             command = _loader_command(None, root, subprocess_runner_exact_env, env, 60, _ASK_SCRIPT.format(question))
             return (_parse_observation(subprocess_runner_exact_env([*command, *words], 60, env)) or {}).get("said")
@@ -402,4 +426,4 @@ def _not_observed(reason: str, *, detail: str = "") -> dict[str, Any]:
     }
 
 
-__all__ = ["observe_real_loader_registration", "managed_settings", "places_with_board", "resolve_hermes_code_root"]
+__all__ = ["observe_real_loader_registration", "expanded", "managed_settings", "places_with_board", "resolve_hermes_code_root"]

@@ -24,7 +24,7 @@ from ..plugin_bundle.omh.runtime_paths import config_scalar_text, plugin_setting
 from ..runtime.state_store import read_state_result, update_state
 from . import config_adapter as adapter
 from .config_adapter import ConfigChange
-from .plugin_loader_observation import managed_settings, places_with_board, resolve_hermes_code_root
+from .plugin_loader_observation import expanded, managed_settings, places_with_board, resolve_hermes_code_root
 
 # Whether the first `omh setup` of a home switches it on. An install that is there already never changes by itself.
 ON_FOR_NEW_INSTALLS = True
@@ -164,12 +164,24 @@ def _names(text: str, section: str, key: str) -> list[str] | None:
     return [name.lower() for name in lists[key] or re.findall(r"[\w-]+", said)]
 
 
+def _named(text: str, home: Path) -> str:
+    """The config to read names of `kanban` from: each `${VAR}` there as Hermes resolves it, or as written where it gives no answer. Never shown.
+    A switch or a number is read as written: from a variable Hermes gets a text, which is on whatever it says, and no number."""
+    lines, at, ours = adapter._document_body(text).splitlines(), [], False
+    for number, line in enumerate(lines):
+        ours = line.startswith("kanban:") if adapter._ends_top_level_node(line) else ours
+        at += [number] if ours and "${" in line else []
+    for number, line in zip(at, at and expanded([lines[number] for number in at], home) or []):
+        lines[number] = line
+    return "\n".join(lines)
+
+
 def worker_problem(home: Path, text: str) -> str:
     """Why no worker takes and checks a card this home's chat files, and what helps; "" when one does. `main_session._nobody` asks Hermes the same."""
-    root, worker = hermes_root(home), card_contract.worker(home, text)
+    root, worker = hermes_root(home), card_contract.worker(home, _named(text, home))
     works_in = root if worker == "default" else root / "profiles" / worker
     if not works_in.is_dir():
-        return f"`kanban.default_assignee` names `{worker}`, and there is no such profile. Name one that exists, or take that line out"
+        return f"`kanban.default_assignee` names `{config_scalar_text(text, ('kanban', 'default_assignee'))}`, and there is no such profile. Name one that exists, or take that line out"
     if works_in != home and not card_contract.enabled(home, worker):
         return f"`kanban.default_assignee` names `{worker}`, where OMH checks no cards. `omh handover on --profile {worker}` changes that"
     board = text if root == home else adapter.read_config(root / "config.yaml")  # the main profile's gateway starts every card
@@ -177,7 +189,7 @@ def worker_problem(home: Path, text: str) -> str:
         return "`kanban.dispatch_in_gateway` is off, so nothing starts a card. `hermes config set kanban.dispatch_in_gateway true` changes that"
     if re.fullmatch(r"0+|-\d+", str(config_scalar_text(board, ("kanban", "max_spawn")))):
         return "`kanban.max_spawn` is 0, so nothing starts a card. `hermes config set kanban.max_spawn 1` changes that"
-    allowed = _names(board, "kanban", "dispatch_profiles")
+    allowed = _names(_named(board, root), "kanban", "dispatch_profiles")
     if allowed is not None and worker not in allowed:
         return f"`kanban.dispatch_profiles` leaves out `{worker}`, so nothing starts its cards. Add it there"
     return ""
@@ -204,9 +216,9 @@ def _turn_on(text: str, home: Path, record: dict[str, Any], sections: tuple[str,
     if managed is None:
         raise CannotHandOver("Hermes did not say what your administrator's config sets, and that goes before what OMH would write here")
     leaves |= {"kanban.default_assignee": profile, "kanban.auto_decompose": "false"}
-    worker, split = card_contract.worker(home, text), str(config_scalar_text(text, ("kanban", "auto_decompose")) or "false").lower() not in _OFF
-    for path, fits in (("kanban.default_assignee", lambda value: value == worker), ("kanban.auto_decompose", lambda value: split or value in _OFF)):
-        if (value := _holds(managed, path)) not in _NOTHING and not fits(str(value).strip().lower()):
+    worker, split = card_contract.worker(home, _named(text, home)), str(config_scalar_text(text, ("kanban", "auto_decompose")) or "false").lower() not in _OFF
+    for path, fits in (("kanban.default_assignee", lambda value: str(value).strip().lower() == worker), ("kanban.auto_decompose", lambda value: split or not value)):
+        if (value := _holds(managed, path)) not in _NOTHING and not fits(value):
             raise CannotHandOver(f"your administrator's config sets `{path}`, and that goes before what OMH would write here or you chose")
     if worker == profile:
         leaves["delegation.oneshot_max_children"] = "3"
