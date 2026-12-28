@@ -3241,13 +3241,128 @@ def validate_optional_executor_local_workflow(
     return errors
 
 
+_CODING_EXECUTOR_HANDOFF_KEYS_SET = frozenset(CODING_EXECUTOR_HANDOFF_KEYS)
+_CODING_PROMPT_HANDOFF_KEYS_SET = frozenset(CODING_PROMPT_HANDOFF_KEYS)
+_CODING_RUNTIME_HANDOFF_KEYS_SET = frozenset(CODING_RUNTIME_HANDOFF_KEYS)
+
+
+def _validate_handoff_options(
+    handoff: dict[str, Any],
+    lane: Literal["executor_handoff", "prompt_handoff", "runtime_handoff"],
+    errors: list[str],
+) -> None:
+    label = f"coding_delegation {lane}"
+
+    def profile() -> str:
+        return "codex" if lane == "executor_handoff" else str(handoff.get("selected_executor_profile", ""))
+
+    errors.extend(
+        validate_optional_executor_local_capability_strategy(
+            handoff, f"{label} executor_local_capability_strategy", expected_profile=profile()
+        )
+    )
+    errors.extend(validate_optional_executor_local_workflow(handoff, f"{label} executor_local_workflow", lane))
+    errors.extend(
+        validate_optional_executor_capability_snapshot(
+            handoff, f"{label} executor_capability_snapshot", expected_executor=profile()
+        )
+    )
+    errors.extend(
+        validate_optional_task_prompt_contract(
+            handoff, f"{label} task_prompt_contract", expected_profile=profile()
+        )
+    )
+    errors.extend(
+        validate_optional_executor_prompting_contract(
+            handoff, f"{label} executor_prompting_contract", expected_profile=profile()
+        )
+    )
+    if lane == "executor_handoff":
+        errors.extend(
+            validate_optional_codex_session_observation_contract(handoff, f"{label} session_observation_contract")
+        )
+    elif lane == "prompt_handoff" and handoff.get("selected_executor_profile") == "claude-code":
+        errors.extend(
+            validate_optional_session_observation_contract(
+                handoff, f"{label} session_observation_contract", expected_profile="claude-code"
+            )
+        )
+    errors.extend(
+        validate_optional_local_capability_report_contract(
+            handoff, f"{label} local_capability_report_contract", expected_profile=profile()
+        )
+    )
+
+
+def _validate_handoff_string_lists(
+    payload: dict[str, Any], keys: tuple[str, ...] | set[str], prefix: str, errors: list[str]
+) -> None:
+    for key in keys:
+        if not isinstance(payload.get(key), list):
+            errors.append(f"{prefix}{key} must be a list")
+        if isinstance(payload.get(key), list):
+            for index, item in enumerate(payload[key]):
+                if not isinstance(item, str):
+                    errors.append(f"{prefix}{key}[{index}] must be a string")
+
+
+def _validate_handoff_brief(
+    handoff: dict[str, Any], label: str, brief_key: str, owner_key: str, errors: list[str]
+) -> None:
+    brief = handoff.get(brief_key)
+    _require(isinstance(brief, dict), errors, f"{label} {brief_key} must be an object")
+    if isinstance(brief, dict):
+        for key in ("task_source", "recommended_workflow", "recommended_harness", "intent"):
+            if not isinstance(brief.get(key), str):
+                errors.append(f"{label} {brief_key}.{key} must be a string")
+        _validate_handoff_string_lists(brief, (owner_key, "hermes_owns"), f"{label} {brief_key}.", errors)
+    errors.extend(_validate_prompting_task_source_alignment(handoff, brief_key=brief_key, label=label))
+
+
+def _validate_handoff_scope(handoff: dict[str, Any], label: str, errors: list[str]) -> None:
+    _validate_handoff_string_lists(
+        handoff, ("scope", "non_goals", "acceptance_criteria", "verification"), f"{label} ", errors
+    )
+    review = handoff.get("review")
+    _require(isinstance(review, dict), errors, f"{label} review must be an object")
+    if isinstance(review, dict):
+        _require(isinstance(review.get("required"), bool), errors, f"{label} review.required must be boolean")
+        _require(
+            review.get("workflow") is None or isinstance(review.get("workflow"), str),
+            errors,
+            f"{label} review.workflow must be a string or null",
+        )
+        _require(
+            isinstance(review.get("evidence_required"), str),
+            errors,
+            f"{label} review.evidence_required must be a string",
+        )
+
+
+def _validate_handoff_attachments(handoff: dict[str, Any], lane: str, errors: list[str]) -> None:
+    label = f"coding_delegation {lane}"
+    if "harness_quality" in handoff:
+        errors.extend(validate_harness_quality(handoff["harness_quality"], f"{label} harness_quality"))
+    if "executor_readiness" in handoff:
+        errors.extend(
+            validate_executor_readiness(
+                handoff["executor_readiness"],
+                f"{label} executor_readiness",
+                expected_profile=str(handoff.get("selected_executor_profile", "")),
+            )
+        )
+    errors.extend(validate_isolation_plan(handoff.get("isolation_plan"), f"{label} isolation_plan"))
+    errors.extend(validate_handoff_context_pack_fields(handoff, label))
+    errors.extend(validate_optional_governance_and_family(handoff, label))
+    errors.extend(validate_optional_task_authority_envelope(handoff, label, lane))
+
+
 def validate_coding_executor_handoff(handoff: Any) -> list[str]:
-    errors: list[str] = []
-    _require(isinstance(handoff, dict), errors, "coding_delegation executor_handoff must be an object")
     if not isinstance(handoff, dict):
-        return errors
-    extra_keys = sorted(set(handoff) - set(CODING_EXECUTOR_HANDOFF_KEYS))
-    _require(not extra_keys, errors, f"coding_delegation executor_handoff has unsupported keys: {extra_keys}")
+        return ["coding_delegation executor_handoff must be an object"]
+    errors: list[str] = []
+    if extra_keys := set(handoff) - _CODING_EXECUTOR_HANDOFF_KEYS_SET:
+        errors.append(f"coding_delegation executor_handoff has unsupported keys: {sorted(extra_keys)}")
     _require(
         handoff.get("schema_version") == CODING_EXECUTOR_HANDOFF_SCHEMA_VERSION,
         errors,
@@ -3263,24 +3378,24 @@ def validate_coding_executor_handoff(handoff: Any) -> list[str]:
         f"coding_delegation executor_handoff executor_target is invalid: {handoff.get('executor_target')!r}",
     )
     for key in ("handoff_mode", "send_action", "codex_skill", "status", "recording_contract", "dispatch_contract", "prompt_template"):
-        _require(isinstance(handoff.get(key), str), errors, f"coding_delegation executor_handoff {key} must be a string")
+        if not isinstance(handoff.get(key), str):
+            errors.append(f"coding_delegation executor_handoff {key} must be a string")
     _require(handoff.get("send_action") == "send_to_executor", errors, "coding_delegation executor_handoff send_action must be send_to_executor")
-    _require(str(handoff.get("codex_skill", "")).startswith("$"), errors, "coding_delegation executor_handoff codex_skill must start with $")
+    if not str(handoff.get("codex_skill", "")).startswith("$"):
+        errors.append("coding_delegation executor_handoff codex_skill must start with $")
     _require(
         handoff.get("status") == "prepared_not_observed",
         errors,
         "coding_delegation executor_handoff status must be prepared_not_observed",
     )
-    _require(
-        "{message}" in str(handoff.get("prompt_template", "")),
-        errors,
-        "coding_delegation executor_handoff prompt_template must keep {message} placeholder",
-    )
+    if "{message}" not in str(handoff.get("prompt_template", "")):
+        errors.append("coding_delegation executor_handoff prompt_template must keep {message} placeholder")
     invocation = handoff.get("codex_invocation")
     _require(isinstance(invocation, dict), errors, "coding_delegation executor_handoff codex_invocation must be an object")
     if isinstance(invocation, dict):
         for key in ("syntax", "skill", "dispatch_text_template", "message_placeholder", "wrapper_note"):
-            _require(isinstance(invocation.get(key), str), errors, f"coding_delegation executor_handoff codex_invocation.{key} must be a string")
+            if not isinstance(invocation.get(key), str):
+                errors.append(f"coding_delegation executor_handoff codex_invocation.{key} must be a string")
         _require(invocation.get("syntax") == "$skill", errors, "coding_delegation executor_handoff codex_invocation.syntax must be $skill")
         _require(invocation.get("skill") == handoff.get("codex_skill"), errors, "coding_delegation executor_handoff codex_invocation.skill must match codex_skill")
         _require(
@@ -3288,114 +3403,21 @@ def validate_coding_executor_handoff(handoff: Any) -> list[str]:
             errors,
             "coding_delegation executor_handoff codex_invocation.dispatch_text_template must keep {message} placeholder",
         )
-    errors.extend(
-        validate_optional_executor_local_capability_strategy(
-            handoff,
-            "coding_delegation executor_handoff executor_local_capability_strategy",
-            expected_profile="codex",
-        )
-    )
-    errors.extend(
-        validate_optional_executor_local_workflow(
-            handoff,
-            "coding_delegation executor_handoff executor_local_workflow",
-            "executor_handoff",
-        )
-    )
-    errors.extend(
-        validate_optional_executor_capability_snapshot(
-            handoff,
-            "coding_delegation executor_handoff executor_capability_snapshot",
-            expected_executor="codex",
-        )
-    )
-    errors.extend(
-        validate_optional_task_prompt_contract(
-            handoff,
-            "coding_delegation executor_handoff task_prompt_contract",
-            expected_profile="codex",
-        )
-    )
-    errors.extend(
-        validate_optional_executor_prompting_contract(
-            handoff,
-            "coding_delegation executor_handoff executor_prompting_contract",
-            expected_profile="codex",
-        )
-    )
-    errors.extend(
-        validate_optional_codex_session_observation_contract(
-            handoff,
-            "coding_delegation executor_handoff session_observation_contract",
-        )
-    )
-    errors.extend(
-        validate_optional_local_capability_report_contract(
-            handoff,
-            "coding_delegation executor_handoff local_capability_report_contract",
-            expected_profile="codex",
-        )
-    )
+    _validate_handoff_options(handoff, "executor_handoff", errors)
     errors.extend(_validate_optional_specialist_work_quality(handoff, "coding_delegation executor_handoff"))
-    brief = handoff.get("execution_brief")
-    _require(isinstance(brief, dict), errors, "coding_delegation executor_handoff execution_brief must be an object")
-    if isinstance(brief, dict):
-        for key in ("task_source", "recommended_workflow", "recommended_harness", "intent"):
-            _require(isinstance(brief.get(key), str), errors, f"coding_delegation executor_handoff execution_brief.{key} must be a string")
-        for key in ("codex_owns", "hermes_owns"):
-            _require(isinstance(brief.get(key), list), errors, f"coding_delegation executor_handoff execution_brief.{key} must be a list")
-            if isinstance(brief.get(key), list):
-                for index, value in enumerate(brief[key]):
-                    _require(isinstance(value, str), errors, f"coding_delegation executor_handoff execution_brief.{key}[{index}] must be a string")
-    errors.extend(
-        _validate_prompting_task_source_alignment(
-            handoff,
-            brief_key="execution_brief",
-            label="coding_delegation executor_handoff",
-        )
-    )
-    for key in ("scope", "non_goals", "acceptance_criteria", "verification"):
-        _require(isinstance(handoff.get(key), list), errors, f"coding_delegation executor_handoff {key} must be a list")
-        if isinstance(handoff.get(key), list):
-            for index, value in enumerate(handoff[key]):
-                _require(isinstance(value, str), errors, f"coding_delegation executor_handoff {key}[{index}] must be a string")
-    review = handoff.get("review")
-    _require(isinstance(review, dict), errors, "coding_delegation executor_handoff review must be an object")
-    if isinstance(review, dict):
-        _require(isinstance(review.get("required"), bool), errors, "coding_delegation executor_handoff review.required must be boolean")
-        _require(
-            review.get("workflow") is None or isinstance(review.get("workflow"), str),
-            errors,
-            "coding_delegation executor_handoff review.workflow must be a string or null",
-        )
-        _require(
-            isinstance(review.get("evidence_required"), str),
-            errors,
-            "coding_delegation executor_handoff review.evidence_required must be a string",
-        )
+    _validate_handoff_brief(handoff, "coding_delegation executor_handoff", "execution_brief", "codex_owns", errors)
+    _validate_handoff_scope(handoff, "coding_delegation executor_handoff", errors)
     for key in ("report_contract", "evidence_contract"):
         contract = handoff.get(key)
-        _require(isinstance(contract, dict), errors, f"coding_delegation executor_handoff {key} must be an object")
-        if isinstance(contract, dict):
+        if not isinstance(contract, dict):
+            errors.append(f"coding_delegation executor_handoff {key} must be an object")
+        else:
             for nested_key, nested_value in contract.items():
                 _require(isinstance(nested_value, list), errors, f"coding_delegation executor_handoff {key}.{nested_key} must be a list")
                 if isinstance(nested_value, list):
                     for index, item in enumerate(nested_value):
                         _require(isinstance(item, str), errors, f"coding_delegation executor_handoff {key}.{nested_key}[{index}] must be a string")
-    if "harness_quality" in handoff:
-        errors.extend(validate_harness_quality(handoff["harness_quality"], "coding_delegation executor_handoff harness_quality"))
-    if "executor_readiness" in handoff:
-        errors.extend(
-            validate_executor_readiness(
-                handoff["executor_readiness"],
-                "coding_delegation executor_handoff executor_readiness",
-                expected_profile=str(handoff.get("selected_executor_profile", "")),
-            )
-        )
-    errors.extend(validate_isolation_plan(handoff.get("isolation_plan"), "coding_delegation executor_handoff isolation_plan"))
-    errors.extend(validate_handoff_context_pack_fields(handoff, "coding_delegation executor_handoff"))
-    errors.extend(validate_optional_governance_and_family(handoff, "coding_delegation executor_handoff"))
-    errors.extend(validate_optional_task_authority_envelope(handoff, "coding_delegation executor_handoff", "executor_handoff"))
+    _validate_handoff_attachments(handoff, "executor_handoff", errors)
     return errors
 
 
@@ -3563,12 +3585,11 @@ def validate_optional_executor_capability_snapshot(
 
 
 def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
-    errors: list[str] = []
-    _require(isinstance(handoff, dict), errors, "coding_delegation runtime_handoff must be an object")
     if not isinstance(handoff, dict):
-        return errors
-    extra_keys = sorted(set(handoff) - set(CODING_RUNTIME_HANDOFF_KEYS))
-    _require(not extra_keys, errors, f"coding_delegation runtime_handoff has unsupported keys: {extra_keys}")
+        return ["coding_delegation runtime_handoff must be an object"]
+    errors: list[str] = []
+    if extra_keys := set(handoff) - _CODING_RUNTIME_HANDOFF_KEYS_SET:
+        errors.append(f"coding_delegation runtime_handoff has unsupported keys: {sorted(extra_keys)}")
     _require(
         handoff.get("schema_version") == CODING_RUNTIME_HANDOFF_SCHEMA_VERSION,
         errors,
@@ -3578,7 +3599,8 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     _require(handoff.get("selected_executor_profile") in CODING_RUNTIME_TARGETS, errors, "coding_delegation runtime_handoff selected_executor_profile is invalid")
     _require(handoff.get("dispatchable") is False, errors, "coding_delegation runtime_handoff dispatchable must be false")
     for key in ("status", "recording_contract", "dispatch_contract", "prompt_template"):
-        _require(isinstance(handoff.get(key), str), errors, f"coding_delegation runtime_handoff {key} must be a string")
+        if not isinstance(handoff.get(key), str):
+            errors.append(f"coding_delegation runtime_handoff {key} must be a string")
     _require(handoff.get("status") == "prepared_not_observed", errors, "coding_delegation runtime_handoff status must be prepared_not_observed")
     _require(handoff.get("recording_contract") == "runtime_prepared_not_started", errors, "coding_delegation runtime_handoff recording_contract is invalid")
     _require(
@@ -3590,7 +3612,8 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     _require("{message}" in str(handoff.get("prompt_template", "")), errors, "coding_delegation runtime_handoff prompt_template must keep {message} placeholder")
     forbidden = ("codex_skill", "codex_invocation", "executor_handoff", "prompt_handoff", "session_observation_contract", "run_id")
     for key in forbidden:
-        _require(key not in handoff, errors, f"coding_delegation runtime_handoff must not contain {key}")
+        if key in handoff:
+            errors.append(f"coding_delegation runtime_handoff must not contain {key}")
 
     runtime_profile = handoff.get("runtime_profile")
     _require(isinstance(runtime_profile, dict), errors, "coding_delegation runtime_handoff runtime_profile must be an object")
@@ -3598,7 +3621,8 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
         extra_profile_keys = sorted(set(runtime_profile) - set(CODING_RUNTIME_PROFILE_KEYS))
         _require(not extra_profile_keys, errors, f"coding_delegation runtime_handoff runtime_profile has unsupported keys: {extra_profile_keys}")
         for key in ("profile", "label", "runtime_family", "underlying_agent"):
-            _require(isinstance(runtime_profile.get(key), str), errors, f"coding_delegation runtime_handoff runtime_profile.{key} must be a string")
+            if not isinstance(runtime_profile.get(key), str):
+                errors.append(f"coding_delegation runtime_handoff runtime_profile.{key} must be a string")
         _require(runtime_profile.get("profile") == handoff.get("selected_executor_profile"), errors, "coding_delegation runtime_handoff runtime_profile.profile must match selected executor")
         for key in (
             "supports_team_swarm",
@@ -3607,7 +3631,8 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
             "supports_hermes_coding_team_path",
             "requires_operator_runtime",
         ):
-            _require(isinstance(runtime_profile.get(key), bool), errors, f"coding_delegation runtime_handoff runtime_profile.{key} must be boolean")
+            if not isinstance(runtime_profile.get(key), bool):
+                errors.append(f"coding_delegation runtime_handoff runtime_profile.{key} must be boolean")
         if "supports_tmux_workers" in runtime_profile:
             _require(isinstance(runtime_profile.get("supports_tmux_workers"), bool), errors, "coding_delegation runtime_handoff runtime_profile.supports_tmux_workers must be boolean")
             _require(runtime_profile.get("supports_tmux_workers") is True, errors, "coding_delegation runtime_handoff must support tmux-style worker guidance")
@@ -3621,68 +3646,12 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
         extra_invocation_keys = sorted(set(invocation) - set(CODING_RUNTIME_HANDOFF_INVOCATION_KEYS))
         _require(not extra_invocation_keys, errors, f"coding_delegation runtime_handoff invocation has unsupported keys: {extra_invocation_keys}")
         for key in CODING_RUNTIME_HANDOFF_INVOCATION_KEYS:
-            _require(isinstance(invocation.get(key), str), errors, f"coding_delegation runtime_handoff invocation.{key} must be a string")
+            if not isinstance(invocation.get(key), str):
+                errors.append(f"coding_delegation runtime_handoff invocation.{key} must be a string")
         _require("{message}" in str(invocation.get("dispatch_text_template", "")), errors, "coding_delegation runtime_handoff invocation.dispatch_text_template must keep {message}")
-    errors.extend(
-        validate_optional_executor_local_capability_strategy(
-            handoff,
-            "coding_delegation runtime_handoff executor_local_capability_strategy",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_executor_local_workflow(
-            handoff,
-            "coding_delegation runtime_handoff executor_local_workflow",
-            "runtime_handoff",
-        )
-    )
-    errors.extend(
-        validate_optional_executor_capability_snapshot(
-            handoff,
-            "coding_delegation runtime_handoff executor_capability_snapshot",
-            expected_executor=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_task_prompt_contract(
-            handoff,
-            "coding_delegation runtime_handoff task_prompt_contract",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_executor_prompting_contract(
-            handoff,
-            "coding_delegation runtime_handoff executor_prompting_contract",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_local_capability_report_contract(
-            handoff,
-            "coding_delegation runtime_handoff local_capability_report_contract",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
+    _validate_handoff_options(handoff, "runtime_handoff", errors)
 
-    brief = handoff.get("runtime_brief")
-    _require(isinstance(brief, dict), errors, "coding_delegation runtime_handoff runtime_brief must be an object")
-    if isinstance(brief, dict):
-        for key in ("task_source", "recommended_workflow", "recommended_harness", "intent"):
-            _require(isinstance(brief.get(key), str), errors, f"coding_delegation runtime_handoff runtime_brief.{key} must be a string")
-        for key in ("runtime_owns", "hermes_owns"):
-            _require(isinstance(brief.get(key), list), errors, f"coding_delegation runtime_handoff runtime_brief.{key} must be a list")
-            if isinstance(brief.get(key), list):
-                for index, value in enumerate(brief[key]):
-                    _require(isinstance(value, str), errors, f"coding_delegation runtime_handoff runtime_brief.{key}[{index}] must be a string")
-    errors.extend(
-        _validate_prompting_task_source_alignment(
-            handoff,
-            brief_key="runtime_brief",
-            label="coding_delegation runtime_handoff",
-        )
-    )
+    _validate_handoff_brief(handoff, "coding_delegation runtime_handoff", "runtime_brief", "runtime_owns", errors)
 
     templates = handoff.get("runtime_templates")
     _require(isinstance(templates, list), errors, "coding_delegation runtime_handoff runtime_templates must be a list")
@@ -3704,7 +3673,8 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
                 f"coding_delegation runtime_handoff runtime_templates[{index}] has unsupported keys: {extra_template_keys}",
             )
             for key in CODING_RUNTIME_TEMPLATE_KEYS:
-                _require(isinstance(template.get(key), str), errors, f"coding_delegation runtime_handoff runtime_templates[{index}].{key} must be a string")
+                if not isinstance(template.get(key), str):
+                    errors.append(f"coding_delegation runtime_handoff runtime_templates[{index}].{key} must be a string")
             _require(
                 "{message}" in str(template.get("command_template", "")),
                 errors,
@@ -3721,11 +3691,7 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
     if isinstance(team_contract, dict):
         expected = {"modes", "leader_owns", "worker_protocol", "fanout_when", "do_not_fanout_when"}
         _require(not (set(team_contract) - expected), errors, f"coding_delegation runtime_handoff team_contract has unsupported keys: {sorted(set(team_contract) - expected)}")
-        for key in expected:
-            _require(isinstance(team_contract.get(key), list), errors, f"coding_delegation runtime_handoff team_contract.{key} must be a list")
-            if isinstance(team_contract.get(key), list):
-                for index, value in enumerate(team_contract[key]):
-                    _require(isinstance(value, str), errors, f"coding_delegation runtime_handoff team_contract.{key}[{index}] must be a string")
+        _validate_handoff_string_lists(team_contract, expected, "coding_delegation runtime_handoff team_contract.", errors)
         _require("team" in team_contract.get("modes", []), errors, "coding_delegation runtime_handoff team_contract.modes must include team")
         _require("swarm" in team_contract.get("modes", []), errors, "coding_delegation runtime_handoff team_contract.modes must include swarm")
 
@@ -3735,12 +3701,14 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
         expected = {"policy", "isolation", "required_before", "not_observed_by_omh"}
         _require(not (set(worktree_contract) - expected), errors, f"coding_delegation runtime_handoff worktree_contract has unsupported keys: {sorted(set(worktree_contract) - expected)}")
         for key in ("policy", "isolation"):
-            _require(isinstance(worktree_contract.get(key), str), errors, f"coding_delegation runtime_handoff worktree_contract.{key} must be a string")
-        for key in ("required_before", "not_observed_by_omh"):
-            _require(isinstance(worktree_contract.get(key), list), errors, f"coding_delegation runtime_handoff worktree_contract.{key} must be a list")
-            if isinstance(worktree_contract.get(key), list):
-                for index, value in enumerate(worktree_contract[key]):
-                    _require(isinstance(value, str), errors, f"coding_delegation runtime_handoff worktree_contract.{key}[{index}] must be a string")
+            if not isinstance(worktree_contract.get(key), str):
+                errors.append(f"coding_delegation runtime_handoff worktree_contract.{key} must be a string")
+        _validate_handoff_string_lists(
+            worktree_contract,
+            ("required_before", "not_observed_by_omh"),
+            "coding_delegation runtime_handoff worktree_contract.",
+            errors,
+        )
 
     observation_contract = handoff.get("observation_contract")
     _require(isinstance(observation_contract, dict), errors, "coding_delegation runtime_handoff observation_contract must be an object")
@@ -3750,7 +3718,8 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
         _require(not extra_observation_keys, errors, f"coding_delegation runtime_handoff observation_contract has unsupported keys: {extra_observation_keys}")
         _require(not missing_observation_keys, errors, f"coding_delegation runtime_handoff observation_contract is missing keys: {missing_observation_keys}")
         for key in ("record_schema", "record_with", "claim_boundary"):
-            _require(isinstance(observation_contract.get(key), str), errors, f"coding_delegation runtime_handoff observation_contract.{key} must be a string")
+            if not isinstance(observation_contract.get(key), str):
+                errors.append(f"coding_delegation runtime_handoff observation_contract.{key} must be a string")
         _require(
             observation_contract.get("record_schema") == RUNTIME_OBSERVATION_SCHEMA_VERSION,
             errors,
@@ -3768,17 +3737,7 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
                 f"coding_delegation runtime_handoff observation_contract.{key} must include required events: {missing_values}",
             )
 
-    for key in ("scope", "non_goals", "acceptance_criteria", "verification"):
-        _require(isinstance(handoff.get(key), list), errors, f"coding_delegation runtime_handoff {key} must be a list")
-        if isinstance(handoff.get(key), list):
-            for index, value in enumerate(handoff[key]):
-                _require(isinstance(value, str), errors, f"coding_delegation runtime_handoff {key}[{index}] must be a string")
-    review = handoff.get("review")
-    _require(isinstance(review, dict), errors, "coding_delegation runtime_handoff review must be an object")
-    if isinstance(review, dict):
-        _require(isinstance(review.get("required"), bool), errors, "coding_delegation runtime_handoff review.required must be boolean")
-        _require(review.get("workflow") is None or isinstance(review.get("workflow"), str), errors, "coding_delegation runtime_handoff review.workflow must be a string or null")
-        _require(isinstance(review.get("evidence_required"), str), errors, "coding_delegation runtime_handoff review.evidence_required must be a string")
+    _validate_handoff_scope(handoff, "coding_delegation runtime_handoff", errors)
     contract = handoff.get("evidence_contract")
     _require(isinstance(contract, dict), errors, "coding_delegation runtime_handoff evidence_contract must be an object")
     if isinstance(contract, dict):
@@ -3805,20 +3764,7 @@ def validate_coding_runtime_handoff(handoff: Any) -> list[str]:
         errors.extend(validate_hermes_coding_team_path(handoff["hermes_coding_team_path"], selected=str(handoff.get("selected_executor_profile", ""))))
     if "hermes_coding_harness" in handoff:
         errors.extend(_validate_runtime_hermes_coding_harness(handoff["hermes_coding_harness"], selected=str(handoff.get("selected_executor_profile", ""))))
-    if "harness_quality" in handoff:
-        errors.extend(validate_harness_quality(handoff["harness_quality"], "coding_delegation runtime_handoff harness_quality"))
-    if "executor_readiness" in handoff:
-        errors.extend(
-            validate_executor_readiness(
-                handoff["executor_readiness"],
-                "coding_delegation runtime_handoff executor_readiness",
-                expected_profile=str(handoff.get("selected_executor_profile", "")),
-            )
-        )
-    errors.extend(validate_isolation_plan(handoff.get("isolation_plan"), "coding_delegation runtime_handoff isolation_plan"))
-    errors.extend(validate_handoff_context_pack_fields(handoff, "coding_delegation runtime_handoff"))
-    errors.extend(validate_optional_governance_and_family(handoff, "coding_delegation runtime_handoff"))
-    errors.extend(validate_optional_task_authority_envelope(handoff, "coding_delegation runtime_handoff", "runtime_handoff"))
+    _validate_handoff_attachments(handoff, "runtime_handoff", errors)
     return errors
 
 
@@ -3919,12 +3865,11 @@ def validate_hermes_coding_team_path(path: Any, *, selected: str) -> list[str]:
 
 
 def validate_coding_prompt_handoff(handoff: Any) -> list[str]:
-    errors: list[str] = []
-    _require(isinstance(handoff, dict), errors, "coding_delegation prompt_handoff must be an object")
     if not isinstance(handoff, dict):
-        return errors
-    extra_keys = sorted(set(handoff) - set(CODING_PROMPT_HANDOFF_KEYS))
-    _require(not extra_keys, errors, f"coding_delegation prompt_handoff has unsupported keys: {extra_keys}")
+        return ["coding_delegation prompt_handoff must be an object"]
+    errors: list[str] = []
+    if extra_keys := set(handoff) - _CODING_PROMPT_HANDOFF_KEYS_SET:
+        errors.append(f"coding_delegation prompt_handoff has unsupported keys: {sorted(extra_keys)}")
     _require(
         handoff.get("schema_version") == CODING_PROMPT_HANDOFF_SCHEMA_VERSION,
         errors,
@@ -3936,14 +3881,16 @@ def validate_coding_prompt_handoff(handoff: Any) -> list[str]:
     _require(handoff.get("selected_executor_profile") not in CODING_RUNTIME_TARGETS, errors, "coding_delegation prompt_handoff must not target a runtime profile")
     _require(handoff.get("dispatchable") is False, errors, "coding_delegation prompt_handoff dispatchable must be false")
     for key in ("status", "recording_contract", "dispatch_contract", "prompt_template"):
-        _require(isinstance(handoff.get(key), str), errors, f"coding_delegation prompt_handoff {key} must be a string")
+        if not isinstance(handoff.get(key), str):
+            errors.append(f"coding_delegation prompt_handoff {key} must be a string")
     _require(handoff.get("status") == "prepared_not_observed", errors, "coding_delegation prompt_handoff status must be prepared_not_observed")
     _require(handoff.get("recording_contract") == "prompt_prepared_not_dispatched", errors, "coding_delegation prompt_handoff recording_contract is invalid")
     _require(handoff.get("dispatch_contract") == "prompt_only_no_dispatch", errors, "coding_delegation prompt_handoff dispatch_contract is invalid")
     _require("{message}" in str(handoff.get("prompt_template", "")), errors, "coding_delegation prompt_handoff prompt_template must keep {message} placeholder")
     forbidden = ("codex_skill", "codex_invocation", "executor_handoff", "run_id")
     for key in forbidden:
-        _require(key not in handoff, errors, f"coding_delegation prompt_handoff must not contain {key}")
+        if key in handoff:
+            errors.append(f"coding_delegation prompt_handoff must not contain {key}")
     if "session_observation_contract" in handoff and handoff.get("selected_executor_profile") != "claude-code":
         errors.append("coding_delegation prompt_handoff session_observation_contract is only valid for claude-code")
     invocation = handoff.get("invocation")
@@ -3952,71 +3899,13 @@ def validate_coding_prompt_handoff(handoff: Any) -> list[str]:
         extra_invocation_keys = sorted(set(invocation) - set(CODING_PROMPT_HANDOFF_INVOCATION_KEYS))
         _require(not extra_invocation_keys, errors, f"coding_delegation prompt_handoff invocation has unsupported keys: {extra_invocation_keys}")
         for key in CODING_PROMPT_HANDOFF_INVOCATION_KEYS:
-            _require(isinstance(invocation.get(key), str), errors, f"coding_delegation prompt_handoff invocation.{key} must be a string")
+            if not isinstance(invocation.get(key), str):
+                errors.append(f"coding_delegation prompt_handoff invocation.{key} must be a string")
         _require(invocation.get("mode") == "copy_prompt", errors, "coding_delegation prompt_handoff invocation.mode must be copy_prompt")
         _require("{message}" in str(invocation.get("dispatch_text_template", "")), errors, "coding_delegation prompt_handoff invocation.dispatch_text_template must keep {message}")
-    errors.extend(
-        validate_optional_executor_local_capability_strategy(
-            handoff,
-            "coding_delegation prompt_handoff executor_local_capability_strategy",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_executor_local_workflow(
-            handoff,
-            "coding_delegation prompt_handoff executor_local_workflow",
-            "prompt_handoff",
-        )
-    )
-    errors.extend(
-        validate_optional_executor_capability_snapshot(
-            handoff,
-            "coding_delegation prompt_handoff executor_capability_snapshot",
-            expected_executor=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_task_prompt_contract(
-            handoff,
-            "coding_delegation prompt_handoff task_prompt_contract",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    errors.extend(
-        validate_optional_executor_prompting_contract(
-            handoff,
-            "coding_delegation prompt_handoff executor_prompting_contract",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
-    if handoff.get("selected_executor_profile") == "claude-code":
-        errors.extend(
-            validate_optional_session_observation_contract(
-                handoff,
-                "coding_delegation prompt_handoff session_observation_contract",
-                expected_profile="claude-code",
-            )
-        )
-    errors.extend(
-        validate_optional_local_capability_report_contract(
-            handoff,
-            "coding_delegation prompt_handoff local_capability_report_contract",
-            expected_profile=str(handoff.get("selected_executor_profile", "")),
-        )
-    )
+    _validate_handoff_options(handoff, "prompt_handoff", errors)
     errors.extend(_validate_optional_specialist_work_quality(handoff, "coding_delegation prompt_handoff"))
-    for key in ("scope", "non_goals", "acceptance_criteria", "verification"):
-        _require(isinstance(handoff.get(key), list), errors, f"coding_delegation prompt_handoff {key} must be a list")
-        if isinstance(handoff.get(key), list):
-            for index, value in enumerate(handoff[key]):
-                _require(isinstance(value, str), errors, f"coding_delegation prompt_handoff {key}[{index}] must be a string")
-    review = handoff.get("review")
-    _require(isinstance(review, dict), errors, "coding_delegation prompt_handoff review must be an object")
-    if isinstance(review, dict):
-        _require(isinstance(review.get("required"), bool), errors, "coding_delegation prompt_handoff review.required must be boolean")
-        _require(review.get("workflow") is None or isinstance(review.get("workflow"), str), errors, "coding_delegation prompt_handoff review.workflow must be a string or null")
-        _require(isinstance(review.get("evidence_required"), str), errors, "coding_delegation prompt_handoff review.evidence_required must be a string")
+    _validate_handoff_scope(handoff, "coding_delegation prompt_handoff", errors)
     contract = handoff.get("evidence_contract")
     _require(isinstance(contract, dict), errors, "coding_delegation prompt_handoff evidence_contract must be an object")
     if isinstance(contract, dict):
@@ -4025,20 +3914,7 @@ def validate_coding_prompt_handoff(handoff: Any) -> list[str]:
             if isinstance(nested_value, list):
                 for index, item in enumerate(nested_value):
                     _require(isinstance(item, str), errors, f"coding_delegation prompt_handoff evidence_contract.{nested_key}[{index}] must be a string")
-    if "harness_quality" in handoff:
-        errors.extend(validate_harness_quality(handoff["harness_quality"], "coding_delegation prompt_handoff harness_quality"))
-    if "executor_readiness" in handoff:
-        errors.extend(
-            validate_executor_readiness(
-                handoff["executor_readiness"],
-                "coding_delegation prompt_handoff executor_readiness",
-                expected_profile=str(handoff.get("selected_executor_profile", "")),
-            )
-        )
-    errors.extend(validate_isolation_plan(handoff.get("isolation_plan"), "coding_delegation prompt_handoff isolation_plan"))
-    errors.extend(validate_handoff_context_pack_fields(handoff, "coding_delegation prompt_handoff"))
-    errors.extend(validate_optional_governance_and_family(handoff, "coding_delegation prompt_handoff"))
-    errors.extend(validate_optional_task_authority_envelope(handoff, "coding_delegation prompt_handoff", "prompt_handoff"))
+    _validate_handoff_attachments(handoff, "prompt_handoff", errors)
     return errors
 
 
