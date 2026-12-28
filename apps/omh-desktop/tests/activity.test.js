@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { conversation, observe } from "../ui/state.js"
 import { transcript } from "../ui/render.js"
+import { icon } from "../ui/art.js"
 
 function start() {
   const c = conversation({ info: { cwd: "/repo" } })
@@ -97,7 +98,7 @@ test("A long burst of tools folds old successes and keeps the latest action, fai
   for (let i = 0; i < 7; i++)
     observe(c, "tool.complete", { tool_id: String(i), name: "read_file", args: { path: i + ".txt" },
       result: i === 4 ? { error: "Unavailable" } : { content: "file" } })
-  assert.match(transcript(c), /4 earlier steps.*<\/details><details class="toolStep failed" data-row="4".*6.txt/s)
+  assert.match(transcript(c), /Completed 4 file reads.*<\/details><details class="toolStep failed" data-row="4".*Completed 2 file reads.*6.txt/s)
   observe(c, "message.complete", { text: "Finished" })
   assert.match(transcript(c), /data-action="copy:7"/)
 })
@@ -151,7 +152,7 @@ test("Image calls stay together and visible before a long terminal run, with all
       args: { command: "echo " + i }, result: { exit_code: 0 } })
   observe(c, "tool.start", { name: "terminal", tool_id: "live", args: { command: "pwd" } })
   const html = transcript(c)
-  assert.match(html, /Viewed 6 images.*Tool details.*result 5.*Ran 39 commands.*echo 38.*>Running<.*>pwd</s)
+  assert.match(html, /Viewed 6 images.*Tool details.*result 5.*Running 40 commands.*39 done.*echo 38.*>Running<.*>pwd</s)
   assert.equal((html.match(/class="toolStep done"/g) || []).length, 45)
   assert.equal((html.match(/class="photoTile"/g) || []).length, 6)
   assert.match(html, /data-gallery="tools-0".*data-photo="\/repo\/시안 0.png".*data-photo="\/repo\/시안 5.png"/s)
@@ -245,4 +246,67 @@ test("Mixed successes still fold without swallowing later galleries, command gro
     observe(c, "tool.complete", { name: "shell", tool_id: "shell-" + i, args: { cmd: "pwd" }, result: { exit_code: 0 } })
   observe(c, "tool.start", { name: "vision_analyze", tool_id: "latest", args: { image_url: "latest.png" } })
   assert.match(transcript(c), /8 earlier steps.*Viewed 1 image.*Ran 3 commands.*>Viewing<.*latest.png/s)
+})
+
+test("one summary tracks a burst through duplicate and out-of-order completions", () => {
+  const c = start()
+  const args = { command: "pwd" }
+  for (const tool_id of ["a", "b", "c", "a"]) observe(c, "tool.start", { name: "terminal", tool_id, args })
+  const done = tool_id => observe(c, "tool.complete", { tool_id, result: { output: tool_id, exit_code: 0 } })
+  assert.match(transcript(c), /class="previousSteps live" data-row="group-0".*verb shimmer">Running 3 commands</s)
+  done("b")
+  done("b")
+  assert.match(transcript(c), /Running 3 commands.*1 done/s)
+  done("c")
+  done("a")
+  const html = transcript(c)
+  assert.match(html, /class="previousSteps" data-row="group-0".*Ran 3 commands.*<code>a<.*<code>b<.*<code>c</s)
+  assert.equal((html.match(/aria-label="Copy command"/g) || []).length, 3)
+  assert.doesNotMatch(html, /Running 3|4 commands/)
+})
+
+test("GitHub keeps its logo, command output and an independent count across wrappers", () => {
+  const c = start()
+  observe(c, "tool.start", { name: "terminal", tool_id: "a", args: { command: "cd /repo && gh pr checks 42" } })
+  assert.ok(transcript(c).includes(icon("github") + '<span class="verb shimmer">Checking CI</span>'))
+  observe(c, "tool.complete", { tool_id: "a", result: { output: "checks <ok>", exit_code: 0 } })
+  assert.match(transcript(c), /Checked CI.*#42.*Copy command.*gh pr checks 42.*Copy output.*checks &lt;ok&gt;/s)
+  observe(c, "tool.complete", { name: "tool_call", tool_id: "b",
+    args: { calls: [{ name: "mcp__github__get_pull_request", arguments: { pull_number: 42 } }] },
+    result: { success: true } })
+  observe(c, "tool.complete", { name: "terminal", tool_id: "c", args: { command: "git status" }, result: { exit_code: 0 } })
+  const html = transcript(c)
+  assert.ok(html.includes(icon("github") + '<span class="verb">Completed 2 GitHub requests</span>'))
+  assert.ok(html.includes(icon("git") + '<span class="verb">Checked Git status</span>'))
+  assert.match(html, /Checked CI.*Read PR.*Checked Git status/s)
+  assert.doesNotMatch(html, /Ran 3 commands|undefined/)
+})
+
+test("failures, denial, prose, missing and unconfirmed calls are hard boundaries", () => {
+  const c = start()
+  const cmd = { role: "tool", name: "terminal", args: '{"command":"gh pr checks 42"}', finished: true }
+  const ok = { ...cmd, text: '{"exit_code":0}' }
+  const recorded = { ...cmd, projected: true, text: "" }
+  c.messages.push(ok, ok, { ...cmd, text: '{"exit_code":1}' }, ok,
+    { role: "assistant", text: "Next" }, ok, { ...cmd, text: '{"approved":false}' },
+    { ...cmd, missing: true }, recorded, recorded)
+  const html = transcript(c)
+  assert.match(html, /Completed 2 GitHub requests.*Failed.*Next.*Blocked.*No result.*2 recorded GitHub requests/s)
+  assert.equal((html.match(/Checked CI/g) || []).length, 4)
+  assert.equal((html.match(/previousSteps/g) || []).length, 2)
+  assert.doesNotMatch(html, /Completed 3|Running 2|earlier steps/)
+})
+
+test("read, edit, search, browser and Git bursts retain all details and stable row keys", () => {
+  const c = start()
+  for (const [name, args] of [
+    ["read_file", { path: "notes" }], ["edit_file", { path: "notes" }], ["web_search", { query: "docs" }],
+    ["browser_navigate", { url: "https://example.org/" }], ["shell", { cmd: "git diff" }],
+  ]) {
+    for (const id of [1, 2]) observe(c, "tool.complete", { name, tool_id: name + id, args, result: { success: true } })
+  }
+  const html = transcript(c)
+  assert.match(html, /Completed 2 file reads.*Applied 2 edits.*Ran 2 web searches.*Completed 2 browser actions.*Ran 2 Git commands/s)
+  assert.deepEqual(Array.from(html.matchAll(/data-row="group-(\d+)"/g), m => m[1]), ["0","2","4","6","8"])
+  assert.equal((html.match(/class="toolStep done"/g) || []).length, 10)
 })

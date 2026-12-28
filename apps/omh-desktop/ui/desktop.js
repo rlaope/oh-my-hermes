@@ -24,6 +24,8 @@ import { setupStep } from "./welcome.js"
 import { body, menu, projectMenu, commands, item, caption, ref, title, base } from "./views.js"
 import { details, markdown, nodeDetails, persistentDetails, dagInspector } from "./render.js"
 import { conversation, observe, textOf } from "./state.js"
+import { refreshClocks } from "./activityClock.js"
+import { reactToReply } from "./replyActions.js"
 import { rpc, listen, pick, disconnect } from "./rpc.js"
 import { autoAccept, levels, pickedModel } from "./controls.js"
 import { dictating, syncDictation, dictationAction } from "./dictation.js"
@@ -195,9 +197,14 @@ function render() {
   const hadTabs = !!$(".chatTabs")
   const old = $(".content")
   const bottom = painted !== s.c || !old || old.scrollHeight - old.clientHeight - old.scrollTop < 72
+  const toolFocus = painted === s.c && el?.matches?.(".toolFlow summary") ? el.parentElement.dataset.row : ""
+  const replyFocus = painted === s.c && el?.matches?.(".copyrow button") ? el.dataset.action : ""
   const opened =
     painted === s.c
-      ? Array.from(document.querySelectorAll("details[open]"), (e) => e.getAttribute("data-row"))
+      ? Array.from(document.querySelectorAll("details[open][data-row]"), (e) => ({
+        key: e.dataset.row,
+        visibleTool: e.matches(".toolStep") && !e.closest("details:not([open])"),
+      }))
       : []
   const scroll = [
     "nav .scroll",
@@ -255,10 +262,21 @@ function render() {
       if (field instanceof HTMLInputElement) field.checked = saved.checked
       field.value = saved.value
     }
-  for (const index of opened) {
-    const detail = $('details[data-row="' + index + '"]')
-    if (detail) detail.open = true
+  for (const { key, visibleTool } of opened) {
+    const detail = $('details[data-row="' + key + '"]')
+    if (!detail) continue
+    detail.open = true
+    // A second call can wrap an already expanded single step in a new batch.
+    const group = visibleTool && detail.closest(".previousSteps")
+    if (group) group.open = true
   }
+  if (toolFocus) {
+    const detail = $('.toolFlow details[data-row="' + toolFocus + '"]')
+    const closed = detail?.parentElement.closest("details:not([open])")
+    const target = closed || detail || $('.toolFlow details[data-row="' + toolFocus.replace(/^group-/, "") + '"]')
+    target?.querySelector("summary")?.focus({ preventScroll: true })
+  }
+  if (replyFocus) $('.copyrow [data-action="' + replyFocus + '"]')?.focus({ preventScroll: true })
   fit()
   if (
     focus &&
@@ -1867,6 +1885,16 @@ async function act(element) {
     case "resume":
     case "stopPersistent":
       return submit("/persistent " + (key === "stopPersistent" ? "stop" : key))
+    case "upvote":
+    case "downvote": {
+      const focused = document.activeElement === element
+      try {
+        return await reactToReply(c, Number(idx), key, call, () => { if (valid(c)) render() })
+      } finally {
+        if (focused && valid(c) && !s.modal && document.activeElement === document.body)
+          $('.copyrow [data-action="' + raw + '"]')?.focus({ preventScroll: true })
+      }
+    }
     case "copyLink":
     case "copy":
     case "copyCode": {
@@ -2133,8 +2161,12 @@ window.setInterval?.(() => {
   lastTick = now
 }, 15000)
 window.setInterval?.(() => {
+  if (!document.hidden && !s.page && document.querySelector(".waitClock")) refreshClocks(document)
   if (!document.hidden && s.page === "versions" && (s.updating || s.restoring) && s.updateStarted) render()
 }, 1000)
+window.setInterval?.(() => {
+  if (!document.hidden && !s.page && !document.querySelector(".waitClock")) refreshClocks(document)
+}, 30000)
 document.addEventListener("visibilitychange", focusChanged)
 followPointer()
 render()

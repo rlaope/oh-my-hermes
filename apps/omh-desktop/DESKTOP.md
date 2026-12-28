@@ -396,8 +396,23 @@ versions may lack file attachments. The desktop does not upload files independen
 The chat shows **Thinking** while Hermes is preparing its response and names active
 file, command and delegation work as events arrive. Open a command to inspect available
 output, elapsed time and exit status. Copy commands and output separately. Consecutive
-commands show a count, and long runs fold earlier successful steps. A failed
-or interrupted step remains distinct. A missing result stays unconfirmed.
+calls of the same kind share a count starting with the second command, file
+operation, search, GitHub request, Git command or browser navigation. The
+summary updates as results arrive. Expand it to see every call in order.
+Monochrome icons distinguish Git, GitHub, GitLab, browser navigation and
+recognized messaging, productivity and issue tracking tools. Chat messages
+separate groups.
+Failed, blocked or interrupted steps remain visible. A recorded call with
+no result stays unconfirmed.
+
+For a foreground timer such as `sleep 600`, the chat counts down from the
+observed start. When the timer expires it waits for the tool result. A process
+wait shows elapsed time. Restored calls with no reliable start show no clock.
+
+Copy a reply or check its age below the text. In a local session, use the
+thumbs to add, switch or remove a reaction on a saved reply. Hermes stores the
+reaction with that message. This requires a gateway with `message.react`.
+Fork on the latest reply copies the whole idle conversation into a new session.
 
 The overview groups session tool output, subagents and background jobs when returned.
 Review, Terminal activity and Browser activity show recorded tool calls.

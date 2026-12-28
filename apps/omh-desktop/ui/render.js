@@ -6,6 +6,7 @@ import { icon, btn, ic, esc, spin } from "./art.js"
 import { gallery, imageMarkdown, sentFiles } from "./media.js"
 import { layers, textOf } from "./state.js"
 import { activityLine, toolFlow } from "./activity.js"
+import { replyActions } from "./replyActions.js"
 
 /** @type {Array<[RegExp, string]>} */
 const logos = [
@@ -185,7 +186,7 @@ export function transcript(c, catalog = builtins) {
       (r.streaming ? " streaming" : "") +
       '"><div class="prose">' +
       markdown(r.text, r.streaming ? "" : "answer-" + i, r.images) +
-      (r.streaming || !r.text ? "" : '<div class="copyrow">' + ic("copy:" + i, "stack", "Copy reply") + "</div>") +
+      replyActions(c, i) +
       "</div></div>"
     )
   })

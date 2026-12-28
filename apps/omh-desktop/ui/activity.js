@@ -1,6 +1,24 @@
 import { esc, eyes, ic, icon, spin } from "./art.js"
 import { gallery, imageList } from "./media.js"
 import { imagePath } from "./uploads.js"
+import { isTerminal, serviceActivity, serviceNames } from "./activityKinds.js"
+import { waitClock } from "./activityClock.js"
+
+const services = { github: "GitHub", git: "Git", browse: "Browser", ...serviceNames }
+const families = new Map([
+  ["read_file", "read"], ["write_file", "write"], ["patch", "edit"], ["edit_file", "edit"],
+  ["search_files", "search"], ["web_search", "web"],
+])
+const batches = {
+  command: ["commands", "Running", "Ran"],
+  git: ["Git commands", "Running", "Ran"],
+  browse: ["browser actions", "Running", "Completed"],
+  read: ["file reads", "Running", "Completed"],
+  write: ["file writes", "Running", "Completed"],
+  edit: ["edits", "Applying", "Applied"],
+  search: ["file searches", "Running", "Ran"],
+  web: ["web searches", "Running", "Ran"],
+}
 
 // Decode the desktop wire payload and the JSON strings stored by older Hermes
 // versions. A command's own stdout is always rendered literally.
@@ -29,6 +47,11 @@ function outcome(row, result) {
 }
 
 function describe(name, args, result, phase, cwd) {
+  const service = serviceActivity(name, args, cwd)
+  if (service) {
+    const label = phase === "live" ? service.running : phase === "done" ? service.done : services[service.group]
+    return { glyph: service.glyph, label, subject: service.subject, group: service.group }
+  }
   const file = first(args.path, args.file_path, args.filename, name === "vision_analyze" && args.image_url)
   const display = file && cwd && (file.startsWith(cwd + "/") || file.startsWith(cwd + "\\")) ? file.slice(cwd.length + 1) :
     file.replace(/^.*[\\/]/, "")
@@ -38,11 +61,8 @@ function describe(name, args, result, phase, cwd) {
   const action = (glyph, running, done, subject = "") => ({
     glyph, label: phase === "live" ? running : phase === "done" ? done : title(name), subject,
   })
+  if (isTerminal(name)) return action("term", "Running", "Ran", target)
   switch (name) {
-    case "terminal":
-    case "shell":
-    case "run_command":
-      return action("term", "Running", "Ran", target)
     case "vision_analyze":
     case "view_image":
     case "read_image":
@@ -134,7 +154,7 @@ export function toolSummary(row, cwd) {
 function toolRow(row, index, cwd) {
   // Avoid decoding and escaping the entire tool history for each new event.
   const cached = rows.get(row)
-  if (cached && cached.index === index && cached.cwd === cwd && cached.finished === row.finished &&
+  if (cached && !cached.waiting && cached.index === index && cached.cwd === cwd && cached.finished === row.finished &&
       cached.missing === row.missing && cached.args === row.args && cached.sourceImages === row.images &&
       cached.text === row.text && cached.status === row.status) return cached
   const { name, args, result, phase, action } = toolSummary(row, cwd)
@@ -142,37 +162,55 @@ function toolRow(row, index, cwd) {
   // Compact history establishes a recorded call, not its outcome. Use nouns
   // until the gateway supplies an actual result, especially for commands.
   const recorded = { term: "Command", search: "Search", dag: "DAG", route: "Model route", agents: "Delegation" }
-  const label = phase === "recorded" ? recorded[glyph] || title(name) : action.label
-  const subject = first(action.subject, row.context)
+  const label = phase === "recorded" && !action.group ? recorded[glyph] || title(name) : action.label
+  const subject = action.group ? action.subject : first(action.subject, row.context)
   const live = phase === "live"
+  const waiting = live && waitClock(row, name, args)
   const status = phase === "blocked" ? (["interrupted", "cancelled"].includes(result.status || row.status)
     ? "Stopped" : "Blocked") : phase === "failed" ? "Failed" : phase === "missing" ? "No result" : ""
-  const command = glyph === "term" ? first(args.command, args.cmd) : ""
-  const output = first(glyph === "term" && first(result.output, result.stdout), result.user_summary, result.error,
+  const terminal = isTerminal(name)
+  const command = terminal ? first(args.command, args.cmd) : ""
+  const output = first(terminal && first(result.output, result.stdout), result.user_summary, result.error,
     result.say, result.output, result.content, result.stdout, result.text_summary, result.analysis)
   const duration = timing(row.duration)
   const exit = Number.isInteger(result.exit_code) && phase !== "blocked" ? "Exit " + result.exit_code : ""
-  const detail = glyph === "term"
+  const detail = terminal
     ? toolText("command", command) + toolText("output", output) + toolText("stderr", first(result.stderr))
     : [output, first(result.stderr)].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
   const raw = [row.args, row.text].filter(Boolean).map(line => "<pre>" + esc(line) + "</pre>").join("")
   const html = '<details class="toolStep ' + phase + '" data-row="' + index + '"><summary>' +
-    (live ? spin : icon(glyph)) + '<span class="verb' + (live ? ' shimmer' : '') + '">' + esc(label) + '</span>' +
-    (subject ? '<span class="clip target' + (command ? " cmd" : "") + '">' + esc(clean(subject)) + "</span>" : "") +
+    (waiting ? icon("clock") + waiting :
+      (live && !action.group ? spin : icon(glyph)) + '<span class="verb' + (live ? ' shimmer' : '') + '">' + esc(label) + '</span>' +
+      (subject ? '<span class="clip target' + (command && !action.group ? " cmd" : "") + '">' + esc(clean(subject)) + "</span>" : "")) +
     (status ? '<span class="toolFlag">' + esc(status) + "</span>" : "") +
     (duration ? "<small>" + duration + "</small>" : "") + icon("right", "disclose") + "</summary>" +
     '<section class="toolBody"><div class="toolMeta">' + esc([name, exit].filter(Boolean).join(" · ")) +
     "</div>" + (row.projected ? "<p>Result unavailable in history.</p>" : "") + detail + (detail && raw ? '<details data-row="raw-' + index +
       '"><summary>Raw details</summary>' + raw + "</details>" : raw) + "</section></details>"
   const entry = { html, phase, index, cwd, finished: row.finished, missing: row.missing, args: row.args, glyph,
+    waiting: !!waiting, family: waiting ? undefined : action.group || (terminal ? "command" : families.get(name)),
     text: row.text, status: row.status, sourceImages: row.images, media: toolImages(row, name, args, result, phase) }
   rows.set(row, entry)
   return entry
 }
 
-function group(tools, label, glyph, extra = "") {
+function group(tools, label, glyph, { live = false, progress = "", images = false } = {}) {
+  const extra = images ? " imageSteps" : live ? " live" : ""
   return '<details class="previousSteps' + extra + '" data-row="group-' + tools[0].index + '"><summary>' +
-    icon(glyph) + label + icon("right", "disclose") + "</summary>" + tools.map(t => t.html).join("") + "</details>"
+    icon(glyph) + (images ? esc(label) : '<span class="verb' + (live ? ' shimmer' : '') + '">' + esc(label) + "</span>") +
+    (progress ? "<small>" + esc(progress) + "</small>" : "") +
+    icon("right", "disclose") + "</summary>" + tools.map(t => t.html).join("") + "</details>"
+}
+
+function batch(tools) {
+  const { family, glyph, phase } = tools[0]
+  const [noun, running, done] = batches[family] || [services[family] + " requests", "Running", "Completed"]
+  const count = tools.length
+  if (phase === "recorded") return group(tools, count + " recorded " + noun, glyph)
+  const finished = tools.reduce((n, t) => n + Number(t.phase === "done"), 0)
+  const live = finished < count
+  return group(tools, (live ? running : done) + " " + count + " " + noun, glyph,
+    { live, progress: live && finished ? finished + " done" : "" })
 }
 
 function imageSteps(tools) {
@@ -181,31 +219,32 @@ function imageSteps(tools) {
   const count = images.length + " image"
   const label = kind === "reference" ? count + (images.length === 1 ? " reference" : " references") :
     kind + " " + count + (images.length === 1 ? "" : "s")
-  return gallery(images, "tools-" + tools[0].index, label, group(tools, "Tool details", "dots", " imageSteps"))
+  return gallery(images, "tools-" + tools[0].index, label, group(tools, "Tool details", "dots", { images: true }))
 }
 
 export function toolFlow(messages, start, end, cwd) {
   const tools = messages.slice(start, end).map((row, i) => toolRow(row, start + i, cwd))
-  // A gallery, failure or active call always breaks a fold. Keep unknown
-  // history distinct from observed command results.
+  // Keep unconfirmed history separate from observed calls. Failures,
+  // interruptions and individual service icons stay visible in mixed runs.
   const output = []
-  const foldable = step => !step.media && ["done", "recorded"].includes(step.phase)
-  const commandAt = (i, phase) => tools[i]?.glyph === "term" && !tools[i].media && tools[i].phase === phase
-  const commandRun = i => tools[i].glyph === "term" && foldable(tools[i]) &&
-    commandAt(i + 1, tools[i].phase) && commandAt(i + 2, tools[i].phase)
+  const foldable = step => !step.media && !Object.hasOwn(services, step.family) &&
+    ["done", "recorded"].includes(step.phase)
+  const pair = (a, b) => a.family && a.family === b?.family && !a.media && !b.media &&
+    (a.phase === "recorded" ? b.phase === "recorded" :
+      (a.phase === "done" || a.phase === "live") && (b.phase === "done" || b.phase === "live"))
   for (let i = 0; i < tools.length;) {
     const step = tools[i]
     let after = i + 1
     if (step.media) {
       while (after < tools.length && tools[after].media?.kind === step.media.kind) after++
       output.push(imageSteps(tools.slice(i, after)))
-    } else if (commandRun(i)) {
-      while (commandAt(after, step.phase)) after++
-      const label = step.phase === "done" ? "Ran " + (after - i) + " commands" : (after - i) + " recorded commands"
-      output.push(group(tools.slice(i, after), label, "term"))
+    } else if (pair(step, tools[after])) {
+      while (pair(step, tools[after])) after++
+      output.push(batch(tools.slice(i, after)))
     } else {
       if (foldable(step)) {
-        while (after < tools.length - 2 && foldable(tools[after]) && !commandRun(after)) after++
+        while (after < tools.length - 2 && foldable(tools[after]) && tools[after].phase === step.phase &&
+          !pair(tools[after], tools[after + 1])) after++
       }
       if (after - i >= 3) output.push(group(tools.slice(i, after), (after - i) + " earlier steps", "stack"))
       else output.push(...tools.slice(i, after).map(t => t.html))

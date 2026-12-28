@@ -17,6 +17,8 @@ export function conversation(data = {}) {
     creating: null,
     draft: "",
     running: !!data.info?.running,
+    // A resumed turn can replay previous tool starts without their start time.
+    timingLive: !data.info?.running,
     pending: false,
     gap: false,
     nextModel: null,
@@ -44,6 +46,18 @@ export const textOf = (content) =>
       ? JSON.stringify(content ?? "", null, 2)
       : String(content ?? "")
 
+const rowId = id => Number.isSafeInteger(id) && id > 0
+const reactionList = value => Array.isArray(value) &&
+  value.every(r => typeof r?.emoji === "string" && ["user", "agent"].includes(r.author))
+
+function replyMetadata(row, p, live = false, id = p.row_id) {
+  if (Number.isFinite(p.timestamp) && p.timestamp > 0) row.timestamp = p.timestamp
+  else if (live && !row.timestamp && !p.replay && !p.replayed) row.timestamp = Date.now() / 1000
+  if (rowId(id) && (!row.row_id || row.row_id === id)) row.row_id = id
+  if (reactionList(p.reactions) && (!rowId(id) || row.row_id === id)) row.reactions = p.reactions
+  return row
+}
+
 function historyRows(history = []) {
   const rows = []
   // A compact history can contain thousands of tool results with no call row.
@@ -68,10 +82,10 @@ function historyRows(history = []) {
       const documents = m.role === "user" && Array.isArray(m.documents)
         ? m.documents.filter(name => typeof name === "string") : []
       const context = m.role === "user" && typeof m.omh_context === "string" && m.omh_context
-      if (text || images.length || documents.length || context) rows.push({
+      if (text || images.length || documents.length || context) rows.push(replyMetadata({
         ...(context && { context }),
         role: m.role, text, history: true, ...(images.length && { images }), ...(documents.length && { documents }),
-      })
+      }, m))
       for (const call of Array.isArray(m.tool_calls) ? m.tool_calls : []) {
         const row = {
           role: "tool",
@@ -120,6 +134,13 @@ export function observe(c, event, p) {
     case "decision.resolved":
       c.decisions = c.decisions.filter((d) => d.request_id !== p.request_id)
       break
+    case "message.reaction": {
+      if (!rowId(p.row_id) || !reactionList(p.reactions)) return false
+      const target = rows.findLast(r => r.row_id === p.row_id && (!p.role || r.role === p.role))
+      if (!target) return false
+      target.reactions = p.reactions
+      break
+    }
     case "message.start":
       if ((turn && turn === c.turn) || (p.turn_id && p.turn_id === c.streamId)) return false
       c.streamId = p.turn_id
@@ -127,6 +148,7 @@ export function observe(c, event, p) {
       endTools(c)
       c.turnStart = rows.length
       c.turn = turn
+      c.timingLive = (!c.running || c.timingLive) && !p.replay && !p.replayed
       c.running = true
       c.activity = ""
       break
@@ -139,6 +161,7 @@ export function observe(c, event, p) {
       c.running = true
       if (row?.streaming) row.text += p.text || ""
       else rows.push({ role: "assistant", streaming: true, text: p.text || "" })
+      if (p.row_id || p.timestamp || p.reactions) replyMetadata(rows.at(-1), p)
       break
     case "message.interim":
       if (stale || (Number.isInteger(p.segment) && p.segment <= c.sealed)) return false
@@ -149,8 +172,9 @@ export function observe(c, event, p) {
         // The adapter can hold an ambiguous fence until the segment is sealed.
         if (p.text || (p.images?.length && p.text != null)) row.text = textOf(p.text)
         if (p.images?.length) row.images = imageList(p.images)
+        replyMetadata(row, p, c.timingLive)
       } else if (!p.already_streamed && (p.text || p.images?.length))
-        rows.push({ role: "assistant", text: textOf(p.text), images: imageList(p.images) })
+        rows.push(replyMetadata({ role: "assistant", text: textOf(p.text), images: imageList(p.images) }, p, c.timingLive))
       break
     case "message.complete":
     case "error":
@@ -163,7 +187,7 @@ export function observe(c, event, p) {
         row.streaming = false
         if ((p.text || (p.images?.length && p.text != null)) && !p.response_reused) row.text = textOf(p.text)
       } else if (p.text && !p.response_reused && event !== "error" &&
-                 !(row?.role === "assistant" && row.text === p.text))
+                 !(row?.role === "assistant" && row.text === p.text && rows.length > (c.turnStart ?? 0)))
         rows.push({ role: "assistant", text: textOf(p.text) })
       if (event === "message.complete" && p.images?.length && !p.response_reused) {
         let answer = rows.at(-1)
@@ -172,6 +196,14 @@ export function observe(c, event, p) {
           rows.push(answer)
         }
         answer.images = imageList(p.images)
+      }
+      if (event === "message.complete" && !p.error && !["error", "interrupted"].includes(p.status)) {
+        const answer = rows.at(-1)
+        // Only the final assistant address identifies a reply. The receipt's
+        // other row IDs can belong to prompts, tool calls or compacted turns.
+        if (answer?.role === "assistant" && !answer.history && rows.length > (c.turnStart ?? 0) &&
+            (!p.response_reused || !p.text || textOf(p.text) === answer.text))
+          replyMetadata(answer, p, c.timingLive, p.unsaved ? null : p.persisted_turn?.final_assistant_row_id ?? p.row_id)
       }
       if (event === "error" || p.error || p.status === "error")
         rows.push({ role: "notice", text: textOf(p.error || p.message || p.text || "The turn failed.") })
@@ -188,8 +220,13 @@ export function observe(c, event, p) {
       const matched = rows.findLast((r, i) => i >= (c.turnStart || 0) && r.role === "tool" &&
         (key && r.call ? r.call === key : complete && !r.finished && r.name === name))
       if (matched?.finished && !matched.missing) return false
-      if (row?.streaming) row.streaming = false
+      if (row?.streaming) {
+        row.streaming = false
+        replyMetadata(row, {}, c.timingLive)
+      }
       const tool = matched || { role: "tool", name, call: key, args: "", text: "" }
+      if (!matched && !complete && c.timingLive && !c.gap && !p.replay && !p.replayed && (p.args || p.args_text))
+        tool.startedAt = Date.now()
       if (!matched) rows.push(tool)
       if (!tool.args || (p.args && Object.keys(p.args).length))
         tool.args = textOf(p.args ?? p.args_text ?? p.context ?? p.preview ?? "")

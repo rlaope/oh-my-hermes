@@ -26,13 +26,27 @@ EXTRA = {
     "cron.manage": {"action", "include_disabled", "name", "schedule", "prompt"},
     "prompt.btw": {"session_id", "text"},
     "file.attach": {"session_id", "path"},
+    "message.react": {"session_id", "row_id", "emoji", "author"},
 }
+
+
+def _row_id(value):
+    return type(value) is int and 0 < value < 2**53
+
+
+def _address(row):
+    value = row.get("row_id", row.get("_row_id"))
+    return value if _row_id(value) else None
+
+
+def _thumb(params):
+    return "emoji" in params and params["emoji"] in ("👍", "👎", None)
 
 
 class DesktopClient(GatewayClient):
     """Keep OMH's transport and its strict core contract unchanged.
 
-    The TUI rejects additional desktop read verbs before writing the frame.
+    The TUI rejects additional desktop verbs before writing the frame.
     Register only these calls with the same serialized writer and reader.
     """
 
@@ -47,6 +61,9 @@ class DesktopClient(GatewayClient):
             raise ValueError("Plugin management is read-only.")
         if method == "cron.manage" and params.get("action") not in {"list", "pause", "resume", "add"}:
             raise ValueError("Unsupported automation action.")
+        if method == "message.react" and (params.get("author") != "user" or not _thumb(params)
+                                          or not _row_id(params.get("row_id"))):
+            raise ValueError("Choose a reply and a valid reaction.")
         with self._inbox_ready:
             request_id = self._next_id
             self._next_id += 1
@@ -74,6 +91,33 @@ def pick(data, keys):
     return {key: data[key] for key in keys.split() if key in data}
 
 
+def _reactions(row):
+    metadata = row.get("display_metadata")
+    values = row.get("reactions", metadata.get("reactions") if isinstance(metadata, dict) else None)
+    if not isinstance(values, list):
+        return None
+    result = []
+    for item in values:
+        if (not isinstance(item, dict) or item.get("author") not in ("user", "agent")
+                or not isinstance(item.get("emoji"), str) or not item["emoji"].strip()):
+            return None
+        shown = pick(item, "author emoji")
+        if type(item.get("at")) in (int, float):
+            shown["at"] = item["at"]
+        if isinstance(item.get("seen"), bool):
+            shown["seen"] = item["seen"]
+        result.append(shown)
+    return result
+
+
+def reaction_event(payload):
+    reactions = _reactions(payload)
+    if (_row_id(payload.get("row_id")) and payload.get("role") in ("assistant", "user")
+            and reactions is not None):
+        return {**pick(payload, "session_id row_id role"), "reactions": reactions}
+    return None
+
+
 # The plugin appends a fenced annotation after the person's text and
 # screenshot markers. Preserve it separately from the editable caption.
 _CONTEXT = ("<omh-context>\n[System note: automated OMH context, NOT the person's words; "
@@ -95,8 +139,12 @@ def history(data, media=None, sid=None):
     for row in display:
         if row.get("role") not in ("assistant", "user", "tool", "function"):
             continue
-        shown = pick(row, "role name tool_name tool_call_id tool_id row_id timestamp model provider status "
+        shown = pick(row, "role name tool_name tool_call_id tool_id timestamp model provider status "
                      "tool_calls duration_s")
+        if (row_id := _address(row)) is not None:
+            shown["row_id"] = row_id
+        if row["role"] in ("assistant", "user") and (reactions := _reactions(row)) is not None:
+            shown["reactions"] = reactions
         # Compact Hermes history can omit the assistant call and result entirely.
         # Only a tool may supply the projected arguments and preview.
         if row["role"] in ("tool", "function"):
@@ -140,6 +188,45 @@ def history(data, media=None, sid=None):
         shown["content"] = content if isinstance(content, str) else json.dumps(scrub(content), ensure_ascii=False)
         result.append(scrub(shown))
     return result
+
+
+def react(call, sid, params, running):
+    """Resolve an exact assistant row before writing. Never ask Hermes to guess by role."""
+    live = "latest_text" in params
+    if (set(params) != {"session_id", "emoji", "latest_text" if live else "row_id"} or not _thumb(params)
+            or (not live and not _row_id(params["row_id"]))):
+        raise ValueError("Choose a reply and a valid reaction.")
+    if live and running:
+        raise ValueError("Wait for the current reply to finish.")
+    latest = text(params["latest_text"]) if live else None
+    try:
+        snapshot = call("session.history", {"session_id": sid})
+        display = snapshot.get("messages") or snapshot.get("rows")
+        if not isinstance(display, list) or not display or any(not isinstance(row, dict) for row in display):
+            raise ValueError("Hermes could not load this reply. Reopen the conversation.")
+        if live:
+            # Older peers may omit the final receipt. Reject repeated answers,
+            # a newer turn or an uncommitted tail instead of reacting by position.
+            matches = [row for row in history({"messages": display})
+                       if row["role"] == "assistant" and row["content"] == latest]
+            row_id = _address(display[-1])
+            if len(matches) != 1 or matches[0].get("row_id") != row_id:
+                raise ValueError("This reply could not be identified. Reopen the conversation.")
+        else:
+            row_id = params["row_id"]
+        target = [row for row in display if _address(row) == row_id]
+        if row_id is None or len(target) != 1 or target[0].get("role") != "assistant":
+            raise ValueError("This reply is not available in the current conversation.")
+        result = call("message.react", {"session_id": sid, "row_id": row_id, "author": "user",
+                                        "emoji": params["emoji"]})
+    except GatewayCallError as exc:
+        if not exc.drift:
+            raise
+        raise ValueError("This gateway does not support reactions. Update Hermes and reconnect.") from exc
+    reactions = _reactions(result)
+    if not _row_id(result.get("row_id")) or result["row_id"] != row_id or reactions is None:
+        raise ValueError("Hermes did not confirm the reaction. Reopen the conversation to check it.")
+    return {"row_id": row_id, "reactions": reactions}
 
 
 def session_list(call, profile, page=""):
