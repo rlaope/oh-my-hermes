@@ -3194,6 +3194,63 @@ _GITHUB_EVENT_OPS_PHRASES = (
     "build failed",
     "latest push failed",
 )
+_CI_FAILED_PHRASES = (
+    "ci failed",
+    "ci 실패",
+    "ci가 실패",
+    "ci 실패했",
+    "ci 실패했어",
+)
+_FAILING_CHECK_PHRASES = (
+    "failing ci",
+    "ci failing",
+    "ci is red",
+    "red ci",
+    "job failed",
+    "job failing",
+    "build failed",
+    "test job failed",
+)
+_CI_EVENT_PHRASES = (*_CI_FAILED_PHRASES, "failed ci", *_FAILING_CHECK_PHRASES, "latest push")
+_GITHUB_EVENT_START = (
+    "opened",
+    "pr opened",
+    "pr 열렸",
+    "pr 열리",
+    "failed ci",
+    *_CI_FAILED_PHRASES,
+    *_FAILING_CHECK_PHRASES,
+)
+_GITHUB_EVENT_ACTIONS_KO = (
+    "열렸",
+    "열리",
+    "들어온",
+    "들어오면",
+    "라벨",
+    "라벨링",
+)
+_GITHUB_EVENT_CONTEXT = (
+    *_GITHUB_EVENT_START,
+    "label",
+    "labeling",
+    "latest push",
+    *_GITHUB_EVENT_ACTIONS_KO,
+)
+_GITHUB_EVENT_OR_PR_PREP = (
+    *_GITHUB_EVENT_START,
+    "reviewer left comments",
+    "pr comments",
+    "latest push",
+    "label",
+    "labeling",
+    "review",
+    "to pr",
+    "into a pr",
+    "pr 만들",
+    "pr로",
+    "pr 준비",
+    *_GITHUB_EVENT_ACTIONS_KO,
+)
 _GITHUB_EVENT_OPS_TOKENS = _normalized_token_set(
     {
         "github",
@@ -9553,104 +9610,17 @@ def _github_event_ops_guard_applies(normalized_query: str, query_tokens: set[str
         return False
     if _contains_phrase(normalized_query, _GITHUB_EVENT_OPS_PHRASES):
         return True
-    github_context = _contains_phrase(normalized_query, ("github", "깃허브"))
-    ci_event = bool({"ci", "build", "job"} & query_tokens) or _contains_phrase(
-        normalized_query,
-        (
-            "ci failed",
-            "ci 실패",
-            "ci가 실패",
-            "ci 실패했",
-            "ci 실패했어",
-            "failed ci",
-            "failing ci",
-            "ci failing",
-            "ci is red",
-            "red ci",
-            "job failed",
-            "job failing",
-            "build failed",
-            "test job failed",
-            "latest push",
-        ),
-    )
+    ci_event = bool({"ci", "build", "job"} & query_tokens) or _contains_phrase(normalized_query, _CI_EVENT_PHRASES)
     issue_or_pr = bool(_GITHUB_EVENT_OPS_TOKENS & query_tokens) or _contains_phrase(
         normalized_query,
         ("issue", "pull request", "pr", "이슈"),
     )
-    event_or_pr_prep = _contains_phrase(
-        normalized_query,
-        (
-            "opened",
-            "pr opened",
-            "pr 열렸",
-            "pr 열리",
-            "failed ci",
-            "ci failed",
-            "ci 실패",
-            "ci가 실패",
-            "ci 실패했",
-            "ci 실패했어",
-            "failing ci",
-            "ci failing",
-            "ci is red",
-            "red ci",
-            "job failed",
-            "job failing",
-            "build failed",
-            "test job failed",
-            "reviewer left comments",
-            "pr comments",
-            "latest push",
-            "label",
-            "labeling",
-            "review",
-            "to pr",
-            "into a pr",
-            "pr 만들",
-            "pr로",
-            "pr 준비",
-            "열렸",
-            "열리",
-            "들어온",
-            "들어오면",
-            "라벨",
-            "라벨링",
-        ),
+    if not (issue_or_pr or ci_event) or not _contains_phrase(normalized_query, _GITHUB_EVENT_OR_PR_PREP):
+        return False
+    # Preparation wording such as "review" needs GitHub, CI or an event cue.
+    return ci_event or _contains_phrase(normalized_query, ("github", "깃허브")) or _contains_phrase(
+        normalized_query, _GITHUB_EVENT_CONTEXT,
     )
-    event_context = _contains_phrase(
-        normalized_query,
-        (
-            "opened",
-            "pr opened",
-            "pr 열렸",
-            "pr 열리",
-            "failed ci",
-            "ci failed",
-            "ci 실패",
-            "ci가 실패",
-            "ci 실패했",
-            "ci 실패했어",
-            "failing ci",
-            "ci failing",
-            "ci is red",
-            "red ci",
-            "job failed",
-            "job failing",
-            "build failed",
-            "test job failed",
-            "label",
-            "labeling",
-            "latest push",
-            "열렸",
-            "열리",
-            "들어온",
-            "들어오면",
-            "라벨",
-            "라벨링",
-        ),
-    )
-    return (issue_or_pr or ci_event) and event_or_pr_prep and (github_context or event_context or ci_event)
 
 
 # A request to check or confirm something, not to change or produce it.
@@ -10311,19 +10281,36 @@ def _executor_runtime_readiness_guard_applies(normalized_query: str, query_token
         ),
     ):
         return True
-    runtime_intent = bool(_EXECUTOR_RUNTIME_READINESS_TOKENS & query_tokens) or _contains_phrase(
-        normalized_query,
-        ("runtime", "executor", "handoff", "런타임", "실행", "위임", "넘길", "넘길지"),
-    )
     named_executor = _contains_phrase(
         normalized_query,
         ("codex", "claude code", "coding agent", "omx", RUNTIME_SHORT_NAME, "omc", "코덱스", "클로드"),
     )
-    selection = _contains_phrase(
+    if not named_executor:
+        return False
+    # The readiness list above already covers the Codex and Korean session actions.
+    # The shorter Claude forms still need an executor name somewhere in the request.
+    if _contains_phrase(
+        normalized_query,
+        (
+            "open in claude",
+            "open this in claude",
+            "attach claude session",
+            "attach existing claude",
+            "resume claude session",
+            "continue in claude",
+        ),
+    ):
+        return True
+    runtime_intent = bool(_EXECUTOR_RUNTIME_READINESS_TOKENS & query_tokens) or _contains_phrase(
+        normalized_query,
+        ("runtime", "executor", "handoff", "런타임", "실행", "위임", "넘길", "넘길지"),
+    )
+    if not runtime_intent:
+        return False
+    return _contains_phrase(
         normalized_query,
         ("which", "choose", "compare", "vs", "중 어떤", "어떤", "골라", "선택", "정해", "할까", "넘길지"),
-    )
-    run_capability = _contains_phrase(
+    ) or _contains_phrase(
         normalized_query,
         (
             "can this task run",
@@ -10334,52 +10321,6 @@ def _executor_runtime_readiness_guard_applies(normalized_query: str, query_token
             "run with claude",
         ),
     )
-    session_action = _contains_phrase(
-        normalized_query,
-        (
-            "open in codex",
-            "open this in codex",
-            "open in claude",
-            "open this in claude",
-            "attach codex session",
-            "attach existing codex session",
-            "attach claude session",
-            "attach existing claude",
-            "resume codex session",
-            "resume claude session",
-            "continue in codex",
-            "continue in claude",
-            "codex로 열어",
-            "코덱스로 열어",
-            "codex로 이 작업 시작",
-            "코덱스로 이 작업 시작",
-            "codex로 작업 시작",
-            "코덱스로 작업 시작",
-            "claude code로 이거 열",
-            "claude code로 이거 열어서",
-            "클로드 코드로 이거 열",
-            "클로드 코드로 이거 열어서",
-            "claude code로 이 작업 시작",
-            "클로드 코드로 이 작업 시작",
-            "claude code로 열어",
-            "클로드 코드로 열어",
-            "codex 세션 붙",
-            "코덱스 세션 붙",
-            "codex 세션 연결",
-            "코덱스 세션 연결",
-            "codex 작업 세션 열어",
-            "코덱스 작업 세션 열어",
-            "claude code 작업 세션 열어",
-            "클로드 코드 작업 세션 열어",
-            "claude code로 이어서",
-            "클로드 코드로 이어서",
-            "codex로 이어서",
-            "코덱스로 이어서",
-        ),
-    )
-    if named_executor and session_action:
-        return True
-    return runtime_intent and named_executor and (selection or run_capability)
 
 
 def _prompt_import_readiness_context_applies(normalized_query: str, query_tokens: set[str]) -> bool:
