@@ -256,15 +256,7 @@ class FolderResume(BridgeCase):
             env.recorded((self.folder, "stored-folder-0"))
             await env.bridge._conn("kami")
             c = env.clients["kami"]
-            gate = asyncio.Event()
-            real = c.rpc
-
-            async def held(method, **params):
-                if method == "session.resume":
-                    await gate.wait()
-                return await real(method, **params)
-
-            c.rpc = held
+            gate = c.hold_rpc("session.resume")
             p = {"bot": "kami", "cwd": self.folder, "stored": "stored-folder-0"}
             a = asyncio.ensure_future(env.bridge.op_folder_resume(dict(p)))
             b = asyncio.ensure_future(env.bridge.op_folder_resume(dict(p)))

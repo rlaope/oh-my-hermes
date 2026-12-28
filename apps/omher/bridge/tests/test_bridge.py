@@ -194,9 +194,45 @@ class FakeClient:
             return {"ok": True, "name": params.get("name") or params.get("key")}
         return {}
 
+    def hold_rpc(self, operation: str) -> asyncio.Event:
+        """Block this operation on this client until the test releases the gate."""
+        gate = asyncio.Event()
+        real = self.rpc
+
+        async def held(method, **params):
+            if method == operation:
+                await gate.wait()
+            return await real(method, **params)
+
+        self.rpc = held
+        return gate
+
     def push(self, typ: str, payload: dict | None = None, sid: str = MAIN_RUNTIME, **extra) -> None:
         self.events.put_nowait({"jsonrpc": "2.0", "method": "event",
                                 "params": {"type": typ, "session_id": sid, "payload": payload or {}, **extra}})
+
+
+def rewind_answers(runtime: str, stored: str, messages: list[dict], *, rewound_count: int) -> dict:
+    """A main chat snapshot and its successful rewind to the next revision."""
+    return {
+        "session.resume": {
+            "session_id": runtime,
+            "stored_session_id": stored,
+            "running": False,
+            "messages": messages,
+            "info": {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"},
+            "revision": 7,
+            "execution_generation": 3,
+            "prompts": [],
+        },
+        "session.mutate": {
+            "session_id": runtime,
+            "operation": "rewind",
+            "revision": 8,
+            "execution_generation": 4,
+            "rewound_count": rewound_count,
+        },
+    }
 
 
 class Env:

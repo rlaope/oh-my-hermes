@@ -1199,30 +1199,16 @@ class ThreadModeOff(BridgeCase):
         # 3) /undo rewinding a THREAD_HINT_OFF turn restores hint_saw_split=True from Turn 1 so Turn 3 re-emits THREAD_HINT_OFF
         turn1 = f"첫 질문\n\n{ob.thread_hint([])}"
         turn2 = f"끄고 질문\n\n{ob.THREAD_HINT_OFF}"
-        answers = {
-            "session.resume": {
-                "session_id": test_bridge.MAIN_RUNTIME,
-                "stored_session_id": ob_main(),
-                "running": False,
-                "messages": [
-                    {"role": "user", "text": turn1, "row_id": 10, "timestamp": 1.0},
-                    {"role": "assistant", "text": "답 1", "row_id": 11, "timestamp": 2.0},
-                    {"role": "user", "text": turn2, "row_id": 12, "timestamp": 3.0},
-                    {"role": "assistant", "text": "답 2", "row_id": 13, "timestamp": 4.0},
-                ],
-                "info": {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"},
-                "revision": 7,
-                "execution_generation": 3,
-                "prompts": [],
-            },
-            "session.mutate": {
-                "session_id": test_bridge.MAIN_RUNTIME,
-                "operation": "rewind",
-                "revision": 8,
-                "execution_generation": 4,
-                "rewound_count": 2,
-            },
-        }
+        answers = test_bridge.rewind_answers(
+            test_bridge.MAIN_RUNTIME, ob_main(),
+            [
+                {"role": "user", "text": turn1, "row_id": 10, "timestamp": 1.0},
+                {"role": "assistant", "text": "답 1", "row_id": 11, "timestamp": 2.0},
+                {"role": "user", "text": turn2, "row_id": 12, "timestamp": 3.0},
+                {"role": "assistant", "text": "답 2", "row_id": 13, "timestamp": 4.0},
+            ],
+            rewound_count=2,
+        )
         async with ThreadEnv(HermesStore(), answers=answers) as env:
             s = await self.opened(env)
             c = env.clients["kami"]
