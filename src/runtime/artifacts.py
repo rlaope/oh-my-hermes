@@ -6,6 +6,7 @@ from copy import deepcopy
 import json
 import re
 import secrets
+import time
 from json import JSONDecodeError
 from datetime import datetime, timezone
 from pathlib import Path
@@ -223,33 +224,36 @@ def create_prepared_coding_delegation_run(paths: OmhPaths, metadata: dict[str, A
     return run
 
 
-# What a record says beside its result or its word.
-NOTES = frozenset({"message", "requested", "prompt_dispatched", "hermes_response_observed"})
+def _revision(stored: dict[str, Any], word: bool) -> int:
+    """The number of a record: a new ``word`` in it raises it, a note does not. An older OMH drops it, so it goes on from
+    the clock (microseconds) and never comes back to one that a waiting write has seen."""
+    if word or (stored and "revision" not in stored):
+        return max(stored.get("revision", 0) + 1, time.time_ns() // 1000)
+    return stored.get("revision", 0)
 
 
 @contextmanager
 def locked_run(paths: OmhPaths, run_id: str, *, proof: tuple[str, str, object] | None = None) -> Iterator[Path]:
     """The run's folder, held from the check of its records to the write. The writers below do not lock it themselves.
 
-    A ``proof`` names its record, the field that decides there and what it says. It is refused when another result was
-    saved while it waited, or a newer word in its own record that is not the same. A failure outlasts either word, and
-    a note is neither: `updated_at` of both records is the time of the result and of the word (`write_delegation`).
+    A ``proof`` names its record, the field that decides there and what it says. It is meant for the numbers it finds
+    before it waits (`_revision`), and refused when the result has another one by then. A newer word in its own record
+    refuses it too, unless that says the same or the proof is a failure. A result is also meant for its dispatch.
+    A record of an older OMH has no number and stands for itself.
     """
     run_dir = paths.runtime_runs_dir / run_id
     (run_dir / RUN_FILE).stat()  # a wrong id leaves no lock file
+    file, field, word = proof or (DELEGATION_FILE, "", "")
 
-    file, field, word = proof or (DELEGATION_FILE, "", False)
-
-    def seen() -> tuple[object, object]:
-        result, own = ({key: value for key, value in (read_runtime_record(run_dir / name) or {}).items() if key not in NOTES}
-                       for name in (DELEGATION_FILE, file))
-        return result if result.get("observed") else None, own
+    def seen() -> tuple[object, object, object]:
+        result, own, wrapper = (read_runtime_record(run_dir / name) or {} for name in (DELEGATION_FILE, file, WRAPPER_FILE))
+        sent = word is True and wrapper.get("dispatch", wrapper or 0)
+        return file != DELEGATION_FILE and result.get("revision", result or 0), (own.get("revision", own or 0), sent), own.get(field)
 
     before = proof and seen()
     with file_lock(run_dir / RUN_FILE, private=True):
         now = proof and seen()
-        if now != before and (now[0] != before[0] or word not in (False, "failed", "blocked", "not_ready")
-                              and now[1].get(field) != word):
+        if now and (now[0] != before[0] or now[1] != before[1] and word not in ("failed", "blocked", "not_ready", now[2])):
             raise ValueError("the run changed meanwhile and nothing was saved: look at its result and checks, then say it again")
         yield run_dir
 
@@ -280,15 +284,15 @@ def write_delegation(run_dir: Path, delegation: dict[str, Any]) -> dict[str, Any
     """
     stored = read_runtime_record(run_dir / DELEGATION_FILE) or {}
     record = build_delegation_record({**stored, **delegation})
-    if {**record, "updated_at": stored.get("updated_at")} == stored:
+    if {**stored, **record, "updated_at": stored.get("updated_at")} == stored:
         return stored
-    result = ("result", "participants", "evidence_refs")
-    if stored.get("observed") and record["observed"]:
-        if any(record[key] != stored.get(key, record[key]) for key in result):
-            raise ValueError(f"the run already has the result {stored['result']}; record --not-observed before another one")
-        record["updated_at"] = stored.get("updated_at", record["updated_at"])
+    if stored.get("observed") and record["observed"] and any(
+            record[key] != stored.get(key, record[key]) for key in ("result", "participants", "evidence_refs")):
+        raise ValueError(f"the run already has the result {stored['result']}; record --not-observed before another one")
+    moved = record["observed"] != bool(stored.get("observed"))
+    record["revision"] = _revision(stored, moved)
     wrapper = read_runtime_record(run_dir / WRAPPER_FILE)
-    if wrapper and record["observed"] != bool(stored.get("observed")) and (stored or wrapper.get("completion_status") != "completed"):
+    if wrapper and moved and (stored or wrapper.get("completion_status") != "completed"):
         write_wrapper_contract(run_dir, {"completion_status": "unknown"})
     atomic_write_json(run_dir / DELEGATION_FILE, record, private=True)
     _append_record_event(
@@ -301,7 +305,8 @@ def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, 
     """Change what ``wrapper`` names and keep the rest. The one place where a verification ends.
 
     A gap, every completion status but "completed" and every new word on the verification end the stored one, and
-    its exit-status receipt with it. A new one closes the gaps and the failure named before.
+    its exit-status receipt with it. A new one closes the gaps and the failure named before. ``dispatch`` is the
+    number under which the work was last sent out; said again before anything else came, it is the same dispatch.
     """
     def merged(stored: dict[str, Any]) -> dict[str, Any]:
         said, status = wrapper.get("verification_observed"), wrapper.get("completion_status", "completed")
@@ -316,8 +321,8 @@ def write_wrapper_contract(run_dir: Path, wrapper: dict[str, Any]) -> dict[str, 
             if stored.get("completion_status") in failed:
                 stored["completion_status"] = "unknown"
         record = build_wrapper_record({**stored, **wrapper, "verification_observed": not refused and (said or stands)})
-        if stored and NOTES.issuperset(wrapper):
-            record["updated_at"] = stored.get("updated_at", record["updated_at"])
+        record["revision"] = _revision(stored, not wrapper.keys().isdisjoint(("verification_observed", "completion_status", "unobserved_gaps")))
+        record["dispatch"] = record["revision"] if status == "started" != stored.get("completion_status") else stored.get("dispatch", record["revision"] if stored else 0)
         if not stands and (said is not None or refused or status != "completed"):
             (run_dir / HANDOFF_CONTRACT_RECEIPT_FILENAME).unlink(missing_ok=True)
         return record
@@ -510,6 +515,7 @@ def _write_gate_record(
     external_ref_fn: Callable[[dict[str, Any], list[Any]], str],
 ) -> dict[str, Any]:
     record = builder({"run_id": _run_id_for_dir(run_dir), **payload})
+    record["revision"] = _revision(read_runtime_record(run_dir / filename) or {}, True)
     atomic_write_json(run_dir / filename, record, private=True)
     _append_record_event(run_dir, f"{kind}_recorded", f"{kind} {record['status']}", record, *event_fields)
     evidence_refs = record.get("evidence_refs", []) if isinstance(record.get("evidence_refs"), list) else []

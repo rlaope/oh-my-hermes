@@ -403,11 +403,12 @@ class TurnEndRecordTests(Home):
                       mock.patch.object(local_store.time, "sleep", side_effect=AssertionError("the stop waits"))):
                     stop(app)
                 self.assertEqual(len(client.named(method)), 1)
-                resumed, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))  # it quit before the end
+                resumed, other, now = launched(self.home, run=("ready_idle", "feat", ["a"]))  # it quit before the end
                 wait_out(resumed, now)
-                self.assertEqual(sent(client), [])
+                self.assertEqual(sent(other), [])
                 app._on_event(Event("message.complete", SID, dict(HERMES_STOPPED)))
                 app._send_prompt("go on")
+                answer(app, client, {"status": "streaming"})
                 streaming(app)  # a new turn: the stop is over
                 app._on_event(Event("message.complete", SID, {"text": "done", "status": "complete"}))
                 self.assertEqual(read_turn_end(self.home, STORED), TURN_DONE)
@@ -454,7 +455,7 @@ class TurnEndRecordTests(Home):
             for named in (True, False):  # an older Hermes names no turn
                 with self.subTest(beside=beside, named=named), mock.patch.object(self, "home", self.home / f"{beside}{named}"):
                     first, second, third = (Event("message.start", SID, {"turn_id": turn} if named else {}) for turn in "abc")
-                    (app, _client, _now), (hung, _client, _now) = self.app(), self.app()
+                    (app, _client, _now), (hung, client, _now) = self.app(), self.app()
                     for event in (first, done, second):
                         app._on_event(event)
                     with file_lock(turn_ends_path(self.home)) if beside else nullcontext():
@@ -462,13 +463,14 @@ class TurnEndRecordTests(Home):
                     for event in (first, done, second, end, third):  # nothing says that the third is a later turn
                         hung._on_event(event)
                         self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
-                    resumed, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
+                    resumed, other, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
                     wait_out(resumed, now)
-                    self.assertEqual(sent(client), [])
+                    self.assertEqual(sent(other), [])
 
                     hung._on_event(done)
                     hung._send_prompt("go on")
                     self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)  # Hermes may refuse it
+                    answer(hung, client, {"status": "streaming"})
                     hung._on_event(third)
                     self.assertEqual(read_turn_end(self.home, STORED), TURN_OPEN)
                     hung._on_event(done)
@@ -494,6 +496,47 @@ class TurnEndRecordTests(Home):
                         app._adopt_session(answered(running=True))  # its own turn runs, and not this prompt's
                 app._on_event(start)
                 self.assertEqual(read_turn_end(self.home, STORED), TURN_STOPPED)
+
+    def test_a_stop_ends_when_hermes_took_the_prompt_and_its_turn_started_in_either_order(self) -> None:
+        """Mutations: end it at the start before the answer; never look again at an answer that comes after the start;
+        leave the prompt's own time out."""
+        def start(ticket: str = ""):
+            return lambda app, client: app._on_event(Event("message.start", SID, {}, admission_id=ticket))
+
+        def told(status: str, ticket: str = ""):
+            return lambda app, client: answer(app, client, {"status": status, **({"admission_id": ticket} if ticket else {})})
+
+        def refused(app, client):
+            answer(app, client, error={"message": "no provider"})
+
+        def stop(app, client):
+            app._on_input(Key(ESCAPE))
+
+        cases = {  # what comes after the prompt, and how the session stands after each
+            "answer, start": ((told("streaming"), TURN_STOPPED), (start(), TURN_OPEN)),
+            "start, answer": ((start(), TURN_STOPPED), (told("streaming"), TURN_OPEN)),
+            "another start, refusal": ((start(), TURN_STOPPED), (refused, TURN_STOPPED)),
+            "refusal, another start": ((refused, TURN_STOPPED), (start(), TURN_STOPPED)),
+            "another start, held for later": ((start(), TURN_STOPPED), (told("queued"), TURN_STOPPED)),
+            "start, stop again, answer": ((start(), TURN_STOPPED), (stop, TURN_STOPPED), (told("streaming"), TURN_STOPPED)),
+            "shared: answer, another start, ours": ((told("queued", "ours"), TURN_STOPPED), (start("other"), TURN_STOPPED), (start("ours"), TURN_OPEN)),
+            "shared: another start, answer, ours": ((start("other"), TURN_STOPPED), (told("queued", "ours"), TURN_STOPPED), (start("ours"), TURN_OPEN)),
+            "shared: a start of nobody, answer": ((start(), TURN_STOPPED), (told("queued", "ours"), TURN_STOPPED)),
+        }
+        for name, steps in cases.items():
+            with self.subTest(name), mock.patch.object(self, "home", self.home / name.replace(": ", "-").replace(", ", "-")):
+                app, client, _now = self.app()
+                streaming(app, ours=True)
+                app._on_input(Key(ESCAPE))
+                app._on_event(Event("message.complete", SID, dict(HERMES_STOPPED)))
+                app._send_prompt("go on")
+                for number, (step, stands) in enumerate(steps):
+                    step(app, client)
+                    self.assertEqual(read_turn_end(self.home, STORED), stands, number)
+                if stands == TURN_STOPPED:
+                    resumed, client, now = launched(self.home, run=("ready_idle", "feat", ["a"]))
+                    wait_out(resumed, now)
+                    self.assertEqual(sent(client), [])
 
     def test_a_disk_that_fails_may_hold_a_stop(self) -> None:
         """Mutation: ask `exists()` first: another session's save starts from nothing, and the stop is gone."""

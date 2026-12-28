@@ -20,8 +20,8 @@ A file that cannot be read is left as it is. It may hold a stop, so every
 session reads as stopped until the file is moved away. A stop never waits for
 the file: when it is busy or broken, the stop is kept in a file of its own
 (`_own_stops`), with its time in the name. A stop gives way only to a later stop
-or to the start of a turn whose prompt a TUI sent after it, in the record and
-beside it. Any other start may be an older turn's, told late by a window that
+or to the start of a turn whose prompt a TUI sent after it and Hermes accepted,
+in the record and beside it. Any other start may be an older turn's, told late by a window that
 hung: Hermes says neither when a turn began nor which came first, so the stop stays.
 """
 
@@ -92,7 +92,7 @@ def read_turn_end(omh_home: Path, stored_id: str) -> str | None:
 
 def record_turn_end(omh_home: Path, stored_id: str, end: str, at: float, sent: float = 0.0) -> bool:
     """Write `end` for `stored_id` as its newest entry; whether it was written (an unwritable home loses it). `sent` is
-    when this TUI sent the prompt of the turn that starts, 0 for any other turn."""
+    when this TUI sent the prompt of the turn that starts, once Hermes accepted it, 0 for any other turn."""
     if not stored_id or end not in TURN_ENDS:
         return False
     ends_stops_before = at if end == TURN_STOPPED else sent

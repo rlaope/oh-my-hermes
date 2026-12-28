@@ -1522,6 +1522,7 @@ class _Submission:
     """Join one local submit receipt to its message.start, whichever reaches the terminal first."""
 
     queued: bool
+    sent_at: float  # on the wall clock (`turn_ends`)
     admission_id: str = ""
     started_id: str | None = None  # None before a start, empty on legacy stdio
     accepted: bool | None = None  # None before the receipt
@@ -2911,7 +2912,6 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         # The running turn is one this TUI submitted (a prompt was out at its `message.start`): only such a turn goes on
         # by itself. Another client's Stop on a shared gateway, or Hermes' voice barge-in, ends one the TUI never sent.
         self.turn_ours = False
-        self.sent_at = 0.0  # when this TUI last sent a prompt into the live session (`turn_ends`)
         self.submission: _Submission | None = None
         self.auto_continue_out = False  # the TUI's own `continue` went to be sent and its turn has not started yet
         self.lifecycle_seen = 0  # the live session's `message.start` and `message.complete` events, counted
@@ -3765,7 +3765,6 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self._invalidate_diff_pager("session changed")
         self.transcript.cwd = cwd or str(self._create_params().get("cwd", ""))
         self.turn_pending = resumed_running(result)
-        self.sent_at = 0.0
         self.authority_epoch = result.get("authority_epoch")
         self.interrupting = self.queue_held = self.stop_asked = self.command_cut_in = False  # about the session left
         self.sent_now = []  # steers into the session being left: theirs to settle
@@ -5600,6 +5599,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.suggestion = None  # a suggestion is for the turn it came from, never one running
                 self.hermes_next_due = None  # Hermes' next prompt, or any turn: the queue goes at its end
                 self.turn_ours = self.turn_pending
+                self._note_turn(TURN_OPEN)  # its end, once seen, says how it ended (`turn_ends`)
                 if self.submission is not None:
                     self.submission.started_id = event.admission_id
                     self._check_submission()
@@ -5608,8 +5608,6 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
                 self.auto_dag = None
                 if not self.turn_ours or self.goal is not None:
                     self.turn_dag_run = None
-                # Its end, once seen, says how it ended (`turn_ends`).
-                self._note_turn(TURN_OPEN, self.sent_at if self.turn_ours else 0.0)
                 if not self.turn_pending:  # a turn this TUI did not start (a resumed one, a server queue)
                     self.busy_since = self.clock()
                     self._forget_waits()  # a turn starts: the last wait and its end line were the idle session's
@@ -9219,8 +9217,7 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
         self.turn_edits = dag_block.TurnEdits()
         self.turn_dag_run = "" if self.goal is None and self.persistent_turn is None else None
         params: dict[str, Any] = {"session_id": self.sid, "text": text}
-        submission = self.submission = _Submission(queued)
-        self.sent_at = self.wall_clock()
+        submission = self.submission = _Submission(queued, self.wall_clock())
         if queued:
             params["queued"] = True  # the busy path holds a drained prompt; it never redirects or steers it
         if truncate is not None:
@@ -9313,7 +9310,10 @@ class App(ModesMixin, AgentViewMixin, PersistentMixin):
             self.turn_ours = self.persistent_admitted = False
             self._hold_persistent("Hermes did not admit this prompt")
             self._drop_dag_followup()
-        elif self.persistent_turn is not None and submission.accepted and submission.started_id is not None:
+        elif submission.accepted and submission.started_id is not None:
+            self._note_turn(TURN_OPEN, submission.sent_at)  # Hermes took this prompt and its turn runs: a stop before it is over
+            if self.persistent_turn is None:
+                return
             # A late admission still lets Stop interrupt our turn, even after the controller stopped.
             self.persistent_admitted = self.turn_ours
             mode = self.persistent

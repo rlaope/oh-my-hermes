@@ -338,7 +338,7 @@ def cmd_runtime_delegate(args: argparse.Namespace) -> int:
         evidence_refs=args.evidence_ref or ([] if taken_back else None),
         message=args.message,
     )
-    with _locked_run(args) as run_dir:
+    with _locked_run(args, "observed" in given and (DELEGATION_FILE, "observed", given["observed"])) as run_dir:
         if read_runtime_record(run_dir / DELEGATION_FILE) is None:
             given.setdefault("result", "not_available")
         delegation = write_delegation(run_dir, given)
@@ -355,7 +355,10 @@ def cmd_runtime_wrapper(args: argparse.Namespace) -> int:
         unobserved_gaps=args.gap,
         message=args.message,
     )
-    with _locked_run(args, args.verification_observed and (WRAPPER_FILE, "verification_observed", True)) as run_dir:
+    failed = args.gap or args.completion_status in ("blocked", "failed", "cancelled")
+    word = "failed" if failed else args.verification_observed or args.completion_status
+    field = "verification_observed" if word is True else "completion_status"
+    with _locked_run(args, word and (WRAPPER_FILE, field, word)) as run_dir:
         wrapper = write_wrapper_contract(run_dir, given)
     _print_json({"wrapper": wrapper})
     return 0
