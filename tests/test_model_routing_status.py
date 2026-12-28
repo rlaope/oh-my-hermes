@@ -9,7 +9,7 @@ from _assertions import assert_excludes, assert_fields
 from _test_temp_root import temporary_omh_workspace, temporary_root
 import _load_local_omh  # noqa: F401
 
-from _cli_harness import cli_homes, run_cli  # noqa: E402
+from _cli_harness import assert_cli_error, cli_homes, run_cli  # noqa: E402
 
 from omh.maintenance.advisory import build_model_routing_status, parse_hermes_model_aliases  # noqa: E402
 from omh.paths import resolve_paths  # noqa: E402
@@ -222,14 +222,13 @@ class ModelRoutingResetTests(unittest.TestCase):
         with temporary_root() as root:
             path = root / ".omh" / "routing" / "owner-preference.json"
             _write(path, "{broken")
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 [
                     *cli_homes(root / ".omh", root / ".hermes"),
                     "coding", "model-routing", "reset",
                     "--route-family", ROUTE_FAMILY,
                 ]
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertEqual(path.read_text(encoding="utf-8"), "{broken")
             self.assertIn("corrupt", stderr.lower())
 

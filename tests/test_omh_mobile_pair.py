@@ -20,7 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 from _assertions import assert_contains, assert_each_field, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.commands import mobile as mobile_command  # noqa: E402
 from omh.surfaces import mobile_pair  # noqa: E402
@@ -551,8 +551,7 @@ class PairCliTests(_Home):
             pair = ["--omh-home", omh_home, "mobile", "pair", "--json"]
             code, stdout, stderr = run_cli([*pair, "--allow-interactive", _app_line()], output_json=False)
             self.assertEqual(code, 0, stderr)
-            code, listed, stderr = run_cli([*pair, "--list"], output_json=False)
-            self.assertEqual(code, 0, stderr)
+            listed = assert_cli_ok(self, run_cli([*pair, "--list"], output_json=False))
             self.assertTrue(json.loads(listed)["pairs"][0]["matches_dispatcher"])
         options = mobile_pair.parse_key_line(json.loads(stdout)["line"]).options
         command = options[len('command="'):options.index('",restrict')].replace('\\"', '"')

@@ -11,7 +11,7 @@ from _assertions import FALSY, TRUTHY, assert_contains, assert_excludes, assert_
 from _test_temp_root import temporary_omh_paths, temporary_root
 import _load_local_omh  # noqa: F401
 
-from _cli_harness import assert_cli_json, run_cli
+from _cli_harness import assert_cli_error, assert_cli_json, run_cli
 from omh.core.errors import OmhError
 from omh.hashutil import sha256_file
 from omh.install.guidance_projection import catalog_revision
@@ -787,8 +787,7 @@ class SkillProfileReconcileTests(unittest.TestCase):
             # An unresolvable OMH_HOME fails loudly instead of falling back to the default home.
             with patch.dict(os.environ, {"HERMES_HOME": str(default_hermes), "OMH_HOME": "$OMH_TEST_MISSING_ENV_VAR/store"}, clear=False):
                 os.environ.pop("OMH_TEST_MISSING_ENV_VAR", None)
-                status, _stdout, stderr = run_cli(["skill-profile", "status"], output_json=False)
-                self.assertNotEqual(status, 0)
+                stderr = assert_cli_error(self, run_cli(["skill-profile", "status"], output_json=False))
                 self.assertIn("OMH_HOME", stderr)
 
 

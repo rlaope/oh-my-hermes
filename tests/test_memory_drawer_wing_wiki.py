@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
 from _assertions import FALSY, IS_NONE, TRUTHY, assert_contains, assert_excludes, assert_field_checks, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, run_cli
 from _credential_fixtures import AWS_ACCESS_KEY_ID, AWS_TEMPORARY_ACCESS_KEY_ID
 from _platform_support import requires_posix_permissions, requires_symlinks
 from omh.paths import resolve_paths  # noqa: E402
@@ -724,9 +724,7 @@ class MemoryWikiExportTests(unittest.TestCase):
             self.assertTrue(dry_payload["dry_run"])
             self.assertFalse(vault.exists())
 
-            code, stdout, stderr = run_cli(["memory", "export-wiki", str(vault), "--include-drawers"])
-            self.assertEqual(code, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, run_cli(["memory", "export-wiki", str(vault), "--include-drawers"]))
             self.assertTrue(payload["exported"])
             assert_fields(self, payload, record_count=1, drawer_count=1)
             self.assertTrue((vault / "INDEX.md").is_file())

@@ -36,7 +36,7 @@ from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains, assert_fields
 from _fixture_files import write_json_fixture
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from test_plugin_distribution import FakeHermesContext, load_installed_plugin
 from omh.plugin_bundle.omh.code_mode_guidance import CODE_MODE_GUIDANCE_TOOL
 from omh.plugin_bundle.omh.engagement_nudges import (
@@ -977,13 +977,12 @@ class InstalledPluginTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             omh_home, hermes_home = root / ".omh", root / ".hermes"
-            status, _stdout, stderr = run_cli(
+            assert_cli_ok(self, run_cli(
                 [
                     "--omh-home", str(omh_home), "--hermes-home", str(hermes_home),
                     "setup", "--with-plugin", "--no-interactive",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
 
             module = load_installed_plugin(hermes_home / "plugins" / "omh")
             ctx = FakeHermesContext()

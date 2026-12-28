@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from _assertions import TRUTHY, assert_each_field, assert_field_checks, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_error, assert_cli_ok, run_cli
 from omh.plugin_bundle.omh.cost_receipt import build_cost_receipt
 from omh.plugin_bundle.omh.tools.run_summary_tool import omh_run_summary_handler
 
@@ -418,18 +418,16 @@ class CostReceiptTest(unittest.TestCase):
         )
         self.assertEqual(status, 0, stderr)
         self.assertIn("- Observed cost: $0.7500", stdout)
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             [*common, "quality-evidence", "cost-receipt", "--session", CONTINUED, "--json"], output_json=False
-        )
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertEqual(json.loads(stdout)["schema_version"], "omh_cost_receipt/v1")
 
     def test_the_cli_fails_on_a_session_it_cannot_observe(self) -> None:
         common = ["--hermes-home", str(self.hermes_home), "--omh-home", str(self.omh_home)]
-        status, _stdout, stderr = run_cli(
+        stderr = assert_cli_error(self, run_cli(
             [*common, "quality-evidence", "cost-receipt", "--session", "20260926_120000_nobody"], output_json=False
-        )
-        self.assertNotEqual(status, 0)
+        ))
         self.assertIn("no Hermes session", stderr)
 
     def test_no_board_is_said_rather_than_read_as_no_workers(self) -> None:

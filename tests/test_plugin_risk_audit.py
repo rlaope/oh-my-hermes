@@ -8,7 +8,7 @@ import unittest
 
 from _assertions import assert_contains_at, assert_fields
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from omh.routing import recommend as recommend_module
 from omh.skill_pack import builtin_definitions, builtin_harnesses
 from omh.wrapper.contract import VISIBLE_ACTIONS, build_chat_interaction_payload
@@ -1089,10 +1089,9 @@ class InspectedHostVersionTests(unittest.TestCase):
             self.assertEqual(declared["host_contract"]["inspected_host"]["compatibility"], "compatible")
             self.assertEqual(declared["classification_status"], "classified")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 ["ops", "plugin-risk-audit", "--path", str(root), "--hermes-install", str(install)]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             declared = json.loads(stdout)["declared_hooks"]
             self.assertEqual(declared["host_contract"]["inspected_host"]["compatibility"], "incompatible")
             self.assertEqual(declared["classification_status"], "unknown")

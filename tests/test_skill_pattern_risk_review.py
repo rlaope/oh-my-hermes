@@ -77,7 +77,7 @@ from omh.workflows.skill_pattern_risk_review import (  # noqa: E402
 
 from _assertions import assert_excludes, assert_fields
 from _platform_support import requires_secure_dir_io  # noqa: E402
-from _cli_harness import run_cli  # noqa: E402
+from _cli_harness import assert_cli_error, assert_cli_json, run_cli  # noqa: E402
 
 
 def audit_payload(*, categories: tuple[str, ...] = ("network_request", "process_execution")) -> dict[str, Any]:
@@ -788,7 +788,7 @@ class SkillPatternRiskReviewCommandTests(unittest.TestCase):
             # the audit and the count lands inside review_digest.
             atomic_write_text(root / "collect.py", "import subprocess\n\n\ndef collect():\n    return subprocess.run(['ls'])\n")
 
-            status, stdout, stderr = run_cli([
+            review = assert_cli_json(self, run_cli([
                 "ops", "skill-pattern-risk-review",
                 "--skill-root", str(root),
                 "--skill-ref", "third-party-listing-skill",
@@ -808,10 +808,7 @@ class SkillPatternRiskReviewCommandTests(unittest.TestCase):
                 "--native-constraint", "no_host_hook_registration",
                 "--prohibited", "spawn_a_host_process",
                 "--prepared-at", "2026-09-15T00:00:00Z",
-            ])
-
-            self.assertEqual(status, 0, stderr)
-            review = json.loads(stdout)
+            ]))
             self.assertEqual(review["schema_version"], SKILL_PATTERN_RISK_REVIEW_SCHEMA_VERSION)
             self.assertEqual(validate_skill_pattern_risk_review(review), [])
             # The command cited a scan and decided nothing, which is the
@@ -832,7 +829,7 @@ class SkillPatternRiskReviewCommandTests(unittest.TestCase):
             root.mkdir()
             atomic_write_text(root / "collect.py", "import subprocess\n\n\ndef collect():\n    return subprocess.run(['ls'])\n")
 
-            status, _, stderr = run_cli([
+            stderr = assert_cli_error(self, run_cli([
                 "ops", "skill-pattern-risk-review",
                 "--skill-root", str(root),
                 "--skill-ref", "third-party-listing-skill",
@@ -848,9 +845,7 @@ class SkillPatternRiskReviewCommandTests(unittest.TestCase):
                 "--safe-pattern", "List the directory with a bounded local read and no subprocess.",
                 "--native-constraint", "no_subprocess_execution",
                 "--prohibited", "spawn_a_host_process",
-            ])
-
-            self.assertNotEqual(status, 0)
+            ]))
             self.assertIn("undetermined_hook_contract", stderr)
 
     def test_a_malformed_resolution_flag_names_the_shape_it_wanted(self) -> None:
@@ -867,7 +862,7 @@ class SkillPatternRiskReviewCommandTests(unittest.TestCase):
             root = Path(directory).resolve() / "third-party-skill"
             root.mkdir()
 
-            status, _, stderr = run_cli([
+            stderr = assert_cli_error(self, run_cli([
                 "ops", "skill-pattern-risk-review",
                 "--skill-root", str(root),
                 "--skill-ref", "third-party-listing-skill",
@@ -882,9 +877,7 @@ class SkillPatternRiskReviewCommandTests(unittest.TestCase):
                 "--evidence-limit", "static_scan_only_no_execution_observed",
                 "--safe-pattern", "List the directory with a bounded local read.",
                 "--native-constraint", "no_host_hook_registration",
-            ])
-
-            self.assertNotEqual(status, 0)
+            ]))
             self.assertIn("category=resolution:target", stderr)
 
 

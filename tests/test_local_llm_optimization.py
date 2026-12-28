@@ -18,7 +18,7 @@ if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
 from _assertions import assert_contains, assert_fields
-from _cli_harness import cli_homes, run_cli  # noqa: E402
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, cli_homes, run_cli  # noqa: E402
 
 from omh.coding.model_routing import model_family  # noqa: E402
 from omh.commands.model_chains import build_local_preset_overrides  # noqa: E402
@@ -932,7 +932,7 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             # --dry-run validates without writing.
-            dry_code, dry_out, dry_err = run_cli(
+            dry_out = assert_cli_ok(self, run_cli(
                 [
                     *cli_homes(root / "omh", root / "hermes"),
                     "model-chains", "preset", "hybrid-saver",
@@ -940,12 +940,11 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
                     "--cloud-model", "claude-opus-5-5",
                     "--dry-run", "--json",
                 ]
-            )
-            self.assertEqual(dry_code, 0, dry_err)
+            ))
             self.assertEqual(json.loads(dry_out)["status"], "dry_run")
             self.assertFalse((root / "omh" / "routing" / "model-chains.json").exists())
 
-            code, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 [
                     *cli_homes(root / "omh", root / "hermes"),
                     "model-chains", "preset", "hybrid-saver",
@@ -953,33 +952,29 @@ class LocalFamiliesDoctorAndPresetsTests(unittest.TestCase):
                     "--cloud-model", "claude-opus-5-5",
                     "--json",
                 ]
-            )
-            self.assertEqual(code, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["status"], "applied")
             saved = json.loads((root / "omh" / "routing" / "model-chains.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["categories"]["quick"][0]["model"], "qwen4:35b-a3b")
 
             # Text mode prints the applied line and then the current chain table.
-            text_code, text_out, text_err = run_cli(
+            text_out = assert_cli_ok(self, run_cli(
                 [
                     *cli_homes(root / "omh", root / "hermes"),
                     "model-chains", "preset", "local-only",
                     "--local-model", "qwen4:35b-a3b",
                 ]
-            )
-            self.assertEqual(text_code, 0, text_err)
+            ))
             assert_contains(self, text_out, "Applied 'local-only' preset", "Current model chains")
 
             # Non-generative model refused.
-            bad_code, _bad_out, _bad_err = run_cli(
+            assert_cli_error(self, run_cli(
                 [
                     *cli_homes(root / "omh", root / "hermes"),
                     "model-chains", "preset", "local-only",
                     "--local-model", "jev",
                 ]
-            )
-            self.assertEqual(bad_code, 2)
+            ), expected_status=2)
 
     def test_stage_c_local_profiles_and_middleware_repairs(self) -> None:
         # Qwen4 uses qwen4 vLLM parsers while Qwen3 hybrid keeps qwen3_coder/qwen3.

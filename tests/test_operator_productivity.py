@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _assertions import assert_fields
-from _cli_harness import assert_cli_json, run_cli
+from _cli_harness import assert_cli_error, assert_cli_json, run_cli
 from omh.operator_productivity import (
     build_agent_operator_productivity_card,
     validate_agent_operator_productivity_card,
@@ -90,8 +90,7 @@ class OperatorProductivityTests(unittest.TestCase):
             shown = assert_cli_json(self, run_cli(base + ["ops", "agent-review-show", card_id]))
             self.assertEqual(shown["card"]["card_id"], card_id)
 
-            status, stdout, stderr = run_cli(base + ["ops", "agent-review-show", "../outside"])
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(base + ["ops", "agent-review-show", "../outside"]))
             self.assertIn("letters, digits, and hyphens", stderr)
 
             validation = assert_cli_json(self, run_cli(base + ["ops", "validate"]))
@@ -142,10 +141,7 @@ class OperatorProductivityTests(unittest.TestCase):
         for message in cases:
             with self.subTest(message=message[0]):
                 prompt, headline_marker, body_marker = message
-                status, stdout, stderr = run_cli(["chat", "interact", "--source", "discord", prompt])
-
-                self.assertEqual(status, 0, stderr)
-                payload = json.loads(stdout)
+                payload = assert_cli_json(self, run_cli(["chat", "interact", "--source", "discord", prompt]))
                 self.assertEqual(payload["route"]["selected_skill"], "agent-ops-review")
                 self.assertEqual(payload["chat_response"]["kind"], "agent_ops_review")
                 self.assertEqual(payload["next_action"], "refresh_agent_ops_status")

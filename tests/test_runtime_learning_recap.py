@@ -9,7 +9,7 @@ from unittest import mock
 from _test_temp_root import temporary_project, temporary_root
 from _assertions import assert_fields
 from _fixture_files import write_json_fixture
-from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 from omh.paths import resolve_paths
 from omh.runtime.artifacts import (
     create_run,
@@ -749,8 +749,7 @@ class RuntimeLearningRecapCliTest(unittest.TestCase):
             run = create_run(paths, {"skill": "execute", "harness": "hermes", "status": "prepared"})
             run_id = str(run["run_id"])
 
-            status, stdout, stderr = run_cli(base + ["learning", "recap", "build", run_id, "--outcome", "useful"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["learning", "recap", "build", run_id, "--outcome", "useful"]))
             payload = json.loads(stdout)
             self.assertTrue(payload["recorded"])
             recap = payload["runtime_learning_recap"]
@@ -787,8 +786,7 @@ class RuntimeLearningRecapCliTest(unittest.TestCase):
             status, _, stderr = run_cli(base + ["learning", "recap", "build", "no-such-run"])
             self.assertNotEqual(status, 0)
             self.assertIn("runtime run not found", stderr)
-            status, _, stderr = run_cli(base + ["learning", "recap", "show", "wlr-" + "0" * 20])
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(base + ["learning", "recap", "show", "wlr-" + "0" * 20]))
             self.assertIn("runtime learning recap not found", stderr)
 
 

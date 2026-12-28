@@ -183,8 +183,7 @@ class UnknownRouteReportTests(unittest.TestCase):
     def test_the_stored_chains_have_one_producer(self) -> None:
         with temporary_project(_paths) as paths:
             base = cli_homes(paths.omh_home, paths.hermes_home)
-            status, _stdout, stderr = run_cli(base + ["model-chains", "set", "quick", "zai/glm-5.3:low"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(base + ["model-chains", "set", "quick", "zai/glm-5.3:low"], output_json=False))
             overrides, _status = load_mixture_chain_overrides(paths.omh_home)
             chains = chains_with_overrides(overrides)
             self.assertEqual(chains["quick"], (("zai/glm-5.3", "low"),))
@@ -281,8 +280,7 @@ class DoctorProviderCheckTests(unittest.TestCase):
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             _write_routes(paths, {"glm-5.3": ("work-relay", "zai/glm-5.3")})
             base = cli_homes(paths.omh_home, paths.hermes_home)
-            status, _stdout, stderr = run_cli(base + ["model-chains", "set", "quick", "zai/glm-5.3:low"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(base + ["model-chains", "set", "quick", "zai/glm-5.3:low"], output_json=False))
 
             _checks, check = _doctor_check(paths)
 
@@ -402,11 +400,10 @@ class ModelChainsShowTests(unittest.TestCase):
                 paths = _paths(Path(tmp))
                 _write_config(paths, "model:\n  provider: openai-codex\nproviders:\n  lab:\n    base_url: http://127.0.0.1:8080/v1\n")
                 _write_routes(paths, {"qwen3:8b": (provider, "qwen3:8b")})
-                code, _, stderr = run_cli([
+                assert_cli_ok(self, run_cli([
                     *cli_homes(paths.omh_home, paths.hermes_home),
                     "model-chains", "preset", "hybrid-saver", "--local-model", "qwen3:8b", "--cloud-model", "gpt-6.2-sol",
-                ])
-                self.assertEqual(code, 0, stderr)
+                ]))
                 state = _state(paths.omh_home, paths.hermes_home)
                 self.assertEqual(state["unserved_routes"], [])
                 route = json.loads(omh_delegate_route_handler({
@@ -459,8 +456,7 @@ class ModelChainsShowTests(unittest.TestCase):
             _write_config(paths, "providers:\n  og:\n    base_url: x\n")
             _write_routes(paths, {"my-private-model": ("work-relay", "private/model")})
             base = cli_homes(paths.omh_home, paths.hermes_home)
-            status, _stdout, stderr = run_cli(base + ["model-chains", "set", "quick", "my-private-model:low"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(base + ["model-chains", "set", "quick", "my-private-model:low"], output_json=False))
             state = _state(paths.omh_home, paths.hermes_home)
             self.assertEqual(state["unserved_routes"], [_chain_row("my-private-model", "work-relay")])
 

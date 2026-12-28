@@ -8,7 +8,7 @@ from unittest.mock import patch
 from _assertions import assert_fields
 from _fixture_files import write_json_fixture
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_error, cli_homes, run_cli
 from _platform_support import requires_domain_intelligence_store
 from _domain_candidates import capture_payment_org, capture_sales_project, capture_term, capture_user_sales, capture_user_support
 from omh.paths import OmhPaths, resolve_paths
@@ -340,14 +340,13 @@ class DomainIntelligenceTests(unittest.TestCase):
                         )
             self.assertFalse((root / ".omh" / "memory" / "domain-intelligence" / "candidates").exists())
 
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 [*cli_homes(root / ".omh", root / ".hermes"), *_domain_args(
                     "domain-capture", "user", "user-av3", "sales",
                     "--mapping", "QBR=qbr",
                     "--confidence", "nan",
                 )],
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("confidence_out_of_range", stderr)
             self.assertFalse((root / ".omh" / "memory" / "domain-intelligence" / "candidates").exists())
 

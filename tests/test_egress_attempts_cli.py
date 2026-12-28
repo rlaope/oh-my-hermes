@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 from test_egress_attempt_receipts import _request
 
 from omh.plugin_bundle.omh.egress_attempt_receipts import AttemptStore
@@ -40,10 +40,9 @@ class EgressAttemptCliTests(unittest.TestCase):
             self.assertEqual(json.loads(stdout)["attempt_count"], 0)
             self.assertFalse(home.exists())
 
-            status, _, _ = run_cli(
+            assert_cli_error(self, run_cli(
                 ["--omh-home", str(home), "runtime", "egress-attempts", "--limit", "201"]
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertFalse(home.exists())
 
 

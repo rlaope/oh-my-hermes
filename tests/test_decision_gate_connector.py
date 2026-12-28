@@ -9,7 +9,7 @@ from threading import Barrier
 from unittest.mock import patch
 
 from _test_temp_root import temporary_omh_paths
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from omh.commands.decision_gate import apply_connector_decision_answer  # noqa: E402
 from omh.paths import resolve_paths  # noqa: E402
 from omh.runtime.artifacts import validate_runtime  # noqa: E402
@@ -231,7 +231,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
             payload = self._payload(session, gate, event_id="event-cli", actor="actor-cli")
             payload["observed_at"] = current
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 [
                     "--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home),
                     "runtime", "decision-gate", "answer",
@@ -243,9 +243,7 @@ class ConnectorDecisionGateTests(unittest.TestCase):
                     "--wrapper-session-ref", payload["wrapper_session_ref"],
                     "--wrapper-expected-revision", str(payload["wrapper_expected_revision"]),
                 ]
-            )
-
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertEqual(json.loads(stdout)["status"], "applied")
 
     def test_given_a_cancelled_session_when_an_event_arrives_then_no_receipt_is_written(self) -> None:

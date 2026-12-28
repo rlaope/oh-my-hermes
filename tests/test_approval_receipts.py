@@ -29,7 +29,7 @@ from typing import Any
 
 from _assertions import FALSY, TRUTHY, assert_field_checks
 from _test_temp_root import temporary_project_from_name
-from _cli_harness import assert_cli_json, run_cli
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
 from omh.coding.action_gate import CONFIRMATION_LADDERS as GATE_CONFIRMATION_LADDERS
 from omh.coding.action_gate import MUTATING_ACTIONS as GATE_MUTATING_ACTIONS
 from omh.paths import resolve_paths
@@ -602,8 +602,7 @@ class ApprovalCliTests(unittest.TestCase):
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
             mint_approval_receipt(paths, now=T0, **GRANT)
 
-            status, text, stderr = run_cli(base + ["runtime", "approvals"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            text = assert_cli_ok(self, run_cli(base + ["runtime", "approvals"], output_json=False))
             self.assertIn("Approval receipts (1 shown)", text)
             self.assertIn(GRANT["scope_ref"], text)
             self.assertIn("granted", text)

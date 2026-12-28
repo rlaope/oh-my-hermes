@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_clean, run_cli
 from omh.runtime.context_budget import smaller_payload
 
 
@@ -51,9 +51,7 @@ class SuppressionNeverGrowsOnRealSurfacesTests(unittest.TestCase):
 
             sizes = []
             for _ in range(4):
-                status, stdout, stderr = run_cli(base + ["runtime", "progress-status"])
-                self.assertEqual(stderr, "")
-                self.assertEqual(status, 0)
+                stdout = assert_cli_clean(self, run_cli(base + ["runtime", "progress-status"]))
                 sizes.append(len(stdout.strip()))
 
             self.assertEqual(
@@ -75,9 +73,7 @@ class SuppressionNeverGrowsOnRealSurfacesTests(unittest.TestCase):
 
             sizes = []
             for _ in range(3):
-                status, stdout, stderr = run_cli(base + ["runtime", "show", run_id])
-                self.assertEqual(stderr, "")
-                self.assertEqual(status, 0)
+                stdout = assert_cli_clean(self, run_cli(base + ["runtime", "show", run_id]))
                 sizes.append(len(stdout.strip()))
 
             self.assertEqual(max(sizes), sizes[0], f"repeat calls must not grow: {sizes}")
@@ -109,9 +105,7 @@ class SuppressionNeverGrowsOnRealSurfacesTests(unittest.TestCase):
             ]
             sizes = []
             for _ in range(3):
-                status, stdout, stderr = run_cli(observe)
-                self.assertEqual(stderr, "")
-                self.assertEqual(status, 0)
+                stdout = assert_cli_clean(self, run_cli(observe))
                 sizes.append(len(stdout.strip()))
 
             self.assertEqual(max(sizes), sizes[0], f"suppressed calls must not grow: {sizes}")

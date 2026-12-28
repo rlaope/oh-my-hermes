@@ -25,7 +25,7 @@ import unittest
 from pathlib import Path
 
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from omh.installer import installed_skill_names
 from omh.skill_pack import CORE_PROFILE_SKILLS
 
@@ -48,8 +48,7 @@ class SkillProfileInheritanceTests(unittest.TestCase):
             installed = self._installed(root)
             self.assertEqual(self._profile(root), "full")
 
-            status, _, stderr = run_cli(self._base(root) + ["update"])
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(self._base(root) + ["update"]))
             self.assertEqual(self._profile(root), "full")
             self.assertEqual(self._installed(root), installed)
 

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_contains_at, assert_fields
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from omh.codegraph.scanner import build_codegraph
 from omh.codegraph.schema import write_codegraph_artifact
 from omh.commands.main import build_parser
@@ -121,9 +121,7 @@ class CodegraphTests(unittest.TestCase):
             # codegraph build committed it.
             (repo / ".git").mkdir()
 
-            status, _, stderr = run_cli(["codegraph", "build", "--repo", str(repo), "--write"])
-
-            self.assertEqual(status, 0, stderr)
+            assert_cli_ok(self, run_cli(["codegraph", "build", "--repo", str(repo), "--write"]))
             self.assertEqual((repo / ".omh" / ".gitignore").read_text(encoding="utf-8"), "*\n")
 
     def test_written_artifact_outside_a_repository_gets_no_ignore_file(self) -> None:

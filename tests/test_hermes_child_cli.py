@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
-from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 from omh.commands import hermes_child as hermes_child_command
 
 
@@ -103,8 +103,7 @@ class HermesChildCliTests(unittest.TestCase):
         root = self.omh_home / "coding" / "hermes-child"
         root.mkdir(parents=True)
         (root / ".observation-hmac-key").write_bytes(b"short")
-        status, _, stderr = run_cli(self.base("prepare"), stdin_text="prepared prompt")
-        self.assertEqual(status, 2)
+        stderr = assert_cli_error(self, run_cli(self.base("prepare"), stdin_text="prepared prompt"), expected_status=2)
         self.assertIn("Hermes child observation integrity key is 5 bytes, not 32", stderr)
         self.assertNotIn("Traceback", stderr)
 
@@ -148,10 +147,9 @@ class HermesChildCliTests(unittest.TestCase):
         self.assertNotIn("prompt", stored)
         self.assertNotIn("credential", stored)
 
-        status, status_stdout, stderr = run_cli(
+        status_stdout = assert_cli_ok(self, run_cli(
             _child_args(str(self.omh_home), "skill-load-status", "--run-id", "probe-1"),
-        )
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertEqual(json.loads(status_stdout)["probe_status"], "unsupported")
 
     def test_skill_load_status_rejects_tampering(self) -> None:
@@ -241,10 +239,9 @@ class HermesChildCliTests(unittest.TestCase):
         self.assertFalse((self.root / "argv.json").exists())
 
         run_cli(self.base("prepare"), stdin_text="status prompt")
-        status, stdout, stderr = run_cli([
+        stdout = assert_cli_ok(self, run_cli([
             "--omh-home", str(self.omh_home), "coding", "hermes-child", "status", "--run-id", "child-456",
-        ], output_json=False)
-        self.assertEqual(status, 0, stderr)
+        ], output_json=False))
         self.assertIn("AUDIENCE agent/maintainer", stdout)
         self.assertIn("STATE status prepared", stdout)
         self.assertNotIn("elapsed", stdout)

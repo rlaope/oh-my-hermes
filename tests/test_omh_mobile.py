@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from _assertions import FALSY, IS_NONE, TRUTHY, assert_each_field, assert_field_checks, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.commands import mobile as mobile_command  # noqa: E402
 from omh.commands.fast_dispatch import SUBCOMMAND_REGISTRARS, registrar_for  # noqa: E402
@@ -428,8 +428,7 @@ class PayloadTests(_Homes):
         json.loads(json.dumps(payload))
 
     def test_hud_line_is_the_line_omh_hud_prints(self) -> None:
-        code, stdout, stderr = run_cli([*self.homes(), "hud"], output_json=False)
-        self.assertEqual(code, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli([*self.homes(), "hud"], output_json=False))
         paths = resolve_paths(self.omh_home, self.hermes_home)
         payload = mobile_status.build_mobile_status_payload(
             paths, platform="sunos5", run=_runner({}), read=_reader({}), which=_no_tmux, now=NOW,

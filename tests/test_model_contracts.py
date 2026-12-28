@@ -7,7 +7,7 @@ from _assertions import assert_contains, assert_contains_at, assert_excludes, as
 from _routing_assertions import assert_effort_change
 import _load_local_omh  # noqa: F401
 
-from _cli_harness import run_cli  # noqa: E402
+from _cli_harness import assert_cli_json, assert_cli_ok, run_cli  # noqa: E402
 from omh.coding.model_contracts import (  # noqa: E402
     EFFORT_FLOOR_KIND,
     MODEL_CONTRACTS,
@@ -630,7 +630,7 @@ class ModelContractCliTests(unittest.TestCase):
         self.assertIn(MODEL_CONTRACT_CLAIM_BOUNDARY, stdout)
 
     def test_declared_variant_report_exposes_projection_instead_of_base_mode(self) -> None:
-        status, stdout, stderr = run_cli(
+        payload = assert_cli_json(self, run_cli(
             [
                 "coding",
                 "model-contract",
@@ -638,9 +638,7 @@ class ModelContractCliTests(unittest.TestCase):
                 "openai/gpt-6-astra-pro-fast",
                 "--json",
             ]
-        )
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        ))
         self.assertEqual(
             payload["projection"],
             model_contract_projection("openai/gpt-6-astra-pro-fast"),
@@ -651,11 +649,10 @@ class ModelContractCliTests(unittest.TestCase):
         )
 
     def test_declared_variant_plain_report_names_mode_tier_and_inheritance(self) -> None:
-        status, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             ["coding", "model-contract", "--model", "openai/gpt-6-astra-pro-fast"],
             output_json=False,
-        )
-        self.assertEqual(status, 0, stderr)
+        ))
         assert_contains(self, stdout, "declared_inheritance", "reasoning mode `pro`", "service tier `fast`")
 
     def test_model_contract_refuses_a_model_without_a_record(self) -> None:
@@ -2361,8 +2358,7 @@ class FableGrokContractTests(unittest.TestCase):
                 )
 
     def test_grok_prints_its_cutoff_and_no_output_limit_it_does_not_publish(self) -> None:
-        code, stdout, stderr = run_cli(["coding", "model-contract", "--model", "grok-4.7"], output_json=False)
-        self.assertEqual(code, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli(["coding", "model-contract", "--model", "grok-4.7"], output_json=False))
         self.assertIn(
             "- context 500,000 tokens; input 500,000; output not stated; knowledge cutoff 2026-05",
             stdout,
@@ -2496,10 +2492,9 @@ class FableTwoContractTests(unittest.TestCase):
                         self.assertIn(entry["reasoning_effort"], contract["reasoning_efforts"])
 
     def test_the_cli_prints_the_contract(self) -> None:
-        code, stdout, stderr = run_cli(
+        stdout = assert_cli_ok(self, run_cli(
             ["coding", "model-contract", "--model", "claude-fable-5-2"], output_json=False
-        )
-        self.assertEqual(code, 0, stderr)
+        ))
         self.assertIn("Documented contract for `claude-fable-5-2` (claude family)", stdout)
         self.assertIn("reasoning efforts: low, medium, high, xhigh, max (floor `low`)", stdout)
 

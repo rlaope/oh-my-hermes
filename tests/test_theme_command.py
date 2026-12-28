@@ -18,7 +18,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from _assertions import FALSY, TRUTHY, assert_contains, assert_field_checks, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_error, run_cli
 
 from omh.skin_pack import THEME_STORE_SCHEMA, theme_names, theme_store_path
 
@@ -203,8 +203,7 @@ class ThemeCommandTests(unittest.TestCase):
 
     def test_wallpaper_takes_only_on_or_off(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, _out, _err = run_cli([*self._homes(tmp), "theme", "wallpaper", "maybe"])
-            self.assertNotEqual(status, 0)
+            assert_cli_error(self, run_cli([*self._homes(tmp), "theme", "wallpaper", "maybe"]))
             self.assertFalse(self._store(tmp).exists())
 
     def test_repair_is_retired_and_still_exits_zero(self) -> None:

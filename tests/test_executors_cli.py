@@ -20,7 +20,7 @@ from _assertions import FALSY, TRUTHY, assert_contains, assert_field_checks, ass
 from _fixture_files import write_json_fixture
 import _load_local_omh  # noqa: F401
 
-from _cli_harness import run_cli  # noqa: E402
+from _cli_harness import assert_cli_error, run_cli  # noqa: E402
 from _test_temp_root import make_test_tempdir  # noqa: E402
 
 ABSENT_PROGRAM = "omh-absent-harness-xyz"
@@ -269,10 +269,9 @@ class ExecutorsCliTests(unittest.TestCase):
                     self.assertIn("my-agent", _dispatch_executor_entries(paths, [_unit("my-agent")]))
 
     def test_allow_remote_pr_is_refused_until_the_lane_exists(self) -> None:
-        status, _stdout, stderr = run_cli(
+        stderr = assert_cli_error(self, run_cli(
             ["--omh-home", str(self.home), "coding", "run", "--owner", "codex", "--goal", "noop", "--allow-remote-pr"]
-        )
-        self.assertNotEqual(status, 0)
+        ))
         self.assertIn("remote_pr lane not available", stderr)
 
     def test_project_scope_never_reads_a_checkout_registry(self) -> None:

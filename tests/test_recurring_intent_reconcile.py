@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from omh.maintenance.cron_proof import cron_proof_payload
 from omh.system.paths import OmhPaths
 from omh.workflows.recurring_intent_reconcile import reconcile_recurring_intents
@@ -146,6 +146,5 @@ class RecurringIntentReconcileTests(unittest.TestCase):
         status, _, err = run_cli(base + ["--record-observed"])
         self.assertNotEqual(status, 0)
         self.assertIn("--record-observed requires --observer", err)
-        status, out, err = run_cli(base + ["--record-observed", "--observer", "operator"])
-        self.assertEqual(status, 0, err)
+        out = assert_cli_ok(self, run_cli(base + ["--record-observed", "--observer", "operator"]))
         self.assertEqual(json.loads(out)["intents"][0]["recorded_run_refs"], ["run-1", "run-2"])

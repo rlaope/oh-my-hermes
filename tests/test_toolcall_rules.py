@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains_at, assert_excludes, assert_fields
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_ok, cli_homes, run_cli
 
 from omh.plugin_bundle.omh import toolcall_rule_faults
 from omh.plugin_bundle.omh.hooks import nudge_budget, session_attendance, tool_hooks
@@ -714,7 +714,7 @@ class DoctorRulesVisibilityTest(_RuleHomeTestCase):
         self.assertTrue(self._checks()["toolcall_rule_gate"]["ok"])
 
     def test_a_hook_call_that_did_not_come_back_observed_is_named(self):
-        status, _stdout, stderr = run_cli(
+        assert_cli_ok(self, run_cli(
             [
                 *cli_homes(self.omh_home, self.hermes_home),
                 "plugin", "observe-host",
@@ -724,14 +724,13 @@ class DoctorRulesVisibilityTest(_RuleHomeTestCase):
                 "--status", "blocked",
                 "--hook", "pre_tool_call",
             ]
-        )
-        self.assertEqual(status, 0, stderr)
+        ))
         check = self._checks()["plugin_hook_errors"]
         self.assertEqual(check["severity"], "warning")
         assert_contains_at(self, check, ("message",), "pre_tool_call", "blocked")
 
     def test_an_observed_hook_call_is_not_a_finding(self):
-        status, _stdout, stderr = run_cli(
+        assert_cli_ok(self, run_cli(
             [
                 *cli_homes(self.omh_home, self.hermes_home),
                 "plugin", "observe-host",
@@ -742,8 +741,7 @@ class DoctorRulesVisibilityTest(_RuleHomeTestCase):
                 "--hook", "pre_tool_call",
                 "--evidence-ref", "log:1",
             ]
-        )
-        self.assertEqual(status, 0, stderr)
+        ))
         self.assertNotIn("plugin_hook_errors", self._checks())
 
 class AskRuleDoesNotOverrideTheBoardTest(unittest.TestCase):

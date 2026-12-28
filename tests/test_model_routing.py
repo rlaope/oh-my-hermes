@@ -11,7 +11,7 @@ from _assertions import assert_contains, assert_contains_at, assert_excludes, as
 from _routing_assertions import assert_effort_change
 import _load_local_omh  # noqa: F401
 
-from _cli_harness import assert_cli_json, assert_cli_ok, run_cli  # noqa: E402
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli  # noqa: E402
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_dispatch import build_dispatch_argv  # noqa: E402
@@ -1611,8 +1611,7 @@ class ModelRouteCliTests(unittest.TestCase):
 
     def test_model_route_without_executor_or_explain_errors(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, _stdout, stderr = run_cli(self._base(tmp) + ["coding", "model-route"])
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(self._base(tmp) + ["coding", "model-route"]))
             self.assertIn("--executor", stderr)
 
 

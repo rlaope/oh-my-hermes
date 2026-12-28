@@ -8,7 +8,7 @@ import unittest
 
 from _assertions import assert_fields
 from _test_temp_root import temporary_omh_workspace
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_error, cli_homes, run_cli
 from _platform_support import requires_domain_intelligence_store
 from _domain_candidates import capture_payment_org, capture_sales_project, capture_term, capture_user_support
 from omh.paths import resolve_paths
@@ -460,7 +460,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             base = cli_homes(root / ".omh", root / ".hermes")
             for index, phrase in enumerate(marked_phrases):
                 with self.subTest(surface="cli", phrase=phrase):
-                    status, _stdout, stderr = run_cli(
+                    stderr = assert_cli_error(self, run_cli(
                         base
                         + [
                             "memory",
@@ -474,8 +474,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
                             "--mapping",
                             f"{phrase}=security-event",
                         ]
-                    )
-                    self.assertNotEqual(status, 0)
+                    ))
                     self.assertIn("unsafe_domain_vocabulary", stderr)
                     self.assertEqual(list((root / ".omh").rglob("*.json")), [])
 
@@ -590,10 +589,9 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
             self.assertEqual(_snapshot(root), before)
 
             base = cli_homes(root / ".omh", root / ".hermes")
-            status, _stdout, _stderr = run_cli(
+            assert_cli_error(self, run_cli(
                 base + ["memory", "domain-approve", candidate["candidate_id"], "--approved-by", "token:sk-test-not-real"]
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertEqual(_snapshot(root), before)
 
     def test_unicode_pii_and_credential_shapes_fail_closed_across_capture_api_surfaces(self) -> None:
@@ -676,8 +674,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
                     "ticket-123",
                     *override,
                 ]
-                status, _stdout, _stderr = run_cli(base + args)
-                self.assertNotEqual(status, 0)
+                assert_cli_error(self, run_cli(base + args))
                 self.assertEqual(list((root / ".omh").rglob("*.json")), [])
 
     @requires_domain_intelligence_store
@@ -740,8 +737,7 @@ class DomainIntelligenceSchemaSecurityTests(unittest.TestCase):
                 for args in cli_calls:
                     with self.subTest(surface="cli", command=args[1], reviewer=reviewer_claim[:4]):
                         before = _snapshot(root)
-                        status, _stdout, _stderr = run_cli(base + args)
-                        self.assertNotEqual(status, 0)
+                        assert_cli_error(self, run_cli(base + args))
                         self.assertEqual(_snapshot(root), before)
 
     @requires_domain_intelligence_store

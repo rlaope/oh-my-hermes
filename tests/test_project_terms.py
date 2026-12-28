@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_error, run_cli
 from domain_store_snapshot_support import (
     domain_store_snapshot,
     repository_tree_snapshot,
@@ -388,10 +388,9 @@ class ProjectTermsCaptureTests(unittest.TestCase):
 
             for name, arguments, reason in cases:
                 with self.subTest(name=name), _WorkingDirectory(root):
-                    status, _stdout, stderr = run_cli(
+                    stderr = assert_cli_error(self, run_cli(
                         ["--scope", "project", "memory", "domain-capture", *arguments, "--json"]
-                    )
-                    self.assertNotEqual(status, 0)
+                    ))
                     self.assertIn(reason, stderr)
                     self.assertEqual(_tree_snapshot(root), before)
 

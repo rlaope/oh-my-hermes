@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.coding.model_recommendations import SHIPPED_MODEL_RECOMMENDATIONS  # noqa: E402
 from omh.commands.common import _wants_json  # noqa: E402
@@ -577,11 +577,10 @@ class SetupAsksNothingTests(unittest.TestCase):
             root = Path(tmp)
             paths = self._paths(root)
             self._config(paths, "providers:\n  og:\n    base_url: x\n")
-            status, _stdout, stderr = run_cli(
+            assert_cli_ok(self, run_cli(
                 ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home), "setup", "--yes"],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertFalse(provider_entitlements_path(paths.omh_home).exists())
 
     def test_claude_code_seed_refuses_a_document_the_reader_would_ignore(self) -> None:

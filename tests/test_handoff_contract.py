@@ -18,7 +18,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_error, run_cli
 
 from omh.coding.handoff_contract import (
     HandoffContractError,
@@ -360,14 +360,13 @@ class CliTests(unittest.TestCase):
                 ]
             )
             contract_path.write_text(json.dumps(unused), encoding="utf-8", newline="\n")
-            status, _, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base
                 + [
                     "coding", "delegate", "--executor", "claude-code",
                     "--handoff-contract", str(contract_path), *CODING_TASK.split(),
                 ]
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("'ticket_id' is declared but no handoff template uses it", stderr)
 
 

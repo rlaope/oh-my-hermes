@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains, assert_contains_at, assert_fields
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from omh.codegraph import build_codegraph, build_uml_model, render_plan, render_plantuml
 from omh.codegraph.uml import OTHER_UNIT_ID, _aliases_for, render_uml_text
 
@@ -345,11 +345,10 @@ class UmlCommandTests(unittest.TestCase):
     def test_output_writes_source_and_prints_summary_with_render_plan(self) -> None:
         with _sample_checkout() as root:
             target = root / "out" / "arch.puml"
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 ["codegraph", "uml", "--repo", str(root), "--output", str(target), "--focus", "app/cli"],
                 output_json=False,
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             self.assertTrue(target.exists())
             self.assertTrue(target.read_text(encoding="utf-8").startswith("@startuml"))
         assert_contains(self, stdout, "OMH codebase UML", "focus app/cli", "Render:", "not render evidence")

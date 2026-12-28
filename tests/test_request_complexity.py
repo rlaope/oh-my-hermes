@@ -7,7 +7,7 @@ import unittest
 
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains, assert_excludes, assert_fields
-from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 from omh.coding.coding_delegation import build_coding_delegation_payload
 from omh.coding.model_routing import MODEL_CATEGORIES, REASONING_EFFORT_LADDER
 from omh.coding.request_complexity import (
@@ -380,8 +380,7 @@ class ComplexityCliTests(unittest.TestCase):
         assert_contains(self, stdout, "Complexity: deep", "architecture_keywords", "impact_system_wide")
 
     def test_the_cli_refuses_an_empty_request(self) -> None:
-        status, _, _ = run_cli([*self.omh_home, "coding", "complexity"])
-        self.assertNotEqual(status, 0)
+        assert_cli_error(self, run_cli([*self.omh_home, "coding", "complexity"]))
 
 
 if __name__ == "__main__":

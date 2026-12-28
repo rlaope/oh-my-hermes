@@ -16,7 +16,7 @@ import unittest
 from unittest import mock
 
 from _test_temp_root import temporary_project, temporary_root
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_json, cli_homes, run_cli
 from omh.coding.executor_capability_snapshots import (
     build_executor_capability_snapshot,
     recorded_executor_capability_snapshot,
@@ -151,7 +151,7 @@ class CurrentIdWriteTests(unittest.TestCase):
         with temporary_root() as root:
             capabilities = root / "capabilities.json"
             capabilities.write_text(json.dumps({"visual_qa": {"status": "unknown"}}), encoding="utf-8")
-            status, stdout, stderr = run_cli(
+            recorded = assert_cli_json(self, run_cli(
                 [
                     *cli_homes(root / ".omh", root / ".hermes"),
                     "coding",
@@ -162,9 +162,7 @@ class CurrentIdWriteTests(unittest.TestCase):
                     "--capabilities-json",
                     str(capabilities),
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
-            recorded = json.loads(stdout)
+            ))
             stored = json.loads(Path(recorded["snapshot_path"]).read_text(encoding="utf-8"))
         self.assertEqual(Path(recorded["snapshot_path"]).name, f"{_PROFILE}.json")
         self.assertEqual(stored["executor"], _PROFILE)

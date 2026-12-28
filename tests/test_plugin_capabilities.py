@@ -4,7 +4,7 @@ import json
 import unittest
 
 from _test_temp_root import temporary_homes, temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 
 from test_plugin_distribution import FakeHermesContext, load_installed_plugin
 
@@ -21,12 +21,11 @@ LEGACY_ROLE_ALIASES = {
 class PluginCapabilitiesTests(unittest.TestCase):
     def test_installed_plugin_registers_decision_gate_without_claiming_host_authentication(self) -> None:
         with temporary_root() as root:
-            status, _, stderr = run_cli([
+            assert_cli_ok(self, run_cli([
                 "--omh-home", str(root / ".omh"),
                 "--hermes-home", str(root / ".hermes"),
                 "setup", "--with-plugin",
-            ])
-            self.assertEqual(status, 0, stderr)
+            ]))
             module = load_installed_plugin(root / ".hermes" / "plugins" / "omh")
             ctx = FakeHermesContext()
             module.register(ctx)
@@ -61,8 +60,7 @@ class PluginCapabilitiesTests(unittest.TestCase):
                 },
             )
 
-            status, stdout, stderr = run_cli(base + ["plugin", "observations", "--limit", "5"])
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["plugin", "observations", "--limit", "5"]))
             observations = json.loads(stdout)["observations"]
             latest = observations[0]
             self.assertEqual(latest["event"], "hook_call")

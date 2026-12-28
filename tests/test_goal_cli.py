@@ -430,14 +430,13 @@ class GoalCliRevisionGuardTests(unittest.TestCase):
             ]
             self.assertEqual(run_cli(retry)[0], 0)
             for index in range(APPLIED_MUTATIONS_LIMIT + 10):
-                status, _stdout, stderr = run_cli(
+                assert_cli_ok(self, run_cli(
                     base + _checkpoint_args(
                         f"filler {index}",
                         "--status", "in_progress",
                         "--mutation-id", f"filler-{index:04d}",
                     ),
-                )
-                self.assertEqual(status, 0, stderr)
+                ))
             evicted = _json(goal_ledger_path(paths, "goal-cli-guard").read_text(encoding="utf-8"))
             self.assertGreaterEqual(_integer(evicted["applied_mutations_floor_revision"]), 1)
             self.assertNotIn(

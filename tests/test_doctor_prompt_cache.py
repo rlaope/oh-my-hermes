@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _assertions import TRUTHY, assert_field_checks, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.maintenance.doctor import doctor_ok, run_doctor  # noqa: E402
 from omh.maintenance.prompt_cache_route import (  # noqa: E402
@@ -244,8 +244,7 @@ class PromptCacheDoctorTests(unittest.TestCase):
             paths = self._paths(Path(tmp))
             _home(Path(tmp).resolve(), _PROXY_ROUTE + "prompt_caching:\n  cache_ttl: 5m\n")
             base = ["--omh-home", str(paths.omh_home), "--hermes-home", str(paths.hermes_home)]
-            status, stdout, stderr = run_cli(base + ["model-chains", "show"], output_json=False)
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["model-chains", "show"], output_json=False))
             self.assertIn("fix: hermes config set prompt_caching.cache_ttl auto", stdout)
 
 

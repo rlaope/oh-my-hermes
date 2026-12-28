@@ -29,7 +29,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, run_cli
 from omh.paths import resolve_paths  # noqa: E402
 from omh.maintenance.doctor import _memory_consolidation_check, run_doctor_advisories  # noqa: E402
 from omh.plugin_bundle.omh import runtime_paths  # noqa: E402
@@ -300,11 +300,9 @@ class DreamingModeSettingTests(_SharedStore):
         write_hermes_memory(self.profile_a, "x" * 2100)
         for evaluate in ([], ["--evaluate"]):
             with self.subTest(evaluate=bool(evaluate)):
-                status, stdout, stderr = run_cli(
+                payload = assert_cli_json(self, run_cli(
                     ["--omh-home", str(self.store), "--hermes-home", str(self.profile_a), "memory", "dream", *evaluate]
-                )
-                self.assertEqual(status, 0, stderr)
-                payload = json.loads(stdout)
+                ))
                 self.assertEqual(payload["mode"], "reminder")
                 self.assertEqual(
                     payload["mode_setting"],

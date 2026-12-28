@@ -16,7 +16,7 @@ from pathlib import Path
 import unittest
 
 from _assertions import assert_contains, assert_fields
-from _cli_harness import assert_cli_ok, run_cli
+from _cli_harness import assert_cli_error, assert_cli_ok, run_cli
 from omh.quality import language_diagnostic_evidence as module
 from omh.quality.language_diagnostic_evidence import (
     LANGUAGE_DIAGNOSTIC_CHECK_STATES,
@@ -415,12 +415,10 @@ class LanguageDiagnosticCliTests(unittest.TestCase):
         assert_contains(self, stdout, "Verdict: stale_diagnostics", "Supports: nothing")
 
     def test_a_refused_observation_exits_non_zero_with_the_reason(self) -> None:
-        status, _, stderr = run_cli([
+        stderr = assert_cli_error(self, run_cli([
             *self._ARGS, "--diagnostics-revision", "rev-end",
             "--introduced", '[{"severity":"error","path":"src/a.py","message":"undefined name"}]',
-        ])
-
-        self.assertNotEqual(status, 0)
+        ]))
         self.assertIn("metadata only", stderr)
 
 

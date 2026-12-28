@@ -7,7 +7,7 @@ from unittest import mock
 from tempfile import TemporaryDirectory
 
 from _test_temp_root import temporary_root
-from _cli_harness import assert_cli_ok, cli_homes, run_cli
+from _cli_harness import assert_cli_clean, assert_cli_error, assert_cli_ok, cli_homes, run_cli
 from omh.config_adapter import (
     config_is_readable,
     ensure_plugin_enabled,
@@ -499,9 +499,7 @@ class SetupEnablesThePluginTests(unittest.TestCase):
         with temporary_root() as root:
             base = cli_homes(root / ".omh", root / ".hermes")
 
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
+            assert_cli_clean(self, run_cli(base + ["setup"]))
 
             config_text = (root / ".hermes" / "config.yaml").read_text(encoding="utf-8")
             self.assertTrue(
@@ -689,8 +687,7 @@ class SetupWithScalarEnabledTests(unittest.TestCase):
             config_path.write_text(before, encoding="utf-8")
             base = cli_homes(root / ".omh", hermes_home)
 
-            status, _stdout, stderr = run_cli(base + ["setup"])
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli(base + ["setup"]))
             self.assertIn("unsupported plugins.enabled shape", stderr)
             self.assertEqual(config_path.read_text(encoding="utf-8"), before)
 

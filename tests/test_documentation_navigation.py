@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_contains_at, assert_each_field, assert_excludes, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.catalogs.documentation_navigation import (
     NavigationRoot,
@@ -594,8 +594,7 @@ class EvidenceSeparationTests(unittest.TestCase):
             ["docs", "capability-families", "--check"],
         ):
             with self.subTest(args=args):
-                status, _, stderr = run_cli(args, output_json=False)
-                self.assertEqual(status, 0, stderr)
+                assert_cli_ok(self, run_cli(args, output_json=False))
 
 
 if __name__ == "__main__":

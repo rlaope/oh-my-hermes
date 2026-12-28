@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from _test_temp_root import temporary_project_from_name
-from _cli_harness import assert_cli_json, assert_cli_ok, run_cli
+from _cli_harness import assert_cli_error, assert_cli_json, assert_cli_ok, run_cli
 from omh.goal_ledger import (
     MERGE_OBLIGATION_CRITERION_IDS,
     SLOP_CLEANUP_CRITERION_ID,
@@ -481,13 +481,11 @@ class RunRecordFieldTests(unittest.TestCase):
 
     def test_runtime_record_refuses_a_goal_that_does_not_exist(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 self._base(tmp)
                 + ["runtime", "record", "--skill", "ai-slop-cleaner", "--harness", "coding-handling",
                    "--goal", "goal-missing", "--cleanup-outcome", "passed"]
-            )
-
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("--goal", stderr)
 
     def test_a_record_without_the_flags_keeps_its_shape(self) -> None:

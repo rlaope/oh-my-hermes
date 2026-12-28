@@ -20,7 +20,7 @@ from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains, assert_fields
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_error, run_cli
 
 from omh.coding.category_maestro import (
     CATEGORY_MAESTRO_PROFILES,
@@ -440,11 +440,10 @@ class CategoryMaestroCliTests(unittest.TestCase):
     def test_set_rejects_unknown_vocabulary_with_a_named_error(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh")]
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + ["coding", "category-maestro", "set", "codex", "no-such", "model-x"],
                 output_json=False,
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("no-such", stderr)
 
     def test_show_names_where_catalogless_profiles_route_categories(self) -> None:
@@ -469,10 +468,9 @@ class CategoryMaestroCliTests(unittest.TestCase):
     def test_interview_refuses_without_a_terminal_and_names_the_scriptable_path(self) -> None:
         with TemporaryDirectory() as tmp:
             base = ["--omh-home", str(Path(tmp) / ".omh")]
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + ["coding", "category-maestro", "interview"], output_json=False
-            )
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             assert_contains(self, stderr, "category-maestro set", "category-maestro show")
 
     def test_interview_applies_clear_custom_and_keep_choices(self) -> None:

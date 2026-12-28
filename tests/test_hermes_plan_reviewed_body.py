@@ -7,7 +7,7 @@ from pathlib import Path
 
 from _assertions import assert_contains, assert_contains_at, assert_excludes
 from _test_temp_root import temporary_root
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_error, cli_homes, run_cli
 
 REVIEWED = "## Options\n- A: Redis\n- B: sticky sessions (rejected)\n\n## Success criteria\n| Criterion | Task | Verification |\n| p95 under 200ms | T1 | make bench |\n"
 
@@ -185,10 +185,9 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             text = Path(path).read_text(encoding="utf-8")
             self.assertIn("INPUT TO PLANNING, NOT A PLAN", text)
             self.assertNotIn("Review-gated Hermes plan", text)
-            status, _, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 [*cli_homes(root / "omh", root / "hermes"), "hermes", "plan-accept", path]
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("hermes_plan/v1", stderr)
 
     def test_flags_need_record_and_a_non_empty_file(self) -> None:
@@ -200,8 +199,7 @@ class HermesPlanReviewedBodyTests(unittest.TestCase):
             args = [*cli_homes(root / "omh", root / "hermes"), "hermes", "plan"]
             self.assertNotEqual(run_cli([*args, "--plan-file", str(body), "x y"])[0], 0)
             self.assertNotEqual(run_cli([*args, "--record", "--input-bundle", "x y"])[0], 0)
-            status, _, stderr = run_cli([*args, "--record", "--plan-file", str(empty), "x y"])
-            self.assertNotEqual(status, 0)
+            stderr = assert_cli_error(self, run_cli([*args, "--record", "--plan-file", str(empty), "x y"]))
             self.assertIn("empty", stderr)
 
 

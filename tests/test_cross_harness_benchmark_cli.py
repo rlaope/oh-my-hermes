@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from _test_temp_root import temporary_path, temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from omh.commands.cross_harness_benchmark import cmd_benchmark_validate
 from omh.commands.main import build_parser, main
 from omh.quality.cross_harness_benchmark import JsonValue
@@ -83,10 +83,9 @@ class CrossHarnessBenchmarkCliTests(unittest.TestCase):
         )
         result["child_results"] = [{"id": "primary", "result": "fail"}]
         encoded = json.dumps(benchmark_input)
-        validate_status, validate_stdout, validate_stderr = run_cli(
+        validate_stdout = assert_cli_ok(self, run_cli(
             ["benchmark", "validate", "--stdin"], stdin_text=encoded
-        )
-        self.assertEqual(validate_status, 0, validate_stderr)
+        ))
         failed_outcome = next(
             outcome
             for outcome in json.loads(validate_stdout)["outcomes"]

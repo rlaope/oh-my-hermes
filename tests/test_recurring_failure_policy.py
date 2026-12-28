@@ -689,7 +689,7 @@ class FailurePolicyCliTests(unittest.TestCase):
             intent_id = record["intent_id"]
 
             for index in range(2):
-                status, _stdout, stderr = run_cli(
+                assert_cli_ok(self, run_cli(
                     base
                     + [
                         "recurring-intent-occurrence",
@@ -703,8 +703,7 @@ class FailurePolicyCliTests(unittest.TestCase):
                         "--outcome",
                         "failed",
                     ]
-                )
-                self.assertEqual(status, 0, stderr)
+                ))
 
             stdout = assert_cli_ok(self, run_cli(base + ["recurring-intent-show", intent_id], output_json=False))
             self.assertIn("lifecycle: paused", stdout)

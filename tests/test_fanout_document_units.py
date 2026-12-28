@@ -21,7 +21,7 @@ from tempfile import TemporaryDirectory
 import _load_local_omh  # noqa: F401
 
 from _assertions import assert_fields
-from _cli_harness import run_cli  # noqa: E402
+from _cli_harness import assert_cli_error, assert_cli_json, run_cli  # noqa: E402
 
 from omh.coding.fanout import build_fanout_contract  # noqa: E402
 from omh.coding.fanout_contracts import (  # noqa: E402
@@ -223,12 +223,10 @@ class PrepareFromDocumentPlanCliTests(unittest.TestCase):
             root = Path(tmp)
             plan_path = root / "plan.json"
             plan_path.write_text(json.dumps(_plan()), encoding="utf-8")
-            status, stdout, stderr = run_cli(
+            contract = assert_cli_json(self, run_cli(
                 self._base(root)
                 + ["--from-document-plan", str(plan_path), "--goal", "explain", "the", "paper", "--report-dir", "notes/paper", "--owner", "claude-code"]
-            )
-            self.assertEqual(status, 0, stderr)
-            contract = json.loads(stdout)
+            ))
             self.assertEqual(contract["units"][0]["boundary"]["file_scope"], ["notes/paper/range-1.md"])
             self.assertEqual(contract["units"][0]["owner"], "claude-code")
             self.assertEqual(contract["goal"]["input_chars"], len("explain the paper"))
@@ -257,8 +255,7 @@ class PrepareFromDocumentPlanCliTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as exited:
                 run_cli(self._base(root) + ["--from-document-plan", str(plan_path), "--units", str(units_path)])
             self.assertEqual(exited.exception.code, 2)
-            status, _stdout, stderr = run_cli(self._base(root) + ["--units", str(units_path)])
-            self.assertEqual(status, 2)
+            stderr = assert_cli_error(self, run_cli(self._base(root) + ["--units", str(units_path)]), expected_status=2)
             self.assertIn("--goal", stderr)
 
 

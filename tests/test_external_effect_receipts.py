@@ -26,7 +26,7 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_each_field, assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace
-from _cli_harness import assert_cli_clean, assert_cli_clean_json, cli_homes, run_cli
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, assert_cli_error, cli_homes, run_cli
 from omh.adapter_quality import (
     build_adapter_quality_delivery_card,
     build_adapter_quality_observation,
@@ -779,9 +779,7 @@ class LegacyStoreCompatibilityTests(unittest.TestCase):
                 ["runtime", "merge", "--run", run_id, "--merged", "--target-branch", "main", "--merge-commit", "abc123"],
             ):
                 with self.subTest(command=command[1]):
-                    status, _, stderr = run_cli(base + command)
-                    self.assertEqual(stderr, "")
-                    self.assertEqual(status, 0)
+                    assert_cli_clean(self, run_cli(base + command))
 
             report = check_runtime_run(paths, run_id)
             after = summarize_delegated_coding_status(paths, run_id)
@@ -829,8 +827,7 @@ class LegacyStoreCompatibilityTests(unittest.TestCase):
                 (["runtime", "merge", "--run", run_id, "--merged", "--merge-commit", "abc123"], "cannot record merge merged"),
             ):
                 with self.subTest(command=command[1]):
-                    status, _, stderr = run_cli(base + command)
-                    self.assertEqual(status, 2)
+                    stderr = assert_cli_error(self, run_cli(base + command), expected_status=2)
                     self.assertIn(refusal, stderr)
                     self.assertIn("dispatch_to_executor", stderr)
             self.assertEqual(read_external_effect_receipts(paths, run_id=run_id), [])

@@ -14,7 +14,7 @@ from _assertions import FALSY, TRUTHY, assert_contains, assert_contains_at, asse
 from _fanout_fixtures import _FakeCompleted, _git, _make_repo, _ready
 import _load_local_omh  # noqa: F401
 
-from _cli_harness import fanout_dispatch_args, run_cli  # noqa: E402
+from _cli_harness import assert_cli_error, fanout_dispatch_args, run_cli  # noqa: E402
 from _verification_python import verification_python, verification_python_path  # noqa: E402
 
 from omh.coding.dispatch_failure_recovery import (  # noqa: E402
@@ -1213,21 +1213,19 @@ class FailureRecoveryCliTests(unittest.TestCase):
 
     def test_an_unknown_on_failure_value_is_refused_before_anything_runs(self) -> None:
         with temporary_project_from_name(self._prepared) as (base, repo, goal_file, fanout_id):
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + fanout_dispatch_args(fanout_id, str(goal_file), str(repo), "--on-failure", "switch-owner"),
-            )
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("switch-owner", stderr)
 
     def test_an_unknown_retarget_owner_is_refused_by_name(self) -> None:
         with temporary_project_from_name(self._prepared) as (base, repo, goal_file, fanout_id):
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + fanout_dispatch_args(
                     fanout_id, str(goal_file), str(repo),
                     "--on-failure", "retarget:not-an-owner",
                 ),
-            )
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("not-an-owner", stderr)
 
     def test_a_non_tty_dispatch_never_prompts_and_reports_the_options(self) -> None:

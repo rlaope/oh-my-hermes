@@ -488,9 +488,7 @@ class GoalJourneyCliTests(unittest.TestCase):
             self.assertTrue(stdout.startswith("Goal goal-cli-journey"), stdout)
             self.assertIn(GOAL_JOURNEY_CLAIM_BOUNDARY, stdout)
 
-            json_status, json_stdout, json_stderr = run_cli(command + ["--json"], output_json=False)
-
-            self.assertEqual(json_status, 0, json_stderr)
+            json_stdout = assert_cli_ok(self, run_cli(command + ["--json"], output_json=False))
             payload = json.loads(json_stdout)["journey"]
             self.assertEqual(payload["schema_version"], GOAL_JOURNEY_SCHEMA_VERSION)
             self.assertEqual(validate_goal_journey(payload), [])

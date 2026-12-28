@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 from _assertions import assert_contains, assert_fields
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 
 from omh.plugin_bundle.omh.hermes_delegation import load_mixture_chain_overrides
 from omh.plugin_bundle.omh.runtime_reader import read_omh_status
@@ -98,8 +98,7 @@ class UpdateChangeNoteTests(unittest.TestCase):
         self._update()
         before = self._note_file()
 
-        status, stdout, stderr = run_cli(self.base + ["update", "--json"])
-        self.assertEqual(status, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli(self.base + ["update", "--json"]))
         self.assertEqual(json.loads(stdout)["update_change_note"]["status"], "no_change")
         human, after = self._update()
 
@@ -134,9 +133,7 @@ class UpdateChangeNoteTests(unittest.TestCase):
         skill_file.write_text(skill_file.read_text(encoding="utf-8") + "\nmy note\n", encoding="utf-8")
         self._override_quick_chain()
 
-        status, stdout, stderr = run_cli(self.base + ["update", "--force", "--json"])
-
-        self.assertEqual(status, 0, stderr)
+        stdout = assert_cli_ok(self, run_cli(self.base + ["update", "--force", "--json"]))
         self.assertEqual(json.loads(stdout)["update_change_note"]["status"], "no_change")
 
     def test_a_shipped_change_to_a_chain_the_user_overrides_says_the_override_applies(self) -> None:

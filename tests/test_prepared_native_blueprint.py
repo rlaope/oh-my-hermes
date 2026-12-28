@@ -20,7 +20,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _assertions import FALSY, TRUTHY, assert_field_checks
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, run_cli
 from omh.hermes_ops import (
     build_scheduled_ops_blueprint,
     list_hermes_ops_blueprints,
@@ -392,7 +392,7 @@ class WatchGraduationBlueprintTests(unittest.TestCase):
 
     def test_cli_blueprint_watch_graduation_flag(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 [
                     "--omh-home",
                     str(Path(tmp) / ".omh"),
@@ -402,9 +402,7 @@ class WatchGraduationBlueprintTests(unittest.TestCase):
                     "--watch-graduation",
                     "--dry-run",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             blueprint = payload["blueprint"]
             self.assertEqual(blueprint["silence_policy"]["mode"], "only_report_changes")
             self.assertIs(blueprint["native_blueprint"]["cronjob_manage_create"]["continuity"], True)

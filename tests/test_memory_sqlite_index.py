@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from _assertions import assert_each_field, assert_fields
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, run_cli
 from _platform_support import requires_posix_permissions, requires_secure_dir_io, requires_symlinks
 from memory_recall_fixture import GLOBAL, PROJECT, reviewed  # noqa: E402
 from omh.plugin_bundle.omh import hermes_memory, memory_records, memory_sqlite_index  # noqa: E402
@@ -1142,11 +1142,9 @@ class ScaleCacheHitAndCliTests(unittest.TestCase):
             _write_pair(root, r1, v1)
             _write_pair(root, r2, v2)
 
-            status, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 ["--omh-home", str(omh_home), "--hermes-home", str(hermes_home), "memory", "reindex"]
-            )
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["schema_version"], "omh_memory_sqlite_reindex/v1")
             assert_each_field(self.assertTrue, payload, "rebuilt", "used_sqlite")
             assert_fields(self, payload, indexed_records=2, indexed_reviews=2, unreadable_count=0)

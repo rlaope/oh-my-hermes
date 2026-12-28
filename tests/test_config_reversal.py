@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from _assertions import assert_contains
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_ok, run_cli
 from omh.install.compression_defaults import (  # noqa: E402
     compression_fallback_chain_lines,
     ensure_compression_defaults,
@@ -298,9 +298,7 @@ class DottedKeySetupTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             base, config = self._homes(Path(tmp))
 
-            status, stdout, stderr = run_cli(base + ["setup", "--core", "--yes", "--json"], output_json=False)
-
-            self.assertEqual(status, 0, stderr)
+            stdout = assert_cli_ok(self, run_cli(base + ["setup", "--core", "--yes", "--json"], output_json=False))
             self.assertTrue(json.loads(stdout)["ok"])
             text = config.read_text(encoding="utf-8")
             self.assertTrue(text.startswith(ISSUE_2244_CONFIG), text)

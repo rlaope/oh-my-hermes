@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import _load_local_omh  # noqa: F401
 
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_json, cli_homes, run_cli
 from omh.core.errors import OmhError
 from omh.installer import (
     DEFAULT_SKILL_PROFILE,
@@ -115,7 +114,7 @@ class LayeredSkillPacksTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             omh_home = Path(tmp) / ".omh"
             hermes_home = Path(tmp) / ".hermes"
-            rc, stdout, stderr = run_cli(
+            payload = assert_cli_json(self, run_cli(
                 [
                     *cli_homes(omh_home, hermes_home),
                     "install",
@@ -125,9 +124,7 @@ class LayeredSkillPacksTests(unittest.TestCase):
                     "--json",
                 ],
                 output_json=False,
-            )
-            self.assertEqual(rc, 0, stderr)
-            payload = json.loads(stdout)
+            ))
             self.assertEqual(payload["skill_profile"], "core")
             self.assertEqual(payload["skill_packs"], ["creative-media"])
             self.assertEqual(payload["skill_profile_state"]["effective_profile"], "core+packs")

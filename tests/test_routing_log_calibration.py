@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from _assertions import assert_attributes, assert_contains, assert_fields
 from _test_temp_root import temporary_path, temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_json, run_cli
 
 from omh.quality.routing_log_calibration import (  # noqa: E402
     ROUTING_LOG_CALIBRATION_SCHEMA_VERSION,
@@ -264,9 +264,7 @@ class RouteCalibrationCliTests(unittest.TestCase):
                 status, _, stderr = run_cli([*base, "chat", "route", "--record", *message.split()])
                 self.assertEqual(status, 0, stderr)
 
-            status, stdout, stderr = run_cli([*base, "learning", "route-calibration", "--since", "", "--json"])
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, run_cli([*base, "learning", "route-calibration", "--since", "", "--json"]))
 
         assert_fields(self, payload, "coverage", parsed=2, parse_coverage_percent=100.0)
         self.assertEqual(payload["observed"]["decision_count"], 2)

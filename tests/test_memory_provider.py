@@ -29,7 +29,7 @@ from unittest.mock import patch
 
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
 from _test_temp_root import temporary_path, temporary_project, temporary_root
-from _cli_harness import assert_cli_ok, cli_homes, run_cli
+from _cli_harness import assert_cli_error, assert_cli_ok, cli_homes, run_cli
 from _platform_support import requires_posix
 from omh.install.config_adapter import (
     clear_memory_provider,
@@ -1151,10 +1151,9 @@ class MemoryCliTests(unittest.TestCase):
 
     def test_an_over_limit_block_fails_the_command_rather_than_truncating(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, _, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 self._base(Path(tmp)) + ["memory", "block-set", "facts", "--value", "x" * 40, "--limit", "10"]
-            )
-            self.assertNotEqual(status, 0)
+            ))
             self.assertIn("40 chars", stderr)
 
     def test_the_listing_can_be_narrowed_to_one_tier(self) -> None:

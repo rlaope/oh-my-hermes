@@ -9,7 +9,7 @@ from unittest import mock
 
 from _assertions import assert_excludes, assert_fields
 from _test_temp_root import temporary_project_from_name, temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_error, run_cli
 
 from omh.coding.executor_skill_discovery import (
     EXECUTOR_SKILL_DISCOVERY_CLAIM_BOUNDARY,
@@ -763,10 +763,9 @@ class ExecutorSkillsCommandTests(unittest.TestCase):
                 self.assertEqual(source["status"], "absent")
 
     def test_hermes_profile_is_rejected_in_the_facades_voice(self) -> None:
-        status, _stdout, stderr = run_cli(
+        stderr = assert_cli_error(self, run_cli(
             ["coding", "executor-skills", "--profile", "hermes"], output_json=False
-        )
-        self.assertNotEqual(status, 0)
+        ))
         self.assertIn("Hermes-native selection bypasses maestro", stderr)
 
     def test_pi_family_runtime_profile_returns_the_unsupported_source_with_reason(self) -> None:

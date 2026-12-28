@@ -14,7 +14,7 @@ import _chat_expectations as routes
 from _routing_assertions import assert_route_action
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_profile_paths
 from _local_package import load_local_package
-from _cli_harness import cli_homes, run_cli
+from _cli_harness import assert_cli_ok, cli_homes, run_cli
 from _platform_support import requires_domain_intelligence_store
 
 load_local_package()
@@ -130,11 +130,10 @@ class FiveIssueWrapperSurfaceTests(unittest.TestCase):
         for operation, sample in samples.items():
             with TemporaryDirectory(prefix="wrapper-lifecycle-") as temporary:
                 home = Path(temporary)
-                code, output, error = run_cli([
+                output = assert_cli_ok(self, run_cli([
                     *cli_homes(home / "omh", home / "hermes"),
                     *[str(part) for part in command[1:]], operation, "--input", "-",
-                ], stdin_text=json.dumps(sample))
-                self.assertEqual(code, 0, error)
+                ], stdin_text=json.dumps(sample)))
                 result = self.record(self.record(_decode_wrapper_json(output))["result"])
                 self.assertEqual(result["status"], "prepared_not_observed")
                 self.assertFalse((home / "omh").exists())
