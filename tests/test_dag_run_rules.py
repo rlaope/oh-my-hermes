@@ -1096,6 +1096,45 @@ class ContinuedHelperTests(unittest.TestCase):
                 {"status": "dispatched", "delegation_id": "deleg-1", "subagent_ids": ["sa-a"], "replayed": True}), **home.hooks()}, now=moment + 9)
             self.assertEqual(read_ledger(home.omh, PARENT)["children"][0].get("delegation_id"), "deleg-1")
 
+    def test_a_named_result_is_no_other_helpers(self) -> None:
+        """A helper whose own receipt is missing, then a call with one that worked and one that was refused. Mutation: go by the order
+        of the starts where the named ones do not fill the call."""
+        moment = time.time()
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="feat", nodes=[node("api", scope=("a.py",))])
+            handoff(home, "feat", "api")
+            start(home, "child-a", "sa-a", "Node api [dag:feat/api]", now=moment)
+            start(home, "child-b", "sa-b", "Something else", now=moment + 1)
+            observe_delegate_call({"tool_name": "delegate_task", "session_id": PARENT, "tool_call_id": "call-1", "turn_id": "turn-3", "duration_ms": 9000, "result": json.dumps(
+                {"results": [{"task_index": 0, "status": "completed", "exit_reason": "completed", "subagent_id": "sa-b"},
+                             {"task_index": 1, "status": "error", "error": "refused"}]}), **home.hooks()}, now=moment + 9)
+            children = {child["subagent_id"]: child for child in read_ledger(home.omh, PARENT)["children"]}
+            self.assertEqual((children["sa-a"].get("call_id"), children["sa-b"]["call_id"]), (None, "call-1"))
+            stop(home, "child-a", "error", now=moment + 10)
+            self.assertEqual(self._settle(PARENT, moment + 11).get("reason"), "child_reported_failure")
+
+    def test_newer_helpers_of_no_step_never_push_out_one_a_step_rests_on(self) -> None:
+        """The conversation was compacted between the two runs, so each start is in a ledger of its own. Mutation: drop the oldest first,
+        whatever rests on it: the first run's good end speaks for the step again."""
+        moment = time.time()
+        for newer in (0, 128):
+            with self.subTest(newer=newer), homes() as home:
+                slots_table(home)
+                home.session(PARENT, "claude-opus-5-5")
+                call(action="define", run="feat", nodes=[node("api", scope=("a.py",))])
+                handoff(home, "feat", "api")
+                start(home, "child-a", "sa-a", "Node api [dag:feat/api]", now=moment)
+                stop(home, "child-a", now=moment + 5)
+                home.rotate(PARENT, self.LATER, at=moment + 10)
+                start(home, "child-a", "sa-a", "Node api [dag:feat/api]", parent=self.LATER, turn="turn-9", now=moment + 20)
+                for number in range(newer):
+                    start(home, f"other-{number}", f"sa-other-{number}", "Something else", parent=self.LATER, turn="turn-9", now=moment + 21)
+                dispatched(home, ["sa-a"], delegation_id="deleg-9", session=self.LATER, turn="turn-9", now=moment + 22)
+                stop(home, "child-a", "error", parent=self.LATER, now=moment + 30)
+                settled = self._settle(self.LATER, moment + 31)
+                self.assertEqual(settled["status"], "refused", settled)
+
     def test_a_call_without_its_result_does_not_hide_that_the_check_never_ran(self) -> None:
         """Mutation: let the call's `completed` stand over the helper's own notice, which names what it ran."""
         moment = time.time()

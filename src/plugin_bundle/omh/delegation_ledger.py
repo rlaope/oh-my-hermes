@@ -705,7 +705,10 @@ def prune_ledgers(omh_home: Path, *, now: float | None = None) -> int:
 def _prune(record: dict[str, Any], now: float) -> None:
     cutoff = now - LEDGER_MAX_AGE_SECONDS
     record["calls"] = [call for call in record["calls"] if call["observed_at"] >= cutoff][-LEDGER_CALL_LIMIT:]
-    record["children"] = [child for child in record["children"] if child["started_at"] >= cutoff][-LEDGER_CHILD_LIMIT:]
+    kept = [child for child in record["children"] if child["started_at"] >= cutoff]
+    # The oldest go first, but one a step or a review rests on only after all others: without its record nothing speaks against its report.
+    last = sorted(range(len(kept)), key=lambda at: bool("dag" in kept[at] or kept[at].get("review")))[-LEDGER_CHILD_LIMIT:]
+    record["children"] = [kept[at] for at in sorted(last)]
     record["unjoined_stops"] = [stop for stop in record["unjoined_stops"]
                                 if (stop["observed_at"] or 0.0) >= cutoff][-LEDGER_STOP_LIMIT:]
 
@@ -940,29 +943,27 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
              and (not turn or child["parent_turn_id"] == turn) and since <= child["started_at"] <= moment),
             key=lambda child: child["started_at"],
         )
-        # Hermes builds a call's children one by one in task order, and each one's `subagent_start`
-        # fires as it is built; only an exact count makes that order the task order.
+        # A current Hermes names each helper in its result (a refused task had none). An older one builds a call's children
+        # one by one in task order, and each one's `subagent_start` fires as it is built; an exact count makes that the task order.
         named = {item["subagent_id"]: item for item in record["children"] if unbound(item)}
-        named = [named[name] for name in names if name in named]  # a current Hermes names them in its result
-        if len(named) == count:
-            started = named
-        if len(started) == count:
-            for index, child in enumerate(started):
-                child.update(call_id=call_id, task_index=index, place=index)
-                entry = entries.get(index, {})
-                if observed := valid_observed_route(entry.get("route")):
-                    child["observed_route"] = observed
-                if ended := exit_of(entry):
-                    child["exit"] = ended
-                if was_continued(child) or entry.get("status") and not has_own_stop(child):
-                    child["stop"] = _call_end(entry, moment)
-        else:
+        pairs = [(named[name], index) for index, name in names.items() if name in named] if any(names.values()) else (
+            list(zip(started, sorted(entries))) if len(started) == count else [])
+        for child, index in pairs:
+            entry = entries[index]
+            child.update(call_id=call_id, task_index=index, place=index)
+            if observed := valid_observed_route(entry.get("route")):
+                child["observed_route"] = observed
+            if ended := exit_of(entry):
+                child["exit"] = ended
+            if was_continued(child) or entry.get("status") and not has_own_stop(child):
+                child["stop"] = _call_end(entry, moment)
+        if not pairs:
             ledger_declines["sync_children_unpaired"] += 1
         return True
 
     # Hermes 0.22.5+ reports, per task, where a backend-routed child ran, and how each one ended.
     entries = result_entries(payload)
-    names = [_text(entries[index].get("subagent_id")) for index in sorted(entries)]
+    names = {index: _text(entry.get("subagent_id")) for index, entry in entries.items()}
 
     return _update(omh_home, root, bind_sync, now=moment)
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import ExitStack
+import json
 import os
 import select
 import signal
@@ -21,6 +22,7 @@ import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from _fanout_interrupt_flag import InterruptFlagIsolatedTestCase
 from omh.coding.fanout import build_fanout_contract
@@ -301,6 +303,38 @@ class InterruptedDispatchTests(InterruptFlagIsolatedTestCase):
             self.assertEqual(rollup["cancelled"], [])
             self.assertEqual(rollup["outcome_unknown"], [])
             self.assertEqual(rollup["blocked_by_cancelled_dependency"], [])
+
+    def test_one_parked_on_its_owners_gate_never_started_and_keeps_its_earlier_report(self) -> None:
+        """Two units share one owner slot; the batch is stopped while the first ignores it, so the second does not come back in time.
+        Mutations: call both unknown; or call both never started."""
+        import threading
+        with TemporaryDirectory() as tmp:
+            paths, repo, sha, contract = self._fixture(tmp)
+            recovery = {"outcome": "recovery_available", "patch_path": "earlier.patch"}
+            path = fanout_dispatch_summary_path(paths, contract["fanout_id"])
+            working, over = threading.Event(), threading.Event()
+
+            def dispatch(paths, unit, **kwargs):
+                working.set()
+                over.wait(20)
+                return {"unit_id": unit["unit_id"], "status": "failed", "exit_code": 1}
+
+            def stopped(*args, **kwargs):
+                working.wait(10)
+                raise KeyboardInterrupt
+
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"units": [{"unit_id": name, "status": "failed", "exit_code": 1, "recovery": recovery} for name in ("one", "two")]}))
+            threading.Timer(3, over.set).start()
+            with mock.patch.object(fanout_dispatch_module, "_dispatch_unit_until_repaired", dispatch), \
+                    mock.patch.object(fanout_dispatch_module, "futures_wait", stopped), \
+                    mock.patch.object(fanout_dispatch_module, "UNIT_TERMINATE_GRACE_SECONDS", -4.5):
+                summary = dispatch_fanout(paths, contract, goal_text=_GOAL, repo_root=repo, base_sha=sha, concurrency=2,
+                                          per_owner_lanes={"codex": 1}, readiness=_ready)
+            statuses = [entry["status"] for entry in summary["units"]]
+            self.assertEqual(sorted(statuses), ["cancelled_outcome_unknown", "not_started_cancelled"])
+            stored = {row["status"]: row for row in read_json_object(path)["units"]}
+            self.assertEqual(stored["failed"]["recovery"], recovery)
 
     def test_system_exit_re_raises_after_the_summary_is_written(self) -> None:
         with TemporaryDirectory() as tmp:

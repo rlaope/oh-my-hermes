@@ -2943,24 +2943,21 @@ def dispatch_fanout(
         },
     }
 
+    past_gate: set[str] = set()
+
     def _dispatch_with_owner_gate(unit: Mapping[str, Any], **kwargs: Any) -> dict[str, Any]:
         # A worker that reaches its turn after the interrupt — queued in the
         # pool, or parked on the owner gate while the batch died — must not
         # start a fresh agent CLI nobody will ever collect.
         if _INTERRUPT_FLAG.is_set():
             return _skipped(unit, UNIT_STATUS_NOT_STARTED_CANCELLED)
-        gate = owner_gates.get(str(unit.get("owner") or "choose"))
-        resume = repair_resume.get(str(unit["unit_id"]))
-        if gate is None:
-            if health_events is not None:
-                health_events.started(str(unit["unit_id"]))
-            return _dispatch_unit_until_repaired(paths, unit, resume=resume, **kwargs)
-        with gate:
+        with owner_gates.get(str(unit.get("owner") or "choose")) or nullcontext():
+            past_gate.add(str(unit["unit_id"]))
             if _INTERRUPT_FLAG.is_set():
                 return _skipped(unit, UNIT_STATUS_NOT_STARTED_CANCELLED)
             if health_events is not None:
                 health_events.started(str(unit["unit_id"]))
-            return _dispatch_unit_until_repaired(paths, unit, resume=resume, **kwargs)
+            return _dispatch_unit_until_repaired(paths, unit, resume=repair_resume.get(str(unit["unit_id"])), **kwargs)
 
     # SIGTERM must not orphan the spawned agent CLIs (the pi-family runtime's
     # launcher incident): the handler terminates every live unit group and raises so
@@ -3089,7 +3086,9 @@ def dispatch_fanout(
                 # It was in flight and did not come back inside the terminate
                 # grace. Whether it wrote anything is genuinely unknown, and a
                 # resume has to ask rather than assume either way.
-                results[unit_id] = _skipped(units[unit_id], UNIT_STATUS_CANCELLED_OUTCOME_UNKNOWN)
+                # One still parked on its owner's gate never started, and will not: it reads the flag first.
+                results[unit_id] = _skipped(units[unit_id], UNIT_STATUS_CANCELLED_OUTCOME_UNKNOWN if unit_id in past_gate
+                                            else UNIT_STATUS_NOT_STARTED_CANCELLED)
             if unit_id in pending:
                 pending.remove(unit_id)
         for unit_id in list(pending):
