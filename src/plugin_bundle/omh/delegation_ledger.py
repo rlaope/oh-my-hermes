@@ -1067,8 +1067,8 @@ def _call_end(entry: Mapping[str, Any], moment: float) -> dict[str, Any]:
 def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """The children of a conversation's ledgers, each once as its newest start has it, with what Hermes' stored result
     of a background call (`state.db` ``async_delegations``) says of them: how a dag child ended, before its batch tells
-    it or when a crash took the notice, and that a child this call continued is over (`observe_subagent_stop` leaves it open). Read-only; a store this
-    cannot read, or a row Hermes pruned, adds nothing."""
+    it or when a crash took the notice, and that a child this call continued is over (`observe_subagent_stop` leaves it open). A failure in it that
+    names the child outranks a completed notice, which names no run. Read-only; a store this cannot read, or a row Hermes pruned, adds nothing."""
     newest = {child["subagent_id"]: child for child in sorted(children, key=_run_order)}
     current = sorted(({**child} for child in newest.values()), key=lambda child: child["started_at"])
     unread = [child for child in current if child.get("delegation_id") and "waiting_resume" not in child and (
@@ -1089,7 +1089,7 @@ def current_children(state_db: Path | None, children: Sequence[Mapping[str, Any]
         entry = told or {"status": state}
         if (ended := exit_of(entry)) and ("unsure" not in child or cut_short({"exit": ended})):
             child["exit"] = ended
-        if has_own_stop(child) or "unsure" in child:
+        if "unsure" in child or has_own_stop(child) and (child_failure(child) or not failed(entry.get("status")) or entry.get("subagent_id") != child["subagent_id"]):
             continue
         if (told or was_continued(child)) and entry.get("status") not in OPEN_DELEGATIONS:
             seconds = _number(entry.get("duration_seconds"))

@@ -2356,6 +2356,31 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
                 payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=PARENT)
                 self.assertEqual([row["state"] for row in payload["rows"]], [state])
 
+    def test_a_failure_of_the_present_call_outranks_a_completed_notice(self):
+        """128 newer helpers took the place of its first start, so the first run's late success is filed as the end of the
+        second. Mutations: keep that notice; or take a failure that names another helper."""
+        from _delegation_state import PARENT, dispatched, homes, start, stop
+        from omh.plugin_bundle.omh import delegation_ledger
+
+        for word, named, state in (("error", "sa-1", "failed"), ("timeout", "sa-1", "failed"), ("completed", "sa-1", "done"), ("error", "sa-2", "done")):
+            with self.subTest(word=word, named=named), homes() as home:
+                for column in ("input_tokens", "output_tokens", "cache_read_tokens", "actual_cost_usd", "estimated_cost_usd"):
+                    home.execute(f"ALTER TABLE session_model_usage ADD COLUMN {column} REAL DEFAULT 10")
+                home.execute("ALTER TABLE async_delegations ADD COLUMN result_json TEXT")
+                home.session(PARENT, "main-model", started=NOW - 90)
+                home.session("first", "m1", parent=PARENT, started=NOW - 80)
+                home.usage("first", "m1", last_seen=NOW - 5)
+                start(home, "first", "sa-1", "Run the suite", now=NOW - 80)
+                path = delegation_ledger.ledger_path(home.omh, PARENT)
+                path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "children": []}), encoding="utf-8")
+                start(home, "first", "sa-1", "Run the suite", turn="turn-9", now=NOW - 40)
+                dispatched(home, ["sa-1"], delegation_id="deleg-2", turn="turn-9", now=NOW - 40)
+                stop(home, "first", now=NOW - 30)  # of the first run, told late
+                home.execute("INSERT INTO async_delegations VALUES ('deleg-2', ?, ?, ?, '{}', ?)", (PARENT, word, NOW - 40, json.dumps(
+                    {"results": [{"task_index": 0, "status": word, "exit_reason": word, "subagent_id": named}]})))
+                payload = read_hermes_native_subagents(home.hermes, now=NOW, omh_home=home.omh, session_ref=PARENT)
+                self.assertEqual([row["state"] for row in payload["rows"]], [state])
+
     def test_a_compacted_helper_ends_the_same_in_each_of_its_sessions(self):
         """Mutation: know it only by the session it began in: the one it ended in shows a failure as done."""
         from _delegation_state import PARENT, dispatched, homes, start, stop
