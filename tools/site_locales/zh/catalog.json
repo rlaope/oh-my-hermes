@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "locale": "zh",
-  "source_commit": "b4f791e7d15e751d22e2b4a96cf1df74a0ddb406",
+  "source_commit": "21b881e82f808070765c4668abd10692d6850478",
   "common": {
     "home_label": "首页",
     "docs_label": "文档",
@@ -54,8 +54,8 @@
     "/": {
       "mode": "existing_i18n",
       "source_files": {
-        "site/index.html": "df86a54ea69dbfbc81d41f85ee979f0113b825d9a7b9cb86f0de5e6f4b94d3bd",
-        "site/i18n.js": "1cb91d771a16288ea0dbe7bc2e797216b5c0cea17dd24e01864106fe223f12cf"
+        "site/index.html": "34dad8c17e371841859a50026d3f44b9adc75775fbdf572de26d7b3c678bea6d",
+        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481"
       },
       "metadata": {
         "title": "Oh-My-Hermes：Hermes Agent 的 omher、OMH Desktop 与 OMH",
@@ -85,7 +85,7 @@
       "mode": "existing_i18n",
       "source_files": {
         "site/guide/index.html": "058420ae3080128c56c890b12a8e0a35d549007c0a31ec1e162d0e5147e2f0be",
-        "site/i18n.js": "1cb91d771a16288ea0dbe7bc2e797216b5c0cea17dd24e01864106fe223f12cf",
+        "site/i18n.js": "5b4df0e6825c7c1306eedd71bb4fa3e9d7436d88e10b65bf86f1e7b5704f9481",
         "site/guide/guide-i18n.js": "5c373a85f95e469a1bcb65cfc42950c2bfcb856ac3f36b675a3f5c37aa57acab"
       },
       "metadata": {
