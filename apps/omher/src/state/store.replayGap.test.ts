@@ -1,6 +1,6 @@
 // On `chat.resync` (emitted after the bridge recovers from `session.replay_gap`), loaded main chats, threads,
 // and oh-my-her chats re-read their transcripts without duplicating messages or affecting other chats.
-import { testConnection, emptyWorkspaceReply } from "./__fixtures__/bridge";
+import { testConnection, emptyWorkspaceReply, testBot } from "./__fixtures__/bridge";
 import { expect, it } from "vitest";
 import { createStore, folderKey, selectTimeline, type BridgeLike } from "./store";
 import { threadKey } from "../threads/types";
@@ -30,7 +30,7 @@ function fixture() {
       if (op === "bots.list") {
         return {
           bots: [
-            { name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false },
+            testBot(),
             { name: "friren", display_name: "Friren", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false },
           ],
         };
@@ -138,7 +138,7 @@ it("schedules a follow-up reload when a second chat.resync arrives while a reloa
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list") {
         return {
-          bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }],
+          bots: [testBot()],
         };
       }
       if (op === "chat.open" && params.bot === "kami") {

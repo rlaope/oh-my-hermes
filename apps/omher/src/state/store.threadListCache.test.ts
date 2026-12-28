@@ -1,7 +1,7 @@
 // The sidebar's thread rows across a reload (thread-list-reload.md P0-1, P0-2, P1-4): the rows saved from the last
 // listing are drawn before thread.list answers and its answer replaces them; a failing thread.list is asked again a
 // few times, keeps the rows held, then shows the failed line (and stops asking); the thread that was open opens again.
-import { testConnection, emptyWorkspaceReply } from "./__fixtures__/bridge";
+import { testConnection, emptyWorkspaceReply, testBot } from "./__fixtures__/bridge";
 import { initWithThreadRetries } from "./__fixtures__/threadRetries";
 import { expect, it, vi } from "vitest";
 import { createStore, THREAD_RETRY_MS, type BridgeLike } from "./store";
@@ -34,7 +34,7 @@ function fixture(o: { saved?: ThreadCacheMap; listed?: ThreadRow[]; fails?: numb
       calls.push(op);
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list")
-        return { bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
+        return { bots: [testBot()] };
       if (op === "chat.open") return { session_id: "s-kami", messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "high" };
       if (op === "thread.list") {
         listing.release();

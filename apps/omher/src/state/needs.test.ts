@@ -1,4 +1,5 @@
 // Needs you: open asks across bots, expiry, interview answers, ⌘J order, the roster and pinned sidebar order.
+import { testBot } from "./__fixtures__/bridge";
 import { describe, expect, it } from "vitest";
 import { askFrom, askOpen, askText, folderKey, initialState, reduce, seedRoster, selectAsks, selectSidebarBots, selectUnlisted, setChatRoute, type Action, type AppState } from "./store";
 import type { Bot, BridgeEvent } from "../lib/protocol";
@@ -6,15 +7,9 @@ import { answerOf } from "../chat/cards/answers";
 import { nextAsk, shortcutFor } from "../app/shortcuts";
 
 const T0 = 1_800_000_000_000;
-const bot = (name: string): Bot => ({
+const bot = (name: string): Bot => testBot({
   name,
   display_name: name[0].toUpperCase() + name.slice(1),
-  is_default: false,
-  model: "m",
-  provider: "p",
-  description: "",
-  status: "online",
-  running: false,
 });
 
 function run(state: AppState, evs: BridgeEvent[], t = T0): AppState {

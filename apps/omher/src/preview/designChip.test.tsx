@@ -1,3 +1,4 @@
+import { testBot } from "../state/__fixtures__/bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Bot } from "../lib/protocol";
@@ -7,16 +8,7 @@ import { clearDrafts } from "../app/drafts";
 import { attachDesignElement, clearDesignElements, removeDesignElement } from "./attachedElements";
 import { composeMessageWithDesignElements, extractDesignContexts, type DesignPickPayload } from "./designPick";
 
-const BOT: Bot = {
-  name: "kami",
-  display_name: "Kami",
-  is_default: true,
-  model: "claude-sonnet",
-  provider: "anthropic",
-  description: "",
-  status: "online",
-  running: false,
-};
+const BOT: Bot = testBot({ is_default: true, model: "claude-sonnet", provider: "anthropic" });
 
 const HERO_CTA: DesignPickPayload = {
   tag: "button",

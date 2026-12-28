@@ -2,7 +2,7 @@
 // restart from a terminal) comes back as `bot.restarted`, which the bridge now sends for that too. The open chat
 // then reads its history again and drops the error it showed while the gateway was away: the 2026-11-21 run showed
 // only the message sent after the update and kept "Kami is not reachable (… Gateway draining: update_paused)".
-import { testConnection, emptyWorkspaceReply } from "./__fixtures__/bridge";
+import { testConnection, emptyWorkspaceReply, testBot } from "./__fixtures__/bridge";
 import { initWithThreadRetries } from "./__fixtures__/threadRetries";
 import { expect, it, vi } from "vitest";
 import { createStore, selectSidebarBots, selectTimeline, type BridgeLike } from "./store";
@@ -25,7 +25,7 @@ function fixture() {
       calls.push(`${op}:${params?.bot ?? ""}`);
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list")
-        return { bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
+        return { bots: [testBot()] };
       if (op === "chat.open") {
         if (draining) throw { code: "bot_offline", message: "kami is offline: Gateway draining: update_paused" };
         return { session_id: "s-kami", messages, running: false, model: "m", provider: "p", reasoning: "high" };
@@ -94,13 +94,9 @@ async function coldBootFixture(opts: {
   const threadsByBot = opts.threadsByBot ?? {};
   const calls: string[] = [];
   const bridge: BridgeLike = {
-    ...testConnection((h) => (event = h)),
+    ...testConnection((h) => (event = h), (h) => (status = h)),
     connect: async () => {
       status?.("open");
-    },
-    onStatus: (h) => {
-      status = h;
-      return () => {};
     },
     request: (async (op: string, params: any) => {
       calls.push(`${op}:${params?.bot ?? ""}`);

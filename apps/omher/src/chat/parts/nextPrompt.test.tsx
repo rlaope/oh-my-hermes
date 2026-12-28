@@ -1,6 +1,7 @@
 // The opt-in next-prompt suggestion (BOUNDARY rule 96): `turn.end` offers one prompt, the empty composer shows it as
 // ghost text, Tab or ArrowRight at the end fills the box, Esc drops it, nothing during an IME composition, and no key
 // ever sends it. A new turn or an end that was not complete leaves none.
+import { testBot } from "../../state/__fixtures__/bridge";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Bot, BridgeEvent } from "../../lib/protocol";
@@ -10,16 +11,7 @@ import { Composer } from "./Composer";
 import { commandLike, suggestionKey, type SuggestionKeyEvent } from "./nextPrompt";
 import { toWire } from "./skillTokens";
 
-const BOT: Bot = {
-  name: "kami",
-  display_name: "Kami",
-  is_default: true,
-  model: "m",
-  provider: "p",
-  description: "",
-  status: "online",
-  running: false,
-};
+const BOT: Bot = testBot({ is_default: true });
 const OFFER = { text: "Run the linter next", source: "hermes" as const };
 const key = (k: string, mods: Partial<SuggestionKeyEvent> = {}): SuggestionKeyEvent => ({
   key: k,

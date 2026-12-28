@@ -1,3 +1,4 @@
+import { testBot } from "../state/__fixtures__/bridge";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { initialState, reduce, type Action, type AppState, type ThreadLinkItem } from "../state/store";
@@ -19,16 +20,7 @@ vi.mock("../state/store", async (orig) => ({
 const { ThreadLinkLine } = await import("../chat/cards/ThreadNotes");
 const { BotSections } = await import("../settings/BotSections");
 
-const BOT: Bot = {
-  name: "kami",
-  display_name: "Kami",
-  is_default: false,
-  model: "m",
-  provider: "p",
-  description: "",
-  status: "online",
-  running: false,
-};
+const BOT: Bot = testBot();
 
 const T0 = 1_800_000_000_000;
 const ev = (s: AppState, e: BridgeEvent) => reduce(s, { type: "event", ev: e, now: T0 } as Action);

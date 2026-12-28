@@ -2,7 +2,7 @@
 // turn as lost (`unknown`) and kept every later message of that chat in its queue until someone acknowledged it; omher
 // showed "Read" under the new message, no answer, and lost the message from view after a restart. Now the chat shows
 // it is paused (`lost`), a message sent meanwhile reads "Waiting", and Discard lets the waiting message run.
-import { testConnection, emptyWorkspaceReply } from "./__fixtures__/bridge";
+import { testConnection, emptyWorkspaceReply, testBot } from "./__fixtures__/bridge";
 import { expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -24,7 +24,7 @@ function fixture() {
       calls.push({ op, params });
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "bots.list")
-        return { bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
+        return { bots: [testBot()] };
       if (op === "chat.open")
         return {
           session_id: "s-kami",

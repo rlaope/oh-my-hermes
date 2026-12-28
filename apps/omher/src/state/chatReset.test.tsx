@@ -1,4 +1,5 @@
 // Canonical chat reset (`chat.reset`, `/new`, `/reset`, `/clear`) and `/undo` (`rewound` with `turns`) state + UI (#3575).
+import { testBot } from "./__fixtures__/bridge";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createStore, getStore, type BridgeLike } from "./store";
@@ -8,16 +9,7 @@ import { SessionToolsBar } from "../chat/parts/SessionToolsBar";
 
 const T0 = 1_800_000_000_000;
 
-const BOT: Bot = {
-  name: "kami",
-  display_name: "Kami",
-  is_default: true,
-  model: "m",
-  provider: "p",
-  description: "",
-  status: "online",
-  running: false,
-};
+const BOT: Bot = testBot({ is_default: true });
 
 function fake() {
   let anyH: ((ev: BridgeEvent) => void) | null = null;
