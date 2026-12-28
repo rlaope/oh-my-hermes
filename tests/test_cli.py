@@ -9,8 +9,6 @@ import subprocess
 import sys
 import unittest
 from argparse import Namespace
-from collections.abc import Iterator
-from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,7 +21,14 @@ from _cli_harness import (
     assert_cli_ok, cli_homes, run_cli, turn_omh_on,
 )
 from _fixture_files import write_json_fixture
-from _test_temp_root import temporary_root as _temporary_root
+from _test_temp_root import (
+    temporary_homes as _temporary_homes,
+    temporary_omh_paths,
+    temporary_omh_workspace,
+    temporary_path,
+    temporary_project,
+    temporary_root as _temporary_root,
+)
 from _legacy_display import brand_legacy_home, legacy_branded_display
 from omh.local_store import utc_now
 from _platform_support import requires_posix
@@ -78,16 +83,20 @@ def release_quality_gathered_once():
     )
 
 
-@contextmanager
-def _temporary_homes() -> Iterator[tuple[Path, Path, Path]]:
-    with _temporary_root() as root:
-        yield root, root / ".omh", root / ".hermes"
-
-
 def _home_args(omh_home: Path, hermes_home: Path | None = None) -> list[str]:
     if hermes_home is None:
         hermes_home = omh_home.parent / ".hermes"
     return cli_homes(omh_home, hermes_home)
+
+
+def _cli_workspace(root: Path) -> tuple[Path, list[str]]:
+    return root, _home_args(root / ".omh")
+
+
+def _cli_workspace_with_homes(root: Path) -> tuple[Path, Path, Path, list[str]]:
+    omh_home = root / ".omh"
+    hermes_home = root / ".hermes"
+    return root, omh_home, hermes_home, _home_args(omh_home, hermes_home)
 
 
 def _discord_start_args(message: str) -> list[str]:
@@ -369,28 +378,25 @@ class CliTests(unittest.TestCase):
         self.assertIn("feedback reference_id", stderr)
 
     def test_chat_session_mission_control_projects_prepared_handoff(self) -> None:
-        with _temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             started = create_or_resume_wrapper_session(paths, "safely add a feature to this repo", source="discord")
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")
             select_wrapper_session_executor(paths, session_id, "codex")
             prepare_wrapper_session_handoff(paths, session_id, "safely add a feature to this repo")
 
-            status, stdout, stderr = run_cli(
+            cli_result = run_cli(
                 _home_args(paths.omh_home, paths.hermes_home) + _executor_session("mission-control", session_id),
             )
 
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        payload = assert_cli_json(self, cli_result)
         self.assertEqual(payload["schema_version"], "mission_control/v1")
         self.assertEqual(payload["journey"]["state"], "handoff_prepared")
         self.assertEqual(payload["next_action"], "dispatch_to_executor")
         self.assertFalse(payload["execution"]["observed"])
 
     def test_chat_session_mission_control_reports_dangling_run_without_hiding_session(self) -> None:
-        with _temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             started = create_or_resume_wrapper_session(paths, "safely add a feature to this repo", source="discord")
             session_id = str(started["session"]["session_id"])
             record_plan_decision(paths, session_id, "accept")
@@ -399,18 +405,16 @@ class CliTests(unittest.TestCase):
             run_id = str(prepared["session"]["current_run_id"])
             (paths.runtime_runs_dir / run_id / "run.json").unlink()
 
-            status, stdout, stderr = run_cli(
+            cli_result = run_cli(
                 _home_args(paths.omh_home, paths.hermes_home) + _executor_session("mission-control", session_id),
             )
 
-        self.assertEqual(status, 0, stderr)
-        payload = json.loads(stdout)
+        payload = assert_cli_json(self, cli_result)
         self.assertEqual(payload["journey"]["state"], "invalid_linkage")
         self.assertEqual(payload["next_action"], "repair_linked_runtime_record")
 
     def test_coding_capability_snapshot_control_plane_is_metadata_only(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             capabilities_path = root / "capabilities.json"
             write_json_fixture(capabilities_path, {
                 "parallel_agents": {
@@ -478,8 +482,7 @@ class CliTests(unittest.TestCase):
             self.assertIn("snapshot.execution is forbidden metadata", json.loads(stdout)["errors"])
 
     def test_local_workflow_capability_snapshot_record_inspect_validate(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             capabilities_path = root / "local-workflow-capabilities.json"
             write_json_fixture(capabilities_path, {
                 "local_workflow": {
@@ -890,8 +893,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("guard:workflow_learning", payload["route"]["recommendations"][0]["matched"])
 
     def test_chat_interact_omh_next_action_question_uses_quickstart_card(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             payload = self._cli_json(
                 base + ["chat", "interact", "--source", "discord", "--json", "omh 상태랑 다음 액션 알려줘"],
                 output_json=False,
@@ -913,8 +915,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("omh setup", state["roadmap_next_actions"][0]["command"])
 
     def test_chat_interact_omh_status_question_uses_sectioned_status_card(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             payload = self._cli_json(base + _discord_chat("interact", "--json", "show OMH status"), output_json=False)
             assert_fields(self, payload, mode="status", next_action="show_status")
             self.assertEqual(payload["chat_response"]["kind"], "status")
@@ -928,8 +929,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(state["capability_gap_roadmap"]["schema_version"], "omh_capability_gap_roadmap/v1")
 
     def test_learning_record_eval_and_regression_replay(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             message = "I want to safely add a feature to this repo"
 
             record = self._cli_json(base + ["learning", "record", message, "--source", "discord"])
@@ -1107,8 +1107,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(json.loads(stdout)["status"], "passed")
 
     def test_learning_route_signal_cli_is_metadata_only(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             message = "According to the Hermes Agent docs, the LLM wiki keeps source-backed SCHEMA.md pages."
 
             stdout = self._cli_stdout(base + ["learning", "route-signal", message])
@@ -1124,8 +1123,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotIn(message, stdout)
 
     def test_learning_route_signal_cli_can_record_and_review_store_routes(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             message = "When the workflow is ambiguous, the skill should ask only when the route is unclear."
 
             stdout = self._cli_stdout(
@@ -1188,8 +1186,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(resolved["store_routes"][0]["status"], "changed")
 
     def test_learning_missed_route_records_review_bundle_without_echoing_prompt(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             message = "make an image explaining the cron feature"
 
             stdout = self._cli_stdout(base + _missed_image_route(message, "--fixture-message", message))
@@ -1212,8 +1209,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             assert_fields(self, replay, schema_version="workflow_regression_replay/v1", status="passed", passed=1)
 
     def test_learning_missed_route_without_fixture_is_metadata_only_placeholder(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             message = "make an image explaining the cron feature"
 
             stdout = self._cli_stdout(base + _missed_image_route(message))
@@ -1231,8 +1227,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_seeds_the_editable_model_chain_overrides_once(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             status, _, stderr = run_cli(base + ["setup", "--json"], output_json=False)
             self.assertEqual((status, stderr), (0, ""))
             chains_path = root / ".omh" / "routing" / "model-chains.json"
@@ -1256,8 +1251,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_and_doctor_default_to_human_summary_with_json_escape_hatch(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
 
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):
                 status, stdout, stderr = run_cli(base + ["setup"], output_json=False)
@@ -1336,8 +1330,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_quickstart_card_shows_first_use_path_without_recording_runtime_evidence(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
 
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):
                 status, stdout, stderr = run_cli(base + ["setup", "--no-interactive"], output_json=False)
@@ -1453,8 +1446,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     self.assertIn("not", starter["claim_boundary"])
 
     def test_quickstart_localizes_english_and_korean_examples_without_mutating_machine_fields(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
 
             doctor_status, _, doctor_err = run_cli(base + ["doctor"], output_json=False)
             self.assertEqual(doctor_status, 1, doctor_err)
@@ -1529,8 +1521,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_doctor_warns_when_omh_command_is_not_on_path(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
 
             status, _stdout, stderr = run_cli(base + ["setup", "--no-interactive"], output_json=False)
             self.assertEqual(status, 0, stderr)
@@ -1545,10 +1536,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("Use the absolute command path printed by the installer", stdout)
 
             with patch("omh.command_path.shutil.which", return_value=None):
-                status, stdout, stderr = run_cli(base + ["doctor", "--json"], output_json=False)
+                cli_result = run_cli(base + ["doctor", "--json"], output_json=False)
 
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, cli_result)
             checks = {check["name"]: check for check in payload["checks"]}
             self.assertEqual(checks["command_path"]["severity"], "warning")
             self.assertFalse(checks["command_path"]["observed"])
@@ -1556,8 +1546,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_doctor_warns_about_potential_external_skill_name_collisions_without_claiming_runtime_precedence(self) -> None:
-        with _temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             base = _home_args(paths.omh_home, paths.hermes_home)
 
             status, _stdout, stderr = run_cli(base + ["setup", "--no-interactive"], output_json=False)
@@ -1600,10 +1589,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("Hermes runtime precedence is not observed", " ".join(stdout.split()))
 
             with patch("omh.command_path.shutil.which", return_value="/usr/local/bin/omh"):
-                status, stdout, stderr = run_cli(base + ["doctor", "--json"], output_json=False)
+                cli_result = run_cli(base + ["doctor", "--json"], output_json=False)
 
-            self.assertEqual(status, 0, stderr)
-            payload = json.loads(stdout)
+            payload = assert_cli_json(self, cli_result)
             checks = {check["name"]: check for check in payload["checks"]}
             collision = checks["identity_conflicts"]
             self.assertTrue(payload["ok"])
@@ -1623,8 +1611,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(groups["hermes_registration"]["status"], "warning")
 
     def test_doctor_reports_unreadable_external_skill_directory_as_an_advisory_warning(self) -> None:
-        with _temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             foreign_skills = root / "foreign-skills"
             foreign_skills.mkdir()
 
@@ -1640,8 +1627,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("Hermes runtime precedence is not observed", check.message)
 
     def test_doctor_reports_external_skill_path_resolution_failure_as_an_advisory_warning(self) -> None:
-        with _temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
 
             with patch("omh.install.identity_conflicts.Path.resolve", side_effect=RuntimeError("symlink loop")):
                 check = _identity_conflicts_check(paths, [str(root / "foreign-skills")], None)
@@ -1980,8 +1966,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertLess(len(compact), len(pretty))
 
     def test_local_operator_commands_default_to_human_summary_with_json_escape_hatch(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
 
             assert_cli_ok(self, run_cli(base + ["install"]))
 
@@ -2010,8 +1995,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(json.loads(stdout)["written"], str(output.resolve()))
 
     def test_list_exposes_catalog_context_for_chat_answers(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
 
             assert_cli_ok(self, run_cli(base + ["install", "--full"], output_json=False))
 
@@ -2032,8 +2016,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(skills["loop"]["awareness_lane"], "intent_to_plan")
 
     def test_probe_parity_matrix_maps_common_agent_runtime_gaps(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
 
             assert_cli_ok(self, run_cli(base + ["setup", "--with-plugin", "--full"], output_json=False))
 
@@ -2065,8 +2048,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self._assert_not_json(stdout)
 
     def test_runtime_team_readiness_reports_contract_without_claiming_execution(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
 
             payload = self._cli_json(base + ["runtime", "team-readiness"], output_json=False)
             assert_fields(self, payload,
@@ -2089,8 +2071,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertGreaterEqual(installed["installed_skill_count"], 2)
 
     def test_runtime_team_readiness_reflects_worker_observations(self) -> None:
-        with _temporary_root() as root:
-            home_args = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, home_args):
             message = "risky refactor"
 
             status, stdout, stderr = run_cli(home_args + _discord_start_args(message))
@@ -2115,8 +2096,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 ]
                 if event == "worker_dispatch":
                     command.extend(["--worker-ref", "worker-1"])
-                status, _, stderr = run_cli(home_args + command)
-                self.assertEqual(status, 0, stderr)
+                assert_cli_ok(self, run_cli(home_args + command))
 
             payload = self._cli_json(home_args + ["runtime", "team-readiness"], output_json=False)
             observed = payload["observed_runtime"]
@@ -2127,8 +2107,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_interactive_wizard_records_user_choices(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             with patch("omh.commands.setup._wizard_has_terminal", return_value=True):
                 status, stdout, stderr = run_cli(base + ["setup", "--interactive"], output_json=False, stdin_text="")
@@ -2160,8 +2139,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_interactive_wizard_uses_defaults_on_eof(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             with patch(
                 "omh.commands.setup._try_star_github_repo",
@@ -2207,8 +2185,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_and_update_json_ignore_forced_interactive_mode(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             with patch("omh.commands.setup._ask_yes_no") as yes_no:
                 status, stdout, stderr = run_cli(
@@ -2237,8 +2214,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_star_flag_records_star_headless(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_omh_paths(_home_args) as base:
 
             with patch(
                 "omh.commands.setup._try_star_github_repo",
@@ -2252,8 +2228,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_setup_output_defaults_to_english_regardless_of_os_locale(self) -> None:
         cleared = {name: "" for name in ("OMH_LANG", "OMH_LANGUAGE", "LC_ALL", "LC_MESSAGES")}
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_omh_paths(_home_args) as base:
             with patch.dict(os.environ, {**cleared, "LANG": "ko_KR.UTF-8"}):
                 status, stdout, stderr = run_cli(base + ["setup", "--dry-run"], output_json=False)
             self.assertEqual(status, 0, stderr)
@@ -2277,11 +2252,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertNotEqual(probe.returncode, 0, probe.stdout)
 
             with patch("omh.paths.Path.cwd", return_value=root):
-                status, stdout, stderr = run_cli(["setup", "--scope", "project"])
+                cli_result = run_cli(["setup", "--scope", "project"])
 
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, cli_result)
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["operator_summary"]["scope"], "project")
             self.assertEqual(payload["hermes_native"]["setup_scope"], "project")
@@ -2292,15 +2265,13 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn((root / ".omh" / "skills").resolve().as_posix(), (root / ".hermes" / "config.yaml").read_text(encoding="utf-8"))
 
             with patch("omh.paths.Path.cwd", return_value=root):
-                doctor_status, doctor_stdout, doctor_stderr = run_cli(["--scope", "project", "doctor"])
-            self.assertEqual(doctor_stderr, "")
-            self.assertEqual(doctor_status, 0)
+                cli_result = run_cli(["--scope", "project", "doctor"])
+            doctor_stdout = assert_cli_clean(self, cli_result)
             self.assertTrue(json.loads(doctor_stdout)["ok"])
 
     @small_release()
     def test_setup_with_mcp_records_unobserved_bridge_preference(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             payload = self._cli_json(base + ["setup", "--with-mcp"])
             mcp = payload["steps"]["mcp"]
@@ -2413,8 +2384,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse(config_path.exists())
 
     def test_setup_rejects_mcp_host_without_mcp_bridge_flag(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
 
             status, stdout, stderr = run_cli(base + ["setup", "--mcp-host", "codex"], output_json=False)
 
@@ -2424,8 +2394,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_and_install_support_localized_human_output(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
 
             stdout = self._cli_stdout(base + ["setup", "--no-interactive", "--language", "ko"], output_json=False)
             assert_contains(self, stdout,
@@ -2481,8 +2450,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_install_and_update_default_to_human_summary_with_json_escape_hatch(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
 
             stdout = self._cli_stdout(base + ["install"], output_json=False)
             assert_contains(self, stdout, "Installing OMH workflows", "OMH install complete.")
@@ -2570,8 +2538,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_package_manager_update_uses_native_command_guidance(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             with patch.dict(
                 os.environ,
                 {
@@ -3273,7 +3240,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             _init_repo(workspace)
             base = _home_args(root / ".omh")
 
-            status, stdout, stderr = run_cli(
+            stdout = assert_cli_ok(self, run_cli(
                 base
                 + [
                     "goal",
@@ -3285,8 +3252,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     "--criterion",
                     "Ledger can be completed",
                 ]
-            )
-            self.assertEqual(status, 0, stderr)
+            ))
             created = json.loads(stdout)
             self.assertEqual(created["goal"]["schema_version"], "goal_ledger/v1")
             self.assertEqual(created["completion_gate"]["schema_version"], "goal_completion_gate/v1")
@@ -3332,10 +3298,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(continuation["schema_version"], "goal_continuation/v1")
             self.assertIn("record_completion", continuation["actions"])
 
-            status, _stdout, stderr = run_cli(
+            stderr = assert_cli_error(self, run_cli(
                 base + ["goal", "create", "--goal-id", "../../outside", "--objective", "Bad", "--criterion", "Bad"]
-            )
-            self.assertEqual(status, 2)
+            ), expected_status=2)
             self.assertIn("goal_id", stderr)
 
     def test_source_checkout_exposes_omh_cli_module(self) -> None:
@@ -3364,14 +3329,12 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
             self._assert_not_json(stdout)
 
-            status, stdout, stderr = run_cli(
+            cli_result = run_cli(
                 _home_args(omh_home, hermes_home) + _hermes_smoke("omh-dev", "--json"),
                 output_json=False,
             )
 
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        payload = json.loads(stdout)
+        payload = assert_cli_clean_json(self, cli_result)
         assert_fields(self, payload, schema_version="hermes_release_smoke/v1", mode="plan")
         self.assertFalse(payload["observed"])
         self.assertEqual(payload["target_binding"]["hermes_home"], str(hermes_home.resolve()))
@@ -3767,7 +3730,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 encoding="utf-8",
             )
             fake_omh.chmod(0o755)
-            status, stdout, stderr = run_cli(
+            cli_result = run_cli(
                 _home_args(omh_home, hermes_home) + _hermes_smoke(
                     str(fake_omh),
                     "--include-command-smoke",
@@ -3775,9 +3738,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 ),
             )
 
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        payload = json.loads(stdout)
+        payload = assert_cli_clean_json(self, cli_result)
         self.assertEqual(payload["mode"], "plan")
         self.assertFalse(payload["observed"])
         self.assertTrue(payload["installed_command_smoke"]["observed"])
@@ -3945,8 +3906,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse((omh_home / "memory" / "scopes").exists())
 
     def test_project_memory_cli_captures_reviews_approves_recalls_and_rejects(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
             # The manual review path is under test; auto-safe is the default.
             pin_review_first(resolve_paths(omh_home, hermes_home))
 
@@ -4024,8 +3984,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(memory_status["counts"]["approved_records"], 1)
 
     def test_memory_cli_inventory_reactivation_and_lifecycle_reports_are_receipt_bound(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             inventory = self._cli_json(base + ["memory", "inventory"])
             self.assertEqual(inventory["schema_version"], "memory_migration_inventory/v1")
@@ -4177,8 +4136,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(stored_result["repetitions"][0]["elapsed_ns"], payload["raw_elapsed_ns"][0])
 
     def test_ops_cli_writes_lists_shows_validates_and_exports_artifacts(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
             base = ["--omh-home", str(omh_home), "ops"]
 
             rhythm = self._cli_json(
@@ -4222,8 +4180,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("# Sprint retro", exported["export"])
 
     def test_ops_blueprint_cli_prepares_scheduled_ops_without_runtime_claims(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
             base = ["--omh-home", str(omh_home), "ops"]
             request = "every morning check competitor news and send a Slack digest only if something changed"
 
@@ -4266,8 +4223,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(validation["hermes_ops_blueprints"]["blueprint_count"], 1)
 
     def test_ops_research_department_cli_prepares_workflow_without_runtime_claims(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
             base = ["--omh-home", str(omh_home), "ops"]
             request = "every morning watch competitor news and brief me if something changed"
 
@@ -4784,7 +4740,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse(observed["attachment_projection"]["delivery_observed"])
 
             with patch("omh.commands.web_qa.now", return_value="2026-07-07T00:00:45Z"):
-                status, stdout, stderr = run_cli(
+                cli_result = run_cli(
                     base
                     + [
                         "record-verdict",
@@ -4800,8 +4756,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                     ]
                 )
 
-            self.assertEqual(status, 0, stderr)
-            verdict = json.loads(stdout)
+            verdict = assert_cli_json(self, cli_result)
             self.assertEqual(verdict["status"], "verdict_recorded")
             self.assertEqual(verdict["created_at"], prepared["created_at"])
             assert_fields(self, verdict, updated_at="2026-07-07T00:00:45Z", verdict="hold")
@@ -5857,8 +5812,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertEqual(json.loads(stdout)["route"]["selected_skill"], "ralplan")
 
     def test_chat_route_summary_shows_recorded_runtime_metadata_only(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             stdout = self._cli_stdout(
                 base + ["chat", "route", "--source", "discord", "--record", "--summary", "payment failures keep coming up"],
                 output_json=False,
@@ -6334,8 +6288,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             ),
         )
 
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             for message, selected_skill, response_kind, next_action in cases:
                 with self.subTest(message=message):
                     payload = self._cli_json(base + _discord_chat("interact", message))
@@ -6593,8 +6546,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         assert_excludes(self, action_ids, "accept_plan", "revise_plan")
 
     def test_loop_cli_goal_driver_handoff_rejects_a_multiline_gate_command(self) -> None:
-        with _temporary_root() as root:
-            home = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, home):
 
             self._cli_stdout(
                 home + _loop_start(
@@ -6614,8 +6566,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("single-line", stderr)
 
     def test_loop_cli_goal_driver_observe_records_contiguous_same_session_turns(self) -> None:
-        with _temporary_root() as root:
-            home = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, home):
             assert_cli_ok(self, run_cli(
                 home + _loop_start(
                     "loop-native-observed",
@@ -6680,8 +6631,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertFalse(payload["loop"]["completion_claim_allowed"])
 
     def test_loop_cli_goal_driver_observe_bounds_json_and_rejects_symlinks(self) -> None:
-        with _temporary_root() as root:
-            home = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, home):
             oversized = root / "oversized.json"
             oversized.write_bytes(b"{" + (b" " * 65_536) + b"}")
             duplicate = root / "duplicate.json"
@@ -6719,8 +6669,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("stable regular file", stderr)
 
     def test_loop_cli_start_feedback_permit_and_status(self) -> None:
-        with _temporary_root() as root:
-            home = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, home):
 
             stdout = self._cli_stdout(
                 home
@@ -7012,8 +6961,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(blocked["status_card"]["runtime_summary"]["blocked_queue_count"], 1)
 
     def test_loop_sticky_rule_declare_and_reattachment_over_cli_ticks(self) -> None:
-        with _temporary_root() as root:
-            home = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, home):
 
             self._cli_stdout(
                 home + _loop_start(
@@ -7061,17 +7009,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(fired_at, [1, 3, 5])
 
     def test_loop_status_lists_invalid_local_artifacts_without_crashing(self) -> None:
-        with _temporary_root() as root:
-            home = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, home):
             bad_loop = root / ".omh" / "loops" / "bad-loop"
             bad_loop.mkdir(parents=True)
             write_json_fixture(bad_loop / "cycle.json", {"schema_version": "loop_cycle/v1", "loop_id": "bad-loop"})
 
-            status, stdout, stderr = run_cli(home + ["loop", "status"])
+            cli_result = run_cli(home + ["loop", "status"])
 
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        payload = json.loads(stdout)
+        payload = assert_cli_clean_json(self, cli_result)
         self.assertEqual(payload["loops"], [])
         self.assertEqual(payload["invalid_loops"][0]["loop_id"], "bad-loop")
         self.assertIn("phase is unsupported", payload["invalid_loops"][0]["errors"])
@@ -7196,11 +7141,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             event = Path(tmp) / "event.json"
             event.write_text('{"event": {"text": "diagnose installation health"}}', encoding="utf-8")
 
-            status, stdout, stderr = run_cli(["chat", "route", "--source", "slack", "--event-json", str(event)])
+            cli_result = run_cli(["chat", "route", "--source", "slack", "--event-json", str(event)])
 
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        route = json.loads(stdout)["route"]
+        route = assert_cli_clean_json(self, cli_result)["route"]
         assert_fields(self, route, source="slack", selected_skill="doctor")
 
     def test_chat_route_records_runtime_routing_artifact(self) -> None:
@@ -7217,17 +7160,14 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             run_id = payload["runtime"]["run"]["run_id"]
             self.assertEqual(payload["runtime"]["routing"]["selected_skill"], "ralplan")
 
-            status, stdout, stderr = run_cli([*_home_args(root / ".omh"), "runtime", "show", run_id])
+            cli_result = run_cli([*_home_args(root / ".omh"), "runtime", "show", run_id])
 
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        shown = json.loads(stdout)
+        shown = assert_cli_clean_json(self, cli_result)
         assert_fields(self, shown, "routing", source_event_id="m1", action="dispatch")
         self.assertNotIn("risky refactor", json.dumps(shown["routing"]))
 
     def test_chat_session_flow_persists_plan_decision_and_links_handoff_run(self) -> None:
-        with _temporary_root() as root:
-            home_args = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, home_args):
             message = "risky refactor with private-token-123"
 
             started = self._cli_json(home_args + _discord_start_args(message))
@@ -7262,17 +7202,15 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(validation["ok"])
             self.assertEqual(len(validation["wrapper_sessions"]), 1)
 
-            status, stdout, stderr = run_cli(home_args + ["runtime", "export"])
+            cli_result = run_cli(home_args + ["runtime", "export"])
 
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        exported = json.loads(stdout)
+        exported = assert_cli_clean_json(self, cli_result)
         self.assertEqual(len(exported["wrapper_sessions"]), 1)
         self.assertNotIn(message, json.dumps(exported))
 
     def test_coding_delegate_returns_public_contract_without_raw_message(self) -> None:
         with _temporary_root() as root:
-            status, stdout, stderr = run_cli(
+            cli_result = run_cli(
                 [
                     *_home_args(root / ".omh"),
                     "coding",
@@ -7284,9 +7222,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 ]
             )
 
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        payload = json.loads(stdout)
+        payload = assert_cli_clean_json(self, cli_result)
         delegation = payload["delegation"]
         assert_fields(self, payload, schema_version="coding_delegation/v1", source="discord")
         assert_fields(self, delegation,
@@ -7567,11 +7503,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 encoding="utf-8",
             )
 
-            status, stdout, stderr = run_cli(["coding", "delegate", "--source", "slack", "--event-json", str(event), "--limit", "2"])
+            cli_result = run_cli(["coding", "delegate", "--source", "slack", "--event-json", str(event), "--limit", "2"])
 
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        payload = json.loads(stdout)
+        payload = assert_cli_clean_json(self, cli_result)
         delegation = payload["delegation"]
         self.assertEqual(payload["source"], "slack")
         self.assertEqual(delegation["intent"], "review")
@@ -7722,8 +7656,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         `input_modality_document` evidence for exactly that route, and the
         same delegate call then dispatches. The route is the one the chat
         lane binds, so evidence recorded from either surface serves both."""
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             runtime_config = root / RUNTIME_HOME / RUNTIME_CONFIG_FILES[0]
             runtime_config.parent.mkdir(parents=True)
             write_json_fixture(runtime_config, {"models": [{"provider": "anthropic", "model_id": "claude-opus-5-6"}]})
@@ -8080,8 +8013,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(json.loads(stdout)["ok"])
 
     def test_runtime_observe_records_wrapper_session_runtime_events(self) -> None:
-        with _temporary_root() as root:
-            home_args = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, home_args):
             message = "risky refactor"
 
             session_id = self._cli_json(home_args + _discord_start_args(message))["session"]["session_id"]
@@ -8202,8 +8134,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(json.loads(stdout)["ok"])
 
     def test_chat_session_executor_actions_track_codex_without_user_cli_commands(self) -> None:
-        with _temporary_root() as root:
-            home_args = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, home_args):
             message = "risky refactor"
 
             session_id = self._cli_json(home_args + _discord_start_args(message))["session"]["session_id"]
@@ -8258,8 +8189,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(json.loads(stdout)["status"]["verification"], "requested")
 
     def test_chat_codex_progress_sanitizes_logs_and_session_status_exposes_resume(self) -> None:
-        with _temporary_root() as root:
-            home_args = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, home_args):
             raw_log = "\n".join(
                 [
                     json.dumps({"type": "tool_call", "tool": "rg", "args": "rg codex tests"}),
@@ -8378,8 +8308,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(json.loads(stdout)["recommendation"]["action"], "route_new_or_clarify")
 
     def test_runtime_observe_rejects_plain_workflow_run_without_runtime_handoff(self) -> None:
-        with _temporary_root() as root:
-            home_args = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, home_args):
 
             run_id = self._cli_json(home_args + _start_runtime("--trigger", "plain workflow"))["run"]["run_id"]
 
@@ -8393,8 +8322,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_coding_delegate_record_after_default_setup_does_not_create_choice_run(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             stdout = self._cli_stdout(base + ["setup"])
             self.assertEqual(json.loads(stdout)["steps"]["profile"]["default_executor"], "choose")
@@ -8566,8 +8494,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("not execution evidence", " ".join(summary["overclaim_guard"]))
 
     def test_runtime_delegation_status_does_not_dispatch_fallback_or_clarify(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_omh_paths(_home_args) as base:
 
             for message, action in (("zzzzunknownphrase", "fallback"), ("fix maybe", "clarify")):
                 with self.subTest(message=message):
@@ -8639,8 +8566,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("review evidence is still required", summary["safe_summary"])
 
     def test_runtime_review_ci_merge_commands_advance_status_ladder(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_omh_paths(_home_args) as base:
 
             run_id = self._cli_json(base + ["coding", "lifecycle", "start", "--record", "risky", "refactor"])["run"]["run_id"]
 
@@ -8702,8 +8628,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(shown["merge"]["merge_commit"], "abc123")
 
     def test_runtime_review_not_required_rejects_required_handoff(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_omh_paths(_home_args) as base:
 
             run_id = self._cli_json(base + ["coding", "lifecycle", "start", "--record", "risky", "refactor"])["run"]["run_id"]
             self.assertEqual(run_cli(base + ["coding", "lifecycle", "dispatch", "--run", run_id])[0], 0)
@@ -8716,8 +8641,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("cannot mark required review as not_required", stderr)
 
     def test_runtime_ci_not_required_rejects_required_ladder(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_omh_paths(_home_args) as base:
 
             run_id = self._cli_json(base + ["coding", "lifecycle", "start", "--record", "risky", "refactor"])["run"]["run_id"]
             self.assertEqual(run_cli(base + ["coding", "lifecycle", "dispatch", "--run", run_id])[0], 0)
@@ -8734,8 +8658,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("cannot mark required CI as not_required", stderr)
 
     def test_runtime_merge_ready_rejects_missing_upstream_evidence(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_omh_paths(_home_args) as base:
 
             run_id = self._cli_json(base + ["coding", "lifecycle", "start", "--record", "risky", "refactor"])["run"]["run_id"]
 
@@ -8745,8 +8668,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("cannot record merge ready while next_action is dispatch_to_executor", stderr)
 
     def test_runtime_merge_rejects_conflicting_status_options(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             run_id = self._cli_json(base + ["runtime", "record", "--skill", "oh-my-hermes", "--harness", "coding-handling"])["run"]["run_id"]
 
@@ -8796,8 +8718,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertNotIn("omh ", json.dumps(payload["chat_response"]).lower())
 
     def test_chat_interact_delegate_mode_defaults_to_executor_choice(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             payload = self._cli_json(
                 base + ["chat", "interact", "--mode", "delegate", "--source", "discord", "risky", "refactor"]
             )
@@ -8815,8 +8736,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         assert_contains(self, actions, "send_to_executor", "send_to_codex")
 
     def test_chat_interact_status_renders_prepared_codex_handoff(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             run_id = self._cli_json(
                 base
                 + [
@@ -8835,11 +8755,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 ]
             )["run"]["run_id"]
 
-            status, stdout, stderr = run_cli(base + ["chat", "interact", "--run", run_id])
+            cli_result = run_cli(base + ["chat", "interact", "--run", run_id])
 
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        payload = json.loads(stdout)
+        payload = assert_cli_clean_json(self, cli_result)
         actions = {action["id"] for action in payload["chat_response"]["actions"] if action["enabled"]}
         assert_fields(self, payload,
             mode="status", next_action="dispatch_to_executor", source="discord", thread_key="discord:c1:m1",
@@ -8851,8 +8769,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         assert_contains(self, actions, "send_to_executor", "send_to_codex")
 
     def test_coding_lifecycle_cli_rejects_result_before_dispatch(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             run_id = self._cli_json(base + ["coding", "lifecycle", "start", "--record", "diagnose", "installation", "health"])["run"]["run_id"]
 
             status, _, stderr = run_cli(base + ["coding", "lifecycle", "result", "--run", run_id, "--result", "completed"])
@@ -8867,8 +8784,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("Codex-only for run-backed tracking", stderr)
 
     def test_coding_lifecycle_cli_happy_path_reports_completion_for_non_review_task(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             run_id = self._cli_json(base + ["coding", "lifecycle", "start", "--record", "diagnose", "installation", "health"])["run"]["run_id"]
 
             self.assertEqual(run_cli(base + ["coding", "lifecycle", "dispatch", "--run", run_id])[0], 0)
@@ -8880,28 +8796,23 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(before["next_action"], "record_verification_evidence")
             self.assertFalse(before["can_report_completion"])
 
-            status, stdout, stderr = run_cli(base + ["coding", "lifecycle", "verify", "--run", run_id])
+            cli_result = run_cli(base + ["coding", "lifecycle", "verify", "--run", run_id])
 
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        after = json.loads(stdout)["status"]
+        after = assert_cli_clean_json(self, cli_result)["status"]
         self.assertEqual(after["next_action"], "report_completion_with_evidence")
         self.assertTrue(after["can_report_completion"])
 
     def test_coding_lifecycle_cli_failed_verification_is_not_reportable(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             run_id = self._cli_json(base + ["coding", "lifecycle", "start", "--record", "diagnose", "installation", "health"])["run"]["run_id"]
 
             self.assertEqual(run_cli(base + ["coding", "lifecycle", "dispatch", "--run", run_id])[0], 0)
             self.assertEqual(run_cli(base + ["coding", "lifecycle", "result", "--run", run_id, "--result", "completed"])[0], 0)
-            status, stdout, stderr = run_cli(
+            cli_result = run_cli(
                 base + ["coding", "lifecycle", "verify", "--run", run_id, "--completion-status", "failed", "--gap", "tests failed"]
             )
 
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        payload = json.loads(stdout)
+        payload = assert_cli_clean_json(self, cli_result)
         self.assertFalse(payload["wrapper"]["verification_observed"])
         self.assertEqual(payload["status"]["next_action"], "record_verification_evidence")
         self.assertFalse(payload["status"]["can_report_completion"])
@@ -9006,8 +8917,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("## Verification Plan", text)
 
     def test_accepted_plan_artifact_is_coding_delegate_context(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             stdout = self._cli_stdout(
                 base
@@ -9132,8 +9042,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         # Coding ownership stays executor-neutral: `--from-plan` once selected
         # Codex when `--executor` was left out, while the same command without
         # `--from-plan` resolved `generic`. Codex is selected only when named.
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             task = ["implement", "durable", "observation", "journal", "with", "tests"]
             reviewed = root / "reviewed-plan.md"
             reviewed.write_text("## Plan\n- T1 append journal events\n", encoding="utf-8")
@@ -9206,11 +9115,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 encoding="utf-8",
             )
 
-            status, stdout, stderr = run_cli(["hermes", "plan", "--source", "slack", "--event-json", str(event)])
+            cli_result = run_cli(["hermes", "plan", "--source", "slack", "--event-json", str(event)])
 
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        payload = json.loads(stdout)
+        payload = assert_cli_clean_json(self, cli_result)
         self.assertEqual(payload["source"], "slack")
         assert_fields(self, payload, "source_metadata", source_event_id="m1", channel_ref="c1", user_ref="u1")
         self.assertEqual(payload["plan"]["recommended_workflow"], "ralplan")
@@ -9356,8 +9263,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertTrue(json.loads(doctor_stdout)["ok"])
 
     def test_uninstall_defaults_to_full_managed_cleanup_and_preserves_unrelated_hermes_files(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             assert_cli_clean(self, run_cli(base + ["setup", "--with-plugin", "--profile-pack", "cto-loop"]))
             self.assertTrue((omh_home / "skills").exists())
@@ -9398,8 +9304,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_uninstall_terminal_summary_explains_when_command_remains_on_path(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_omh_paths(_home_args) as base:
 
             self.assertEqual(run_cli(base + ["setup"])[0], 0)
 
@@ -9411,8 +9316,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_uninstall_registration_only_keeps_managed_files(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             self.assertEqual(run_cli(base + ["setup", "--with-plugin"])[0], 0)
 
@@ -9517,8 +9421,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_uninstall_keeps_a_managed_config_key_the_user_has_since_changed(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
             config_path = hermes_home / "config.yaml"
 
             self.assertEqual(run_cli(base + ["setup", "--with-plugin", "--yes"])[0], 0)
@@ -9533,8 +9436,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_uninstall_registration_only_reverses_no_other_config_key(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
             config_path = hermes_home / "config.yaml"
 
             self.assertEqual(run_cli(base + ["setup", "--with-plugin", "--yes"])[0], 0)
@@ -9628,8 +9530,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_uninstall_terminal_summary_names_a_partially_kept_display_section(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
             config = hermes_home / "config.yaml"
 
             self.assertEqual(run_cli(base + ["setup", "--with-plugin", "--yes"])[0], 0)
@@ -9695,11 +9596,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertTrue(fake_link.exists())
                 self.assertTrue(fake_venv.exists())
 
-                status, stdout, stderr = run_cli(base + ["uninstall"])
+                cli_result = run_cli(base + ["uninstall"])
 
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            payload = json.loads(stdout)
+            payload = assert_cli_clean_json(self, cli_result)
             self.assertTrue(payload["command_package_removed"])
             self.assertEqual(payload["command_package"]["status"], "removed")
             self.assertTrue(payload["command_package"]["removed"])
@@ -9729,11 +9628,9 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(run_cli(base + ["setup"])[0], 0)
             env = {**os.environ, "OMH_VENV_DIR": str(fake_venv), "OMH_BIN_DIR": str(fake_bin)}
             with patch.dict(os.environ, env, clear=True), patch.object(sys, "executable", str(fake_python)):
-                status, stdout, stderr = run_cli(base + ["uninstall", "--dry-run"])
+                cli_result = run_cli(base + ["uninstall", "--dry-run"])
 
-            self.assertEqual(stderr, "")
-            self.assertEqual(status, 0)
-            preview = json.loads(stdout)
+            preview = assert_cli_clean_json(self, cli_result)
             self.assertIn(str(fake_link), preview["command_package_would_remove"])
             self.assertIn(str(fake_venv.resolve()), preview["command_package_would_remove"])
             self.assertEqual(preview["command_package"]["status"], "would_remove")
@@ -9792,8 +9689,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_profile_can_set_prompt_only_runtime_default(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             setup = self._cli_json(base + ["setup", "--profile", "2", "--profile", "4"])
             self.assertEqual(setup["steps"]["profile"]["selected_categories"], ["prompt-only-coding", "plugin-runtime"])
@@ -9810,8 +9706,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             assert_excludes_at(self, payload, ("delegation",), "executor_handoff", "prompt_handoff")
 
     def test_chat_interact_can_prepare_hermes_coding_team_path(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_omh_paths(_home_args) as base:
 
             payload = self._cli_json(
                 base
@@ -9848,8 +9743,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_records_operating_model_without_installing_profile_packs(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             setup = self._cli_json(base + ["setup", "--operating-model", "coding-runtime-team"])
             profile = setup["steps"]["profile"]
@@ -9864,8 +9758,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_default_executor_records_human_executor_choice(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_omh_paths(_home_args) as base:
 
             setup = self._cli_json(base + ["setup", "--default-executor", "claude-code"])
             self.assertEqual(setup["steps"]["profile"]["selected_categories"], ["prompt-only-coding"])
@@ -9874,8 +9767,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_setup_records_project_memory_mode_policy(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             setup = self._cli_json(base + ["setup", "--memory-mode", "auto-safe"])
             profile = setup["steps"]["profile"]
@@ -10051,8 +9943,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         self.assertIn("pm", [role["id"] for role in profile["roles"]])
         self.assertIn("omh setup --profile-pack cto-loop", profile["install_command"])
 
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             default_setup = self._cli_json(base + ["setup"])
             self.assertNotIn("team_profiles", default_setup["steps"])
@@ -10181,8 +10072,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("Updated.", updated)
 
     def test_release_channel_metadata_and_validation(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             dry_run = self._cli_json([*_home_args(omh_home), "install", "--dry-run", "--channel", "stable", "--version", "1.0.0"])
             assert_fields(self, dry_run, release_channel="stable", release_source_ref="v1.0.0")
@@ -10206,8 +10096,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_installer_reported_update_records_version_and_ref_movement(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             first = self._cli_json(
                 _home_args(omh_home) + _preview_package("install", "main@old", "--json"),
@@ -10284,8 +10173,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_update_human_summary_shows_a_release_card_from_recorded_metadata(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             self.assertEqual(
                 run_cli(_home_args(omh_home) + _stable_package("install", "1.0.1", "v1.0.1"))[0],
@@ -10303,8 +10191,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             )
 
     def test_update_dry_run_release_card_does_not_claim_the_target_is_installed(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             stdout = assert_cli_ok(self, run_cli(
                 [
@@ -10325,8 +10212,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_update_release_card_localizes_its_title(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             stdout = assert_cli_ok(self, run_cli(
                 [
@@ -10378,8 +10264,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_first_direct_update_source_ref_records_metadata_without_package_update(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             stdout = self._cli_stdout(
                 [*_home_args(omh_home), "update", "--source-ref", "main@first"],
@@ -10391,8 +10276,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_latest_release_update_state_wins_over_stale_last_update(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
 
             self.assertEqual(run_cli([*_home_args(omh_home), "update", "--source-ref", "main@old"])[0], 0)
             self.assertEqual(
@@ -10410,8 +10294,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     @small_release()
     def test_update_tolerates_malformed_previous_runtime_state(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
             state_path = omh_home / "runtime" / "state.json"
             state_path.parent.mkdir(parents=True)
             state_path.write_text("{bad-json", encoding="utf-8")
@@ -10550,8 +10433,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertEqual(exported["runs"][0]["wrapper"]["completion_status"], "completed")
 
     def test_runtime_progress_observe_codex_jsonl_reports_live_transitions_without_duplicates(self) -> None:
-        with _temporary_homes() as (root, omh_home, hermes_home):
-            base = _home_args(omh_home, hermes_home)
+        with temporary_project(_cli_workspace_with_homes) as (root, omh_home, hermes_home, base):
 
             run = self._cli_json(base + _start_runtime("--trigger", "codex live progress"))["run"]
             codex_log = root / "codex-live.jsonl"
@@ -10865,8 +10747,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("unknown skill", stderr)
 
     def test_runtime_delegate_rejects_contradictory_observation(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
             status, stdout, _ = run_cli(_runtime_record_args(omh_home))
             self.assertEqual(status, 0)
             run_id = json.loads(stdout)["run"]["run_id"]
@@ -10887,8 +10768,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             self.assertIn("observed delegation requires", stderr)
 
     def test_doctor_reports_unwritable_runtime_artifact_path_without_crashing(self) -> None:
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
             omh_home.mkdir()
             (omh_home / "runtime").write_text("not a directory", encoding="utf-8")
 
@@ -10912,8 +10792,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
             checks = {check["name"]: check for check in json.loads(stdout)["checks"]}
             self.assertFalse(checks["runtime_state"]["ok"])
 
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
             self.assertEqual(run_cli([*_home_args(omh_home), "install"])[0], 0)
             state_path = omh_home / "runtime" / "state.json"
             state_path.write_text('"bad"', encoding="utf-8")
@@ -10958,8 +10837,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
             self._cli_stdout(_runtime_record_args(omh_home))
 
-        with _temporary_root() as root:
-            omh_home = root / ".omh"
+        with temporary_path(".omh") as omh_home:
             state_path = omh_home / "runtime" / "state.json"
             state_path.parent.mkdir(parents=True)
             state_path.write_text("{not json", encoding="utf-8")
@@ -11008,8 +10886,7 @@ class ChatSessionRevisionGuardCliTests(unittest.TestCase):
                 self.assertEqual(defaults.mutation_id, "")
 
     def test_a_stale_revision_through_the_chat_cli_exits_non_zero_and_writes_nothing(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             session_id = str(self._started(base)["session_id"])
             paths = resolve_paths(root / ".omh", root / ".hermes")
             before = read_wrapper_session(paths, session_id)
@@ -11026,8 +10903,7 @@ class ChatSessionRevisionGuardCliTests(unittest.TestCase):
             self.assertEqual(read_wrapper_session(paths, session_id), before)
 
     def test_the_rendered_revision_is_accepted_and_moves_the_record_on(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             session = self._started(base)
             session_id = str(session["session_id"])
 
@@ -11047,8 +10923,7 @@ class ChatSessionRevisionGuardCliTests(unittest.TestCase):
             self.assertEqual(int(accepted["record_revision"]), int(session["record_revision"]) + 1)
 
     def test_a_retried_mutation_id_replays_instead_of_transitioning_twice(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             session_id = str(self._started(base)["session_id"])
             command = base + ["chat", "session", "accept-plan", session_id, "--mutation-id", "accept-retry"]
 
@@ -11064,8 +10939,7 @@ class ChatSessionRevisionGuardCliTests(unittest.TestCase):
             self.assertEqual(first["session"]["record_revision"], second["session"]["record_revision"])
 
     def test_a_stale_revision_on_prepare_handoff_is_refused_readably(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             message = "risky refactor with private-token-123"
             session_id = str(self._started(base)["session_id"])
             self.assertEqual(run_cli(base + ["chat", "session", "accept-plan", session_id])[0], 0)
@@ -11085,8 +10959,7 @@ class ChatSessionRevisionGuardCliTests(unittest.TestCase):
             self.assertEqual(read_wrapper_session(paths, session_id), before)
 
     def test_an_over_long_mutation_id_is_rejected_with_nothing_written(self) -> None:
-        with _temporary_root() as root:
-            base = _home_args(root / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             session_id = str(self._started(base)["session_id"])
             paths = resolve_paths(root / ".omh", root / ".hermes")
             before = read_wrapper_session(paths, session_id)
@@ -11167,8 +11040,7 @@ class RuntimeReceiptsViewCliTests(unittest.TestCase):
         return run_id
 
     def test_run_scoped_view_still_lists_run_less_effects(self) -> None:
-        with _temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             base = _home_args(paths.omh_home, paths.hermes_home)
             effect_id = self._delivered(paths)
             run_id = self._run_with_ci(paths)
@@ -11191,8 +11063,7 @@ class RuntimeReceiptsViewCliTests(unittest.TestCase):
             self.assertNotIn(effect_id, [row["effect_id"] for row in payload["receipts"]])
 
     def test_run_less_receipts_are_validated_by_the_store_report(self) -> None:
-        with _temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             base = _home_args(paths.omh_home, paths.hermes_home)
             self._delivered(paths)
             run_id = self._run_with_ci(paths)
@@ -11221,8 +11092,7 @@ class RuntimeReceiptsViewCliTests(unittest.TestCase):
             self.assertIn("Store errors:", stdout)
 
     def test_an_unrecorded_mint_is_reported_and_never_scoped_away(self) -> None:
-        with _temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             base = _home_args(paths.omh_home, paths.hermes_home)
             run_id = self._run_with_ci(paths)
             from omh.external_effect_receipts import external_effect_mint_failures_path
@@ -11256,8 +11126,7 @@ class RuntimeReceiptsViewCliTests(unittest.TestCase):
             self.assertEqual(payload["mint_failures"][0]["outcome"], "not_written")
 
     def test_the_receipts_command_stays_read_only(self) -> None:
-        with _temporary_root() as root:
-            paths = resolve_paths(root / ".omh", root / ".hermes")
+        with temporary_omh_workspace(resolve_paths) as (root, paths):
             base = _home_args(paths.omh_home, paths.hermes_home)
             from omh.external_effect_receipts import read_external_effect_receipts
 
@@ -11405,8 +11274,7 @@ class ChatSessionArtifactsCliTests(unittest.TestCase):
 
     def test_artifacts_command_lists_stable_ids_without_body_text(self) -> None:
         # Given a wrapper session with a prepared handoff.
-        with TemporaryDirectory() as tmp:
-            base = _home_args(Path(tmp) / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             session_id = self._prepared_session(base)
 
             # When an operator lists the session's copyable artifacts.
@@ -11433,8 +11301,7 @@ class ChatSessionArtifactsCliTests(unittest.TestCase):
 
     def test_artifacts_command_prints_one_exact_block_with_boundary(self) -> None:
         # Given the same prepared session.
-        with TemporaryDirectory() as tmp:
-            base = _home_args(Path(tmp) / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             session_id = self._prepared_session(base)
 
             # When the operator selects one artifact id.
@@ -11457,8 +11324,7 @@ class ChatSessionArtifactsCliTests(unittest.TestCase):
 
     def test_artifacts_command_reports_unknown_id_as_unavailable(self) -> None:
         # Given the same prepared session.
-        with TemporaryDirectory() as tmp:
-            base = _home_args(Path(tmp) / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
             session_id = self._prepared_session(base)
 
             # When an id outside the stable set is selected.
@@ -11475,8 +11341,7 @@ class ChatSessionArtifactsCliTests(unittest.TestCase):
 
     def test_artifacts_command_errors_when_no_such_session_exists(self) -> None:
         # Given an OMH home with no wrapper session of that id.
-        with TemporaryDirectory() as tmp:
-            base = _home_args(Path(tmp) / ".omh")
+        with temporary_project(_cli_workspace) as (root, base):
 
             # When the operator asks for its artifacts.
             status, stdout, stderr = run_cli(base + ["chat", "session", "artifacts", "ws-missing"])

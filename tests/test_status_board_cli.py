@@ -15,7 +15,7 @@ import unittest
 from _fixture_files import write_json_fixture
 from _assertions import assert_contains
 from _test_temp_root import temporary_root
-from _cli_harness import run_cli
+from _cli_harness import assert_cli_clean, assert_cli_clean_json, run_cli
 
 from omh.coding.context_safety import coding_progress_policy_enforcement  # noqa: E402
 from omh.coding.status_board import CODING_STATUS_BOARD_SCHEMA_VERSION  # noqa: E402
@@ -58,20 +58,18 @@ def _write_dispatched_unit(root: Path) -> None:
 class StatusBoardCliTests(unittest.TestCase):
     def test_empty_state_renders_text_instead_of_crashing(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli(
+            cli_result = run_cli(
                 _base(Path(tmp)) + ["coding", "status-board"], output_json=False
             )
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
+        stdout = assert_cli_clean(self, cli_result)
         assert_contains(self, stdout, "Coding status board", "No coding work observed.")
 
     def test_plain_text_is_the_default(self) -> None:
         """Without `--json` the raw payload must not reach stdout at all."""
         with temporary_root() as root:
             _write_dispatched_unit(root)
-            status, stdout, stderr = run_cli(_base(root) + ["coding", "status-board"], output_json=False)
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
+            cli_result = run_cli(_base(root) + ["coding", "status-board"], output_json=False)
+        stdout = assert_cli_clean(self, cli_result)
         self.assertNotIn(CODING_STATUS_BOARD_SCHEMA_VERSION, stdout)
         self.assertNotIn('"schema_version"', stdout)
         with self.assertRaises(json.JSONDecodeError):
@@ -82,12 +80,10 @@ class StatusBoardCliTests(unittest.TestCase):
     def test_json_opt_in_emits_the_schema_versioned_payload(self) -> None:
         with temporary_root() as root:
             _write_dispatched_unit(root)
-            status, stdout, stderr = run_cli(
+            cli_result = run_cli(
                 _base(root) + ["coding", "status-board", "--json"], output_json=False
             )
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        payload = json.loads(stdout)
+        payload = assert_cli_clean_json(self, cli_result)
         self.assertEqual(payload["schema_version"], CODING_STATUS_BOARD_SCHEMA_VERSION)
         self.assertEqual(payload["unit_count"], 1)
         self.assertEqual(payload["units"][0]["label"], "Core work")
@@ -96,11 +92,10 @@ class StatusBoardCliTests(unittest.TestCase):
     def test_limit_caps_the_rendered_rows(self) -> None:
         with temporary_root() as root:
             _write_dispatched_unit(root)
-            status, stdout, stderr = run_cli(
+            cli_result = run_cli(
                 _base(root) + ["coding", "status-board", "--limit", "1", "--json"], output_json=False
             )
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
+        stdout = assert_cli_clean(self, cli_result)
         self.assertEqual(len(json.loads(stdout)["units"]), 1)
 
     def test_a_non_positive_limit_is_refused_not_coerced(self) -> None:
@@ -162,30 +157,26 @@ class ProgressStatusPlainTextTests(unittest.TestCase):
         with temporary_root() as root:
             base = _base(root)
             self._bound_and_observed(base)
-            status, stdout, stderr = run_cli(base + ["runtime", "progress-status"], output_json=False)
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
+            cli_result = run_cli(base + ["runtime", "progress-status"], output_json=False)
+        stdout = assert_cli_clean(self, cli_result)
         assert_contains(self, stdout, "Executor progress status (1 active, 0 stale)", "claude_code")
         with self.assertRaises(json.JSONDecodeError):
             json.loads(stdout)
 
     def test_progress_status_empty_state_renders_text(self) -> None:
         with TemporaryDirectory() as tmp:
-            status, stdout, stderr = run_cli(
+            cli_result = run_cli(
                 _base(Path(tmp)) + ["runtime", "progress-status"], output_json=False
             )
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
+        stdout = assert_cli_clean(self, cli_result)
         self.assertIn("No executor progress observed.", stdout)
 
     def test_progress_status_json_opt_in_still_emits_the_projection(self) -> None:
         with temporary_root() as root:
             base = _base(root)
             self._bound_and_observed(base)
-            status, stdout, stderr = run_cli(base + ["runtime", "progress-status", "--json"], output_json=False)
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
-        payload = json.loads(stdout)
+            cli_result = run_cli(base + ["runtime", "progress-status", "--json"], output_json=False)
+        payload = assert_cli_clean_json(self, cli_result)
         self.assertEqual(payload["schema_version"], "omh_executor_progress_projection/v1")
         self.assertEqual(payload["active_executors"][0]["executor_profile"], "claude_code")
 
@@ -195,9 +186,8 @@ class ProgressStatusPlainTextTests(unittest.TestCase):
             base = _base(root)
             self._bound_and_observed(base)
             run_cli(base + ["runtime", "progress-status"], output_json=False)
-            status, stdout, stderr = run_cli(base + ["runtime", "progress-status"], output_json=False)
-        self.assertEqual(stderr, "")
-        self.assertEqual(status, 0)
+            cli_result = run_cli(base + ["runtime", "progress-status"], output_json=False)
+        stdout = assert_cli_clean(self, cli_result)
         assert_contains(self, stdout, "unchanged since the last emission", "Active executors: 1")
 
 
