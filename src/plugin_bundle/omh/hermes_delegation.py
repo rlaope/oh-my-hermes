@@ -3649,9 +3649,13 @@ def _ledger_children(omh_home: str | Path | None, state_db: Path, parents: set[s
     children = {child["child_session_id"]: child if child.get("delegation_id") in (None, *alone) else {**child, "unsure": True}
                 for child in _delegation_ledger.current_children(state_db, [child for ledger in ledgers for child in ledger["children"]])}
     stops = [stop for ledger in ledgers for stop in ledger["unjoined_stops"]]
-    return lambda session: _delegation_ledger.with_unjoined_stop(
-        children.get(session, {"child_session_id": session}), stops
-    )
+
+    def entry(session: str) -> dict[str, Any]:
+        """A child Hermes compacted is one child in each of its sessions."""
+        same = [session, *(_kanban_board_reader.conversation_session_ids(state_db.parent, session) if ledgers else ())]
+        return _delegation_ledger.with_unjoined_stop(
+            next((children[one] for one in same if one in children), {"child_session_id": session}), stops, same)
+    return entry
 
 
 def read_hermes_native_subagents(
@@ -4082,4 +4086,4 @@ def read_hermes_native_subagents(
 # Module scope, not call time: Hermes can evict the bundle from sys.modules
 # while its callbacks stay live (#1979). Last, because the ledger imports this
 # module: the cycle then finds every name defined here.
-from . import delegation_ledger as _delegation_ledger  # noqa: E402
+from . import delegation_ledger as _delegation_ledger, kanban_board_reader as _kanban_board_reader  # noqa: E402
