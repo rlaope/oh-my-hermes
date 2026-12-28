@@ -456,10 +456,11 @@ def _korean_term_pattern(term: str) -> re.Pattern[str]:
     )
 
 
-def _schema_id_pattern(schema_id: str) -> re.Pattern[str]:
-    # Exact: `omh_todo/v1` never matches inside `omh_todo_result/v1` or
-    # `omh_todo/v12`, and a path segment (`x/omh_todo/v1`) is still the id.
-    return re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(schema_id) + r"(?![A-Za-z0-9_])")
+# Schema IDs are literal, case-sensitive terms. Scan once for all versions.
+# A path segment (`x/omh_todo/v1`) is still an ID, but `omh_todo/v12` is distinct.
+_SCHEMA_ID_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])(?:" + "|".join(map(re.escape, _SCHEMA_ID_TERMS)) + r")(?![A-Za-z0-9_])"
+)
 
 
 def _record_id_pattern(record_id: str) -> re.Pattern[str]:
@@ -469,14 +470,13 @@ def _record_id_pattern(record_id: str) -> re.Pattern[str]:
 _RECORD_TERM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     [(term, _english_term_pattern(term)) for term in _ENGLISH_RECORD_TERMS]
     + [(term, _record_id_pattern(term)) for term in _RECORD_ID_TERMS]
-    + [(term, _schema_id_pattern(term)) for term in _SCHEMA_ID_TERMS]
     + [(term, _korean_term_pattern(term)) for term in _KOREAN_RECORD_TERMS]
 )
 
 
 def record_term_vocabulary() -> tuple[str, ...]:
     """The terms this lint reports, in match order, for docs and tests."""
-    return tuple(term for term, _ in _RECORD_TERM_PATTERNS)
+    return _ENGLISH_RECORD_TERMS + _RECORD_ID_TERMS + _SCHEMA_ID_TERMS + _KOREAN_RECORD_TERMS
 
 
 def build_reply_lint(reply: str, *, user_text: str = "") -> dict[str, Any]:
@@ -593,7 +593,7 @@ def closing_has_question(closing: str) -> bool:
 
 
 def _record_term_matches(text: str) -> list[tuple[str, re.Match[str]]]:
-    candidates: list[tuple[str, re.Match[str]]] = []
+    candidates = [(match.group(), match) for match in _SCHEMA_ID_RE.finditer(text)]
     for term, pattern in _RECORD_TERM_PATTERNS:
         candidates.extend((term, match) for match in pattern.finditer(text))
     # Longest span first, then earliest; a span inside an accepted one is dropped.
