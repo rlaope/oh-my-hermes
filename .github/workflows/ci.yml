@@ -356,7 +356,7 @@ jobs:
       - name: Windows installer syntax (PowerShell 7)
         if: matrix.shard == 0
         shell: pwsh
-        run: |
+        run: &parse-installer |
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile(
             (Resolve-Path ./install.ps1).ProviderPath, [ref]$null, [ref]$errors) | Out-Null
@@ -370,17 +370,7 @@ jobs:
       - name: Windows installer syntax (Windows PowerShell 5.1)
         if: matrix.shard == 0
         shell: powershell
-        run: |
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path ./install.ps1).ProviderPath, [ref]$null, [ref]$errors) | Out-Null
-          if ($errors) {
-            $errors | ForEach-Object {
-              Write-Error "install.ps1($($_.Extent.StartLineNumber),$($_.Extent.StartColumnNumber)): $($_.Message)"
-            }
-            exit 1
-          }
-          Write-Host "install.ps1 parsed clean on $($PSVersionTable.PSVersion)"
+        run: *parse-installer
       - name: Windows installer redirect headers (PowerShell 7)
         if: matrix.shard == 0
         shell: pwsh
