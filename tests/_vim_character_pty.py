@@ -4,9 +4,7 @@ Only literal input/result cases are replaced. Gateway replay, production input
 and rendering, VT overflow checks, caret marker submission and process cleanup
 all remain those of _vim_operator_pty; no fake terminal or production hooks.
 """
-from unittest import mock
-
-import _vim_operator_pty as operator_pty
+from _vim_operator_pty import assert_operator_pty
 
 
 # The shared runner starts at second hard line, column zero. Each tuple carries
@@ -22,5 +20,4 @@ CASES = (
 
 def assert_character_visual_pty(testcase):
     """Run delete, exact undo rollback and cancel at 20x8 and 100x30."""
-    with mock.patch.multiple(operator_pty, TEXT=TEXT, CASES=CASES):
-        operator_pty.assert_operator_pty(testcase)
+    assert_operator_pty(testcase, text=TEXT, cases=CASES)
