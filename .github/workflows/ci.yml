@@ -66,24 +66,23 @@ jobs:
       # tests whose source reads those paths, ~6% of the suite; any other change
       # and every main push plans the whole inventory, and main re-runs
       # everything on the merged tree (tools/test_sharding/scope.py).
-      - name: PR scope
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed-paths.txt
-            echo "SCOPE_ARGS=--changed-paths changed-paths.txt" >> "$GITHUB_ENV"
-            wc -l < changed-paths.txt
-          fi
       # Discover once. Windows takes more than twice as long per test, so
       # it gets six shards over the same inventory as Linux's three.
       - name: Plan test shards
         id: plan-linux
         run: |
+          set --
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git diff --name-only "origin/$GITHUB_BASE_REF...HEAD" > changed-paths.txt
+            wc -l < changed-paths.txt
+            set -- --changed-paths changed-paths.txt
+          fi
           out="$(python tools/test_sharding/plan.py --shards 3 --shard0-offset 25 \
             --durations timings-history/timings.json \
             --primary-durations timings-history/linux.json \
             --quarantine tools/test_sharding/quarantine.json \
             --out shard-plan/plan.json --workers 4 \
-            --additional-plan 6 90 shard-plan/plan-windows.json $SCOPE_ARGS)"
+            --additional-plan 6 90 shard-plan/plan-windows.json "$@")"
           printf '%s\n' "$out"
           scope="$(printf '%s\n' "$out" | sed -n 's/.*scope=\([a-z]*\)$/\1/p' | tail -n 1)"
           [ -n "$scope" ] || { echo "could not parse shard plan scope" >&2; exit 1; }

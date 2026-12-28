@@ -89,7 +89,10 @@ class CiOfflineBenchmarkTests(unittest.TestCase):
         self.assertIn("--lane linux-${{ matrix.python-version }} --quarantine", workflow)
         # The Windows lane runs its own 6-shard plan over the same inventory,
         # and the aggregate reconciles that lane against it.
-        self.assertIn("--additional-plan 6 90 shard-plan/plan-windows.json $SCOPE_ARGS", planner)
+        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then', planner)
+        self.assertIn('git diff --name-only "origin/$GITHUB_BASE_REF...HEAD" > changed-paths.txt', planner)
+        self.assertIn("set -- --changed-paths changed-paths.txt", planner)
+        self.assertIn('--additional-plan 6 90 shard-plan/plan-windows.json "$@"', planner)
         self.assertEqual(
             workflow.count("python tools/test_sharding/run.py --plan shard-plan/plan-windows.json"),
             2,
