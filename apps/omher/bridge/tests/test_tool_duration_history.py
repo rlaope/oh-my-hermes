@@ -95,8 +95,7 @@ def transcript(*ids, admission="adm"):
 class ToolDurationHistory(BridgeCase):
     async def test_thread_restart_matches_each_completion_and_archive_forgets_it(self):
         store = HermesStore()
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             tid = ok(await s.req("thread.create", bot="kami", key="parallel"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="Check"))
@@ -112,8 +111,7 @@ class ToolDurationHistory(BridgeCase):
             self.assertEqual([e["ms"] for e in s.events if e["event"] == "tool.end"], [52, 2455])
             store.rows[tid]["messages"] = transcript("slow", "fast")
 
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             ok(await s.req("thread.list", bot="kami"))
 
@@ -138,8 +136,7 @@ class ToolDurationHistory(BridgeCase):
     async def test_main_restart_keeps_completed_steps_during_and_after_the_turn(self):
         store = HermesStore()
         durations = {"ok": 0.125, "missing": None, "zero": 0, "bool": True, "negative": -1, "large": 2147484}
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             c = env.clients["kami"]
             c.push("message.start", admission_id="adm")
@@ -153,8 +150,7 @@ class ToolDurationHistory(BridgeCase):
         rows = transcript(*durations)
         snap = {"session_id": MAIN_RUNTIME, "stored_session_id": MAIN_STORED, "running": True,
                 "pending": [{"status": "started", "admission_id": "adm", "text": "Check"}], "messages": rows[:-1]}
-        async with ThreadEnv(store, profiles=("kami", "other"), answers={"session.resume": snap}) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store, profiles=("kami", "other"), answers={"session.resume": snap})) as (env, s):
             active = ok(await s.req("chat.open", bot="kami"))["active_work"]
             self.assertEqual(len(active["steps"]), len(durations))
             self.assertEqual(active["steps"][0].get("ms"), 125)

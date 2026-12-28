@@ -29,9 +29,7 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
                         "previous_target_session_id": MAIN_STORED,
                     },
                 }
-                async with Env(answers=answers) as env:
-                    s = await self.open(env)
-                    await s.req("chat.open", bot="kami")
+                async with self.kami_chat(Env(answers=answers)) as (env, s):
                     c = env.clients["kami"]
                     r = await s.req("chat.send", bot="kami", text=cmd)
                     self.assertTrue(r["ok"], r)
@@ -68,8 +66,7 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
                 "previous_target_session_id": MAIN_STORED,
             },
         }
-        async with ThreadEnv(HermesStore(), answers=answers) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(HermesStore(), answers=answers)) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             ok(await s.req("thread.list", bot="kami"))
             c = env.clients["kami"]
@@ -126,8 +123,7 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
                 "previous_target_session_id": MAIN_STORED,
             }
 
-        async with ThreadEnv(HermesStore(), answers={"session.mutate": mutate_answer}) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(HermesStore(), answers={"session.mutate": mutate_answer})) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             r = ok(await s.req("chat.reset", bot="kami"))
             self.assertEqual(r["session_id"], MAIN_RUNTIME)
@@ -146,9 +142,7 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
             await s.until(lambda ev: any(e["event"] == "chat.reset" and e.get("session") == tid for e in ev))
 
     async def test_chat_reset_refuses_her_and_handles_legacy_gateway(self):
-        async with Env(legacy=True) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(legacy=True)) as (env, s):
             r = await s.req("chat.reset", bot="kami")
             self.assertFalse(r["ok"])
             self.assertEqual(r["error"]["code"], "unsupported")
@@ -157,9 +151,7 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
             self.assertTrue(r2["ok"], r2)
             self.assertEqual([p["text"] for p in env.clients["kami"].find("prompt.submit")], ["/new"])
 
-        async with Env() as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env()) as (env, s):
             conn = env.bridge.conns["kami"]
             conn.folders["her-1"] = ob.FolderChat("her-1", "", "rt-her-1", "stored-her-1", kind="her")
             r = await s.req("chat.reset", bot="kami", session="her-1")
@@ -192,9 +184,7 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
                 "rewound_count": 4,
             },
         }
-        async with Env(answers=answers) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(answers=answers)) as (env, s):
             c = env.clients["kami"]
 
             r = await s.req("chat.send", bot="kami", text="/undo 2")
@@ -242,9 +232,7 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
                 "rewound_count": 4,
             },
         }
-        async with Env(answers=answers) as env:
-            s = await self.open(env)
-            await s.req("chat.open", bot="kami")
+        async with self.kami_chat(Env(answers=answers)) as (env, s):
             env.bridge.conns["kami"].watch_names = {"slack-watch"}
             c = env.clients["kami"]
 
@@ -256,8 +244,7 @@ class ChatResetAndSlashConfirmTests(BridgeCase):
             self.assertEqual(mut["payload"], {"target_message_id": 10})
 
     async def test_slash_confirm_keywords_never_receive_open_threads_hint(self):
-        async with ThreadEnv(HermesStore()) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(HermesStore())) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             ok(await s.req("thread.list", bot="kami"))
             c = env.clients["kami"]

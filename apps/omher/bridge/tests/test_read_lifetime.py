@@ -26,8 +26,7 @@ PEER_TOKEN = "ef" * 16
 
 class ReadLifetime(BridgeCase):
     async def test_overlapping_thread_open_coalesces_to_one_session_resume(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             tid = ok(await s.req("thread.create", bot="kami", title="slow thread"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="hi"))
             c = env.clients["kami"]
@@ -60,8 +59,7 @@ class ReadLifetime(BridgeCase):
             self.assertEqual(env.bridge._opening, {})
 
     async def test_overlapping_chat_open_coalesces_to_one_session_resume(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             # seed Bot Chat first so session.list finds it
             ok(await s.req("chat.open", bot="kami"))
             c = env.clients["kami"]
@@ -88,8 +86,7 @@ class ReadLifetime(BridgeCase):
             self.assertEqual(env.bridge._opening, {})
 
     async def test_existing_only_overlap_never_blocks_full_chat_open_creation(self):
-        async with ThreadEnv(bot_chat=False) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(bot_chat=False)) as (env, s):
             await env.bridge._conn("kami")
             c = env.clients["kami"]
             gate = asyncio.Event()

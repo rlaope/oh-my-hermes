@@ -63,8 +63,7 @@ class ApprovalHistory(BridgeCase):
             self.assertEqual(client.find("prompt.submit") + client.find("approval.respond"), [])
 
     async def test_thread_reopens_with_the_earlier_step_then_moves_it_under_the_answer(self):
-        async with ThreadEnv() as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv()) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             tid = ok(await s.req("thread.create", bot="kami", key="running"))["thread"]
             client = env.clients["kami"]
@@ -90,8 +89,7 @@ class ApprovalHistory(BridgeCase):
 
     async def test_restart_reopens_the_same_thread_with_inert_receipts_and_does_not_reissue_the_prompts(self):
         store = HermesStore()
-        async with ThreadEnv(store, answers={"approval.respond": confirmed}) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store, answers={"approval.respond": confirmed})) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             tid = ok(await s.req("thread.create", bot="kami", key="approval-test"))["thread"]
             ok(await s.req("chat.send", bot="kami", session=tid, text="Check"))
@@ -118,8 +116,7 @@ class ApprovalHistory(BridgeCase):
                 self.assertNotIn(raw, path.read_text())
             self.assertEqual(ob._chat_receipts(path.parent, "kami", MAIN_STORED), {})
             self.assertEqual(ob._chat_receipts(path.parent, "other", tid), {})
-        async with ThreadEnv(store) as env:
-            s = await self.open(env)
+        async with self.connected(ThreadEnv(store)) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             ok(await s.req("thread.list", bot="kami"))
             for _ in range(2):
@@ -145,8 +142,7 @@ class ApprovalHistory(BridgeCase):
         snap = {"session_id": MAIN_RUNTIME, "stored_session_id": MAIN_STORED, "running": True,
                 "messages": [], "pending": [{"status": "started", "admission_id": "turn-a", "text": "Check"}],
                 "prompts": [{"prompt_id": "in-flight", "execution_generation": 4, "command": "printf approved"}]}
-        async with Env(answers={"session.resume": snap, "approval.respond": confirmed}) as env:
-            s = await self.open(env)
+        async with self.connected(Env(answers={"session.resume": snap, "approval.respond": confirmed})) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             await s.until(lambda ev: any(e["event"] == "approval.request" for e in ev))
             self.assertEqual(ob._read_approvals(env.bridge.omher_home), [])
@@ -158,8 +154,7 @@ class ApprovalHistory(BridgeCase):
             self.assertEqual(len(env.clients["kami"].find("approval.respond")), 1)
 
     async def test_unconfirmed_elsewhere_and_unobserved_answers_never_become_decisions(self):
-        async with Env() as env:
-            s = await self.open(env)
+        async with self.connected(Env()) as (env, s):
             ok(await s.req("chat.open", bot="kami"))
             c = env.clients["kami"]
             for n, reply in enumerate((GatewayRPCError(), {}, {"status": "already_resolved", "prompt_id": "p2"},
