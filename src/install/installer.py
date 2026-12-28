@@ -866,26 +866,18 @@ def install_skill_pack(
     )
     # `overwrite_allowed`, not `force`: under OMH_SECURITY=strict `--force`
     # no longer overrides a local change, and a changed retired skill is one.
-    orphans_removed, prune_skipped, force_pruned = _prune_orphaned_skills(
-        paths.skills_dir,
-        prune_manifest,
-        catalog_names,
+    prune_options = dict(
+        skills_dir=paths.skills_dir,
+        manifest=prune_manifest,
+        catalog_names=catalog_names,
         force=overwrite_allowed,
         stored_writes=stored_writes,
         writes=ledger_writes,
         ledger_unreadable=bool(unreadable_ledgers),
         digest_cache=digest_cache,
     )
-    flat_layout = _prune_flat_layout_skill_directories(
-        paths.skills_dir,
-        prune_manifest,
-        catalog_names,
-        force=overwrite_allowed,
-        stored_writes=stored_writes,
-        writes=ledger_writes,
-        ledger_unreadable=bool(unreadable_ledgers),
-        digest_cache=digest_cache,
-    )
+    orphans_removed, prune_skipped, force_pruned = _prune_orphaned_skills(**prune_options)
+    flat_layout = _prune_flat_layout_skill_directories(**prune_options)
     removed_directories = orphans_removed + flat_layout["removed"]
     prune_skipped = prune_skipped + flat_layout["skipped"]
     force_pruned = force_pruned + flat_layout["forced"]
@@ -973,26 +965,18 @@ def _standing_prune_skips(
 ) -> list[dict]:
     """What a plain install over `manifest` would leave in place, by both pruners, without deleting anything."""
     candidate = {**manifest, "skills": [record for record in manifest["skills"] if record.get("path") not in withheld]}
-    _removed, orphan_skips, _forced = _prune_orphaned_skills(
-        skills_dir,
-        candidate,
-        catalog_names,
+    prune_options = dict(
+        skills_dir=skills_dir,
+        manifest=candidate,
+        catalog_names=catalog_names,
         force=False,
         writes=writes,
         ledger_unreadable=ledger_unreadable,
         remove=False,
         digest_cache=digest_cache,
     )
-    flat = _prune_flat_layout_skill_directories(
-        skills_dir,
-        candidate,
-        catalog_names,
-        force=False,
-        writes=writes,
-        ledger_unreadable=ledger_unreadable,
-        remove=False,
-        digest_cache=digest_cache,
-    )
+    _removed, orphan_skips, _forced = _prune_orphaned_skills(**prune_options)
+    flat = _prune_flat_layout_skill_directories(**prune_options)
     return sorted(orphan_skips + flat["skipped"], key=lambda item: (item["path"], item["reason"]))
 
 
