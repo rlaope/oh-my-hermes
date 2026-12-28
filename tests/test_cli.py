@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
+import _chat_expectations as routes
 from _routing_assertions import assert_dispatch_target, assert_route_action
 from _cli_harness import (
     assert_cli_clean, assert_cli_clean_json, assert_cli_error, assert_cli_json,
@@ -4939,7 +4940,7 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
                 self.assertNotEqual(top["confidence"], "low")
 
     def _assert_guarded_recommendations(self, cases) -> None:
-        for message, skill, next_action, guard_label in cases:
+        for message, (skill, _kind, next_action), guard_label in cases:
             with self.subTest(message=message):
                 top = self._cli_json(["recommend", message, "--limit", "3"])["recommendations"][0]
                 self.assertEqual(top["skill"], skill)
@@ -4949,90 +4950,32 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_recommend_routes_paper_and_source_capability_questions(self) -> None:
         cases = (
-            (
-                "what can OMH do for papers?",
-                "paper-learning",
-                "prepare_paper_learning",
-                "guard:paper_learning",
-            ),
-            (
-                "what can OMH do for PDF papers?",
-                "paper-learning",
-                "prepare_paper_learning",
-                "guard:paper_learning",
-            ),
-            (
-                "what can OMH do for source finding?",
-                "source-finder",
-                "prepare_source_finder_plan",
-                "guard:source_finder",
-            ),
-            (
-                "what can OMH do for datasets?",
-                "source-finder",
-                "prepare_source_finder_plan",
-                "guard:source_finder",
-            ),
-            (
-                "what can OMH do for workflow learning?",
-                "workflow-learning",
-                "audit_learning_readiness",
-                "guard:workflow_learning",
-            ),
-            (
-                "what can OMH do for Discord gateway routing?",
-                "gateway-intent-card",
-                "prepare_gateway_intent_card",
-                "guard:gateway_intent",
-            ),
+            ("what can OMH do for papers?", routes.PAPER_LEARNING, "guard:paper_learning"),
+            ("what can OMH do for PDF papers?", routes.PAPER_LEARNING, "guard:paper_learning"),
+            ("what can OMH do for source finding?", routes.SOURCE_FINDER, "guard:source_finder"),
+            ("what can OMH do for datasets?", routes.SOURCE_FINDER, "guard:source_finder"),
+            ("what can OMH do for workflow learning?", routes.WORKFLOW_LEARNING, "guard:workflow_learning"),
+            ("what can OMH do for Discord gateway routing?", routes.GATEWAY_INTENT_CARD, "guard:gateway_intent"),
             (
                 "what coding agents can OMH use?",
-                "executor-runtime-readiness",
-                "prepare_executor_runtime_readiness",
+                routes.EXECUTOR_RUNTIME_READINESS,
                 "guard:executor_runtime_readiness",
             ),
             (
                 "what can OMH do for research department?",
-                "research-department",
-                "prepare_research_department_plan",
+                routes.RESEARCH_DEPARTMENT,
                 "guard:research_department",
             ),
-            (
-                "what can OMH do for research brief?",
-                "research-brief",
-                "run_hermes_research",
-                "guard:research_brief",
-            ),
-            (
-                "what can OMH do for GitHub event ops?",
-                "github-event-ops",
-                "prepare_github_event_ops_card",
-                "guard:github_event_ops",
-            ),
+            ("what can OMH do for research brief?", routes.RESEARCH_BRIEF, "guard:research_brief"),
+            ("what can OMH do for GitHub event ops?", routes.GITHUB_EVENT_OPS, "guard:github_event_ops"),
             (
                 "what can OMH do for coding agents?",
-                "executor-runtime-readiness",
-                "prepare_executor_runtime_readiness",
+                routes.EXECUTOR_RUNTIME_READINESS,
                 "guard:executor_runtime_readiness",
             ),
-            (
-                "what can OMH do for reliability review?",
-                "reliability-review",
-                "prepare_reliability_review",
-                "trigger:reliability review",
-            ),
-            (
-                "what can OMH do for deploy and monitor?",
-                "deploy-and-monitor",
-                "prepare_deploy_monitor_plan",
-                "trigger:deploy and monitor",
-            ),
-            (
-                "what can OMH do for CTO loop?",
-                "cto-loop",
-                "run_cto_loop",
-                "guard:cto_loop",
-            ),
+            ("what can OMH do for reliability review?", routes.RELIABILITY_REVIEW, "trigger:reliability review"),
+            ("what can OMH do for deploy and monitor?", routes.DEPLOY_AND_MONITOR, "trigger:deploy and monitor"),
+            ("what can OMH do for CTO loop?", routes.CTO_LOOP, "guard:cto_loop"),
         )
 
         self._assert_guarded_recommendations(cases)
@@ -5173,25 +5116,22 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         cases = (
             (
                 "take this product idea from plan to deploy and monitor safely",
-                "idea-to-deploy",
-                "present_app_delivery_loop",
+                routes.IDEA_TO_DEPLOY,
                 "not implementation, deploy, monitoring",
             ),
             (
                 "run a CTO loop for roadmap architecture tradeoffs delivery risk and release readiness",
-                "cto-loop",
-                "run_cto_loop",
+                routes.CTO_LOOP,
                 "not an accepted decision",
             ),
             (
                 "deploy and monitor this release with rollback and health checks",
-                "deploy-and-monitor",
-                "prepare_deploy_monitor_plan",
+                routes.DEPLOY_AND_MONITOR,
                 "not deploy, health-check, rollback",
             ),
         )
 
-        for message, skill, next_action, boundary_fragment in cases:
+        for message, (skill, _kind, next_action), boundary_fragment in cases:
             with self.subTest(message=message):
                 top = self._cli_json(["recommend", message, "--limit", "3"])["recommendations"][0]
                 self.assertEqual(top["skill"], skill)
@@ -5204,35 +5144,31 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         cases = (
             (
                 "회의록 히스토리 관리하고 스크럼 스프린트 회고 운영 리듬 정리해줘",
-                "operating-rhythm",
-                "prepare_operating_record",
+                routes.OPERATING_RHYTHM,
                 "meeting, scrum, sprint",
                 "prepared",
             ),
             (
                 "회의록 요약을 부탁했는데 OMH 안 쓰고 일반 답변했어",
-                "operating-rhythm",
-                "prepare_operating_record",
+                routes.OPERATING_RHYTHM,
                 "meeting, scrum, sprint",
                 "prepared",
             ),
             (
                 "create a PPT report package for a monthly leadership status deck",
-                "report-package",
-                "prepare_report_package",
+                routes.REPORT_PACKAGE,
                 "binary PPTX export",
                 "markdown/json",
             ),
             (
                 "run an incident postmortem SLO error budget service reliability review",
-                "reliability-review",
-                "prepare_reliability_review",
+                routes.RELIABILITY_REVIEW,
                 "healthy error-budget",
                 "metric",
             ),
         )
 
-        for message, skill, next_action, boundary_fragment, wrapper_fragment in cases:
+        for message, (skill, _kind, next_action), boundary_fragment, wrapper_fragment in cases:
             with self.subTest(message=message):
                 top = self._cli_json(["recommend", message, "--limit", "3"])["recommendations"][0]
                 self.assertEqual(top["skill"], skill)
@@ -5245,22 +5181,15 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         cases = (
             (
                 "I need to improve our onboarding but I don't know where to start",
-                "deep-interview",
-                "ask_clarification",
+                routes.ASK_CLARIFICATION,
                 "guard:product_shaping",
             ),
             (
                 "I want Hermes to learn from this workflow and improve the skill next time",
-                "workflow-learning",
-                "audit_learning_readiness",
+                routes.WORKFLOW_LEARNING,
                 "guard:workflow_learning",
             ),
-            (
-                "이 워크플로우 다음엔 더 잘하게 개선해줘",
-                "workflow-learning",
-                "audit_learning_readiness",
-                "guard:workflow_learning",
-            ),
+            ("이 워크플로우 다음엔 더 잘하게 개선해줘", routes.WORKFLOW_LEARNING, "guard:workflow_learning"),
         )
 
         self._assert_guarded_recommendations(cases)
@@ -5332,34 +5261,17 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_recommend_routes_missing_tool_and_runtime_readiness(self) -> None:
         cases = (
-            (
-                "FAL_KEY 없어서 이미지 생성이 막히면 어떻게 연결해야 해?",
-                "toolbelt-readiness",
-                "prepare_toolbelt_readiness",
-                "guard:toolbelt_readiness",
-            ),
-            (
-                "이미지 도구가 연결 안 됐으면 GPT image tool로 어떻게 설정해?",
-                "toolbelt-readiness",
-                "prepare_toolbelt_readiness",
-                "guard:toolbelt_readiness",
-            ),
-            (
-                "이미지 생성 연결체가 없으면 어떤걸로 연결할지 물어봐줘",
-                "toolbelt-readiness",
-                "prepare_toolbelt_readiness",
-                "guard:toolbelt_readiness",
-            ),
+            ("FAL_KEY 없어서 이미지 생성이 막히면 어떻게 연결해야 해?", routes.TOOLBELT_READINESS, "guard:toolbelt_readiness"),
+            ("이미지 도구가 연결 안 됐으면 GPT image tool로 어떻게 설정해?", routes.TOOLBELT_READINESS, "guard:toolbelt_readiness"),
+            ("이미지 생성 연결체가 없으면 어떤걸로 연결할지 물어봐줘", routes.TOOLBELT_READINESS, "guard:toolbelt_readiness"),
             (
                 "내 코딩 에이전트 연결 상태 한번만 확인하고 안되면 물어봐",
-                "executor-runtime-readiness",
-                "prepare_executor_runtime_readiness",
+                routes.EXECUTOR_RUNTIME_READINESS,
                 "guard:executor_runtime_readiness",
             ),
             (
                 "Obsidian 말고 markdown folder에 리서치 결과 저장하고 싶어",
-                "research-department",
-                "prepare_research_department_plan",
+                routes.RESEARCH_DEPARTMENT,
                 "guard:research_department",
             ),
         )
@@ -5390,19 +5302,17 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
         cases = (
             (
                 "show attachment status for the generated PDF",
-                "deliverable-package",
-                "prepare_deliverable_package",
+                routes.DELIVERABLE_PACKAGE,
                 "not binary generation",
             ),
             (
                 "Discord gateway thread should send silent attachment status updates",
-                "gateway-intent-card",
-                "prepare_gateway_intent_card",
+                routes.GATEWAY_INTENT_CARD,
                 "not platform login",
             ),
         )
 
-        for message, skill, next_action, boundary_fragment in cases:
+        for message, (skill, _kind, next_action), boundary_fragment in cases:
             with self.subTest(message=message):
                 top = self._cli_json(["recommend", message, "--limit", "3"])["recommendations"][0]
                 self.assertEqual(top["skill"], skill)
@@ -6199,97 +6109,99 @@ Latest runtime run: 20260625T090917585910Z-loop-goal-loop-8b5bec.
 
     def test_chat_interact_routes_grounded_operator_examples(self) -> None:
         cases = (
-            ("결제 실패 이슈가 자주 나와", "feedback-triage", "feedback_triage", "triage_feedback"),
-            ("이 이슈 PR로 만들 수 있게 정리해줘", "github-event-ops", "github_event_ops", "prepare_github_event_ops_card"),
-            ("쿠버네티스 장애 상황에서 Cloudy가 적절히 진단하나?", "ultraqa", "qa_review", "dispatch_to_workflow"),
-            ("이거 위험한 리팩터링 같아", "ralplan", "plan", "present_plan"),
-            ("AI가 했다고 했는데 실제로 뭐 했는지 모르겠다", "code-review", "review_check", "prepare_review_or_followup_handoff"),
-            ("온보딩을 더 부드럽게 만들고 싶어", "deep-interview", "clarification", "answer_clarification"),
+            ("결제 실패 이슈가 자주 나와", routes.FEEDBACK_TRIAGE),
+            ("이 이슈 PR로 만들 수 있게 정리해줘", routes.GITHUB_EVENT_OPS),
+            ("쿠버네티스 장애 상황에서 Cloudy가 적절히 진단하나?", routes.ULTRAQA),
+            ("이거 위험한 리팩터링 같아", routes.RALPLAN),
+            ("AI가 했다고 했는데 실제로 뭐 했는지 모르겠다", routes.CODE_REVIEW),
+            ("온보딩을 더 부드럽게 만들고 싶어", routes.DEEP_INTERVIEW),
+            ("I need to improve our onboarding but I don't know where to start", routes.DEEP_INTERVIEW),
+            ("릴리즈 전에 README claim이 실제 코드와 맞는가, doctor/harness가 통과하는가 봐줘", routes.CODE_REVIEW),
+            ("위험 분석, 변경 범위 제한, 테스트 전략, Codex 구현, 리뷰, 회귀 테스트로 리팩터링 표준화해줘", routes.AI_SLOP_CLEANER),
+            ("지금은 Hermes가 답할 차례인지, coding handoff를 준비할 차례인지, review gate를 열 차례인지 정리해줘", routes.PLAN),
+            ("고객사 프로젝트별 요구사항 정리, 조사, 구현 handoff, QA, 리뷰, 릴리즈 보고 운영 템플릿이 필요해", routes.PLAN),
+            ("논문 PDF 이해하고 싶어", routes.PAPER_LEARNING),
+            ("이 PDF 쉽게 설명해줘", routes.PAPER_LEARNING),
+            ("what can OMH do for PDF papers?", routes.PAPER_LEARNING),
+            ("what can OMH do for source finding?", routes.SOURCE_FINDER),
+            ("what can OMH do for datasets?", routes.SOURCE_FINDER),
+            ("what can OMH do for workflow learning?", routes.WORKFLOW_LEARNING),
+            ("what can OMH do for Discord gateway routing?", routes.GATEWAY_INTENT_CARD),
+            ("what coding agents can OMH use?", routes.EXECUTOR_RUNTIME_READINESS),
+            ("what can OMH do for research department?", routes.RESEARCH_DEPARTMENT),
+            ("what can OMH do for research brief?", routes.RESEARCH_BRIEF),
+            ("Use OMH research for: research loop engineering", routes.RESEARCH),
+            ("what can OMH do for GitHub event ops?", routes.GITHUB_EVENT_OPS),
+            ("what can OMH do for coding agents?", routes.EXECUTOR_RUNTIME_READINESS),
+            ("what can OMH do for reliability review?", routes.RELIABILITY_REVIEW),
+            ("what can OMH do for deploy and monitor?", routes.DEPLOY_AND_MONITOR),
+            ("what can OMH do for CTO loop?", routes.CTO_LOOP),
+            ("결제 실패 피드백을 모아서 회의 주제와 다음 전략을 정리해줘", routes.FEEDBACK_TRIAGE),
+            ("prepare weekly ops review from customer feedback and release risks", routes.OPS_REVIEW),
             (
-                "I need to improve our onboarding but I don't know where to start",
-                "deep-interview",
-                "clarification",
-                "answer_clarification",
+                "we need a competitor market scan and strategy memo for next week's leadership meeting",
+                routes.STRATEGY_BRIEF,
             ),
-            ("릴리즈 전에 README claim이 실제 코드와 맞는가, doctor/harness가 통과하는가 봐줘", "code-review", "review_check", "prepare_review_or_followup_handoff"),
-            ("위험 분석, 변경 범위 제한, 테스트 전략, Codex 구현, 리뷰, 회귀 테스트로 리팩터링 표준화해줘", "ai-slop-cleaner", "plan", "present_plan"),
-            ("지금은 Hermes가 답할 차례인지, coding handoff를 준비할 차례인지, review gate를 열 차례인지 정리해줘", "plan", "plan", "present_plan"),
-            ("고객사 프로젝트별 요구사항 정리, 조사, 구현 handoff, QA, 리뷰, 릴리즈 보고 운영 템플릿이 필요해", "plan", "plan", "present_plan"),
-            ("논문 PDF 이해하고 싶어", "paper-learning", "paper_learning", "prepare_paper_learning"),
-            ("이 PDF 쉽게 설명해줘", "paper-learning", "paper_learning", "prepare_paper_learning"),
-            ("what can OMH do for PDF papers?", "paper-learning", "paper_learning", "prepare_paper_learning"),
-            ("what can OMH do for source finding?", "source-finder", "source_finder", "prepare_source_finder_plan"),
-            ("what can OMH do for datasets?", "source-finder", "source_finder", "prepare_source_finder_plan"),
-            ("what can OMH do for workflow learning?", "workflow-learning", "workflow_learning", "audit_learning_readiness"),
-            ("what can OMH do for Discord gateway routing?", "gateway-intent-card", "gateway_intent", "prepare_gateway_intent_card"),
-            ("what coding agents can OMH use?", "executor-runtime-readiness", "executor_runtime_readiness", "prepare_executor_runtime_readiness"),
-            ("what can OMH do for research department?", "research-department", "research_department", "prepare_research_department_plan"),
-            ("what can OMH do for research brief?", "research-brief", "web_research", "run_hermes_research"),
-            ("Use OMH research for: research loop engineering", "research", "web_research", "run_hermes_research"),
-            ("what can OMH do for GitHub event ops?", "github-event-ops", "github_event_ops", "prepare_github_event_ops_card"),
-            ("what can OMH do for coding agents?", "executor-runtime-readiness", "executor_runtime_readiness", "prepare_executor_runtime_readiness"),
-            ("what can OMH do for reliability review?", "reliability-review", "reliability_review", "prepare_reliability_review"),
-            ("what can OMH do for deploy and monitor?", "deploy-and-monitor", "deploy_monitor_plan", "prepare_deploy_monitor_plan"),
-            ("what can OMH do for CTO loop?", "cto-loop", "cto_loop", "run_cto_loop"),
-            ("결제 실패 피드백을 모아서 회의 주제와 다음 전략을 정리해줘", "feedback-triage", "feedback_triage", "triage_feedback"),
-            ("prepare weekly ops review from customer feedback and release risks", "ops-review", "ops_review", "prepare_ops_review"),
-            ("we need a competitor market scan and strategy memo for next week's leadership meeting", "strategy-brief", "strategy_brief", "prepare_strategy_brief"),
-            ("take this product idea from plan to deploy and monitor safely", "idea-to-deploy", "app_delivery_loop", "present_app_delivery_loop"),
-            ("run a CTO loop for roadmap architecture tradeoffs delivery risk and release readiness", "cto-loop", "cto_loop", "run_cto_loop"),
-            ("deploy and monitor this release with rollback and health checks", "deploy-and-monitor", "deploy_monitor_plan", "prepare_deploy_monitor_plan"),
-            ("./loop make this project a 10k star OSS", "loop", "loop", "start_loop_cycle"),
-            ("현재 repo 설치 후 10분 안에 가치 못 느끼는 이유를 줄여가며 개선해줘", "loop", "loop", "choose_permission_profile"),
-            ("research the repo, plan, implement, code-review, sync docs, and prepare a PR", "ultrawork", "handoff", "choose_executor"),
-            ("Hermes가 기억하는 맥락을 점검하고 정리해줘", "memory-sync", "memory_curation", "prepare_memory_sync"),
-            ("Hermes가 기억하는 내용 한번 점검하자", "memory-sync", "memory_curation", "prepare_memory_sync"),
-            ("내가 말한 memory가 잘못 저장된 것 같아 정리해줘", "memory-sync", "memory_curation", "prepare_memory_sync"),
-            ("GitHub issue 들어온 걸 PR 만들 수 있게 정리해줘", "github-event-ops", "github_event_ops", "prepare_github_event_ops_card"),
-            ("새 이슈 들어오면 라벨링하고 PR 준비해줘", "github-event-ops", "github_event_ops", "prepare_github_event_ops_card"),
-            ("리서치 요청했는데 OMH를 안 썼어", "research", "web_research", "run_hermes_research"),
-            ("회의록 요약을 부탁했는데 OMH 안 쓰고 일반 답변했어", "operating-rhythm", "operating_rhythm", "prepare_operating_record"),
-            ("Hermes가 기억하고 있는 프로젝트 맥락이 오래된 것 같아 정리해줘", "memory-sync", "memory_curation", "prepare_memory_sync"),
-            ("PPT 만들어줘", "materials-package", "materials_package", "prepare_material_package"),
-            ("이 회의록을 발표자료로 만들어줘", "materials-package", "materials_package", "prepare_material_package"),
-            ("첨부한 엑셀을 월간 보고서 PDF랑 PPT로 만들 수 있게 정리해줘", "materials-package", "materials_package", "prepare_material_package"),
-            ("Codex 작업이 어디까지 진행됐는지 알려줘", "ultrawork", "handoff", "show_coding_handoff_status"),
-            ("코덱스가 지금 뭐하고있는지 알려줘", "executor-runtime-readiness", "executor_runtime_readiness", "prepare_executor_runtime_readiness"),
-            ("지금 PR 머지 준비 됐는지 알려줘", "ultrawork", "handoff", "show_coding_handoff_status"),
-            ("이 PR 리뷰어 코멘트 반영됐는지 보고 머지 준비해줘", "ultrawork", "handoff", "show_coding_handoff_status"),
-            ("merge할때도 프리렌 author로 머지해", "ultrawork", "handoff", "show_coding_handoff_status"),
-            ("今何してる？", "agent-ops-review", "agent_ops_review", "refresh_agent_ops_status"),
-            ("现在在做什么？", "agent-ops-review", "agent_ops_review", "refresh_agent_ops_status"),
-            ("qué está pasando?", "agent-ops-review", "agent_ops_review", "refresh_agent_ops_status"),
-            ("무슨일이노", "agent-ops-review", "agent_ops_review", "refresh_agent_ops_status"),
-            ("지금 뭐 하고 있어?", "agent-ops-review", "agent_ops_review", "refresh_agent_ops_status"),
-            ("Claude Code로 넘길지 Codex로 넘길지 정해줘", "executor-runtime-readiness", "executor_runtime_readiness", "prepare_executor_runtime_readiness"),
-            ("codex로 열어줘", "executor-runtime-readiness", "executor_runtime_readiness", "prepare_executor_runtime_readiness"),
-            ("codex 세션 켜서 작업 시작하게 해줘", "executor-runtime-readiness", "executor_runtime_readiness", "prepare_executor_runtime_readiness"),
-            ("claude code로 이어서 작업해줘", "executor-runtime-readiness", "executor_runtime_readiness", "prepare_executor_runtime_readiness"),
-            ("Claude Code로 바로 열어줘", "executor-runtime-readiness", "executor_runtime_readiness", "prepare_executor_runtime_readiness"),
-            ("Hermes가 직접 코딩하게 해줘", "executor-runtime-readiness", "executor_runtime_readiness", "prepare_executor_runtime_readiness"),
-            ("claude code 연결돼 있어?", "executor-runtime-readiness", "executor_runtime_readiness", "prepare_executor_runtime_readiness"),
-            ("I want to use codex as my coding agent", "executor-runtime-readiness", "executor_runtime_readiness", "prepare_executor_runtime_readiness"),
-            ("코딩 에이전트 codex로 바꾸고 싶어", "executor-runtime-readiness", "executor_runtime_readiness", "prepare_executor_runtime_readiness"),
-            ("how do I see the current Codex session?", "ultrawork", "handoff", "show_coding_handoff_status"),
-            ("릴리즈 준비 상태 점검해줘", "code-review", "review_check", "prepare_review_or_followup_handoff"),
-            ("실제 사용자처럼 QA 시나리오 돌려줘", "ultraqa", "qa_review", "dispatch_to_workflow"),
-            ("루프 비용이랑 지연시간 상태 보여줘", "ops-observability-card", "ops_observability", "prepare_ops_observability_card"),
-            ("Prometheus 메트릭으로 서비스 품질 지휘판 만들어줘", "ops-observability-card", "ops_observability", "prepare_ops_observability_card"),
-            ("Grafana panel export로 SLO gap 분석해줘", "ops-observability-card", "ops_observability", "prepare_ops_observability_card"),
-            ("설치 잘 됐어?", "doctor", "doctor_health", "run_local_operator_check"),
-            ("우리 팀 Hermes agent 여러 명이 같이 일할 때 역할과 보드를 잡아줘", "agent-board", "agent_board", "prepare_agent_board_card"),
-            ("hermes agent가 한개가 아니라 여러개일땐 어떻게 동작해?", "agent-board", "agent_board", "prepare_agent_board_card"),
-            ("릴리즈 전에 README 주장과 실제 기능이 맞는지 검토해줘", "code-review", "review_check", "prepare_review_or_followup_handoff"),
+            ("take this product idea from plan to deploy and monitor safely", routes.IDEA_TO_DEPLOY),
+            (
+                "run a CTO loop for roadmap architecture tradeoffs delivery risk and release readiness",
+                routes.CTO_LOOP,
+            ),
+            ("deploy and monitor this release with rollback and health checks", routes.DEPLOY_AND_MONITOR),
+            ("./loop make this project a 10k star OSS", routes.START_LOOP),
+            ("현재 repo 설치 후 10분 안에 가치 못 느끼는 이유를 줄여가며 개선해줘", routes.LOOP_PERMISSIONS),
+            (
+                "research the repo, plan, implement, code-review, sync docs, and prepare a PR",
+                routes.CHOOSE_EXECUTOR,
+            ),
+            ("Hermes가 기억하는 맥락을 점검하고 정리해줘", routes.MEMORY_SYNC),
+            ("Hermes가 기억하는 내용 한번 점검하자", routes.MEMORY_SYNC),
+            ("내가 말한 memory가 잘못 저장된 것 같아 정리해줘", routes.MEMORY_SYNC),
+            ("GitHub issue 들어온 걸 PR 만들 수 있게 정리해줘", routes.GITHUB_EVENT_OPS),
+            ("새 이슈 들어오면 라벨링하고 PR 준비해줘", routes.GITHUB_EVENT_OPS),
+            ("리서치 요청했는데 OMH를 안 썼어", routes.RESEARCH),
+            ("회의록 요약을 부탁했는데 OMH 안 쓰고 일반 답변했어", routes.OPERATING_RHYTHM),
+            ("Hermes가 기억하고 있는 프로젝트 맥락이 오래된 것 같아 정리해줘", routes.MEMORY_SYNC),
+            ("PPT 만들어줘", routes.MATERIALS_PACKAGE),
+            ("이 회의록을 발표자료로 만들어줘", routes.MATERIALS_PACKAGE),
+            ("첨부한 엑셀을 월간 보고서 PDF랑 PPT로 만들 수 있게 정리해줘", routes.MATERIALS_PACKAGE),
+            ("Codex 작업이 어디까지 진행됐는지 알려줘", routes.CODING_HANDOFF_STATUS),
+            ("코덱스가 지금 뭐하고있는지 알려줘", routes.EXECUTOR_RUNTIME_READINESS),
+            ("지금 PR 머지 준비 됐는지 알려줘", routes.CODING_HANDOFF_STATUS),
+            ("이 PR 리뷰어 코멘트 반영됐는지 보고 머지 준비해줘", routes.CODING_HANDOFF_STATUS),
+            ("merge할때도 프리렌 author로 머지해", routes.CODING_HANDOFF_STATUS),
+            ("今何してる？", routes.AGENT_OPS_REVIEW),
+            ("现在在做什么？", routes.AGENT_OPS_REVIEW),
+            ("qué está pasando?", routes.AGENT_OPS_REVIEW),
+            ("무슨일이노", routes.AGENT_OPS_REVIEW),
+            ("지금 뭐 하고 있어?", routes.AGENT_OPS_REVIEW),
+            ("Claude Code로 넘길지 Codex로 넘길지 정해줘", routes.EXECUTOR_RUNTIME_READINESS),
+            ("codex로 열어줘", routes.EXECUTOR_RUNTIME_READINESS),
+            ("codex 세션 켜서 작업 시작하게 해줘", routes.EXECUTOR_RUNTIME_READINESS),
+            ("claude code로 이어서 작업해줘", routes.EXECUTOR_RUNTIME_READINESS),
+            ("Claude Code로 바로 열어줘", routes.EXECUTOR_RUNTIME_READINESS),
+            ("Hermes가 직접 코딩하게 해줘", routes.EXECUTOR_RUNTIME_READINESS),
+            ("claude code 연결돼 있어?", routes.EXECUTOR_RUNTIME_READINESS),
+            ("I want to use codex as my coding agent", routes.EXECUTOR_RUNTIME_READINESS),
+            ("코딩 에이전트 codex로 바꾸고 싶어", routes.EXECUTOR_RUNTIME_READINESS),
+            ("how do I see the current Codex session?", routes.CODING_HANDOFF_STATUS),
+            ("릴리즈 준비 상태 점검해줘", routes.CODE_REVIEW),
+            ("실제 사용자처럼 QA 시나리오 돌려줘", routes.ULTRAQA),
+            ("루프 비용이랑 지연시간 상태 보여줘", routes.OPS_OBSERVABILITY_CARD),
+            ("Prometheus 메트릭으로 서비스 품질 지휘판 만들어줘", routes.OPS_OBSERVABILITY_CARD),
+            ("Grafana panel export로 SLO gap 분석해줘", routes.OPS_OBSERVABILITY_CARD),
+            ("설치 잘 됐어?", routes.DOCTOR),
+            ("우리 팀 Hermes agent 여러 명이 같이 일할 때 역할과 보드를 잡아줘", routes.AGENT_BOARD),
+            ("hermes agent가 한개가 아니라 여러개일땐 어떻게 동작해?", routes.AGENT_BOARD),
+            ("릴리즈 전에 README 주장과 실제 기능이 맞는지 검토해줘", routes.CODE_REVIEW),
             (
                 "I want Hermes to learn from this workflow and improve the skill next time",
-                "workflow-learning",
-                "workflow_learning",
-                "audit_learning_readiness",
+                routes.WORKFLOW_LEARNING,
             ),
         )
 
         with temporary_project(_cli_workspace) as (root, base):
-            for message, selected_skill, response_kind, next_action in cases:
+            for message, (selected_skill, response_kind, next_action) in cases:
                 with self.subTest(message=message):
                     payload = self._cli_json(base + _discord_chat("interact", message))
                     self.assertEqual(payload["route"]["action"], "dispatch")

@@ -10,6 +10,7 @@ from unittest import mock
 
 from _fixture_files import canonical_json_bytes as _canonical_bytes, write_json_fixture
 from _assertions import assert_contains, assert_contains_at, assert_excludes, assert_excludes_at, assert_fields
+import _chat_expectations as routes
 from _routing_assertions import assert_route_action
 from _test_temp_root import temporary_omh_paths, temporary_omh_workspace, temporary_profile_paths
 from _local_package import load_local_package
@@ -2634,143 +2635,109 @@ class WrapperContractTests(unittest.TestCase):
         cases = (
             (
                 "매일 아침 릴리즈 위험을 확인하고 변화가 있으면 슬랙에 알려줘",
-                "automation-blueprint",
-                "automation_blueprint",
+                routes.AUTOMATION_BLUEPRINT,
                 "I can turn this into a scheduled ops blueprint.",
                 "host cron creation",
-                "prepare_scheduled_ops_blueprint",
             ),
             (
                 "우리 팀 Hermes agent 여러 명이 같이 일할 때 역할과 보드를 잡아줘",
-                "agent-board",
-                "agent_board",
+                routes.AGENT_BOARD,
                 "I can prepare a board for multiple Hermes agents.",
                 "target acceptance",
-                "prepare_agent_board_card",
             ),
             (
                 "Hermes가 기억하고 있는 프로젝트 맥락이 오래된 것 같아 정리해줘",
-                "memory-sync",
-                "memory_curation",
+                routes.MEMORY_SYNC,
                 "I can review Hermes memory candidates and prepare a write diff for your approval.",
                 "prepared guidance only: no OMH surface invokes, applies, or observes a MEMORY.md/USER.md write",
-                "prepare_memory_sync",
             ),
             (
                 "route Discord Slack Telegram threads with delivery policy",
-                "gateway-intent-card",
-                "gateway_intent",
+                routes.GATEWAY_INTENT_CARD,
                 "I can normalize this gateway intent before platform work.",
                 "platform login",
-                "prepare_gateway_intent_card",
             ),
             (
                 "이 보고서를 파일로 만들어서 첨부할 수 있게 준비해줘",
-                "deliverable-package",
-                "deliverable_package",
+                routes.DELIVERABLE_PACKAGE,
                 "I can prepare the deliverable package and its delivery trail.",
                 "binary generation",
-                "prepare_deliverable_package",
             ),
             (
                 "does OMH support voice commands?",
-                "voice-operator",
-                "voice_operator",
+                routes.VOICE_OPERATOR,
                 "I can turn the short request into a safe operator card.",
                 "speech recognition proof",
-                "prepare_voice_operator_card",
             ),
             (
                 "can OMH help with MCP setup?",
-                "toolbelt-readiness",
-                "toolbelt_readiness",
+                routes.TOOLBELT_READINESS,
                 "I can check the tools this workflow needs before claiming it can run.",
                 "MCP installation",
-                "prepare_toolbelt_readiness",
             ),
             (
                 "inventory Codex Claude Code Hermes MCP configs and worktrees for drift",
-                "harness-session-inventory",
-                "harness_session_inventory",
+                routes.HARNESS_SESSION_INVENTORY,
                 "I can inventory sessions, MCP configs, and worktrees without inventing runtime proof.",
                 "host load",
-                "prepare_harness_session_inventory",
             ),
             (
                 "show token cost latency run history for this automation loop",
-                "ops-observability-card",
-                "ops_observability",
+                routes.OPS_OBSERVABILITY_CARD,
                 "I can prepare observability without inventing provider truth.",
                 "provider billing truth",
-                "prepare_ops_observability_card",
             ),
             (
                 "skill-scout find existing skill candidates before creating a release-note workflow",
-                "skill-scout",
-                "skill_scout",
+                routes.SKILL_SCOUT,
                 "I can scout existing skill candidates before creating a new one.",
                 "external source trust",
-                "prepare_skill_scout",
             ),
             (
                 "skill-health show the skill portfolio dashboard with failure patterns",
-                "skill-health",
-                "skill_health",
+                routes.SKILL_HEALTH,
                 "I can prepare a skill portfolio health dashboard.",
                 "automatic skill mutation",
-                "prepare_skill_health",
             ),
             (
                 "agent-debug capture why this agent is looping on tool calls",
-                "agent-debug",
-                "agent_debug",
+                routes.AGENT_DEBUG,
                 "I can debug a stuck agent run without pretending to reset it.",
                 "hidden state mutation",
-                "prepare_agent_debug",
             ),
             (
                 "instinct-ledger turn repeated lessons into project-scoped instincts",
-                "instinct-ledger",
-                "instinct_ledger",
+                routes.INSTINCT_LEDGER,
                 "I can turn repeated lessons into scoped instinct candidates.",
                 "global promotion",
-                "prepare_instinct_ledger",
             ),
             (
                 "회의록 히스토리 관리하고 스크럼 스프린트 회고 운영 리듬 정리해줘",
-                "operating-rhythm",
-                "operating_rhythm",
+                routes.OPERATING_RHYTHM,
                 "I can turn this into an operating rhythm record.",
                 "meeting completion",
-                "prepare_operating_record",
             ),
             (
                 "첨부한 엑셀을 월간 보고서 PDF랑 PPT로 만들 수 있게 정리해줘",
-                "materials-package",
-                "materials_package",
+                routes.MATERIALS_PACKAGE,
                 "I can prepare the material package without pretending files exist.",
                 "binary export",
-                "prepare_material_package",
             ),
             (
                 "I need a weekly leadership brief from support tickets, competitor news, and release risks",
-                "research-department",
-                "research_department",
+                routes.RESEARCH_DEPARTMENT,
                 "I can organize this into a research department flow.",
                 "source retrieval",
-                "prepare_research_department_plan",
             ),
             (
                 "GitHub issue 들어온 걸 PR 만들 수 있게 정리해줘",
-                "github-event-ops",
-                "github_event_ops",
+                routes.GITHUB_EVENT_OPS,
                 "I can prepare this GitHub event without claiming webhook work happened.",
                 "webhook receipt",
-                "prepare_github_event_ops_card",
             ),
         )
 
-        for message, workflow, kind, headline, not_evidence, primary_action in cases:
+        for message, (workflow, kind, primary_action), headline, not_evidence in cases:
             with self.subTest(workflow=workflow):
                 payload = build_chat_interaction_payload(message, source="discord")
 
@@ -3733,75 +3700,20 @@ class WrapperContractTests(unittest.TestCase):
 
     def test_complex_operator_patterns_route_to_dedicated_surfaces(self) -> None:
         cases = (
-            (
-                "Codex랑 Claude Code 중 어떤 런타임으로 넘겨야 해?",
-                "executor-runtime-readiness",
-                "prepare_executor_runtime_readiness",
-                "executor_runtime_readiness",
-            ),
-            (
-                "음성으로 짧게 말한 요청을 안전하게 정리해줘",
-                "voice-operator",
-                "prepare_voice_operator_card",
-                "voice_operator",
-            ),
-            (
-                "GitHub PR이 열리면 리뷰하고 CI 실패 원인을 정리해줘",
-                "github-event-ops",
-                "prepare_github_event_ops_card",
-                "github_event_ops",
-            ),
-            (
-                "우리 팀 Hermes agent 여러 명으로 작업 보드 관리하고 싶어",
-                "agent-board",
-                "prepare_agent_board_card",
-                "agent_board",
-            ),
-            (
-                "GitHub issue 들어온 걸 PR 만들 수 있게 정리해줘",
-                "github-event-ops",
-                "prepare_github_event_ops_card",
-                "github_event_ops",
-            ),
-            (
-                "Hermes가 기억하고 있는 프로젝트 맥락이 오래된 것 같아 정리해줘",
-                "memory-sync",
-                "prepare_memory_sync",
-                "memory_curation",
-            ),
-            (
-                "첨부한 엑셀을 월간 보고서 PDF랑 PPT로 만들 수 있게 정리해줘",
-                "materials-package",
-                "prepare_material_package",
-                "materials_package",
-            ),
-            (
-                "Codex 작업이 어디까지 진행됐는지 알려줘",
-                "ultrawork",
-                "show_coding_handoff_status",
-                "handoff",
-            ),
-            (
-                "Claude Code로 넘길지 Codex로 넘길지 정해줘",
-                "executor-runtime-readiness",
-                "prepare_executor_runtime_readiness",
-                "executor_runtime_readiness",
-            ),
-            (
-                "우리 팀 Hermes agent 여러 명이 같이 일할 때 역할과 보드를 잡아줘",
-                "agent-board",
-                "prepare_agent_board_card",
-                "agent_board",
-            ),
-            (
-                "릴리즈 전에 README 주장과 실제 기능이 맞는지 검토해줘",
-                "code-review",
-                "prepare_review_or_followup_handoff",
-                "review_check",
-            ),
+            ("Codex랑 Claude Code 중 어떤 런타임으로 넘겨야 해?", routes.EXECUTOR_RUNTIME_READINESS),
+            ("음성으로 짧게 말한 요청을 안전하게 정리해줘", routes.VOICE_OPERATOR),
+            ("GitHub PR이 열리면 리뷰하고 CI 실패 원인을 정리해줘", routes.GITHUB_EVENT_OPS),
+            ("우리 팀 Hermes agent 여러 명으로 작업 보드 관리하고 싶어", routes.AGENT_BOARD),
+            ("GitHub issue 들어온 걸 PR 만들 수 있게 정리해줘", routes.GITHUB_EVENT_OPS),
+            ("Hermes가 기억하고 있는 프로젝트 맥락이 오래된 것 같아 정리해줘", routes.MEMORY_SYNC),
+            ("첨부한 엑셀을 월간 보고서 PDF랑 PPT로 만들 수 있게 정리해줘", routes.MATERIALS_PACKAGE),
+            ("Codex 작업이 어디까지 진행됐는지 알려줘", routes.CODING_HANDOFF_STATUS),
+            ("Claude Code로 넘길지 Codex로 넘길지 정해줘", routes.EXECUTOR_RUNTIME_READINESS),
+            ("우리 팀 Hermes agent 여러 명이 같이 일할 때 역할과 보드를 잡아줘", routes.AGENT_BOARD),
+            ("릴리즈 전에 README 주장과 실제 기능이 맞는지 검토해줘", routes.CODE_REVIEW),
         )
 
-        for message, selected_workflow, next_action, response_kind in cases:
+        for message, (selected_workflow, response_kind, next_action) in cases:
             with self.subTest(message=message):
                 payload = build_chat_interaction_payload(message, source="discord")
 
@@ -3825,137 +3737,65 @@ class WrapperContractTests(unittest.TestCase):
 
     def test_ack_workflow_chat_copy_stays_human_friendly(self) -> None:
         cases = (
-            (
-                "매일 아침 릴리즈 위험을 확인하고 변화가 있으면 슬랙에 알려줘",
-                "automation-blueprint",
-                "prepare_scheduled_ops_blueprint",
-                "recurring workflow",
-                "automation_blueprint",
-            ),
-            (
-                "내 경쟁사 시장 뉴스를 매일 수집하고 분석해서 브리핑해줘",
-                "research-department",
-                "prepare_research_department_plan",
-                "Scout, Analyst, and Briefer",
-                "research_department",
-            ),
-            (
-                "이 회의록을 PPT와 PDF로 정리해줘",
-                "materials-package",
-                "prepare_material_package",
-                "material package",
-                "materials_package",
-            ),
-            (
-                "이 보고서를 파일로 만들어서 첨부할 수 있게 준비해줘",
-                "deliverable-package",
-                "prepare_deliverable_package",
-                "deliverable path",
-                "deliverable_package",
-            ),
-            (
-                "can OMH help with MCP setup?",
-                "toolbelt-readiness",
-                "prepare_toolbelt_readiness",
-                "MCP servers, CLIs, APIs",
-                "toolbelt_readiness",
-            ),
-            (
-                "does OMH support memory cleanup?",
-                "memory-sync",
-                "prepare_memory_sync",
-                "prepare a native write diff",
-                "memory_curation",
-            ),
-            (
-                "does OMH support voice commands?",
-                "voice-operator",
-                "prepare_voice_operator_card",
-                "voice or mobile-style request",
-                "voice_operator",
-            ),
-            (
-                "OMH로 GitHub issue webhook 처리 가능해?",
-                "github-event-ops",
-                "prepare_github_event_ops_card",
-                "triage labels",
-                "github_event_ops",
-            ),
+            ("매일 아침 릴리즈 위험을 확인하고 변화가 있으면 슬랙에 알려줘", routes.AUTOMATION_BLUEPRINT, "recurring workflow"),
+            ("내 경쟁사 시장 뉴스를 매일 수집하고 분석해서 브리핑해줘", routes.RESEARCH_DEPARTMENT, "Scout, Analyst, and Briefer"),
+            ("이 회의록을 PPT와 PDF로 정리해줘", routes.MATERIALS_PACKAGE, "material package"),
+            ("이 보고서를 파일로 만들어서 첨부할 수 있게 준비해줘", routes.DELIVERABLE_PACKAGE, "deliverable path"),
+            ("can OMH help with MCP setup?", routes.TOOLBELT_READINESS, "MCP servers, CLIs, APIs"),
+            ("does OMH support memory cleanup?", routes.MEMORY_SYNC, "prepare a native write diff"),
+            ("does OMH support voice commands?", routes.VOICE_OPERATOR, "voice or mobile-style request"),
+            ("OMH로 GitHub issue webhook 처리 가능해?", routes.GITHUB_EVENT_OPS, "triage labels"),
             (
                 "we need a competitor market scan and strategy memo for next week's leadership meeting",
-                "strategy-brief",
-                "prepare_strategy_brief",
+                routes.STRATEGY_BRIEF,
                 "decision frame",
-                "strategy_brief",
             ),
-            (
-                "AI가 했다고 했는데 실제로 뭐 했는지 모르겠다",
-                "code-review",
-                "prepare_review_or_followup_handoff",
-                "claims to inspect",
-                "review_check",
-            ),
+            ("AI가 했다고 했는데 실제로 뭐 했는지 모르겠다", routes.CODE_REVIEW, "claims to inspect"),
             (
                 "route Discord Slack Telegram threads with delivery policy",
-                "gateway-intent-card",
-                "prepare_gateway_intent_card",
+                routes.GATEWAY_INTENT_CARD,
                 "gateway intent",
-                "gateway_intent",
             ),
             (
                 "show token cost latency run history for this automation loop",
-                "ops-observability-card",
-                "prepare_ops_observability_card",
+                routes.OPS_OBSERVABILITY_CARD,
                 "observability card",
-                "ops_observability",
             ),
             (
                 # Sigilled: this test is about the card's copy, and in bare
                 # words the request now asks first (shortlist-first routing).
                 "$codegraph-refresh refresh the codegraph and prepare a handoff for routing changes",
-                "codegraph-refresh",
-                "prepare_codegraph_refresh",
+                routes.CODEGRAPH_REFRESH,
                 "repo root",
-                "codegraph_refresh",
             ),
             (
                 "skill-scout find existing skill candidates before creating a release-note workflow",
-                "skill-scout",
-                "prepare_skill_scout",
+                routes.SKILL_SCOUT,
                 "skill scout report",
-                "skill_scout",
             ),
             (
                 "skill-health show skill dashboard failure patterns and pending amendments",
-                "skill-health",
-                "prepare_skill_health",
+                routes.SKILL_HEALTH,
                 "skill health dashboard",
-                "skill_health",
             ),
             (
                 "agent-debug capture why this agent is looping on tool calls",
-                "agent-debug",
-                "prepare_agent_debug",
+                routes.AGENT_DEBUG,
                 "agent debug report",
-                "agent_debug",
             ),
             (
                 "instinct-ledger turn repeated lessons into project-scoped instincts",
-                "instinct-ledger",
-                "prepare_instinct_ledger",
+                routes.INSTINCT_LEDGER,
                 "instinct ledger",
-                "instinct_ledger",
             ),
             (
                 "turn this sprint retro into a report package with decisions and actions",
-                "report-package",
-                "prepare_report_package",
+                routes.REPORT_PACKAGE,
                 "source inputs",
-                "report_package",
             ),
         )
 
-        for message, selected_workflow, next_action, body_marker, response_kind in cases:
+        for message, (selected_workflow, response_kind, next_action), body_marker in cases:
             with self.subTest(message=message):
                 payload = build_chat_interaction_payload(message, source="discord")
 
