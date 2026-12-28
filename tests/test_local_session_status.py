@@ -357,6 +357,8 @@ class LocalSessionStatusTests(unittest.TestCase):
             assert_each_field(self.assertIsNone, status, "requested_model", "reported_context_tokens")
 
     def test_bounded_session_history_drops_oldest(self):
+        self.enterContext(mock.patch.dict(local_session_status._sessions, clear=True))
+        self.enterContext(mock.patch.dict(local_session_status._turns, clear=True))
         self._request()
         with mock.patch.object(local_session_status, "MAX_SESSIONS", 2):
             self._request(sid="child")
