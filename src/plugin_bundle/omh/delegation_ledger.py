@@ -21,7 +21,7 @@ writes what they say, metadata only, into one record per conversation
   call started, in the order Hermes built them.
 * `subagent_stop`: the child's own status and duration.
 
-A second `subagent_start` naming a child already held, with the same session,
+A second `subagent_start` naming a child already held, in its own conversation,
 is Hermes continuing that child (`delegation.auto_resume` after a usage limit
 or a restart, or the parent's `delegate_task(action='continue')`): its earlier
 stop, call and delegation are dropped, ``resumed_at`` and ``resumes`` are

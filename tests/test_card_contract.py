@@ -335,7 +335,8 @@ class CardGateTests(CardBoard):
         receipt whatever contract is in force."""
         self.with_sessions()
         self.host.board.get_task = lambda conn, task: SimpleNamespace(status=self.status(), workspace_path=str(self.repo))
-        self.host.board.list_runs = lambda conn, task: [SimpleNamespace(id=run, profile="default", outcome="completed") for (run,) in self.sql("SELECT id FROM task_runs")]
+        self.host.board.list_runs = lambda conn, task: [SimpleNamespace(id=run, profile="default", outcome="completed", claim_lock=None, worker_pid=None, started_at=1, ended_at=1)
+                                                         for (run,) in self.sql("SELECT id FROM task_runs")]
         self.host.board.list_events = lambda conn, task: [SimpleNamespace(kind=kind, run_id=run, payload=json.loads(payload or "{}")) for kind, run, payload in self.sql(
             "SELECT kind, run_id, payload FROM task_events")]
         done, on = {"task_id": TASK, "summary": "done"}, (self.hermes / "config.yaml").read_text(encoding="utf-8")
